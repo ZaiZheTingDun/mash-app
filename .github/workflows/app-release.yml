@@ -1,7 +1,10 @@
 name: App release
-run-name: App release v${{ inputs.app_version }} from ${{ inputs.source_ref }}
+run-name: >-
+  ${{ github.event_name == 'push' && format('Mash Beta #{0}', github.run_number) || format('App release v{0} from {1}', inputs.app_version, inputs.source_ref) }}
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       source_ref:
@@ -18,10 +21,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: app-release
+  group: ${{ github.event_name == 'push' && 'app-release-beta' || 'app-release' }}
   cancel-in-progress: false
+  queue: max
 
 env:
+  RELEASE_CHANNEL: ${{ github.event_name == 'push' && 'beta' || 'stable' }}
   RELEASE_BASE_URL: ${{ vars.RELEASE_BASE_URL || 'https://mash.xiaotongx.com' }}
   R2_PREFIX: ${{ vars.R2_PREFIX || 'mash' }}
   AWS_DEFAULT_REGION: auto
@@ -54,7 +59,7 @@ jobs:
       - name: Resolve source and validate the release plan
         id: plan
         env:
-          SOURCE_REF: ${{ inputs.source_ref }}
+          SOURCE_REF: ${{ github.event_name == 'push' && github.sha || inputs.source_ref }}
           APP_VERSION: ${{ inputs.app_version }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -196,7 +201,12 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_WINDOWS }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD_WINDOWS }}
-        run: pnpm tauri build --bundles nsis
+        run: |
+          config_args=()
+          if [[ "$RELEASE_CHANNEL" == beta ]]; then
+            config_args+=(--config src-tauri/tauri.beta.conf.json)
+          fi
+          pnpm tauri build --bundles nsis "${config_args[@]}"
       - name: Build signed macOS updater and DMG
         if: runner.os == 'macOS'
         working-directory: source
@@ -208,7 +218,11 @@ jobs:
           # Poetry's Python xattr command lacks the recursive flag Tauri uses.
           export PATH="/usr/bin:$PATH"
           command -v xattr
-          pnpm tauri build --bundles app,dmg
+          config_args=()
+          if [[ "$RELEASE_CHANNEL" == beta ]]; then
+            config_args+=(--config src-tauri/tauri.beta.conf.json)
+          fi
+          pnpm tauri build --bundles app,dmg "${config_args[@]}"
       - name: Record tested platform artifacts and embedded manifest identity
         working-directory: source
         env:
@@ -318,7 +332,7 @@ jobs:
           gh auth setup-git
           node ../tooling/scripts/shared/app-release.mjs tags ../candidate
           node ../tooling/scripts/shared/app-release.mjs github ../candidate
-      - name: Promote app update channels and direct downloads
+      - name: Promote the app release and apply channel retention
         working-directory: source
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -328,6 +342,7 @@ jobs:
         run: node ../tooling/scripts/shared/app-release.mjs promote ../candidate
 
   sync:
+    if: github.event_name == 'workflow_dispatch'
     needs: [plan, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
