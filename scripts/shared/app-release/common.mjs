@@ -3,6 +3,20 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 
 export const runtimeManifestPath = "src-tauri/resources/runtime-manifest.json";
+export const betaConfigPath = "src-tauri/tauri.beta.conf.json";
+
+export function releaseTag(plan) {
+  return `${plan.channel === "beta" ? "beta/" : ""}v${plan.appVersion}`;
+}
+
+export function releaseVersionsPrefix(plan) {
+  const channelPath = plan.channel === "beta" ? "beta/" : "";
+  return `${plan.prefix}/releases/${channelPath}versions/`;
+}
+
+export function channelKey(plan, channel) {
+  return `${plan.prefix}/releases/${channel}/latest.json`;
+}
 
 export const metadataFiles = [
   "versions.toml",

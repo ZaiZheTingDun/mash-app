@@ -12,6 +12,9 @@ import { selectUpdaterArtifact } from "../updater-artifact.mjs";
 import {
   runtimeManifestPath,
   metadataFiles,
+  betaConfigPath,
+  channelKey,
+  releaseTag,
   readJson,
   writeJson,
   runCommand,
@@ -34,7 +37,29 @@ export function prepareCodeArchive(plan, directory) {
 }
 
 function applyReleaseMetadata(plan) {
-  updateVersion("app", plan.appVersion);
+  const beta = plan.channel === "beta";
+  updateVersion("app", plan.appVersion, undefined, { beta });
+  if (beta) {
+    const appConfig = readJson("src-tauri/tauri.conf.json");
+    const windowsIcon = "icons/beta/icon.ico";
+    writeJson(betaConfigPath, {
+      productName: plan.productName,
+      identifier: `${appConfig.identifier}.beta`,
+      mainBinaryName: "mash-beta",
+      bundle: {
+        icon: [
+          "icons/beta/32x32.png",
+          "icons/beta/128x128.png",
+          "icons/beta/128x128@2x.png",
+          "icons/beta/icon.icns",
+          windowsIcon,
+        ],
+        windows: { nsis: { installerIcon: windowsIcon, uninstallerIcon: windowsIcon } },
+      },
+      plugins: { updater: { endpoints: [`${plan.baseUrl}/${channelKey(plan, "beta")}`] } },
+    });
+    return;
+  }
   const changelog = fs.readFileSync("CHANGELOG.md", "utf8");
   const hasVersionHeading = changelog
     .split(/\r?\n/)
@@ -45,7 +70,8 @@ function applyReleaseMetadata(plan) {
 }
 
 function createReleaseCommit(plan) {
-  gitCommand("add", "--", ...metadataFiles);
+  const files = plan.channel === "beta" ? [...metadataFiles, betaConfigPath] : metadataFiles;
+  gitCommand("add", "--", ...files);
   const tree = gitCommand("write-tree");
   // Stable identity and dates let a retry reproduce the same release commit.
   const botName = "github-actions[bot]";
@@ -73,7 +99,7 @@ function createReleaseCommit(plan) {
     ],
     { env },
   );
-  const existingTag = resolveTagCommit(`v${plan.appVersion}`);
+  const existingTag = resolveTagCommit(releaseTag(plan));
   if (existingTag && existingTag !== releaseSha) {
     throw new Error("App tag belongs to another release snapshot");
   }
@@ -177,7 +203,7 @@ export function recordPlatform(prepared, platform, directory, reportFile) {
     report,
     "Compatibility report does not match the candidate",
   );
-  const config = readJson("src-tauri/tauri.conf.json");
+  const config = { productName: prepared.plan.productName, version: prepared.plan.appVersion };
   const updater = selectUpdaterArtifact("src-tauri/target/release/bundle", config, platform);
   const expectedFiles = expectedPlatformFiles(config.productName, config.version, platform);
   fs.mkdirSync(directory, { recursive: true });
@@ -330,6 +356,9 @@ export function assemble(prepared, builds, directory, signatureVerifier = verify
 }
 
 export function syncMetadata(receipt) {
+  if (receipt.plan.channel === "beta") {
+    throw new Error("Beta metadata belongs to the release snapshot");
+  }
   const versions = readVersions();
   if (compareVersions(versions.app, receipt.plan.appVersion) > 0) {
     throw new Error("Default branch has a newer app version; sync manually");

@@ -8,6 +8,7 @@ import {
   assertStableVersion,
   assertCommitSha,
   resolveTagCommit,
+  releaseTag,
   objectKeyFromUrl,
   validatePublicUrl,
 } from "./common.mjs";
@@ -101,6 +102,13 @@ function checkAppVersion(appVersion, sourceVersion, executing, blockers) {
   }
 }
 
+function betaVersion(sourceVersion, buildNumber) {
+  if (!/^[1-9]\d*$/.test(buildNumber)) {
+    throw new Error("Beta requires a positive GitHub Actions run number");
+  }
+  return `${assertStableVersion(sourceVersion)}-beta.${buildNumber}`;
+}
+
 function isPublishedRuntime(entry, configuredVersion) {
   if (!entry) {
     return false;
@@ -141,26 +149,43 @@ export function createPlan({
   baseUrl,
   prefix = "mash",
   toolingSha,
-  createdAt = new Date().toISOString(),
+  createdAt,
   executing = false,
+  betaBuildNumber,
 }) {
-  assertStableVersion(appVersion);
   validatePublicUrl(baseUrl);
   if (!/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(prefix)) {
     throw new Error("Invalid R2 prefix");
   }
   assertCommitSha(toolingSha);
-  if (new Date(createdAt).toISOString() !== createdAt) {
-    throw new Error("Invalid plan date");
-  }
   const sourceSha = assertCommitSha(
     gitCommand("rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`),
   );
   gitCommand("merge-base", "--is-ancestor", sourceSha, `refs/remotes/origin/${branch}`);
   const source = readReleaseSource(sourceSha);
+  const beta = betaBuildNumber !== undefined;
+  if (beta) {
+    appVersion = betaVersion(source.appConfig.version, betaBuildNumber);
+    // Reruns of the same workflow keep the prepared Git snapshot identical.
+    createdAt ??= new Date(gitCommand("show", "-s", "--format=%cI", sourceSha)).toISOString();
+  } else {
+    assertStableVersion(appVersion);
+    createdAt ??= new Date().toISOString();
+  }
+  if (new Date(createdAt).toISOString() !== createdAt) {
+    throw new Error("Invalid plan date");
+  }
   const blockers = [];
   checkSourceVersions(source, blockers);
-  checkAppVersion(appVersion, source.appConfig.version, executing, blockers);
+  if (!beta) {
+    checkAppVersion(appVersion, source.appConfig.version, executing, blockers);
+  } else {
+    const tag = releaseTag({ appVersion, channel: "beta" });
+    const taggedCommit = resolveTagCommit(tag);
+    if (taggedCommit && gitCommand("show", "-s", "--format=%P", taggedCommit) !== sourceSha) {
+      blockers.push(`Beta tag ${tag} already belongs to another source`);
+    }
+  }
   const runtimes = inspectRuntimes(source, baseUrl, blockers);
   const publicKeys = {
     "windows-x86_64": source.windowsConfig.plugins?.updater?.pubkey,
@@ -172,7 +197,7 @@ export function createPlan({
   if (!publicKeys["windows-x86_64"] || !publicKeys["darwin-aarch64"]) {
     blockers.push("Both platform updater public keys are required");
   }
-  if (!releaseNotes(source.changelog, appVersion)) {
+  if (!beta && !releaseNotes(source.changelog, appVersion)) {
     blockers.push(
       `Prepare nonempty release notes in CHANGELOG.md at ${sourceSha}: use "## 未发布" or "## v${appVersion} - YYYY-MM-DD"`,
     );
@@ -187,7 +212,8 @@ export function createPlan({
     baseUrl: baseUrl.replace(/\/+$/, ""),
     prefix,
     appVersion,
-    productName: source.appConfig.productName,
+    ...(beta ? { channel: "beta", betaBuildNumber } : {}),
+    productName: beta ? `${source.appConfig.productName} Beta` : source.appConfig.productName,
     platforms,
     publicKeys,
     code: { artifact: `mash-cv-code-v${appVersion}.zip`, sourceDigest: codeDigest(sourceSha) },
@@ -204,12 +230,14 @@ export function validatePlan(plan, env = process.env) {
   }
   const baseUrl = env.RELEASE_BASE_URL?.replace(/\/+$/, "");
   const prefix = env.R2_PREFIX || "mash";
-  if (plan.baseUrl !== baseUrl || plan.prefix !== prefix) {
+  const betaDestination = env.RELEASE_CHANNEL === "beta";
+  if (plan.baseUrl !== baseUrl || plan.prefix !== prefix || (plan.channel === "beta") !== betaDestination) {
     throw new Error("Release destination changed since planning");
   }
   const regenerated = createPlan({
     ref: plan.sourceSha,
     appVersion: plan.appVersion,
+    betaBuildNumber: plan.betaBuildNumber,
     branch: plan.branch,
     baseUrl: plan.baseUrl,
     prefix: plan.prefix,

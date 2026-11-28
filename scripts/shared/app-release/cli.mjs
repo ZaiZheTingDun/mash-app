@@ -26,6 +26,7 @@ function writeReleasePlan(planFile) {
   const plan = createPlan({
     ref: process.env.SOURCE_REF,
     appVersion: process.env.APP_VERSION,
+    betaBuildNumber: process.env.RELEASE_CHANNEL === "beta" ? process.env.GITHUB_RUN_NUMBER ?? "" : undefined,
     branch: process.env.DEFAULT_BRANCH,
     toolingSha: process.env.GITHUB_SHA,
     baseUrl: process.env.RELEASE_BASE_URL,
