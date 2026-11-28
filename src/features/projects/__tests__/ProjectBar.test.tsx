@@ -30,6 +30,7 @@ describe("ProjectBar", () => {
     { id: "saber", label: "剑阶冠位", servantClass: "Saber", roles: [], cardPriorityEnabled: true, autoOrderChangeRoles: [], validationMessage: "" },
     { id: "lancer", label: "枪阶冠位", servantClass: "Lancer", roles: [], cardPriorityEnabled: false, autoOrderChangeRoles: [], validationMessage: "" },
     { id: "rider", label: "骑阶冠位", servantClass: "Rider", roles: [], cardPriorityEnabled: false, autoOrderChangeRoles: [], validationMessage: "" },
+    { id: "caster", label: "术阶冠位", servantClass: "Caster", roles: [{ role: "main", label: "主", required: true }, { role: "deputy", label: "副", required: false }], cardPriorityEnabled: false, autoOrderChangeRoles: ["main"], validationMessage: "术阶戴冠战需要选择主冠位，副冠位可选" },
     { id: "assassin", label: "杀阶冠位", servantClass: "Assassin", roles: [{ role: "main", label: "主", required: true }, { role: "deputy", label: "副", required: false }], cardPriorityEnabled: false, autoOrderChangeRoles: ["main"], validationMessage: "杀阶戴冠战需要选择主冠位，副冠位可选" },
     { id: "archer", label: "弓阶冠位", servantClass: "Archer", roles: [{ role: "main", label: "主", required: true }, { role: "deputy", label: "副", required: false }], cardPriorityEnabled: false, autoOrderChangeRoles: ["main"], validationMessage: "弓阶戴冠战需要选择主冠位，副冠位可选" },
     { id: "berserker", label: "狂阶冠位", servantClass: "Berserker", roles: [], cardPriorityEnabled: true, autoOrderChangeRoles: [], validationMessage: "" },
@@ -375,7 +376,10 @@ describe("ProjectBar", () => {
     expect(onCreateProject).toHaveBeenCalledWith("队伍 2", true, "assassin", null);
   });
 
-  it("creates an archer grand project from the create dialog", async () => {
+  it.each([
+    { id: "archer", label: "弓阶冠位" },
+    { id: "caster", label: "术阶冠位" },
+  ])("creates a $id grand project from the create dialog", async ({ id, label }) => {
     const user = userEvent.setup();
     const onCreateProject = vi.fn();
     renderProjectBar({ onCreateProject });
@@ -385,10 +389,10 @@ describe("ProjectBar", () => {
     await user.click(await screen.findByRole("combobox", { name: "队伍模式" }));
     await user.click(await screen.findByRole("option", { name: "戴冠战模式" }));
     await user.click(screen.getByRole("combobox", { name: "冠位职阶" }));
-    await user.click(await screen.findByRole("option", { name: "弓阶冠位" }));
+    await user.click(await screen.findByRole("option", { name: label }));
     await user.click(screen.getByRole("button", { name: "新建" }));
 
-    expect(onCreateProject).toHaveBeenCalledWith("队伍 2", true, "archer", null);
+    expect(onCreateProject).toHaveBeenCalledWith("队伍 2", true, id, null);
   });
 
   it("selects Extra group first and then its stage attribute", async () => {

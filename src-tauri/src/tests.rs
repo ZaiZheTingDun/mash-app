@@ -1245,17 +1245,19 @@ fn project_grand_class_round_trips_as_camel_case() {
 }
 
 #[test]
-fn archer_project_round_trips() {
-    let json = serde_json::json!({
-        "id": "abc",
-        "name": "Grand",
-        "grandClass": "archer",
-    });
-    let project: Project = serde_json::from_value(json).unwrap();
-    assert_eq!(project.grand_class, GrandClass::Archer);
+fn archer_and_caster_projects_round_trip() {
+    for (class, wire) in [
+        (GrandClass::Archer, "archer"),
+        (GrandClass::Caster, "caster"),
+    ] {
+        let project = new_project("Grand".into(), true, class);
+        let serialized = serde_json::to_value(&project).unwrap();
+        assert_eq!(serialized["grandClass"], wire);
 
-    let serialized = serde_json::to_value(&project).unwrap();
-    assert_eq!(serialized["grandClass"], serde_json::json!("archer"));
+        let restored: Project = serde_json::from_value(serialized).unwrap();
+        assert!(restored.advanced_mode);
+        assert_eq!(restored.grand_class, class);
+    }
 }
 
 #[test]

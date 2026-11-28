@@ -3393,26 +3393,28 @@ fn grand_auto_order_change_targets_front_servant_with_most_cards() {
         command_card(3, Some(30), Some("a"), None),
         command_card(4, Some(10), Some("b"), None),
     ];
-    let action = grand_auto_order_change_action(
-        &cards,
-        &[Some(10), Some(20), Some(30)],
-        &[false, false, false],
-        &[grand_config_at(4, 99, "buster", "damage")],
-        GrandClass::Saber,
-    )
-    .unwrap();
+    for grand_class in [GrandClass::Saber, GrandClass::Caster] {
+        let action = grand_auto_order_change_action(
+            &cards,
+            &[Some(10), Some(20), Some(30)],
+            &[false, false, false],
+            &[grand_config_at(4, 99, "buster", "damage")],
+            grand_class,
+        )
+        .unwrap();
 
-    match action {
-        Action::Equipment {
-            skill,
-            order_change: Some(order_change),
-            ..
-        } => {
-            assert_eq!(skill.as_deref(), Some("skill_3"));
-            assert_eq!(order_change.front.as_deref(), Some("servant_1"));
-            assert_eq!(order_change.back.as_deref(), Some("servant_5"));
+        match action {
+            Action::Equipment {
+                skill,
+                order_change: Some(order_change),
+                ..
+            } => {
+                assert_eq!(skill.as_deref(), Some("skill_3"));
+                assert_eq!(order_change.front.as_deref(), Some("servant_1"));
+                assert_eq!(order_change.back.as_deref(), Some("servant_5"));
+            }
+            _ => panic!("expected auto Order Change action"),
         }
-        _ => panic!("expected auto Order Change action"),
     }
 }
 
@@ -5001,6 +5003,7 @@ fn extra_grand_dual_np_prefers_same_color_and_main_deputy_order() {
         GrandClass::Extra1Fire,
         GrandClass::Assassin,
         GrandClass::Archer,
+        GrandClass::Caster,
     ] {
         let picks = extra_picks(
             grand_class,
@@ -5026,6 +5029,7 @@ fn extra_grand_main_np_prefers_same_color_brave_chain_before_fallback() {
         GrandClass::Extra2Wind,
         GrandClass::Assassin,
         GrandClass::Archer,
+        GrandClass::Caster,
     ] {
         let picks = extra_picks(
             grand_class,
@@ -5052,6 +5056,7 @@ fn extra_earth_without_optional_single_skips_single_related_rules() {
         GrandClass::Extra1Earth,
         GrandClass::Assassin,
         GrandClass::Archer,
+        GrandClass::Caster,
     ] {
         let picks = extra_picks(
             grand_class,
@@ -5075,6 +5080,7 @@ fn extra_filler_prefers_main_then_deputy_then_other_and_b_a_q() {
         GrandClass::Extra2Water,
         GrandClass::Assassin,
         GrandClass::Archer,
+        GrandClass::Caster,
     ] {
         let picks = extra_picks(
             grand_class,

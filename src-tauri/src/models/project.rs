@@ -109,6 +109,7 @@ pub enum GrandClass {
     Archer,
     Lancer,
     Rider,
+    Caster,
     Assassin,
     Berserker,
     Extra1Fire,
@@ -118,11 +119,12 @@ pub enum GrandClass {
 }
 
 impl GrandClass {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Saber,
         Self::Archer,
         Self::Lancer,
         Self::Rider,
+        Self::Caster,
         Self::Assassin,
         Self::Berserker,
         Self::Extra1Fire,
