@@ -6,6 +6,7 @@ mod craft_essence_enhancement_runner;
 mod device_operation;
 mod enhancement_runner;
 mod formation_share;
+mod mcp;
 mod friend_point_summon_runner;
 mod models;
 mod operation_log;
@@ -17,6 +18,8 @@ mod runner;
 mod screen;
 mod server;
 mod storage;
+#[cfg(any(dev, test))]
+mod telemetry;
 mod touch;
 
 #[cfg(test)]
@@ -55,6 +58,9 @@ pub(crate) use paths::*;
 // ---------------------------------------------------------------------------
 
 pub fn run() {
+    #[cfg(dev)]
+    let mut telemetry = telemetry::init();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
@@ -97,6 +103,7 @@ pub fn run() {
             app.manage(Mutex::new(CraftEssenceEnhancementRunnerHandle::new_idle()));
             app.manage(Mutex::new(FriendPointSummonRunnerHandle::new_idle()));
             app.manage(DeviceOperationCoordinator::default());
+            app.manage(mcp::McpServerState::default());
             app.manage(packet_capture::ResponseStore::default());
             app.manage(packet_capture::AuthorizationStore::default());
             app.manage(packet_capture::CaptureTargetStore::new(
@@ -116,6 +123,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            mcp::get_mcp_server_status,
+            mcp::start_mcp_server,
+            mcp::set_mcp_battle_permission,
+            mcp::stop_mcp_server,
+            mcp::copy_mcp_client_config,
             commands::packet_capture::install_capture_certificate,
             commands::packet_capture::configure_packet_capture,
             commands::packet_capture::start_packet_capture,
@@ -302,8 +314,16 @@ pub fn run() {
             commands::debug::warm_sidecar,
             commands::catalog::get_servant_metadata,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(move |_, event| {
+            #[cfg(dev)]
+            if matches!(event, tauri::RunEvent::Exit) {
+                drop(telemetry.take());
+            }
+            #[cfg(not(dev))]
+            let _ = event;
+        });
 }
 
 #[cfg(test)]
