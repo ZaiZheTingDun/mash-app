@@ -5,12 +5,15 @@ use crate::automation_error::{AutomationResult, AutomationResultExt};
 mod actions;
 mod ap_recovery;
 mod attack;
+#[cfg(dev)]
+mod battle_trace;
 mod config;
 mod coords;
 mod diagnostics;
 mod engine;
 mod fault_injection;
 mod grand;
+mod interlude;
 mod party;
 mod prebattle;
 mod rank_up_quest;
@@ -28,6 +31,7 @@ use config::GrandServantRuntimeConfig;
 pub use config::*;
 pub(crate) use coords::*;
 pub(crate) use grand::*;
+use interlude::InterludeRuntime;
 pub(crate) use party::*;
 pub(crate) use rank_up_quest::*;
 pub(crate) use results::*;
@@ -63,6 +67,29 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::Emitter;
+
+#[cfg(dev)]
+macro_rules! battle_span {
+    ($runner:expr, $name:literal $(, $($fields:tt)+)?) => {
+        match $runner.battle_trace.parent_span() {
+            Some(parent) => tracing::info_span!(
+                target: crate::telemetry::BATTLE_TARGET, parent: &parent, $name $(, $($fields)+)?
+            ),
+            None => tracing::Span::none(),
+        }
+    };
+}
+#[cfg(dev)]
+use battle_span;
+
+macro_rules! battle_step {
+    ($runner:expr, $name:literal, $operation:expr) => {{
+        #[cfg(dev)]
+        let _span = battle_span!($runner, $name).entered();
+        $operation
+    }};
+}
+use battle_step;
 
 /// Poll cadence for `wait_for_attack_button` while a skill animation
 /// (cut-in, NP charge effect, etc.) is hiding the attack button.
@@ -116,6 +143,7 @@ pub struct Runner {
     sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
     config: RunConfig,
     rank_up_quest: Option<RankUpQuestRuntime>,
+    interlude: Option<InterludeRuntime>,
     scenes: Vec<BattleScene>,
     advanced_mode: bool,
     advanced_scenes: Vec<AdvancedBattleScene>,
@@ -182,12 +210,15 @@ pub struct Runner {
     servants_placed: Vec<u32>,
     // Battle progress tracking
     battle: BattleState,
+    #[cfg(dev)]
+    battle_trace: battle_trace::BattleTrace,
     /// Exact three-card chain last submitted on the Attack screen. Kept until
     /// the next submission so a stuck partial selection can return to Battle
     /// and replay the same targets without repeating command-card/NP CV.
     last_attack_plan: Option<AttackRetryPlan>,
     completed_mission_runs: u32,
     ap_recovery_usage: BattleRunApRecoveryUsage,
+    progress: Arc<Mutex<BattleRunProgressEvent>>,
     pending_ap_recovery_item: Option<ApRecoveryItem>,
     run_recorder: Option<BattleRunRecorder>,
     last_run_statistics_checkpoint: Instant,
@@ -226,14 +257,17 @@ impl Runner {
         server: Server,
         sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
         run_recorder: Option<BattleRunRecorder>,
+        progress: Arc<Mutex<BattleRunProgressEvent>>,
         team_verification: Arc<Mutex<TeamVerificationControl>>,
         team_check_targets: Vec<TeamCheckTarget>,
         mystic_code_name: Option<String>,
+        #[cfg(dev)] run_id: uuid::Uuid,
     ) -> Self {
         let (screen_w, screen_h) = screen_size.unwrap_or((DEFAULT_W, DEFAULT_H));
         let (frame_w, frame_h) = frame_size.unwrap_or((DEFAULT_FRAME_W, DEFAULT_FRAME_H));
         let touch = touch::build(&adb, &sidecar, &app_handle, (screen_w, screen_h));
         let rank_up_quest = config.rank_up_quest.clone().map(RankUpQuestRuntime::new);
+        let interlude = config.interlude.map(InterludeRuntime::new);
         Self {
             diagnostic_adb: adb,
             touch,
@@ -241,6 +275,7 @@ impl Runner {
             sidecar_cache,
             config,
             rank_up_quest,
+            interlude,
             scenes,
             advanced_mode,
             advanced_scenes,
@@ -269,9 +304,12 @@ impl Runner {
             support_level_progress: SupportLevelPanelProgress::default(),
             servants_placed: Vec::new(),
             battle: BattleState::new(),
+            #[cfg(dev)]
+            battle_trace: battle_trace::BattleTrace::new(run_id),
             last_attack_plan: None,
             completed_mission_runs: 0,
             ap_recovery_usage: BattleRunApRecoveryUsage::default(),
+            progress,
             pending_ap_recovery_item: None,
             run_recorder,
             last_run_statistics_checkpoint: Instant::now(),

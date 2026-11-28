@@ -15,5 +15,9 @@
     "noUnusedParameters": true,
     "skipLibCheck": true
   },
-  "include": ["scripts/shared/runtime-release.ts", "scripts/__tests__/runtime-release.test.ts"]
+  "include": [
+    "scripts/shared/runtime-release.ts",
+    "scripts/shared/app-release/beta-retention.ts",
+    "scripts/__tests__/runtime-release.test.ts"
+  ]
 }

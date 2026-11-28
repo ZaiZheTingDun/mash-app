@@ -8,6 +8,7 @@ const manifestPath = "src-tauri/resources/runtime-manifest.json";
 const read = file => fs.readFileSync(file, "utf8");
 const writeJson = (file, value) => fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", windowsHide: true }).trim();
+export const betaVersionPattern = /^\d+\.\d+\.\d+-beta\.[1-9]\d*$/;
 export function validateVersion(version) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`Version must look like x.y.z: ${version}`);
 }
@@ -40,8 +41,12 @@ export function readVersions(platform) {
   return { app: value("app", "version"), runtimes,
     ...(platform ? { runtime: runtimes[platform] ?? "" } : {}) };
 }
-export function updateVersion(kind, version, platform) {
-  validateVersion(version);
+export function updateVersion(kind, version, platform, { beta = false } = {}) {
+  if (beta) {
+    if (kind !== "app" || !betaVersionPattern.test(version)) throw new Error("Invalid app beta version");
+  } else {
+    validateVersion(version);
+  }
   if (!["app", "runtime"].includes(kind)) throw new Error(`Unknown version kind: ${kind}`);
   if (kind === "runtime") validatePlatform(platform);
   const section = kind === "app" ? "app" : kind === "runtime" ? "mash_cv.runtime" : "mash_cv";

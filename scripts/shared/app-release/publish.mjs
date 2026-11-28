@@ -3,11 +3,18 @@ import os from "node:os";
 import path from "node:path";
 import { digest, publishImmutable } from "../release-artifacts.mjs";
 import { compareVersions, mergeUpdaterManifest } from "../updater-manifest.mjs";
-import { readJson, writeJson, objectKeyFromUrl, createR2Client } from "./common.mjs";
+import {
+  readJson, writeJson, objectKeyFromUrl, createR2Client, releaseVersionsPrefix, channelKey,
+} from "./common.mjs";
 import { verifySignature, validateFile } from "./candidate.mjs";
+import { pruneBetaReleases } from "./beta-retention.ts";
+
+function versionPrefix(plan) {
+  return `${releaseVersionsPrefix(plan)}v${plan.appVersion}/`;
+}
 
 function artifactKey(plan, platform, name) {
-  return `${plan.prefix}/releases/versions/v${plan.appVersion}/${platform}/${name}`;
+  return `${versionPrefix(plan)}${platform}/${name}`;
 }
 
 async function uploadBuildArtifacts(receipt, directory, aws) {
@@ -32,15 +39,22 @@ function verifyR2Download(aws, key, sha256, directory) {
 }
 
 export async function uploadRelease(receipt, directory, aws = createR2Client()) {
+  const { plan } = receipt;
   const workDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "mash-upload-"));
   try {
-    for (const runtime of Object.values(receipt.plan.runtimes)) {
-      const key = objectKeyFromUrl(runtime.runtimeUrl, receipt.plan.baseUrl);
+    if (plan.channel === "beta") {
+      const current = readObject(aws, channelKey(plan, "beta"), workDirectory);
+      if (current && compareVersions(current.document.version, plan.appVersion) > 0) {
+        throw new Error(`Beta ${plan.appVersion} has been superseded by ${current.document.version}`);
+      }
+    }
+    for (const runtime of Object.values(plan.runtimes)) {
+      const key = objectKeyFromUrl(runtime.runtimeUrl, plan.baseUrl);
       verifyR2Download(aws, key, runtime.runtimeSha256, workDirectory);
     }
     await uploadBuildArtifacts(receipt, directory, aws);
     const releaseRecord = path.join(directory, "app-release.json");
-    const releaseKey = `${receipt.plan.prefix}/releases/versions/v${receipt.plan.appVersion}/release.json`;
+    const releaseKey = `${versionPrefix(plan)}release.json`;
     await publishImmutable(releaseRecord, releaseKey, { aws });
   } finally {
     fs.rmSync(workDirectory, { recursive: true, force: true });
@@ -94,29 +108,27 @@ function buildUpdaterManifest(receipt, directory, signatureVerifier) {
     validateFile(`${updaterFile}.sig`, signature);
     signatureVerifier(updaterFile, `${updaterFile}.sig`, plan.publicKeys[build.platform]);
     manifest.platforms[build.platform] = {
-      url: `${plan.baseUrl}/${artifactKey(plan, build.platform, updater.name)}`,
+      url: `${plan.baseUrl}/${artifactKey(plan, build.platform, encodeURIComponent(updater.name))}`,
       signature: fs.readFileSync(`${updaterFile}.sig`, "utf8").trim(),
     };
   }
   return manifest;
 }
 
-function prepareChannelUpdates(plan, manifest, aws, workDirectory) {
-  return ["stable", "windows-stable"].map((channel) => {
-    const key = `${plan.prefix}/releases/${channel}/latest.json`;
-    const previous = readObject(aws, key, workDirectory);
-    for (const [target, artifact] of Object.entries(manifest.platforms)) {
-      mergeUpdaterManifest(
-        { version: manifest.version, pubDate: manifest.pub_date, target, ...artifact },
-        null,
-        previous?.document,
-      );
-    }
-    if (previous && !previous.etag) {
-      throw new Error("Missing channel ETag");
-    }
-    return { key, previous };
-  });
+function prepareChannelUpdate(plan, channel, manifest, aws, workDirectory) {
+  const key = channelKey(plan, channel);
+  const previous = readObject(aws, key, workDirectory);
+  for (const [target, artifact] of Object.entries(manifest.platforms)) {
+    mergeUpdaterManifest(
+      { version: manifest.version, pubDate: manifest.pub_date, target, ...artifact },
+      null,
+      previous?.document,
+    );
+  }
+  if (previous && !previous.etag) {
+    throw new Error("Missing channel ETag");
+  }
+  return { key, previous };
 }
 
 function prepareInstallerUpdates(receipt, directory, aws) {
@@ -203,13 +215,23 @@ export async function promoteRelease(
     const manifest = buildUpdaterManifest(receipt, directory, signatureVerifier);
     const manifestFile = path.join(workDirectory, "version.json");
     writeJson(manifestFile, manifest);
+    const betaChannel = plan.channel === "beta"
+      ? prepareChannelUpdate(plan, "beta", manifest, aws, workDirectory)
+      : null;
     await publishImmutable(
       manifestFile,
-      `${plan.prefix}/releases/versions/v${plan.appVersion}/latest.json`,
+      `${versionPrefix(plan)}latest.json`,
       { aws },
     );
+    if (betaChannel) {
+      updateChannel({ manifest, manifestFile, channel: betaChannel, aws, workDirectory });
+      pruneBetaReleases(aws, releaseVersionsPrefix(plan), plan.appVersion);
+      return;
+    }
     // Validate every existing pointer before changing the first mutable object.
-    const channels = prepareChannelUpdates(plan, manifest, aws, workDirectory);
+    const channels = ["stable", "windows-stable"].map((channel) =>
+      prepareChannelUpdate(plan, channel, manifest, aws, workDirectory),
+    );
     const downloads = prepareInstallerUpdates(receipt, directory, aws);
     for (const { installer, localFile } of downloads) {
       await publishImmutable(localFile, `${plan.prefix}/downloads/versions/${installer.name}`, {

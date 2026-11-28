@@ -25,6 +25,14 @@ CV 识别代码随 App 内置；只有 Python 解释器、原生依赖和 OCR �
 
 CI 的 runtime 下载、产物回读、通道和直接下载入口校验统一走 R2 API，不把 runner 对公开 CDN 的访问结果作为发布门槛。App 清单与安装包下载地址继续使用公开 CDN；API 校验确认存储内容一致，不证明每个用户的 CDN 访问结果。
 
+### Beta 自动发布
+
+合并到 `main` 后，[App release](../.github/workflows/app-release.yml) 会按对应的提交排队构建 Mash Beta。版本号在该提交的 App 版本后直接加上 `-beta.<GitHub Actions 运行编号>`，例如 `0.33.0-beta.148`。无需准备 Beta 更新说明或合并版本同步 PR。
+
+Windows x64 和 macOS Apple Silicon 都通过现有的测试、CV runtime 兼容性检查和更新包签名校验后，流水线创建 `beta/v<version>` 标签和 GitHub 预发行版。首次从预发行版下载安装，后续由 Beta 检查 `releases/beta/latest.json`。Beta 图标在 Mash 原图上叠加 `BETA` 标记，并使用独立的 App 标识和数据目录。首次启动时需要单独下载资源和 CV runtime。
+
+R2 上的 Beta 产物位于 `<R2_PREFIX>/releases/beta/versions/`。新清单写入并回读验证后，流水线保留当前版本和最近两个完整的旧版本，清理其余 Beta 版本目录及残留文件。若清理失败，可重试发布 job，或由下一次成功发布继续清理。GitHub 预发行版及其附件继续保留。
+
 ## 发布入口
 
 ### 独立 CV runtime 流水线

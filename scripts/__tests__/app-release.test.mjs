@@ -76,6 +76,7 @@ function createReleaseFixture(t) {
     JSON.stringify({
       version: "1.0.0",
       productName: "Mash",
+      identifier: "com.xiaotongx.mash",
       plugins: { updater: { pubkey: "mac-public-key" } },
     }),
   );
@@ -123,16 +124,17 @@ function createReleaseFixture(t) {
   };
   const build = (prepared) => {
     const builds = path.join(directory, "builds");
+    const { productName, appVersion } = prepared.plan;
     for (const platform of platforms) {
       const bundle = "src-tauri/target/release/bundle";
       const updater =
         platform === "windows-x86_64"
-          ? `${bundle}/nsis/Mash_1.1.0_x64-setup.exe`
-          : `${bundle}/macos/Mash.app.tar.gz`;
+          ? `${bundle}/nsis/${productName}_${appVersion}_x64-setup.exe`
+          : `${bundle}/macos/${productName}.app.tar.gz`;
       write(updater, `tested updater ${platform}`);
       write(`${updater}.sig`, `signature ${platform}`);
       if (platform === "darwin-aarch64") {
-        write(`${bundle}/dmg/Mash_1.1.0_aarch64.dmg`, "tested DMG");
+        write(`${bundle}/dmg/${productName}_${appVersion}_aarch64.dmg`, "tested DMG");
       }
       const report = {
         platform,
@@ -147,8 +149,8 @@ function createReleaseFixture(t) {
     }
     return builds;
   };
-  const assembled = () => {
-    const prepared = prepare();
+  const assembled = (plan) => {
+    const prepared = prepare(plan);
     const builds = build(prepared);
     return assemble(prepared, builds, candidate, () => {});
   };
@@ -303,6 +305,63 @@ test("release planning emits pinned job outputs and fails immediately for a bloc
   assert.match(blocked.stderr, /Release plan is blocked:.*CHANGELOG.md/);
   assert.equal(JSON.parse(fs.readFileSync(planFile, "utf8")).ready, false);
   assert.match(fs.readFileSync(summaryFile, "utf8"), /BLOCKED/);
+});
+
+test("a Beta run uses its source and build number, with a separate app identity and update feed", (t) => {
+  const release = createReleaseFixture(t);
+  const changelog = "# Changelog\n\n## 未发布\n\n## v1.0.0 - 2026-10-15\n\n- Old release\n";
+  release.write("CHANGELOG.md", changelog);
+  release.commit();
+  release.git("tag", "v2.0.0");
+  const sourceSha = release.git("rev-parse", "HEAD");
+  const planFile = path.join(release.directory, "beta-plan.json");
+  const env = { ...release.env, RELEASE_CHANNEL: "beta" };
+  execFileSync(process.execPath, [fileURLToPath(new URL("../shared/app-release.mjs", import.meta.url)), "plan", planFile], {
+    env: { ...env, SOURCE_REF: sourceSha, GITHUB_SHA: sourceSha, DEFAULT_BRANCH: "main", GITHUB_RUN_NUMBER: "12" },
+    stdio: "pipe",
+  });
+  const plan = JSON.parse(fs.readFileSync(planFile, "utf8"));
+  assert.equal(plan.sourceSha, sourceSha);
+  assert.equal(plan.appVersion, "1.0.0-beta.12");
+  assert.equal(plan.channel, "beta");
+  assert.doesNotThrow(() => validatePlan(plan, env));
+  assert.throws(() => validatePlan(plan, release.env), /destination changed/);
+
+  const receipt = release.assembled(plan);
+  const betaConfig = JSON.parse(fs.readFileSync("src-tauri/tauri.beta.conf.json", "utf8"));
+  assert.deepEqual(betaConfig, {
+    identifier: "com.xiaotongx.mash.beta",
+    productName: "Mash Beta",
+    mainBinaryName: "mash-beta",
+    bundle: {
+      icon: [
+        "icons/beta/32x32.png",
+        "icons/beta/128x128.png",
+        "icons/beta/128x128@2x.png",
+        "icons/beta/icon.icns",
+        "icons/beta/icon.ico",
+      ],
+      windows: { nsis: { installerIcon: "icons/beta/icon.ico", uninstallerIcon: "icons/beta/icon.ico" } },
+    },
+    plugins: { updater: { endpoints: ["https://example.invalid/mash/releases/beta/latest.json"] } },
+  });
+  for (const icon of betaConfig.bundle.icon) {
+    assert.ok(fs.statSync(new URL(`../../src-tauri/${icon}`, import.meta.url)).size > 0, icon);
+  }
+  assert.match(fs.readFileSync("src-tauri/Cargo.lock", "utf8"), /version = "1\.0\.0-beta\.12"/);
+  assert.equal(fs.readFileSync("CHANGELOG.md", "utf8"), changelog);
+  assert.throws(() => syncMetadata(receipt), /release snapshot/);
+
+  const remote = path.join(release.directory, "remote.git");
+  release.git("init", "--bare", "--quiet", remote);
+  release.git("remote", "add", "origin", remote);
+  publishTags(receipt);
+  assert.equal(release.git("rev-parse", "beta/v1.0.0-beta.12"), receipt.releaseSha);
+  assert.equal(release.git("tag", "--list", "v1.0.0-beta.12"), "");
+  release.git("checkout", "--detach", sourceSha);
+  const retry = release.plan({ ref: sourceSha, toolingSha: sourceSha, betaBuildNumber: "12", createdAt: undefined });
+  assert.deepEqual(retry, plan);
+  assert.equal(release.prepare(retry).releaseSha, receipt.releaseSha);
 });
 
 test("joint preparation embeds the tested CV bytes and makes a deterministic, fetchable release commit", (t) => {
@@ -464,6 +523,14 @@ function fakeStore() {
   const aws = (args) => {
     const key = args[args.indexOf("--key") + 1];
     calls.push({ operation: args[1], key, args });
+    if (args[1] === "list-objects-v2") {
+      const prefix = args[args.indexOf("--prefix") + 1];
+      return JSON.stringify({ Contents: [...objects.keys()].filter(key => key.startsWith(prefix)).map(Key => ({ Key })) });
+    }
+    if (args[1] === "delete-object") {
+      objects.delete(key);
+      return "";
+    }
     const object = objects.get(key);
     if (args[1] === "head-object") {
       if (!object) {
@@ -493,6 +560,70 @@ function fakeStore() {
   };
   return { objects, calls, aws, seed };
 }
+
+test("Beta publication retains the three newest complete R2 versions after the feed switches", async (t) => {
+  const release = createReleaseFixture(t);
+  const receipt = release.assembled(release.plan({ betaBuildNumber: "12" }));
+  const store = fakeStore();
+  for (const [platform, runtime] of Object.entries(receipt.plan.runtimes)) {
+    store.seed(new URL(runtime.runtimeUrl).pathname.slice(1), `runtime ${platform}`);
+  }
+  const feed = "mash/releases/beta/latest.json";
+  const versions = "mash/releases/beta/versions/";
+  const stable = "mash/releases/stable/latest.json";
+  const downloads = "mash/downloads/latest/Mash_x64-setup.exe";
+  store.seed(stable, "stable manifest");
+  store.seed(downloads, "stable installer");
+  const previous = JSON.stringify({ version: "1.0.0-beta.10", platforms: {} });
+  store.seed(feed, previous);
+  const seedVersion = (version, complete) => {
+    store.seed(`${versions}v${version}/windows-x86_64/installer.exe`, "old installer");
+    if (complete) store.seed(`${versions}v${version}/latest.json`, JSON.stringify({ version }));
+  };
+  seedVersion("1.0.0-beta.10", true);
+  seedVersion("1.0.0-beta.9", true);
+  seedVersion("1.0.0-beta.8", true);
+  seedVersion("1.0.0-beta.11", false);
+  seedVersion("1.0.0", true);
+
+  await uploadRelease(receipt, release.candidate, store.aws);
+  await assert.rejects(promoteRelease(receipt, release.candidate, (args) => {
+    const key = args[args.indexOf("--key") + 1];
+    if (args[1] === "put-object" && key === feed) throw new Error("feed write failed");
+    return store.aws(args);
+  }, () => {}), /feed write failed/);
+  assert.equal(store.objects.get(feed).bytes.toString(), previous);
+  assert.ok(!store.calls.some(({ operation }) => operation === "delete-object"));
+
+  const promote = (aws = store.aws) => promoteRelease(receipt, release.candidate, aws, () => {});
+  const expiredInstaller = `${versions}v1.0.0-beta.8/windows-x86_64/installer.exe`;
+  await assert.rejects(promote((args) => {
+    if (args[1] === "delete-object" && args.at(-1) === expiredInstaller) throw new Error("R2 delete interrupted");
+    return store.aws(args);
+  }), /R2 delete interrupted/);
+  assert.equal(JSON.parse(store.objects.get(feed).bytes).version, "1.0.0-beta.12");
+  assert.ok(!store.objects.has(`${versions}v1.0.0-beta.8/latest.json`));
+
+  await promote();
+  await promote();
+  const changed = store.calls.filter(({ operation }) => ["put-object", "delete-object"].includes(operation));
+  assert.ok(changed.every(({ key }) => key === feed || key.startsWith(versions)));
+  const published = JSON.parse(store.objects.get(feed).bytes);
+  assert.deepEqual(Object.keys(published.platforms), platforms);
+  for (const { url } of Object.values(published.platforms)) {
+    assert.match(url, /Mash%20Beta/);
+    assert.ok(store.objects.has(decodeURIComponent(new URL(url).pathname.slice(1))));
+  }
+  assert.deepEqual(new Set([...store.objects.keys()].filter(key => key.startsWith(versions))
+    .map(key => key.slice(versions.length).split("/")[0])), new Set([
+    "v1.0.0-beta.9", "v1.0.0-beta.10", "v1.0.0-beta.12", "v1.0.0",
+  ]));
+
+  store.seed(feed, JSON.stringify({ version: "1.0.0-beta.13", platforms: {} }));
+  await assert.rejects(uploadRelease(receipt, release.candidate, store.aws), /superseded/);
+  await assert.rejects(promote(), /newer release/);
+  assert.equal(JSON.parse(store.objects.get(feed).bytes).version, "1.0.0-beta.13");
+});
 
 test("uploads verify runtime and immutable artifact bytes through R2 without public downloads", async (t) => {
   const release = createReleaseFixture(t);
@@ -719,6 +850,17 @@ test("GitHub draft verification reuses matching assets and never clobbers confli
     calls.some((args) => args.includes("--clobber")),
     false,
   );
+
+  release.git("checkout", "--detach", prepared.plan.sourceSha);
+  const beta = release.assembled(release.plan({ betaBuildNumber: "7" }));
+  publishGithub(beta, release.candidate, gh);
+  const betaTag = "beta/v1.0.0-beta.7";
+  assert.equal(releases.get(betaTag).isDraft, false);
+  for (const command of ["create", "edit"]) {
+    const args = calls.find((args) => args[1] === command && args[2] === betaTag);
+    assert.ok(args.includes("--prerelease"));
+    assert.ok(args.includes("--latest=false"));
+  }
 });
 
 test("release tags never move; the generated metadata commit can be synchronized once", (t) => {

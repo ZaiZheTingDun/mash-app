@@ -1245,6 +1245,20 @@ fn project_grand_class_round_trips_as_camel_case() {
 }
 
 #[test]
+fn archer_project_round_trips() {
+    let json = serde_json::json!({
+        "id": "abc",
+        "name": "Grand",
+        "grandClass": "archer",
+    });
+    let project: Project = serde_json::from_value(json).unwrap();
+    assert_eq!(project.grand_class, GrandClass::Archer);
+
+    let serialized = serde_json::to_value(&project).unwrap();
+    assert_eq!(serialized["grandClass"], serde_json::json!("archer"));
+}
+
+#[test]
 fn lancer_project_roles_round_trip_and_normalize_single_before_aoe() {
     let mut project = new_project("Lancer".to_string(), true, GrandClass::Lancer);
     project.slots[0].servant_id = Some(10);
@@ -1847,8 +1861,12 @@ fn build_zip_with_options(entries: &[(&str, &[u8], Option<u32>)]) -> Vec<u8> {
             let options = unix_permissions.map_or(SimpleFileOptions::default(), |mode| {
                 SimpleFileOptions::default().unix_permissions(mode)
             });
-            writer.start_file(name, options).unwrap();
-            writer.write_all(contents).unwrap();
+            if name.ends_with('/') {
+                writer.add_directory(*name, options).unwrap();
+            } else {
+                writer.start_file(name, options).unwrap();
+                writer.write_all(contents).unwrap();
+            }
         }
         writer.finish().unwrap();
     }
@@ -1863,6 +1881,7 @@ fn import_asset_bundle_from_zip_path_accepts_assets_wrapper() {
         &zip_path,
         build_zip(&[
             ("assets/assets-version.json", br#"{"version":2}"#),
+            ("assets/servants/1/", b""),
             ("assets/servants/1/narrow_servant_4.png", b"portrait"),
             ("assets/ces/2/card_ce.png", b"ce"),
         ]),
@@ -3762,6 +3781,7 @@ fn advanced_battle_scene_round_trips_rule_groups_and_actions() {
         turns: vec![
             AdvancedBattleTurn {
                 id: "turn_1".into(),
+                grand_card_strategy: None,
                 actions: vec![Action::Equipment {
                     id: "eq_start".into(),
                     skill: Some("skill_2".into()),
@@ -3774,6 +3794,7 @@ fn advanced_battle_scene_round_trips_rule_groups_and_actions() {
             },
             AdvancedBattleTurn {
                 id: "turn_2".into(),
+                grand_card_strategy: None,
                 actions: Vec::new(),
             },
         ],
