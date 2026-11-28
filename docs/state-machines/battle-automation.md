@@ -45,6 +45,7 @@ stateDiagram-v2
 
 - 显式设置 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` 后，首次成功点击开始任务或从战斗页面接管时创建 `battle.run`。同一周回的 `support.search` 和 `battle.run` 可通过 `run_id` 与 `quest_index` 对照。
 - 开始任务补点留在同一加载 span。选卡重试留在同一 `battle.turn`，每次成功提交记录实际卡序。页面检测、Runner 等待和 sidecar 请求分别计时。
+- `battle.recognize_cards` 下的 `battle.sidecar` 记录指令卡识别请求在 Rust 端的往返耗时。按 `await_card_presentation` 和 `include_critical_chance` 对照等待卡面与读取暴击率的请求，按 `owner_candidate_count` 和 `owner_matching_requested` 对照从者匹配的请求。各开关来自 Rust 发出的识别请求，耗时为整次往返。
 - 首次确认进入结算页时结束战斗 trace。取消、失败、超时和离页有各自的结果。加载期间的页面观察由现有加载状态确认，战斗中的临时 `Unknown` 保留在当前阶段。
 
 ### 开始任务
@@ -68,6 +69,8 @@ stateDiagram-v2
 - 恢复时重置加载等待计时和连续确认计数，保留开始按钮点击次数上限；不复用暂停前截图。
 
 ### 攻击提交与恢复
+
+首次通过实时帧读取指令卡时，CV 等待普通卡翻正及宝具入场。卡面探测超时则使用最新帧，继续既有的卡面完整性和从者归属检查。各普通卡的从者匹配并行执行，按卡位顺序返回。暴击率只在会使用该数值的策略或调试请求中识别。
 
 - 提交三次攻击后，等待期间每隔至少 1 秒点击战斗跳过区，跳过可略过的阵亡等动画；沿用带随机偏移的点击入口。`Battle` 的攻击按钮尚未恢复或画面暂为 `Unknown` 时继续；攻击按钮恢复即停止，不等待 HUD 读取完成。识别到其他页面后停止，直到下次提交三次攻击才重新启用。短暂残留的 `Attack` 页面不点击跳过区，保留选卡恢复流程。
 - `AwaitingAttackResolution` / `AwaitingPostAttackHud` 阻止重复提交。提交后持续停留在 `Attack` 达 5 秒，则返回 Battle，确认攻击按钮和菜单，再进入 Attack。

@@ -77,12 +77,27 @@ pub(crate) fn trace_subscriber(provider: &SdkTracerProvider) -> impl tracing::Su
 }
 
 #[cfg(dev)]
-pub(crate) fn sidecar_span(command: &str) -> tracing::Span {
+pub(crate) fn sidecar_span(request: &serde_json::Value) -> tracing::Span {
+    let command = request["cmd"].as_str().unwrap_or("unknown");
     let current = tracing::Span::current();
     match current.metadata().map(|metadata| metadata.target()) {
         Some(SUPPORT_TARGET) => tracing::info_span!(
             target: SUPPORT_TARGET, "support.sidecar", command, response_ok = tracing::field::Empty
         ),
+        Some(BATTLE_TARGET) if command == "find_command_cards" => {
+            let candidates = request["servantIds"].as_array();
+            tracing::info_span!(
+                target: BATTLE_TARGET,
+                "battle.sidecar",
+                command,
+                response_ok = tracing::field::Empty,
+                await_card_presentation = request["awaitCardPresentation"].as_bool(),
+                include_critical_chance = request["includeCriticalChance"].as_bool(),
+                owner_candidate_count = candidates.map(|ids| ids.len() as i64),
+                owner_matching_requested = request["assetsDir"].is_string()
+                    && candidates.is_some_and(|ids| !ids.is_empty()),
+            )
+        }
         Some(BATTLE_TARGET) => tracing::info_span!(
             target: BATTLE_TARGET, "battle.sidecar", command, response_ok = tracing::field::Empty
         ),

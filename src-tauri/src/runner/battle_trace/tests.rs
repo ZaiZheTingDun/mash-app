@@ -42,11 +42,73 @@ fn loading(screen: Screen, at: Instant, timeout_count: u32) -> BattleFlowEvent {
 }
 
 #[test]
+fn card_recognition_trace_records_options_from_each_rust_request() {
+    let first_read = serde_json::json!({
+        "cmd": "find_command_cards",
+        "awaitCardPresentation": true,
+        "includeCriticalChance": false,
+        "servantIds": [1, 2, 3],
+        "assetsDir": "assets"
+    });
+    let read_without_owner_matching = serde_json::json!({
+        "cmd": "find_command_cards",
+        "awaitCardPresentation": false,
+        "includeCriticalChance": true,
+        "servantIds": []
+    });
+    let spans = capture(|| {
+        assert!(telemetry::sidecar_span(&first_read).is_disabled());
+        tracing::info_span!(target: telemetry::BATTLE_TARGET, "battle.recognize_cards").in_scope(
+            || {
+                telemetry::sidecar_span(&first_read).in_scope(|| {});
+                telemetry::sidecar_span(&read_without_owner_matching).in_scope(|| {});
+            },
+        );
+    });
+
+    let recognition = spans
+        .iter()
+        .find(|s| s.name == "battle.recognize_cards")
+        .unwrap();
+    let reads: Vec<_> = spans
+        .iter()
+        .filter(|s| s.name == "battle.sidecar")
+        .collect();
+    assert_eq!(reads.len(), 2);
+    for (read, (await_presentation, include_crit, candidates, match_owners)) in
+        reads.into_iter().zip([
+            ("true", "false", "3", "true"),
+            ("false", "true", "0", "false"),
+        ])
+    {
+        assert_eq!(read.parent_span_id, recognition.span_context.span_id());
+        assert_eq!(attr(read, "command").as_deref(), Some("find_command_cards"));
+        assert_eq!(
+            attr(read, "await_card_presentation").as_deref(),
+            Some(await_presentation)
+        );
+        assert_eq!(
+            attr(read, "include_critical_chance").as_deref(),
+            Some(include_crit)
+        );
+        assert_eq!(
+            attr(read, "owner_candidate_count").as_deref(),
+            Some(candidates)
+        );
+        assert_eq!(
+            attr(read, "owner_matching_requested").as_deref(),
+            Some(match_owners)
+        );
+    }
+}
+
+#[test]
 fn one_battle_links_support_load_retries_and_two_turns_to_the_observed_result() {
     let run_id = uuid::Uuid::new_v4();
     let at = Instant::now();
     let spans = capture(|| {
-        assert!(telemetry::sidecar_span("detect").is_disabled());
+        let detect = serde_json::json!({ "cmd": "detect" });
+        assert!(telemetry::sidecar_span(&detect).is_disabled());
         let mut support = SupportSearchTrace::default();
         support.begin();
         support.record_quest(run_id, 3);
@@ -93,7 +155,7 @@ fn one_battle_links_support_load_retries_and_two_turns_to_the_observed_result() 
         trace
             .parent_span()
             .unwrap()
-            .in_scope(|| telemetry::sidecar_span("detect").in_scope(|| {}));
+            .in_scope(|| telemetry::sidecar_span(&detect).in_scope(|| {}));
 
         trace.begin_retry();
         step(&mut trace, &mut battle, BattleFlowEvent::BattleActionable);
