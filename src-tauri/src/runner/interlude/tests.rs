@@ -64,6 +64,91 @@ fn map_row(identity: InterludeIdentity) -> InterludeRow {
 }
 
 #[test]
+fn quest_entry_retries_at_intervals_on_the_original_page_until_entry_is_seen() {
+    let clicked_at = Instant::now();
+    for (source, other_page) in [
+        (Screen::InterludeList, Screen::InterludeMap),
+        (Screen::InterludeMap, Screen::InterludeList),
+    ] {
+        let mut attempt = Attempt::new(0);
+        attempt.schedule_entry_retry(source, clicked_at);
+
+        assert!(!attempt.entry_retry_due(source, clicked_at + Duration::from_millis(500)));
+        let retry_at = clicked_at + QUEST_ENTRY_RETRY_INTERVAL;
+        attempt.observe_entry_screen(Screen::Unknown);
+        assert!(!attempt.entry_retry_due(Screen::Unknown, retry_at));
+        assert!(!attempt.entry_retry_due(other_page, retry_at));
+        assert!(attempt.entry_retry_due(source, retry_at));
+
+        attempt.schedule_entry_retry(source, retry_at);
+        assert!(!attempt.entry_retry_due(source, retry_at));
+        let next_retry_at = retry_at + QUEST_ENTRY_RETRY_INTERVAL;
+        assert!(attempt.entry_retry_due(source, next_retry_at));
+
+        for entered in [
+            Screen::InterludeStory,
+            Screen::SupportSelect,
+            Screen::TeamConfirm,
+            Screen::APRecovery,
+            Screen::Battle,
+            Screen::InterludeCompletion,
+        ] {
+            let mut entered_attempt = attempt;
+            entered_attempt.observe_entry_screen(entered);
+            assert!(!entered_attempt.entry_retry_due(source, next_retry_at));
+        }
+    }
+}
+
+#[test]
+fn quest_entry_retry_uses_the_current_row_only_if_the_same_phase_is_actionable() {
+    let identity = InterludeIdentity {
+        portrait: [1; 4],
+        title: [2; 4],
+    };
+    let attempt = Attempt::new(0);
+    let mut current_row = map_row(identity);
+    current_row.region.y = 0.55;
+    let mut other_row = current_row.clone();
+    other_row.identity.title = [u32::MAX; 4];
+
+    let rows = [other_row.clone(), current_row.clone()];
+    assert_eq!(
+        attempt.entry_retry_row(&rows, identity).unwrap().region.y,
+        0.55
+    );
+    assert!(attempt.entry_retry_row(&[other_row], identity).is_none());
+    assert!(attempt
+        .entry_retry_row(&[current_row.clone(), current_row.clone()], identity)
+        .is_none());
+
+    for changed_row in [
+        InterludeRow {
+            progress: Some(1),
+            ..current_row.clone()
+        },
+        InterludeRow {
+            progress: None,
+            ..current_row.clone()
+        },
+        InterludeRow {
+            actionable: false,
+            ..current_row.clone()
+        },
+        InterludeRow {
+            restricted: true,
+            ..current_row.clone()
+        },
+        InterludeRow {
+            kind: InterludeRowKind::QuickLink,
+            ..current_row
+        },
+    ] {
+        assert!(attempt.entry_retry_row(&[changed_row], identity).is_none());
+    }
+}
+
+#[test]
 fn opening_a_shortcut_waits_for_its_map_rows_before_acting_on_the_scroll_edge() {
     let target = InterludeIdentity {
         portrait: [1; 4],

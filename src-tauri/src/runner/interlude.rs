@@ -6,6 +6,7 @@ const SCROLL_UPPER: Point = Point::new(0.77, 0.31);
 const SCROLL_LOWER: Point = Point::new(0.77, 0.78);
 const MAP_ROWS_LOAD_POLLS: u32 = 3;
 const LIST_RETURN_RETRY_POLLS: u32 = 4;
+const QUEST_ENTRY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 const BATCH_START_GUIDANCE: &str = "请从幕间物语总列表启动批量执行";
 
 #[derive(Debug, Clone, Copy)]
@@ -84,8 +85,15 @@ impl UnlockSamples {
 }
 
 #[derive(Debug, Clone, Copy)]
+struct QuestEntryRetry {
+    screen: Screen,
+    due_at: Instant,
+}
+
+#[derive(Debug, Clone, Copy)]
 struct Attempt {
     before: u8,
+    entry_retry: Option<QuestEntryRetry>,
     start_confirmed: bool,
     story_seen: bool,
     battle_seen: bool,
@@ -97,12 +105,47 @@ impl Attempt {
     fn new(before: u8) -> Self {
         Self {
             before,
+            entry_retry: None,
             start_confirmed: false,
             story_seen: false,
             battle_seen: false,
             result_seen: false,
             quest_cleared: false,
         }
+    }
+
+    fn schedule_entry_retry(&mut self, screen: Screen, now: Instant) {
+        self.entry_retry = Some(QuestEntryRetry {
+            screen,
+            due_at: now + QUEST_ENTRY_RETRY_INTERVAL,
+        });
+    }
+
+    fn entry_retry_due(self, screen: Screen, now: Instant) -> bool {
+        self.entry_retry
+            .is_some_and(|retry| retry.screen == screen && now >= retry.due_at)
+    }
+
+    fn observe_entry_screen(&mut self, screen: Screen) {
+        if !matches!(
+            screen,
+            Screen::InterludeList | Screen::InterludeMap | Screen::Unknown
+        ) {
+            self.entry_retry = None;
+        }
+    }
+
+    fn entry_retry_row(
+        self,
+        rows: &[InterludeRow],
+        identity: InterludeIdentity,
+    ) -> Option<&InterludeRow> {
+        unique_target(rows, identity).filter(|row| {
+            row.kind == InterludeRowKind::Quest
+                && row.actionable
+                && !row.restricted
+                && row.progress == Some(self.before)
+        })
     }
 
     fn can_verify_progress(self) -> bool {
@@ -398,6 +441,9 @@ impl Runner {
         if !matches!(screen, Screen::InterludeStory | Screen::Unknown) {
             runtime.skip_confirm_sent = false;
         }
+        if let Some(attempt) = runtime.attempt.as_mut() {
+            attempt.observe_entry_screen(screen);
+        }
         match screen {
             Screen::InterludeList | Screen::InterludeMap => {
                 self.handle_interlude_page(runtime, screen)?;
@@ -487,19 +533,7 @@ impl Runner {
                 .take()
                 .is_some_and(|before| before != self.ap_recovery_usage);
             if !attempt.can_verify_progress() && !ap_recovered {
-                if !attempt.start_confirmed
-                    && self
-                        .sidecar()
-                        .find_element_by_name(Some(&path), &label, "start_confirm")?
-                        .found
-                    && self.tap_interlude_element(&path, &label, "start_button")?
-                {
-                    runtime.attempt.as_mut().unwrap().start_confirmed = true;
-                    runtime.waited = 0;
-                } else {
-                    self.wait_for_interlude(runtime, &label, "等待幕间关卡打开或结算");
-                }
-                return Ok(());
+                return self.wait_for_interlude_quest(runtime, screen, &path);
             }
             if ap_recovered {
                 runtime.attempt = None;
@@ -579,6 +613,68 @@ impl Runner {
         }
     }
 
+    fn wait_for_interlude_quest(
+        &mut self,
+        runtime: &mut InterludeRuntime,
+        screen: Screen,
+        frame: &Path,
+    ) -> AutomationResult<()> {
+        let label = screen.to_string();
+        let attempt = runtime.attempt.as_mut().unwrap();
+        if !attempt.start_confirmed
+            && self
+                .sidecar()
+                .find_element_by_name(Some(frame), &label, "start_confirm")?
+                .found
+        {
+            attempt.entry_retry = None;
+            if self.tap_interlude_element(frame, &label, "start_button")? {
+                attempt.start_confirmed = true;
+                runtime.waited = 0;
+                return Ok(());
+            }
+        }
+
+        let message = if attempt.entry_retry.is_some() {
+            "等待幕间关卡打开"
+        } else {
+            "等待幕间关卡打开或结算"
+        };
+        if self.wait_for_interlude(runtime, &label, message) {
+            self.retry_interlude_quest_entry(runtime, screen, frame)?;
+        }
+        Ok(())
+    }
+
+    fn retry_interlude_quest_entry(
+        &mut self,
+        runtime: &mut InterludeRuntime,
+        screen: Screen,
+        frame: &Path,
+    ) -> AutomationResult<()> {
+        let (Some(attempt), Some(identity)) = (runtime.attempt.as_mut(), runtime.active) else {
+            return Ok(());
+        };
+        if !attempt.entry_retry_due(screen, Instant::now()) {
+            return Ok(());
+        }
+        let label = screen.to_string();
+        match self
+            .sidecar()
+            .find_interlude_rows(Some(frame), screen)
+            .recoverable()?
+        {
+            Ok(view) => {
+                if let Some(row) = attempt.entry_retry_row(&view.rows, identity) {
+                    self.tap_interlude_row(&label, row);
+                }
+            }
+            Err(error) => self.emit_debug(&label, &format!("暂时无法确认幕间关卡位置: {error}")),
+        }
+        attempt.schedule_entry_retry(screen, Instant::now());
+        Ok(())
+    }
+
     fn scan_interlude_list(
         &mut self,
         runtime: &mut InterludeRuntime,
@@ -628,7 +724,7 @@ impl Runner {
                     runtime.transition(InterludePhase::OpeningMap);
                 }
             } else {
-                self.open_interlude_quest(runtime, screen, row);
+                self.open_interlude_quest(runtime, Screen::InterludeList, row);
             }
             return Ok(());
         }
@@ -688,7 +784,7 @@ impl Runner {
                     runtime.transition(InterludePhase::ReturningToList);
                 }
             } else {
-                self.open_interlude_quest(runtime, screen, row);
+                self.open_interlude_quest(runtime, Screen::InterludeMap, row);
             }
         } else if view.at_bottom || runtime.unchanged_swipes >= 2 {
             if self.tap_interlude_element(frame, screen, "return_to_list")? {
@@ -708,15 +804,16 @@ impl Runner {
     fn open_interlude_quest(
         &mut self,
         runtime: &mut InterludeRuntime,
-        screen: &str,
+        screen: Screen,
         row: &InterludeRow,
     ) {
         let Some(progress) = row.progress else {
             return;
         };
+        let label = screen.to_string();
         if let Some(attempt) = runtime.attempt {
             if !attempt.progressed(Some(progress)) {
-                self.wait_for_interlude(runtime, screen, "等待确认幕间关卡进度变化");
+                self.wait_for_interlude(runtime, &label, "等待确认幕间关卡进度变化");
                 return;
             }
             self.record_interlude_progress(runtime);
@@ -725,9 +822,11 @@ impl Runner {
                 return;
             }
         }
-        if self.tap_interlude_row(screen, row) {
+        if self.tap_interlude_row(&label, row) {
+            let mut attempt = Attempt::new(progress);
+            attempt.schedule_entry_retry(screen, Instant::now());
             runtime.active = Some(row.identity);
-            runtime.attempt = Some(Attempt::new(progress));
+            runtime.attempt = Some(attempt);
             runtime.unlock_samples = UnlockSamples::default();
             runtime.empty_map_checked = false;
             runtime.transition(InterludePhase::Quest);
@@ -1050,12 +1149,19 @@ impl Runner {
         )
     }
 
-    fn wait_for_interlude(&self, runtime: &mut InterludeRuntime, screen: &str, message: &str) {
+    fn wait_for_interlude(
+        &self,
+        runtime: &mut InterludeRuntime,
+        screen: &str,
+        message: &str,
+    ) -> bool {
         runtime.waited += 1;
         if runtime.waited >= self.config.unknown_screen_timeout_count {
             self.fail_action(screen, message, "等待画面切换超时".into());
+            false
         } else {
             self.emit(screen, message);
+            true
         }
     }
 
