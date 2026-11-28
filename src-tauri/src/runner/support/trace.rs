@@ -137,16 +137,17 @@ mod tests {
             .with_span_processor(completed.clone())
             .build();
         tracing::subscriber::with_default(telemetry::trace_subscriber(&provider), || {
+            let detect = serde_json::json!({ "cmd": "detect" });
             let mut search = SupportSearchTrace::default();
             search.wait_for_poll(Duration::ZERO);
-            assert!(telemetry::sidecar_span("detect").is_disabled());
+            assert!(telemetry::sidecar_span(&detect).is_disabled());
 
             search.begin();
             search.wait_for_poll(Duration::ZERO);
             search.in_scope(|| {
                 support_phase!(
                     "support.detect_screen",
-                    telemetry::sidecar_span("detect").in_scope(|| {})
+                    telemetry::sidecar_span(&detect).in_scope(|| {})
                 );
             });
             assert!(!support_search_screen_exited(

@@ -4027,7 +4027,6 @@ def _find_command_cards(
     assets_dir: Optional[str],
     face_threshold: float = 0.5,
     include_critical_chance: bool = True,
-    timing: Optional[dict] = None,
 ) -> dict:
     """Identify the suit and (optionally) servant occupying each fixed
     command-card slot.
@@ -4056,7 +4055,6 @@ def _find_command_cards(
 
     cards: list[dict] = []
     pending_faces: list[tuple[dict, tuple[int, int, int, int]]] = []
-    critical_ocr_ms = 0.0
     for slot, region in enumerate(card_regions):
         slot_px = _slot_to_pixels(region, w, h)
         sx, sy, sw, sh = slot_px
@@ -4124,10 +4122,7 @@ def _find_command_cards(
                 for digit_rel in COMMAND_CARD_CRIT_DIGIT_REGIONS
             ]
             record["critDigitRegions"] = crit_digit_regions
-            ocr_started = time.perf_counter() if timing is not None else None
             crit_value, crit_reads = _read_crit_digits(img, crit_digit_regions)
-            if ocr_started is not None:
-                critical_ocr_ms += (time.perf_counter() - ocr_started) * 1000
             record["critDigitReads"] = crit_reads
             if crit_value is not None:
                 record["critChance"] = int(crit_value)
@@ -4165,21 +4160,11 @@ def _find_command_cards(
 
     worker_count = min(3, len(pending_faces), os.cpu_count() or 1)
     slots = [slot_px for _, slot_px in pending_faces]
-    face_started = time.perf_counter() if timing is not None and slots else None
     if worker_count > 1:
         with ThreadPoolExecutor(max_workers=worker_count) as executor:
             matches = list(executor.map(match_slot, slots))
     else:
         matches = [match_slot(slot_px) for slot_px in slots]
-    if timing is not None:
-        face_match_ms = (time.perf_counter() - face_started) * 1000 if face_started is not None else 0.0
-        timing.update(
-            criticalOcrMs=critical_ocr_ms,
-            criticalOcrCards=len(cards) if include_critical_chance else 0,
-            faceMatchMs=face_match_ms,
-            faceMatchCards=len(slots),
-            faceMatchWorkers=worker_count,
-        )
     for (record, _), ident in zip(pending_faces, matches):
         if ident is not None:
             record["servantId"] = ident["servantId"]
@@ -7140,23 +7125,15 @@ def _load_frame(cmd: dict) -> tuple[Optional[np.ndarray], Optional[str]]:
     return frame, None
 
 
-def _load_command_card_frame(
-    cmd: dict, regions: list[dict], timing: Optional[dict] = None
-) -> tuple[Optional[np.ndarray], Optional[str]]:
-    if cmd.get("imagePath") or not cmd.get("awaitCardPresentation"):
-        if timing is not None:
-            timing["presentationOutcome"] = "skipped"
+def _load_command_card_frame(cmd: dict, regions: list[dict]) -> tuple[Optional[np.ndarray], Optional[str]]:
+    if cmd.get("imagePath") or not cmd.get("awaitCardPresentation") or stream is None:
         return _load_frame(cmd)
-    frame, info = stream.get_latest_snapshot() if stream is not None else (None, None)
+    frame, info = stream.get_latest_snapshot()
     if frame is None or info is None:
-        if timing is not None:
-            timing["presentationOutcome"] = "no_snapshot"
         return _load_frame(cmd)
 
-    started = time.perf_counter() if timing is not None else 0.0
     deadline = time.monotonic() + CARD_PRESENTATION_TIMEOUT
     upright_ms = None
-    outcome = "timeout"
     while True:
         if _command_cards_upright(frame, regions):
             decoded_ms = info["decodedAtMs"]
@@ -7166,8 +7143,7 @@ def _load_command_card_frame(
             if after_upright_ms >= NP_CARD_REVEAL_GRACE_MS and (
                 after_upright_ms >= NP_REVEAL_MAX_MS or not _np_cards_revealing(frame)
             ):
-                outcome = "ready"
-                break
+                return frame, None
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
@@ -7176,40 +7152,10 @@ def _load_command_card_frame(
             break
         frame, info = newer, new_info
 
-    if timing is not None:
-        timing["presentationOutcome"] = outcome
-        timing["presentationWaitMs"] = (time.perf_counter() - started) * 1000
-    if outcome == "timeout":
-        # Special overlays or a paused stream can hide a card border. Leave actual
-        # presence/ownership checks and recovery to the existing selection loop.
-        print("[mash-cv] card presentation wait timed out; using latest frame", file=sys.stderr)
+    # Special overlays or a paused stream can hide a card border. Leave actual
+    # presence/ownership checks and recovery to the existing selection loop.
+    print("[mash-cv] card presentation wait timed out; using latest frame", file=sys.stderr)
     return frame, None
-
-
-def _handle_find_command_cards(cmd: dict) -> dict:
-    timing = {} if cmd.get("collectCommandCardTiming") is True else None
-    regions = cmd.get("cardRegions") or list(DEFAULT_COMMAND_CARD_SLOTS)
-    img, err = _load_command_card_frame(cmd, regions, timing)
-    if img is None:
-        result = {"cards": [], "error": err}
-    else:
-        servant_ids = [int(s) for s in cmd.get("servantIds", []) if s is not None]
-        face_threshold = float(cmd.get("faceThreshold", 0.5))
-        started = time.perf_counter() if timing is not None else 0.0
-        result = _find_command_cards(
-            img,
-            regions,
-            servant_ids,
-            cmd.get("assetsDir"),
-            face_threshold,
-            bool(cmd.get("includeCriticalChance", True)),
-            timing,
-        )
-        if timing is not None:
-            timing["recognitionMs"] = (time.perf_counter() - started) * 1000
-    if timing is not None:
-        result["commandCardTiming"] = timing
-    return result
 
 
 def _start_stream(cmd: dict) -> dict:
@@ -7618,7 +7564,22 @@ def _main_repl() -> None:
                         ),
                     )
             elif action == "find_command_cards":
-                _reply(req_id, _handle_find_command_cards(cmd))
+                regions = cmd.get("cardRegions") or list(DEFAULT_COMMAND_CARD_SLOTS)
+                img, err = _load_command_card_frame(cmd, regions)
+                if img is None:
+                    _reply(req_id, {"cards": [], "error": err})
+                else:
+                    _reply(
+                        req_id,
+                        _find_command_cards(
+                            img,
+                            regions,
+                            [int(s) for s in cmd.get("servantIds", []) if s is not None],
+                            cmd.get("assetsDir"),
+                            float(cmd.get("faceThreshold", 0.5)),
+                            bool(cmd.get("includeCriticalChance", True)),
+                        ),
+                    )
             elif action == "find_noble_phantasms":
                 img, err = _load_frame(cmd)
                 if img is None:

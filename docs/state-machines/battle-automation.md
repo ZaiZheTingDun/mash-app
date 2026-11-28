@@ -45,7 +45,7 @@ stateDiagram-v2
 
 - 显式设置 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` 后，首次成功点击开始任务或从战斗页面接管时创建 `battle.run`。同一周回的 `support.search` 和 `battle.run` 可通过 `run_id` 与 `quest_index` 对照。
 - 开始任务补点留在同一加载 span。选卡重试留在同一 `battle.turn`，每次成功提交记录实际卡序。页面检测、Runner 等待和 sidecar 请求分别计时。
-- `battle.recognize_cards` 下的 `battle.sidecar` 记录一次指令卡识别往返。`presentation_outcome` 区分卡面就绪（`ready`）、超时后继续（`timeout`）、未请求等待（`skipped`）和无起始帧（`no_snapshot`）。进入卡面等待时记录 `presentation_wait_ms`，之后的识别耗时见 `recognition_ms`。`critical_ocr_ms` 和 `critical_ocr_cards` 显示暴击 OCR 耗时与处理卡数，跳过时为 0。`face_match_ms`、`face_match_cards` 和 `face_match_workers` 显示从者匹配耗时、卡数和工作线程上限。
+- `battle.recognize_cards` 下的 `battle.sidecar` 记录指令卡识别请求在 Rust 端的往返耗时。按 `await_card_presentation` 和 `include_critical_chance` 对照等待卡面与读取暴击率的请求，按 `owner_candidate_count` 和 `owner_matching_requested` 对照从者匹配的请求。各开关来自 Rust 发出的识别请求，耗时为整次往返。
 - 首次确认进入结算页时结束战斗 trace。取消、失败、超时和离页有各自的结果。加载期间的页面观察由现有加载状态确认，战斗中的临时 `Unknown` 保留在当前阶段。
 
 ### 开始任务
