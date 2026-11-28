@@ -268,7 +268,7 @@ test("execution rejects edited plans, destination changes and newer releases but
   assert.throws(() => validatePlan(plan, release.env), /Newer app tag/);
 });
 
-test("release planning emits pinned job outputs and fails immediately for a blocked plan", (t) => {
+test("stable release planning emits pinned job outputs and fails immediately for a blocked plan", (t) => {
   const release = createReleaseFixture(t);
   const planFile = path.join(release.directory, "plan.json");
   const outputs = path.join(release.directory, "outputs.txt");
@@ -276,6 +276,7 @@ test("release planning emits pinned job outputs and fails immediately for a bloc
   const env = {
     ...process.env,
     ...release.env,
+    RELEASE_CHANNEL: "stable",
     SOURCE_REF: release.source,
     APP_VERSION: "1.1.0",
     DEFAULT_BRANCH: "main",
