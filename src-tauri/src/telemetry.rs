@@ -84,7 +84,18 @@ pub(crate) fn sidecar_span(command: &str) -> tracing::Span {
             target: SUPPORT_TARGET, "support.sidecar", command, response_ok = tracing::field::Empty
         ),
         Some(BATTLE_TARGET) => tracing::info_span!(
-            target: BATTLE_TARGET, "battle.sidecar", command, response_ok = tracing::field::Empty
+            target: BATTLE_TARGET,
+            "battle.sidecar",
+            command,
+            response_ok = tracing::field::Empty,
+            presentation_outcome = tracing::field::Empty,
+            presentation_wait_ms = tracing::field::Empty,
+            recognition_ms = tracing::field::Empty,
+            critical_ocr_ms = tracing::field::Empty,
+            critical_ocr_cards = tracing::field::Empty,
+            face_match_ms = tracing::field::Empty,
+            face_match_cards = tracing::field::Empty,
+            face_match_workers = tracing::field::Empty,
         ),
         _ => tracing::Span::none(),
     }

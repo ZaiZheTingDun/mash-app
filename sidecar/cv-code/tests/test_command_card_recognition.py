@@ -1,5 +1,7 @@
 """Regression coverage for ready frames and optional command-card work."""
 
+import io
+import json
 from pathlib import Path
 
 import cv2
@@ -47,10 +49,13 @@ def test_waits_for_upright_cards_and_noble_phantasm_reveal(monkeypatch, size):
 
     stream = Frames()
     monkeypatch.setattr(cv, "stream", stream)
-    frame, error = cv._load_command_card_frame({"awaitCardPresentation": True}, regions)
+    timing = {}
+    frame, error = cv._load_command_card_frame({"awaitCardPresentation": True}, regions, timing)
     assert error is None
     assert frame is upright
     assert stream.requested_after == [1, 2, 3]
+    assert timing["presentationOutcome"] == "ready"
+    assert timing["presentationWaitMs"] >= 0
 
 
 def test_cn_cards_with_shifted_edge_settle_before_timeout(monkeypatch, capsys):
@@ -103,14 +108,77 @@ def test_reports_faces_in_slot_order_with_or_without_critical_chance(monkeypatch
     monkeypatch.setattr(cv.os, "cpu_count", lambda: 3)
 
     candidates = [1, 2, 3, 4, 5]
+    without_crit_timing = {}
     without_crit = cv._find_command_cards(
-        img, slots, candidates, str(tmp_path), include_critical_chance=False
+        img, slots, candidates, str(tmp_path),
+        include_critical_chance=False, timing=without_crit_timing,
     )["cards"]
     assert [row["servantId"] for row in without_crit] == candidates
     assert not read_slots
     assert all("critChance" not in row and "critDigitReads" not in row for row in without_crit)
+    assert without_crit_timing["criticalOcrCards"] == 0
+    assert without_crit_timing["criticalOcrMs"] == 0
+    assert without_crit_timing["faceMatchCards"] == len(slots)
+    assert without_crit_timing["faceMatchWorkers"] == 3
+    assert without_crit_timing["faceMatchMs"] >= 0
 
-    with_crit = cv._find_command_cards(img, slots, candidates, str(tmp_path))["cards"]
+    with_crit_timing = {}
+    with_crit = cv._find_command_cards(
+        img, slots, candidates, str(tmp_path), timing=with_crit_timing
+    )["cards"]
     assert [row["servantId"] for row in with_crit] == candidates
     assert len(read_slots) == len(slots)
     assert [row["critChance"] for row in with_crit] == [80] * len(slots)
+    assert with_crit_timing["criticalOcrCards"] == len(slots)
+    assert with_crit_timing["criticalOcrMs"] >= 0
+
+
+def test_repl_emits_opt_in_breakdown_for_card_wait_and_retry(monkeypatch, capsys):
+    img = np.zeros((1080, 1920, 3), dtype=np.uint8)
+
+    class Frames:
+        def get_latest_snapshot(self):
+            return img, {"frameId": 1, "decodedAtMs": 1000}
+
+        def wait_for_new_snapshot(self, frame_id, timeout):
+            return None, None
+
+        def wait_for_frame(self, timeout):
+            return img
+
+    monkeypatch.setattr(cv, "stream", Frames())
+    monkeypatch.setattr(cv, "_command_cards_upright", lambda *_: False)
+    monkeypatch.setattr(cv, "_ensure_icon_color_sigs", lambda _: None)
+    monkeypatch.setattr(cv, "_command_card_is_stunned", lambda *_: False)
+    monkeypatch.setattr(cv, "_get_template", lambda _: None)
+    request = {"cmd": "find_command_cards", "includeCriticalChance": False}
+    requests = [
+        {**request, "id": 1},
+        {**request, "id": 2, "collectCommandCardTiming": True, "awaitCardPresentation": True},
+        {**request, "id": 3, "collectCommandCardTiming": True},
+    ]
+    monkeypatch.setattr(cv.sys, "stdin", io.StringIO("\n".join(map(json.dumps, requests))))
+    cv._main_repl()
+    ordinary, first, retry = map(json.loads, capsys.readouterr().out.splitlines())
+
+    assert (ordinary["id"], first["id"], retry["id"]) == (1, 2, 3)
+    assert first["cards"] == retry["cards"] == ordinary["cards"]
+    assert "commandCardTiming" not in ordinary
+    timing = first["commandCardTiming"]
+    assert timing["presentationOutcome"] == "timeout"
+    assert timing["presentationWaitMs"] >= 0
+    assert timing["recognitionMs"] >= 0
+    assert timing["criticalOcrCards"] == timing["faceMatchWorkers"] == 0
+    assert retry["commandCardTiming"]["presentationOutcome"] == "skipped"
+    assert "presentationWaitMs" not in retry["commandCardTiming"]
+
+
+def test_card_timing_retains_missing_frame_error(monkeypatch):
+    monkeypatch.setattr(cv, "stream", None)
+    result = cv._handle_find_command_cards(
+        {"collectCommandCardTiming": True, "awaitCardPresentation": True}
+    )
+
+    assert result["cards"] == []
+    assert "no frame available" in result["error"]
+    assert result["commandCardTiming"] == {"presentationOutcome": "no_snapshot"}
