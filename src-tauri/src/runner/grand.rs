@@ -8,6 +8,7 @@ use super::*;
 mod archer;
 mod assassin;
 mod berserker;
+mod caster;
 mod extra;
 mod lancer;
 mod rider;
@@ -16,6 +17,7 @@ mod saber;
 use archer::ArcherStrategy;
 use assassin::AssassinStrategy;
 use berserker::BerserkerStrategy;
+use caster::CasterStrategy;
 use extra::ExtraStrategy;
 use lancer::LancerStrategy;
 use rider::RiderStrategy;
@@ -25,6 +27,7 @@ static SABER_STRATEGY: SaberStrategy = SaberStrategy;
 static ARCHER_STRATEGY: ArcherStrategy = ArcherStrategy;
 static LANCER_STRATEGY: LancerStrategy = LancerStrategy;
 static RIDER_STRATEGY: RiderStrategy = RiderStrategy;
+static CASTER_STRATEGY: CasterStrategy = CasterStrategy;
 static ASSASSIN_STRATEGY: AssassinStrategy = AssassinStrategy;
 static BERSERKER_STRATEGY: BerserkerStrategy = BerserkerStrategy;
 static EXTRA1_FIRE_STRATEGY: ExtraStrategy = ExtraStrategy::fire();
@@ -136,12 +139,13 @@ pub(crate) trait GrandClassStrategy: Sync {
     }
 }
 
-pub(crate) fn grand_class_strategies() -> [&'static dyn GrandClassStrategy; 10] {
+pub(crate) fn grand_class_strategies() -> [&'static dyn GrandClassStrategy; GrandClass::ALL.len()] {
     [
         &SABER_STRATEGY,
         &ARCHER_STRATEGY,
         &LANCER_STRATEGY,
         &RIDER_STRATEGY,
+        &CASTER_STRATEGY,
         &ASSASSIN_STRATEGY,
         &BERSERKER_STRATEGY,
         &EXTRA1_FIRE_STRATEGY,
@@ -792,13 +796,15 @@ mod registry_tests {
             .is_ok());
         assert!(assassin.validate_servants(&[]).is_err());
         assert!(assassin.validate_servants(&[servant(0, "deputy")]).is_err());
-        let archer = grand_strategy(GrandClass::Archer);
-        assert!(archer.validate_servants(&[servant(0, "main")]).is_ok());
-        assert!(archer
-            .validate_servants(&[servant(0, "main"), servant(1, "deputy")])
-            .is_ok());
-        assert!(archer.validate_servants(&[]).is_err());
-        assert!(archer.validate_servants(&[servant(0, "deputy")]).is_err());
+        for class in [GrandClass::Archer, GrandClass::Caster] {
+            let strategy = grand_strategy(class);
+            assert!(strategy.validate_servants(&[servant(0, "main")]).is_ok());
+            assert!(strategy
+                .validate_servants(&[servant(0, "main"), servant(1, "deputy")])
+                .is_ok());
+            assert!(strategy.validate_servants(&[]).is_err());
+            assert!(strategy.validate_servants(&[servant(0, "deputy")]).is_err());
+        }
         assert!(grand_strategy(GrandClass::Extra1Earth)
             .validate_servants(&[servant(0, "aoe")])
             .is_ok());
@@ -808,21 +814,27 @@ mod registry_tests {
     }
 
     #[test]
-    fn archer_definition_drives_ui_roles_and_support_class() {
-        let definition = grand_class_definitions()
-            .into_iter()
-            .find(|definition| definition.id == GrandClass::Archer)
-            .unwrap();
-        assert_eq!(definition.label, "弓阶冠位");
-        assert_eq!(definition.servant_class, "Archer");
-        assert!(definition.selection_group.is_none());
-        assert!(!definition.card_priority_enabled);
-        assert_eq!(definition.auto_order_change_roles, vec!["main"]);
-        assert_eq!(definition.roles.len(), 2);
-        assert_eq!(definition.roles[0].role, "main");
-        assert!(definition.roles[0].required);
-        assert_eq!(definition.roles[1].role, "deputy");
-        assert!(!definition.roles[1].required);
+    fn archer_and_caster_definitions_drive_ui_roles_and_support_class() {
+        let definitions = grand_class_definitions();
+        for (class, label, servant_class) in [
+            (GrandClass::Archer, "弓阶冠位", "Archer"),
+            (GrandClass::Caster, "术阶冠位", "Caster"),
+        ] {
+            let definition = definitions
+                .iter()
+                .find(|definition| definition.id == class)
+                .unwrap();
+            assert_eq!(definition.label, label);
+            assert_eq!(definition.servant_class, servant_class);
+            assert!(definition.selection_group.is_none());
+            assert!(!definition.card_priority_enabled);
+            assert_eq!(definition.auto_order_change_roles, vec!["main"]);
+            assert_eq!(definition.roles.len(), 2);
+            assert_eq!(definition.roles[0].role, "main");
+            assert!(definition.roles[0].required);
+            assert_eq!(definition.roles[1].role, "deputy");
+            assert!(!definition.roles[1].required);
+        }
     }
 
     #[test]

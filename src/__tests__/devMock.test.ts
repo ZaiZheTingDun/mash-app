@@ -110,20 +110,19 @@ describe("invokeDevMock project catalog", () => {
     expect(catalog.ungroupedProjectIds).not.toContain(duplicated.id);
   });
 
-  it("offers Archer and keeps the selected class when creating and listing a project", async () => {
+  it.each([
+    { id: "archer", label: "弓阶冠位", servantClass: "Archer" },
+    { id: "caster", label: "术阶冠位", servantClass: "Caster" },
+  ])("offers $servantClass and keeps the selected class when creating and listing a project", async (definition) => {
     const definitions = await invokeDevMock<GrandClassDefinition[]>("get_grand_class_definitions");
-    expect(definitions).toContainEqual(expect.objectContaining({
-      id: "archer",
-      label: "弓阶冠位",
-      servantClass: "Archer",
-    }));
+    expect(definitions).toContainEqual(expect.objectContaining(definition));
 
-    const archerProject = { name: "弓阶队伍", advancedMode: true, grandClass: "archer" };
-    const created = await invokeDevMock<Project>("create_project", archerProject);
+    const grandProject = { name: definition.label, advancedMode: true, grandClass: definition.id };
+    const created = await invokeDevMock<Project>("create_project", grandProject);
     try {
-      expect(created).toMatchObject(archerProject);
+      expect(created).toMatchObject(grandProject);
       const projects = await invokeDevMock<Project[]>("list_projects");
-      expect(projects.find(({ id }) => id === created.id)).toMatchObject(archerProject);
+      expect(projects.find(({ id }) => id === created.id)).toMatchObject(grandProject);
     } finally {
       await invokeDevMock("delete_project", { id: created.id });
     }
