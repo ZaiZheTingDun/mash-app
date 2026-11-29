@@ -8,7 +8,7 @@
 use crate::adb::BLUESTACKS_SERIAL;
 use crate::commands::debug;
 use crate::device_operation::DeviceOperationCoordinator;
-use crate::paths::{app_data_dir, migrate_legacy_app_data, StartupMigrationStatus};
+use crate::paths::{app_data_dir, StartupMigrationStatus};
 use crate::runner::bond_level_up_screenshot_dir;
 use crate::storage::{read_json_or_default, write_json_atomic};
 use crate::Server;
@@ -587,22 +587,9 @@ pub(crate) fn set_unknown_screen_timeout_count(
 #[tauri::command]
 pub(crate) async fn run_startup_migration(
     app: tauri::AppHandle,
-    adb_settings_state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    server_state: tauri::State<'_, Mutex<Server>>,
+    status: tauri::State<'_, Result<StartupMigrationStatus, String>>,
 ) -> Result<StartupMigrationStatus, String> {
-    let migration_app = app.clone();
-    let status =
-        tauri::async_runtime::spawn_blocking(move || migrate_legacy_app_data(&migration_app))
-            .await
-            .map_err(|e| format!("startup migration task failed: {e}"))??;
-    if status.migrated {
-        let mut settings = adb_settings_state.lock().unwrap();
-        let mut loaded = load_adb_device_settings(&app)?;
-        loaded.selection_revision = settings.selection_revision.wrapping_add(1);
-        *settings = loaded;
-        drop(settings);
-        *server_state.lock().unwrap() = load_server_setting(&app)?;
-    }
+    let status = status.inner().clone()?;
     if let Err(err) = crate::battle_statistics::initialize(&app) {
         eprintln!("[battle-statistics] {err}");
     }

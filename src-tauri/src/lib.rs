@@ -13,6 +13,7 @@ mod operation_log;
 mod packet_capture;
 mod paths;
 mod platform;
+mod profiles;
 mod recognition_diagnostics;
 mod runner;
 mod screen;
@@ -68,12 +69,20 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
+            app.manage(paths::migrate_legacy_app_data(app.handle()));
             commands::catalog::initialize_catalogs(paths::app_assets_dir(app.handle()));
             let adb_device_settings =
                 load_adb_device_settings(app.handle()).map_err(std::io::Error::other)?;
             let emulator_settings = commands::emulator::load_emulator_settings(app.handle())
                 .map_err(std::io::Error::other)?;
             let server = load_server_setting(app.handle()).map_err(std::io::Error::other)?;
+            let profile_list = profiles::Profiles::load(
+                &paths::app_data_dir(app.handle()),
+                "原有配置",
+                server,
+            )
+            .map_err(std::io::Error::other)?;
+            app.manage(profile_list);
             let recognition_settings =
                 load_recognition_settings(app.handle()).map_err(std::io::Error::other)?;
             let touch_control_settings =
@@ -123,6 +132,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            profiles::list_profiles,
+            profiles::create_profile,
+            profiles::rename_profile,
             mcp::get_mcp_server_status,
             mcp::start_mcp_server,
             mcp::set_mcp_battle_permission,
