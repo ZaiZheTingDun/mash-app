@@ -106,6 +106,7 @@ pub(crate) async fn reset_device_resolution(
         Some(&serial),
     )?;
     let lease = coordinator.reserve(DeviceOperation::ResetResolution)?;
+    lease.bind_device(&serial)?;
     let debug = debug_state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _lease = lease;

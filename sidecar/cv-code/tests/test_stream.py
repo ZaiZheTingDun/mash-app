@@ -20,6 +20,30 @@ def test_adb_base_uses_explicit_adb_path_and_serial():
     ]
 
 
+def test_parallel_streams_use_distinct_adb_assigned_ports_and_remove_only_their_own(monkeypatch):
+    first = ScrcpyStream("unused", serial="first")
+    second = ScrcpyStream("unused", serial="second")
+    commands = []
+    ports = {"first": "47101\n", "second": "47102\n"}
+
+    def run(args, **kwargs):
+        commands.append(args[1:])
+        return SimpleNamespace(stdout=ports[args[2]])
+
+    monkeypatch.setattr(stream_module, "_run_adb", run)
+    first.port = first._adb_forward_add()
+    second.port = second._adb_forward_add()
+    first.stop()
+    assert second.port == 47102
+    second.stop()
+    assert commands == [
+        ["-s", "first", "forward", "tcp:0", f"localabstract:{first.socket_name}"],
+        ["-s", "second", "forward", "tcp:0", f"localabstract:{second.socket_name}"],
+        ["-s", "first", "forward", "--remove", "tcp:47101"],
+        ["-s", "second", "forward", "--remove", "tcp:47102"],
+    ]
+
+
 def test_is_tcp_serial_only_matches_host_port_serials():
     assert _is_tcp_serial("127.0.0.1:5555")
     assert not _is_tcp_serial("emulator-5554")
@@ -213,10 +237,9 @@ def test_stream_connects_control_after_video_dummy_before_metadata(monkeypatch):
     control = FakeSocket()
     stream = ScrcpyStream("unused", control=True)
     monkeypatch.setattr(stream_module, "_ensure_tcp_connected", lambda *args: None)
-    monkeypatch.setattr(stream_module, "_alloc_free_port", lambda: 12345)
     monkeypatch.setattr(stream_module, "_run_adb", lambda *args, **kwargs: None)
     monkeypatch.setattr(stream, "_push_jar", lambda: None)
-    monkeypatch.setattr(stream, "_adb_forward_add", lambda: None)
+    monkeypatch.setattr(stream, "_adb_forward_add", lambda: 12345)
     monkeypatch.setattr(stream, "_spawn_server", lambda: None)
 
     def video_connect():

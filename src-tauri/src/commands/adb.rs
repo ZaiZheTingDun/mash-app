@@ -340,7 +340,11 @@ pub(crate) async fn refresh_adb_devices_with_previews(
     let previews = tauri::async_runtime::spawn_blocking(move || {
         let adb_path = adb::resolve_adb_path(&app_for_task);
         if should_refresh {
-            adb::Adb::refresh_connection(&adb_path);
+            let coordinator = app_for_task.state::<crate::device_operation::DeviceOperationCoordinator>();
+            match coordinator.reserve_adb_restart() {
+                Ok(_lease) => adb::Adb::refresh_connection(&adb_path),
+                Err(error) => eprintln!("[adb] 扫描设备时跳过 ADB 重启：{error}"),
+            }
         }
         adb::Adb::connect_preferred_serial(&adb_path, selected_serial.as_deref());
         clear_device_previews(&app_for_task);
@@ -402,7 +406,11 @@ pub(crate) async fn refresh_adb_devices_with_previews(
 }
 
 #[tauri::command]
-pub(crate) fn reset_bluestacks_adb_connection(app: tauri::AppHandle) -> AdbResetResult {
+pub(crate) fn reset_bluestacks_adb_connection(
+    app: tauri::AppHandle,
+    coordinator: tauri::State<'_, crate::device_operation::DeviceOperationCoordinator>,
+) -> Result<AdbResetResult, String> {
+    let lease = coordinator.reserve_adb_restart()?;
     let adb_path = adb::resolve_adb_path(&app);
     let commands: Vec<Vec<String>> = vec![
         vec!["disconnect".into(), "127.0.0.1:5555".into()],
@@ -420,6 +428,7 @@ pub(crate) fn reset_bluestacks_adb_connection(app: tauri::AppHandle) -> AdbReset
     ];
 
     std::thread::spawn(move || {
+        let _lease = lease;
         let mut steps = Vec::with_capacity(commands.len());
         let _ = app.emit(
             "adb-reset-status",
@@ -462,10 +471,10 @@ pub(crate) fn reset_bluestacks_adb_connection(app: tauri::AppHandle) -> AdbReset
         );
     });
 
-    AdbResetResult {
+    Ok(AdbResetResult {
         ok: true,
         steps: Vec::new(),
-    }
+    })
 }
 
 fn persist_auto_selected_serial(
@@ -814,7 +823,7 @@ mod tests {
             let status =
                 tauri::async_runtime::block_on(poll_adb_status(Some(serial.into()), |args| {
                     assert_eq!(args, ["devices", "-l"]);
-                    Some("List of devices attached\n".into())
+                    Some("List of devices attached\n127.0.0.1:5555\tdevice\n".into())
                 }))
                 .unwrap();
             assert!(!status.connected);

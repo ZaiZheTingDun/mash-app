@@ -175,6 +175,7 @@ struct Inner {
     next_poll: Option<Instant>,
     state: ResponseState,
     interrupted_stop_target: Option<String>,
+    interrupted_owner: Option<crate::device_operation::OperationCancellation>,
     api_key: Option<String>,
     session: Option<crate::device_operation::CaptureSessionLease>,
 }
@@ -209,16 +210,25 @@ impl ResponseStore {
         inner.state.phase = ResponsePhase::Idle;
         inner.state.message = message.into();
         inner.interrupted_stop_target = None;
+        inner.interrupted_owner = None;
         inner.session = None;
     }
 
-    pub(crate) fn mark_stop_failed(&self, serial: &str, error: &str) {
+    pub(crate) fn mark_stop_failed(
+        &self,
+        serial: &str,
+        error: &str,
+        owner: Option<crate::device_operation::OperationCancellation>,
+    ) {
         let mut inner = self.0.lock().unwrap();
         inner.generation = inner.generation.wrapping_add(1);
         inner.interrupted_stop_target = Some(serial.into());
         inner.state.serial = Some(serial.into());
         inner.state.phase = ResponsePhase::Error;
         inner.state.message = format!("停止失败：{error}");
+        if owner.is_some() {
+            inner.interrupted_owner = owner;
+        }
     }
 
     pub(crate) fn interrupted_stop_target(&self) -> Option<String> {
@@ -253,6 +263,7 @@ impl ResponseStore {
         inner.state.phase = ResponsePhase::Idle;
         inner.state.message = "抓包已停止".into();
         inner.interrupted_stop_target = None;
+        inner.interrupted_owner = None;
         inner.session = None;
         Ok(())
     }
@@ -271,6 +282,7 @@ impl ResponseStore {
         inner.api_key = None;
         inner.state = ResponseState::default();
         inner.interrupted_stop_target = None;
+        inner.interrupted_owner = None;
         inner.session = None;
     }
 
@@ -309,6 +321,7 @@ impl ResponseStore {
         inner.api_key = key;
         inner.game_launch_failed = game_launch_failed;
         inner.interrupted_stop_target = None;
+        inner.interrupted_owner = None;
         inner.session = session;
         inner.state = ResponseState {
             phase: ResponsePhase::Waiting,

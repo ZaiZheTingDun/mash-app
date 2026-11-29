@@ -261,6 +261,7 @@ impl Adb {
             if devices.iter().any(|device| device.serial == serial) {
                 return Ok(Some(serial.to_string()));
             }
+            return Err(format!("所选 ADB 设备不在线：{serial}"));
         }
         if devices
             .iter()
@@ -772,10 +773,7 @@ mod tests {
              emulator-5554\tdevice\n\
              127.0.0.1:5555\tdevice\n",
         );
-        assert_eq!(
-            Adb::select_ready_serial(&devices, Some("missing")).unwrap(),
-            Some("127.0.0.1:5555".into())
-        );
+        assert!(Adb::select_ready_serial(&devices, Some("missing")).is_err());
         assert_eq!(
             Adb::select_ready_serial(&devices, None).unwrap(),
             Some("127.0.0.1:5555".into())

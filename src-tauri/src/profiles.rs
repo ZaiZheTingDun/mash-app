@@ -27,6 +27,11 @@ pub(crate) struct Profiles {
 
 pub(crate) struct ProfileDataRoot(pub(crate) PathBuf);
 
+pub(crate) fn stored_name(root: &Path, id: Uuid) -> Option<String> {
+    let profiles = Profiles { path: root.join("profiles.json") };
+    profiles.find(id).ok().map(|profile| profile.name)
+}
+
 pub(crate) fn initial_profile_name(root: &Path) -> &'static str {
     if [
         "projects.json",

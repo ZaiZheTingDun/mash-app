@@ -6,6 +6,7 @@ use super::{
     STREAM_MAX_FPS, STREAM_MAX_SIZE,
 };
 use crate::commands::stream::validate_stream_resolution;
+use crate::device_operation::DeviceOperationLease;
 use crate::operation_log::{self, DebugSource};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -75,6 +76,7 @@ pub(super) fn prepare_automation_session(
     app: &tauri::AppHandle,
     server: Server,
     selected_adb_serial: Option<String>,
+    lease: &DeviceOperationLease,
     shared_sidecar: &debug::DebugSidecar,
     cancel: &AtomicBool,
     feedback: StartupFeedback<'_>,
@@ -85,6 +87,7 @@ pub(super) fn prepare_automation_session(
         (feedback.progress)("正在连接 ADB…");
         let mut adb = adb::Adb::new(app, selected_adb_serial);
         adb.connect_for_automation()?;
+        lease.bind_device(adb.serial().ok_or_else(|| "ADB 尚未连接".to_string())?)?;
         check_cancelled(cancel)?;
 
         let jar = resolve_scrcpy_jar(app).ok_or("找不到 scrcpy-server.jar 资源".to_string())?;

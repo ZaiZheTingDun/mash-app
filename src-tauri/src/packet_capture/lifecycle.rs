@@ -31,7 +31,7 @@ fn stop_using(
         if let Some((operation, cancellation)) = interrupted {
             if let Some(serial) = cancellation.device() {
                 if let Err(error) = stop_interrupted(&serial) {
-                    responses.mark_stop_failed(&serial, &error);
+                    responses.mark_stop_failed(&serial, &error, Some(cancellation));
                     return Err(error);
                 }
             }
@@ -48,7 +48,7 @@ fn stop_using(
             Ok(message)
         } else if let Some(serial) = responses.interrupted_stop_target() {
             if let Err(error) = stop_interrupted(&serial) {
-                responses.mark_stop_failed(&serial, &error);
+                responses.mark_stop_failed(&serial, &error, None);
                 return Err(error);
             }
             responses.mark_stopped("抓包已停止");

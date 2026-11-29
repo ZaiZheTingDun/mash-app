@@ -88,7 +88,7 @@ pub(crate) fn start_craft_essence_enhancement_automation(
     let debug_sidecar = debug_state.0.clone();
     let mode = mode.unwrap_or_default();
     std::thread::spawn(move || {
-        let _automation_lease = automation_lease;
+        let automation_lease = automation_lease;
         let Some(AutomationSession {
             adb: adb_dev,
             sidecar,
@@ -98,6 +98,7 @@ pub(crate) fn start_craft_essence_enhancement_automation(
             &app,
             server,
             selected_adb_serial,
+            &automation_lease,
             &debug::DebugSidecar(debug_sidecar.clone()),
             &cancel,
             StartupFeedback {

@@ -1,10 +1,14 @@
 //! Profile process ownership shared by device automation and maintenance.
 //! Each operation holds a lease from acceptance until its worker exits.
 
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
+use uuid::Uuid;
 
 mod cancellation;
+mod shared;
 pub(crate) use cancellation::OperationCancellation;
+use shared::SharedDevices;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AutomationKind {
@@ -29,6 +33,7 @@ impl AutomationKind {
 pub(crate) enum DeviceOperation {
     Automation(AutomationKind),
     ResetResolution,
+    ResetAdbConnection,
     InstallCaptureCertificate,
     ConfigurePacketCapture,
     StartPacketCapture,
@@ -40,6 +45,7 @@ impl DeviceOperation {
         match self {
             Self::Automation(kind) => format!("{}正在运行中，请先停止", kind.label()),
             Self::ResetResolution => "设备分辨率正在重置，请稍后重试".into(),
+            Self::ResetAdbConnection => "ADB 连接正在重置，请稍后重试".into(),
             Self::InstallCaptureCertificate => "抓包证书正在安装，请稍后重试".into(),
             Self::ConfigurePacketCapture => "Reqable 正在配置，请稍后重试".into(),
             Self::StartPacketCapture => "抓包正在启动，请稍后重试".into(),
@@ -71,9 +77,30 @@ struct SharedOwnership {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DeviceOperationCoordinator {
     shared: Arc<SharedOwnership>,
+    devices: Option<SharedDevices>,
 }
 
 impl DeviceOperationCoordinator {
+    pub(crate) fn for_profile(app_data: &Path, profile: Uuid) -> Self {
+        Self {
+            devices: Some(SharedDevices::new(app_data, profile)),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn reserve_adb_restart(&self) -> Result<AdbRestartLease, String> {
+        let local = self.reserve(DeviceOperation::ResetAdbConnection)?;
+        let adb_server = self
+            .devices
+            .as_ref()
+            .map(SharedDevices::reserve_adb_restart)
+            .transpose()?;
+        Ok(AdbRestartLease {
+            _adb_server: adb_server,
+            _local: local,
+        })
+    }
+
     pub(crate) fn reserve(
         &self,
         operation: DeviceOperation,
@@ -95,7 +122,7 @@ impl DeviceOperationCoordinator {
     }
 
     fn lease(&self, state: &mut Ownership, operation: DeviceOperation) -> DeviceOperationLease {
-        let cancellation = OperationCancellation::default();
+        let cancellation = OperationCancellation::with_devices(self.devices.clone());
         state.active = Some(ActiveOperation {
             operation,
             cancellation: cancellation.clone(),
@@ -217,9 +244,18 @@ pub(crate) struct DeviceOperationLease {
     cancellation: OperationCancellation,
 }
 
+pub(crate) struct AdbRestartLease {
+    _adb_server: Option<std::fs::File>,
+    _local: DeviceOperationLease,
+}
+
 impl DeviceOperationLease {
     pub(crate) fn cancellation(&self) -> OperationCancellation {
         self.cancellation.clone()
+    }
+
+    pub(crate) fn bind_device(&self, serial: &str) -> Result<(), String> {
+        self.cancellation.bind_device(serial)
     }
 
     pub(crate) fn begin_capture_session(&self) -> Result<CaptureSessionLease, String> {
@@ -229,6 +265,7 @@ impl DeviceOperationLease {
         Ok(CaptureSessionLease {
             _shared: Arc::new(CaptureSession {
                 coordinator: self.coordinator.clone(),
+                _device: self.cancellation.clone(),
             }),
         })
     }
@@ -241,6 +278,7 @@ pub(crate) struct CaptureSessionLease {
 
 struct CaptureSession {
     coordinator: DeviceOperationCoordinator,
+    _device: OperationCancellation,
 }
 
 impl Drop for CaptureSession {
@@ -269,6 +307,53 @@ mod cancellation_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn separate_profiles_can_run_on_different_devices_and_busy_errors_name_the_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let profiles =
+            crate::profiles::Profiles::load(root.path(), "国服主号", crate::Server::Cn).unwrap();
+        let first = DeviceOperationCoordinator::for_profile(
+            root.path(),
+            profiles.default_profile().unwrap().id,
+        );
+        let second = DeviceOperationCoordinator::for_profile(
+            root.path(),
+            profiles
+                .create("国服小号".into(), crate::Server::Cn)
+                .unwrap()
+                .id,
+        );
+        let start = first.reserve(DeviceOperation::StartPacketCapture).unwrap();
+        start.bind_device("device-a").unwrap();
+        let session = start.begin_capture_session().unwrap();
+        drop(start);
+
+        let task = second
+            .reserve(DeviceOperation::Automation(AutomationKind::Battle))
+            .unwrap();
+        assert!(task
+            .bind_device("device-a")
+            .unwrap_err()
+            .contains("国服主号"));
+        task.bind_device("device-b").unwrap();
+        assert!(task
+            .bind_device("device-a")
+            .unwrap_err()
+            .contains("设备发生变化"));
+        drop(task);
+        assert!(second.reserve_adb_restart().is_err());
+
+        drop(session);
+        let reset = second.reserve_adb_restart().unwrap();
+        let retry = first.reserve(DeviceOperation::ResetResolution).unwrap();
+        assert!(retry
+            .bind_device("device-a")
+            .unwrap_err()
+            .contains("ADB 连接正在重置"));
+        drop(reset);
+        retry.bind_device("device-a").unwrap();
+    }
 
     #[test]
     fn closing_one_profile_drains_its_tasks_without_stopping_another_profile() {

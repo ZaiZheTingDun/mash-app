@@ -416,7 +416,7 @@ pub(crate) fn start_battle(app: &tauri::AppHandle, start: BattleStart) -> Result
     }
     let debug_sidecar = app.state::<debug::DebugSidecar>().0.clone();
     std::thread::spawn(move || {
-        let _automation_lease = automation_lease;
+        let automation_lease = automation_lease;
         let _run_finish_guard = BattleRunFinishGuard {
             recorder: run_recorder.clone(),
             state: run.state.clone(),
@@ -430,6 +430,7 @@ pub(crate) fn start_battle(app: &tauri::AppHandle, start: BattleStart) -> Result
             &app,
             server,
             selected_adb_serial,
+            &automation_lease,
             &debug::DebugSidecar(debug_sidecar.clone()),
             &run.cancel,
             StartupFeedback {

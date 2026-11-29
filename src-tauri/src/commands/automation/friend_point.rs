@@ -92,7 +92,7 @@ pub(crate) fn start_friend_point_summon_automation(
 
     let debug_sidecar = debug_state.0.clone();
     std::thread::spawn(move || {
-        let _automation_lease = automation_lease;
+        let automation_lease = automation_lease;
         let Some(AutomationSession {
             adb: adb_dev,
             sidecar,
@@ -102,6 +102,7 @@ pub(crate) fn start_friend_point_summon_automation(
             &app,
             server,
             selected_adb_serial,
+            &automation_lease,
             &debug::DebugSidecar(debug_sidecar.clone()),
             &cancel,
             StartupFeedback {

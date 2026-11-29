@@ -105,6 +105,7 @@ pub fn run() {
             let server = load_server_setting_from_root(&profile_root.0, profile.server)
                 .map_err(std::io::Error::other)?;
             app.manage(profile_root);
+            app.manage(DeviceOperationCoordinator::for_profile(&data_root, profile.id));
             app.manage(profile);
             app.manage(profile_list);
             let adb_device_settings =
@@ -139,7 +140,6 @@ pub fn run() {
             app.manage(Mutex::new(EnhancementRunnerHandle::new_idle()));
             app.manage(Mutex::new(CraftEssenceEnhancementRunnerHandle::new_idle()));
             app.manage(Mutex::new(FriendPointSummonRunnerHandle::new_idle()));
-            app.manage(DeviceOperationCoordinator::default());
             app.manage(mcp::McpServerState::default());
             app.manage(packet_capture::ResponseStore::default());
             app.manage(packet_capture::AuthorizationStore::default());

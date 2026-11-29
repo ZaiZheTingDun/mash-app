@@ -140,7 +140,7 @@ fn changing_clients_is_blocked_until_capture_or_failed_stop_is_resolved() {
     assert!(store.ensure_client_selection_allowed().is_ok());
     store.begin("device".into(), HashSet::new());
     assert!(store.ensure_client_selection_allowed().is_err());
-    store.mark_stop_failed("device", "停止失败");
+    store.mark_stop_failed("device", "停止失败", None);
     assert!(store.ensure_client_selection_allowed().is_err());
     store.mark_stopped("抓包已停止");
     assert!(store.ensure_client_selection_allowed().is_ok());

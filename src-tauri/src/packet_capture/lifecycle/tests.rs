@@ -112,7 +112,7 @@ fn stopping_an_active_capture_logs_success_or_failure_without_claiming_failed_st
 fn failed_interrupted_stop_is_retryable_on_the_original_device_without_using_the_capture_api() {
     let coordinator = DeviceOperationCoordinator::default();
     let responses = ResponseStore::default();
-    responses.mark_stop_failed("original-device", "设备离线");
+    responses.mark_stop_failed("original-device", "设备离线", None);
     let mut logs = Vec::new();
     stop_using(
         &coordinator,
