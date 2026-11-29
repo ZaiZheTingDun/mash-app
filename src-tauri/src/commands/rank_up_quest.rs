@@ -2,7 +2,7 @@ use crate::adb;
 use crate::commands::debug::{ensure_debug_sidecar, DebugSidecar};
 use crate::commands::settings::AdbDeviceSettings;
 use crate::device_operation::DeviceOperationCoordinator;
-use crate::paths::app_data_dir;
+use crate::paths::profile_data_dir;
 use crate::runner::{RankUpQuestMode, RankUpQuestStartRequest, RankUpQuestTarget, RunConfig};
 use crate::screen::{RankUpQuestRow, Screen};
 use crate::server::Server;
@@ -71,7 +71,7 @@ pub(crate) fn capture_rank_up_quest_page(
     for (index, row) in rows.iter_mut().enumerate() {
         row.candidate_id = format!("{capture_id}:{index}");
     }
-    let dir = app_data_dir(&app).join("debug").join("rank-up-quest");
+    let dir = profile_data_dir(&app).join("debug").join("rank-up-quest");
     fs::create_dir_all(&dir).map_err(|error| format!("创建强化任务截图目录失败: {error}"))?;
     let image_path = dir.join(format!("capture-{capture_id}.png"));
     fs::copy(&temporary, &image_path).map_err(|error| format!("保存强化任务截图失败: {error}"))?;

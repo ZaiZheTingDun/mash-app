@@ -454,7 +454,7 @@ pub(crate) fn list_exportable_configs(
     app: tauri::AppHandle,
 ) -> Result<Vec<ExportableConfigSummary>, String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-    exportable_config_summaries_from_root(&app_data_dir(&app))
+    exportable_config_summaries_from_root(&profile_data_dir(&app))
 }
 
 #[tauri::command]
@@ -462,7 +462,7 @@ pub(crate) async fn export_configs(
     app: tauri::AppHandle,
     project_ids: Vec<String>,
 ) -> Result<Option<ExportConfigsResult>, String> {
-    let root = app_data_dir(&app);
+    let root = profile_data_dir(&app);
     let package = {
         let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
         export_package_for_project_ids(&root, &project_ids)?
@@ -510,7 +510,7 @@ pub(crate) fn preview_config_import(
     file_path: String,
 ) -> Result<ConfigImportPreview, String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-    preview_config_import_from_path(&app_data_dir(&app), &PathBuf::from(file_path))
+    preview_config_import_from_path(&profile_data_dir(&app), &PathBuf::from(file_path))
 }
 
 #[tauri::command]
@@ -520,5 +520,5 @@ pub(crate) fn import_configurations(
     import_keys: Vec<String>,
 ) -> Result<ConfigImportResult, String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-    import_configurations_from_path(&app_data_dir(&app), &PathBuf::from(file_path), &import_keys)
+    import_configurations_from_path(&profile_data_dir(&app), &PathBuf::from(file_path), &import_keys)
 }

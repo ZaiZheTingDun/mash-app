@@ -24,6 +24,25 @@ pub(crate) struct Profiles {
     list: Mutex<ProfileList>,
 }
 
+pub(crate) struct ProfileDataRoot(pub(crate) PathBuf);
+
+pub(crate) fn initial_profile_name(root: &Path) -> &'static str {
+    if [
+        "projects.json",
+        "projects",
+        "server_settings.json",
+        "adb_settings.json",
+        "packet-capture",
+    ]
+    .iter()
+    .any(|entry| root.join(entry).exists())
+    {
+        "原有配置"
+    } else {
+        "默认配置"
+    }
+}
+
 impl Profiles {
     pub(crate) fn load(
         root: &Path,
@@ -61,6 +80,34 @@ impl Profiles {
             .map_err(|_| "账号配置列表不可用")?
             .profiles
             .clone())
+    }
+
+    pub(crate) fn default_profile(&self) -> Result<Profile, String> {
+        self.list()?
+            .into_iter()
+            .next()
+            .ok_or_else(|| "缺少默认账号配置".into())
+    }
+
+    pub(crate) fn data_root(&self, id: Uuid) -> Result<ProfileDataRoot, String> {
+        let list = self.list()?;
+        let position = list
+            .iter()
+            .position(|profile| profile.id == id)
+            .ok_or("找不到该账号配置")?;
+        let shared = self
+            .path
+            .parent()
+            .expect("profile list is inside the app data directory");
+        // The original profile owns the existing files in place. This avoids
+        // copying credentials or relocating a potentially large capture history.
+        let root = if position == 0 {
+            shared.to_path_buf()
+        } else {
+            shared.join("profiles").join(id.to_string()).join("data")
+        };
+        std::fs::create_dir_all(&root).map_err(|error| format!("创建账号配置目录失败：{error}"))?;
+        Ok(ProfileDataRoot(root))
     }
 
     pub(crate) fn create(&self, name: String, server: Server) -> Result<Profile, String> {
@@ -169,5 +216,32 @@ mod tests {
         assert!(list.create("  ".into(), Server::Cn).is_err());
         assert!(list.rename(Uuid::new_v4(), "另一个账号".into()).is_err());
         assert_eq!(list.list().unwrap(), previous);
+    }
+
+    #[test]
+    fn original_data_stays_in_place_and_same_server_profiles_get_empty_independent_roots() {
+        let root = tempfile::tempdir().unwrap();
+        let existing_projects = root.path().join("projects.json");
+        std::fs::write(&existing_projects, "legacy projects").unwrap();
+        let profiles = Profiles::load(root.path(), "原有配置", Server::Cn).unwrap();
+        let legacy = profiles.default_profile().unwrap();
+        let second = profiles.create("国服小号".into(), Server::Cn).unwrap();
+        let third = profiles.create("国服三号".into(), Server::Cn).unwrap();
+        let second_root = profiles.data_root(second.id).unwrap().0;
+        let third_root = profiles.data_root(third.id).unwrap().0;
+        assert_eq!(profiles.data_root(legacy.id).unwrap().0, root.path());
+        assert!(!second_root.join("projects.json").exists());
+        std::fs::write(second_root.join("projects.json"), "other projects").unwrap();
+        assert!(!third_root.join("projects.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(existing_projects).unwrap(),
+            "legacy projects"
+        );
+        let reopened = Profiles::load(root.path(), "原有配置", Server::Jp).unwrap();
+        assert_eq!(reopened.data_root(second.id).unwrap().0, second_root);
+        assert_eq!(
+            std::fs::read_to_string(second_root.join("projects.json")).unwrap(),
+            "other projects"
+        );
     }
 }

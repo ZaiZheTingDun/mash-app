@@ -71,18 +71,26 @@ pub fn run() {
         .setup(|app| {
             app.manage(paths::migrate_legacy_app_data(app.handle()));
             commands::catalog::initialize_catalogs(paths::app_assets_dir(app.handle()));
+            let data_root = paths::app_data_dir(app.handle());
+            let initial_server = load_server_setting_from_root(&data_root, Server::default())
+                .map_err(std::io::Error::other)?;
+            let profile_list = profiles::Profiles::load(
+                &data_root,
+                profiles::initial_profile_name(&data_root),
+                initial_server,
+            )
+                .map_err(std::io::Error::other)?;
+            let profile = profile_list.default_profile().map_err(std::io::Error::other)?;
+            let profile_root = profile_list.data_root(profile.id).map_err(std::io::Error::other)?;
+            let server = load_server_setting_from_root(&profile_root.0, profile.server)
+                .map_err(std::io::Error::other)?;
+            app.manage(profile_root);
+            app.manage(profile);
+            app.manage(profile_list);
             let adb_device_settings =
                 load_adb_device_settings(app.handle()).map_err(std::io::Error::other)?;
             let emulator_settings = commands::emulator::load_emulator_settings(app.handle())
                 .map_err(std::io::Error::other)?;
-            let server = load_server_setting(app.handle()).map_err(std::io::Error::other)?;
-            let profile_list = profiles::Profiles::load(
-                &paths::app_data_dir(app.handle()),
-                "原有配置",
-                server,
-            )
-            .map_err(std::io::Error::other)?;
-            app.manage(profile_list);
             let recognition_settings =
                 load_recognition_settings(app.handle()).map_err(std::io::Error::other)?;
             let touch_control_settings =
@@ -116,10 +124,10 @@ pub fn run() {
             app.manage(packet_capture::ResponseStore::default());
             app.manage(packet_capture::AuthorizationStore::default());
             app.manage(packet_capture::CaptureTargetStore::new(
-                paths::app_data_dir(app.handle()).join("packet-capture/clients.json"),
+                paths::profile_data_dir(app.handle()).join("packet-capture/clients.json"),
             ));
             app.manage(Arc::new(packet_capture::HistoryStore::new(
-                paths::app_data_dir(app.handle()).join("packet-capture"),
+                paths::profile_data_dir(app.handle()).join("packet-capture"),
             )));
             app.manage(recognition_diagnostics::DiagnosticLogs::default());
             app.manage(recognition_diagnostics::DiagnosticStore::default());

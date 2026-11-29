@@ -9,7 +9,7 @@ pub(crate) fn read_config_snapshot(
 ) -> Result<ConfigExportEntry, String> {
     let store = app.state::<ProjectStoreLock>();
     let _guard = store.lock()?;
-    read_config_snapshot_from_root(&app_data_dir(app), project_id)
+    read_config_snapshot_from_root(&profile_data_dir(app), project_id)
 }
 
 fn read_config_snapshot_from_root(
@@ -62,7 +62,7 @@ pub(crate) fn save_new_config(
     let result = {
         let store = app.state::<ProjectStoreLock>();
         let _guard = store.lock()?;
-        import_commit::commit_config_import(&app_data_dir(app), vec![entry], None)?
+        import_commit::commit_config_import(&profile_data_dir(app), vec![entry], None)?
     };
     let project = result
         .imported_projects

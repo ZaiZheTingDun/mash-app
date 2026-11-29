@@ -194,7 +194,7 @@ pub(crate) async fn create_formation_share(
     tauri::async_runtime::spawn_blocking(move || {
         let snapshot = {
             let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-            snapshot_from_root(&app_data_dir(&app), &project_id)?
+            snapshot_from_root(&profile_data_dir(&app), &project_id)?
         };
         let code = code_from_entry(&snapshot)?;
         let copied = app.clipboard().write_text(code.clone()).is_ok();
@@ -273,7 +273,7 @@ pub(crate) async fn import_formation_share(
         let mut pending = state.0.lock().map_err(|e| e.to_string())?;
         let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
         import_preview_from_root(
-            &app_data_dir(&app),
+            &profile_data_dir(&app),
             &mut pending,
             &preview_token,
             name,

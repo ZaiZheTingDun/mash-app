@@ -24,7 +24,7 @@ pub(crate) fn now_ms() -> u128 {
 }
 
 pub(crate) fn root(app: &tauri::AppHandle) -> PathBuf {
-    crate::app_data_dir(app)
+    crate::profile_data_dir(app)
         .join("debug")
         .join("recognition-diagnostics")
 }
@@ -96,7 +96,7 @@ fn save_report(
     // Replace longest paths first, including JSON's escaped Windows spelling.
     for path in [
         app.path().home_dir().ok(),
-        Some(crate::app_data_dir(app)),
+        Some(crate::profile_data_dir(app)),
         crate::resolve_sidecar_code_dir(app),
         crate::resolve_sidecar_exe(app).and_then(|p| p.parent().map(std::path::Path::to_path_buf)),
     ]

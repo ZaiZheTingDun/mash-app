@@ -291,7 +291,7 @@ pub(crate) async fn start_packet_capture(
         .inner()
         .clone();
     let keys = packet_capture::ApiKeyStore::new(
-        crate::paths::app_data_dir(&app).join("packet-capture/api-keys.json"),
+        crate::paths::profile_data_dir(&app).join("packet-capture/api-keys.json"),
     );
     let jar_path = crate::resolve_scrcpy_jar(&app).unwrap_or_default();
     let log_app = app.clone();

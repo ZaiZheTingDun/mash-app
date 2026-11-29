@@ -33,7 +33,7 @@ pub(crate) fn ensure_default_project(
 ) -> Result<(), String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
     let mut settings = state.lock().map_err(|error| error.to_string())?;
-    ensure_default_project_from_root(&app_data_dir(&app), &mut settings)
+    ensure_default_project_from_root(&profile_data_dir(&app), &mut settings)
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use crate::adb;
 use crate::commands::debug::{ensure_debug_sidecar, DebugSidecar};
 use crate::commands::settings::AdbDeviceSettings;
 use crate::device_operation::DeviceOperationCoordinator;
-use crate::paths::app_data_dir;
+use crate::paths::profile_data_dir;
 use crate::runner::{InterludeWorkflowConfig, RankUpQuestMode, RankUpQuestStartRequest, RunConfig};
 use crate::screen::{InterludeRow, Screen};
 use crate::server::Server;
@@ -59,7 +59,7 @@ pub(crate) fn capture_interlude_page(
         drop(guard);
 
         let capture_id = Uuid::new_v4().to_string();
-        let dir = app_data_dir(&app).join("debug").join("interlude");
+        let dir = profile_data_dir(&app).join("debug").join("interlude");
         fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
         let image_path = dir.join(format!("capture-{capture_id}.png"));
         fs::copy(&temporary, &image_path).map_err(|error| error.to_string())?;

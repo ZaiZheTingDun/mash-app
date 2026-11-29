@@ -15,6 +15,10 @@ pub(crate) fn app_data_dir(app: &tauri::AppHandle) -> PathBuf {
     dir
 }
 
+pub(crate) fn profile_data_dir(app: &tauri::AppHandle) -> PathBuf {
+    app.state::<crate::profiles::ProfileDataRoot>().0.clone()
+}
+
 pub(crate) fn dir_has_data(path: &Path) -> bool {
     let Ok(entries) = fs::read_dir(path) else {
         return false;
@@ -133,19 +137,19 @@ pub(crate) fn app_assets_dir(app: &tauri::AppHandle) -> PathBuf {
 }
 
 pub(crate) fn projects_file_path(app: &tauri::AppHandle) -> PathBuf {
-    app_data_dir(app).join("projects.json")
+    profile_data_dir(app).join("projects.json")
 }
 
 pub(crate) fn project_catalog_path(app: &tauri::AppHandle) -> PathBuf {
-    app_data_dir(app).join("project_catalog.json")
+    profile_data_dir(app).join("project_catalog.json")
 }
 
 pub(crate) fn app_ui_settings_path(app: &tauri::AppHandle) -> PathBuf {
-    app_data_dir(app).join("app_ui_settings.json")
+    profile_data_dir(app).join("app_ui_settings.json")
 }
 
 pub(crate) fn battle_statistics_path(app: &tauri::AppHandle) -> PathBuf {
-    app_data_dir(app).join("battle_statistics.sqlite3")
+    profile_data_dir(app).join("battle_statistics.sqlite3")
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
@@ -262,7 +266,7 @@ impl ServantPickerSettings {
 }
 
 pub(crate) fn project_battle_scenes_path(app: &tauri::AppHandle, project_id: &str) -> PathBuf {
-    let dir = app_data_dir(app).join("projects").join(project_id);
+    let dir = profile_data_dir(app).join("projects").join(project_id);
     fs::create_dir_all(&dir).ok();
     dir.join("battle_scenes.json")
 }
@@ -271,7 +275,7 @@ pub(crate) fn project_advanced_battle_scenes_path(
     app: &tauri::AppHandle,
     project_id: &str,
 ) -> PathBuf {
-    let dir = app_data_dir(app).join("projects").join(project_id);
+    let dir = profile_data_dir(app).join("projects").join(project_id);
     fs::create_dir_all(&dir).ok();
     dir.join("advanced_battle_scenes.json")
 }

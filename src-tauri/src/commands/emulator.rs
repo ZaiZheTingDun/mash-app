@@ -3,7 +3,7 @@
 
 use crate::commands::settings::AdbDeviceSettings;
 use crate::device_operation::DeviceOperationCoordinator;
-use crate::paths::app_data_dir;
+use crate::paths::profile_data_dir;
 use crate::platform;
 use crate::storage::{read_json_or_default, write_json_atomic};
 use std::path::{Path, PathBuf};
@@ -72,7 +72,7 @@ pub(crate) struct EmulatorOptions {
 }
 
 fn settings_path(app: &tauri::AppHandle) -> PathBuf {
-    app_data_dir(app).join("emulator_settings.json")
+    profile_data_dir(app).join("emulator_settings.json")
 }
 
 pub(crate) fn load_emulator_settings(app: &tauri::AppHandle) -> Result<EmulatorSettings, String> {

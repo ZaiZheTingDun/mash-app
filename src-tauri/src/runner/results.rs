@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::commands::runtime::resolve_resource_image_path;
-use crate::paths::app_data_dir;
+use crate::paths::profile_data_dir;
 
 // ---------------------------------------------------------------------------
 // Battle-result tap targets. Each post-battle page has a single forward
@@ -172,7 +172,7 @@ pub(crate) fn five_star_ce_template_size(screen_w: u32, screen_h: u32) -> (u32, 
 }
 
 pub(crate) fn battle_result_loot_screenshot_dir(app: &tauri::AppHandle) -> PathBuf {
-    battle_result_loot_screenshot_dir_in_root(&app_data_dir(app))
+    battle_result_loot_screenshot_dir_in_root(&profile_data_dir(app))
 }
 
 pub(crate) fn battle_result_loot_screenshot_dir_in_root(root: &Path) -> PathBuf {
@@ -191,7 +191,7 @@ pub(crate) fn battle_result_loot_screenshot_filename(
 }
 
 pub(crate) fn bond_level_up_screenshot_dir(app: &tauri::AppHandle) -> PathBuf {
-    bond_level_up_screenshot_dir_in_root(&app_data_dir(app))
+    bond_level_up_screenshot_dir_in_root(&profile_data_dir(app))
 }
 
 pub(crate) fn bond_level_up_screenshot_dir_in_root(root: &Path) -> PathBuf {

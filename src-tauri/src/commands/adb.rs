@@ -8,7 +8,7 @@ use crate::adb;
 use crate::commands::debug::DebugSidecar;
 use crate::commands::emulator;
 use crate::commands::settings::{save_adb_device_settings, AdbDeviceSettings};
-use crate::paths::app_data_dir;
+use crate::paths::profile_data_dir;
 use crate::platform;
 use std::collections::HashSet;
 use std::fs;
@@ -540,7 +540,7 @@ fn capture_device_preview(
         eprintln!("[adb] game preview unavailable, showing device screen: {error}");
     }
     let png = device.screenshot_png().ok()?;
-    let app_data = app_data_dir(app);
+    let app_data = profile_data_dir(app);
     let _ = app.asset_protocol_scope().allow_directory(&app_data, true);
     let dir = app_data.join("adb-device-previews");
     fs::create_dir_all(&dir).ok()?;
@@ -556,7 +556,7 @@ fn capture_device_preview(
 }
 
 fn clear_device_previews(app: &tauri::AppHandle) {
-    let dir = app_data_dir(app).join("adb-device-previews");
+    let dir = profile_data_dir(app).join("adb-device-previews");
     if let Err(err) = fs::remove_dir_all(&dir) {
         if err.kind() != std::io::ErrorKind::NotFound {
             eprintln!("[adb] clear device previews failed: {err}");

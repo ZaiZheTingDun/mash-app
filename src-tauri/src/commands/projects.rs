@@ -186,7 +186,7 @@ pub(crate) fn duplicate_project(
     insert_project_into_catalog(&mut catalog, project.id.clone(), source_group_id.as_deref())?;
     write_project_catalog(&app, &catalog)?;
 
-    let projects_dir = app_data_dir(&app).join("projects");
+    let projects_dir = profile_data_dir(&app).join("projects");
     copy_project_dir(
         &projects_dir.join(&source_id),
         &projects_dir.join(&project.id),
@@ -272,7 +272,7 @@ pub(crate) fn delete_project(app: tauri::AppHandle, id: String) -> Result<(), St
     write_projects(&app, &projects)?;
     remove_project_from_catalog(&mut catalog, &id);
     write_project_catalog(&app, &catalog)?;
-    let dir = app_data_dir(&app).join("projects").join(&id);
+    let dir = profile_data_dir(&app).join("projects").join(&id);
     if dir.exists() {
         let _ = fs::remove_dir_all(&dir);
     }
@@ -286,7 +286,7 @@ pub(crate) fn save_battle_scenes(
     scenes: Vec<BattleScene>,
 ) -> Result<(), String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-    write_battle_scenes_to_root(&app_data_dir(&app), &project_id, &scenes)
+    write_battle_scenes_to_root(&profile_data_dir(&app), &project_id, &scenes)
 }
 
 #[tauri::command]
@@ -295,7 +295,7 @@ pub(crate) fn load_battle_scenes(
     project_id: String,
 ) -> Result<Vec<BattleScene>, String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-    load_battle_scenes_from_root(&app_data_dir(&app), &project_id)
+    load_battle_scenes_from_root(&profile_data_dir(&app), &project_id)
 }
 
 #[tauri::command]
@@ -305,7 +305,7 @@ pub(crate) fn save_advanced_battle_scenes(
     scenes: Vec<AdvancedBattleScene>,
 ) -> Result<(), String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-    write_advanced_battle_scenes_to_root(&app_data_dir(&app), &project_id, &scenes)
+    write_advanced_battle_scenes_to_root(&profile_data_dir(&app), &project_id, &scenes)
 }
 
 #[tauri::command]
@@ -314,7 +314,7 @@ pub(crate) fn load_advanced_battle_scenes(
     project_id: String,
 ) -> Result<Vec<AdvancedBattleScene>, String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-    load_advanced_battle_scenes_from_root(&app_data_dir(&app), &project_id)
+    load_advanced_battle_scenes_from_root(&profile_data_dir(&app), &project_id)
 }
 
 mod catalog;

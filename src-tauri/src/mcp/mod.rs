@@ -82,7 +82,7 @@ pub(crate) async fn start_mcp_server(
     }
     let battle_permission = Arc::new(BattleRunPermission(Mutex::new(allow_battle_runs)));
 
-    let config_path = crate::paths::app_data_dir(&app).join("mcp-connection.json");
+    let config_path = crate::paths::profile_data_dir(&app).join("mcp-connection.json");
     let (socket, config) = connection::Connection::listen(&config_path)?;
     let address = socket.local_addr().map_err(|e| e.to_string())?;
     let listener = tokio::net::TcpListener::from_std(socket).map_err(|e| e.to_string())?;

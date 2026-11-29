@@ -1,7 +1,7 @@
 //! Debug-only settings persistence and IPC commands.
 
 use super::update_persisted_state;
-use crate::paths::app_data_dir;
+use crate::paths::profile_data_dir;
 use crate::storage::{read_json_or_default, write_json_atomic};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -46,7 +46,7 @@ pub struct DebugSettings {
 }
 
 fn debug_settings_path(app: &tauri::AppHandle) -> PathBuf {
-    app_data_dir(app).join("debug_settings.json")
+    profile_data_dir(app).join("debug_settings.json")
 }
 
 pub(crate) fn load_debug_settings(app: &tauri::AppHandle) -> Result<DebugSettings, String> {

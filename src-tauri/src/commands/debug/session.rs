@@ -17,7 +17,7 @@ use crate::friend_point_summon_runner::{
 use crate::runner::{RunnerHandle, RunnerState};
 use crate::screen::SidecarClient;
 use crate::{
-    app_data_dir, resolve_cv_config_paths, resolve_scrcpy_jar, resolve_template_dirs, Server,
+    profile_data_dir, resolve_cv_config_paths, resolve_scrcpy_jar, resolve_template_dirs, Server,
     STREAM_BIT_RATE, STREAM_MAX_FPS, STREAM_MAX_SIZE,
 };
 
@@ -68,7 +68,7 @@ pub struct DebugStreamFrameResult {
 }
 
 pub(super) fn debug_image_path(app: &tauri::AppHandle) -> PathBuf {
-    let dir = app_data_dir(app).join("debug");
+    let dir = profile_data_dir(app).join("debug");
     fs::create_dir_all(&dir).ok();
     dir.join("last.jpg")
 }

@@ -1,22 +1,22 @@
 //! Persisted application settings and related IPC commands.
 //!
 //! Settings in this module are backend-owned state: commands update the shared
-//! Tauri state and persist the matching JSON file under app_data_dir(). Server
+//! Tauri state and persist the matching JSON file in the current profile. Server
 //! switches also invalidate idle sidecars so future CV calls load the selected
 //! server resources.
 
 use crate::adb::BLUESTACKS_SERIAL;
 use crate::commands::debug;
 use crate::device_operation::DeviceOperationCoordinator;
-use crate::paths::{app_data_dir, StartupMigrationStatus};
+use crate::paths::{profile_data_dir, StartupMigrationStatus};
 use crate::runner::bond_level_up_screenshot_dir;
 use crate::storage::{read_json_or_default, write_json_atomic};
 use crate::Server;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
-use tauri::{Emitter, Manager};
+use tauri::Emitter;
 use tauri_plugin_opener::OpenerExt;
 
 pub(crate) const SUPPORT_CE_THRESHOLD_DEFAULT: f64 = 0.70;
@@ -289,7 +289,7 @@ fn adb_device_settings_from_value(v: &serde_json::Value) -> AdbDeviceSettings {
 }
 
 fn adb_settings_path(app: &tauri::AppHandle) -> PathBuf {
-    app_data_dir(app).join("adb_settings.json")
+    profile_data_dir(app).join("adb_settings.json")
 }
 
 pub(crate) fn load_adb_device_settings(
@@ -309,26 +309,22 @@ pub(crate) fn save_adb_device_settings(
 }
 
 fn server_settings_path(app: &tauri::AppHandle) -> PathBuf {
-    app_data_dir(app).join("server_settings.json")
+    profile_data_dir(app).join("server_settings.json")
 }
 
 fn update_check_settings_path(app: &tauri::AppHandle) -> PathBuf {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .unwrap_or_else(|_| PathBuf::from("."));
-    dir.join("update_check_settings.json")
+    crate::paths::app_data_dir(app).join("update_check_settings.json")
 }
 
 fn recognition_settings_path(app: &tauri::AppHandle) -> PathBuf {
-    app_data_dir(app).join("recognition_settings.json")
+    profile_data_dir(app).join("recognition_settings.json")
 }
 
-pub(crate) fn load_server_setting(app: &tauri::AppHandle) -> Result<Server, String> {
-    let path = server_settings_path(app);
+pub(crate) fn load_server_setting_from_root(root: &Path, fallback: Server) -> Result<Server, String> {
+    let path = root.join("server_settings.json");
     let value: serde_json::Value = read_json_or_default(&path, "服务器设置")?;
     if value.is_null() {
-        return Ok(Server::default());
+        return Ok(fallback);
     }
     let server = value
         .get("server")
