@@ -33,7 +33,11 @@ impl CaptureStarted {
         self.game_launch_error.as_deref()
     }
 
-    pub(crate) fn begin_response_watch(&self, store: &response::ResponseStore) {
+    pub(crate) fn begin_response_watch(
+        &self,
+        store: &response::ResponseStore,
+        session: Option<crate::device_operation::CaptureSessionLease>,
+    ) -> u64 {
         let mut baseline = self.baseline.clone();
         baseline.warnings.extend(
             self.warnings
@@ -42,13 +46,14 @@ impl CaptureStarted {
                 .cloned()
                 .collect::<Vec<_>>(),
         );
-        store.begin_authenticated(
+        store.begin_session(
             self.server,
             self.serial.clone(),
             baseline,
             self.api_key.clone(),
             self.game_launch_error.is_some(),
-        );
+            session,
+        )
     }
 }
 

@@ -176,12 +176,23 @@ struct Inner {
     state: ResponseState,
     interrupted_stop_target: Option<String>,
     api_key: Option<String>,
+    session: Option<crate::device_operation::CaptureSessionLease>,
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct ResponseStore(Arc<Mutex<Inner>>);
 
 impl ResponseStore {
+    pub(crate) fn snapshot(&self) -> ResponseState {
+        self.0.lock().unwrap().state.clone()
+    }
+
+    pub(crate) fn watch_delay(&self, generation: u64) -> Option<Duration> {
+        let inner = self.0.lock().unwrap();
+        (inner.generation == generation && inner.state.phase == ResponsePhase::Waiting)
+            .then(|| Duration::from_millis(inner.state.retry_after_ms))
+    }
+
     pub(crate) fn ensure_client_selection_allowed(&self) -> Result<(), String> {
         let inner = self.0.lock().unwrap();
         if inner.state.phase == ResponsePhase::Waiting
@@ -198,6 +209,7 @@ impl ResponseStore {
         inner.state.phase = ResponsePhase::Idle;
         inner.state.message = message.into();
         inner.interrupted_stop_target = None;
+        inner.session = None;
     }
 
     pub(crate) fn mark_stop_failed(&self, serial: &str, error: &str) {
@@ -229,13 +241,19 @@ impl ResponseStore {
         stop: impl FnOnce(&str, Option<&str>) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut inner = self.0.lock().unwrap();
-        if let Some(serial) = &inner.state.serial {
+        if let Some(serial) = inner.state.serial.as_ref().filter(|_| {
+            matches!(
+                inner.state.phase,
+                ResponsePhase::Waiting | ResponsePhase::Error
+            )
+        }) {
             stop(serial, inner.api_key.as_deref())?;
         }
         inner.generation = inner.generation.wrapping_add(1);
         inner.state.phase = ResponsePhase::Idle;
         inner.state.message = "抓包已停止".into();
         inner.interrupted_stop_target = None;
+        inner.session = None;
         Ok(())
     }
 
@@ -253,6 +271,7 @@ impl ResponseStore {
         inner.api_key = None;
         inner.state = ResponseState::default();
         inner.interrupted_stop_target = None;
+        inner.session = None;
     }
 
     #[cfg(test)]
@@ -260,6 +279,7 @@ impl ResponseStore {
         self.begin_authenticated(Server::Cn, serial, baseline.into(), None, false);
     }
 
+    #[cfg(test)]
     pub(super) fn begin_authenticated(
         &self,
         server: Server,
@@ -268,6 +288,18 @@ impl ResponseStore {
         key: Option<String>,
         game_launch_failed: bool,
     ) {
+        self.begin_session(server, serial, baseline, key, game_launch_failed, None);
+    }
+
+    pub(super) fn begin_session(
+        &self,
+        server: Server,
+        serial: String,
+        baseline: Baseline,
+        key: Option<String>,
+        game_launch_failed: bool,
+        session: Option<crate::device_operation::CaptureSessionLease>,
+    ) -> u64 {
         let mut inner = self.0.lock().unwrap();
         inner.generation = inner.generation.wrapping_add(1);
         inner.server = server;
@@ -277,6 +309,7 @@ impl ResponseStore {
         inner.api_key = key;
         inner.game_launch_failed = game_launch_failed;
         inner.interrupted_stop_target = None;
+        inner.session = session;
         inner.state = ResponseState {
             phase: ResponsePhase::Waiting,
             serial: Some(serial),
@@ -285,9 +318,15 @@ impl ResponseStore {
             warnings: inner.baseline.warnings.clone(),
             retry_after_ms: 1000,
         };
+        inner.generation
     }
 
-    pub(crate) fn poll(&self, adb_path: &Path, debug: &mut dyn FnMut(&str)) -> ResponseState {
+    pub(crate) fn poll(
+        &self,
+        generation: u64,
+        adb_path: &Path,
+        debug: &mut dyn FnMut(&str),
+    ) -> ResponseState {
         let debug = std::cell::RefCell::new(debug);
         let before = {
             let inner = self.0.lock().unwrap();
@@ -298,6 +337,7 @@ impl ResponseStore {
             )
         };
         let state = self.poll_authenticated_using(
+            Some(generation),
             |server, serial, baseline, key| {
                 let client = client::Client::with_api_key(key)?;
                 client::on_device(adb_path, serial, |port, run| {
@@ -348,6 +388,7 @@ impl ResponseStore {
         stop: impl FnOnce(&str) -> Result<(), String>,
     ) -> ResponseState {
         self.poll_authenticated_using(
+            None,
             |_, serial, baseline, _| {
                 scan(serial, &baseline.uids).map(|response| ScanOutcome {
                     response,
@@ -360,12 +401,14 @@ impl ResponseStore {
 
     fn poll_authenticated_using(
         &self,
+        expected_generation: Option<u64>,
         scan: impl FnOnce(Server, &str, &Baseline, Option<&str>) -> Result<ScanOutcome, ScanError>,
         stop: impl FnOnce(&str, Option<&str>) -> Result<(), String>,
     ) -> ResponseState {
-        let (generation, server, serial, baseline, key) = {
+        let (generation, server, serial, baseline, key, _session) = {
             let inner = self.0.lock().unwrap();
             if inner.state.phase != ResponsePhase::Waiting
+                || expected_generation.is_some_and(|generation| generation != inner.generation)
                 || inner.next_poll.is_some_and(|time| Instant::now() < time)
             {
                 return inner.state.clone();
@@ -376,6 +419,7 @@ impl ResponseStore {
                 inner.state.serial.clone().unwrap(),
                 inner.baseline.clone(),
                 inner.api_key.clone(),
+                inner.session.clone(),
             )
         };
         let result = scan(server, &serial, &baseline, key.as_deref());
@@ -399,6 +443,7 @@ impl ResponseStore {
                     // stale poll cannot switch off a newer capture session.
                     match stop(&serial, key.as_deref()) {
                         Ok(()) => {
+                            inner.session = None;
                             inner.state.phase = ResponsePhase::Found;
                             inner.state.message = format!(
                                 "已获取{} 响应，抓包已停止",

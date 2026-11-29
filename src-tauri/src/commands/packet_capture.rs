@@ -128,17 +128,13 @@ pub(crate) async fn setup_packet_capture(
 
 #[tauri::command]
 pub(crate) async fn get_packet_capture_workspace(
-    app: tauri::AppHandle,
     responses: tauri::State<'_, ResponseStore>,
     history: tauri::State<'_, Arc<HistoryStore>>,
 ) -> Result<PacketCaptureWorkspace, String> {
     let responses = responses.inner().clone();
     let history = history.inner().clone();
-    let adb_path = crate::adb::resolve_adb_path(&app);
     tauri::async_runtime::spawn_blocking(move || {
-        let capture = responses.poll(&adb_path, &mut |message| {
-            operation_log::emit_debug(&app, operation_log::DebugSource::App, message);
-        });
+        let capture = responses.snapshot();
         let history = history.sync(&capture)?;
         Ok(PacketCaptureWorkspace {
             capture: capture.status(),
@@ -218,13 +214,9 @@ pub(crate) async fn export_packet_capture_response(
 }
 
 #[tauri::command]
-pub(crate) async fn stop_packet_capture(
-    app: tauri::AppHandle,
-    coordinator: tauri::State<'_, DeviceOperationCoordinator>,
-    responses: tauri::State<'_, ResponseStore>,
-) -> Result<(), String> {
-    let coordinator = coordinator.inner().clone();
-    let responses = responses.inner().clone();
+pub(crate) async fn stop_packet_capture(app: tauri::AppHandle) -> Result<(), String> {
+    let coordinator = app.state::<DeviceOperationCoordinator>().inner().clone();
+    let responses = app.state::<ResponseStore>().inner().clone();
     let adb_path = crate::adb::resolve_adb_path(&app);
     let log_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -324,7 +316,9 @@ pub(crate) async fn start_packet_capture(
                 format!("自动启动游戏失败（{}）：{error}", target.package),
             );
         }
-        result.begin_response_watch(&operation.responses);
+        let session = operation.lease.begin_capture_session()?;
+        let generation = result.begin_response_watch(&operation.responses, Some(session));
+        watch_profile_response(log_app.clone(), generation);
         operation_log::emit_debug(
             &log_app,
             operation_log::DebugSource::App,
@@ -361,16 +355,39 @@ pub(crate) async fn configure_packet_capture(
 
 #[tauri::command]
 pub(crate) async fn get_packet_capture_response(
-    app: tauri::AppHandle,
     responses: tauri::State<'_, ResponseStore>,
 ) -> Result<ResponseState, String> {
-    let responses = responses.inner().clone();
+    Ok(responses.snapshot())
+}
+
+fn watch_profile_response(app: tauri::AppHandle, generation: u64) {
+    let responses = app.state::<ResponseStore>().inner().clone();
+    let history = app.state::<Arc<HistoryStore>>().inner().clone();
     let adb_path = crate::adb::resolve_adb_path(&app);
-    tauri::async_runtime::spawn_blocking(move || {
-        responses.poll(&adb_path, &mut |message| {
-            operation_log::emit_debug(&app, operation_log::DebugSource::App, message);
-        })
-    })
-    .await
-    .map_err(|_| "读取抓包响应任务失败".into())
+    tauri::async_runtime::spawn(async move {
+        while responses.watch_delay(generation).is_some() {
+            let responses = responses.clone();
+            let history = history.clone();
+            let adb_path = adb_path.clone();
+            let app = app.clone();
+            let poll = tauri::async_runtime::spawn_blocking(move || {
+                let capture = responses.poll(generation, &adb_path, &mut |message| {
+                    operation_log::emit_debug(&app, operation_log::DebugSource::App, message);
+                });
+                if let Err(error) = history.sync(&capture) {
+                    operation_log::emit(&app, LogLevel::Warn, error);
+                }
+                responses.watch_delay(generation)
+            })
+            .await;
+            match poll {
+                Ok(Some(delay)) => tokio::time::sleep(delay).await,
+                Ok(None) => break,
+                Err(error) => {
+                    eprintln!("[profile-capture] Response watcher failed: {error}");
+                    break;
+                }
+            }
+        }
+    });
 }

@@ -36,7 +36,7 @@ fn jp_capture_checks_the_selected_package_and_pins_the_response_watch_server() {
         .any(|c| c == "shell dumpsys package com.aniplex.fategrandorder"));
     assert!(!commands.iter().any(|c| c.contains("com.bilibili.fatego")));
     let store = response::ResponseStore::default();
-    result.begin_response_watch(&store);
+    result.begin_response_watch(&store, None);
     assert!(!serde_json::to_string(&result).unwrap().contains("server"));
 }
 
@@ -728,7 +728,7 @@ fn game_launch_failure_is_kept_for_the_waiting_message_and_preserves_capture() {
             .any(|warning| warning.contains("自动打开游戏失败")));
         assert!(!requests.contains(&Request::Stop));
         let store = response::ResponseStore::default();
-        result.begin_response_watch(&store);
+        result.begin_response_watch(&store, None);
         assert!(store.ensure_client_selection_allowed().is_err());
     }
 }

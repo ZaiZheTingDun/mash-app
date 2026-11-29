@@ -8,7 +8,7 @@ fn operation(kind: DeviceOperation) -> (DeviceOperationCoordinator, CaptureOpera
     responses.mark_stopped("保留上次状态");
     let operation = CaptureOperation {
         cancellation: lease.cancellation(),
-        _lease: lease,
+        lease,
         server: Server::Jp,
         selected: Some("selected-device".into()),
         targets: CaptureTargetStore::default(),
@@ -19,14 +19,7 @@ fn operation(kind: DeviceOperation) -> (DeviceOperationCoordinator, CaptureOpera
 }
 
 fn status(operation: &CaptureOperation) -> serde_json::Value {
-    // These cases never enter Waiting, so polling cannot access a device.
-    serde_json::to_value(
-        operation
-            .responses
-            .poll(&operation.adb_path, &mut |_| {})
-            .status(),
-    )
-    .unwrap()
+    serde_json::to_value(operation.responses.snapshot().status()).unwrap()
 }
 
 #[test]

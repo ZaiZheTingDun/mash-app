@@ -59,6 +59,7 @@ struct Ownership {
     active: Option<ActiveOperation>,
     stopping: bool,
     closing: bool,
+    capturing: bool,
 }
 
 #[derive(Debug, Default)]
@@ -86,6 +87,9 @@ impl DeviceOperationCoordinator {
         }
         if let Some(current) = &state.active {
             return Err(current.operation.busy_message());
+        }
+        if state.capturing {
+            return Err("当前账号正在抓包，请先停止抓包".into());
         }
         Ok(self.lease(&mut state, operation))
     }
@@ -155,6 +159,7 @@ impl DeviceOperationCoordinator {
         }
         match &state.active {
             Some(active) => Err(active.operation.busy_message()),
+            None if state.capturing => Err("当前账号正在抓包，请先停止抓包".into()),
             None => Ok(()),
         }
     }
@@ -173,7 +178,25 @@ impl DeviceOperationCoordinator {
 
     pub(crate) fn is_drained(&self) -> bool {
         let state = self.shared.state.lock().unwrap();
-        state.active.is_none() && !state.stopping
+        state.active.is_none() && !state.stopping && !state.capturing
+    }
+
+    pub(crate) fn capture_needs_stop(&self) -> bool {
+        let state = self.shared.state.lock().unwrap();
+        !state.stopping
+            && (state.capturing
+                || state.active.as_ref().is_some_and(|active| {
+                    matches!(
+                        active.operation,
+                        DeviceOperation::StartPacketCapture
+                            | DeviceOperation::ConfigurePacketCapture
+                            | DeviceOperation::InstallCaptureCertificate
+                    ) && active.cancellation.device().is_some()
+                }))
+    }
+
+    pub(crate) fn abort_close(&self) {
+        self.shared.state.lock().unwrap().closing = false;
     }
 
     #[cfg(test)]
@@ -197,6 +220,32 @@ pub(crate) struct DeviceOperationLease {
 impl DeviceOperationLease {
     pub(crate) fn cancellation(&self) -> OperationCancellation {
         self.cancellation.clone()
+    }
+
+    pub(crate) fn begin_capture_session(&self) -> Result<CaptureSessionLease, String> {
+        let mut state = self.coordinator.shared.state.lock().unwrap();
+        self.cancellation.check()?;
+        state.capturing = true;
+        Ok(CaptureSessionLease {
+            _shared: Arc::new(CaptureSession {
+                coordinator: self.coordinator.clone(),
+            }),
+        })
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct CaptureSessionLease {
+    _shared: Arc<CaptureSession>,
+}
+
+struct CaptureSession {
+    coordinator: DeviceOperationCoordinator,
+}
+
+impl Drop for CaptureSession {
+    fn drop(&mut self) {
+        self.coordinator.shared.state.lock().unwrap().capturing = false;
     }
 }
 

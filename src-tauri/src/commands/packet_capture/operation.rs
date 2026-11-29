@@ -21,7 +21,7 @@ pub(super) struct CaptureOperation {
     pub(super) cancellation: OperationCancellation,
     pub(super) responses: ResponseStore,
     // Keep ownership through worker cleanup and release it after the other fields.
-    _lease: DeviceOperationLease,
+    pub(super) lease: DeviceOperationLease,
 }
 
 impl CaptureOperation {
@@ -41,7 +41,7 @@ impl CaptureOperation {
             .selected_adb_serial
             .clone();
         Ok(Self {
-            _lease: lease,
+            lease,
             server,
             selected,
             targets: app.state::<CaptureTargetStore>().inner().clone(),
