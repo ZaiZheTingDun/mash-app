@@ -534,6 +534,13 @@ pub(crate) fn stop_automation(
     Ok(())
 }
 
+pub(crate) fn stop_all_for_profile(app: &tauri::AppHandle) {
+    let _ = stop_automation(app.state());
+    let _ = stop_enhancement_automation(app.state());
+    let _ = stop_craft_essence_enhancement_automation(app.state());
+    let _ = stop_friend_point_summon_automation(app.state());
+}
+
 #[tauri::command]
 pub(crate) fn stop_automation_after_current(
     handle_state: tauri::State<'_, Mutex<RunnerHandle>>,

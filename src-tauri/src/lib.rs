@@ -359,13 +359,21 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(move |_, event| {
+        .run(move |app, event| {
+            match &event {
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::CloseRequested { api, .. },
+                    ..
+                } if label == "main" && profiles::shutdown::request(app) => api.prevent_close(),
+                tauri::RunEvent::ExitRequested { code: None, api, .. }
+                    if profiles::shutdown::request(app) => api.prevent_exit(),
+                _ => {}
+            }
             #[cfg(dev)]
             if matches!(event, tauri::RunEvent::Exit) {
                 drop(telemetry.take());
             }
-            #[cfg(not(dev))]
-            let _ = event;
         });
 }
 

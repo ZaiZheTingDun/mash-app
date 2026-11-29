@@ -1,4 +1,4 @@
-//! Process-wide ownership shared by device automation and maintenance.
+//! Profile process ownership shared by device automation and maintenance.
 //! Each operation holds a lease from acceptance until its worker exits.
 
 use std::sync::{Arc, Condvar, Mutex};
@@ -58,6 +58,7 @@ struct ActiveOperation {
 struct Ownership {
     active: Option<ActiveOperation>,
     stopping: bool,
+    closing: bool,
 }
 
 #[derive(Debug, Default)]
@@ -77,6 +78,9 @@ impl DeviceOperationCoordinator {
         operation: DeviceOperation,
     ) -> Result<DeviceOperationLease, String> {
         let mut state = self.shared.state.lock().unwrap();
+        if state.closing {
+            return Err("当前账号窗口正在关闭".into());
+        }
         if state.stopping {
             return Err(DeviceOperation::StopPacketCapture.busy_message());
         }
@@ -143,6 +147,9 @@ impl DeviceOperationCoordinator {
 
     pub(crate) fn require_idle(&self) -> Result<(), String> {
         let state = self.shared.state.lock().unwrap();
+        if state.closing {
+            return Err("当前账号窗口正在关闭".into());
+        }
         if state.stopping {
             return Err(DeviceOperation::StopPacketCapture.busy_message());
         }
@@ -150,6 +157,23 @@ impl DeviceOperationCoordinator {
             Some(active) => Err(active.operation.busy_message()),
             None => Ok(()),
         }
+    }
+
+    pub(crate) fn begin_close(&self) -> bool {
+        let mut state = self.shared.state.lock().unwrap();
+        if state.closing {
+            return false;
+        }
+        state.closing = true;
+        if let Some(active) = &state.active {
+            active.cancellation.cancel();
+        }
+        true
+    }
+
+    pub(crate) fn is_drained(&self) -> bool {
+        let state = self.shared.state.lock().unwrap();
+        state.active.is_none() && !state.stopping
     }
 
     #[cfg(test)]
@@ -196,6 +220,25 @@ mod cancellation_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_one_profile_drains_its_tasks_without_stopping_another_profile() {
+        let first = DeviceOperationCoordinator::default();
+        let second = DeviceOperationCoordinator::default();
+        let operation = DeviceOperation::Automation(AutomationKind::Battle);
+        let first_run = first.reserve(operation).unwrap();
+        let second_run = second.reserve(operation).unwrap();
+
+        assert!(first.begin_close());
+        assert!(!first.begin_close());
+        assert!(first_run.cancellation().is_cancelled());
+        assert!(!second_run.cancellation().is_cancelled());
+        assert!(first.reserve(operation).is_err());
+        assert!(!first.is_drained());
+        drop(first_run);
+        assert!(first.is_drained());
+        assert!(!second.is_drained());
+    }
 
     #[test]
     fn reservation_is_exclusive_and_released_on_drop() {

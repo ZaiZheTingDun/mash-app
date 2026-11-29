@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+pub(crate) mod shutdown;
 pub(crate) mod windows;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
