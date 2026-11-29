@@ -80,7 +80,8 @@ function ensureGithubRelease(release, workDirectory, gh) {
 }
 
 function verifyGithubAsset(release, existing, file, workDirectory, gh) {
-  const name = path.basename(file);
+  // GitHub replaces spaces with periods in uploaded asset names.
+  const name = path.basename(file).replaceAll(" ", ".");
   const assetExists = existing.assets.some((asset) => asset.name === name);
   if (!assetExists) {
     if (!existing.isDraft) {

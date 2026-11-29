@@ -817,15 +817,19 @@ test("GitHub draft verification reuses matching assets and never clobbers confli
       case "create":
         releases.set(tag, { isDraft: true, assets: new Map() });
         break;
-      case "upload":
-        release.assets.set(path.basename(args[3]), fs.readFileSync(args[3]));
+      case "upload": {
+        const name = path.basename(args[3]).replaceAll(" ", ".");
+        assert.ok(!release.assets.has(name), `GitHub already has ${name}`);
+        release.assets.set(name, fs.readFileSync(args[3]));
         break;
-      case "download":
-        fs.writeFileSync(
-          path.join(args[args.indexOf("--dir") + 1], args[args.indexOf("--pattern") + 1]),
-          release.assets.get(args[args.indexOf("--pattern") + 1]),
-        );
+      }
+      case "download": {
+        const name = args[args.indexOf("--pattern") + 1];
+        const directory = args[args.indexOf("--dir") + 1];
+        assert.ok(release.assets.has(name), "no assets match the file pattern");
+        fs.writeFileSync(path.join(directory, name), release.assets.get(name));
         break;
+      }
       case "edit":
         release.isDraft = false;
         break;
@@ -854,14 +858,27 @@ test("GitHub draft verification reuses matching assets and never clobbers confli
 
   release.git("checkout", "--detach", prepared.plan.sourceSha);
   const beta = release.assembled(release.plan({ betaBuildNumber: "7" }));
-  publishGithub(beta, release.candidate, gh);
   const betaTag = "beta/v1.0.0-beta.7";
+  const installer = "Mash Beta_1.0.0-beta.7_x64-setup.exe";
+  const githubInstaller = "Mash.Beta_1.0.0-beta.7_x64-setup.exe";
+  const installerBytes = fs.readFileSync(path.join(release.candidate, "windows-x86_64", installer));
+  releases.set(betaTag, { isDraft: true, assets: new Map([[githubInstaller, installerBytes]]) });
+  const betaCallsStart = calls.length;
+  publishGithub(beta, release.candidate, gh);
   assert.equal(releases.get(betaTag).isDraft, false);
-  for (const command of ["create", "edit"]) {
-    const args = calls.find((args) => args[1] === command && args[2] === betaTag);
-    assert.ok(args.includes("--prerelease"));
-    assert.ok(args.includes("--latest=false"));
-  }
+  const betaCalls = calls.slice(betaCallsStart);
+  assert.ok(betaCalls.some((args) => args[1] === "download" && args.includes(githubInstaller)));
+  assert.ok(!betaCalls.some((args) => args[1] === "upload" && path.basename(args[3]) === installer));
+  assert.ok(releases.get(betaTag).assets.has("Mash.Beta.app.tar.gz"));
+  const edit = betaCalls.find((args) => args[1] === "edit");
+  assert.ok(edit.includes("--prerelease"));
+  assert.ok(edit.includes("--latest=false"));
+
+  releases.delete(betaTag);
+  publishGithub(beta, release.candidate, gh);
+  const create = calls.find((args) => args[1] === "create" && args[2] === betaTag);
+  assert.ok(create.includes("--prerelease"));
+  assert.ok(create.includes("--latest=false"));
 });
 
 test("release tags never move; the generated metadata commit can be synchronized once", (t) => {
