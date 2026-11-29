@@ -14,6 +14,55 @@ fn issue() -> TeamCheckIssue {
 }
 
 #[test]
+fn mystic_code_matches_both_icons_and_accepts_either_gender() {
+    let templates = [
+        PathBuf::from("item-female.png"),
+        PathBuf::from("item-male.png"),
+    ];
+    for matching_template in &templates {
+        let mut checked = Vec::new();
+        let failure = mystic_code_check_failure(&templates, |path| {
+            checked.push(path.to_path_buf());
+            Ok(path == matching_template)
+        });
+        assert_eq!(failure, None);
+        assert_eq!(checked, templates);
+    }
+
+    assert_eq!(
+        mystic_code_check_failure(&templates, |_| Ok(false)).as_deref(),
+        Some("未匹配到预期御主礼装")
+    );
+}
+
+#[test]
+fn mystic_code_accepts_an_available_match_even_if_the_other_icon_fails() {
+    let templates = [
+        PathBuf::from("item-female.png"),
+        PathBuf::from("item-male.png"),
+    ];
+    let failed_template = &templates[0];
+    assert_eq!(
+        mystic_code_check_failure(&templates, |path| {
+            if path == failed_template {
+                Err("无法读取模板".into())
+            } else {
+                Ok(true)
+            }
+        }),
+        None
+    );
+    assert_eq!(
+        mystic_code_check_failure(&templates[1..], |_| Ok(true)),
+        None
+    );
+    assert_eq!(
+        mystic_code_check_failure(&[], |_| panic!("没有可匹配的图标")).as_deref(),
+        Some("缺少御主礼装图片，请更新资源")
+    );
+}
+
+#[test]
 fn empty_and_support_slots_skip_the_entire_slot() {
     let mut project = project();
     project.slots[0].craft_essence_id = Some(1);

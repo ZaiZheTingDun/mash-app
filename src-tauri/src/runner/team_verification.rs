@@ -4,6 +4,7 @@ use crate::commands::catalog::{
     ce_card_path, craft_essences_data, list_portraits_in, servants_data,
 };
 use crate::models::Project;
+use crate::screen::CvError;
 
 pub(crate) const TEAM_VERIFICATION_EVENT: &str = "team-verification-updated";
 
@@ -231,6 +232,31 @@ pub(super) struct TeamCheckResult {
     pub(super) evidence: serde_json::Value,
 }
 
+fn mystic_code_check_failure(
+    templates: &[PathBuf],
+    mut match_template: impl FnMut(&Path) -> Result<bool, CvError>,
+) -> Option<String> {
+    if templates.is_empty() {
+        return Some("缺少御主礼装图片，请更新资源".to_string());
+    }
+
+    let mut matched = false;
+    let mut match_error = None;
+    for path in templates {
+        match match_template(path) {
+            Ok(found) => matched |= found,
+            Err(error) => match_error = Some(error),
+        }
+    }
+    if matched {
+        return None;
+    }
+    Some(match match_error {
+        Some(error) => format!("无法识别：{error}"),
+        None => "未匹配到预期御主礼装".to_string(),
+    })
+}
+
 impl Runner {
     /// The caller owns the screenshot and the start tap. Collect every problem
     /// first, including the outfit, so one dialog covers the complete operation.
@@ -264,26 +290,19 @@ impl Runner {
             }
         };
         if let Some(id) = self.config.mystic_code_id {
-            let reason = match self.mystic_code_item_template.clone() {
-                Some(path) => {
-                    let size = super::prebattle::mystic_code_item_template_size(
-                        self.frame_w,
-                        self.frame_h,
-                    );
-                    match self.sidecar().find_region_with_template_size(
+            let size = super::prebattle::mystic_code_item_template_size(self.frame_w, self.frame_h);
+            let templates = self.mystic_code_item_templates.clone();
+            let reason = mystic_code_check_failure(&templates, |path| {
+                self.sidecar()
+                    .find_region_with_template_size(
                         Some(image_path),
-                        &path,
+                        path,
                         super::prebattle::MYSTIC_CODE_ITEM_REGION,
                         super::prebattle::MYSTIC_CODE_ITEM_THRESHOLD,
                         size,
-                    ) {
-                        Ok(result) if result.found => None,
-                        Ok(_) => Some("未匹配到预期御主礼装".to_string()),
-                        Err(err) => Some(format!("无法识别：{err}")),
-                    }
-                }
-                None => Some("缺少御主礼装图片，请更新资源".to_string()),
-            };
+                    )
+                    .map(|result| result.found)
+            });
             if let Some(reason) = reason {
                 issues.push(TeamCheckIssue {
                     slot_index: None,
