@@ -766,7 +766,10 @@ fn resolve_for_displays(
 #[cfg(any(windows, test))]
 #[derive(Debug, PartialEq, Eq)]
 enum RunningGamePackages {
-    Confirmed(String),
+    Confirmed {
+        package: String,
+        display_id: Option<u32>,
+    },
     Ambiguous(Vec<String>),
 }
 
@@ -774,14 +777,16 @@ enum RunningGamePackages {
 impl RunningGamePackages {
     fn confirmed(&self) -> Option<&str> {
         match self {
-            Self::Confirmed(package) => Some(package),
+            Self::Confirmed { package, .. } => Some(package),
             Self::Ambiguous(_) => None,
         }
     }
 
     fn contains(&self, package: &str) -> bool {
         match self {
-            Self::Confirmed(target) => target == package,
+            Self::Confirmed {
+                package: target, ..
+            } => target == package,
             Self::Ambiguous(running) => running.iter().any(|candidate| candidate == package),
         }
     }
@@ -804,24 +809,28 @@ fn resolve_running_game_display<T>(
             })
     };
 
-    let adb_target = match packages.confirmed() {
-        Some(_) => None,
-        None => Some(query_resumed()?),
+    let logical_ids = logical_display_ids(displays);
+    let (package, adb_display) = match packages {
+        RunningGamePackages::Confirmed {
+            package,
+            display_id,
+        } => {
+            let adb_display = match display_id.filter(|id| logical_ids.contains(id)) {
+                Some(id) => Ok(id),
+                None => query_resumed().map(|(id, _)| id),
+            };
+            (std::borrow::Cow::Borrowed(package.as_str()), adb_display)
+        }
+        RunningGamePackages::Ambiguous(_) => {
+            let (id, package) = query_resumed()?;
+            (std::borrow::Cow::Owned(package), Ok(id))
+        }
     };
-    let package = match &adb_target {
-        Some((_, package)) => package.as_str(),
-        None => packages
-            .confirmed()
-            .expect("confirmed package without ADB lookup"),
-    };
-    let sdk = query_sdk(package).and_then(|(id, sdk)| {
-        if !logical_display_ids(displays).contains(&id) {
+    let sdk = query_sdk(&package).and_then(|(id, sdk)| {
+        if !logical_ids.contains(&id) {
             return Err(format!("MuMu SDK 返回了未知显示屏 {id}"));
         }
-        if adb_target
-            .as_ref()
-            .is_some_and(|(expected, _)| *expected != id)
-        {
+        if adb_display.as_ref().is_ok_and(|expected| *expected != id) {
             return Err(format!("MuMu SDK 显示屏 {id} 与 ADB 确认的显示屏不一致"));
         }
         Ok((id, Some(sdk)))
@@ -830,12 +839,9 @@ fn resolve_running_game_display<T>(
         Ok(resolved) => Ok(resolved),
         Err(error) => {
             report_sdk_fallback(&error);
-            match adb_target {
-                Some((id, _)) => Ok((id, None)),
-                None => query_resumed()
-                    .map(|(id, _)| (id, None))
-                    .map_err(|adb_error| format!("{error}。{adb_error}")),
-            }
+            adb_display
+                .map(|id| (id, None))
+                .map_err(|adb_error| format!("{error}。{adb_error}"))
         }
     }
 }
@@ -864,13 +870,19 @@ fn running_game_packages(
     }
     match running.as_slice() {
         [] => Err("请先启动 FGO".into()),
-        [package] => Ok(RunningGamePackages::Confirmed((*package).into())),
+        [package] => Ok(RunningGamePackages::Confirmed {
+            package: (*package).into(),
+            display_id: None,
+        }),
         _ => {
             let reason = match query(&["dumpsys", "window"]) {
                 Ok(windows) => {
-                    if let Some(package) = focused_package(&windows) {
+                    if let Some((package, display_id)) = focused_game(&windows) {
                         if running.contains(&package) {
-                            return Ok(RunningGamePackages::Confirmed(package.into()));
+                            return Ok(RunningGamePackages::Confirmed {
+                                package: package.into(),
+                                display_id,
+                            });
                         }
                     }
                     "无法确定前台目标游戏".to_string()
@@ -890,7 +902,7 @@ fn running_game_packages(
 /// Android can retain a focused window on each keep-alive display. Only the
 /// top-focused display represents the user's foreground when these differ.
 #[cfg(any(windows, test))]
-fn focused_package(output: &str) -> Option<&str> {
+fn focused_game(output: &str) -> Option<(&str, Option<u32>)> {
     // ANR history contains another display dump before the current state.
     // Keep the final display section and its following windows section only.
     const HEADER: &str = "WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)";
@@ -909,13 +921,18 @@ fn focused_package(output: &str) -> Option<&str> {
             .and_then(display_id)
     });
     let mut current_display = None;
+    let mut display_sections = std::collections::BTreeSet::new();
     let mut focused = std::collections::BTreeSet::new();
     for line in current.iter().map(|line| line.trim()) {
+        if line.starts_with("WINDOW MANAGER ") {
+            current_display = None;
+        }
         if let Some(id) = line
             .strip_prefix("Display: mDisplayId=")
             .or_else(|| line.strip_prefix("Display #"))
             .and_then(display_id)
         {
+            display_sections.insert(id);
             current_display = Some(id);
         }
         if top.is_some() && current_display.is_some() && current_display != top {
@@ -926,10 +943,21 @@ fn focused_package(output: &str) -> Option<&str> {
                 .split_whitespace()
                 .find_map(|part| part.split_once('/').map(|(package, _)| package))
         }) {
-            focused.insert(package);
+            focused.insert((package, current_display.or(top)));
         }
     }
-    (focused.len() == 1).then(|| *focused.first().unwrap())
+    // On multiple displays, a retained local focus is not enough to
+    // identify the foreground when Android omits the top display.
+    if top.is_none() && display_sections.len() > 1 {
+        focused.retain(|(_, id)| id.is_none());
+    }
+    let (package, id) = *focused.first()?;
+    if focused.iter().any(|(other, _)| *other != package) {
+        return None;
+    }
+    // The package can be known even when we cannot associate it with one display.
+    let display_id = (focused.len() == 1).then_some(id).flatten();
+    Some((package, display_id))
 }
 
 #[cfg(any(windows, test))]
@@ -1190,7 +1218,7 @@ mod tests {
                 mCurrentFocus=Window{b2 u0 com.bilibili.fgo.mi/.Main}\n\
             WINDOW MANAGER WINDOWS (dumpsys window windows)\n\
               mTopFocusedDisplayId=2";
-        assert_eq!(focused_package(windows), Some(packages[1]));
+        assert_eq!(focused_game(windows), Some((packages[1], Some(2))));
         assert_eq!(
             discover(&packages, &packages, Some(windows)),
             Ok(Some(packages[1].into()))
@@ -1213,7 +1241,7 @@ mod tests {
         }
         // Without the current-section header, do not trust any focus fields.
         let incomplete = "mCurrentFocus=Window{a1 u0 com.bilibili.fgo.mi/.Main}";
-        assert_eq!(focused_package(incomplete), None);
+        assert_eq!(focused_game(incomplete), None);
         for windows in ["", incomplete] {
             assert_eq!(discover(&packages, &packages, Some(windows)), Ok(None));
         }
@@ -1343,8 +1371,65 @@ mod tests {
     }
 
     #[test]
+    fn local_focus_does_not_pick_a_client_without_the_top_display() {
+        let windows = concat!(
+            "WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)\n",
+            "Display: mDisplayId=0\n",
+            "  mCurrentFocus=null\n",
+            "Display: mDisplayId=2\n",
+            "  mCurrentFocus=Window{b2 u0 com.aniplex.fategrandorder/.Main}\n",
+        );
+        assert_eq!(focused_game(windows), None);
+
+        let with_global_focus = format!(
+            "{windows}WINDOW MANAGER WINDOWS (dumpsys window windows)\nmCurrentFocus=Window{{a1 u0 com.bilibili.fatego/.Main}}"
+        );
+        assert_eq!(
+            focused_game(&with_global_focus),
+            Some(("com.bilibili.fatego", None))
+        );
+    }
+
+    #[test]
+    fn sdk_cannot_override_the_focused_games_display() {
+        let packages = running_game_packages(|args| match args {
+            ["pm", "list", "packages"] => {
+                Ok("package:com.bilibili.fatego\npackage:com.aniplex.fategrandorder".into())
+            }
+            ["pidof", _] => Ok("123".into()),
+            ["dumpsys", "window"] => Ok(concat!(
+                "WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)\n",
+                "Display: mDisplayId=0\n",
+                "  mCurrentFocus=Window{a1 u0 com.bilibili.fatego/.Main}\n",
+                "Display: mDisplayId=2\n",
+                "  mCurrentFocus=Window{b2 u0 com.aniplex.fategrandorder/.Main}\n",
+                "mTopFocusedDisplayId=2",
+            )
+            .into()),
+            _ => panic!("unexpected query"),
+        })
+        .unwrap();
+        let mut fallback = None;
+        let outcome = resolve_running_game_display(
+            &packages,
+            "Display 0:\nDisplay 2:",
+            || panic!("ADB window already confirms the display"),
+            |package| {
+                assert_eq!(package, "com.aniplex.fategrandorder");
+                Ok((0, ()))
+            },
+            |reason| fallback = Some(reason.to_owned()),
+        );
+        assert_eq!(outcome, Ok((2, None)));
+        assert!(fallback.unwrap().contains("不一致"));
+    }
+
+    #[test]
     fn sdk_timeout_falls_back_to_the_confirmed_adb_display() {
-        let packages = RunningGamePackages::Confirmed("com.bilibili.fatego".into());
+        let packages = RunningGamePackages::Confirmed {
+            package: "com.bilibili.fatego".into(),
+            display_id: None,
+        };
         let mut fallback = None;
         let outcome = resolve_running_game_display::<()>(
             &packages,
