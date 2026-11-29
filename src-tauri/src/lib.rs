@@ -58,7 +58,6 @@ pub(crate) use paths::*;
 // ---------------------------------------------------------------------------
 
 pub fn run() {
-    #[cfg(windows)]
     platform::run_display_probe();
 
     #[cfg(dev)]

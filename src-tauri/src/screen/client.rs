@@ -409,7 +409,10 @@ impl SidecarClient {
                 }
             }
         }
-        let resp = self.send_recv_with_timeout(&req, Duration::from_secs(45))?;
+        // Leave scrcpy its usual startup window after the optional worker's
+        // first-frame timeout and cleanup.
+        let timeout = stream_start_timeout(req.get("mumuCapture").is_some());
+        let resp = self.send_recv_with_timeout(&req, timeout)?;
         if !resp["ok"].as_bool().unwrap_or(false) {
             let err = resp["error"].as_str().unwrap_or("unknown error");
             return Err(format!("start_stream failed: {err}").into());
@@ -627,6 +630,10 @@ impl SidecarClient {
     }
 }
 
+fn stream_start_timeout(try_mumu: bool) -> Duration {
+    Duration::from_secs(if try_mumu { 60 } else { 45 })
+}
+
 fn sidecar_capture_warning(line: &str) -> Option<&'static str> {
     (line == "[mash-cv event] sustained-black-frame").then_some(
         "设备视频流持续返回黑帧，可能是 Android 截图保护。可在当前采集的显示屏打开普通页面，确认画面是否恢复。",
@@ -676,6 +683,13 @@ mod tests {
             recognition_context: serde_json::json!({}),
             recognition_device: serde_json::json!({}),
         }
+    }
+
+    #[test]
+    fn mumu_timeout_leaves_scrcpy_its_full_startup_window() {
+        let scrcpy = stream_start_timeout(false);
+        assert_eq!(scrcpy, Duration::from_secs(45));
+        assert_eq!(stream_start_timeout(true), scrcpy + Duration::from_secs(15));
     }
 
     #[test]

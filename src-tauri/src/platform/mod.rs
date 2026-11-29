@@ -19,11 +19,10 @@ pub(crate) use artifacts::{adb_executable_name, runtime_exe_name, runtime_platfo
 pub(crate) use filesystem::{copy_symlink, extract_zip_symlink, make_runtime_executable};
 #[cfg(desktop)]
 pub(crate) use menu::configure_app_menu;
-#[cfg(windows)]
-pub(crate) use mumu::run_display_probe;
 pub(crate) use mumu::{
     discover_mumu_installations, is_mumu_device, matching_mumu_adb_serials, resolve_mumu_display,
-    supports_emulator_selection, validate_mumu_installation, MuMuCaptureTarget, MuMuLookupState,
+    run_display_probe, supports_emulator_selection, validate_mumu_installation, MuMuCaptureTarget,
+    MuMuLookupState,
 };
 pub(crate) use process::{external_command, output_with_timeout};
 
