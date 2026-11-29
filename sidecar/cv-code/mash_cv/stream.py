@@ -31,6 +31,7 @@ import numpy as np
 # non-stream commands from loading a second FFmpeg stack during cold start.
 import av
 
+from mash_cv.black_frame import BlackFrameWarning
 from mash_cv.host.process import (
     clean_external_env,
     external_process_scope,
@@ -100,6 +101,7 @@ class ScrcpyStream:
         max_fps: int = 0,
         display_id: int = 0,
         control: bool = False,
+        warn_black_frames: bool = False,
     ) -> None:
         self.adb_path = adb_path
         self.jar_path = jar_path
@@ -128,6 +130,7 @@ class ScrcpyStream:
         self._frame_id = 0
         self._decoded_at_ms = None
         self._color_metadata_fallback_logged = False
+        self._black_frame_warning = BlackFrameWarning() if warn_black_frames else None
 
         self.width = 0
         self.height = 0
@@ -249,6 +252,8 @@ class ScrcpyStream:
             self._frame_id += 1
             self._decoded_at_ms = int(time.time() * 1000)
             self._frame_changed.notify_all()
+        if self._black_frame_warning is not None:
+            self._black_frame_warning.observe(bgr)
 
     def get_latest_snapshot(self):
         """Pixels and identity are read together under the frame lock."""

@@ -11,10 +11,13 @@ pub(crate) use crate::platform::external_command as adb_command;
 
 #[derive(Clone)]
 pub struct Adb {
+    log_app: Option<tauri::AppHandle>,
     adb_path: PathBuf,
     device: Option<String>,
     selected_serial: Option<String>,
     display_id: u32,
+    is_mumu: bool,
+    mumu_capture: Option<crate::platform::MuMuCaptureTarget>,
     mumu_lookup: std::sync::Arc<std::sync::Mutex<()>>,
     emulator_selection:
         std::sync::Arc<std::sync::Mutex<crate::commands::emulator::EmulatorSettings>>,
@@ -73,10 +76,13 @@ impl Adb {
         serial: String,
     ) -> Self {
         Self {
+            log_app: Some(app.clone()),
             adb_path,
             device: Some(serial),
             selected_serial: None,
             display_id: 0,
+            is_mumu: false,
+            mumu_capture: None,
             mumu_lookup: app.state::<crate::platform::MuMuLookupState>().0.clone(),
             emulator_selection: app
                 .state::<crate::commands::emulator::EmulatorSelectionState>()
@@ -87,10 +93,13 @@ impl Adb {
 
     pub fn new(app: &tauri::AppHandle, selected_serial: Option<String>) -> Self {
         Self {
+            log_app: Some(app.clone()),
             adb_path: resolve_adb_path(app),
             device: None,
             selected_serial,
             display_id: 0,
+            is_mumu: false,
+            mumu_capture: None,
             mumu_lookup: app.state::<crate::platform::MuMuLookupState>().0.clone(),
             emulator_selection: app
                 .state::<crate::commands::emulator::EmulatorSelectionState>()
@@ -111,6 +120,21 @@ impl Adb {
     /// Bound by game package so capture and input ignore foreground tab changes.
     pub fn display_id(&self) -> u32 {
         self.display_id
+    }
+
+    pub(crate) fn is_mumu(&self) -> bool {
+        self.is_mumu
+    }
+
+    pub(crate) fn mumu_capture_target(&self) -> Option<&crate::platform::MuMuCaptureTarget> {
+        let target = self.mumu_capture.as_ref()?;
+        let serial = self.serial()?;
+        if target.matches(self.path(), serial, self.display_id()) {
+            Some(target)
+        } else {
+            eprintln!("[mumu] renderer no longer matches {serial}; using scrcpy");
+            None
+        }
     }
 
     pub(crate) fn connect_for_game(&mut self) -> Result<(), String> {
@@ -135,6 +159,8 @@ impl Adb {
 
     fn bind_game_display_with_policy(&mut self, binding: DisplayBinding) -> Result<(), String> {
         self.display_id = 0;
+        self.is_mumu = false;
+        self.mumu_capture = None;
         let _lookup = self.mumu_lookup.lock().map_err(|_| "MuMu SDK 查询锁异常")?;
         let serial = self.serial().ok_or("ADB 尚未连接")?;
         let selection = self.emulator_selection.lock().unwrap().clone();
@@ -162,8 +188,24 @@ impl Adb {
                 } else {
                     None
                 };
-                self.display_id =
-                    crate::platform::resolve_mumu_display(self.path(), serial, root)?.unwrap_or(0);
+                let display = crate::platform::resolve_mumu_display(
+                    self.path(),
+                    serial,
+                    root,
+                    binding != DisplayBinding::Preview,
+                    |reason| {
+                        if let Some(app) = &self.log_app {
+                            crate::operation_log::emit_debug(
+                                app,
+                                crate::operation_log::DebugSource::App,
+                                format!("[MuMu] 设备 {serial} 的 SDK 查询不可用，尝试通过 ADB 确认游戏显示屏：{reason}"),
+                            );
+                        }
+                    },
+                )?;
+                self.display_id = display.id;
+                self.is_mumu = display.is_mumu;
+                self.mumu_capture = display.capture;
             }
         }
         Ok(())
@@ -380,6 +422,8 @@ impl Adb {
 
         if self.device.is_some() {
             self.display_id = 0;
+            self.is_mumu = false;
+            self.mumu_capture = None;
             Ok(())
         } else {
             Err("no device found".into())
@@ -673,10 +717,13 @@ mod tests {
             )).unwrap();
             std::fs::set_permissions(&adb_path, std::fs::Permissions::from_mode(0o755)).unwrap();
             let adb = Adb {
+                log_app: None,
                 adb_path: adb_path.clone(),
                 device: Some("emulator-5554".into()),
                 selected_serial: None,
                 display_id,
+                is_mumu: false,
+                mumu_capture: None,
                 mumu_lookup: Default::default(),
                 emulator_selection: Default::default(),
             };

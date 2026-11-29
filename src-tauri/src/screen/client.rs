@@ -8,6 +8,7 @@ use crate::commands::settings::{
     TouchControlMode, TouchControlSettings, TouchControlSettingsState,
 };
 use crate::operation_log::{self, DebugSource};
+use crate::runner::LogLevel;
 use base64::Engine;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
@@ -129,9 +130,16 @@ impl SidecarClient {
                     CommandEvent::Stderr(bytes) => {
                         let msg = String::from_utf8_lossy(&bytes);
                         for line in msg.lines().map(str::trim).filter(|line| !line.is_empty()) {
-                            let message = format!("[mash-cv stderr] {line}");
-                            eprintln!("{message}");
-                            operation_log::emit_debug(&log_app, DebugSource::Sidecar, message);
+                            eprintln!("[mash-cv stderr] {line}");
+                            if let Some(warning) = sidecar_capture_warning(line) {
+                                operation_log::emit(&log_app, LogLevel::Warn, warning);
+                            } else {
+                                operation_log::emit_debug(
+                                    &log_app,
+                                    DebugSource::Sidecar,
+                                    format!("[mash-cv stderr] {line}"),
+                                );
+                            }
                         }
                     }
                     CommandEvent::Error(e) => {
@@ -372,6 +380,7 @@ impl SidecarClient {
             .lock()
             .map_err(|_| "touch settings lock poisoned")?
             .mode;
+        let control = crate::touch::scrcpy_enabled(mode);
         let mut req = request(
             SidecarCommand::StartStream,
             serde_json::json!({
@@ -381,12 +390,23 @@ impl SidecarClient {
                 "bitRate": bit_rate,
                 "maxFps": max_fps,
                 "displayId": adb.display_id(),
-                "control": crate::touch::scrcpy_enabled(mode),
+                "control": control,
             }),
         )?;
         if let Some(s) = adb.serial() {
             if let Some(obj) = req.as_object_mut() {
                 obj.insert("serial".into(), serde_json::Value::String(s.to_string()));
+            }
+        }
+        if adb.is_mumu() {
+            req["warnBlackFrames"] = true.into();
+        }
+        if !control {
+            if let Some(target) = adb.mumu_capture_target() {
+                match serde_json::to_value(target) {
+                    Ok(target) => req["mumuCapture"] = target,
+                    Err(error) => eprintln!("[mumu] renderer target unavailable: {error}"),
+                }
             }
         }
         let resp = self.send_recv_with_timeout(&req, Duration::from_secs(45))?;
@@ -607,6 +627,12 @@ impl SidecarClient {
     }
 }
 
+fn sidecar_capture_warning(line: &str) -> Option<&'static str> {
+    (line == "[mash-cv event] sustained-black-frame").then_some(
+        "设备视频流持续返回黑帧，可能是 Android 截图保护。可在当前采集的显示屏打开普通页面，确认画面是否恢复。",
+    )
+}
+
 fn validate_stream_display(response: &serde_json::Value, display_id: u32) -> Result<(), String> {
     // Old CV code only captures display 0. Never let it silently pair a
     // desktop frame with touches bound to a secondary game display.
@@ -650,6 +676,14 @@ mod tests {
             recognition_context: serde_json::json!({}),
             recognition_device: serde_json::json!({}),
         }
+    }
+
+    #[test]
+    fn sustained_black_frames_map_to_a_user_warning_without_claiming_the_cause() {
+        let warning = sidecar_capture_warning("[mash-cv event] sustained-black-frame").unwrap();
+        assert!(warning.contains("持续返回黑帧"));
+        assert!(warning.contains("可能是 Android 截图保护"));
+        assert!(sidecar_capture_warning("[scrcpy-server] decoder stopped").is_none());
     }
 
     #[test]

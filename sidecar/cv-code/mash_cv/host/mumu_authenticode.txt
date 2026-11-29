@@ -1,0 +1,18 @@
+$ErrorActionPreference = 'Stop'
+$path = $env:MASH_RENDERER_SIGNATURE_PATH
+if ($path.StartsWith('\\?\UNC\')) {
+    $path = '\\' + $path.Substring(8)
+} elseif ($path.StartsWith('\\?\')) {
+    $path = $path.Substring(4)
+}
+$signature = Get-AuthenticodeSignature -LiteralPath $path
+if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate) { exit 1 }
+$publisher = $signature.SignerCertificate.GetNameInfo('SimpleName', $false).Trim().TrimEnd('.')
+$publishers = @(
+    'NetEase (Hangzhou) Network Co., Ltd',
+    'NetEase Interactive Entertainment Pte. Ltd',
+    '网易（杭州）网络有限公司',
+    '网易(杭州)网络有限公司'
+)
+if ($publishers -notcontains $publisher) { exit 1 }
+[Console]::WriteLine('verified')

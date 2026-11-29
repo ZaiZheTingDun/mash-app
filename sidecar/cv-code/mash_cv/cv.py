@@ -7125,12 +7125,45 @@ def _load_frame(cmd: dict) -> tuple[Optional[np.ndarray], Optional[str]]:
     return frame, None
 
 
+def _try_mumu_stream(cmd: dict):
+    """Use the renderer only for the selected instance and display."""
+    global stream
+
+    if "mumuCapture" not in cmd:
+        return None
+    try:
+        from mash_cv.mumu_capture import MuMuStream, capture_target
+    except ImportError as exc:
+        print(f"[mash-cv] MuMu renderer unavailable ({exc}); using scrcpy", file=sys.stderr)
+        return None
+
+    target = capture_target(cmd)
+    if target is None:
+        return None
+
+    _stop_stream()
+    try:
+        new_stream = MuMuStream(target, int(cmd.get("maxSize", 0)), int(cmd.get("maxFps", 0)))
+        width, height = new_stream.start()
+    except (OSError, RuntimeError, ValueError, TypeError) as exc:
+        print(f"[mash-cv] MuMu renderer unavailable ({exc}); using scrcpy", file=sys.stderr)
+        return None
+
+    stream = new_stream
+    return {
+        "ok": True, "width": width, "height": height,
+        "displayId": target["displayId"], "source": "mumu-ipc",
+    }
+
+
 def _load_command_card_frame(cmd: dict, regions: list[dict]) -> tuple[Optional[np.ndarray], Optional[str]]:
     if cmd.get("imagePath") or not cmd.get("awaitCardPresentation") or stream is None:
         return _load_frame(cmd)
     frame, info = stream.get_latest_snapshot()
     if frame is None or info is None:
-        return _load_frame(cmd)
+        frame, info = stream.wait_for_new_snapshot(0, float(cmd.get("waitSeconds", 5.0)))
+        if frame is None or info is None:
+            return _load_frame({**cmd, "waitSeconds": 0})
 
     deadline = time.monotonic() + CARD_PRESENTATION_TIMEOUT
     upright_ms = None
@@ -7152,14 +7185,18 @@ def _load_command_card_frame(cmd: dict, regions: list[dict]) -> tuple[Optional[n
             break
         frame, info = newer, new_info
 
-    # Special overlays or a paused stream can hide a card border. Leave actual
-    # presence/ownership checks and recovery to the existing selection loop.
-    print("[mash-cv] card presentation wait timed out; using latest frame", file=sys.stderr)
-    return frame, None
+    # Fetch again so a frame invalidated during the wait cannot escape as
+    # the fallback. Presence and ownership remain the selection loop's job.
+    print("[mash-cv] card presentation wait timed out; checking latest frame", file=sys.stderr)
+    return _load_frame({**cmd, "waitSeconds": 0})
 
 
 def _start_stream(cmd: dict) -> dict:
     global stream
+
+    mumu_result = _try_mumu_stream(cmd)
+    if mumu_result is not None:
+        return mumu_result
 
     jar_path = cmd.get("jarPath")
     if not jar_path:
@@ -7195,6 +7232,7 @@ def _start_stream(cmd: dict) -> dict:
         bit_rate=bit_rate,
         max_fps=max_fps,
         display_id=display_id,
+        warn_black_frames=cmd.get("warnBlackFrames") is True,
     )
     control = cmd.get("control") is True
     new_stream = ScrcpyStream(**stream_options, control=control)

@@ -219,10 +219,13 @@ esac
 "#).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut adb = Adb {
+            log_app: None,
             adb_path: path.clone(),
             device: Some("emulator-5554".into()),
             selected_serial: None,
             display_id: 0,
+            is_mumu: false,
+            mumu_capture: None,
             mumu_lookup: Default::default(),
             emulator_selection: Default::default(),
         };
@@ -268,10 +271,13 @@ esac
     #[test]
     fn input_on_secondary_display_is_explicit_and_device_scoped() {
         let mut adb = Adb {
+            log_app: None,
             adb_path: PathBuf::from("adb"),
             device: Some("emulator-5554".into()),
             selected_serial: None,
             display_id: 2,
+            is_mumu: false,
+            mumu_capture: None,
             mumu_lookup: Default::default(),
             emulator_selection: Default::default(),
         };

@@ -159,7 +159,8 @@ def test_get_frame_supports_png_and_keeps_jpeg_as_default(monkeypatch):
     assert "pngB64" not in jpeg_result
 
 
-def test_start_stream_forwards_max_fps(monkeypatch, tmp_path):
+@pytest.mark.parametrize("mumu", [False, True])
+def test_start_stream_forwards_max_fps_and_mumu_black_frame_warning(monkeypatch, tmp_path, mumu):
     captured = {}
 
     class FakeScrcpyStream:
@@ -180,20 +181,36 @@ def test_start_stream_forwards_max_fps(monkeypatch, tmp_path):
     monkeypatch.setattr(stream_module, "ScrcpyStream", FakeScrcpyStream)
     monkeypatch.setattr(cv, "stream", None)
 
-    result = cv._start_stream(
-        {
-            "jarPath": str(jar_path),
-            "adbPath": "/opt/platform-tools/adb",
-            "maxSize": 1920,
-            "bitRate": 12_000_000,
-            "maxFps": 15,
-            "displayId": 2,
-        }
-    )
+    request = {
+        "jarPath": str(jar_path),
+        "adbPath": "/opt/platform-tools/adb",
+        "maxSize": 1920,
+        "bitRate": 12_000_000,
+        "maxFps": 15,
+        "displayId": 2,
+    }
+    if mumu:
+        request["warnBlackFrames"] = True
+    result = cv._start_stream(request)
 
     assert result == {"ok": True, "width": 1920, "height": 1080, "displayId": 2}
     assert captured["max_fps"] == 15
     assert captured["display_id"] == 2
+    assert captured["warn_black_frames"] is mumu
+
+
+@pytest.mark.parametrize("warn_black_frames", [False, True])
+def test_scrcpy_black_frame_warning_is_opt_in(monkeypatch, capsys, warn_black_frames):
+    from mash_cv import black_frame
+
+    times = iter([0.0, 1.6])
+    monkeypatch.setattr(black_frame, "monotonic", lambda: next(times))
+    capture = ScrcpyStream(jar_path="unused.jar", warn_black_frames=warn_black_frames)
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    capture._publish_frame(frame)
+    capture._publish_frame(frame)
+
+    assert ("sustained-black-frame" in capsys.readouterr().err) is warn_black_frames
 
 
 def test_stream_connects_control_after_video_dummy_before_metadata(monkeypatch):
