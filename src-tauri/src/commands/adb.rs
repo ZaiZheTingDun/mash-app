@@ -84,7 +84,7 @@ pub(crate) async fn save_adb_screenshot(
 ) -> Result<Option<String>, String> {
     let snapshot = state.lock().unwrap().clone();
     let mut adb_dev = adb::Adb::new(&app, snapshot.selected_adb_serial);
-    adb_dev.connect_for_game()?;
+    adb_dev.connect_for_screenshot()?;
     persist_auto_selected_serial(
         &app,
         &state,

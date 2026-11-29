@@ -27,6 +27,7 @@ pub struct Adb {
 enum DisplayBinding {
     Ordinary,
     Preview,
+    RawScreenshot,
     Automation,
 }
 
@@ -142,6 +143,11 @@ impl Adb {
         self.bind_game_display()
     }
 
+    pub(crate) fn connect_for_screenshot(&mut self) -> Result<(), String> {
+        self.connect()?;
+        self.bind_game_display_with_policy(DisplayBinding::RawScreenshot)
+    }
+
     pub(crate) fn connect_for_automation(&mut self) -> Result<(), String> {
         self.connect()?;
         self.bind_game_display_with_policy(DisplayBinding::Automation)
@@ -192,7 +198,7 @@ impl Adb {
                     self.path(),
                     serial,
                     root,
-                    binding != DisplayBinding::Preview,
+                    self.should_prepare_mumu_renderer(binding),
                     |reason| {
                         if let Some(app) = &self.log_app {
                             crate::operation_log::emit_debug(
@@ -209,6 +215,28 @@ impl Adb {
             }
         }
         Ok(())
+    }
+
+    fn should_prepare_mumu_renderer(&self, binding: DisplayBinding) -> bool {
+        if !matches!(
+            binding,
+            DisplayBinding::Ordinary | DisplayBinding::Automation
+        ) {
+            return false;
+        }
+        if std::env::var("MASH_CV_CAPTURE").is_ok_and(|source| {
+            !matches!(
+                source.trim().to_ascii_lowercase().as_str(),
+                "" | "auto" | "ipc"
+            )
+        }) {
+            return false;
+        }
+        self.log_app
+            .as_ref()
+            .and_then(|app| app.try_state::<crate::commands::settings::TouchControlSettingsState>())
+            .and_then(|settings| settings.0.lock().ok().map(|settings| settings.mode))
+            .is_some_and(|mode| !crate::touch::scrcpy_enabled(mode))
     }
 
     /// Small, bounded property reads used only after a diagnostic failure.

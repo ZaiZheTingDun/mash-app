@@ -75,6 +75,11 @@ pub(crate) fn matching_mumu_adb_serials(
     imp::matching_adb_serials(adb_path, root, serials)
 }
 
+#[cfg(windows)]
+pub(crate) fn run_display_probe() {
+    imp::run_display_probe();
+}
+
 #[cfg(not(windows))]
 mod imp {
     use super::*;
@@ -329,8 +334,7 @@ mod imp {
             .collect())
     }
 
-    fn verified_sdk_path(root: &Path) -> Result<PathBuf, String> {
-        let sdk = sdk_path(root).ok_or("MuMu SDK 不存在，请更新 MuMu 模拟器")?;
+    fn verified_sdk_path(root: &Path, sdk: &Path) -> Result<PathBuf, String> {
         let root = root.canonicalize().map_err(|error| error.to_string())?;
         let sdk = sdk.canonicalize().map_err(|error| error.to_string())?;
         if !sdk.starts_with(&root)
@@ -385,27 +389,19 @@ mod imp {
                 scoped.extend_from_slice(args);
                 run(adb_path, &scoped)
             })?;
-            let verified_display = verified_sdk_path(&instance.root)
-                .and_then(|sdk| sdk_display(&instance, &sdk, &packages.preferred).map(|id| (id, sdk)));
-            let (id, sdk) = match verified_display {
-                Ok(display) => display,
-                Err(error) => {
-                    eprintln!("[mumu] SDK unavailable for {serial}: {error}");
-                    report_sdk_fallback(&error);
-                    let activities = run(
-                        adb_path, &["-s", serial, "shell", "dumpsys", "activity", "activities"],
-                    ).map_err(|adb_error| format!("{error}，且无法通过 ADB 确认当前游戏显示屏：{adb_error}"))?;
-                    let id = super::resumed_game_display(&activities, &displays, |package| {
-                        packages.contains(package)
-                    }).ok_or_else(|| format!("{error}，且无法通过 ADB 确认唯一的游戏客户端和显示屏。请将目标客户端切到前台后重试"))?;
-                    return Ok(Some(id));
-                }
-            };
-            eprintln!(
-                "[mumu] selected serial={serial}, instance={}, package={}, display={id}",
-                instance.index, packages.preferred
-            );
-            matched = Some((instance, sdk));
+            let (id, sdk) = super::resolve_running_game_display(
+                &packages,
+                &displays,
+                || {
+                    run(
+                        adb_path,
+                        &["-s", serial, "shell", "dumpsys", "activity", "activities"],
+                    )
+                },
+                |package| probe_display(&instance, package),
+                &mut report_sdk_fallback,
+            )?;
+            matched = sdk.map(|sdk| (instance, sdk));
             Ok(Some(id))
         })?
         .unwrap_or(0);
@@ -579,13 +575,67 @@ mod imp {
         ))
     }
 
-    fn sdk_display(instance: &Instance, sdk: &Path, package: &str) -> Result<u32, String> {
-        let root: Vec<u16> = instance
-            .root
-            .as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect();
+    const DISPLAY_PROBE_ARG: &str = "--mash-mumu-display-probe";
+    const DISPLAY_PROBE_RESULT: &str = "mash-mumu-display=";
+
+    fn probe_display(instance: &Instance, package: &str) -> Result<(u32, PathBuf), String> {
+        let sdk = sdk_path(&instance.root).ok_or("MuMu SDK 不存在，请更新 MuMu 模拟器")?;
+        let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+        let mut command = external_command(&executable);
+        command
+            .arg(DISPLAY_PROBE_ARG)
+            .arg(&instance.root)
+            .arg(&sdk)
+            .arg(instance.index.to_string())
+            .arg(package);
+        let output = output_with_timeout(&mut command, Duration::from_secs(8))
+            .map_err(|error| format!("MuMu SDK 显示屏查询失败：{error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "MuMu SDK 显示屏查询失败：{}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let id = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .rev()
+            .find_map(|line| line.trim().strip_prefix(DISPLAY_PROBE_RESULT)?.parse().ok())
+            .ok_or("MuMu SDK 未返回有效显示屏")?;
+        Ok((id, sdk))
+    }
+
+    pub(super) fn run_display_probe() {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().as_deref() != Some(std::ffi::OsStr::new(DISPLAY_PROBE_ARG)) {
+            return;
+        }
+        let result = (|| {
+            let root = PathBuf::from(args.next().ok_or("缺少 MuMu 安装目录")?);
+            let sdk = PathBuf::from(args.next().ok_or("缺少 MuMu SDK 路径")?);
+            let index = args
+                .next()
+                .and_then(|value| value.to_str()?.parse::<i32>().ok())
+                .filter(|index| *index >= 0)
+                .ok_or("MuMu 实例编号无效")?;
+            let package = args
+                .next()
+                .and_then(|value| value.into_string().ok())
+                .ok_or("MuMu 游戏包名无效")?;
+            let sdk = verified_sdk_path(&root, &sdk)?;
+            sdk_display(&root, index, &sdk, &package)
+        })();
+        match result {
+            Ok(id) => println!("{DISPLAY_PROBE_RESULT}{id}"),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        std::process::exit(0);
+    }
+
+    fn sdk_display(root: &Path, index: i32, sdk: &Path, package: &str) -> Result<u32, String> {
+        let root: Vec<u16> = root.as_os_str().encode_wide().chain(Some(0)).collect();
         let package_c = CString::new(package).map_err(|error| error.to_string())?;
         // SDK ABI: MaaXYZ/EmulatorExtras/Mumu/external_renderer_ipc.
         // All symbols and the handle stay within the loaded library's lifetime.
@@ -597,7 +647,7 @@ mod imp {
                 std::mem::transmute(library.symbol(b"nemu_disconnect\0")?);
             let display: unsafe extern "C" fn(i32, *const std::ffi::c_char, i32) -> i32 =
                 std::mem::transmute(library.symbol(b"nemu_get_display_id\0")?);
-            let handle = connect(root.as_ptr(), instance.index);
+            let handle = connect(root.as_ptr(), index);
             if handle <= 0 {
                 return Err("连接 MuMu SDK 失败".into());
             }
@@ -617,11 +667,19 @@ mod imp {
         fn live_package_display_lookup() {
             let serial = std::env::var("MASH_LIVE_ADB_SERIAL").expect("set selected ADB serial");
             let adb = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/adb/adb.exe");
-            let display = resolve(&adb, &serial, None, true, |_| {}).expect("SDK lookup failed");
-            let capture = display.capture.expect("not MuMu");
-            assert_eq!(capture.display_id, display.id);
-            assert_eq!(capture.serial, serial);
-            println!("Resolved game on {serial} to display {}", display.id);
+            let displays = run(&adb, &["-s", &serial, "shell", "dumpsys", "display"]).unwrap();
+            let instance = match_instance(&adb, &serial, true, None).unwrap().unwrap();
+            let packages = super::super::running_game_packages(|args| {
+                let mut scoped = vec!["-s", &serial, "shell"];
+                scoped.extend_from_slice(args);
+                run(&adb, &scoped)
+            })
+            .unwrap();
+            let package = packages.confirmed().expect("focus the intended client");
+            let sdk = sdk_path(&instance.root).unwrap();
+            let sdk = verified_sdk_path(&instance.root, &sdk).unwrap();
+            let id = sdk_display(&instance.root, instance.index, &sdk, package).unwrap();
+            assert!(super::super::logical_display_ids(&displays).contains(&id));
         }
     }
 }
@@ -629,11 +687,11 @@ mod imp {
 // Use only the current, resumed activity of the exact target package.
 // A historical task or an ambiguous match cannot establish a safe touch target.
 #[cfg(any(windows, test))]
-fn resumed_game_display(
-    activities: &str,
+fn resumed_game_target<'a>(
+    activities: &'a str,
     displays: &str,
     is_candidate: impl Fn(&str) -> bool,
-) -> Option<u32> {
+) -> Option<(u32, &'a str)> {
     let logical_ids = logical_display_ids(displays);
     let mut current = None;
     let mut matches = std::collections::BTreeSet::new();
@@ -670,8 +728,8 @@ fn resumed_game_display(
             }
         }
     }
-    let (id, _) = *matches.first()?;
-    (matches.len() == 1 && logical_ids.contains(&id)).then_some(id)
+    let (id, package) = *matches.first()?;
+    (matches.len() == 1 && logical_ids.contains(&id)).then_some((id, package))
 }
 
 #[cfg(any(windows, test))]
@@ -707,26 +765,78 @@ fn resolve_for_displays(
 
 #[cfg(any(windows, test))]
 #[derive(Debug, PartialEq, Eq)]
-struct RunningGamePackages {
-    preferred: String,
-    alternatives: Vec<String>,
+enum RunningGamePackages {
+    Confirmed(String),
+    Ambiguous(Vec<String>),
 }
 
 #[cfg(any(windows, test))]
 impl RunningGamePackages {
-    fn confirmed(package: &str) -> Self {
-        Self {
-            preferred: package.into(),
-            alternatives: Vec::new(),
+    fn confirmed(&self) -> Option<&str> {
+        match self {
+            Self::Confirmed(package) => Some(package),
+            Self::Ambiguous(_) => None,
         }
     }
 
     fn contains(&self, package: &str) -> bool {
-        self.preferred == package
-            || self
-                .alternatives
-                .iter()
-                .any(|candidate| candidate == package)
+        match self {
+            Self::Confirmed(target) => target == package,
+            Self::Ambiguous(running) => running.iter().any(|candidate| candidate == package),
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+fn resolve_running_game_display<T>(
+    packages: &RunningGamePackages,
+    displays: &str,
+    query_activities: impl Fn() -> Result<String, String>,
+    query_sdk: impl FnOnce(&str) -> Result<(u32, T), String>,
+    mut report_sdk_fallback: impl FnMut(&str),
+) -> Result<(u32, Option<T>), String> {
+    let query_resumed = || {
+        let activities = query_activities()?;
+        resumed_game_target(&activities, displays, |package| packages.contains(package))
+            .map(|(id, package)| (id, package.to_owned()))
+            .ok_or_else(|| {
+                "无法通过 ADB 确认唯一的游戏客户端和显示屏。请将目标客户端切到前台后重试".to_owned()
+            })
+    };
+
+    let adb_target = match packages.confirmed() {
+        Some(_) => None,
+        None => Some(query_resumed()?),
+    };
+    let package = match &adb_target {
+        Some((_, package)) => package.as_str(),
+        None => packages
+            .confirmed()
+            .expect("confirmed package without ADB lookup"),
+    };
+    let sdk = query_sdk(package).and_then(|(id, sdk)| {
+        if !logical_display_ids(displays).contains(&id) {
+            return Err(format!("MuMu SDK 返回了未知显示屏 {id}"));
+        }
+        if adb_target
+            .as_ref()
+            .is_some_and(|(expected, _)| *expected != id)
+        {
+            return Err(format!("MuMu SDK 显示屏 {id} 与 ADB 确认的显示屏不一致"));
+        }
+        Ok((id, Some(sdk)))
+    });
+    match sdk {
+        Ok(resolved) => Ok(resolved),
+        Err(error) => {
+            report_sdk_fallback(&error);
+            match adb_target {
+                Some((id, _)) => Ok((id, None)),
+                None => query_resumed()
+                    .map(|(id, _)| (id, None))
+                    .map_err(|adb_error| format!("{error}。{adb_error}")),
+            }
+        }
     }
 }
 
@@ -754,13 +864,13 @@ fn running_game_packages(
     }
     match running.as_slice() {
         [] => Err("请先启动 FGO".into()),
-        [package] => Ok(RunningGamePackages::confirmed(package)),
-        [preferred, alternatives @ ..] => {
+        [package] => Ok(RunningGamePackages::Confirmed((*package).into())),
+        _ => {
             let reason = match query(&["dumpsys", "window"]) {
                 Ok(windows) => {
                     if let Some(package) = focused_package(&windows) {
                         if running.contains(&package) {
-                            return Ok(RunningGamePackages::confirmed(package));
+                            return Ok(RunningGamePackages::Confirmed(package.into()));
                         }
                     }
                     "无法确定前台目标游戏".to_string()
@@ -768,15 +878,11 @@ fn running_game_packages(
                 Err(error) => format!("查询前台窗口失败：{error}"),
             };
             eprintln!(
-                "[mumu] warning: {reason}，检测到多个运行中的 FGO {running:?}，SDK 查询优先使用 {preferred}"
+                "[mumu] warning: {reason}，检测到多个运行中的 FGO {running:?}，通过 ADB 确认目标"
             );
-            Ok(RunningGamePackages {
-                preferred: (*preferred).into(),
-                alternatives: alternatives
-                    .iter()
-                    .map(|package| (*package).into())
-                    .collect(),
-            })
+            Ok(RunningGamePackages::Ambiguous(
+                running.into_iter().map(str::to_owned).collect(),
+            ))
         }
     }
 }
@@ -865,6 +971,14 @@ fn running_indexes(info: &str) -> Result<Vec<i32>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn resumed_game_display(
+        activities: &str,
+        displays: &str,
+        is_candidate: impl Fn(&str) -> bool,
+    ) -> Option<u32> {
+        resumed_game_target(activities, displays, is_candidate).map(|(id, _)| id)
+    }
 
     #[test]
     fn adb_display_fallback_requires_one_resumed_package_on_a_known_display() {
@@ -968,7 +1082,7 @@ mod tests {
         packages: &[&str],
         running: &[&str],
         windows: Option<&str>,
-    ) -> Result<String, String> {
+    ) -> Result<Option<String>, String> {
         running_game_packages(|args| match args {
             ["pm", "list", "packages"] => Ok(packages
                 .iter()
@@ -983,7 +1097,7 @@ mod tests {
             ["dumpsys", "window"] => Ok(windows.expect("unexpected foreground lookup").into()),
             _ => panic!("unexpected ADB query: {args:?}"),
         })
-        .map(|packages| packages.preferred)
+        .map(|packages| packages.confirmed().map(str::to_owned))
     }
 
     #[test]
@@ -1003,7 +1117,7 @@ mod tests {
             // Return the exact installed package, including its case/suffix.
             assert_eq!(
                 discover(&["com.android.launcher", package], &[package], None),
-                Ok(package.into())
+                Ok(Some(package.into()))
             );
         }
     }
@@ -1022,7 +1136,7 @@ mod tests {
                 &["com.bilibili.fgo.mi"],
                 None
             ),
-            Ok("com.bilibili.fgo.mi".into())
+            Ok(Some("com.bilibili.fgo.mi".into()))
         );
     }
 
@@ -1039,7 +1153,7 @@ mod tests {
                  mCurrentFocus=Window{a1 u0 com.bilibili.fgo.mi/.MainActivity}"
                 )
             ),
-            Ok(packages[1].into())
+            Ok(Some(packages[1].into()))
         );
         assert_eq!(
             discover(
@@ -1055,7 +1169,7 @@ mod tests {
                  mTopFocusedDisplayId=2"
                 )
             ),
-            Ok(packages[1].into())
+            Ok(Some(packages[1].into()))
         );
     }
 
@@ -1079,12 +1193,12 @@ mod tests {
         assert_eq!(focused_package(windows), Some(packages[1]));
         assert_eq!(
             discover(&packages, &packages, Some(windows)),
-            Ok(packages[1].into())
+            Ok(Some(packages[1].into()))
         );
     }
 
     #[test]
-    fn uncertain_foreground_falls_back_to_first_running_game() {
+    fn uncertain_foreground_leaves_the_target_ambiguous() {
         let packages = ["com.bilibili.fgo.mi", "com.aniplex.fategrandorder"];
         for focus in [
             "mCurrentFocus=Window{a1 u0 com.android.launcher/.Main}",
@@ -1095,19 +1209,13 @@ mod tests {
         ] {
             let windows =
                 format!("WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)\n{focus}");
-            assert_eq!(
-                discover(&packages, &packages, Some(&windows)),
-                Ok(packages[1].into())
-            );
+            assert_eq!(discover(&packages, &packages, Some(&windows)), Ok(None));
         }
         // Without the current-section header, do not trust any focus fields.
         let incomplete = "mCurrentFocus=Window{a1 u0 com.bilibili.fgo.mi/.Main}";
         assert_eq!(focused_package(incomplete), None);
         for windows in ["", incomplete] {
-            assert_eq!(
-                discover(&packages, &packages, Some(windows)),
-                Ok(packages[1].into())
-            );
+            assert_eq!(discover(&packages, &packages, Some(windows)), Ok(None));
         }
     }
 
@@ -1129,7 +1237,7 @@ mod tests {
     }
 
     #[test]
-    fn foreground_query_failure_falls_back_to_first_running_game() {
+    fn foreground_query_failure_keeps_all_running_candidates() {
         let packages = concat!(
             "package:com.bilibili.fgo.uc\n",
             "package:com.bilibili.fgo.mi\n",
@@ -1143,8 +1251,13 @@ mod tests {
             _ => panic!("unexpected ADB query: {args:?}"),
         });
         let selection = result.unwrap();
-        assert_eq!(selection.preferred, "com.bilibili.fgo.mi");
-        assert_eq!(selection.alternatives, ["com.bilibili.fgo.uc"]);
+        assert_eq!(
+            selection,
+            RunningGamePackages::Ambiguous(vec![
+                "com.bilibili.fgo.mi".into(),
+                "com.bilibili.fgo.uc".into(),
+            ])
+        );
     }
 
     #[test]
@@ -1168,7 +1281,7 @@ mod tests {
             .unwrap()
         };
         let ambiguous = select("");
-        assert_eq!(ambiguous.preferred, jp);
+        assert_eq!(ambiguous.confirmed(), None);
         assert_eq!(
             resumed_game_display(activities, displays, |pkg| ambiguous.contains(pkg)),
             None
@@ -1194,6 +1307,56 @@ mod tests {
             resumed_game_display(activities, displays, |pkg| confirmed.contains(pkg)),
             Some(2)
         );
+    }
+
+    #[test]
+    fn ambiguous_clients_require_adb_confirmation_before_using_the_sdk() {
+        let packages = RunningGamePackages::Ambiguous(vec![
+            "com.aniplex.fategrandorder".into(),
+            "com.bilibili.fatego".into(),
+        ]);
+        let displays = "Display 2:\nDisplay 5:";
+        let cn = "Display #2 (activities from top to bottom):\n  topResumedActivity=ActivityRecord{1 u0 com.bilibili.fatego/.Game t1}";
+        let both = format!("{cn}\nDisplay #5 (activities from top to bottom):\n  topResumedActivity=ActivityRecord{{2 u0 com.aniplex.fategrandorder/.Game t2}}");
+        let outcome = resolve_running_game_display::<()>(
+            &packages,
+            displays,
+            || Ok(both.clone()),
+            |_| panic!("SDK must not receive a guessed package"),
+            |_| {},
+        );
+        assert!(outcome.unwrap_err().contains("唯一"));
+
+        let mut fallback = None;
+        let outcome = resolve_running_game_display(
+            &packages,
+            displays,
+            || Ok(cn.into()),
+            |package| {
+                assert_eq!(package, "com.bilibili.fatego");
+                Ok((5, ()))
+            },
+            |reason| fallback = Some(reason.to_owned()),
+        );
+        assert_eq!(outcome, Ok((2, None)));
+        assert!(fallback.unwrap().contains("不一致"));
+    }
+
+    #[test]
+    fn sdk_timeout_falls_back_to_the_confirmed_adb_display() {
+        let packages = RunningGamePackages::Confirmed("com.bilibili.fatego".into());
+        let mut fallback = None;
+        let outcome = resolve_running_game_display::<()>(
+            &packages,
+            "Display 0:\nDisplay 2:",
+            || {
+                Ok("Display #2 (activities from top to bottom):\n  mResumedActivity: ActivityRecord{1 u0 com.bilibili.fatego/.Game t1}".into())
+            },
+            |_| Err("probe timed out".into()),
+            |reason| fallback = Some(reason.to_owned()),
+        );
+        assert_eq!(outcome, Ok((2, None)));
+        assert_eq!(fallback.as_deref(), Some("probe timed out"));
     }
 
     #[test]

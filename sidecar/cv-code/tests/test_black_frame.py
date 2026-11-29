@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from mash_cv import black_frame
-from mash_cv.mumu_capture import MuMuStream
+from mash_cv.mumu_worker import _read_frame
 from mash_cv.stream import ScrcpyStream
 
 
@@ -35,14 +35,14 @@ def test_scrcpy_warns_for_sustained_black_frames_and_rearms_after_recovery(monke
 def test_mumu_warns_for_black_pixels_but_not_for_missing_frames(monkeypatch, capsys):
     clock = iter((0.0, 2.0, 3.5))
     monkeypatch.setattr(black_frame, "monotonic", lambda: next(clock))
-    stream = MuMuStream({}, 0, 12)
+    warning = black_frame.BlackFrameWarning()
     frames = iter((bytes(16), None, bytes(16), bytes(16)))
     renderer = SimpleNamespace(width=2, height=2, read=lambda: next(frames))
 
-    assert stream._read(renderer) is None
-    assert stream._read(renderer) is None
-    assert stream._read(renderer) is None
+    assert _read_frame(renderer, 2, 2, warning) is None
+    assert _read_frame(renderer, 2, 2, warning) is None
+    assert _read_frame(renderer, 2, 2, warning) is None
     assert capsys.readouterr().err == ""
 
-    assert stream._read(renderer) is None
+    assert _read_frame(renderer, 2, 2, warning) is None
     assert capsys.readouterr().err == _WARNING

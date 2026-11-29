@@ -13,14 +13,19 @@ class BlackFrameWarning:
 
     def observe(self, frame: np.ndarray | None) -> None:
         if frame is None or not frame.size:
-            self._black_since = None
+            self.observe_classification(None)
             return
 
         # Check one pixel first to avoid scanning typical non-black frames.
         height, width = frame.shape[:2]
-        if frame[height // 2, width // 2].max() > 5 or frame.max() > 5:
+        visible = frame[height // 2, width // 2].max() > 5 or frame.max() > 5
+        self.observe_classification(not visible)
+
+    def observe_classification(self, black: bool | None) -> None:
+        if not black:
             self._black_since = None
-            self._reported = False
+            if black is not None:
+                self._reported = False
             return
 
         now = monotonic()

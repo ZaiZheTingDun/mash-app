@@ -7783,6 +7783,11 @@ def _main_repl() -> None:
 
 def main() -> None:
     configure_stdio()
+    if os.environ.get("MASH_CV_PROCESS_MODE") == "mumu-worker":
+        from mash_cv.mumu_worker import main as mumu_main
+
+        mumu_main()
+        return
     if os.environ.get("MASH_CV_PROCESS_MODE") == "ocr-worker":
         from mash_cv.ocr_worker import main as ocr_worker_main
 

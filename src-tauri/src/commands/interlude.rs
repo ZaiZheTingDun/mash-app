@@ -39,7 +39,7 @@ pub(crate) fn capture_interlude_page(
 
     let serial = adb_settings.lock().unwrap().selected_adb_serial.clone();
     let mut device = adb::Adb::new(&app, serial);
-    device.connect_for_game()?;
+    device.connect_for_screenshot()?;
     ensure_debug_sidecar(&app, &debug_sidecar, server)?;
     let temporary = device.screenshot_to_file()?;
     let capture = (|| -> Result<InterludeCapture, String> {

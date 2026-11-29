@@ -1,9 +1,14 @@
+import os
+from pathlib import Path
+import subprocess
+import sys
+from threading import Event
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from mash_cv import cv, mumu_capture, stream
+from mash_cv import black_frame, cv, mumu_capture, mumu_worker, stream
 from mash_cv.host import mumu as host_mumu
 
 
@@ -104,20 +109,37 @@ def test_only_a_signed_sdk_from_an_expected_publisher_can_be_loaded(
             host_mumu._verified_library(root, sdk)
 
 
-@pytest.mark.parametrize("failure", ("first-frame", "missing-export"))
-def test_unavailable_renderer_falls_back_to_scrcpy_on_the_same_display(
+def _fixture_worker(script):
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(Path(cv.__file__).resolve().parents[1])
+    return subprocess.Popen(
+        [sys.executable, "-u", "-c", script], stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, env=env,
+    )
+
+
+@pytest.mark.parametrize("failure", ("error", "timeout"))
+def test_unavailable_renderer_falls_back_to_scrcpy_and_reaps_its_worker(
     request_for_mumu, monkeypatch, failure
 ):
-    class UnavailableRenderer:
-        def __init__(self, *_):
-            pass
+    workers = []
 
-        def start(self):
-            raise RuntimeError("no first frame")
+    def spawn(_request):
+        if failure == "timeout":
+            script = "import time; time.sleep(30)"
+        else:
+            script = (
+                'import sys; from mash_cv.ocr_protocol import write_message; '
+                'write_message(sys.stdout.buffer, {"error": "no first frame"})'
+            )
+        process = _fixture_worker(script)
+        workers.append(process)
+        return process
 
     class Scrcpy:
         def __init__(self, serial, display_id, **_):
             assert (serial, display_id) == ("emulator-5554", 2)
+            assert workers[0].poll() is not None
 
         def start(self):
             return 16, 9
@@ -125,20 +147,35 @@ def test_unavailable_renderer_falls_back_to_scrcpy_on_the_same_display(
         def wait_for_frame(self, timeout):
             return np.ones((9, 16, 3), dtype=np.uint8)
 
-    if failure == "first-frame":
-        monkeypatch.setattr(mumu_capture, "MuMuStream", UnavailableRenderer)
-    else:
-        def unexpected_connect(*_):
-            pytest.fail("renderer must verify all exports before connecting")
-
-        api = SimpleNamespace(nemu_connect=unexpected_connect, nemu_disconnect=lambda _: None)
-        monkeypatch.setattr(host_mumu, "_verified_library", lambda _root, sdk: sdk)
-        monkeypatch.setattr(host_mumu, "_isolate_native_stdout", lambda: None)
-        monkeypatch.setattr(host_mumu.ctypes, "CDLL", lambda *_args, **_kwargs: api)
+    if failure == "timeout":
+        monkeypatch.setattr(mumu_capture, "_START_TIMEOUT", 0.3)
+        monkeypatch.setattr(mumu_capture, "_STOP_TIMEOUT", 0.2)
+    monkeypatch.setattr(mumu_capture, "_spawn_worker", spawn)
     monkeypatch.setattr(stream, "ScrcpyStream", Scrcpy)
     assert cv._start_stream(request_for_mumu) == {
         "ok": True, "width": 16, "height": 9, "displayId": 2,
     }
+    assert len(workers) == 1
+
+
+def test_native_renderer_checks_exports_before_connecting(monkeypatch):
+    def unexpected_connect(*_):
+        pytest.fail("renderer must verify all exports before connecting")
+
+    api = SimpleNamespace(nemu_connect=unexpected_connect, nemu_disconnect=lambda _: None)
+    monkeypatch.setattr(host_mumu, "_verified_library", lambda _root, sdk: sdk)
+    monkeypatch.setattr(host_mumu, "_isolate_native_stdout", lambda: None)
+    monkeypatch.setattr(host_mumu.ctypes, "CDLL", lambda *_args, **_kwargs: api)
+    with pytest.raises(RuntimeError, match="missing a required export"):
+        host_mumu.Renderer("chosen-root", "sdk.dll", 3, 2)
+
+
+def test_real_worker_bootstrap_reports_unavailable_sdk(request_for_mumu, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", str(Path(cv.__file__).resolve().parents[1]))
+    capture = mumu_capture.MuMuStream(request_for_mumu["mumuCapture"], 0, 60)
+    with pytest.raises(RuntimeError, match="Windows|selected-mumu"):
+        capture.start()
+    assert not capture.is_decoder_alive()
 
 
 def test_sdk_outside_selected_installation_is_rejected(tmp_path, monkeypatch):
@@ -152,56 +189,70 @@ def test_sdk_outside_selected_installation_is_rejected(tmp_path, monkeypatch):
         host_mumu._verified_library(root, sdk)
 
 
-@pytest.mark.parametrize("unavailable", (None, bytes(16)))
 def test_mumu_discards_frames_during_capture_loss_and_waits_for_new_frames(
-    request_for_mumu, monkeypatch, unavailable
+    request_for_mumu, monkeypatch
 ):
-    from threading import Event
+    script = """
+import sys
+from mash_cv.ocr_protocol import write_message
 
-    lost = Event()
-    lose_frame = Event()
-    recovery = Event()
-
-    class Renderer:
-        width, height = 2, 2
-
-        def __init__(self, *_):
-            self.reads = 0
-
-        def read(self):
-            self.reads += 1
-            if self.reads == 1:
-                return bytes([40] * 16)
-            if self.reads == 2:
-                assert lose_frame.wait(2)
-                return unavailable
-            lost.set()
-            assert recovery.wait(2)
-            return bytes([80] * 16)
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(mumu_capture, "Renderer", Renderer)
+header = {"width": 2, "height": 2}
+write_message(sys.stdout.buffer, header, [bytes([40] * 12)])
+if sys.stdin.buffer.read(1):
+    write_message(sys.stdout.buffer, header)
+    if sys.stdin.buffer.read(1):
+        write_message(sys.stdout.buffer, header, [bytes([80] * 12)])
+        sys.stdin.buffer.read()
+"""
+    monkeypatch.setattr(mumu_capture, "_spawn_worker", lambda _: _fixture_worker(script))
     capture = mumu_capture.MuMuStream(request_for_mumu["mumuCapture"], 0, 60)
+    published_empty = Event()
+    publish = capture._publish
+
+    def observe(frame):
+        publish(frame)
+        if frame is None:
+            published_empty.set()
+
+    monkeypatch.setattr(capture, "_publish", observe)
     capture.start()
+    process = capture._process
     try:
         first, info = capture.get_latest_snapshot()
         assert first.mean() == 40
-        lose_frame.set()
-        assert lost.wait(2)
+        process.stdin.write(b"g")
+        process.stdin.flush()
+        assert published_empty.wait(2)
         assert capture.get_latest_snapshot() == (None, None)
         assert capture.get_latest_png() is None
         assert capture.wait_for_new_snapshot(info["frameId"], 0.01) == (None, None)
 
-        recovery.set()
+        process.stdin.write(b"r")
+        process.stdin.flush()
         fresh, new_info = capture.wait_for_new_snapshot(info["frameId"], 2)
         assert fresh.mean() == 80
         assert new_info["frameId"] > info["frameId"]
     finally:
-        lose_frame.set()
-        recovery.set()
         capture.stop()
+    assert process.poll() is not None
+
+
+def test_rejected_dark_mumu_frames_warn_even_with_a_bright_overlay(monkeypatch, capsys):
+    class Renderer:
+        width, height = 128, 72
+
+        def read(self):
+            pixels = np.zeros((self.height, self.width, 4), dtype=np.uint8)
+            pixels[:4, :4, :3] = 255
+            return pixels
+
+    clock = iter([0.0, 1.6])
+    monkeypatch.setattr(black_frame, "monotonic", lambda: next(clock))
+    renderer = Renderer()
+    warning = black_frame.BlackFrameWarning()
+    for _ in range(2):
+        assert mumu_worker._read_frame(renderer, renderer.width, renderer.height, warning) is None
+    assert "sustained-black-frame" in capsys.readouterr().err
 
 
 def test_mumu_does_not_return_an_expired_frame_while_renderer_is_blocked(
