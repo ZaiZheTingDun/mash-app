@@ -13,6 +13,7 @@ const initialChrome: WindowChrome = {
 };
 let currentChrome: WindowChrome;
 let onResize: (event: Event<unknown>) => void;
+let onProfileChanged: (event: Event<unknown>) => void;
 const stopListening = vi.fn();
 
 beforeEach(() => {
@@ -26,8 +27,9 @@ beforeEach(() => {
     return undefined;
   });
   vi.mocked(emit).mockResolvedValue();
-  vi.mocked(listen).mockImplementation(async (_event, handler) => {
-    onResize = handler;
+  vi.mocked(listen).mockImplementation(async (event, handler) => {
+    if (event === "tauri://resize") onResize = handler;
+    if (event === "profile-changed") onProfileChanged = handler;
     return stopListening;
   });
 });
@@ -53,7 +55,15 @@ describe("WindowTitlebar", () => {
     await act(async () => onResize({ event: "tauri://resize", id: 1, payload: {} }));
     expect(await screen.findByRole("button", { name: "还原窗口" })).toBeInTheDocument();
     unmount();
-    await waitFor(() => expect(stopListening).toHaveBeenCalledOnce());
+    await waitFor(() => expect(stopListening).toHaveBeenCalledTimes(2));
+  });
+
+  it("updates the title when the current account name changes", async () => {
+    renderWithTheme(<WindowTitlebar ready />);
+    expect(await screen.findByText("Mash")).toBeVisible();
+    currentChrome.title = "Mash · 国服小号 · 国服";
+    await act(async () => onProfileChanged({ event: "profile-changed", id: 2, payload: {} }));
+    expect(await screen.findByText(currentChrome.title)).toBeVisible();
   });
 
   it("allows dragging and double click on the title but does not drag controls", async () => {

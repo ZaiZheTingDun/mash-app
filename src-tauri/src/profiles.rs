@@ -1,9 +1,10 @@
-use crate::storage::{create_json_atomic, read_json_or_default, write_json_atomic};
+use crate::storage::{create_json_atomic, open_lock_file, read_json_or_default, write_json_atomic};
 use crate::Server;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use uuid::Uuid;
+
+pub(crate) mod windows;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,7 +22,6 @@ struct ProfileList {
 
 pub(crate) struct Profiles {
     path: PathBuf,
-    list: Mutex<ProfileList>,
 }
 
 pub(crate) struct ProfileDataRoot(pub(crate) PathBuf);
@@ -63,23 +63,14 @@ impl Profiles {
                 "账号配置列表",
             )?;
         }
-        let list: ProfileList = read_json_or_default(&path, "账号配置列表")?;
-        if list.profiles.is_empty() {
-            return Err("账号配置列表缺少默认配置".into());
-        }
-        Ok(Self {
-            path,
-            list: Mutex::new(list),
-        })
+        let profiles = Self { path };
+        profiles.default_profile()?;
+        Ok(profiles)
     }
 
     pub(crate) fn list(&self) -> Result<Vec<Profile>, String> {
-        Ok(self
-            .list
-            .lock()
-            .map_err(|_| "账号配置列表不可用")?
-            .profiles
-            .clone())
+        let list: ProfileList = read_json_or_default(&self.path, "账号配置列表")?;
+        Ok(list.profiles)
     }
 
     pub(crate) fn default_profile(&self) -> Result<Profile, String> {
@@ -89,25 +80,48 @@ impl Profiles {
             .ok_or_else(|| "缺少默认账号配置".into())
     }
 
+    pub(crate) fn find(&self, id: Uuid) -> Result<Profile, String> {
+        self.list()?
+            .into_iter()
+            .find(|profile| profile.id == id)
+            .ok_or_else(|| "找不到该账号配置".into())
+    }
+
     pub(crate) fn data_root(&self, id: Uuid) -> Result<ProfileDataRoot, String> {
         let list = self.list()?;
         let position = list
             .iter()
             .position(|profile| profile.id == id)
             .ok_or("找不到该账号配置")?;
+        let root = self.data_path(id, position == 0);
+        std::fs::create_dir_all(&root).map_err(|error| format!("创建账号配置目录失败：{error}"))?;
+        Ok(ProfileDataRoot(root))
+    }
+
+    fn data_path(&self, id: Uuid, original: bool) -> PathBuf {
         let shared = self
             .path
             .parent()
             .expect("profile list is inside the app data directory");
         // The original profile owns the existing files in place. This avoids
         // copying credentials or relocating a potentially large capture history.
-        let root = if position == 0 {
+        if original {
             shared.to_path_buf()
         } else {
             shared.join("profiles").join(id.to_string()).join("data")
-        };
-        std::fs::create_dir_all(&root).map_err(|error| format!("创建账号配置目录失败：{error}"))?;
-        Ok(ProfileDataRoot(root))
+        }
+    }
+
+    fn summaries(&self) -> Result<Vec<Profile>, String> {
+        let mut profiles = self.list()?;
+        for (index, profile) in profiles.iter_mut().enumerate() {
+            let root = self.data_path(profile.id, index == 0);
+            match crate::load_server_setting_from_root(&root, profile.server) {
+                Ok(server) => profile.server = server,
+                Err(error) => eprintln!("[profile] {error}"),
+            }
+        }
+        Ok(profiles)
     }
 
     pub(crate) fn create(&self, name: String, server: Server) -> Result<Profile, String> {
@@ -139,11 +153,15 @@ impl Profiles {
         &self,
         edit: impl FnOnce(&mut ProfileList) -> Result<Profile, String>,
     ) -> Result<Profile, String> {
-        let mut list = self.list.lock().map_err(|_| "账号配置列表不可用")?;
-        let mut next = list.clone();
-        let profile = edit(&mut next)?;
-        write_json_atomic(&self.path, &next, "账号配置列表")?;
-        *list = next;
+        let lock = open_lock_file(&self.path.with_extension("lock"))
+            .map_err(|error| format!("打开账号配置锁失败：{error}"))?;
+        lock.lock()
+            .map_err(|error| format!("锁定账号配置失败：{error}"))?;
+        let mut list = ProfileList {
+            profiles: self.list()?,
+        };
+        let profile = edit(&mut list)?;
+        write_json_atomic(&self.path, &list, "账号配置列表")?;
         Ok(profile)
     }
 }
@@ -158,7 +176,7 @@ fn profile_name(name: String) -> Result<String, String> {
 
 #[tauri::command]
 pub(crate) fn list_profiles(profiles: tauri::State<'_, Profiles>) -> Result<Vec<Profile>, String> {
-    profiles.list()
+    profiles.summaries()
 }
 
 #[tauri::command]
@@ -216,6 +234,21 @@ mod tests {
         assert!(list.create("  ".into(), Server::Cn).is_err());
         assert!(list.rename(Uuid::new_v4(), "另一个账号".into()).is_err());
         assert_eq!(list.list().unwrap(), previous);
+    }
+
+    #[test]
+    fn simultaneous_window_creates_keep_both_entries() {
+        let root = tempfile::tempdir().unwrap();
+        let first = Profiles::load(root.path(), "默认配置", Server::Cn).unwrap();
+        let second = Profiles::load(root.path(), "默认配置", Server::Cn).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| first.create("国服小号".into(), Server::Cn).unwrap());
+            scope.spawn(|| second.create("日服".into(), Server::Jp).unwrap());
+        });
+        let profiles = first.list().unwrap();
+        assert_eq!(profiles.len(), 3);
+        assert!(profiles.iter().any(|profile| profile.name == "国服小号"));
+        assert!(profiles.iter().any(|profile| profile.name == "日服"));
     }
 
     #[test]

@@ -101,6 +101,10 @@ vi.mock("@tauri-apps/api/core", () => ({
     switch (cmd) {
       case "run_startup_migration":
         return { migrated: false, from: null, to: "/tmp/mash-app-data" };
+      case "current_profile":
+        return { id: "default", name: "默认配置", server: "JP" };
+      case "list_profiles":
+        return [{ id: "default", name: "默认配置", server: "JP" }];
       case "get_team_verification":
         return null;
       case "get_servants":

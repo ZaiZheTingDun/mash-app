@@ -34,6 +34,7 @@ import { BattleRunStatusPanel } from "./BattleRunStatusPanel";
 import { RecognitionDiagnosticActions } from "./RecognitionDiagnosticActions";
 import { EmulatorSelector } from "./EmulatorSelector";
 import { SupportAuthorDialog } from "./SupportAuthorDialog";
+import { ProfileMenu } from "../profiles/ProfileMenu";
 
 type LogLevel = "info" | "warn" | "debug" | "localDebug";
 
@@ -1242,6 +1243,7 @@ export function StatusBar({
               </Text>
             </Button>
           )}
+          <ProfileMenu server={server} />
           <Button
             type="button"
             size="1"

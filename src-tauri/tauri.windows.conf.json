@@ -5,6 +5,7 @@
       {
         "label": "main",
         "title": "Mash",
+        "visible": false,
         "width": 1100,
         "height": 702,
         "resizable": true,

@@ -9,6 +9,18 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
+pub(crate) fn open_lock_file(path: &Path) -> io::Result<fs::File> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+}
+
 pub(crate) fn read_json_or_default<T>(path: &Path, label: &str) -> Result<T, String>
 where
     T: DeserializeOwned + Default,

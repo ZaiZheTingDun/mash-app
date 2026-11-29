@@ -14,6 +14,15 @@ pub(crate) fn external_command(path: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
+pub(crate) fn launch_profile_window(id: uuid::Uuid) -> io::Result<Child> {
+    let executable = std::env::current_exe()?;
+    Command::new(executable)
+        .arg("--mash-profile")
+        .arg(id.to_string())
+        .stdin(Stdio::null())
+        .spawn()
+}
+
 // Capture into temporary files instead of pipes: a daemon inheriting stdout
 // must not keep the caller waiting for EOF after the direct child exits.
 pub(crate) fn output_with_timeout(command: &mut Command, timeout: Duration) -> io::Result<Output> {

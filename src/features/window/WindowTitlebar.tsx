@@ -28,9 +28,13 @@ export function WindowTitlebar({ ready }: { ready: boolean }) {
       console.error("Failed to listen for window resize", err);
       return () => {};
     });
+    const unlistenProfile = listen("profile-changed", () => {
+      void refresh().catch((err: unknown) => console.error("Failed to refresh window title", err));
+    }).catch(() => () => {});
     return () => {
       request.current += 1;
       void unlisten.then((stop) => stop());
+      void unlistenProfile.then((stop) => stop());
     };
   }, [refresh]);
 

@@ -6,6 +6,7 @@ import type { CraftEssence } from "./types/craftEssence";
 import type { Project, ProjectCatalog } from "./types/project";
 import type { Servant } from "./types/servant";
 import type { Server } from "./types/server";
+import type { Profile } from "./types/profile";
 import type { TouchControlMode } from "./types/deviceControl";
 import type { DeviceResolutionStatus } from "./types/deviceResolution";
 import { isAppColorTheme, type AppColorTheme } from "./types/theme";
@@ -104,6 +105,7 @@ function deviceResolutionStatus(): DeviceResolutionStatus {
   return { serial: selectedAdbSerial, displayId: 0, physicalSize, overrideSize, effectiveSize: overrideSize ?? physicalSize };
 }
 let server: Server = "JP";
+const profiles: Profile[] = [{ id: "preview-profile", name: "默认配置", server }];
 let mysticCodeGender: "female" | "male" = "female";
 let homeMasterFigureId = 470;
 let supportCeThreshold = 0.7;
@@ -731,6 +733,27 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       return false as T;
     case "set_use_bluestack":
       return null as T;
+    case "current_profile":
+      return { ...profiles[0], server } as T;
+    case "list_profiles":
+      return [{ ...profiles[0], server }, ...profiles.slice(1)] as T;
+    case "create_profile": {
+      const name = String(args.name ?? "").trim();
+      if (!name) throw new Error("请输入账号配置名称");
+      const created: Profile = { id: crypto.randomUUID(), name, server: args.server as Server };
+      profiles.push(created);
+      return created as T;
+    }
+    case "rename_profile": {
+      const profile = profiles.find((entry) => entry.id === args.id);
+      if (!profile) throw new Error("找不到该账号配置");
+      const name = String(args.name ?? "").trim();
+      if (!name) throw new Error("请输入账号配置名称");
+      profile.name = name;
+      return { ...profile } as T;
+    }
+    case "open_profile":
+      throw new Error("请在 Mash 桌面版打开账号窗口");
     case "get_server":
       return server as T;
     case "set_server":

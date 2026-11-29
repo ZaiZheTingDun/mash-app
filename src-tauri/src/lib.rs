@@ -59,6 +59,13 @@ pub(crate) use paths::*;
 // ---------------------------------------------------------------------------
 
 pub fn run() {
+    let requested_profile = match profiles::windows::startup_profile_arg(std::env::args_os().skip(1)) {
+        Ok(profile) => profile,
+        Err(error) => {
+            eprintln!("[profile] {error}");
+            return;
+        }
+    };
     #[cfg(dev)]
     let mut telemetry = telemetry::init();
 
@@ -68,19 +75,32 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .setup(|app| {
+        .setup(move |app| {
             app.manage(paths::migrate_legacy_app_data(app.handle()));
             commands::catalog::initialize_catalogs(paths::app_assets_dir(app.handle()));
             let data_root = paths::app_data_dir(app.handle());
-            let initial_server = load_server_setting_from_root(&data_root, Server::default())
-                .map_err(std::io::Error::other)?;
+            let initial_server = if data_root.join("profiles.json").exists() {
+                Server::default()
+            } else {
+                load_server_setting_from_root(&data_root, Server::default())
+                    .map_err(std::io::Error::other)?
+            };
             let profile_list = profiles::Profiles::load(
                 &data_root,
                 profiles::initial_profile_name(&data_root),
                 initial_server,
             )
                 .map_err(std::io::Error::other)?;
-            let profile = profile_list.default_profile().map_err(std::io::Error::other)?;
+            let profile = match requested_profile {
+                Some(id) => profile_list.find(id),
+                None => profile_list.default_profile(),
+            }
+            .map_err(std::io::Error::other)?;
+            let Some(window) = profiles::windows::claim(&data_root, profile.id)
+                .map_err(std::io::Error::other)? else {
+                app.handle().exit(0);
+                return Ok(());
+            };
             let profile_root = profile_list.data_root(profile.id).map_err(std::io::Error::other)?;
             let server = load_server_setting_from_root(&profile_root.0, profile.server)
                 .map_err(std::io::Error::other)?;
@@ -137,12 +157,15 @@ pub fn run() {
             app.manage(commands::debug::DebugSidecar::new());
             app.manage(commands::rank_up_quest::RankUpQuestCaptureState::default());
             app.manage(commands::interlude::InterludeCaptureState::default());
+            profiles::windows::show(app.handle(), window).map_err(std::io::Error::other)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             profiles::list_profiles,
             profiles::create_profile,
             profiles::rename_profile,
+            profiles::windows::current_profile,
+            profiles::windows::open_profile,
             mcp::get_mcp_server_status,
             mcp::start_mcp_server,
             mcp::set_mcp_battle_permission,
