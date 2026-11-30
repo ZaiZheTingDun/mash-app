@@ -260,6 +260,17 @@ pub(crate) struct AdbDeviceSettings {
     // Runtime generation invalidates in-flight queries, including A -> B -> A.
     #[serde(skip)]
     pub(crate) selection_revision: u64,
+    #[serde(skip)]
+    pub(crate) selection_closing: bool,
+}
+
+impl AdbDeviceSettings {
+    pub(crate) fn set_selection_closing(&mut self, closing: bool) {
+        self.selection_closing = closing;
+        if closing {
+            self.selection_revision = self.selection_revision.wrapping_add(1);
+        }
+    }
 }
 
 fn normalize_adb_serial(value: Option<String>) -> Option<String> {

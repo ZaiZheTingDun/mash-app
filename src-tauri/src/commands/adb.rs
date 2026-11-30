@@ -504,6 +504,12 @@ fn update_selected_serial(
     persist: impl FnOnce(&AdbDeviceSettings) -> Result<(), String>,
 ) -> Result<bool, String> {
     let mut settings = state.lock().unwrap();
+    if settings.selection_closing {
+        return match expected_revision {
+            Some(_) => Ok(false),
+            None => Err("当前账号窗口正在关闭".into()),
+        };
+    }
     if expected_revision.is_some_and(|revision| settings.selection_revision != revision) {
         return Ok(false);
     }
@@ -755,6 +761,36 @@ mod tests {
             assert_eq!(settings.selected_adb_serial.as_deref(), Some("A"));
             assert_eq!(settings.selection_revision, revision);
         }
+    }
+
+    #[test]
+    fn closing_fences_late_device_queries_across_reopen_or_cancelled_close() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("adb_settings.json");
+        let persist =
+            |next: &AdbDeviceSettings| crate::storage::write_json_atomic(&path, next, "ADB 设置");
+        let old_window = Mutex::new(AdbDeviceSettings::default());
+        let snapshot = old_window.lock().unwrap().selection_revision;
+        old_window.lock().unwrap().set_selection_closing(true);
+        old_window.lock().unwrap().set_selection_closing(false);
+        assert!(
+            !update_selected_serial(&old_window, "stale-device", Some(snapshot), persist).unwrap()
+        );
+        let snapshot = old_window.lock().unwrap().selection_revision;
+        assert!(
+            update_selected_serial(&old_window, "retry-device", Some(snapshot), persist).unwrap()
+        );
+        let snapshot = old_window.lock().unwrap().selection_revision;
+        old_window.lock().unwrap().set_selection_closing(true);
+
+        let reopen = || crate::commands::settings::load_adb_device_settings(root.path()).unwrap();
+        let reopened = Mutex::new(reopen());
+        update_selected_serial(&reopened, "new-device", None, persist).unwrap();
+        assert_eq!(
+            update_selected_serial(&old_window, "stale-device", Some(snapshot), persist),
+            Ok(false)
+        );
+        assert_eq!(reopen().selected_adb_serial.as_deref(), Some("new-device"));
     }
 
     #[test]

@@ -1,7 +1,8 @@
 use super::shared_resources::SharedResourceWork;
-use crate::commands::{automation, debug, packet_capture};
+use crate::commands::{automation, debug, packet_capture, settings::AdbDeviceSettings};
 use crate::device_operation::DeviceOperationCoordinator;
 use crate::packet_capture::ResponseStore;
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
@@ -49,6 +50,10 @@ pub(crate) fn handle_event(app: &tauri::AppHandle, event: &RunEvent) {
 fn request(app: crate::ProfileApp) {
     let coordinator = app.state::<DeviceOperationCoordinator>();
     if coordinator.begin_close() {
+        app.state::<Mutex<AdbDeviceSettings>>()
+            .lock()
+            .unwrap()
+            .set_selection_closing(true);
         app.state::<SharedResourceWork>().set_closing(true);
         let _ = crate::commands::assets::cancel_resource_downloads(app.command_state());
         let coordinator = coordinator.inner().clone();
@@ -80,6 +85,10 @@ fn request(app: crate::ProfileApp) {
                                 .await
                                 .unwrap_or(false);
                         if !close {
+                            app.state::<Mutex<AdbDeviceSettings>>()
+                                .lock()
+                                .unwrap()
+                                .set_selection_closing(false);
                             coordinator.abort_close();
                             app.state::<SharedResourceWork>().set_closing(false);
                             return;
