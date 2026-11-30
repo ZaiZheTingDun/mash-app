@@ -29,14 +29,14 @@ import {
   asGrandCeIds,
   asGrandMlbRequired,
   asNumberOrNull,
-  readDebugPrefs,
+  readLegacyDebugPrefs,
   supportCeArtworkChecksText,
   supportCeIconChecksText,
   supportLevelList,
   supportPanelLabel,
   supportSkillDiagnosticsText,
   timestamp,
-  writeDebugPrefs,
+  type DebugPagePrefs,
 } from "./debugPageHelpers";
 import type {
   AttackButtonResultDto,
@@ -106,13 +106,35 @@ function debugPercent(value: number | null | undefined) {
     : "—";
 }
 
-export function DebugPage({
+export function DebugPage(props: DebugPageProps) {
+  const [settings, setSettings] = useState<{ preferences: DebugPagePrefs; writable: boolean } | null>(null);
+  useEffect(() => {
+    let mounted = true;
+    void invoke<{ saved: DebugPagePrefs | null; useLegacyPreferences: boolean }>("load_debug_page_preferences")
+      .then((data) => {
+        if (mounted) setSettings({
+          preferences: data?.saved ?? (data?.useLegacyPreferences ? readLegacyDebugPrefs() : {}),
+          writable: true,
+        });
+      }).catch((error: unknown) => {
+        console.error("Failed to load debug preferences", error);
+        if (mounted) setSettings({ preferences: {}, writable: false });
+      });
+    return () => { mounted = false; };
+  }, []);
+
+  if (settings === null) return null;
+  return <DebugPageContent {...props} initialPrefs={settings.preferences} savePrefs={settings.writable} />;
+}
+
+function DebugPageContent({
   onBack,
   servants,
   craftEssences,
   defaultCardServantIds,
-}: DebugPageProps) {
-  const initialPrefs = useMemo(() => readDebugPrefs(), []);
+  initialPrefs,
+  savePrefs,
+}: DebugPageProps & { initialPrefs: DebugPagePrefs; savePrefs: boolean }) {
   const [capture, setCapture] = useState<DebugCaptureResult | null>(null);
   const [liveFrame, setLiveFrame] = useState<DebugStreamFrameResultDto | null>(
     null
@@ -339,7 +361,8 @@ export function DebugPage({
   );
 
   useEffect(() => {
-    writeDebugPrefs({
+    if (!savePrefs) return;
+    const preferences: DebugPagePrefs = {
       selectedScreen,
       selectedElement,
       rawTemplateInput,
@@ -360,8 +383,10 @@ export function DebugPage({
       showDigitRecognitionRegions,
       showCoordOverlay,
       visibleCoordGroups: visibleCoordGroupIds,
-    });
+    };
+    void invoke("save_debug_page_preferences", { preferences }).catch(console.error);
   }, [
+    savePrefs,
     selectedScreen,
     selectedElement,
     rawTemplateInput,

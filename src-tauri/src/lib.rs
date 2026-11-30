@@ -154,6 +154,7 @@ pub fn run() {
             app.manage(commands::projects::ProjectStoreLock::default());
             app.manage(commands::projects::FormationSharePreviews::default());
             app.manage(Arc::new(ResourceDownloadCancelState::default()));
+            app.manage(profiles::shared_resources::SharedResourceWork::default());
             app.manage(commands::debug::DebugSidecar::new());
             app.manage(commands::rank_up_quest::RankUpQuestCaptureState::default());
             app.manage(commands::interlude::InterludeCaptureState::default());
@@ -166,6 +167,10 @@ pub fn run() {
             profiles::rename_profile,
             profiles::windows::current_profile,
             profiles::windows::open_profile,
+            profiles::shared_resources::begin_application_update,
+            profiles::shared_resources::finish_application_update,
+            profiles::debug_preferences::load_debug_page_preferences,
+            profiles::debug_preferences::save_debug_page_preferences,
             mcp::get_mcp_server_status,
             mcp::start_mcp_server,
             mcp::set_mcp_battle_permission,

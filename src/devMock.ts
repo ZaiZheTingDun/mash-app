@@ -731,6 +731,12 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       } as T;
     case "get_use_bluestack":
       return false as T;
+    case "begin_application_update":
+    case "finish_application_update":
+    case "save_debug_page_preferences":
+      return null as T;
+    case "load_debug_page_preferences":
+      return { saved: null, useLegacyPreferences: false } as T;
     case "set_use_bluestack":
       return null as T;
     case "current_profile":

@@ -60,7 +60,7 @@ const CRAFT_ESSENCES: CraftEssence[] = [
 ];
 
 describe("DebugPage", () => {
-  function renderDebugPage() {
+  async function renderDebugPage() {
     renderWithTheme(
       <DebugPage
         onBack={() => {}}
@@ -69,6 +69,7 @@ describe("DebugPage", () => {
         defaultCardServantIds={[]}
       />
     );
+    await screen.findByRole("checkbox", { name: "标记数字取值位置" });
   }
 
   function mockDebugPageBootstrap(
@@ -89,13 +90,26 @@ describe("DebugPage", () => {
     });
   }
 
-  it("offers a toggle for digit recognition source regions", () => {
-    renderDebugPage();
+  it("offers a toggle for digit recognition source regions", async () => {
+    await renderDebugPage();
 
     expect(
       screen.getByRole("checkbox", { name: "标记数字取值位置" })
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "识别" })).toBeDisabled();
+  });
+
+  it("loads the current account's debug preferences without inheriting the legacy browser values", async () => {
+    localStorage.setItem("mash.debugPagePrefs.v1", JSON.stringify({ showDigitRecognitionRegions: true }));
+    try {
+      mockDebugPageBootstrap((cmd) => cmd === "load_debug_page_preferences"
+        ? { saved: null, useLegacyPreferences: false }
+        : undefined);
+      await renderDebugPage();
+      expect(screen.getByRole("checkbox", { name: "标记数字取值位置" })).not.toBeChecked();
+    } finally {
+      localStorage.removeItem("mash.debugPagePrefs.v1");
+    }
   });
 
   it("recognizes configured digit regions only after the manual button is clicked", async () => {
@@ -143,7 +157,7 @@ describe("DebugPage", () => {
       return null;
     });
 
-    renderDebugPage();
+    await renderDebugPage();
     await user.click(screen.getByRole("button", { name: "截取画面" }));
 
     expect(
@@ -178,7 +192,7 @@ describe("DebugPage", () => {
       return null;
     });
 
-    renderDebugPage();
+    await renderDebugPage();
 
     await user.click(screen.getByRole("button", { name: "动态读取画面" }));
     const img = await screen.findByRole("img", { name: "screenshot" });
@@ -203,7 +217,7 @@ describe("DebugPage", () => {
       return null;
     });
 
-    renderDebugPage();
+    await renderDebugPage();
 
     await user.click(screen.getByRole("button", { name: "动态读取画面" }));
     await screen.findByRole("img", { name: "screenshot" });
@@ -254,7 +268,7 @@ describe("DebugPage", () => {
       return null;
     });
 
-    renderDebugPage();
+    await renderDebugPage();
 
     await user.click(screen.getByRole("button", { name: "动态检测宝具" }));
 
@@ -271,7 +285,7 @@ describe("DebugPage", () => {
 
   it("selects command-card candidates by searchable Chinese servant name", async () => {
     const user = userEvent.setup();
-    renderDebugPage();
+    await renderDebugPage();
 
     await user.click(screen.getByRole("button", { name: "添加从者" }));
     await user.type(screen.getByPlaceholderText("搜索从者名称..."), "梅");
@@ -283,7 +297,7 @@ describe("DebugPage", () => {
 
   it("selects the optional support craft essence by searchable name", async () => {
     const user = userEvent.setup();
-    renderDebugPage();
+    await renderDebugPage();
 
     await user.click(screen.getByRole("button", { name: "选择礼装 (可选)" }));
     await user.type(screen.getByPlaceholderText("搜索礼装名称..."), "黑");
@@ -352,7 +366,7 @@ describe("DebugPage", () => {
       return null;
     });
 
-    renderDebugPage();
+    await renderDebugPage();
 
     await user.click(screen.getByRole("button", { name: "选择助战从者" }));
     await user.type(
@@ -428,7 +442,7 @@ describe("DebugPage", () => {
       return null;
     });
 
-    renderDebugPage();
+    await renderDebugPage();
 
     await user.click(screen.getByRole("button", { name: "截取画面" }));
     await user.click(screen.getByRole("button", { name: "识别指令卡" }));
@@ -461,7 +475,7 @@ describe("DebugPage", () => {
       return null;
     });
 
-    renderDebugPage();
+    await renderDebugPage();
 
     await user.click(screen.getByRole("button", { name: "截取画面" }));
     await user.type(screen.getByPlaceholderText("模板 key"), "shared/test");

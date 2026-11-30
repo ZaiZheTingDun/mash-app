@@ -42,12 +42,29 @@ fn request_focus(directory: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn claim(root: &Path, id: Uuid) -> Result<Option<OpenProfileWindow>, String> {
+    let _update = super::shared_resources::reserve_window_start(root)?;
     let directory = window_directory(root, id);
     let window = try_claim(&directory)?;
     if window.is_none() {
         request_focus(&directory)?;
     }
     Ok(window)
+}
+
+pub(crate) fn other_open_profiles(app: &tauri::AppHandle) -> Result<Vec<String>, String> {
+    let root = crate::paths::app_data_dir(app);
+    let current = app.state::<Profile>().id;
+    let mut open_profiles = Vec::new();
+    for profile in app.state::<Profiles>().list()? {
+        let directory = window_directory(&root, profile.id);
+        if profile.id != current
+            && directory.join("instance.lock").exists()
+            && try_claim(&directory)?.is_none()
+        {
+            open_profiles.push(profile.name);
+        }
+    }
+    Ok(open_profiles)
 }
 
 pub(crate) fn startup_profile_arg(
@@ -88,6 +105,8 @@ pub(crate) fn show(app: &tauri::AppHandle, lease: OpenProfileWindow) -> Result<(
     set_title(&window, &profile).map_err(|error| error.to_string())?;
     window.show().map_err(|error| error.to_string())?;
     let directory = lease.directory.clone();
+    let mut shared_resources =
+        super::shared_resources::ResourceChanges::new(crate::paths::app_data_dir(app));
     app.manage(lease);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -99,6 +118,7 @@ pub(crate) fn show(app: &tauri::AppHandle, lease: OpenProfileWindow) -> Result<(
             let Some(window) = app.get_webview_window("main") else {
                 return;
             };
+            shared_resources.refresh(&app);
             if let Ok(request) = fs::read(&focus_path) {
                 if handled.as_ref() != Some(&request) && focus(&window).is_ok() {
                     handled = Some(request);
@@ -136,6 +156,7 @@ pub(crate) async fn open_profile(app: tauri::AppHandle, id: Uuid) -> Result<(), 
     if try_claim(&directory)?.is_none() {
         return request_focus(&directory);
     }
+    let _update = super::shared_resources::reserve_window_start(&crate::paths::app_data_dir(&app))?;
     let mut child = crate::platform::launch_profile_window(id)
         .map_err(|error| format!("打开账号窗口失败：{error}"))?;
     tauri::async_runtime::spawn_blocking(move || {

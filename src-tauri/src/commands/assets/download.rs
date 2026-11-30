@@ -1,6 +1,7 @@
 //! Remote asset download, verification, and installation commands.
 
 use super::*;
+use crate::profiles::shared_resources::{publish_change, Resource, SharedResourceWork};
 
 pub(crate) fn asset_downloads_dir(assets_root: &Path) -> PathBuf {
     assets_root.join(".downloads")
@@ -341,8 +342,7 @@ pub(crate) fn download_and_install_asset_bundles_inner(
     cleanup_replaced_asset_trees(&assets_root);
     refresh_asset_protocol_scope(&app)?;
     if target_version.is_some() {
-        app.emit("catalogs-updated", ())
-            .map_err(|error| error.to_string())?;
+        publish_change(&app, Resource::Assets);
     }
     let final_status = asset_bundle_status_from_root(&assets_root, &app_manifest);
     Ok(AssetDownloadInstallResult {
@@ -361,9 +361,11 @@ pub(crate) async fn download_asset_bundles(
     force_base: Option<bool>,
     cancel_state: tauri::State<'_, Arc<ResourceDownloadCancelState>>,
 ) -> Result<AssetDownloadInstallResult, String> {
+    let lease = SharedResourceWork::reserve(&app, Resource::Assets)?;
     let cancel_state = cancel_state.inner().clone();
     cancel_state.assets.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
         download_and_install_asset_bundles_inner(app, force_base.unwrap_or(false), cancel_state)
     })
     .await

@@ -116,7 +116,7 @@ export function timestamp(): string {
     .join(":");
 }
 
-export function readDebugPrefs(): DebugPagePrefs {
+export function readLegacyDebugPrefs(): DebugPagePrefs {
   try {
     const raw = window.localStorage.getItem(DEBUG_PREFS_STORAGE_KEY);
     if (!raw) return {};
@@ -124,15 +124,6 @@ export function readDebugPrefs(): DebugPagePrefs {
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
-  }
-}
-
-export function writeDebugPrefs(prefs: DebugPagePrefs) {
-  try {
-    window.localStorage.setItem(DEBUG_PREFS_STORAGE_KEY, JSON.stringify(prefs));
-  } catch {
-    // Debug preferences are best-effort; private mode/quota errors should
-    // never break the page.
   }
 }
 

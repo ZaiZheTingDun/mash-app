@@ -1,3 +1,4 @@
+use super::shared_resources::SharedResourceWork;
 use crate::commands::{automation, debug, packet_capture};
 use crate::device_operation::DeviceOperationCoordinator;
 use crate::packet_capture::ResponseStore;
@@ -10,6 +11,8 @@ pub(crate) fn request(app: &tauri::AppHandle) -> bool {
         return false;
     };
     if coordinator.begin_close() {
+        app.state::<SharedResourceWork>().set_closing(true);
+        let _ = crate::commands::assets::cancel_resource_downloads(app.state());
         let coordinator = coordinator.inner().clone();
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -35,12 +38,13 @@ pub(crate) fn request(app: &tauri::AppHandle) -> bool {
                                 .unwrap_or(false);
                         if !close {
                             coordinator.abort_close();
+                            app.state::<SharedResourceWork>().set_closing(false);
                             return;
                         }
                         break;
                     }
                 }
-                if coordinator.is_drained() {
+                if coordinator.is_drained() && !app.state::<SharedResourceWork>().is_busy() {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;

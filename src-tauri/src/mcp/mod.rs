@@ -6,6 +6,7 @@ mod tools;
 mod transport;
 
 use std::sync::{Arc, Mutex};
+use tauri::Manager;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
@@ -142,8 +143,10 @@ pub(crate) async fn copy_mcp_client_config(
     let config = {
         let running = state.0.lock().await;
         let server = running.as_ref().ok_or("MCP 服务尚未开启")?;
+        let profile = app.state::<crate::profiles::Profile>().id;
+        let original = app.state::<crate::profiles::Profiles>().default_profile()?.id;
         part.unwrap_or_default()
-            .clipboard_text(&server.endpoint, &server.token)
+            .clipboard_text(&server.endpoint, &server.token, &codex_server_name(profile, original))
     };
     app.clipboard()
         .write_text(config)
@@ -160,14 +163,22 @@ pub(crate) enum McpClientConfigPart {
 }
 
 impl McpClientConfigPart {
-    fn clipboard_text(self, endpoint: &str, token: &str) -> String {
+    fn clipboard_text(self, endpoint: &str, token: &str, server_name: &str) -> String {
         match self {
             Self::Address => endpoint.to_owned(),
             Self::Token => token.to_owned(),
             Self::Codex => format!(
-                "[mcp_servers.mash]\nurl = \"{endpoint}\"\n\n[mcp_servers.mash.http_headers]\nAuthorization = \"Bearer {token}\"\n"
+                "[mcp_servers.{server_name}]\nurl = \"{endpoint}\"\n\n[mcp_servers.{server_name}.http_headers]\nAuthorization = \"Bearer {token}\"\n"
             ),
         }
+    }
+}
+
+fn codex_server_name(profile: uuid::Uuid, original: uuid::Uuid) -> String {
+    if profile == original {
+        "mash".into()
+    } else {
+        format!("mash_{}", profile.simple())
     }
 }
 
@@ -195,16 +206,27 @@ mod tests {
         let copy = |part: &str| {
             serde_json::from_str::<McpClientConfigPart>(part)
                 .unwrap()
-                .clipboard_text(endpoint, token)
+                .clipboard_text(endpoint, token, "mash")
         };
         assert_eq!(copy(r#""address""#), endpoint);
         assert_eq!(copy(r#""token""#), token);
         let config = copy(r#""codex""#);
         assert_eq!(
             config,
-            McpClientConfigPart::default().clipboard_text(endpoint, token)
+            McpClientConfigPart::default().clipboard_text(endpoint, token, "mash")
         );
         assert!(config.contains("url = \"http://127.0.0.1:44001/mcp\""));
         assert!(config.contains("Authorization = \"Bearer test-token\""));
+    }
+
+    #[test]
+    fn codex_blocks_for_other_accounts_can_coexist_with_the_original() {
+        let original = uuid::Uuid::new_v4();
+        let other = uuid::Uuid::new_v4();
+        assert_eq!(codex_server_name(original, original), "mash");
+        let name = codex_server_name(other, original);
+        let text = McpClientConfigPart::Codex.clipboard_text("endpoint", "token", &name);
+        assert!(text.contains(&format!("[mcp_servers.{name}]")));
+        assert!(!text.contains("[mcp_servers.mash]"));
     }
 }

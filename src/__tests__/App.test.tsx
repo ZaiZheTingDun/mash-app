@@ -1092,6 +1092,8 @@ describe("App active project restore", () => {
     await user.click(screen.getByRole("button", { name: "立即更新" }));
 
     expect(downloadAndInstall).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith("begin_application_update");
+    expect(invoke).toHaveBeenCalledWith("finish_application_update");
   });
 
   it("opens settings as a page, switches sections and returns to the selected project", async () => {

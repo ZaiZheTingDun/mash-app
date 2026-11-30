@@ -384,7 +384,10 @@ function App({
       setUpdateProgressText("正在安装");
     };
 
+    let updating = false;
     try {
+      await invoke("begin_application_update");
+      updating = true;
       await availableUpdate.downloadAndInstall(formatProgress);
       appendOperationLog("更新已安装，重启软件后生效");
       setAvailableUpdate(null);
@@ -394,6 +397,9 @@ function App({
       appendOperationLog(`安装更新失败: ${String(err)}`);
       setUpdateInstallError(String(err));
     } finally {
+      if (updating) {
+        await invoke("finish_application_update").catch(console.error);
+      }
       setUpdateInstalling(false);
     }
   }, [appendOperationLog, availableUpdate, handleOperationLogOpenChange, updateInstalling]);
@@ -586,10 +592,12 @@ function App({
         });
     };
     const unlisten = listen("catalogs-updated", () => refreshResources(true));
+    const unlistenRuntime = listen("runtime-updated", () => refreshResources());
     refreshResources();
     return () => {
       cancelled = true;
       void unlisten.then((stop) => stop());
+      void unlistenRuntime.then((stop) => stop());
     };
   }, []);
 

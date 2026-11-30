@@ -25,6 +25,10 @@ pub(crate) use mumu::{
 };
 pub(crate) use process::{external_command, launch_profile_window, output_with_timeout};
 
+pub(crate) fn app_update_needs_closed_windows() -> bool {
+    cfg!(windows)
+}
+
 #[cfg(not(desktop))]
 pub(crate) fn configure_app_menu<R: tauri::Runtime>(_app: &tauri::App<R>) -> tauri::Result<()> {
     Ok(())
