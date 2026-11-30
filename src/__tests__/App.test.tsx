@@ -195,15 +195,17 @@ describe("App active project restore", () => {
     expect(screen.queryByRole("main", { name: "抓包" })).not.toBeInTheDocument();
   });
 
-  it("reloads both backend catalogs after resource installation and removes the listener", async () => {
+  it("reloads catalogs when a shared runtime update follows an asset update", async () => {
     installAppMock("project-1");
     let updated: Parameters<typeof listen>[1] | undefined;
+    let runtimeUpdated: Parameters<typeof listen>[1] | undefined;
     const unlisten = vi.fn();
     vi.mocked(listen).mockImplementation(async (event, handler) => {
       if (event === "catalogs-updated") {
         updated = handler;
         return unlisten;
       }
+      if (event === "runtime-updated") runtimeUpdated = handler;
       return () => {};
     });
     const { unmount } = renderWithTheme(
@@ -215,6 +217,7 @@ describe("App active project restore", () => {
     expect(calls()).toHaveLength(2);
     await act(async () => {
       updated?.({ event: "catalogs-updated", id: 1, payload: null });
+      runtimeUpdated?.({ event: "runtime-updated", id: 2, payload: null });
     });
     expect(calls()).toHaveLength(4);
     expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "get_mystic_codes")).toHaveLength(2);

@@ -571,7 +571,9 @@ function App({
   useEffect(() => {
     let cancelled = false;
     let request = 0;
+    let refreshCatalogs = false;
     const refreshResources = (assetsChanged = false) => {
+      refreshCatalogs ||= assetsChanged;
       const currentRequest = ++request;
       void Promise.all([
         invoke<RuntimeStatus>("get_runtime_status"),
@@ -580,7 +582,10 @@ function App({
         .then(([runtime, assets]) => {
           if (cancelled || currentRequest !== request) return;
           setSetupReady(runtime.installed && assets.installed);
-          if (assetsChanged) setAssetsRefreshKey((key) => key + 1);
+          if (refreshCatalogs) {
+            refreshCatalogs = false;
+            setAssetsRefreshKey((key) => key + 1);
+          }
         })
         .catch((err) => {
           if (cancelled || currentRequest !== request) return;

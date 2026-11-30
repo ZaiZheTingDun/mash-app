@@ -76,20 +76,8 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(move |app| {
-            app.manage(paths::migrate_legacy_app_data(app.handle()));
-            commands::catalog::initialize_catalogs(paths::app_assets_dir(app.handle()));
             let data_root = paths::app_data_dir(app.handle());
-            let initial_server = if data_root.join("profiles.json").exists() {
-                Server::default()
-            } else {
-                load_server_setting_from_root(&data_root, Server::default())
-                    .map_err(std::io::Error::other)?
-            };
-            let profile_list = profiles::Profiles::load(
-                &data_root,
-                profiles::initial_profile_name(&data_root),
-                initial_server,
-            )
+            let (profile_list, migration) = profiles::prepare_startup(app.handle(), &data_root)
                 .map_err(std::io::Error::other)?;
             let profile = match requested_profile {
                 Some(id) => profile_list.find(id),
@@ -104,10 +92,12 @@ pub fn run() {
             let profile_root = profile_list.data_root(profile.id).map_err(std::io::Error::other)?;
             let server = load_server_setting_from_root(&profile_root.0, profile.server)
                 .map_err(std::io::Error::other)?;
+            app.manage(migration);
             app.manage(profile_root);
             app.manage(DeviceOperationCoordinator::for_profile(&data_root, profile.id));
             app.manage(profile);
             app.manage(profile_list);
+            commands::catalog::initialize_catalogs(paths::app_assets_dir(app.handle()));
             let adb_device_settings =
                 load_adb_device_settings(app.handle()).map_err(std::io::Error::other)?;
             let emulator_settings = commands::emulator::load_emulator_settings(app.handle())

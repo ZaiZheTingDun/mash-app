@@ -64,6 +64,8 @@ fn persists_raw_responses_orders_selects_and_removes_without_resurrecting_delete
 #[test]
 fn migrates_legacy_once_then_returns_index_before_reading_any_payload() {
     let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("clients.json"), "[]").unwrap();
+    fs::write(temp.path().join("api-keys.json"), "{}").unwrap();
     let old_id = uuid::Uuid::new_v4().to_string();
     let latest_id = uuid::Uuid::new_v4().to_string();
     for (id, time, raw) in [(&old_id, 1, "old%3D"), (&latest_id, 2, "latest%3D")] {

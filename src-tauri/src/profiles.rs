@@ -8,6 +8,10 @@ pub(crate) mod debug_preferences;
 pub(crate) mod shared_resources;
 pub(crate) mod shutdown;
 pub(crate) mod windows;
+#[cfg(test)]
+mod acceptance;
+
+pub(crate) const STARTUP_LOCK_FILE: &str = ".profile-startup.lock";
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,6 +32,23 @@ pub(crate) struct Profiles {
 }
 
 pub(crate) struct ProfileDataRoot(pub(crate) PathBuf);
+
+pub(crate) fn prepare_startup(
+    app: &tauri::AppHandle,
+    root: &Path,
+) -> Result<(Profiles, Result<crate::paths::StartupMigrationStatus, String>), String> {
+    let lock = open_lock_file(&root.join(STARTUP_LOCK_FILE))
+        .map_err(|error| format!("打开账号初始化锁失败：{error}"))?;
+    lock.lock().map_err(|error| format!("锁定账号初始化失败：{error}"))?;
+    let migration = crate::paths::migrate_legacy_app_data(app);
+    let server = if root.join("profiles.json").exists() {
+        Server::default()
+    } else {
+        crate::load_server_setting_from_root(root, Server::default())?
+    };
+    let profiles = Profiles::load(root, initial_profile_name(root), server)?;
+    Ok((profiles, migration))
+}
 
 pub(crate) fn stored_name(root: &Path, id: Uuid) -> Option<String> {
     let profiles = Profiles { path: root.join("profiles.json") };

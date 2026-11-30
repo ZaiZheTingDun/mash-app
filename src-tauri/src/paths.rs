@@ -19,11 +19,14 @@ pub(crate) fn profile_data_dir(app: &tauri::AppHandle) -> PathBuf {
     app.state::<crate::profiles::ProfileDataRoot>().0.clone()
 }
 
-pub(crate) fn dir_has_data(path: &Path) -> bool {
+fn dir_has_data(path: &Path, ignored_entry: Option<&str>) -> bool {
     let Ok(entries) = fs::read_dir(path) else {
         return false;
     };
     for entry in entries.flatten() {
+        if ignored_entry.is_some_and(|name| entry.file_name() == name) {
+            continue;
+        }
         let entry_path = entry.path();
         let Ok(metadata) = fs::symlink_metadata(&entry_path) else {
             continue;
@@ -31,7 +34,7 @@ pub(crate) fn dir_has_data(path: &Path) -> bool {
         if metadata.is_file() || metadata.file_type().is_symlink() {
             return true;
         }
-        if metadata.is_dir() && dir_has_data(&entry_path) {
+        if metadata.is_dir() && dir_has_data(&entry_path, None) {
             return true;
         }
     }
@@ -79,13 +82,13 @@ pub(crate) fn migrate_legacy_app_data_dir(
     candidates: &[PathBuf],
 ) -> Result<Option<PathBuf>, String> {
     fs::create_dir_all(current).map_err(|e| format!("create app data dir failed: {e}"))?;
-    if dir_has_data(current) {
+    if dir_has_data(current, Some(crate::profiles::STARTUP_LOCK_FILE)) {
         return Ok(None);
     }
 
     let Some(source) = candidates
         .iter()
-        .find(|path| path.is_dir() && dir_has_data(path))
+        .find(|path| path.is_dir() && dir_has_data(path, None))
     else {
         return Ok(None);
     };
