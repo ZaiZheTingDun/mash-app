@@ -12,6 +12,11 @@ import type { Project } from "../types/project";
 import type { SelfCheckStatus } from "../types/selfCheck";
 import type { PacketCaptureWorkspace } from "../types/packetCapture";
 
+async function revealSettings(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "管理账号配置" }));
+  return within(screen.getByRole("dialog", { name: "账号配置" })).getByRole("button", { name: "设置" });
+}
+
 function mockInvoke(handler: Parameters<typeof commandEditorDevBridge>[0]) {
   const adapted=commandEditorDevBridge((command,args)=>invoke(command,args));
   vi.mocked(invoke).mockImplementation(((command:string,args:Record<string,unknown>)=> command === "load_command_editor" || command === "mutate_command_editor" ? adapted(command,args) : handler(command,args)) as typeof invoke);
@@ -177,16 +182,20 @@ describe("App active project restore", () => {
     await screen.findByText("第一套");
     await act(async () => menu.get("packet-capture-requested")?.());
     expect(await screen.findByText("等待游戏响应")).toBeInTheDocument();
-    for (const name of ["返回", "设置", "CV 调试"]) {
+    for (const name of ["返回", "CV 调试"]) {
       expect(screen.getByRole("button", { name })).toBeDisabled();
       await user.click(screen.getByRole("button", { name }));
     }
+    expect(await revealSettings(user)).toBeDisabled();
+    await user.keyboard("{Escape}");
     await act(async () => menu.get("resource-manager-requested")?.());
     expect(screen.getByRole("main", { name: "抓包" })).toBeVisible();
     expect(screen.queryByText("资源管理")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "停止" }));
     expect(await screen.findByText("抓包已停止")).toBeInTheDocument();
-    for (const name of ["返回", "设置", "CV 调试"]) expect(screen.getByRole("button", { name })).toBeEnabled();
+    for (const name of ["返回", "CV 调试"]) expect(screen.getByRole("button", { name })).toBeEnabled();
+    expect(await revealSettings(user)).toBeEnabled();
+    await user.keyboard("{Escape}");
     await act(async () => menu.get("resource-manager-requested")?.());
     expect(await screen.findByRole("button", { name: "资源管理" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "关闭设置" }));
@@ -316,8 +325,10 @@ describe("App active project restore", () => {
     const settings = await screen.findByRole("main", { name: "设置" });
     const assetSection = within(settings).getByText("素材包").closest(".setup-requirement") as HTMLElement;
     const localImport = () => within(assetSection).getByRole("button", { name: "从本地导入" });
-    const expectNavigationLocked = () => {
-      for (const name of ["设置", "CV 调试", "关闭设置", "基础设置"]) {
+    const expectNavigationLocked = async () => {
+      expect(await revealSettings(user)).toBeDisabled();
+      await user.keyboard("{Escape}");
+      for (const name of ["CV 调试", "关闭设置", "基础设置"]) {
         expect(screen.getByRole("button", { name })).toBeDisabled();
       }
       expect(screen.getByRole("button", { name: "操作日志" })).toBeEnabled();
@@ -327,7 +338,7 @@ describe("App active project restore", () => {
     expect(await screen.findByRole("button", { name: "导入中…" })).toBeInTheDocument();
     expect(screen.getByRole("main", { name: "设置" })).toBe(settings);
     expect(settings.closest(".app-container .main-content")).not.toBeNull();
-    expectNavigationLocked();
+    await expectNavigationLocked();
     await act(async () => {
       openResources?.({ event: "resource-manager-requested", id: 3, payload: null });
     });
@@ -340,7 +351,7 @@ describe("App active project restore", () => {
     expect(await screen.findByText("导入完成：素材包 v18")).toBeInTheDocument();
     expect(await screen.findByText("需要更新素材包 v18 → v19")).toBeInTheDocument();
     expect(localImport()).toBeEnabled();
-    expectNavigationLocked();
+    await expectNavigationLocked();
 
     nextVersion = 19;
     await user.click(localImport());
@@ -348,7 +359,9 @@ describe("App active project restore", () => {
     expect(screen.getByRole("main", { name: "设置" })).toBe(settings);
     await act(async () => { finishImport(); });
     expect(await screen.findByText("导入完成：素材包 v19")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: "设置" })).toBeEnabled());
+    const settingsItem = await revealSettings(user);
+    await waitFor(() => expect(settingsItem).toBeEnabled());
+    await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: "CV 调试" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "关闭设置" }));
     expect(await screen.findByRole("button", { name: "指令设置" })).toBeInTheDocument();
@@ -385,13 +398,15 @@ describe("App active project restore", () => {
       await act(async () => menu.get("resource-manager-requested")?.());
     }
     await screen.findByText("需要更新素材包 v18 → v19");
-    expect(screen.getByRole("button", { name: "设置" })).toBeDisabled();
+    expect(await revealSettings(user)).toBeDisabled();
+    await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: "操作日志" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "在线更新" }));
     await act(async () => menu.get("packet-capture-requested")?.());
     expect(await screen.findByRole("main", { name: "抓包" })).toBeVisible();
     await waitFor(() => expect(screen.getByRole("button", { name: "返回" })).toBeEnabled());
-    expect(screen.getByRole("button", { name: "设置" })).toBeEnabled();
+    expect(await revealSettings(user)).toBeEnabled();
+    await user.keyboard("{Escape}");
     expect(invoke).not.toHaveBeenCalledWith("cancel_resource_downloads");
     await act(async () => finishDownload());
     expect(await screen.findByRole("main", { name: "抓包" })).toBeVisible();
@@ -529,7 +544,7 @@ describe("App active project restore", () => {
     await user.click(screen.getByRole("button", { name: "开始任务" }));
     const stopButton = screen.getByRole("button", { name: "停止任务" });
     await user.click(screen.getByRole("button", { name: "运行完当前轮次后停止" }));
-    await user.click(screen.getByRole("button", { name: "设置" }));
+    await user.click(await revealSettings(user));
     expect(await screen.findByRole("main", { name: "设置" })).toBeVisible();
     expect(stopButton).not.toBeVisible();
     expect(screen.queryByRole("button", { name: "开始任务" })).not.toBeInTheDocument();
@@ -565,7 +580,7 @@ describe("App active project restore", () => {
     await user.click(await screen.findByRole("button", { name: "运行设置" }));
     await user.click(screen.getByRole("button", { name: "开始任务" }));
     await user.click(screen.getByRole("button", { name: "运行完当前轮次后停止" }));
-    await user.click(screen.getByRole("button", { name: "设置" }));
+    await user.click(await revealSettings(user));
     await screen.findByRole("main", { name: "设置" });
     await act(async () => {
       for (const handler of handlers) handler({
@@ -589,7 +604,7 @@ describe("App active project restore", () => {
     await user.click(screen.getByRole("button", { name: "主页" }));
     await user.click(screen.getByRole("button", { name: "召唤" }));
     await user.click(screen.getByRole("button", { name: "开始" }));
-    await user.click(screen.getByRole("button", { name: "设置" }));
+    await user.click(await revealSettings(user));
     await screen.findByRole("main", { name: "设置" });
     await user.click(screen.getByRole("button", { name: "关闭设置" }));
     expect(screen.queryByRole("button", { name: "开始" })).not.toBeInTheDocument();
@@ -1109,7 +1124,10 @@ describe("App active project restore", () => {
 
     expect(await screen.findByText("第一套")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "设置" }));
+    const settingsItem = await revealSettings(user);
+    expect(screen.queryByRole("main", { name: "设置" })).not.toBeInTheDocument();
+    expect(screen.getByText("第一套")).toBeVisible();
+    await user.click(settingsItem);
 
     expect(await screen.findByRole("heading", { name: "外观" })).toBeInTheDocument();
     expect(screen.getByRole("main", { name: "设置" })).toBeInTheDocument();

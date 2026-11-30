@@ -438,6 +438,17 @@ describe("SettingsPage", () => {
     expect(screen.getByRole("button", { name: "导出队伍" })).toBeInTheDocument();
   });
 
+  it("opens account management from settings navigation", async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<SettingsHarness />);
+
+    await user.click(screen.getByRole("button", { name: "账号管理" }));
+
+    expect(screen.getByRole("button", { name: "账号管理", current: "page" })).toBeVisible();
+    const content = screen.getByRole("region", { name: "账号管理内容" });
+    expect(within(content).getByRole("button", { name: "新建账号配置" })).toBeVisible();
+  });
+
   it("groups basic settings and opens advanced settings in the requested order", async () => {
     const user = userEvent.setup();
     renderWithTheme(<SettingsHarness initialSection="basic" />);

@@ -14,6 +14,7 @@ import { SettingsResourcesPage } from "./SettingsResourcesPage";
 import { SettingsSelfCheckPage } from "./SettingsSelfCheckPage";
 import { SettingsDebugPage } from "./SettingsDebugPage";
 import { SettingsMcpPage } from "./SettingsMcpPage";
+import { SettingsProfilesPage } from "./SettingsProfilesPage";
 
 export type SettingsSection =
   | "basic"
@@ -21,6 +22,7 @@ export type SettingsSection =
   | "selfCheck"
   | "resources"
   | "dataManagement"
+  | "profiles"
   | "recognition"
   | "mcp"
   | "debug";
@@ -92,6 +94,12 @@ const navItems: Array<{
     render: (_active, props) => (
       <SettingsDataManagementPage onProjectsImported={props.onProjectsImported} />
     ),
+  },
+  {
+    group: "application",
+    section: "profiles",
+    label: "账号管理",
+    render: () => <SettingsProfilesPage />,
   },
   {
     group: "application",

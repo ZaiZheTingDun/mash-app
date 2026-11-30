@@ -97,6 +97,7 @@ pub fn run() {
             profiles::list_profiles,
             profiles::create_profile,
             profiles::rename_profile,
+            profiles::windows::delete_profile,
             profiles::windows::current_profile,
             profiles::windows::open_profile,
             profiles::windows::open_debug_canvas,

@@ -746,6 +746,7 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
     case "create_profile": {
       const name = String(args.name ?? "").trim();
       if (!name) throw new Error("请输入账号配置名称");
+      if (profiles.some((profile) => profile.name === name)) throw new Error("已存在同名账号配置");
       const created: Profile = { id: crypto.randomUUID(), name, server: args.server as Server };
       profiles.push(created);
       return created as T;
@@ -755,8 +756,17 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       if (!profile) throw new Error("找不到该账号配置");
       const name = String(args.name ?? "").trim();
       if (!name) throw new Error("请输入账号配置名称");
+      if (profiles.some((entry) => entry.id !== profile.id && entry.name === name)) throw new Error("已存在同名账号配置");
       profile.name = name;
       return { ...profile } as T;
+    }
+    case "delete_profile": {
+      const index = profiles.findIndex((entry) => entry.id === args.id);
+      if (index < 0) throw new Error("找不到该账号配置");
+      if (index === 0) throw new Error("请先关闭该账号窗口，再删除配置");
+      if (profiles[index].name !== args.confirmation) throw new Error("输入的名称与当前账号配置不一致");
+      profiles.splice(index, 1);
+      return null as T;
     }
     case "open_profile":
       throw new Error("请在 Mash 桌面版打开账号窗口");

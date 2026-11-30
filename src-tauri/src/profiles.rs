@@ -4,13 +4,13 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+#[cfg(test)]
+mod acceptance;
 pub(crate) mod debug_preferences;
 pub(crate) mod runtime;
 pub(crate) mod shared_resources;
 pub(crate) mod shutdown;
 pub(crate) mod windows;
-#[cfg(test)]
-mod acceptance;
 
 pub(crate) const STARTUP_LOCK_FILE: &str = ".profile-startup.lock";
 
@@ -26,6 +26,8 @@ pub(crate) struct Profile {
 #[serde(rename_all = "camelCase")]
 struct ProfileList {
     profiles: Vec<Profile>,
+    #[serde(default)]
+    legacy_profile_id: Option<Uuid>,
 }
 
 pub(crate) struct Profiles {
@@ -37,10 +39,17 @@ pub(crate) struct ProfileDataRoot(pub(crate) PathBuf);
 pub(crate) fn prepare_startup(
     app: &tauri::AppHandle,
     root: &Path,
-) -> Result<(Profiles, Result<crate::paths::StartupMigrationStatus, String>), String> {
+) -> Result<
+    (
+        Profiles,
+        Result<crate::paths::StartupMigrationStatus, String>,
+    ),
+    String,
+> {
     let lock = open_lock_file(&root.join(STARTUP_LOCK_FILE))
         .map_err(|error| format!("打开账号初始化锁失败：{error}"))?;
-    lock.lock().map_err(|error| format!("锁定账号初始化失败：{error}"))?;
+    lock.lock()
+        .map_err(|error| format!("锁定账号初始化失败：{error}"))?;
     let migration = crate::paths::migrate_legacy_app_data(app);
     let server = if root.join("profiles.json").exists() {
         Server::default()
@@ -52,7 +61,9 @@ pub(crate) fn prepare_startup(
 }
 
 pub(crate) fn stored_name(root: &Path, id: Uuid) -> Option<String> {
-    let profiles = Profiles { path: root.join("profiles.json") };
+    let profiles = Profiles {
+        path: root.join("profiles.json"),
+    };
     profiles.find(id).ok().map(|profile| profile.name)
 }
 
@@ -81,14 +92,16 @@ impl Profiles {
     ) -> Result<Self, String> {
         let path = root.join("profiles.json");
         if !path.exists() {
+            let id = Uuid::new_v4();
             create_json_atomic(
                 &path,
                 &ProfileList {
                     profiles: vec![Profile {
-                        id: Uuid::new_v4(),
+                        id,
                         name: initial_name.into(),
                         server: initial_server,
                     }],
+                    legacy_profile_id: Some(id),
                 },
                 "账号配置列表",
             )?;
@@ -98,9 +111,21 @@ impl Profiles {
         Ok(profiles)
     }
 
+    fn read(&self) -> Result<ProfileList, String> {
+        let mut list: ProfileList = read_json_or_default(&self.path, "账号配置列表")?;
+        // Registries written before deletion always kept the original profile first.
+        if list.legacy_profile_id.is_none() {
+            list.legacy_profile_id = list.profiles.first().map(|profile| profile.id);
+        }
+        Ok(list)
+    }
+
     pub(crate) fn list(&self) -> Result<Vec<Profile>, String> {
-        let list: ProfileList = read_json_or_default(&self.path, "账号配置列表")?;
-        Ok(list.profiles)
+        Ok(self.read()?.profiles)
+    }
+
+    pub(crate) fn legacy_profile_id(&self) -> Result<Option<Uuid>, String> {
+        Ok(self.read()?.legacy_profile_id)
     }
 
     pub(crate) fn default_profile(&self) -> Result<Profile, String> {
@@ -118,24 +143,23 @@ impl Profiles {
     }
 
     pub(crate) fn data_root(&self, id: Uuid) -> Result<ProfileDataRoot, String> {
-        let list = self.list()?;
-        let position = list
-            .iter()
-            .position(|profile| profile.id == id)
-            .ok_or("找不到该账号配置")?;
-        let root = self.data_path(id, position == 0);
+        let list = self.read()?;
+        if !list.profiles.iter().any(|profile| profile.id == id) {
+            return Err("找不到该账号配置".into());
+        }
+        let root = self.data_path(id, list.legacy_profile_id);
         std::fs::create_dir_all(&root).map_err(|error| format!("创建账号配置目录失败：{error}"))?;
         Ok(ProfileDataRoot(root))
     }
 
-    fn data_path(&self, id: Uuid, original: bool) -> PathBuf {
+    fn data_path(&self, id: Uuid, legacy_profile_id: Option<Uuid>) -> PathBuf {
         let shared = self
             .path
             .parent()
             .expect("profile list is inside the app data directory");
         // The original profile owns the existing files in place. This avoids
         // copying credentials or relocating a potentially large capture history.
-        if original {
+        if Some(id) == legacy_profile_id {
             shared.to_path_buf()
         } else {
             shared.join("profiles").join(id.to_string()).join("data")
@@ -143,15 +167,15 @@ impl Profiles {
     }
 
     fn summaries(&self) -> Result<Vec<Profile>, String> {
-        let mut profiles = self.list()?;
-        for (index, profile) in profiles.iter_mut().enumerate() {
-            let root = self.data_path(profile.id, index == 0);
+        let mut list = self.read()?;
+        for profile in &mut list.profiles {
+            let root = self.data_path(profile.id, list.legacy_profile_id);
             match crate::load_server_setting_from_root(&root, profile.server) {
                 Ok(server) => profile.server = server,
                 Err(error) => eprintln!("[profile] {error}"),
             }
         }
-        Ok(profiles)
+        Ok(list.profiles)
     }
 
     pub(crate) fn create(&self, name: String, server: Server) -> Result<Profile, String> {
@@ -161,6 +185,7 @@ impl Profiles {
             server,
         };
         self.update(|list| {
+            ensure_unique_name(&list.profiles, &profile.name, None)?;
             list.profiles.push(profile.clone());
             Ok(profile)
         })
@@ -169,6 +194,7 @@ impl Profiles {
     pub(crate) fn rename(&self, id: Uuid, name: String) -> Result<Profile, String> {
         let name = profile_name(name)?;
         self.update(|list| {
+            ensure_unique_name(&list.profiles, &name, Some(id))?;
             let profile = list
                 .profiles
                 .iter_mut()
@@ -179,20 +205,36 @@ impl Profiles {
         })
     }
 
-    fn update(
+    fn delete(&self, id: Uuid, confirmation: &str) -> Result<(), String> {
+        self.update(|list| {
+            let index = list
+                .profiles
+                .iter()
+                .position(|profile| profile.id == id)
+                .ok_or("找不到该账号配置")?;
+            if list.profiles[index].name != confirmation {
+                return Err("输入的名称与当前账号配置不一致".into());
+            }
+            if list.profiles.len() == 1 {
+                return Err("至少保留一个账号配置".into());
+            }
+            list.profiles.remove(index);
+            Ok(())
+        })
+    }
+
+    fn update<T>(
         &self,
-        edit: impl FnOnce(&mut ProfileList) -> Result<Profile, String>,
-    ) -> Result<Profile, String> {
+        edit: impl FnOnce(&mut ProfileList) -> Result<T, String>,
+    ) -> Result<T, String> {
         let lock = open_lock_file(&self.path.with_extension("lock"))
             .map_err(|error| format!("打开账号配置锁失败：{error}"))?;
         lock.lock()
             .map_err(|error| format!("锁定账号配置失败：{error}"))?;
-        let mut list = ProfileList {
-            profiles: self.list()?,
-        };
-        let profile = edit(&mut list)?;
+        let mut list = self.read()?;
+        let result = edit(&mut list)?;
         write_json_atomic(&self.path, &list, "账号配置列表")?;
-        Ok(profile)
+        Ok(result)
     }
 }
 
@@ -202,6 +244,20 @@ fn profile_name(name: String) -> Result<String, String> {
         return Err("请输入账号配置名称".into());
     }
     Ok(name.into())
+}
+
+fn ensure_unique_name(
+    profiles: &[Profile],
+    name: &str,
+    except: Option<Uuid>,
+) -> Result<(), String> {
+    if profiles
+        .iter()
+        .any(|profile| Some(profile.id) != except && profile.name == name)
+    {
+        return Err("已存在同名账号配置".into());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -267,6 +323,75 @@ mod tests {
         assert!(list.create("  ".into(), Server::Cn).is_err());
         assert!(list.rename(Uuid::new_v4(), "另一个账号".into()).is_err());
         assert_eq!(list.list().unwrap(), previous);
+    }
+
+    #[test]
+    fn account_names_must_be_unique_across_servers_after_trimming() {
+        let root = tempfile::tempdir().unwrap();
+        let list = Profiles::load(root.path(), "主号", Server::Jp).unwrap();
+        let main = list.default_profile().unwrap();
+        let other = list.create("小号".into(), Server::Cn).unwrap();
+        assert!(list.create(" 主号 ".into(), Server::Cn).is_err());
+        assert!(list.rename(other.id, " 主号 ".into()).is_err());
+        assert_eq!(list.rename(main.id, " 主号 ".into()).unwrap(), main);
+        assert_eq!(list.list().unwrap(), vec![main, other]);
+    }
+
+    #[test]
+    fn concurrent_creates_cannot_reserve_the_same_name() {
+        let root = tempfile::tempdir().unwrap();
+        let first = Profiles::load(root.path(), "默认配置", Server::Cn).unwrap();
+        let second = Profiles::load(root.path(), "默认配置", Server::Jp).unwrap();
+        std::thread::scope(|scope| {
+            let cn = scope.spawn(|| first.create("小号".into(), Server::Cn));
+            let jp = scope.spawn(|| second.create("小号".into(), Server::Jp));
+            assert_ne!(cn.join().unwrap().is_ok(), jp.join().unwrap().is_ok());
+        });
+        assert_eq!(first.list().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn deleting_the_original_does_not_transfer_its_data_to_the_next_account() {
+        let root = tempfile::tempdir().unwrap();
+        let original = Profile {
+            id: Uuid::new_v4(),
+            name: "原有配置".into(),
+            server: Server::Cn,
+        };
+        let next = Profile {
+            id: Uuid::new_v4(),
+            name: "小号".into(),
+            server: Server::Jp,
+        };
+        write_json_atomic(
+            &root.path().join("profiles.json"),
+            &serde_json::json!({ "profiles": [&original, &next] }),
+            "账号配置列表",
+        )
+        .unwrap();
+        let profiles = Profiles::load(root.path(), "默认配置", Server::Jp).unwrap();
+        let original_projects = profiles
+            .data_root(original.id)
+            .unwrap()
+            .0
+            .join("projects.json");
+        std::fs::write(&original_projects, "original projects").unwrap();
+        let next_root = profiles.data_root(next.id).unwrap().0;
+        std::fs::write(next_root.join("projects.json"), "other projects").unwrap();
+
+        assert!(profiles.delete(original.id, "原有").is_err());
+        assert!(profiles.find(original.id).is_ok());
+        profiles.delete(original.id, &original.name).unwrap();
+        let reopened = Profiles::load(root.path(), "默认配置", Server::Jp).unwrap();
+        assert!(reopened.find(original.id).is_err());
+        assert_eq!(reopened.legacy_profile_id().unwrap(), Some(original.id));
+        assert_eq!(reopened.default_profile().unwrap(), next);
+        assert_eq!(reopened.data_root(next.id).unwrap().0, next_root);
+        assert_eq!(
+            std::fs::read_to_string(original_projects).unwrap(),
+            "original projects"
+        );
+        assert!(reopened.delete(next.id, &next.name).is_err());
     }
 
     #[test]

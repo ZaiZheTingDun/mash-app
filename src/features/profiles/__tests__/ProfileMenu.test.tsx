@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -9,55 +9,57 @@ import { ProfileMenu } from "../ProfileMenu";
 const current: Profile = { id: "cn-main", name: "国服主号", server: "CN" };
 const secondary: Profile = { id: "cn-alt", name: "国服小号", server: "CN" };
 
+async function openMenu(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "管理账号配置" }));
+  return within(screen.getByRole("dialog", { name: "账号配置" }));
+}
+
 describe("ProfileMenu", () => {
   beforeEach(() => {
-    let visible = current;
-    vi.mocked(invoke).mockImplementation(async (command, args) => {
-      const payload = args as Partial<Profile> | undefined;
-      switch (command) {
-        case "current_profile": return visible;
-        case "list_profiles": return [visible, secondary];
-        case "create_profile": return { id: "new-profile", server: payload?.server, name: payload?.name };
-        case "rename_profile":
-          visible = { ...visible, name: payload?.name ?? visible.name };
-          return visible;
-        default: return undefined;
-      }
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "current_profile") return current;
+      if (command === "list_profiles") return [current, secondary];
+      return undefined;
     });
   });
 
-  it("opens the selected same-server profile by id", async () => {
+  it("highlights the current account and keeps management actions out of the switcher", async () => {
     const user = userEvent.setup();
-    renderWithTheme(<ProfileMenu server="CN" />);
-    await user.click(await screen.findByRole("button", { name: "管理账号配置" }));
-    expect(await screen.findByText("国服主号 · 国服")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "打开 国服小号" }));
+    renderWithTheme(<ProfileMenu onOpenSettings={vi.fn()} />);
+    const menu = await openMenu(user);
+    const currentRow = await menu.findByRole("button", { name: "国服主号", current: true });
+
+    expect(menu.getByRole("button", { name: "国服小号", current: false })).toBeVisible();
+    expect(menu.getByRole("button", { name: "设置" })).toBeVisible();
+    expect(menu.queryByRole("button", { name: /重命名|新建/ })).not.toBeInTheDocument();
+
+    await user.click(currentRow);
+    expect(invoke).not.toHaveBeenCalledWith("open_profile", expect.anything());
+  });
+
+  it("opens another account directly when its row is selected", async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<ProfileMenu />);
+    const menu = await openMenu(user);
+    await user.click(await menu.findByRole("button", { name: /国服小号/ }));
+
     expect(invoke).toHaveBeenCalledWith("open_profile", { id: "cn-alt" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "账号配置" })).not.toBeInTheDocument());
   });
 
-  it("creates and opens the profile returned by the backend", async () => {
+  it("keeps the menu available for retry when an account window fails to open", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "current_profile") return current;
+      if (command === "list_profiles") return [current, secondary];
+      throw new Error("账号窗口启动失败");
+    });
     const user = userEvent.setup();
-    renderWithTheme(<ProfileMenu server="JP" />);
-    await user.click(screen.getByRole("button", { name: "管理账号配置" }));
-    await user.click(await screen.findByRole("button", { name: "新建账号配置" }));
-    await user.type(screen.getByRole("textbox", { name: "账号配置名称" }), "日服二号");
-    await user.click(screen.getByRole("button", { name: "创建并打开" }));
-    expect(invoke).toHaveBeenCalledWith("create_profile", { name: "日服二号", server: "JP" });
-    expect(invoke).toHaveBeenCalledWith("open_profile", { id: "new-profile" });
-  });
+    renderWithTheme(<ProfileMenu />);
+    const menu = await openMenu(user);
+    const row = await menu.findByRole("button", { name: /国服小号/ });
+    await user.click(row);
 
-  it("updates the current name after renaming without changing its id", async () => {
-    const user = userEvent.setup();
-    renderWithTheme(<ProfileMenu server="CN" />);
-    await user.click(screen.getByRole("button", { name: "管理账号配置" }));
-    await user.click(await screen.findByRole("button", { name: "重命名 国服主号" }));
-    const name = screen.getByRole("textbox", { name: "账号配置名称" });
-    await user.clear(name);
-    await user.type(name, "国服新主号");
-    await user.click(screen.getByRole("button", { name: "保存名称" }));
-    expect(invoke).toHaveBeenCalledWith("rename_profile", { id: "cn-main", name: "国服新主号" });
-    expect(await screen.findByText("国服新主号 · 国服")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "关闭" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "管理账号配置" })).toHaveTextContent("国服新主号"));
+    expect(await menu.findByRole("alert")).toHaveTextContent("账号窗口启动失败");
+    expect(row).toBeEnabled();
   });
 });

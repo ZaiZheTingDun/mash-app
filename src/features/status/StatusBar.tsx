@@ -9,7 +9,6 @@ import {
   PersonIcon,
   SunIcon,
   Cross1Icon,
-  GearIcon,
   ClockIcon,
 } from "@radix-ui/react-icons";
 import { convertFileSrc, invoke, listen } from "../../tauri";
@@ -1129,20 +1128,7 @@ export function StatusBar({
       )}
       <Flex className="status-bar" align="center" justify="between">
         <Flex align="center">
-          {onOpenSettings && (
-            <Button
-              type="button"
-              size="1"
-              variant="solid"
-              color="gray"
-              className="status-settings-btn"
-              disabled={navigationDisabled}
-              onClick={onOpenSettings}
-            >
-              <GearIcon width={14} height={14} />
-              <Text size="1">设置</Text>
-            </Button>
-          )}
+          <ProfileMenu onOpenSettings={onOpenSettings} settingsDisabled={navigationDisabled} />
           <Button
             type="button"
             size="1"
@@ -1243,7 +1229,6 @@ export function StatusBar({
               </Text>
             </Button>
           )}
-          <ProfileMenu server={server} />
           <Button
             type="button"
             size="1"

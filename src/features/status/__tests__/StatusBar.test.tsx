@@ -704,7 +704,7 @@ describe("StatusBar", () => {
     expect(container.querySelectorAll(".operation-log-face")).toHaveLength(4);
   });
 
-  it("calls the settings handler from the left status bar action", async () => {
+  it("opens a popover from the left status bar group and exposes settings inside it", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
@@ -716,9 +716,16 @@ describe("StatusBar", () => {
 
     renderWithTheme(<StatusBar onOpenSettings={onOpenSettings} />);
 
+    expect(screen.queryByRole("button", { name: "设置" })).not.toBeInTheDocument();
+    const trigger = screen.getByRole("button", { name: "管理账号配置" });
+    expect(trigger.parentElement).toContainElement(screen.getByRole("button", { name: "操作日志" }));
+    await user.click(trigger);
+    expect(screen.getByRole("dialog", { name: "账号配置" })).toBeVisible();
+    expect(onOpenSettings).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "设置" }));
 
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "账号配置" })).not.toBeInTheDocument();
   });
 
   it("resets the ADB connection from the status popover and logs each step", async () => {

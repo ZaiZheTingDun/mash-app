@@ -91,8 +91,8 @@ fn account_label(label: &str) -> &str {
     }
 }
 
-fn label_for_profile(id: Uuid, original: Uuid) -> String {
-    if id == original {
+fn label_for_profile(id: Uuid, legacy_profile_id: Option<Uuid>) -> String {
+    if Some(id) == legacy_profile_id {
         "main".into()
     } else {
         format!("profile-{}", id.simple())
@@ -156,12 +156,11 @@ impl ProfileWindows {
     fn open(&self, app: &tauri::AppHandle, requested: Option<Uuid>) -> Result<(), String> {
         let _opening = self.open_gate.lock().unwrap();
         let profiles = app.state::<Profiles>();
-        let original = profiles.default_profile()?;
         let profile = match requested {
-            Some(id) if id != original.id => profiles.find(id)?,
-            _ => original.clone(),
+            Some(id) => profiles.find(id)?,
+            None => profiles.default_profile()?,
         };
-        let label = label_for_profile(profile.id, original.id);
+        let label = label_for_profile(profile.id, profiles.legacy_profile_id()?);
         if let Some(window) = app.get_webview_window(&label) {
             return focus(&window).map_err(|error| error.to_string());
         }
@@ -278,6 +277,33 @@ pub(crate) async fn open_profile(app: tauri::AppHandle, id: Uuid) -> Result<(), 
     tauri::async_runtime::spawn_blocking(move || open_requested(&app, Some(id)))
         .await
         .map_err(|error| error.to_string())?
+}
+
+fn delete_closed_profile(
+    profiles: &Profiles,
+    root: &Path,
+    id: Uuid,
+    confirmation: &str,
+) -> Result<(), String> {
+    profiles.find(id)?;
+    let _lease = try_claim(&window_directory(root, id))?.ok_or("请先关闭该账号窗口，再删除配置")?;
+    profiles.delete(id, confirmation)
+}
+
+#[tauri::command]
+pub(crate) async fn delete_profile(
+    app: tauri::AppHandle,
+    id: Uuid,
+    confirmation: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let windows = app.state::<ProfileWindows>();
+        let _opening = windows.open_gate.lock().unwrap();
+        let root = crate::paths::app_data_dir(&app);
+        delete_closed_profile(&app.state::<Profiles>(), &root, id, &confirmation)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -426,6 +452,28 @@ mod tests {
         assert!(claim(root.path(), Uuid::new_v4()).unwrap().is_some());
         drop(first);
         assert!(claim(root.path(), id).unwrap().is_some());
+    }
+
+    #[test]
+    fn profile_cannot_be_deleted_until_its_window_is_closed() {
+        let root = tempfile::tempdir().unwrap();
+        let profiles = Profiles::load(root.path(), "默认配置", crate::Server::Jp).unwrap();
+        let profile = profiles.create("小号".into(), crate::Server::Cn).unwrap();
+        let lease = claim(root.path(), profile.id).unwrap().unwrap();
+
+        assert_eq!(
+            delete_closed_profile(&profiles, root.path(), profile.id, &profile.name).unwrap_err(),
+            "请先关闭该账号窗口，再删除配置",
+        );
+        assert!(profiles.find(profile.id).is_ok());
+        lease.unlock().unwrap();
+        profiles.rename(profile.id, "副号".into()).unwrap();
+        assert_eq!(
+            delete_closed_profile(&profiles, root.path(), profile.id, &profile.name).unwrap_err(),
+            "输入的名称与当前账号配置不一致",
+        );
+        delete_closed_profile(&profiles, root.path(), profile.id, "副号").unwrap();
+        assert!(profiles.find(profile.id).is_err());
     }
 
     #[test]
