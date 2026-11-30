@@ -240,16 +240,13 @@ fn mystic_code_check_failure(
         return Some("缺少御主礼装图片，请更新资源".to_string());
     }
 
-    let mut matched = false;
     let mut match_error = None;
     for path in templates {
         match match_template(path) {
-            Ok(found) => matched |= found,
+            Ok(true) => return None,
+            Ok(false) => {}
             Err(error) => match_error = Some(error),
         }
-    }
-    if matched {
-        return None;
     }
     Some(match match_error {
         Some(error) => format!("无法识别：{error}"),

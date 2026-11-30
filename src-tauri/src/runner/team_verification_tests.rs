@@ -14,19 +14,19 @@ fn issue() -> TeamCheckIssue {
 }
 
 #[test]
-fn mystic_code_matches_both_icons_and_accepts_either_gender() {
+fn mystic_code_stops_at_the_first_matching_icon() {
     let templates = [
         PathBuf::from("item-female.png"),
         PathBuf::from("item-male.png"),
     ];
-    for matching_template in &templates {
+    for (index, matching_template) in templates.iter().enumerate() {
         let mut checked = Vec::new();
         let failure = mystic_code_check_failure(&templates, |path| {
             checked.push(path.to_path_buf());
             Ok(path == matching_template)
         });
         assert_eq!(failure, None);
-        assert_eq!(checked, templates);
+        assert_eq!(checked, templates[..=index]);
     }
 
     assert_eq!(
