@@ -41,6 +41,15 @@ pub(crate) enum DeviceOperation {
 }
 
 impl DeviceOperation {
+    fn is_capture_setup(self) -> bool {
+        matches!(
+            self,
+            Self::ConfigurePacketCapture
+                | Self::StartPacketCapture
+                | Self::InstallCaptureCertificate
+        )
+    }
+
     fn busy_message(self) -> String {
         match self {
             Self::Automation(kind) => format!("{}正在运行中，请先停止", kind.label()),
@@ -63,6 +72,7 @@ struct ActiveOperation {
 #[derive(Debug, Default)]
 struct Ownership {
     active: Option<ActiveOperation>,
+    interrupted_capture: Option<(DeviceOperation, OperationCancellation)>,
     stopping: bool,
     closing: bool,
     capturing: bool,
@@ -148,20 +158,14 @@ impl DeviceOperationCoordinator {
         if state.stopping {
             return Err(DeviceOperation::StopPacketCapture.busy_message());
         }
-        let interrupted = match &state.active {
-            Some(active)
-                if matches!(
-                    active.operation,
-                    DeviceOperation::ConfigurePacketCapture
-                        | DeviceOperation::StartPacketCapture
-                        | DeviceOperation::InstallCaptureCertificate
-                ) =>
-            {
+        let active_capture = match &state.active {
+            Some(active) if active.operation.is_capture_setup() => {
                 Some((active.operation, active.cancellation.clone()))
             }
             Some(active) => return Err(active.operation.busy_message()),
             None => None,
         };
+        let interrupted = state.interrupted_capture.take().or(active_capture);
         state.stopping = true;
         if let Some((_, cancellation)) = &interrupted {
             cancellation.cancel();
@@ -198,14 +202,23 @@ impl DeviceOperationCoordinator {
         }
         state.closing = true;
         if let Some(active) = &state.active {
-            active.cancellation.cancel();
+            let operation = active.operation;
+            let cancellation = active.cancellation.clone();
+            if operation.is_capture_setup() && !state.stopping {
+                // Keep the worker's device lease until the stop command takes over.
+                state.interrupted_capture = Some((operation, cancellation.clone()));
+            }
+            cancellation.cancel();
         }
         true
     }
 
     pub(crate) fn is_drained(&self) -> bool {
         let state = self.shared.state.lock().unwrap();
-        state.active.is_none() && !state.stopping && !state.capturing
+        state.active.is_none()
+            && state.interrupted_capture.is_none()
+            && !state.stopping
+            && !state.capturing
     }
 
     pub(crate) fn is_closing(&self) -> bool {
@@ -215,15 +228,11 @@ impl DeviceOperationCoordinator {
     pub(crate) fn capture_needs_stop(&self) -> bool {
         let state = self.shared.state.lock().unwrap();
         !state.stopping
-            && (state.capturing
-                || state.active.as_ref().is_some_and(|active| {
-                    matches!(
-                        active.operation,
-                        DeviceOperation::StartPacketCapture
-                            | DeviceOperation::ConfigurePacketCapture
-                            | DeviceOperation::InstallCaptureCertificate
-                    ) && active.cancellation.device().is_some()
-                }))
+            && !state
+                .active
+                .as_ref()
+                .is_some_and(|active| active.operation == DeviceOperation::StopPacketCapture)
+            && (state.capturing || state.interrupted_capture.is_some())
     }
 
     pub(crate) fn abort_close(&self) {

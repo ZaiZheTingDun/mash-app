@@ -128,3 +128,46 @@ fn failed_interrupted_stop_is_retryable_on_the_original_device_without_using_the
     assert!(responses.interrupted_stop_target().is_none());
     assert_eq!(logs.last().unwrap().1, "抓包已停止");
 }
+
+#[test]
+fn closing_retries_cleanup_on_the_original_device_after_capture_start_exits() {
+    let root = tempfile::tempdir().unwrap();
+    let coordinator = DeviceOperationCoordinator::for_profile(root.path(), uuid::Uuid::new_v4());
+    let other = DeviceOperationCoordinator::for_profile(root.path(), uuid::Uuid::new_v4());
+    let worker = coordinator
+        .reserve(DeviceOperation::StartPacketCapture)
+        .unwrap();
+    worker.bind_device("original-device").unwrap();
+
+    assert!(coordinator.begin_close());
+    assert!(worker.cancellation().is_cancelled());
+    drop(worker);
+    assert!(coordinator.capture_needs_stop());
+    assert!(!coordinator.is_drained());
+    assert!(other.reserve_adb_restart().is_err());
+
+    let responses = ResponseStore::default();
+    let stop = |failure| {
+        stop_using(
+            &coordinator,
+            &responses,
+            &mut |serial| {
+                assert_eq!(serial, "original-device");
+                assert!(other.reserve_adb_restart().is_err());
+                if failure {
+                    return Err("设备离线".into());
+                }
+                Ok(())
+            },
+            &mut || panic!("the worker exited before publishing an active capture session"),
+            &mut |_, _| {},
+        )
+    };
+
+    assert!(stop(true).is_err());
+    assert!(other.reserve_adb_restart().is_err());
+    coordinator.abort_close();
+    stop(false).unwrap();
+    assert!(coordinator.is_drained());
+    assert!(other.reserve_adb_restart().is_ok());
+}
