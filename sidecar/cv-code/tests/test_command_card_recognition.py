@@ -81,6 +81,23 @@ def test_cn_cards_with_shifted_edge_settle_before_timeout(monkeypatch, capsys):
     assert "card presentation wait timed out" not in capsys.readouterr().err
 
 
+def test_stream_without_snapshot_wait_uses_regular_frame_loading(monkeypatch):
+    current_frame = np.zeros((1, 1, 3), dtype=np.uint8)
+
+    class Frames:
+        def wait_for_frame(self, timeout):
+            assert timeout == 2.0
+            return current_frame
+
+    monkeypatch.setattr(cv, "stream", Frames())
+    frame, error = cv._load_command_card_frame(
+        {"awaitCardPresentation": True, "waitSeconds": 2.0}, cv.DEFAULT_COMMAND_CARD_SLOTS
+    )
+
+    assert error is None
+    assert frame is current_frame
+
+
 def test_reports_faces_in_slot_order_with_or_without_critical_chance(monkeypatch, tmp_path):
     slots = cv.DEFAULT_COMMAND_CARD_SLOTS
     img = np.zeros((1080, 1920, 3), dtype=np.uint8)
