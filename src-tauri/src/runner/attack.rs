@@ -9,6 +9,8 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 const COMMAND_CARD_FRONTLINE_OWNER_FAILURE_LIMIT: u32 = 3;
+const COMMAND_CARD_FULL_PARTY_OWNER_READ_LIMIT: u32 = 3;
+const COMMAND_CARD_PRESENTATION_READ_LIMIT: u32 = 3;
 const CRITICAL_CHANCE_RECOGNITION_SETTLE_DELAY: Duration = Duration::from_secs(1);
 const NP_GAUGE_GLOW_READY_THRESHOLD: f64 = 0.5;
 const NP_GAUGE_MIN_VALID_SAMPLES: usize = 3;
@@ -136,13 +138,16 @@ pub(crate) fn command_cards_visible(cards: &[CommandCardMatch]) -> bool {
             .all(|card| card.suit.is_some() && card.icon_region.is_some())
 }
 
-/// Return only command cards that can currently act. Unable-to-act cards stay
-/// outside the priority pool and are considered only by the final positional
-/// fallback when fewer than three actionable picks exist.
+/// Cards with a recognized suit can participate in strategies that use card
+/// metadata. Other slots remain available for positional fallback.
+pub(crate) fn is_recognized_actionable_command_card(card: &CommandCardMatch) -> bool {
+    !card.is_stunned && card.suit.is_some()
+}
+
 pub(crate) fn actionable_command_cards(cards: &[CommandCardMatch]) -> Vec<CommandCardMatch> {
     cards
         .iter()
-        .filter(|card| !card.is_stunned)
+        .filter(|card| is_recognized_actionable_command_card(card))
         .cloned()
         .collect()
 }
@@ -585,7 +590,20 @@ pub(crate) fn command_card_preference_order(
         .unwrap_or(card.slot)
 }
 
-/// Fill still-empty fixed-chain positions with the leftmost remaining command
+pub(crate) fn command_card_fallback_order(
+    card: &CommandCardMatch,
+    cards: &[CommandCardMatch],
+    prefer_higher_critical_chance: bool,
+) -> (bool, bool, bool, u32) {
+    (
+        card.is_stunned,
+        card.suit.is_none(),
+        card.servant_id.is_none(),
+        command_card_preference_order(card, cards, prefer_higher_critical_chance),
+    )
+}
+
+/// Fill still-empty fixed-chain positions with the remaining command
 /// cards, preserving the user's configured three-card order. Actionable cards
 /// are considered before unavailable cards.
 pub(crate) fn fill_empty_pick_slots(
@@ -596,10 +614,7 @@ pub(crate) fn fill_empty_pick_slots(
 ) {
     let mut sorted: Vec<&CommandCardMatch> = cards.iter().collect();
     sorted.sort_by_key(|card| {
-        (
-            card.is_stunned,
-            command_card_preference_order(card, cards, prefer_higher_critical_chance),
-        )
+        command_card_fallback_order(card, cards, prefer_higher_critical_chance)
     });
 
     let mut next_card_idx = 0;
@@ -625,7 +640,7 @@ pub(crate) fn fill_empty_pick_slots(
     }
 }
 
-/// After the priority walk, top picks up to 3 by choosing the leftmost
+/// After the priority walk, top picks up to 3 by choosing the best remaining
 /// command cards that have not yet been used. Actionable cards are considered
 /// before unavailable cards.
 pub(crate) fn fill_remaining(
@@ -636,10 +651,7 @@ pub(crate) fn fill_remaining(
 ) {
     let mut sorted: Vec<&CommandCardMatch> = cards.iter().collect();
     sorted.sort_by_key(|card| {
-        (
-            card.is_stunned,
-            command_card_preference_order(card, cards, prefer_higher_critical_chance),
-        )
+        command_card_fallback_order(card, cards, prefer_higher_critical_chance)
     });
     for c in sorted {
         if picks.len() >= 3 {
@@ -657,6 +669,29 @@ pub(crate) fn fill_remaining(
             from_priority: None,
         });
     }
+}
+
+pub(crate) fn complete_attack_picks(
+    mut picks: Vec<Pick>,
+    cards: &[CommandCardMatch],
+    prefer_higher_critical_chance: bool,
+) -> Vec<Pick> {
+    if picks.len() < 3 {
+        let mut used_card_slots = picks
+            .iter()
+            .filter_map(|pick| match pick {
+                Pick::Card { slot, .. } => Some(*slot),
+                Pick::Np { .. } => None,
+            })
+            .collect();
+        fill_remaining(
+            &mut picks,
+            cards,
+            &mut used_card_slots,
+            prefer_higher_critical_chance,
+        );
+    }
+    picks
 }
 
 /// Build positional command-card fallbacks that are not already reserved by
@@ -688,10 +723,7 @@ pub(crate) fn replacement_command_card_picks_with_crit(
         .filter(|card| !reserved_slots.contains(&card.slot))
         .collect();
     candidates.sort_by_key(|card| {
-        (
-            card.is_stunned,
-            command_card_preference_order(card, cards, prefer_higher_critical_chance),
-        )
+        command_card_fallback_order(card, cards, prefer_higher_critical_chance)
     });
     candidates
         .into_iter()

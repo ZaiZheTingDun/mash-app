@@ -366,7 +366,7 @@ impl Runner {
                     if let Some(rule) = matched_rule {
                         self.emit("Attack", &format!("高级模式：命中 {rule}"));
                     } else {
-                        self.emit("Attack", "高级模式：无规则命中，按可行动卡从左至右补位");
+                        self.emit("Attack", "高级模式：无规则命中，按指令卡识别结果补位");
                     }
                     self.tap_picks("Attack", &picks, &cards, &party_ids)?;
                 }
@@ -484,8 +484,7 @@ impl Runner {
             command_card_candidate_ids(party_ids)
         };
 
-        let mut await_card_presentation = true;
-        let cards = if recognize_command_cards {
+        if recognize_command_cards {
             self.emit_attack(
                 &format!("指令卡候选从者: {:?}", candidate_ids),
                 AttackLogMeta {
@@ -500,72 +499,99 @@ impl Runner {
             if self.assets_dir.is_none() {
                 self.emit("Attack", "未找到从者资源目录，将无法按从者匹配指令卡");
             }
+        } else {
+            candidate_ids.clear();
+        }
 
-            let assets_dir = self.assets_dir.clone();
-            loop {
-                let used_full_party_candidates =
-                    self.battle.command_card_owner_fallback_to_full_party;
-                let cards = match battle_step!(
-                    self,
-                    "battle.recognize_cards",
-                    self.sidecar().find_command_cards(
-                        None,
-                        None,
-                        &candidate_ids,
-                        assets_dir.as_deref(),
-                        std::mem::take(&mut await_card_presentation),
-                        include_critical_chance,
-                    )
-                )
-                .recoverable()?
-                {
-                    Ok(c) => c,
-                    Err(err) => {
-                        self.fail_action("Attack", "识别指令卡", err.to_string());
-                        return Ok(None);
-                    }
-                };
-                if !command_cards_visible(&cards) {
-                    if self.is_cancelled() {
-                        return Ok(None);
-                    }
-                    self.emit("Attack", "指令卡尚未完全出现，等待卡面稳定后重试");
-                    battle_step!(self, "battle.card_settle_wait", thread::sleep(ACTION_DELAY));
-                    continue;
-                }
-                if !should_retry_command_card_owner_detection(
-                    &cards,
+        let assets_dir = self.assets_dir.clone().filter(|_| recognize_command_cards);
+        let mut await_card_presentation = true;
+        let mut incomplete_presentation_reads = 0;
+        let mut full_party_owner_failures = 0;
+        let full_party_owner_read_limit = if tolerate_missing_owners {
+            1
+        } else {
+            COMMAND_CARD_FULL_PARTY_OWNER_READ_LIMIT
+        };
+        let cards = loop {
+            if self.is_cancelled() {
+                return Ok(None);
+            }
+            let cards = match battle_step!(
+                self,
+                "battle.recognize_cards",
+                self.sidecar().find_command_cards(
+                    None,
+                    None,
                     &candidate_ids,
-                    configured_frontline_count,
-                ) {
-                    if configured_frontline_count < 3
-                        && cards
-                            .iter()
-                            .any(|card| !card.is_stunned && card.servant_id.is_none())
-                    {
-                        self.emit_warn(
-                            "Attack",
-                            "当前从者配置不满三位，跳过强制识别所有指令卡归属。",
-                        );
-                    }
-                    if !self.battle.command_card_owner_fallback_to_full_party {
-                        self.battle.command_card_owner_failure_count = 0;
-                    }
-                    break cards;
+                    assets_dir.as_deref(),
+                    std::mem::take(&mut await_card_presentation),
+                    include_critical_chance,
+                )
+            )
+            .recoverable()?
+            {
+                Ok(cards) => cards,
+                Err(err) => {
+                    self.fail_action("Attack", "读取指令卡画面", err.to_string());
+                    return Ok(None);
                 }
-                if tolerate_missing_owners && used_full_party_candidates {
+            };
+            if self.is_cancelled() {
+                return Ok(None);
+            }
+
+            if !command_cards_visible(&cards) {
+                incomplete_presentation_reads += 1;
+                if incomplete_presentation_reads >= COMMAND_CARD_PRESENTATION_READ_LIMIT {
+                    // Advanced actions can reopen the card screen inside this
+                    // handler. Check it before using positions with no suit match.
+                    if !matches!(self.sidecar().detect(None).recoverable()?, Ok(Screen::Attack))
+                        || self.is_cancelled()
+                    {
+                        return Ok(None);
+                    }
                     self.emit_warn(
                         "Attack",
-                        "警告：全队候选仍有指令卡成员未识别，将按未识别成员的原卡位处理",
+                        "指令卡卡色识别不全，优先使用已识别的卡，必要时按卡位补足",
                     );
                     break cards;
                 }
-                if !self.battle.command_card_owner_fallback_to_full_party {
-                    self.battle.command_card_owner_failure_count += 1;
+                self.emit("Attack", "指令卡尚未完全出现，等待卡面稳定后重试");
+            } else if !should_retry_command_card_owner_detection(
+                &cards,
+                &candidate_ids,
+                configured_frontline_count,
+            ) {
+                if recognize_command_cards
+                    && configured_frontline_count < 3
+                    && cards
+                        .iter()
+                        .any(|card| !card.is_stunned && card.servant_id.is_none())
+                {
+                    self.emit_warn(
+                        "Attack",
+                        "当前从者配置不满三位，跳过强制识别所有指令卡归属。",
+                    );
                 }
+                if recognize_command_cards && !self.battle.command_card_owner_fallback_to_full_party
+                {
+                    self.battle.command_card_owner_failure_count = 0;
+                }
+                break cards;
+            } else if self.battle.command_card_owner_fallback_to_full_party {
+                full_party_owner_failures += 1;
+                if full_party_owner_failures >= full_party_owner_read_limit {
+                    self.emit_warn(
+                        "Attack",
+                        "全队候选仍有指令卡归属未识别，按已识别结果继续选卡",
+                    );
+                    break cards;
+                }
+                self.emit("Attack", "指令卡从者未识别，等待卡面稳定后重试");
+            } else {
+                self.battle.command_card_owner_failure_count += 1;
                 if self.battle.command_card_owner_failure_count
                     >= COMMAND_CARD_FRONTLINE_OWNER_FAILURE_LIMIT
-                    && !self.battle.command_card_owner_fallback_to_full_party
                 {
                     self.battle.command_card_owner_fallback_to_full_party = true;
                     candidate_ids = full_candidate_ids.clone();
@@ -584,46 +610,13 @@ impl Runner {
                         },
                     );
                 }
-                if self.is_cancelled() {
-                    return Ok(None);
-                }
                 self.emit("Attack", "指令卡从者未识别，等待卡面稳定后重试");
-                battle_step!(self, "battle.card_settle_wait", thread::sleep(ACTION_DELAY));
             }
-        } else {
-            let cards = loop {
-                let cards = match battle_step!(
-                    self,
-                    "battle.recognize_cards",
-                    self.sidecar().find_command_cards(
-                        None,
-                        None,
-                        &[],
-                        None,
-                        std::mem::take(&mut await_card_presentation),
-                        include_critical_chance,
-                    )
-                )
-                .recoverable()?
-                {
-                    Ok(c) => c,
-                    Err(err) => {
-                        self.fail_action("Attack", "等待指令卡出现", err.to_string());
-                        return Ok(None);
-                    }
-                };
-                if command_cards_visible(&cards) {
-                    break cards;
-                }
-                if self.is_cancelled() {
-                    return Ok(None);
-                }
-                self.emit("Attack", "指令卡尚未完全出现，等待卡面稳定后重试");
-                battle_step!(self, "battle.card_settle_wait", thread::sleep(ACTION_DELAY));
-            };
-            self.emit("Attack", "未配置普通指令卡，跳过指令卡归属识别");
-            cards
+            battle_step!(self, "battle.card_settle_wait", thread::sleep(ACTION_DELAY));
         };
+        if !recognize_command_cards {
+            self.emit("Attack", "未配置普通指令卡，跳过指令卡归属识别");
+        }
         if recognize_critical_chance {
             self.emit(
                 "Attack",

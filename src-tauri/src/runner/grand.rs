@@ -480,7 +480,10 @@ pub(crate) fn choose_ordinary_advanced_picks_with_crit(
             is_np: true,
         });
     }
-    for card in cards.iter().filter(|card| !card.is_stunned) {
+    for card in cards
+        .iter()
+        .filter(|card| is_recognized_actionable_command_card(card))
+    {
         let servant_index = card.servant_id.and_then(|servant_id| {
             members.iter().position(|candidate| {
                 candidate.as_ref().is_some_and(|member| {
@@ -514,10 +517,12 @@ pub(crate) fn choose_ordinary_advanced_picks_with_crit(
         }
     }
 
-    let mut fallback: Vec<&CommandCardMatch> =
-        cards.iter().filter(|card| !card.is_stunned).collect();
+    let mut fallback: Vec<&CommandCardMatch> = cards
+        .iter()
+        .filter(|card| is_recognized_actionable_command_card(card))
+        .collect();
     fallback.sort_by_key(|card| {
-        command_card_preference_order(card, cards, prefer_higher_critical_chance)
+        command_card_fallback_order(card, cards, prefer_higher_critical_chance)
     });
     (
         fallback
@@ -533,29 +538,6 @@ pub(crate) fn choose_ordinary_advanced_picks_with_crit(
             .collect(),
         None,
     )
-}
-
-fn append_unavailable_card_fallbacks(
-    mut picks: Vec<Pick>,
-    cards: &[CommandCardMatch],
-) -> Vec<Pick> {
-    let mut unavailable: Vec<&CommandCardMatch> =
-        cards.iter().filter(|card| card.is_stunned).collect();
-    unavailable.sort_by_key(|card| card.slot);
-
-    for card in unavailable {
-        if picks.len() >= 3 {
-            break;
-        }
-        picks.push(Pick::Card {
-            slot: card.slot,
-            point: Point::new(card.x, card.y),
-            servant_id: card.servant_id,
-            suit: card.suit.clone(),
-            from_priority: Some("不可用卡补位".into()),
-        });
-    }
-    picks
 }
 
 #[cfg(test)]
@@ -634,9 +616,11 @@ pub(crate) fn choose_advanced_auto_picks_with_crit(
     }
 
     // Unlike normal mode, advanced and Grand strategies build and score all
-    // three-card combinations up front. Exclude unable-to-act cards before
-    // that search so no rule or score can select them.
-    for card in cards.iter().filter(|card| !card.is_stunned) {
+    // three-card combinations up front from recognized, actionable cards.
+    for card in cards
+        .iter()
+        .filter(|card| is_recognized_actionable_command_card(card))
+    {
         let servant_index = card.servant_id.and_then(|id| {
             party_ids
                 .iter()
@@ -677,7 +661,11 @@ pub(crate) fn choose_advanced_auto_picks_with_crit(
                 grand_class,
             );
             if !strategy_picks.is_empty() {
-                return append_unavailable_card_fallbacks(strategy_picks, cards);
+                return complete_attack_picks(
+                    strategy_picks,
+                    cards,
+                    prefer_higher_critical_chance,
+                );
             }
             if let Some(priority) = grand_strategy(grand_class).incomplete_candidate_priority() {
                 sort_by_candidate_priority(&mut selected, priority, grand_servants);
@@ -685,12 +673,13 @@ pub(crate) fn choose_advanced_auto_picks_with_crit(
                 sort_grand_picks(&mut selected, None, grand_servants);
             }
         }
-        return append_unavailable_card_fallbacks(
+        return complete_attack_picks(
             selected
                 .into_iter()
                 .map(|candidate| candidate.pick)
                 .collect(),
             cards,
+            prefer_higher_critical_chance,
         );
     }
 

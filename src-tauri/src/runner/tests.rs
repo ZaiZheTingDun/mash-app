@@ -2089,6 +2089,58 @@ fn command_card_visibility_waits_for_all_five_suits_without_requiring_owner() {
 }
 
 #[test]
+fn incomplete_command_card_read_prioritizes_recognized_slots_and_fills_the_chain() {
+    let cards = vec![
+        command_card(0, None, None, None),
+        command_card(1, None, Some("q"), None),
+        command_card(2, Some(10), Some("a"), None),
+        command_card_with_state(3, None, false, true, Some("b"), None),
+        command_card(4, None, None, None),
+    ];
+    let mut picks = Vec::new();
+    let mut used = HashSet::new();
+    fill_remaining(&mut picks, &actionable_command_cards(&cards), &mut used, false);
+    assert_eq!(pick_labels(&picks), vec!["C2", "C1"]);
+    fill_remaining(&mut picks, &cards, &mut used, false);
+    assert_eq!(pick_labels(&picks), vec!["C2", "C1", "C0"]);
+
+    let (picks, _) = choose_critical_picks(&cards, &[None, None, None], &Default::default());
+    assert_eq!(pick_labels(&picks), vec!["C1", "C2"]);
+    let picks = complete_attack_picks(picks, &cards, false);
+    assert_eq!(pick_labels(&picks), vec!["C1", "C2", "C0"]);
+
+    let (picks, rule) =
+        choose_ordinary_advanced_picks(&cards, &[], &[None, None, None], &Default::default());
+    assert_eq!(rule, None);
+    assert_eq!(pick_labels(&picks), vec!["C2", "C1"]);
+    let picks = complete_attack_picks(picks, &cards, false);
+    assert_eq!(pick_labels(&picks), vec!["C2", "C1", "C0"]);
+
+    let grand_picks = choose_advanced_auto_picks(
+        &empty_advanced_scene(),
+        &cards,
+        &[],
+        &[Some(10), None, None],
+        &[false; 3],
+        &[grand_config(10, "buster", "damage")],
+        &GrandCardStrategy::default(),
+    );
+    assert_eq!(grand_picks.len(), 3);
+    assert_eq!(pick_labels(&grand_picks)[2], "C0");
+}
+
+#[test]
+fn completely_unrecognized_command_cards_can_fill_a_chain_by_position() {
+    let cards = (0..5)
+        .map(|slot| command_card(slot, None, None, None))
+        .collect::<Vec<_>>();
+
+    let picks = complete_attack_picks(Vec::new(), &cards, false);
+
+    assert_eq!(pick_labels(&picks), vec!["C0", "C1", "C2"]);
+}
+
+#[test]
 fn critical_mode_alternates_four_cards_from_one_member_with_the_other_member() {
     let cards = vec![
         command_card(0, Some(10), Some("b"), Some(90)),

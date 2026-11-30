@@ -186,25 +186,27 @@ impl Runner {
     ) -> AutomationResult<()> {
         #[cfg(dev)]
         let submission = battle_span!(self, "battle.submit_cards").entered();
-        if picks.is_empty() {
+        if picks.is_empty() && command_cards_visible(cards) {
             self.emit(screen, "未能选出任何卡，跳过");
             self.battle.scene_config_used = false;
             return Ok(());
         }
 
-        let mut pending: VecDeque<Pick> = picks.iter().cloned().collect();
-        let mut replacements = replacement_command_card_picks_with_crit(
-            picks,
+        let picks = complete_attack_picks(
+            picks.to_vec(),
             cards,
             self.config.prefer_higher_critical_chance,
         );
-        while pending.len() < 3 {
-            let Some(replacement) = replacements.pop_front() else {
-                self.fail_action(screen, "补足选卡", "没有其他可用指令卡".into());
-                return Ok(());
-            };
-            pending.push_back(replacement);
+        if picks.len() < 3 {
+            self.fail_action(screen, "补足选卡", "没有其他可用指令卡".into());
+            return Ok(());
         }
+        let mut replacements = replacement_command_card_picks_with_crit(
+            &picks,
+            cards,
+            self.config.prefer_higher_critical_chance,
+        );
+        let mut pending = VecDeque::from(picks);
 
         let mut selected_count = 0usize;
         let mut submitted_picks = Vec::with_capacity(3);

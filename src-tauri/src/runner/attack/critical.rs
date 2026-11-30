@@ -131,8 +131,10 @@ pub(crate) fn choose_critical_picks(
     members: &[Option<PartyMemberRuntime>; 3],
     strategy: &CriticalAttackStrategy,
 ) -> (Vec<Pick>, CriticalPickSummary) {
-    let mut actionable: Vec<&CommandCardMatch> =
-        cards.iter().filter(|card| !card.is_stunned).collect();
+    let mut actionable: Vec<&CommandCardMatch> = cards
+        .iter()
+        .filter(|card| is_recognized_actionable_command_card(card))
+        .collect();
     actionable.sort_by_key(|card| card.slot);
 
     if actionable.len() < 3 {
