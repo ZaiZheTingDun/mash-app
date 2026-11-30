@@ -95,7 +95,7 @@ fn normalize_documents(scenes: Vec<Value>, advanced: bool) -> Result<Vec<Value>,
 }
 
 fn read_document(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     project_id: &str,
     advanced: bool,
 ) -> Result<Vec<Value>, String> {
@@ -115,7 +115,7 @@ fn read_document(
 }
 
 fn write_document(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     project_id: &str,
     advanced: bool,
     scenes: &[Value],
@@ -200,8 +200,8 @@ fn mutate_document(
 
 #[tauri::command]
 pub(crate) fn load_command_editor(
-    app: tauri::AppHandle,
-    editor_lock: tauri::State<'_, ProjectStoreLock>,
+    app: crate::ProfileApp,
+    editor_lock: crate::ProfileState<ProjectStoreLock>,
     project_id: String,
     advanced: bool,
 ) -> Result<CommandEditorState, String> {
@@ -218,8 +218,8 @@ pub(crate) fn load_command_editor(
 
 #[tauri::command]
 pub(crate) fn mutate_command_editor(
-    app: tauri::AppHandle,
-    editor_lock: tauri::State<'_, ProjectStoreLock>,
+    app: crate::ProfileApp,
+    editor_lock: crate::ProfileState<ProjectStoreLock>,
     project_id: String,
     advanced: bool,
     mutation: CommandEditorMutation,

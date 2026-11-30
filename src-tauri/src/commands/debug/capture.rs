@@ -2,14 +2,14 @@ use super::*;
 
 #[tauri::command]
 pub fn debug_capture(
-    app: tauri::AppHandle,
-    adb_settings_state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    server_state: tauri::State<'_, Mutex<Server>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
-    enhancement_handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
-    ce_enhancement_handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
-    friend_point_summon_handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    app: crate::ProfileApp,
+    adb_settings_state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> Result<DebugCaptureResult, String> {
     require_automation_idle(
         &handle_state,
@@ -85,14 +85,14 @@ pub fn debug_capture(
 
 #[tauri::command]
 pub fn debug_stream_connect(
-    app: tauri::AppHandle,
-    adb_settings_state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    server_state: tauri::State<'_, Mutex<Server>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
-    enhancement_handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
-    ce_enhancement_handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
-    friend_point_summon_handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    app: crate::ProfileApp,
+    adb_settings_state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> Result<DebugStreamStatus, String> {
     require_automation_idle(
         &handle_state,
@@ -106,7 +106,7 @@ pub fn debug_stream_connect(
 
 #[tauri::command]
 pub fn debug_stream_disconnect(
-    debug_state: tauri::State<'_, DebugSidecar>,
+    debug_state: crate::ProfileState<DebugSidecar>,
 ) -> Result<DebugStreamStatus, String> {
     {
         let mut guard = debug_state.0.lock().unwrap();
@@ -121,14 +121,14 @@ pub fn debug_stream_disconnect(
 
 #[tauri::command]
 pub fn debug_stream_frame(
-    app: tauri::AppHandle,
-    adb_settings_state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    server_state: tauri::State<'_, Mutex<Server>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
-    enhancement_handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
-    ce_enhancement_handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
-    friend_point_summon_handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    app: crate::ProfileApp,
+    adb_settings_state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
     detect_screen: Option<bool>,
 ) -> Result<DebugStreamFrameResult, String> {
     require_automation_idle(

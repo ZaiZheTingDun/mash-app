@@ -47,7 +47,7 @@ mod store_lock_tests {
     }
 }
 
-pub(crate) fn read_projects(app: &tauri::AppHandle) -> Result<Vec<Project>, String> {
+pub(crate) fn read_projects(app: &crate::ProfileApp) -> Result<Vec<Project>, String> {
     read_projects_from_path(&projects_file_path(app))
 }
 
@@ -56,7 +56,7 @@ pub(crate) fn read_projects_from_path(path: &Path) -> Result<Vec<Project>, Strin
     Ok(projects.into_iter().map(normalize_project).collect())
 }
 
-pub(crate) fn write_projects(app: &tauri::AppHandle, projects: &[Project]) -> Result<(), String> {
+pub(crate) fn write_projects(app: &crate::ProfileApp, projects: &[Project]) -> Result<(), String> {
     write_projects_to_path(&projects_file_path(app), projects)
 }
 
@@ -65,7 +65,7 @@ pub(crate) fn write_projects_to_path(path: &Path, projects: &[Project]) -> Resul
 }
 
 #[tauri::command]
-pub(crate) fn list_projects(app: tauri::AppHandle) -> Result<Vec<Project>, String> {
+pub(crate) fn list_projects(app: crate::ProfileApp) -> Result<Vec<Project>, String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
     read_projects(&app)
 }
@@ -77,7 +77,7 @@ pub(crate) fn get_grand_class_definitions() -> Vec<GrandClassDefinition> {
 
 #[tauri::command]
 pub(crate) fn create_project(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     name: String,
     advanced_mode: Option<bool>,
     grand_class: Option<GrandClass>,
@@ -158,7 +158,7 @@ pub(crate) fn copy_project_dir(src: &Path, dst: &Path) -> Result<(), String> {
 
 #[tauri::command]
 pub(crate) fn duplicate_project(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     source_id: String,
     name: String,
 ) -> Result<Project, String> {
@@ -199,7 +199,7 @@ pub(crate) fn duplicate_project(
 /// pinned servant id without a dedicated single-field setter (so future
 /// project-level fields don't each need their own command).
 #[tauri::command]
-pub(crate) fn update_project(app: tauri::AppHandle, project: Project) -> Result<Project, String> {
+pub(crate) fn update_project(app: crate::ProfileApp, project: Project) -> Result<Project, String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
     let mut projects = read_projects(&app)?;
     let Some(index) = projects.iter().position(|item| item.id == project.id) else {
@@ -264,7 +264,7 @@ mod grand_bond_tests {
 }
 
 #[tauri::command]
-pub(crate) fn delete_project(app: tauri::AppHandle, id: String) -> Result<(), String> {
+pub(crate) fn delete_project(app: crate::ProfileApp, id: String) -> Result<(), String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
     let mut projects = read_projects(&app)?;
     let mut catalog = read_project_catalog(&app, &projects)?;
@@ -281,7 +281,7 @@ pub(crate) fn delete_project(app: tauri::AppHandle, id: String) -> Result<(), St
 
 #[tauri::command]
 pub(crate) fn save_battle_scenes(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     project_id: String,
     scenes: Vec<BattleScene>,
 ) -> Result<(), String> {
@@ -291,7 +291,7 @@ pub(crate) fn save_battle_scenes(
 
 #[tauri::command]
 pub(crate) fn load_battle_scenes(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     project_id: String,
 ) -> Result<Vec<BattleScene>, String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
@@ -300,7 +300,7 @@ pub(crate) fn load_battle_scenes(
 
 #[tauri::command]
 pub(crate) fn save_advanced_battle_scenes(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     project_id: String,
     scenes: Vec<AdvancedBattleScene>,
 ) -> Result<(), String> {
@@ -310,7 +310,7 @@ pub(crate) fn save_advanced_battle_scenes(
 
 #[tauri::command]
 pub(crate) fn load_advanced_battle_scenes(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     project_id: String,
 ) -> Result<Vec<AdvancedBattleScene>, String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
@@ -358,7 +358,7 @@ pub(crate) struct DeleteSlotServantResult {
 
 #[tauri::command]
 pub(crate) fn delete_slot_servant(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     project_id: String,
     slot_id: String,
 ) -> Result<DeleteSlotServantResult, String> {

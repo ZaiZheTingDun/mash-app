@@ -31,7 +31,7 @@ pub(crate) fn window_chrome(window: &tauri::WebviewWindow) -> Result<WindowChrom
 }
 
 fn uses_custom_titlebar(label: &str) -> bool {
-    cfg!(target_os = "windows") && label == "main"
+    cfg!(target_os = "windows") && crate::profiles::windows::is_account_window(label)
 }
 
 pub(crate) fn apply_window_chrome_action(
@@ -63,6 +63,10 @@ mod tests {
     #[test]
     fn custom_titlebar_is_only_for_the_windows_main_window() {
         assert_eq!(uses_custom_titlebar("main"), cfg!(target_os = "windows"));
+        assert_eq!(
+            uses_custom_titlebar("profile-19d1a1f004a34b52ade983723d76fd56"),
+            cfg!(target_os = "windows")
+        );
         assert!(!uses_custom_titlebar("debug-canvas"));
     }
 

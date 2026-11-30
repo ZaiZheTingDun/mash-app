@@ -4,7 +4,6 @@ use crate::device_operation::{DeviceOperation, DeviceOperationLease, OperationCa
 use crate::packet_capture::{CaptureClientContext, CaptureTargetStore, ResponseStore};
 use crate::Server;
 use std::{path::PathBuf, sync::Mutex};
-use tauri::Manager;
 
 #[derive(Debug)]
 pub(super) struct CaptureTarget {
@@ -26,7 +25,7 @@ pub(super) struct CaptureOperation {
 
 impl CaptureOperation {
     pub(super) fn reserve(
-        app: &tauri::AppHandle,
+        app: &crate::ProfileApp,
         operation: DeviceOperation,
     ) -> Result<Self, String> {
         let lease = app

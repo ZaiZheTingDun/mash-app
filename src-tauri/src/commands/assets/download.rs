@@ -8,7 +8,7 @@ pub(crate) fn asset_downloads_dir(assets_root: &Path) -> PathBuf {
 }
 
 pub(crate) fn emit_asset_download_progress(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     kind: &str,
     phase: &str,
     downloaded_bytes: u64,
@@ -31,7 +31,7 @@ pub(crate) fn emit_asset_download_progress(
 }
 
 pub(crate) fn download_asset_artifact(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     kind: &str,
     url: &str,
     destination: &Path,
@@ -216,7 +216,7 @@ pub(crate) fn verify_asset_artifact(
 }
 
 pub(crate) fn download_and_install_asset_bundles_inner(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     force_base: bool,
     cancel: Arc<ResourceDownloadCancelState>,
 ) -> Result<AssetDownloadInstallResult, String> {
@@ -357,9 +357,9 @@ pub(crate) fn download_and_install_asset_bundles_inner(
 
 #[tauri::command]
 pub(crate) async fn download_asset_bundles(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     force_base: Option<bool>,
-    cancel_state: tauri::State<'_, Arc<ResourceDownloadCancelState>>,
+    cancel_state: crate::ProfileState<Arc<ResourceDownloadCancelState>>,
 ) -> Result<AssetDownloadInstallResult, String> {
     let lease = SharedResourceWork::reserve(&app, Resource::Assets)?;
     let cancel_state = cancel_state.inner().clone();
@@ -374,7 +374,7 @@ pub(crate) async fn download_asset_bundles(
 
 #[tauri::command]
 pub(crate) fn cancel_resource_downloads(
-    cancel_state: tauri::State<'_, Arc<ResourceDownloadCancelState>>,
+    cancel_state: crate::ProfileState<Arc<ResourceDownloadCancelState>>,
 ) -> Result<(), String> {
     cancel_state.runtime.store(true, Ordering::Relaxed);
     cancel_state.assets.store(true, Ordering::Relaxed);
@@ -383,7 +383,7 @@ pub(crate) fn cancel_resource_downloads(
 
 #[tauri::command]
 pub(crate) fn cancel_asset_operation(
-    cancel_state: tauri::State<'_, Arc<ResourceDownloadCancelState>>,
+    cancel_state: crate::ProfileState<Arc<ResourceDownloadCancelState>>,
 ) -> Result<(), String> {
     cancel_state.assets.store(true, Ordering::Relaxed);
     Ok(())

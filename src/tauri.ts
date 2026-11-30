@@ -4,10 +4,12 @@ import {
 } from "@tauri-apps/api/core";
 import {
   emit as tauriEmit,
+  emitTo as tauriEmitTo,
   listen as tauriListen,
   type Event,
   type UnlistenFn,
 } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { invokeDevMock } from "./devMock";
 import { openUrl as tauriOpenUrl } from "@tauri-apps/plugin-opener";
 
@@ -60,7 +62,9 @@ export function listen<T>(
     void handler;
     return Promise.resolve(() => {});
   }
-  return tauriListen<T>(event, handler);
+  return hasTauriRuntime()
+    ? tauriListen<T>(event, handler, { target: currentWindowLabel() })
+    : tauriListen<T>(event, handler);
 }
 
 export function emit<T>(event: string, payload?: T): Promise<void> {
@@ -69,7 +73,17 @@ export function emit<T>(event: string, payload?: T): Promise<void> {
     void payload;
     return Promise.resolve();
   }
-  return tauriEmit(event, payload);
+  return hasTauriRuntime()
+    ? tauriEmitTo(currentWindowLabel(), event, payload)
+    : tauriEmit(event, payload);
+}
+
+export function currentWindowLabel(): string {
+  return hasTauriRuntime() ? getCurrentWebviewWindow().label : "main";
+}
+
+export function emitToWindow<T>(label: string, event: string, payload: T): Promise<void> {
+  return hasTauriRuntime() ? tauriEmitTo(label, event, payload) : emit(event, payload);
 }
 
 export type { Event, UnlistenFn };

@@ -1,10 +1,9 @@
 //! Whole-project reads and publication for integrations that work outside the editor.
 
 use super::*;
-use tauri::Emitter;
 
 pub(crate) fn read_config_snapshot(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     project_id: &str,
 ) -> Result<ConfigExportEntry, String> {
     let store = app.state::<ProjectStoreLock>();
@@ -45,7 +44,7 @@ fn read_config_snapshot_from_root(
 }
 
 pub(crate) fn save_new_config(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     entry: ConfigExportEntry,
 ) -> Result<Project, String> {
     let mut included = serde_json::json!({ "battleScenes": entry.battle_scenes });

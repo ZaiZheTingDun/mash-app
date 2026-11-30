@@ -16,9 +16,7 @@ use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::Emitter;
 use tauri::Manager;
-use tauri_plugin_dialog::DialogExt;
 
 pub(crate) mod resolution;
 
@@ -79,8 +77,8 @@ fn with_png_extension(path: PathBuf) -> PathBuf {
 
 #[tauri::command]
 pub(crate) async fn save_adb_screenshot(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
 ) -> Result<Option<String>, String> {
     let snapshot = state.lock().unwrap().clone();
     let mut adb_dev = adb::Adb::new(&app, snapshot.selected_adb_serial);
@@ -95,8 +93,7 @@ pub(crate) async fn save_adb_screenshot(
     let screenshot_path = adb_dev.screenshot_to_file()?;
 
     let target = app
-        .dialog()
-        .file()
+        .file_dialog()
         .add_filter("PNG", &["png"])
         .set_title("保存原始截图")
         .set_file_name("mash-screenshot.png")
@@ -118,9 +115,9 @@ pub(crate) async fn save_adb_screenshot(
 
 #[tauri::command]
 pub(crate) async fn check_adb(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
 ) -> Result<AdbStatus, String> {
     let adb_path = adb::resolve_adb_path(&app);
     let snapshot = state.lock().unwrap().clone();
@@ -190,16 +187,16 @@ async fn poll_adb_status(
 
 #[tauri::command]
 pub(crate) fn get_selected_adb_device(
-    state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
+    state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
 ) -> Option<String> {
     state.lock().unwrap().selected_adb_serial.clone()
 }
 
 #[tauri::command]
 pub(crate) fn select_adb_device(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
     serial: String,
 ) -> Result<AdbStatus, String> {
     let serial = serial.trim().to_string();
@@ -296,7 +293,7 @@ fn check_adb_connect_response(
 
 #[tauri::command]
 pub(crate) async fn connect_adb_device(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     host: String,
     port: String,
 ) -> Result<String, String> {
@@ -327,9 +324,9 @@ pub(crate) async fn connect_adb_device(
 
 #[tauri::command]
 pub(crate) async fn refresh_adb_devices_with_previews(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
     refresh: Option<bool>,
 ) -> Result<Vec<AdbDevicePreview>, String> {
     let app_for_task = app.clone();
@@ -407,8 +404,8 @@ pub(crate) async fn refresh_adb_devices_with_previews(
 
 #[tauri::command]
 pub(crate) fn reset_bluestacks_adb_connection(
-    app: tauri::AppHandle,
-    coordinator: tauri::State<'_, crate::device_operation::DeviceOperationCoordinator>,
+    app: crate::ProfileApp,
+    coordinator: crate::ProfileState<crate::device_operation::DeviceOperationCoordinator>,
 ) -> Result<AdbResetResult, String> {
     let lease = coordinator.reserve_adb_restart()?;
     let adb_path = adb::resolve_adb_path(&app);
@@ -478,8 +475,8 @@ pub(crate) fn reset_bluestacks_adb_connection(
 }
 
 fn persist_auto_selected_serial(
-    app: &tauri::AppHandle,
-    state: &tauri::State<'_, Mutex<AdbDeviceSettings>>,
+    app: &crate::ProfileApp,
+    state: &crate::ProfileState<Mutex<AdbDeviceSettings>>,
     serial: Option<&str>,
     debug_state: Option<&DebugSidecar>,
     expected_revision: u64,
@@ -538,7 +535,7 @@ fn stop_debug_stream(debug_state: &DebugSidecar) {
 }
 
 fn capture_device_preview(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     adb_path: &Path,
     serial: &str,
 ) -> Option<PathBuf> {
@@ -564,7 +561,7 @@ fn capture_device_preview(
     Some(path)
 }
 
-fn clear_device_previews(app: &tauri::AppHandle) {
+fn clear_device_previews(app: &crate::ProfileApp) {
     let dir = profile_data_dir(app).join("adb-device-previews");
     if let Err(err) = fs::remove_dir_all(&dir) {
         if err.kind() != std::io::ErrorKind::NotFound {

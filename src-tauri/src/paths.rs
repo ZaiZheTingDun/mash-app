@@ -15,16 +15,16 @@ pub(crate) fn app_data_dir(app: &tauri::AppHandle) -> PathBuf {
     dir
 }
 
-pub(crate) fn profile_data_dir(app: &tauri::AppHandle) -> PathBuf {
-    app.state::<crate::profiles::ProfileDataRoot>().0.clone()
+pub(crate) fn profile_data_dir(app: &crate::ProfileApp) -> PathBuf {
+    app.data_root().to_path_buf()
 }
 
-fn dir_has_data(path: &Path, ignored_entry: Option<&str>) -> bool {
+fn dir_has_data(path: &Path, ignored_entries: &[&str]) -> bool {
     let Ok(entries) = fs::read_dir(path) else {
         return false;
     };
     for entry in entries.flatten() {
-        if ignored_entry.is_some_and(|name| entry.file_name() == name) {
+        if ignored_entries.iter().any(|name| entry.file_name() == *name) {
             continue;
         }
         let entry_path = entry.path();
@@ -34,7 +34,7 @@ fn dir_has_data(path: &Path, ignored_entry: Option<&str>) -> bool {
         if metadata.is_file() || metadata.file_type().is_symlink() {
             return true;
         }
-        if metadata.is_dir() && dir_has_data(&entry_path, None) {
+        if metadata.is_dir() && dir_has_data(&entry_path, &[]) {
             return true;
         }
     }
@@ -82,13 +82,13 @@ pub(crate) fn migrate_legacy_app_data_dir(
     candidates: &[PathBuf],
 ) -> Result<Option<PathBuf>, String> {
     fs::create_dir_all(current).map_err(|e| format!("create app data dir failed: {e}"))?;
-    if dir_has_data(current, Some(crate::profiles::STARTUP_LOCK_FILE)) {
+    if dir_has_data(current, &[crate::profiles::STARTUP_LOCK_FILE, crate::profiles::windows::APPLICATION_INSTANCE_DIR]) {
         return Ok(None);
     }
 
     let Some(source) = candidates
         .iter()
-        .find(|path| path.is_dir() && dir_has_data(path, None))
+        .find(|path| path.is_dir() && dir_has_data(path, &[]))
     else {
         return Ok(None);
     };
@@ -139,19 +139,19 @@ pub(crate) fn app_assets_dir(app: &tauri::AppHandle) -> PathBuf {
     dir
 }
 
-pub(crate) fn projects_file_path(app: &tauri::AppHandle) -> PathBuf {
+pub(crate) fn projects_file_path(app: &crate::ProfileApp) -> PathBuf {
     profile_data_dir(app).join("projects.json")
 }
 
-pub(crate) fn project_catalog_path(app: &tauri::AppHandle) -> PathBuf {
+pub(crate) fn project_catalog_path(app: &crate::ProfileApp) -> PathBuf {
     profile_data_dir(app).join("project_catalog.json")
 }
 
-pub(crate) fn app_ui_settings_path(app: &tauri::AppHandle) -> PathBuf {
+pub(crate) fn app_ui_settings_path(app: &crate::ProfileApp) -> PathBuf {
     profile_data_dir(app).join("app_ui_settings.json")
 }
 
-pub(crate) fn battle_statistics_path(app: &tauri::AppHandle) -> PathBuf {
+pub(crate) fn battle_statistics_path(app: &crate::ProfileApp) -> PathBuf {
     profile_data_dir(app).join("battle_statistics.sqlite3")
 }
 
@@ -268,14 +268,14 @@ impl ServantPickerSettings {
     }
 }
 
-pub(crate) fn project_battle_scenes_path(app: &tauri::AppHandle, project_id: &str) -> PathBuf {
+pub(crate) fn project_battle_scenes_path(app: &crate::ProfileApp, project_id: &str) -> PathBuf {
     let dir = profile_data_dir(app).join("projects").join(project_id);
     fs::create_dir_all(&dir).ok();
     dir.join("battle_scenes.json")
 }
 
 pub(crate) fn project_advanced_battle_scenes_path(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     project_id: &str,
 ) -> PathBuf {
     let dir = profile_data_dir(app).join("projects").join(project_id);

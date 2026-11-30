@@ -200,10 +200,9 @@ pub(crate) fn get_runtime_status(app: tauri::AppHandle) -> Result<RuntimeStatus,
 }
 
 #[tauri::command]
-pub(crate) async fn pick_runtime_bundle(app: tauri::AppHandle) -> Result<Option<String>, String> {
+pub(crate) async fn pick_runtime_bundle(app: crate::ProfileApp) -> Result<Option<String>, String> {
     let picked = app
-        .dialog()
-        .file()
+        .file_dialog()
         .add_filter("ZIP", &["zip"])
         .set_title("选择 CV runtime 压缩包")
         .blocking_pick_file();
@@ -216,7 +215,7 @@ pub(crate) async fn pick_runtime_bundle(app: tauri::AppHandle) -> Result<Option<
 
 #[tauri::command]
 pub(crate) async fn import_runtime_bundle(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     zip_path: String,
 ) -> Result<RuntimeInstallResult, String> {
     let lease = SharedResourceWork::reserve(&app, Resource::Runtime)?;
@@ -236,8 +235,8 @@ pub(crate) async fn import_runtime_bundle(
 
 #[tauri::command]
 pub(crate) async fn download_runtime_bundles(
-    app: tauri::AppHandle,
-    cancel_state: tauri::State<'_, Arc<ResourceDownloadCancelState>>,
+    app: crate::ProfileApp,
+    cancel_state: crate::ProfileState<Arc<ResourceDownloadCancelState>>,
     force: Option<bool>,
 ) -> Result<RuntimeDownloadInstallResult, String> {
     let lease = SharedResourceWork::reserve(&app, Resource::Runtime)?;

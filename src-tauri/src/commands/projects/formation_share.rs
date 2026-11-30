@@ -188,7 +188,7 @@ fn code_from_entry(entry: &ConfigExportEntry) -> Result<String, String> {
 
 #[tauri::command]
 pub(crate) async fn create_formation_share(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     project_id: String,
 ) -> Result<FormationShareCode, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -210,7 +210,7 @@ pub(crate) async fn create_formation_share(
 
 #[tauri::command]
 pub(crate) async fn preview_formation_share(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     text: String,
 ) -> Result<FormationSharePreview, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -250,7 +250,7 @@ pub(crate) async fn preview_formation_share(
 
 #[tauri::command]
 pub(crate) fn discard_formation_share_preview(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     preview_token: String,
 ) -> Result<(), String> {
     app.state::<FormationSharePreviews>()
@@ -263,7 +263,7 @@ pub(crate) fn discard_formation_share_preview(
 
 #[tauri::command]
 pub(crate) async fn import_formation_share(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     preview_token: String,
     name: String,
     group_id: Option<String>,

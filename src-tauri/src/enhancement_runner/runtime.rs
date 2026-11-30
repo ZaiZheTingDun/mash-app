@@ -9,7 +9,7 @@ impl EnhancementRunner {
     pub fn new(
         adb: Adb,
         sidecar: SidecarClient,
-        app_handle: tauri::AppHandle,
+        app_handle: crate::ProfileApp,
         state: Arc<Mutex<EnhancementRunnerState>>,
         cancel: Arc<AtomicBool>,
         screen_size: (u32, u32),

@@ -1,4 +1,4 @@
-//! Profile process ownership shared by device automation and maintenance.
+//! Profile ownership shared by device automation and maintenance.
 //! Each operation holds a lease from acceptance until its worker exits.
 
 use std::path::Path;
@@ -206,6 +206,10 @@ impl DeviceOperationCoordinator {
     pub(crate) fn is_drained(&self) -> bool {
         let state = self.shared.state.lock().unwrap();
         state.active.is_none() && !state.stopping && !state.capturing
+    }
+
+    pub(crate) fn is_closing(&self) -> bool {
+        self.shared.state.lock().unwrap().closing
     }
 
     pub(crate) fn capture_needs_stop(&self) -> bool {

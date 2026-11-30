@@ -106,14 +106,14 @@ fn grand_ce_search_region(row: &SupportRowMatch, slot: usize) -> Option<NormRect
 /// real run.
 #[tauri::command]
 pub fn debug_find_supports(
-    app: tauri::AppHandle,
-    server_state: tauri::State<'_, Mutex<Server>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
-    recognition_settings_state: tauri::State<'_, Mutex<RecognitionSettings>>,
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
-    enhancement_handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
-    ce_enhancement_handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
-    friend_point_summon_handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    app: crate::ProfileApp,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    recognition_settings_state: crate::ProfileState<Mutex<RecognitionSettings>>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
     servant_id: u32,
     servant_variant_key: Option<String>,
     craft_essence_id: Option<u32>,

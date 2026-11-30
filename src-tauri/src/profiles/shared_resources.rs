@@ -2,7 +2,7 @@ use crate::storage::{open_lock_file, write_bytes_atomic};
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tauri::{Emitter, Manager};
+use tauri::Emitter;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Resource {
@@ -73,7 +73,7 @@ impl Drop for ResourceLease {
 
 impl SharedResourceWork {
     pub(crate) fn reserve(
-        app: &tauri::AppHandle,
+        app: &crate::ProfileApp,
         resource: Resource,
     ) -> Result<ResourceLease, String> {
         let owner = app.state::<Self>();
@@ -111,7 +111,7 @@ pub(crate) fn reserve_window_start(root: &Path) -> Result<Option<File>, String> 
 }
 
 #[tauri::command]
-pub(crate) fn begin_application_update(app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) fn begin_application_update(app: crate::ProfileApp) -> Result<(), String> {
     let work = app.state::<SharedResourceWork>();
     let mut active = work.application.lock().unwrap();
     let lease = SharedResourceWork::reserve(&app, Resource::Application)?;
@@ -132,7 +132,7 @@ pub(crate) fn begin_application_update(app: tauri::AppHandle) -> Result<(), Stri
 
 #[tauri::command]
 pub(crate) fn finish_application_update(
-    work: tauri::State<'_, SharedResourceWork>,
+    work: crate::ProfileState<SharedResourceWork>,
 ) -> Result<(), String> {
     let lease = work.application.lock().unwrap().take();
     drop(lease);
@@ -183,7 +183,7 @@ fn read_change(root: &Path, resource: Resource) -> Option<String> {
     fs::read_to_string(change_path(root, resource)).ok()
 }
 
-pub(crate) fn publish_change(app: &tauri::AppHandle, resource: Resource) {
+pub(crate) fn publish_change(app: &crate::ProfileApp, resource: Resource) {
     let path = change_path(&crate::paths::app_data_dir(app), resource);
     let revision = uuid::Uuid::new_v4().to_string();
     if let Err(error) = write_bytes_atomic(&path, revision.as_bytes(), "共享资源更新状态") {

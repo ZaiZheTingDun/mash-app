@@ -10,8 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{Emitter, Manager};
-use tauri_plugin_dialog::DialogExt;
+use tauri::Manager;
 use zip::ZipArchive;
 
 pub(crate) mod adb;

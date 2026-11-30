@@ -13,6 +13,7 @@
     "windows": [
       {
         "title": "Mash",
+        "create": false,
         "visible": false,
         "width": 1100,
         "height": 702,

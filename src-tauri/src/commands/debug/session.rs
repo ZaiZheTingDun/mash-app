@@ -67,7 +67,7 @@ pub struct DebugStreamFrameResult {
     pub(super) timestamp_ms: u128,
 }
 
-pub(super) fn debug_image_path(app: &tauri::AppHandle) -> PathBuf {
+pub(super) fn debug_image_path(app: &crate::ProfileApp) -> PathBuf {
     let dir = profile_data_dir(app).join("debug");
     fs::create_dir_all(&dir).ok();
     dir.join("last.jpg")
@@ -78,7 +78,7 @@ pub(super) fn current_server(server_state: &Mutex<Server>) -> Server {
 }
 
 pub(crate) fn ensure_debug_sidecar(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     debug_state: &DebugSidecar,
     server: Server,
 ) -> Result<(), String> {
@@ -121,7 +121,7 @@ pub(crate) fn ensure_debug_sidecar(
 
 /// Ensure the debug sidecar has a live scrcpy stream. Idempotent.
 pub(super) fn ensure_debug_stream(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     debug_state: &DebugSidecar,
     server: Server,
     adb_dev: &adb::Adb,
@@ -173,7 +173,7 @@ pub(super) fn ensure_debug_stream(
 }
 
 pub(super) fn ensure_debug_stream_for_current_device(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     adb_settings_state: &Mutex<AdbDeviceSettings>,
     server_state: &Mutex<Server>,
     debug_state: &DebugSidecar,

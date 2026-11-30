@@ -3,16 +3,54 @@ use crate::commands::{automation, debug, packet_capture};
 use crate::device_operation::DeviceOperationCoordinator;
 use crate::packet_capture::ResponseStore;
 use std::time::Duration;
-use tauri::Manager;
+use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
-pub(crate) fn request(app: &tauri::AppHandle) -> bool {
-    let Some(coordinator) = app.try_state::<DeviceOperationCoordinator>() else {
-        return false;
+pub(crate) fn handle_event(app: &tauri::AppHandle, event: &RunEvent) {
+    let Some(windows) = app.try_state::<super::windows::ProfileWindows>() else {
+        return;
     };
+    match event {
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Focused(true),
+            ..
+        } => windows.record_focus(label),
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::CloseRequested { api, .. },
+            ..
+        } if super::windows::is_account_window(label) => {
+            if let Some(profile) = windows.find(app, label) {
+                api.prevent_close();
+                request(profile);
+            }
+        }
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Destroyed,
+            ..
+        } => windows.remove(label),
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => {
+            let profiles = windows.all(app);
+            if !profiles.is_empty() {
+                api.prevent_exit();
+                for profile in profiles {
+                    request(profile);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn request(app: crate::ProfileApp) {
+    let coordinator = app.state::<DeviceOperationCoordinator>();
     if coordinator.begin_close() {
         app.state::<SharedResourceWork>().set_closing(true);
-        let _ = crate::commands::assets::cancel_resource_downloads(app.state());
+        let _ = crate::commands::assets::cancel_resource_downloads(app.command_state());
         let coordinator = coordinator.inner().clone();
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -32,6 +70,11 @@ pub(crate) fn request(app: &tauri::AppHandle) -> bool {
                                 "返回重试".into(),
                             ),
                         );
+                        #[cfg(desktop)]
+                        let dialog = match app.window() {
+                            Some(window) => dialog.parent(&window),
+                            None => dialog,
+                        };
                         let close =
                             tauri::async_runtime::spawn_blocking(move || dialog.blocking_show())
                                 .await
@@ -55,8 +98,11 @@ pub(crate) fn request(app: &tauri::AppHandle) -> bool {
                 drop(sidecar);
             })
             .await;
-            app.exit(0);
+            let _ = crate::mcp::stop_mcp_server(app.command_state()).await;
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                super::windows::close_account_windows(&app);
+            })
+            .await;
         });
     }
-    true
 }

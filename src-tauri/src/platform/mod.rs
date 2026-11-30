@@ -23,7 +23,7 @@ pub(crate) use mumu::{
     discover_mumu_installations, is_mumu_device, matching_mumu_adb_serials, resolve_mumu_display,
     supports_emulator_selection, validate_mumu_installation, MuMuLookupState,
 };
-pub(crate) use process::{external_command, launch_profile_window, output_with_timeout};
+pub(crate) use process::{external_command, output_with_timeout};
 
 pub(crate) fn app_update_needs_closed_windows() -> bool {
     cfg!(windows)

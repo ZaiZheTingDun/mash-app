@@ -4,7 +4,7 @@ use super::{json, save_report, Value};
 use base64::Engine;
 
 pub(crate) fn save_stream_resolution_failure(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     sidecar: &mut crate::screen::SidecarClient,
     adb: &crate::adb::Adb,
     size: (u32, u32),

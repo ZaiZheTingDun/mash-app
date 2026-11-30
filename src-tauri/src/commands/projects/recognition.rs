@@ -8,7 +8,7 @@ use crate::commands::settings::{
 
 #[tauri::command]
 pub(crate) fn get_project_recognition_settings(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     project_id: String,
 ) -> Result<RecognitionSettings, String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
@@ -67,7 +67,7 @@ fn save_threshold_to_path(
 
 #[tauri::command]
 pub(crate) fn set_project_recognition_threshold(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     project_id: String,
     key: ThresholdKey,
     value: Option<f64>,

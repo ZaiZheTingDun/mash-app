@@ -8,8 +8,6 @@ use crate::platform;
 use crate::storage::{read_json_or_default, write_json_atomic};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tauri::Manager;
-use tauri_plugin_dialog::DialogExt;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,7 +40,7 @@ impl EmulatorSelectionState {
     }
 }
 
-pub(crate) fn clear_other_override(app: &tauri::AppHandle) {
+pub(crate) fn clear_other_override(app: &crate::ProfileApp) {
     app.state::<EmulatorSelectionState>()
         .0
         .lock()
@@ -50,7 +48,7 @@ pub(crate) fn clear_other_override(app: &tauri::AppHandle) {
         .skip_other_once_for = None;
 }
 
-pub(crate) fn selected_mumu_installation(app: &tauri::AppHandle) -> Option<PathBuf> {
+pub(crate) fn selected_mumu_installation(app: &crate::ProfileApp) -> Option<PathBuf> {
     let settings = app.state::<EmulatorSelectionState>();
     let settings = settings.0.lock().unwrap();
     if settings.mode == EmulatorMode::Mumu {
@@ -71,15 +69,15 @@ pub(crate) struct EmulatorOptions {
     other_override_ready: bool,
 }
 
-fn settings_path(app: &tauri::AppHandle) -> PathBuf {
+fn settings_path(app: &crate::ProfileApp) -> PathBuf {
     profile_data_dir(app).join("emulator_settings.json")
 }
 
-pub(crate) fn load_emulator_settings(app: &tauri::AppHandle) -> Result<EmulatorSettings, String> {
-    read_json_or_default(&settings_path(app), "模拟器设置")
+pub(crate) fn load_emulator_settings(root: &Path) -> Result<EmulatorSettings, String> {
+    read_json_or_default(&root.join("emulator_settings.json"), "模拟器设置")
 }
 
-fn save_emulator_settings(app: &tauri::AppHandle, value: &EmulatorSettings) -> Result<(), String> {
+fn save_emulator_settings(app: &crate::ProfileApp, value: &EmulatorSettings) -> Result<(), String> {
     write_json_atomic(&settings_path(app), value, "模拟器设置")
 }
 
@@ -134,7 +132,7 @@ pub(crate) fn supports_emulator_selection() -> bool {
 
 #[tauri::command]
 pub(crate) async fn get_emulator_options(
-    state: tauri::State<'_, EmulatorSelectionState>,
+    state: crate::ProfileState<EmulatorSelectionState>,
 ) -> Result<EmulatorOptions, String> {
     let snapshot = state.0.lock().unwrap().clone();
     let found = tauri::async_runtime::spawn_blocking(platform::discover_mumu_installations)
@@ -149,17 +147,16 @@ pub(crate) async fn get_emulator_options(
 
 #[tauri::command]
 pub(crate) async fn add_mumu_installation(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, EmulatorSelectionState>,
-    coordinator: tauri::State<'_, DeviceOperationCoordinator>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<EmulatorSelectionState>,
+    coordinator: crate::ProfileState<DeviceOperationCoordinator>,
 ) -> Result<Option<EmulatorOptions>, String> {
     coordinator.require_idle()?;
     if !platform::supports_emulator_selection() {
         return Err("仅 Windows 支持选择 MuMu 安装目录".into());
     }
     let picked = app
-        .dialog()
-        .file()
+        .file_dialog()
         .set_title("选择 MuMu 安装根目录")
         .blocking_pick_folder();
     let Some(picked) = picked else {
@@ -186,9 +183,9 @@ pub(crate) async fn add_mumu_installation(
 
 #[tauri::command]
 pub(crate) fn select_emulator(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, EmulatorSelectionState>,
-    coordinator: tauri::State<'_, DeviceOperationCoordinator>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<EmulatorSelectionState>,
+    coordinator: crate::ProfileState<DeviceOperationCoordinator>,
     mode: EmulatorMode,
     path: Option<String>,
 ) -> Result<(), String> {
@@ -216,9 +213,9 @@ pub(crate) fn select_emulator(
 
 #[tauri::command]
 pub(crate) fn allow_other_emulator_once(
-    state: tauri::State<'_, EmulatorSelectionState>,
-    adb_settings: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    coordinator: tauri::State<'_, DeviceOperationCoordinator>,
+    state: crate::ProfileState<EmulatorSelectionState>,
+    adb_settings: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    coordinator: crate::ProfileState<DeviceOperationCoordinator>,
 ) -> Result<(), String> {
     coordinator.require_idle()?;
     if !platform::supports_emulator_selection() {

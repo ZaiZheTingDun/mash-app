@@ -14,7 +14,7 @@ fn apply_enhancement_lifecycle_event(
 }
 
 fn emit_enhancement_status(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     state: &Arc<Mutex<EnhancementRunnerState>>,
     screen: &str,
     message: &str,
@@ -23,7 +23,7 @@ fn emit_enhancement_status(
 }
 
 fn emit_enhancement_status_with_level(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     state: &Arc<Mutex<EnhancementRunnerState>>,
     screen: &str,
     message: &str,
@@ -47,7 +47,7 @@ fn emit_enhancement_status_with_level(
 }
 
 fn fail_enhancement_start(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     state: &Arc<Mutex<EnhancementRunnerState>>,
     message: String,
 ) {
@@ -60,18 +60,18 @@ fn fail_enhancement_start(
     emit_enhancement_status(app, state, "", &format!("启动失败: {message}"));
 }
 
-fn stop_enhancement_start(app: &tauri::AppHandle, state: &Arc<Mutex<EnhancementRunnerState>>) {
+fn stop_enhancement_start(app: &crate::ProfileApp, state: &Arc<Mutex<EnhancementRunnerState>>) {
     apply_enhancement_lifecycle_event(state, EnhancementLifecycleEvent::StopRequested);
     emit_enhancement_status(app, state, "", "强化自动化已停止");
 }
 
 #[tauri::command]
 pub(crate) fn start_enhancement_automation(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     config: EnhancementConfig,
-    handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
-    coordinator: tauri::State<'_, DeviceOperationCoordinator>,
-    debug_state: tauri::State<'_, debug::DebugSidecar>,
+    handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    coordinator: crate::ProfileState<DeviceOperationCoordinator>,
+    debug_state: crate::ProfileState<debug::DebugSidecar>,
 ) -> Result<(), String> {
     let automation_lease = coordinator.reserve(DeviceOperation::Automation(
         AutomationKind::ServantEnhancement,
@@ -145,7 +145,7 @@ pub(crate) fn start_enhancement_automation(
 
 #[tauri::command]
 pub(crate) fn stop_enhancement_automation(
-    handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
+    handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
 ) -> Result<(), String> {
     let handle = handle_state.lock().unwrap();
     handle.cancel.store(true, Ordering::Relaxed);
@@ -154,7 +154,7 @@ pub(crate) fn stop_enhancement_automation(
 
 #[tauri::command]
 pub(crate) fn get_enhancement_automation_status(
-    handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
+    handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
 ) -> EnhancementRunnerState {
     let handle = handle_state.lock().unwrap();
     let state = handle.state.lock().unwrap().clone();

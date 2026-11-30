@@ -12,7 +12,7 @@ use crate::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use tauri::AppHandle;
+use crate::ProfileApp;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -133,7 +133,7 @@ pub(super) struct ValidatedFormation {
 }
 
 pub(super) fn validate(
-    app: &AppHandle,
+    app: &ProfileApp,
     draft: FormationDraft,
 ) -> Result<ValidatedFormation, String> {
     if draft.name.trim().is_empty() {
@@ -271,7 +271,7 @@ fn build_lineup(draft: &FormationDraft) -> Result<Project, String> {
 }
 
 struct Compiler<'a> {
-    app: &'a AppHandle,
+    app: &'a ProfileApp,
     party: DraftParty<'a>,
     warnings: Vec<String>,
 }

@@ -68,7 +68,7 @@ pub(crate) fn resolve_adb_path(app: &tauri::AppHandle) -> PathBuf {
 impl Adb {
     /// Keep the enumerated transport even if it disconnects during preview.
     pub(crate) fn from_ready_serial(
-        app: &tauri::AppHandle,
+        app: &crate::ProfileApp,
         adb_path: PathBuf,
         serial: String,
     ) -> Self {
@@ -85,7 +85,7 @@ impl Adb {
         }
     }
 
-    pub fn new(app: &tauri::AppHandle, selected_serial: Option<String>) -> Self {
+    pub fn new(app: &crate::ProfileApp, selected_serial: Option<String>) -> Self {
         Self {
             adb_path: resolve_adb_path(app),
             device: None,

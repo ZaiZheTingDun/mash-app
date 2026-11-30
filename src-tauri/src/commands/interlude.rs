@@ -27,12 +27,12 @@ pub(crate) struct InterludeCapture {
 // command. The runner collects temporary development samples separately.
 #[tauri::command]
 pub(crate) fn capture_interlude_page(
-    app: tauri::AppHandle,
-    adb_settings: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    server_state: tauri::State<'_, Mutex<Server>>,
-    coordinator: tauri::State<'_, DeviceOperationCoordinator>,
-    debug_sidecar: tauri::State<'_, DebugSidecar>,
-    capture_state: tauri::State<'_, InterludeCaptureState>,
+    app: crate::ProfileApp,
+    adb_settings: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    coordinator: crate::ProfileState<DeviceOperationCoordinator>,
+    debug_sidecar: crate::ProfileState<DebugSidecar>,
+    capture_state: crate::ProfileState<InterludeCaptureState>,
 ) -> Result<InterludeCapture, String> {
     coordinator.require_idle()?;
     let server = *server_state.lock().unwrap();

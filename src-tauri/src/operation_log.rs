@@ -1,5 +1,4 @@
 use crate::runner::LogLevel;
-use tauri::Emitter;
 
 pub(crate) const DEBUG_EVENT_NAME: &str = "operation-debug-log";
 pub(crate) const EVENT_NAME: &str = "operation-log";
@@ -12,7 +11,7 @@ struct OperationLogEvent {
 }
 
 /// User-facing progress is also included in diagnostic exports.
-pub(crate) fn emit(app: &tauri::AppHandle, level: LogLevel, message: impl Into<String>) {
+pub(crate) fn emit(app: &crate::ProfileApp, level: LogLevel, message: impl Into<String>) {
     let message = message.into();
     crate::recognition_diagnostics::logs::record(app, "app", &message);
     let _ = app.emit(EVENT_NAME, OperationLogEvent { message, level });
@@ -41,7 +40,7 @@ struct OperationDebugEvent {
 
 /// Forward technical diagnostics to the status-bar operation log. The
 /// frontend keeps these entries hidden until the user enables “显示调试”.
-pub(crate) fn emit_debug(app: &tauri::AppHandle, source: DebugSource, message: impl Into<String>) {
+pub(crate) fn emit_debug(app: &crate::ProfileApp, source: DebugSource, message: impl Into<String>) {
     let message = message.into();
     crate::recognition_diagnostics::logs::record(app, source.as_str(), &message);
     let _ = app.emit(DEBUG_EVENT_NAME, OperationDebugEvent { message });

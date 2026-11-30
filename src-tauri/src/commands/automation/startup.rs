@@ -73,7 +73,7 @@ fn check_cancelled(cancel: &AtomicBool) -> Result<(), StartupError> {
 }
 
 pub(super) fn prepare_automation_session(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     server: Server,
     selected_adb_serial: Option<String>,
     lease: &DeviceOperationLease,

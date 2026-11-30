@@ -82,7 +82,7 @@ fn scrcpy_enabled_with_override(
 pub fn build(
     adb: &Adb,
     sidecar: &crate::screen::SidecarClient,
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     screen_size: (u32, u32),
 ) -> Box<dyn TouchBackend> {
     let inner: Box<dyn TouchBackend> = match sidecar.scrcpy_control(adb) {

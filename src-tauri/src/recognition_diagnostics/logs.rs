@@ -2,7 +2,6 @@
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use tauri::Manager;
 
 const MAX_ENTRIES: usize = 2_000;
 const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -32,29 +31,25 @@ impl Buffer {
     }
 }
 
-pub(crate) fn begin(app: &tauri::AppHandle) {
-    if let Some(logs) = app.try_state::<DiagnosticLogs>() {
-        *logs.0.lock().unwrap() = Buffer {
-            run_id: Some(uuid::Uuid::new_v4().to_string()),
-            ..Buffer::default()
-        };
-    }
-}
-
-pub(crate) fn record(app: &tauri::AppHandle, source: &str, message: &str) {
-    if let Some(logs) = app.try_state::<DiagnosticLogs>() {
-        let mut buffer = logs.0.lock().unwrap();
-        let line = json!({"timeMs": super::now_ms(), "runId": buffer.run_id,
-                          "source": source, "message": message})
-        .to_string();
-        buffer.push(line);
-    }
-}
-
-pub(super) fn snapshot(app: &tauri::AppHandle) -> (Option<String>, String) {
-    let Some(logs) = app.try_state::<DiagnosticLogs>() else {
-        return (None, String::new());
+pub(crate) fn begin(app: &crate::ProfileApp) {
+    let logs = app.state::<DiagnosticLogs>();
+    *logs.0.lock().unwrap() = Buffer {
+        run_id: Some(uuid::Uuid::new_v4().to_string()),
+        ..Buffer::default()
     };
+}
+
+pub(crate) fn record(app: &crate::ProfileApp, source: &str, message: &str) {
+    let logs = app.state::<DiagnosticLogs>();
+    let mut buffer = logs.0.lock().unwrap();
+    let line = json!({"timeMs": super::now_ms(), "runId": buffer.run_id,
+                          "source": source, "message": message})
+    .to_string();
+    buffer.push(line);
+}
+
+pub(super) fn snapshot(app: &crate::ProfileApp) -> (Option<String>, String) {
+    let logs = app.state::<DiagnosticLogs>();
     let buffer = logs.0.lock().unwrap();
     (
         buffer.run_id.clone(),

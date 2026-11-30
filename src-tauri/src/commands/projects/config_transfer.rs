@@ -451,7 +451,7 @@ pub(crate) fn import_configurations_from_path(
 
 #[tauri::command]
 pub(crate) fn list_exportable_configs(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
 ) -> Result<Vec<ExportableConfigSummary>, String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
     exportable_config_summaries_from_root(&profile_data_dir(&app))
@@ -459,7 +459,7 @@ pub(crate) fn list_exportable_configs(
 
 #[tauri::command]
 pub(crate) async fn export_configs(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     project_ids: Vec<String>,
 ) -> Result<Option<ExportConfigsResult>, String> {
     let root = profile_data_dir(&app);
@@ -468,8 +468,7 @@ pub(crate) async fn export_configs(
         export_package_for_project_ids(&root, &project_ids)?
     };
     let picked = app
-        .dialog()
-        .file()
+        .file_dialog()
         .set_title("选择导出文件夹")
         .blocking_pick_folder();
     let Some(folder) = picked else {
@@ -489,11 +488,10 @@ pub(crate) async fn export_configs(
 
 #[tauri::command]
 pub(crate) async fn pick_config_import_file(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
 ) -> Result<Option<String>, String> {
     let picked = app
-        .dialog()
-        .file()
+        .file_dialog()
         .add_filter("Mash 配置", &["zip", "json"])
         .set_title("选择配置文件")
         .blocking_pick_file();
@@ -506,7 +504,7 @@ pub(crate) async fn pick_config_import_file(
 
 #[tauri::command]
 pub(crate) fn preview_config_import(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     file_path: String,
 ) -> Result<ConfigImportPreview, String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
@@ -515,7 +513,7 @@ pub(crate) fn preview_config_import(
 
 #[tauri::command]
 pub(crate) fn import_configurations(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     file_path: String,
     import_keys: Vec<String>,
 ) -> Result<ConfigImportResult, String> {

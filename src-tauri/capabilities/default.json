@@ -2,10 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for the main window and the debug canvas popout window",
-  "windows": ["main", "debug-canvas"],
+  "windows": ["main", "profile-*", "debug-canvas", "debug-canvas-profile-*"],
   "permissions": [
     "core:default",
-    "core:webview:allow-create-webview-window",
     "core:window:allow-close",
     "core:window:allow-destroy",
     "opener:default"

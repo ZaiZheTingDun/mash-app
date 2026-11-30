@@ -153,7 +153,7 @@ fn load_mystic_codes_from_dir(root: &Path) -> Vec<MysticCodeInfo> {
 }
 
 #[tauri::command]
-pub(crate) fn get_mystic_codes(app: tauri::AppHandle) -> Result<Vec<MysticCodeInfo>, String> {
+pub(crate) fn get_mystic_codes(app: crate::ProfileApp) -> Result<Vec<MysticCodeInfo>, String> {
     let root =
         resolve_mystic_code_assets_dir(&app).ok_or_else(|| "未找到御主礼装资源目录".to_string())?;
     Ok(load_mystic_codes_from_dir(&root))

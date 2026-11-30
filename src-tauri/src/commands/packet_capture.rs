@@ -9,9 +9,7 @@ use crate::packet_capture::{
 };
 use crate::runner::LogLevel;
 use std::sync::{Arc, Mutex};
-use tauri::{Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_dialog::DialogExt;
 
 mod operation;
 use operation::CaptureOperation;
@@ -25,12 +23,12 @@ pub(crate) struct PacketCaptureWorkspace {
 
 #[tauri::command]
 pub(crate) async fn get_packet_capture_apps(
-    app: tauri::AppHandle,
-    server: tauri::State<'_, Mutex<crate::Server>>,
-    settings: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    coordinator: tauri::State<'_, DeviceOperationCoordinator>,
-    responses: tauri::State<'_, ResponseStore>,
-    targets: tauri::State<'_, CaptureTargetStore>,
+    app: crate::ProfileApp,
+    server: crate::ProfileState<Mutex<crate::Server>>,
+    settings: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    coordinator: crate::ProfileState<DeviceOperationCoordinator>,
+    responses: crate::ProfileState<ResponseStore>,
+    targets: crate::ProfileState<CaptureTargetStore>,
 ) -> Result<CaptureAppList, String> {
     let lease = coordinator.reserve(DeviceOperation::ConfigurePacketCapture)?;
     responses.ensure_client_selection_allowed()?;
@@ -52,15 +50,15 @@ pub(crate) async fn get_packet_capture_apps(
 
 #[tauri::command]
 pub(crate) async fn select_packet_capture_app(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     server: crate::Server,
     serial: String,
     package_name: String,
-    server_state: tauri::State<'_, Mutex<crate::Server>>,
-    settings: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    coordinator: tauri::State<'_, DeviceOperationCoordinator>,
-    responses: tauri::State<'_, ResponseStore>,
-    targets: tauri::State<'_, CaptureTargetStore>,
+    server_state: crate::ProfileState<Mutex<crate::Server>>,
+    settings: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    coordinator: crate::ProfileState<DeviceOperationCoordinator>,
+    responses: crate::ProfileState<ResponseStore>,
+    targets: crate::ProfileState<CaptureTargetStore>,
 ) -> Result<CaptureAppList, String> {
     let lease = coordinator.reserve(DeviceOperation::ConfigurePacketCapture)?;
     responses.ensure_client_selection_allowed()?;
@@ -90,7 +88,7 @@ pub(crate) async fn select_packet_capture_app(
 
 #[tauri::command]
 pub(crate) async fn setup_packet_capture(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     client_context: Option<CaptureClientContext>,
 ) -> Result<CaptureConfiguration, String> {
     let operation = CaptureOperation::reserve(&app, DeviceOperation::ConfigurePacketCapture)?;
@@ -128,8 +126,8 @@ pub(crate) async fn setup_packet_capture(
 
 #[tauri::command]
 pub(crate) async fn get_packet_capture_workspace(
-    responses: tauri::State<'_, ResponseStore>,
-    history: tauri::State<'_, Arc<HistoryStore>>,
+    responses: crate::ProfileState<ResponseStore>,
+    history: crate::ProfileState<Arc<HistoryStore>>,
 ) -> Result<PacketCaptureWorkspace, String> {
     let responses = responses.inner().clone();
     let history = history.inner().clone();
@@ -148,7 +146,7 @@ pub(crate) async fn get_packet_capture_workspace(
 #[tauri::command]
 pub(crate) async fn select_packet_capture_record(
     record_id: String,
-    history: tauri::State<'_, Arc<HistoryStore>>,
+    history: crate::ProfileState<Arc<HistoryStore>>,
 ) -> Result<Arc<CaptureRecord>, String> {
     let history = history.inner().clone();
     tauri::async_runtime::spawn_blocking(move || history.record(&record_id))
@@ -159,7 +157,7 @@ pub(crate) async fn select_packet_capture_record(
 #[tauri::command]
 pub(crate) async fn delete_packet_capture_record(
     record_id: Option<String>,
-    history: tauri::State<'_, Arc<HistoryStore>>,
+    history: crate::ProfileState<Arc<HistoryStore>>,
 ) -> Result<CaptureHistoryState, String> {
     let history = history.inner().clone();
     tauri::async_runtime::spawn_blocking(move || history.delete(record_id.as_deref()))
@@ -170,8 +168,8 @@ pub(crate) async fn delete_packet_capture_record(
 #[tauri::command]
 pub(crate) async fn copy_packet_capture_response(
     record_id: String,
-    app: tauri::AppHandle,
-    history: tauri::State<'_, Arc<HistoryStore>>,
+    app: crate::ProfileApp,
+    history: crate::ProfileState<Arc<HistoryStore>>,
 ) -> Result<(), String> {
     let history = history.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -187,15 +185,14 @@ pub(crate) async fn copy_packet_capture_response(
 #[tauri::command]
 pub(crate) async fn export_packet_capture_response(
     record_id: String,
-    app: tauri::AppHandle,
-    history: tauri::State<'_, Arc<HistoryStore>>,
+    app: crate::ProfileApp,
+    history: crate::ProfileState<Arc<HistoryStore>>,
 ) -> Result<Option<String>, String> {
     let history = history.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let record = history.record(&record_id)?;
         let target = app
-            .dialog()
-            .file()
+            .file_dialog()
             .set_title("导出抓包原始响应")
             .add_filter("文本文件", &["txt"])
             .set_file_name(record.export_file_name())
@@ -214,7 +211,7 @@ pub(crate) async fn export_packet_capture_response(
 }
 
 #[tauri::command]
-pub(crate) async fn stop_packet_capture(app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) async fn stop_packet_capture(app: crate::ProfileApp) -> Result<(), String> {
     let coordinator = app.state::<DeviceOperationCoordinator>().inner().clone();
     let responses = app.state::<ResponseStore>().inner().clone();
     let adb_path = crate::adb::resolve_adb_path(&app);
@@ -239,7 +236,7 @@ pub(crate) async fn stop_packet_capture(app: tauri::AppHandle) -> Result<(), Str
 
 #[tauri::command]
 pub(crate) async fn install_capture_certificate(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
 ) -> Result<CertificateInstallation, String> {
     let operation = CaptureOperation::reserve(&app, DeviceOperation::InstallCaptureCertificate)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -258,7 +255,7 @@ pub(crate) async fn install_capture_certificate(
 
 #[tauri::command]
 pub(crate) fn get_packet_capture_authorization(
-    authorization: tauri::State<'_, packet_capture::AuthorizationStore>,
+    authorization: crate::ProfileState<packet_capture::AuthorizationStore>,
 ) -> Option<packet_capture::AuthorizationPrompt> {
     authorization.prompt()
 }
@@ -267,14 +264,14 @@ pub(crate) fn get_packet_capture_authorization(
 pub(crate) fn submit_packet_capture_api_key(
     request_id: String,
     key: String,
-    authorization: tauri::State<'_, packet_capture::AuthorizationStore>,
+    authorization: crate::ProfileState<packet_capture::AuthorizationStore>,
 ) -> Result<(), String> {
     authorization.submit(&request_id, &key)
 }
 
 #[tauri::command]
 pub(crate) async fn start_packet_capture(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     client_context: Option<CaptureClientContext>,
 ) -> Result<CaptureStarted, String> {
     let operation = CaptureOperation::reserve(&app, DeviceOperation::StartPacketCapture)?;
@@ -332,7 +329,7 @@ pub(crate) async fn start_packet_capture(
 
 #[tauri::command]
 pub(crate) async fn configure_packet_capture(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
 ) -> Result<CaptureConfiguration, String> {
     let operation = CaptureOperation::reserve(&app, DeviceOperation::ConfigurePacketCapture)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -355,12 +352,12 @@ pub(crate) async fn configure_packet_capture(
 
 #[tauri::command]
 pub(crate) async fn get_packet_capture_response(
-    responses: tauri::State<'_, ResponseStore>,
+    responses: crate::ProfileState<ResponseStore>,
 ) -> Result<ResponseState, String> {
     Ok(responses.snapshot())
 }
 
-fn watch_profile_response(app: tauri::AppHandle, generation: u64) {
+fn watch_profile_response(app: crate::ProfileApp, generation: u64) {
     let responses = app.state::<ResponseStore>().inner().clone();
     let history = app.state::<Arc<HistoryStore>>().inner().clone();
     let adb_path = crate::adb::resolve_adb_path(&app);

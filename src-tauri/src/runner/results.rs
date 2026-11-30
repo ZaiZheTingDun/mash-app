@@ -171,7 +171,7 @@ pub(crate) fn five_star_ce_template_size(screen_w: u32, screen_h: u32) -> (u32, 
     )
 }
 
-pub(crate) fn battle_result_loot_screenshot_dir(app: &tauri::AppHandle) -> PathBuf {
+pub(crate) fn battle_result_loot_screenshot_dir(app: &crate::ProfileApp) -> PathBuf {
     battle_result_loot_screenshot_dir_in_root(&profile_data_dir(app))
 }
 
@@ -190,7 +190,7 @@ pub(crate) fn battle_result_loot_screenshot_filename(
     format!("loot-{millis:013}-run{:04}.jpg", completed_mission_runs + 1,)
 }
 
-pub(crate) fn bond_level_up_screenshot_dir(app: &tauri::AppHandle) -> PathBuf {
+pub(crate) fn bond_level_up_screenshot_dir(app: &crate::ProfileApp) -> PathBuf {
     bond_level_up_screenshot_dir_in_root(&profile_data_dir(app))
 }
 

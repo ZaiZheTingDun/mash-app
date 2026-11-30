@@ -62,7 +62,7 @@ impl BattleRunPermission {
 
 #[tauri::command]
 pub(crate) async fn get_mcp_server_status(
-    state: tauri::State<'_, McpServerState>,
+    state: crate::ProfileState<McpServerState>,
 ) -> Result<McpServerStatus, String> {
     let running = state.0.lock().await;
     match running.as_ref() {
@@ -73,11 +73,14 @@ pub(crate) async fn get_mcp_server_status(
 
 #[tauri::command]
 pub(crate) async fn start_mcp_server(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, McpServerState>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<McpServerState>,
     allow_battle_runs: bool,
 ) -> Result<McpServerStatus, String> {
     let mut running = state.0.lock().await;
+    if app.state::<crate::device_operation::DeviceOperationCoordinator>().is_closing() {
+        return Err("当前账号窗口正在关闭".into());
+    }
     if let Some(server) = running.as_ref() {
         return server.status();
     }
@@ -111,7 +114,7 @@ pub(crate) async fn start_mcp_server(
 
 #[tauri::command]
 pub(crate) async fn set_mcp_battle_permission(
-    state: tauri::State<'_, McpServerState>,
+    state: crate::ProfileState<McpServerState>,
     allow_battle_runs: bool,
 ) -> Result<McpServerStatus, String> {
     let running = state.0.lock().await;
@@ -122,7 +125,7 @@ pub(crate) async fn set_mcp_battle_permission(
 
 #[tauri::command]
 pub(crate) async fn stop_mcp_server(
-    state: tauri::State<'_, McpServerState>,
+    state: crate::ProfileState<McpServerState>,
 ) -> Result<McpServerStatus, String> {
     let mut running = state.0.lock().await;
     if let Some(server) = running.take() {
@@ -136,15 +139,15 @@ pub(crate) async fn stop_mcp_server(
 
 #[tauri::command]
 pub(crate) async fn copy_mcp_client_config(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, McpServerState>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<McpServerState>,
     part: Option<McpClientConfigPart>,
 ) -> Result<(), String> {
     let config = {
         let running = state.0.lock().await;
         let server = running.as_ref().ok_or("MCP 服务尚未开启")?;
-        let profile = app.state::<crate::profiles::Profile>().id;
-        let original = app.state::<crate::profiles::Profiles>().default_profile()?.id;
+        let profile = app.id();
+        let original = app.global().state::<crate::profiles::Profiles>().default_profile()?.id;
         part.unwrap_or_default()
             .clipboard_text(&server.endpoint, &server.token, &codex_server_name(profile, original))
     };

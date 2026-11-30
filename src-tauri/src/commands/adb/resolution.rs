@@ -81,8 +81,8 @@ fn reset_result(
 
 #[tauri::command]
 pub(crate) async fn get_device_resolution(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
 ) -> Result<DeviceResolutionStatus, String> {
     let serial = selected_serial(state.lock().unwrap().selected_adb_serial.as_deref(), None)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -95,10 +95,10 @@ pub(crate) async fn get_device_resolution(
 
 #[tauri::command]
 pub(crate) async fn reset_device_resolution(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
-    coordinator: tauri::State<'_, DeviceOperationCoordinator>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    coordinator: crate::ProfileState<DeviceOperationCoordinator>,
     serial: String,
 ) -> Result<DeviceResolutionResetResult, String> {
     let serial = selected_serial(

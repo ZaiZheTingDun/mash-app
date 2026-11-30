@@ -326,7 +326,7 @@ fn resolve_skill_targeting_entry(
     })
 }
 
-fn servant_skill_maps(app: &tauri::AppHandle, servant_id: u32) -> Option<Arc<ServantSkillMaps>> {
+fn servant_skill_maps(app: &crate::ProfileApp, servant_id: u32) -> Option<Arc<ServantSkillMaps>> {
     static CACHE: OnceLock<Mutex<HashMap<u32, Arc<ServantSkillMaps>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     {
@@ -356,7 +356,7 @@ fn servant_skill_maps(app: &tauri::AppHandle, servant_id: u32) -> Option<Arc<Ser
 /// Derived skill maps are cached by `servant_id`; raw JSON is discarded after extraction.
 #[tauri::command]
 pub(crate) fn get_skill_icon_paths(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     servant_id: u32,
     variant_key: String,
 ) -> Result<[SkillIconEntry; 3], String> {
@@ -402,7 +402,7 @@ pub(crate) fn get_skill_icon_paths(
 
 #[tauri::command]
 pub(crate) fn get_servant_skill_targeting(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     servant_id: u32,
     variant_key: String,
 ) -> Result<Vec<SkillTargetingEntry>, String> {
@@ -429,7 +429,7 @@ pub(crate) fn get_servant_skill_targeting(
 
 #[tauri::command]
 pub(crate) fn get_servant_skill_selection(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     servant_id: u32,
     variant_key: String,
 ) -> Result<Vec<SkillSelectionEntry>, String> {

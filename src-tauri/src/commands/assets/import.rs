@@ -347,11 +347,10 @@ pub(crate) fn import_asset_bundles_from_zip_paths(
 
 #[tauri::command]
 pub(crate) async fn pick_asset_bundle(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
 ) -> Result<Option<Vec<String>>, String> {
     let picked = app
-        .dialog()
-        .file()
+        .file_dialog()
         .add_filter("ZIP", &["zip"])
         .set_title("选择素材包或升级包（可多选升级包）")
         .blocking_pick_files();
@@ -371,9 +370,9 @@ pub(crate) async fn pick_asset_bundle(
 
 #[tauri::command]
 pub(crate) async fn import_asset_bundle(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     zip_paths: Vec<String>,
-    cancel_state: tauri::State<'_, Arc<ResourceDownloadCancelState>>,
+    cancel_state: crate::ProfileState<Arc<ResourceDownloadCancelState>>,
 ) -> Result<AssetBundleImportResult, String> {
     let zip_paths: Vec<_> = zip_paths.into_iter().map(PathBuf::from).collect();
     if zip_paths.iter().any(|path| !path.is_file()) {

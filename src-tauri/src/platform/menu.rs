@@ -1,7 +1,7 @@
 //! Native menu layout and platform conventions.
 
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::Emitter;
+use tauri::Manager;
 
 const CHECK_FOR_UPDATE_MENU_ID: &str = "check-for-update";
 const CHECK_FOR_UPDATE_EVENT: &str = "updater-check-requested";
@@ -16,7 +16,7 @@ const DEVICE_RESOLUTION_EVENT: &str = "device-resolution-requested";
 const PACKET_CAPTURE_MENU_ID: &str = "packet-capture";
 const PACKET_CAPTURE_EVENT: &str = "packet-capture-requested";
 
-pub(crate) fn configure_app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
+pub(crate) fn configure_app_menu(app: &tauri::App) -> tauri::Result<()> {
     // Windows puts these actions in the webview's compact titlebar menu.
     if cfg!(target_os = "windows") {
         return Ok(());
@@ -184,19 +184,24 @@ pub(crate) fn configure_app_menu<R: tauri::Runtime>(app: &tauri::App<R>) -> taur
     )?;
 
     app.set_menu(menu)?;
+    #[cfg(target_os = "macos")]
+    window_menu.set_as_windows_menu_for_nsapp()?;
     app.on_menu_event(|app, event| {
+        let Some(profile) = app.state::<crate::profiles::windows::ProfileWindows>().focused(app) else {
+            return;
+        };
         if event.id() == CHECK_FOR_UPDATE_MENU_ID {
-            let _ = app.emit(CHECK_FOR_UPDATE_EVENT, ());
+            let _ = profile.emit(CHECK_FOR_UPDATE_EVENT, ());
         } else if event.id() == SELF_CHECK_MENU_ID {
-            let _ = app.emit(SELF_CHECK_EVENT, ());
+            let _ = profile.emit(SELF_CHECK_EVENT, ());
         } else if event.id() == RESOURCE_MANAGER_MENU_ID {
-            let _ = app.emit(RESOURCE_MANAGER_EVENT, ());
+            let _ = profile.emit(RESOURCE_MANAGER_EVENT, ());
         } else if event.id() == SAVE_ADB_SCREENSHOT_MENU_ID {
-            let _ = app.emit(SAVE_ADB_SCREENSHOT_EVENT, ());
+            let _ = profile.emit(SAVE_ADB_SCREENSHOT_EVENT, ());
         } else if event.id() == DEVICE_RESOLUTION_MENU_ID {
-            let _ = app.emit(DEVICE_RESOLUTION_EVENT, ());
+            let _ = profile.emit(DEVICE_RESOLUTION_EVENT, ());
         } else if event.id() == PACKET_CAPTURE_MENU_ID {
-            let _ = app.emit(PACKET_CAPTURE_EVENT, ());
+            let _ = profile.emit(PACKET_CAPTURE_EVENT, ());
         }
     });
     Ok(())

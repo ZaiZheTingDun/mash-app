@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 pub(crate) mod debug_preferences;
+pub(crate) mod runtime;
 pub(crate) mod shared_resources;
 pub(crate) mod shutdown;
 pub(crate) mod windows;
@@ -219,11 +220,14 @@ pub(crate) fn create_profile(
 
 #[tauri::command]
 pub(crate) fn rename_profile(
+    app: tauri::AppHandle,
     profiles: tauri::State<'_, Profiles>,
     id: Uuid,
     name: String,
 ) -> Result<Profile, String> {
-    profiles.rename(id, name)
+    let profile = profiles.rename(id, name)?;
+    windows::refresh_title(&app, id);
+    Ok(profile)
 }
 
 #[cfg(test)]
