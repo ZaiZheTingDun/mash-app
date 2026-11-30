@@ -166,10 +166,8 @@ pub struct Runner {
     /// disk; CE verification is silently skipped in that case so the
     /// existing flow (pick first OCR match) still works.
     ce_assets_dir: Option<PathBuf>,
-    /// Selected Mystic Code outfit icon used to verify the TeamConfirm page
-    /// before the quest-start tap. This is resolved with the persisted global
-    /// gender setting when the runner starts.
-    mystic_code_item_template: Option<PathBuf>,
+    /// Available outfit icons of both genders for the selected Mystic Code.
+    mystic_code_item_templates: Vec<PathBuf>,
     /// Game server this run targets (JP/CN). Forwarded to
     /// `load_servant_metadata` so the cached `support_meta.name` /
     /// `np_names` come out in the right language for the OCR model the
@@ -253,7 +251,7 @@ impl Runner {
         frame_size: Option<(u32, u32)>,
         assets_dir: Option<PathBuf>,
         ce_assets_dir: Option<PathBuf>,
-        mystic_code_item_template: Option<PathBuf>,
+        mystic_code_item_templates: Vec<PathBuf>,
         server: Server,
         sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
         run_recorder: Option<BattleRunRecorder>,
@@ -289,7 +287,7 @@ impl Runner {
             frame_h,
             assets_dir,
             ce_assets_dir,
-            mystic_code_item_template,
+            mystic_code_item_templates,
             server,
             team_changed: false,
             support_selected: false,
