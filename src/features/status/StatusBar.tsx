@@ -868,7 +868,8 @@ export function StatusBar({
       })
       .catch((err) => {
         onLogEntry?.(`ADB 链接重置失败: ${String(err)}`);
-        setStatus({ connected: false, deviceName: null });
+        // A rejected request never starts the reset worker. A completed reset
+        // reports its result via adb-reset-status and triggers a fresh poll.
         setResettingAdb(false);
       });
   }, [onLogEntry, onOperationLogOpenChange, pollAdb]);
