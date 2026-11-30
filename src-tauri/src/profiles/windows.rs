@@ -443,6 +443,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn updater_capability_covers_both_account_window_labels() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../../capabilities/desktop.json")).unwrap();
+        assert_eq!(
+            capability["windows"],
+            serde_json::json!(["main", "profile-*"])
+        );
+        assert_eq!(
+            capability["permissions"],
+            serde_json::json!(["updater:default"])
+        );
+    }
+
+    #[test]
     fn existing_window_gets_a_focus_request_while_other_profiles_can_open() {
         let root = tempfile::tempdir().unwrap();
         let id = Uuid::new_v4();
