@@ -1,8 +1,8 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Pencil1Icon, TrashIcon } from "@radix-ui/react-icons";
 import { AlertDialog, Box, Button, Dialog, Flex, Heading, IconButton, Select, Text, TextField } from "@radix-ui/themes";
 import { AddRowTrigger } from "../../components/common/AddRowTrigger";
-import { invoke } from "../../tauri";
+import { invoke, listen } from "../../tauri";
 import type { Profile } from "../../types/profile";
 import type { Server } from "../../types/server";
 
@@ -16,17 +16,44 @@ export function SettingsProfilesPage() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const profilesRequest = useRef(0);
+
+  const refreshProfiles = useCallback(async () => {
+    const request = ++profilesRequest.current;
+    const entries = (await invoke<Profile[]>("list_profiles")) ?? [];
+    if (request !== profilesRequest.current) return;
+    setProfiles(entries);
+    setDraft((current) => {
+      if (current?.kind !== "delete") return current;
+      const profile = entries.find(({ id }) => id === current.profile.id);
+      if (!profile) return null;
+      if (profile.name === current.profile.name) return current;
+      return { kind: "delete", profile, confirmation: "" };
+    });
+  }, []);
 
   useEffect(() => {
     let alive = true;
-    void invoke<Profile[]>("list_profiles").then((entries) => {
-      if (alive) setProfiles(entries ?? []);
-    }).catch((reason: unknown) => { if (alive) setError(String(reason)); });
+    const reload = () => {
+      if (!alive) return;
+      void refreshProfiles().catch((reason: unknown) => {
+        if (alive) setError(String(reason));
+      });
+    };
+    const subscription = listen("profiles-changed", reload);
+    void subscription.then(reload, (reason: unknown) => {
+      console.error(reason);
+      reload();
+    });
     void invoke<Profile>("current_profile").then((profile) => {
       if (alive && profile) setCurrentServer(profile.server);
     }).catch(console.error);
-    return () => { alive = false; };
-  }, []);
+    return () => {
+      alive = false;
+      profilesRequest.current += 1;
+      void subscription.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, [refreshProfiles]);
 
   const edit = (next: Draft | null) => {
     setDraft(next);
@@ -45,7 +72,11 @@ export function SettingsProfilesPage() {
           await invoke<Profile>("rename_profile", { id: draft.id, name: draft.name });
           break;
         case "delete":
-          await invoke("delete_profile", { id: draft.profile.id, confirmation: draft.confirmation });
+          await invoke("delete_profile", { id: draft.profile.id, confirmation: draft.confirmation })
+            .catch(async (reason: unknown) => {
+              await refreshProfiles().catch(console.error);
+              throw reason;
+            });
           break;
         case "create": {
           const created = await invoke<Profile>("create_profile", { name: draft.name, server: draft.server });
@@ -57,7 +88,7 @@ export function SettingsProfilesPage() {
         }
       }
       setDraft(null);
-      setProfiles(await invoke<Profile[]>("list_profiles"));
+      await refreshProfiles();
     } catch (reason) {
       setError(String(reason));
     } finally {

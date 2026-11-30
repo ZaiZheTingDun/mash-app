@@ -1,7 +1,8 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { renderWithTheme } from "../../../test/renderWithTheme";
 import type { Profile } from "../../../types/profile";
 import { SettingsProfilesPage } from "../SettingsProfilesPage";
@@ -12,7 +13,7 @@ const secondary: Profile = { id: "cn-alt", name: "国服小号", server: "CN" };
 function mockProfiles(openError?: string) {
   let profiles = [current, secondary];
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    const payload = args as Pick<Profile, "id" | "name" | "server">;
+    const payload = args as Pick<Profile, "id" | "name" | "server"> & { confirmation?: string };
     switch (command) {
       case "current_profile": return profiles[0];
       case "list_profiles": return profiles;
@@ -30,6 +31,9 @@ function mockProfiles(openError?: string) {
         return created;
       }
       case "delete_profile":
+        if (profiles.find((profile) => profile.id === payload.id)?.name !== payload.confirmation) {
+          throw "输入的名称与当前账号配置不一致";
+        }
         profiles = profiles.filter((profile) => profile.id !== payload.id);
         return null;
       case "open_profile":
@@ -40,7 +44,10 @@ function mockProfiles(openError?: string) {
 }
 
 describe("SettingsProfilesPage", () => {
-  beforeEach(() => mockProfiles());
+  beforeEach(() => {
+    mockProfiles();
+    vi.mocked(listen).mockImplementation(async () => () => {});
+  });
 
   it("replaces the chosen account name and action in place while renaming", async () => {
     const user = userEvent.setup();
@@ -99,6 +106,42 @@ describe("SettingsProfilesPage", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "编辑 国服小号" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "编辑 国服主号" })).toBeVisible();
+  });
+
+  it.each([true, false])("lets the user confirm deletion after a rename in another window (event received: %s)", async (eventReceived) => {
+    let notify: () => void = () => { throw new Error("profile listener was not registered"); };
+    vi.mocked(listen).mockImplementation(async (event, handler) => {
+      if (event === "profiles-changed") {
+        notify = () => handler({ event, id: 0, payload: null });
+      }
+      return () => {};
+    });
+    const user = userEvent.setup();
+    renderWithTheme(<SettingsProfilesPage />);
+
+    await user.click(await screen.findByRole("button", { name: "删除 国服小号" }));
+    const dialog = within(screen.getByRole("alertdialog", { name: "删除账号配置" }));
+    const confirmation = dialog.getByRole("textbox", { name: "确认配置名称" });
+    const remove = dialog.getByRole("button", { name: "确认删除" });
+    await user.type(confirmation, secondary.name);
+    expect(remove).toBeEnabled();
+
+    await act(async () => {
+      await invoke("rename_profile", { id: secondary.id, name: "国服二号" });
+      if (eventReceived) notify();
+    });
+    if (!eventReceived) {
+      await user.click(remove);
+      expect(await dialog.findByRole("alert")).toHaveTextContent("输入的名称与当前账号配置不一致");
+    }
+
+    expect(await dialog.findByText(/请输入「国服二号」/)).toBeVisible();
+    expect(confirmation).toHaveValue("");
+    expect(remove).toBeDisabled();
+    await user.type(confirmation, "国服二号");
+    await user.click(remove);
+    expect(invoke).toHaveBeenCalledWith("delete_profile", { id: secondary.id, confirmation: "国服二号" });
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("keeps the creation dialog and its draft visible if the name is already in use", async () => {

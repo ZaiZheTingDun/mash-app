@@ -1,6 +1,6 @@
 //! Native account windows and the single desktop application instance.
 
-use super::{runtime::ProfileRuntime, Profile, Profiles};
+use super::{runtime::ProfileRuntime, Profile, Profiles, PROFILES_CHANGED};
 use crate::storage::{open_lock_file, write_bytes_atomic, write_json_atomic};
 use crate::ProfileApp;
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,7 @@ use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use uuid::Uuid;
 
 pub(crate) const APPLICATION_INSTANCE_DIR: &str = "desktop-instance";
@@ -300,7 +300,9 @@ pub(crate) async fn delete_profile(
         let windows = app.state::<ProfileWindows>();
         let _opening = windows.open_gate.lock().unwrap();
         let root = crate::paths::app_data_dir(&app);
-        delete_closed_profile(&app.state::<Profiles>(), &root, id, &confirmation)
+        delete_closed_profile(&app.state::<Profiles>(), &root, id, &confirmation)?;
+        let _ = app.emit(PROFILES_CHANGED, ());
+        Ok(())
     })
     .await
     .map_err(|error| error.to_string())?

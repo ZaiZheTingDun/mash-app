@@ -2,6 +2,7 @@ use crate::storage::{create_json_atomic, open_lock_file, read_json_or_default, w
 use crate::Server;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use tauri::Emitter;
 use uuid::Uuid;
 
 #[cfg(test)]
@@ -13,6 +14,7 @@ pub(crate) mod shutdown;
 pub(crate) mod windows;
 
 pub(crate) const STARTUP_LOCK_FILE: &str = ".profile-startup.lock";
+const PROFILES_CHANGED: &str = "profiles-changed";
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -267,11 +269,14 @@ pub(crate) fn list_profiles(profiles: tauri::State<'_, Profiles>) -> Result<Vec<
 
 #[tauri::command]
 pub(crate) fn create_profile(
+    app: tauri::AppHandle,
     profiles: tauri::State<'_, Profiles>,
     name: String,
     server: Server,
 ) -> Result<Profile, String> {
-    profiles.create(name, server)
+    let profile = profiles.create(name, server)?;
+    let _ = app.emit(PROFILES_CHANGED, ());
+    Ok(profile)
 }
 
 #[tauri::command]
@@ -283,6 +288,7 @@ pub(crate) fn rename_profile(
 ) -> Result<Profile, String> {
     let profile = profiles.rename(id, name)?;
     windows::refresh_title(&app, id);
+    let _ = app.emit(PROFILES_CHANGED, ());
     Ok(profile)
 }
 
