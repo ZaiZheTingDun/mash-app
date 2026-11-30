@@ -1,7 +1,7 @@
 //! Native account windows and the single desktop application instance.
 
 use super::{runtime::ProfileRuntime, Profile, Profiles, PROFILES_CHANGED};
-use crate::storage::{open_lock_file, write_bytes_atomic, write_json_atomic};
+use crate::storage::{open_lock_file, write_json_atomic};
 use crate::ProfileApp;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
 pub(crate) const APPLICATION_INSTANCE_DIR: &str = "desktop-instance";
@@ -29,23 +30,9 @@ fn try_claim(directory: &Path) -> Result<Option<File>, String> {
     }
 }
 
-fn request_focus(directory: &Path) -> Result<(), String> {
-    let request = Uuid::new_v4().to_string();
-    write_bytes_atomic(
-        &directory.join("focus"),
-        request.as_bytes(),
-        "账号窗口激活请求",
-    )
-}
-
 pub(crate) fn claim(root: &Path, id: Uuid) -> Result<Option<File>, String> {
     let _update = super::shared_resources::reserve_window_start(root)?;
-    let directory = window_directory(root, id);
-    let window = try_claim(&directory)?;
-    if window.is_none() {
-        request_focus(&directory)?;
-    }
-    Ok(window)
+    try_claim(&window_directory(root, id))
 }
 
 pub(crate) fn startup_profile_arg(
@@ -165,10 +152,12 @@ impl ProfileWindows {
             return focus(&window).map_err(|error| error.to_string());
         }
         let root = crate::paths::app_data_dir(app);
-        let Some(lease) = claim(&root, profile.id)? else {
-            // An older Mash process can still own the profile during an upgrade.
-            return Ok(());
-        };
+        let lease = claim(&root, profile.id)?.ok_or_else(|| {
+            format!(
+                "账号配置「{}」正由另一个 Mash 进程使用，请关闭对应窗口后重试",
+                profile.name
+            )
+        })?;
         let runtime = Arc::new(ProfileRuntime::load(
             &profile,
             profiles.data_root(profile.id)?.0,
@@ -355,6 +344,18 @@ pub(crate) fn open_requested(app: &tauri::AppHandle, profile: Option<Uuid>) -> R
     windows.open(app, profile)
 }
 
+pub(crate) fn report_open_error(
+    app: &tauri::AppHandle,
+    error: String,
+    on_close: impl FnOnce(bool) + Send + 'static,
+) {
+    eprintln!("[profile] {error}");
+    app.dialog()
+        .message(error)
+        .title("打开 Mash 窗口失败")
+        .show(on_close);
+}
+
 pub(crate) fn close_account_windows(app: &ProfileApp) {
     let windows = app.global().state::<ProfileWindows>();
     let _opening = windows.open_gate.lock().unwrap();
@@ -368,14 +369,12 @@ pub(crate) fn close_account_windows(app: &ProfileApp) {
 
 #[derive(Deserialize, Serialize)]
 struct OpenRequest {
-    request_id: Uuid,
     profile: Option<Uuid>,
 }
 
 pub(crate) struct ApplicationInstance {
     _lease: File,
-    request_path: PathBuf,
-    last_request: Option<Uuid>,
+    request_directory: PathBuf,
 }
 
 pub(crate) fn claim_application(
@@ -383,30 +382,53 @@ pub(crate) fn claim_application(
     profile: Option<Uuid>,
 ) -> Result<Option<ApplicationInstance>, String> {
     let directory = root.join(APPLICATION_INSTANCE_DIR);
-    let request_path = directory.join("open.json");
-    let last_request = read_request(&request_path).map(|request| request.request_id);
+    let request_directory = directory.join("open-requests");
     match try_claim(&directory)? {
         Some(lease) => Ok(Some(ApplicationInstance {
             _lease: lease,
-            request_path,
-            last_request,
+            request_directory,
         })),
         None => {
-            write_json_atomic(
-                &request_path,
-                &OpenRequest {
-                    request_id: Uuid::new_v4(),
-                    profile,
-                },
-                "Mash 窗口请求",
-            )?;
+            let path = request_directory.join(format!("{}.json", Uuid::new_v4()));
+            write_json_atomic(&path, &OpenRequest { profile }, "Mash 窗口请求")?;
             Ok(None)
         }
     }
 }
 
-fn read_request(path: &Path) -> Option<OpenRequest> {
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
+fn handle_open_requests(
+    directory: &Path,
+    mut open: impl FnMut(Option<Uuid>) -> Result<(), String>,
+    mut report_error: impl FnMut(String),
+) -> std::io::Result<()> {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json")
+            || !entry.file_type()?.is_file()
+        {
+            continue;
+        }
+        let result = (|| {
+            let bytes =
+                fs::read(&path).map_err(|error| format!("读取 Mash 窗口请求失败：{error}"))?;
+            let request: OpenRequest = serde_json::from_slice(&bytes)
+                .map_err(|error| format!("Mash 窗口请求格式无效：{error}"))?;
+            open(request.profile)
+        })();
+        if let Err(error) = fs::remove_file(&path) {
+            eprintln!("[profile] 清理 Mash 窗口请求失败：{error}");
+        }
+        if let Err(error) = result {
+            report_error(error);
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn watch_application(
@@ -414,8 +436,7 @@ pub(crate) fn watch_application(
     instance: ApplicationInstance,
     root: PathBuf,
 ) {
-    let path = instance.request_path.clone();
-    let mut handled = instance.last_request;
+    let directory = instance.request_directory.clone();
     app.manage(instance);
     let app = app.clone();
     let mut resources = super::shared_resources::ResourceChanges::new(root);
@@ -424,18 +445,18 @@ pub(crate) fn watch_application(
         loop {
             interval.tick().await;
             resources.refresh(&app);
-            if let Some(request) =
-                read_request(&path).filter(|request| handled != Some(request.request_id))
-            {
-                handled = Some(request.request_id);
-                let app = app.clone();
-                let _ = tauri::async_runtime::spawn_blocking(move || {
-                    if let Err(error) = open_requested(&app, request.profile) {
-                        eprintln!("[profile] {error}");
-                    }
-                })
-                .await;
-            }
+            let app = app.clone();
+            let directory = directory.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                if let Err(error) = handle_open_requests(
+                    &directory,
+                    |profile| open_requested(&app, profile),
+                    |error| report_open_error(&app, error, |_| {}),
+                ) {
+                    eprintln!("[profile] 读取 Mash 窗口请求队列失败：{error}");
+                }
+            })
+            .await;
         }
     });
 }
@@ -459,12 +480,11 @@ mod tests {
     }
 
     #[test]
-    fn existing_window_gets_a_focus_request_while_other_profiles_can_open() {
+    fn a_foreign_window_lease_does_not_prevent_other_profiles_from_opening() {
         let root = tempfile::tempdir().unwrap();
         let id = Uuid::new_v4();
         let first = claim(root.path(), id).unwrap().unwrap();
         assert!(claim(root.path(), id).unwrap().is_none());
-        assert!(window_directory(root.path(), id).join("focus").is_file());
         assert!(claim(root.path(), Uuid::new_v4()).unwrap().is_some());
         drop(first);
         assert!(claim(root.path(), id).unwrap().is_some());
@@ -499,18 +519,37 @@ mod tests {
     }
 
     #[test]
-    fn another_launch_passes_its_profile_to_the_single_application() {
+    fn pending_launches_each_reach_the_application_even_if_the_owner_restarts() {
         let root = tempfile::tempdir().unwrap();
         let initial = claim_application(root.path(), None).unwrap().unwrap();
-        let second = Uuid::new_v4();
-        assert!(claim_application(root.path(), Some(second))
-            .unwrap()
-            .is_none());
-        let request = read_request(&initial.request_path).unwrap();
-        assert_eq!(request.profile, Some(second));
-        assert_ne!(initial.last_request, Some(request.request_id));
+        let [first, second] = [Uuid::new_v4(), Uuid::new_v4()];
+        std::thread::scope(|scope| {
+            for id in [first, second] {
+                let path = root.path();
+                scope.spawn(move || assert!(claim_application(path, Some(id)).unwrap().is_none()));
+            }
+        });
         drop(initial);
         let restarted = claim_application(root.path(), None).unwrap().unwrap();
-        assert_eq!(restarted.last_request, Some(request.request_id));
+        let mut opened = Vec::new();
+        let mut errors = Vec::new();
+        for _ in 0..2 {
+            handle_open_requests(
+                &restarted.request_directory,
+                |id| {
+                    opened.push(id.unwrap());
+                    if id == Some(first) {
+                        return Err("账号窗口占用，请稍后重试".into());
+                    }
+                    Ok(())
+                },
+                |error| errors.push(error),
+            )
+            .unwrap();
+        }
+        assert_eq!(opened.len(), 2);
+        assert!(opened.contains(&first));
+        assert!(opened.contains(&second));
+        assert_eq!(errors, ["账号窗口占用，请稍后重试"]);
     }
 }

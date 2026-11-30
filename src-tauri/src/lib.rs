@@ -71,10 +71,21 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(move |app| {
             let data_root = paths::app_data_dir(app.handle());
-            let Some(instance) = profiles::windows::claim_application(&data_root, requested_profile)
-                .map_err(std::io::Error::other)? else {
-                app.handle().exit(0);
-                return Ok(());
+            let report_open_error = |error| {
+                let handle = app.handle().clone();
+                profiles::windows::report_open_error(app.handle(), error, move |_| handle.exit(1));
+            };
+            let instance = match profiles::windows::claim_application(&data_root, requested_profile)
+            {
+                Ok(Some(instance)) => instance,
+                Ok(None) => {
+                    app.handle().exit(0);
+                    return Ok(());
+                }
+                Err(error) => {
+                    report_open_error(error);
+                    return Ok(());
+                }
             };
             let (profiles, migration) = profiles::prepare_startup(app.handle(), &data_root)
                 .map_err(std::io::Error::other)?;
@@ -84,10 +95,8 @@ pub fn run() {
             commands::catalog::initialize_catalogs(paths::app_assets_dir(app.handle()));
             platform::configure_app_menu(app)?;
             refresh_asset_protocol_scope(app.handle())?;
-            profiles::windows::open_requested(app.handle(), requested_profile)
-                .map_err(std::io::Error::other)?;
-            if app.webview_windows().is_empty() {
-                app.handle().exit(0);
+            if let Err(error) = profiles::windows::open_requested(app.handle(), requested_profile) {
+                report_open_error(error);
                 return Ok(());
             }
             profiles::windows::watch_application(app.handle(), instance, data_root);
