@@ -27,7 +27,7 @@ CI 的 runtime 下载、产物回读、通道和直接下载入口校验统一�
 
 ### Beta 自动发布
 
-合并到 `main` 后，[App release](../.github/workflows/app-release.yml) 会按对应的提交排队构建 Mash Beta。版本号在该提交的 App 版本后直接加上 `-beta.<GitHub Actions 运行编号>`，例如 `0.33.0-beta.148`。无需准备 Beta 更新说明或合并版本同步 PR。
+合并到 `main` 后，[App release](../.github/workflows/app-release.yml) 会按对应的提交排队构建 Mash Beta。如果推送只改动了 `docs/` 下的文件或 `.md`、`.mdx` 文档，流水线会跳过 Beta 构建和发布。版本号在该提交的 App 版本后直接加上 `-beta.<GitHub Actions 运行编号>`，例如 `0.33.0-beta.148`。无需准备 Beta 更新说明或合并版本同步 PR。
 
 Windows x64 和 macOS Apple Silicon 都通过现有的测试、CV runtime 兼容性检查和更新包签名校验后，流水线创建 `beta/v<version>` 标签和 GitHub 预发行版。首次从预发行版下载安装，后续由 Beta 检查 `releases/beta/latest.json`。Beta 图标在 Mash 原图上叠加 `BETA` 标记，并使用独立的 App 标识和数据目录。首次启动时需要单独下载资源和 CV runtime。
 

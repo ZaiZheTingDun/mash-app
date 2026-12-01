@@ -38,6 +38,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
+      docs_only: ${{ steps.beta_changes.outputs.docs_only }}
       source_sha: ${{ steps.plan.outputs.source_sha }}
       tooling_sha: ${{ steps.plan.outputs.tooling_sha }}
       app_version: ${{ steps.plan.outputs.app_version }}
@@ -51,13 +52,30 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check whether this push needs a Beta release
+        id: beta_changes
+        if: github.event_name == 'push'
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          if git diff --quiet --no-renames "$BEFORE_SHA" "$AFTER_SHA" -- \
+            ':(top,exclude)docs/' ':(top,glob,exclude)**/*.md' ':(top,glob,exclude)**/*.mdx'; then
+            echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+            echo 'Beta build skipped because the push has no changes outside documentation.' >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$?" -ne 1 ]; then
+            echo '::warning::Could not compare the push commits. Continuing with the Beta release.'
+          fi
       - uses: actions/setup-node@v4
+        if: steps.beta_changes.outputs.docs_only != 'true'
         with:
           node-version: 22
       - name: Check release helpers
+        if: steps.beta_changes.outputs.docs_only != 'true'
         run: node --experimental-strip-types --test scripts/__tests__/*.test.mjs scripts/__tests__/*.test.ts
       - name: Resolve source and validate the release plan
         id: plan
+        if: steps.beta_changes.outputs.docs_only != 'true'
         env:
           SOURCE_REF: ${{ github.event_name == 'push' && github.sha || inputs.source_ref }}
           APP_VERSION: ${{ inputs.app_version }}
@@ -75,6 +93,7 @@ jobs:
 
   prepare:
     needs: plan
+    if: needs.plan.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: app-release-build
