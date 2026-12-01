@@ -178,10 +178,21 @@ struct Inner {
     interrupted_owner: Option<crate::device_operation::OperationCancellation>,
     api_key: Option<String>,
     session: Option<crate::device_operation::CaptureSessionLease>,
+    watch_polls: usize,
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct ResponseStore(Arc<Mutex<Inner>>);
+
+pub(crate) struct ResponseWatchPoll {
+    store: ResponseStore,
+}
+
+impl Drop for ResponseWatchPoll {
+    fn drop(&mut self) {
+        self.store.0.lock().unwrap().watch_polls -= 1;
+    }
+}
 
 impl ResponseStore {
     pub(crate) fn snapshot(&self) -> ResponseState {
@@ -192,6 +203,21 @@ impl ResponseStore {
         let inner = self.0.lock().unwrap();
         (inner.generation == generation && inner.state.phase == ResponsePhase::Waiting)
             .then(|| Duration::from_millis(inner.state.retry_after_ms))
+    }
+
+    pub(crate) fn begin_watch_poll(&self, generation: u64) -> Option<ResponseWatchPoll> {
+        let mut inner = self.0.lock().unwrap();
+        if inner.generation != generation || inner.state.phase != ResponsePhase::Waiting {
+            return None;
+        }
+        inner.watch_polls += 1;
+        Some(ResponseWatchPoll {
+            store: self.clone(),
+        })
+    }
+
+    pub(crate) fn has_watch_polls(&self) -> bool {
+        self.0.lock().unwrap().watch_polls != 0
     }
 
     pub(crate) fn ensure_client_selection_allowed(&self) -> Result<(), String> {

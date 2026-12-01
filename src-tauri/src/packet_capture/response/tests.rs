@@ -48,6 +48,38 @@ fn stopping_one_profile_does_not_stop_another_and_ownership_survives_a_failed_st
 }
 
 #[test]
+fn abandoning_a_failed_stop_invalidates_the_watcher_and_drains_its_current_poll() {
+    use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator};
+
+    let coordinator = DeviceOperationCoordinator::default();
+    let start = coordinator
+        .reserve(DeviceOperation::StartPacketCapture)
+        .unwrap();
+    let store = ResponseStore::default();
+    let generation = store.begin_session(
+        Server::Cn,
+        "device".into(),
+        Baseline::default(),
+        None,
+        false,
+        Some(start.begin_capture_session().unwrap()),
+    );
+    drop(start);
+    assert!(coordinator.begin_close());
+    assert!(store.stop_using(|_| Err("设备离线".into())).is_err());
+    assert!(!coordinator.is_drained());
+    let poll = store.begin_watch_poll(generation).unwrap();
+
+    store.reset();
+    assert!(coordinator.is_drained());
+    assert!(store.watch_delay(generation).is_none());
+    assert!(store.begin_watch_poll(generation).is_none());
+    assert!(store.has_watch_polls());
+    drop(poll);
+    assert!(!store.has_watch_polls());
+}
+
+#[test]
 fn session_key_is_used_for_polling_and_stop_and_is_never_serialized() {
     let store = ResponseStore::default();
     store.begin_authenticated(

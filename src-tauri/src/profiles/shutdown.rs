@@ -60,12 +60,15 @@ fn request(app: crate::ProfileApp) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let responses = app.state::<ResponseStore>().inner().clone();
+            let mut abandon_capture = false;
             // A start command may still be publishing its runner handle when
             // close is requested. Signal it again until its lease is released.
             loop {
                 automation::stop_all_for_profile(&app);
-                if coordinator.capture_needs_stop()
-                    || (coordinator.is_drained() && responses.interrupted_stop_target().is_some())
+                if !abandon_capture
+                    && (coordinator.capture_needs_stop()
+                        || (coordinator.is_drained()
+                            && responses.interrupted_stop_target().is_some()))
                 {
                     if let Err(error) = packet_capture::stop_packet_capture(app.clone()).await {
                         let message = format!("未能确认当前账号的抓包已停止。{error}");
@@ -93,10 +96,16 @@ fn request(app: crate::ProfileApp) {
                             app.state::<SharedResourceWork>().set_closing(false);
                             return;
                         }
-                        break;
+                        // Invalidate the old watcher without claiming Reqable stopped.
+                        // An in-flight poll still owns its lease until its work ends.
+                        responses.reset();
+                        abandon_capture = true;
                     }
                 }
-                if coordinator.is_drained() && !app.state::<SharedResourceWork>().is_busy() {
+                if coordinator.is_drained()
+                    && !responses.has_watch_polls()
+                    && !app.state::<SharedResourceWork>().is_busy()
+                {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;

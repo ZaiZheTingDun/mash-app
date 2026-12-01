@@ -362,12 +362,13 @@ fn watch_profile_response(app: crate::ProfileApp, generation: u64) {
     let history = app.state::<Arc<HistoryStore>>().inner().clone();
     let adb_path = crate::adb::resolve_adb_path(&app);
     tauri::async_runtime::spawn(async move {
-        while responses.watch_delay(generation).is_some() {
+        while let Some(watch_poll) = responses.begin_watch_poll(generation) {
             let responses = responses.clone();
             let history = history.clone();
             let adb_path = adb_path.clone();
             let app = app.clone();
             let poll = tauri::async_runtime::spawn_blocking(move || {
+                let _watch_poll = watch_poll;
                 let capture = responses.poll(generation, &adb_path, &mut |message| {
                     operation_log::emit_debug(&app, operation_log::DebugSource::App, message);
                 });
