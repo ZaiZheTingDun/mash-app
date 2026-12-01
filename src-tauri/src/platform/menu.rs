@@ -3,6 +3,7 @@
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::Manager;
 
+const QUIT_MENU_ID: &str = "quit-mash";
 const CHECK_FOR_UPDATE_MENU_ID: &str = "check-for-update";
 const CHECK_FOR_UPDATE_EVENT: &str = "updater-check-requested";
 const SELF_CHECK_MENU_ID: &str = "self-check";
@@ -31,6 +32,14 @@ pub(crate) fn configure_app_menu(app: &tauri::App) -> tauri::Result<()> {
         authors: config.bundle.publisher.clone().map(|p| vec![p]),
         ..Default::default()
     };
+    #[cfg(target_os = "macos")]
+    let quit = MenuItem::with_id(
+        handle,
+        QUIT_MENU_ID,
+        format!("Quit {}", pkg_info.name),
+        true,
+        Some("CmdOrCtrl+Q"),
+    )?;
 
     let window_menu = Submenu::with_id_and_items(
         handle,
@@ -136,7 +145,7 @@ pub(crate) fn configure_app_menu(app: &tauri::App) -> tauri::Result<()> {
                     &PredefinedMenuItem::hide(handle, None)?,
                     &PredefinedMenuItem::hide_others(handle, None)?,
                     &PredefinedMenuItem::separator(handle)?,
-                    &PredefinedMenuItem::quit(handle, None)?,
+                    &quit,
                 ],
             )?,
             #[cfg(not(any(
@@ -187,7 +196,14 @@ pub(crate) fn configure_app_menu(app: &tauri::App) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     window_menu.set_as_windows_menu_for_nsapp()?;
     app.on_menu_event(|app, event| {
-        let Some(profile) = app.state::<crate::profiles::windows::ProfileWindows>().focused(app) else {
+        if event.id() == QUIT_MENU_ID {
+            crate::profiles::shutdown::request_quit(app);
+            return;
+        }
+        let Some(profile) = app
+            .state::<crate::profiles::windows::ProfileWindows>()
+            .focused(app)
+        else {
             return;
         };
         if event.id() == CHECK_FOR_UPDATE_MENU_ID {

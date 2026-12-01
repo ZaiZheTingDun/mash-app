@@ -7,6 +7,7 @@ use crate::packet_capture::{
     CaptureRecord, CaptureStarted, CaptureTargetStore, CertificateInstallation, HistoryStore,
     ResponseStatus, ResponseStore,
 };
+use crate::profiles::shared_resources::ProfileWork;
 use crate::runner::LogLevel;
 use std::sync::{Arc, Mutex};
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -128,10 +129,13 @@ pub(crate) async fn setup_packet_capture(
 pub(crate) async fn get_packet_capture_workspace(
     responses: crate::ProfileState<ResponseStore>,
     history: crate::ProfileState<Arc<HistoryStore>>,
+    work: crate::ProfileState<ProfileWork>,
 ) -> Result<PacketCaptureWorkspace, String> {
+    let lease = work.reserve_io()?;
     let responses = responses.inner().clone();
     let history = history.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
         let capture = responses.snapshot();
         let history = history.sync(&capture)?;
         Ok(PacketCaptureWorkspace {
@@ -147,22 +151,32 @@ pub(crate) async fn get_packet_capture_workspace(
 pub(crate) async fn select_packet_capture_record(
     record_id: String,
     history: crate::ProfileState<Arc<HistoryStore>>,
+    work: crate::ProfileState<ProfileWork>,
 ) -> Result<Arc<CaptureRecord>, String> {
+    let lease = work.reserve_io()?;
     let history = history.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || history.record(&record_id))
-        .await
-        .map_err(|error| format!("读取抓包记录失败：{error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
+        history.record(&record_id)
+    })
+    .await
+    .map_err(|error| format!("读取抓包记录失败：{error}"))?
 }
 
 #[tauri::command]
 pub(crate) async fn delete_packet_capture_record(
     record_id: Option<String>,
     history: crate::ProfileState<Arc<HistoryStore>>,
+    work: crate::ProfileState<ProfileWork>,
 ) -> Result<CaptureHistoryState, String> {
+    let lease = work.reserve_io()?;
     let history = history.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || history.delete(record_id.as_deref()))
-        .await
-        .map_err(|error| format!("删除抓包记录失败：{error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
+        history.delete(record_id.as_deref())
+    })
+    .await
+    .map_err(|error| format!("删除抓包记录失败：{error}"))?
 }
 
 #[tauri::command]
@@ -171,9 +185,13 @@ pub(crate) async fn copy_packet_capture_response(
     app: crate::ProfileApp,
     history: crate::ProfileState<Arc<HistoryStore>>,
 ) -> Result<(), String> {
+    let lease = app.state::<ProfileWork>().reserve_io()?;
     let history = history.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let body = history.body(&record_id)?;
+        let body = {
+            let _lease = lease;
+            history.body(&record_id)?
+        };
         app.clipboard()
             .write_text(body)
             .map_err(|_| "复制失败，请重试".into())
@@ -188,9 +206,13 @@ pub(crate) async fn export_packet_capture_response(
     app: crate::ProfileApp,
     history: crate::ProfileState<Arc<HistoryStore>>,
 ) -> Result<Option<String>, String> {
+    let lease = app.state::<ProfileWork>().reserve_io()?;
     let history = history.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let record = history.record(&record_id)?;
+        let record = {
+            let _lease = lease;
+            history.record(&record_id)?
+        };
         let target = app
             .file_dialog()
             .set_title("导出抓包原始响应")

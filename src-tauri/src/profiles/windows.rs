@@ -2,26 +2,27 @@
 
 use super::{runtime::ProfileRuntime, Profile, Profiles, PROFILES_CHANGED};
 use crate::device_operation::DeviceOperationCoordinator;
-use crate::storage::{open_lock_file, write_json_atomic};
+use crate::storage::open_lock_file;
 use crate::ProfileApp;
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::fs::{self, File, TryLockError};
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use tauri::{Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
-pub(crate) const APPLICATION_INSTANCE_DIR: &str = "desktop-instance";
+pub(super) const WINDOW_CLOSING: &str = "该账号窗口正在关闭，请稍后重试";
 
 fn window_directory(root: &Path, id: Uuid) -> PathBuf {
     root.join("profiles").join(id.to_string()).join("window")
 }
 
-fn try_claim(directory: &Path) -> Result<Option<File>, String> {
+pub(super) fn try_claim(directory: &Path) -> Result<Option<File>, String> {
     let file = open_lock_file(&directory.join("instance.lock"))
         .map_err(|error| format!("打开账号窗口锁失败：{error}"))?;
     match file.try_lock() {
@@ -62,6 +63,7 @@ pub(crate) struct ProfileWindows {
     open_gate: Mutex<()>,
     windows: Mutex<HashMap<String, AccountWindow>>,
     recent: Mutex<Option<String>>,
+    quitting: AtomicBool,
 }
 
 pub(crate) fn is_account_window(label: &str) -> bool {
@@ -141,18 +143,39 @@ impl ProfileWindows {
         self.windows.lock().unwrap().remove(label);
     }
 
+    pub(crate) fn begin_quit(&self, app: &tauri::AppHandle) -> Vec<ProfileApp> {
+        let _opening = self.open_gate.lock().unwrap();
+        self.quitting.store(true, Ordering::Release);
+        self.all(app)
+    }
+
+    pub(crate) fn cancel_quit(&self) {
+        self.quitting.store(false, Ordering::Release);
+    }
+
+    pub(crate) fn quit_is_drained(&self) -> bool {
+        self.is_quitting() && self.windows.lock().unwrap().is_empty()
+    }
+
+    fn is_quitting(&self) -> bool {
+        self.quitting.load(Ordering::Acquire)
+    }
+
     fn focus_existing(&self, app: &tauri::AppHandle, window: &WebviewWindow) -> Result<(), String> {
         if self
             .find(app, window.label())
             .is_none_or(|profile| profile.state::<DeviceOperationCoordinator>().is_closing())
         {
-            return Err("该账号窗口正在关闭，请稍后重试".into());
+            return Err(WINDOW_CLOSING.into());
         }
         focus(window).map_err(|error| error.to_string())
     }
 
     fn open(&self, app: &tauri::AppHandle, requested: Option<Uuid>) -> Result<(), String> {
         let _opening = self.open_gate.lock().unwrap();
+        if self.is_quitting() {
+            return Err(WINDOW_CLOSING.into());
+        }
         let profiles = app.state::<Profiles>();
         let profile = match requested {
             Some(id) => profiles.find(id)?,
@@ -161,6 +184,9 @@ impl ProfileWindows {
         let label = label_for_profile(profile.id, profiles.legacy_profile_id()?);
         if let Some(window) = app.get_webview_window(&label) {
             return self.focus_existing(app, &window);
+        }
+        if self.find(app, &label).is_some() {
+            return Err(WINDOW_CLOSING.into());
         }
         let root = crate::paths::app_data_dir(app);
         let lease = claim(&root, profile.id)?.ok_or_else(|| {
@@ -344,6 +370,9 @@ pub(crate) async fn open_debug_canvas(app: ProfileApp) -> Result<(), String> {
 
 pub(crate) fn open_requested(app: &tauri::AppHandle, profile: Option<Uuid>) -> Result<(), String> {
     let windows = app.state::<ProfileWindows>();
+    if windows.is_quitting() {
+        return Err(WINDOW_CLOSING.into());
+    }
     if profile.is_none() {
         if let Some(window) = windows
             .focused(app)
@@ -351,8 +380,17 @@ pub(crate) fn open_requested(app: &tauri::AppHandle, profile: Option<Uuid>) -> R
         {
             return windows.focus_existing(app, &window);
         }
+        if let Some(window) = app.get_webview_window(super::recovery::LABEL) {
+            return focus(&window).map_err(|error| error.to_string());
+        }
     }
-    windows.open(app, profile)
+    windows.open(app, profile)?;
+    if let Some(window) = app.get_webview_window(super::recovery::LABEL) {
+        if let Err(error) = window.destroy() {
+            eprintln!("[profile] 关闭账号恢复窗口失败：{error}");
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn report_open_error(
@@ -376,100 +414,6 @@ pub(crate) fn close_account_windows(app: &ProfileApp) {
     if let Some(window) = app.window() {
         let _ = window.destroy();
     }
-}
-
-#[derive(Deserialize, Serialize)]
-struct OpenRequest {
-    profile: Option<Uuid>,
-}
-
-pub(crate) struct ApplicationInstance {
-    _lease: File,
-    request_directory: PathBuf,
-}
-
-pub(crate) fn claim_application(
-    root: &Path,
-    profile: Option<Uuid>,
-) -> Result<Option<ApplicationInstance>, String> {
-    let directory = root.join(APPLICATION_INSTANCE_DIR);
-    let request_directory = directory.join("open-requests");
-    match try_claim(&directory)? {
-        Some(lease) => Ok(Some(ApplicationInstance {
-            _lease: lease,
-            request_directory,
-        })),
-        None => {
-            let path = request_directory.join(format!("{}.json", Uuid::new_v4()));
-            write_json_atomic(&path, &OpenRequest { profile }, "Mash 窗口请求")?;
-            Ok(None)
-        }
-    }
-}
-
-fn handle_open_requests(
-    directory: &Path,
-    mut open: impl FnMut(Option<Uuid>) -> Result<(), String>,
-    mut report_error: impl FnMut(String),
-) -> std::io::Result<()> {
-    let entries = match fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    for entry in entries {
-        let entry = entry?;
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("json")
-            || !entry.file_type()?.is_file()
-        {
-            continue;
-        }
-        let result = (|| {
-            let bytes =
-                fs::read(&path).map_err(|error| format!("读取 Mash 窗口请求失败：{error}"))?;
-            let request: OpenRequest = serde_json::from_slice(&bytes)
-                .map_err(|error| format!("Mash 窗口请求格式无效：{error}"))?;
-            open(request.profile)
-        })();
-        if let Err(error) = fs::remove_file(&path) {
-            eprintln!("[profile] 清理 Mash 窗口请求失败：{error}");
-        }
-        if let Err(error) = result {
-            report_error(error);
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn watch_application(
-    app: &tauri::AppHandle,
-    instance: ApplicationInstance,
-    root: PathBuf,
-) {
-    let directory = instance.request_directory.clone();
-    app.manage(instance);
-    let app = app.clone();
-    let mut resources = super::shared_resources::ResourceChanges::new(root);
-    tauri::async_runtime::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_millis(500));
-        loop {
-            interval.tick().await;
-            resources.refresh(&app);
-            let app = app.clone();
-            let directory = directory.clone();
-            let _ = tauri::async_runtime::spawn_blocking(move || {
-                if let Err(error) = handle_open_requests(
-                    &directory,
-                    |profile| open_requested(&app, profile),
-                    |error| report_open_error(&app, error, |_| {}),
-                ) {
-                    eprintln!("[profile] 读取 Mash 窗口请求队列失败：{error}");
-                }
-            })
-            .await;
-        }
-    });
 }
 
 #[cfg(test)]
@@ -527,40 +471,5 @@ mod tests {
     fn invalid_explicit_profile_never_opens_the_default_profile() {
         assert_eq!(startup_profile_arg(["--other".into()]).unwrap(), None);
         assert!(startup_profile_arg(["--mash-profile".into(), "invalid".into()]).is_err());
-    }
-
-    #[test]
-    fn pending_launches_each_reach_the_application_even_if_the_owner_restarts() {
-        let root = tempfile::tempdir().unwrap();
-        let initial = claim_application(root.path(), None).unwrap().unwrap();
-        let [first, second] = [Uuid::new_v4(), Uuid::new_v4()];
-        std::thread::scope(|scope| {
-            for id in [first, second] {
-                let path = root.path();
-                scope.spawn(move || assert!(claim_application(path, Some(id)).unwrap().is_none()));
-            }
-        });
-        drop(initial);
-        let restarted = claim_application(root.path(), None).unwrap().unwrap();
-        let mut opened = Vec::new();
-        let mut errors = Vec::new();
-        for _ in 0..2 {
-            handle_open_requests(
-                &restarted.request_directory,
-                |id| {
-                    opened.push(id.unwrap());
-                    if id == Some(first) {
-                        return Err("账号窗口占用，请稍后重试".into());
-                    }
-                    Ok(())
-                },
-                |error| errors.push(error),
-            )
-            .unwrap();
-        }
-        assert_eq!(opened.len(), 2);
-        assert!(opened.contains(&first));
-        assert!(opened.contains(&second));
-        assert_eq!(errors, ["账号窗口占用，请稍后重试"]);
     }
 }

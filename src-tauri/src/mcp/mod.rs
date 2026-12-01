@@ -147,9 +147,15 @@ pub(crate) async fn copy_mcp_client_config(
         let running = state.0.lock().await;
         let server = running.as_ref().ok_or("MCP 服务尚未开启")?;
         let profile = app.id();
-        let original = app.global().state::<crate::profiles::Profiles>().default_profile()?.id;
-        part.unwrap_or_default()
-            .clipboard_text(&server.endpoint, &server.token, &codex_server_name(profile, original))
+        let original = app
+            .global()
+            .state::<crate::profiles::Profiles>()
+            .legacy_profile_id()?;
+        part.unwrap_or_default().clipboard_text(
+            &server.endpoint,
+            &server.token,
+            &codex_server_name(profile, original),
+        )
     };
     app.clipboard()
         .write_text(config)
@@ -177,8 +183,8 @@ impl McpClientConfigPart {
     }
 }
 
-fn codex_server_name(profile: uuid::Uuid, original: uuid::Uuid) -> String {
-    if profile == original {
+fn codex_server_name(profile: uuid::Uuid, original: Option<uuid::Uuid>) -> String {
+    if Some(profile) == original {
         "mash".into()
     } else {
         format!("mash_{}", profile.simple())
@@ -226,8 +232,9 @@ mod tests {
     fn codex_blocks_for_other_accounts_can_coexist_with_the_original() {
         let original = uuid::Uuid::new_v4();
         let other = uuid::Uuid::new_v4();
-        assert_eq!(codex_server_name(original, original), "mash");
-        let name = codex_server_name(other, original);
+        assert_eq!(codex_server_name(original, Some(original)), "mash");
+        let name = codex_server_name(other, Some(original));
+        assert_eq!(codex_server_name(other, None), name);
         let text = McpClientConfigPart::Codex.clipboard_text("endpoint", "token", &name);
         assert!(text.contains(&format!("[mcp_servers.{name}]")));
         assert!(!text.contains("[mcp_servers.mash]"));

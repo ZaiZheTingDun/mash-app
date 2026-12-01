@@ -2,7 +2,7 @@
 //! Runtime artifacts remain versioned separately from app assets and project data.
 
 use super::*;
-use crate::profiles::shared_resources::{publish_change, Resource, SharedResourceWork};
+use crate::profiles::shared_resources::{publish_change, ProfileWork, Resource, ResourceChange};
 
 pub(crate) const RUNTIME_MANIFEST_JSON: &str =
     include_str!("../../resources/runtime-manifest.json");
@@ -218,7 +218,7 @@ pub(crate) async fn import_runtime_bundle(
     app: crate::ProfileApp,
     zip_path: String,
 ) -> Result<RuntimeInstallResult, String> {
-    let lease = SharedResourceWork::reserve(&app, Resource::Runtime)?;
+    let lease = ProfileWork::reserve(&app, Resource::Runtime)?;
     let manifest = runtime_manifest(&app)?;
     let platform = runtime_platform_key();
     tauri::async_runtime::spawn_blocking(move || {
@@ -226,7 +226,7 @@ pub(crate) async fn import_runtime_bundle(
         let result = import_runtime_bundle_from_zip_path(
             &PathBuf::from(zip_path), &manifest, &runtime_root_dir(&app), &platform,
         )?;
-        publish_change(&app, Resource::Runtime);
+        publish_change(&app, ResourceChange::Runtime);
         Ok(result)
     })
     .await
@@ -239,7 +239,7 @@ pub(crate) async fn download_runtime_bundles(
     cancel_state: crate::ProfileState<Arc<ResourceDownloadCancelState>>,
     force: Option<bool>,
 ) -> Result<RuntimeDownloadInstallResult, String> {
-    let lease = SharedResourceWork::reserve(&app, Resource::Runtime)?;
+    let lease = ProfileWork::reserve(&app, Resource::Runtime)?;
     let cancel_state = cancel_state.inner().clone();
     cancel_state.runtime.store(false, Ordering::Relaxed);
     let force = force.unwrap_or(false);
@@ -247,7 +247,7 @@ pub(crate) async fn download_runtime_bundles(
         let _lease = lease;
         let result = download_and_install_runtime_bundles_inner(app.clone(), cancel_state, force)?;
         if !result.installed.is_empty() {
-            publish_change(&app, Resource::Runtime);
+            publish_change(&app, ResourceChange::Runtime);
         }
         Ok(result)
     })

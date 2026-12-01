@@ -1,4 +1,4 @@
-use super::shared_resources::SharedResourceWork;
+use super::shared_resources::ProfileWork;
 use crate::commands::{automation, debug, packet_capture, settings::AdbDeviceSettings};
 use crate::device_operation::DeviceOperationCoordinator;
 use crate::packet_capture::ResponseStore;
@@ -6,6 +6,22 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+
+pub(crate) fn request_quit(app: &tauri::AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let profiles = app
+            .state::<super::windows::ProfileWindows>()
+            .begin_quit(&app);
+        if profiles.is_empty() {
+            app.exit(0);
+        } else {
+            for profile in profiles {
+                request(profile);
+            }
+        }
+    });
+}
 
 pub(crate) fn handle_event(app: &tauri::AppHandle, event: &RunEvent) {
     let Some(windows) = app.try_state::<super::windows::ProfileWindows>() else {
@@ -31,7 +47,12 @@ pub(crate) fn handle_event(app: &tauri::AppHandle, event: &RunEvent) {
             label,
             event: WindowEvent::Destroyed,
             ..
-        } => windows.remove(label),
+        } => {
+            windows.remove(label);
+            if super::windows::is_account_window(label) && windows.quit_is_drained() {
+                app.exit(0);
+            }
+        }
         RunEvent::ExitRequested {
             code: None, api, ..
         } => {
@@ -54,7 +75,7 @@ fn request(app: crate::ProfileApp) {
             .lock()
             .unwrap()
             .set_selection_closing(true);
-        app.state::<SharedResourceWork>().set_closing(true);
+        app.state::<ProfileWork>().set_closing(true);
         let _ = crate::commands::assets::cancel_resource_downloads(app.command_state());
         let coordinator = coordinator.inner().clone();
         let app = app.clone();
@@ -90,7 +111,10 @@ fn request(app: crate::ProfileApp) {
                                 .unwrap()
                                 .set_selection_closing(false);
                             coordinator.abort_close();
-                            app.state::<SharedResourceWork>().set_closing(false);
+                            app.state::<ProfileWork>().set_closing(false);
+                            app.global()
+                                .state::<super::windows::ProfileWindows>()
+                                .cancel_quit();
                             return;
                         }
                         // Invalidate the old watcher without claiming Reqable stopped.
@@ -101,7 +125,7 @@ fn request(app: crate::ProfileApp) {
                 }
                 if coordinator.is_drained()
                     && !responses.has_watch_polls()
-                    && !app.state::<SharedResourceWork>().is_busy()
+                    && !app.state::<ProfileWork>().is_busy()
                 {
                     break;
                 }

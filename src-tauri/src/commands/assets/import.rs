@@ -1,7 +1,7 @@
 //! Local ZIP import and shared asset-tree installation helpers.
 
 use super::*;
-use crate::profiles::shared_resources::{publish_change, Resource, SharedResourceWork};
+use crate::profiles::shared_resources::{publish_change, ProfileWork, Resource, ResourceChange};
 
 #[derive(serde::Serialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -380,7 +380,7 @@ pub(crate) async fn import_asset_bundle(
     }
     let assets_root = app_assets_dir(&app);
     let manifest = assets_app_manifest(&app)?.manual_import;
-    let lease = SharedResourceWork::reserve(&app, Resource::Assets)?;
+    let lease = ProfileWork::reserve(&app, Resource::Assets)?;
     let cancel_state = cancel_state.inner().clone();
     cancel_state.assets.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
@@ -391,7 +391,7 @@ pub(crate) async fn import_asset_bundle(
             &manifest,
             &cancel_state.assets,
         )?;
-        publish_change(&app, Resource::Assets);
+        publish_change(&app, ResourceChange::Assets);
         refresh_asset_protocol_scope(&app)?;
         Ok(result)
     })

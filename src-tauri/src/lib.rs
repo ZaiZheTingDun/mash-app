@@ -75,7 +75,7 @@ pub fn run() {
                 let handle = app.handle().clone();
                 profiles::windows::report_open_error(app.handle(), error, move |_| handle.exit(1));
             };
-            let instance = match profiles::windows::claim_application(&data_root, requested_profile)
+            let instance = match profiles::instance::claim_application(&data_root, requested_profile)
             {
                 Ok(Some(instance)) => instance,
                 Ok(None) => {
@@ -101,10 +101,16 @@ pub fn run() {
             platform::configure_app_menu(app)?;
             refresh_asset_protocol_scope(app.handle())?;
             if let Err(error) = profiles::windows::open_requested(app.handle(), requested_profile) {
-                report_open_error(error);
-                return Ok(());
+                if requested_profile.is_some() {
+                    report_open_error(error);
+                    return Ok(());
+                }
+                if let Err(error) = profiles::recovery::show(app.handle(), error) {
+                    report_open_error(error);
+                    return Ok(());
+                }
             }
-            profiles::windows::watch_application(app.handle(), instance, data_root);
+            profiles::instance::watch_application(app.handle(), instance, data_root);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -114,6 +120,7 @@ pub fn run() {
             profiles::windows::delete_profile,
             profiles::windows::current_profile,
             profiles::windows::open_profile,
+            profiles::recovery::get_startup_profile_recovery,
             profiles::windows::open_debug_canvas,
             profiles::shared_resources::begin_application_update,
             profiles::shared_resources::finish_application_update,

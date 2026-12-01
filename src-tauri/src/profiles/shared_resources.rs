@@ -54,38 +54,49 @@ struct PendingWork {
 }
 
 #[derive(Default)]
-pub(crate) struct SharedResourceWork {
+pub(crate) struct ProfileWork {
     pending: Arc<Mutex<PendingWork>>,
-    application: Mutex<Option<ResourceLease>>,
+    application: Mutex<Option<ProfileWorkLease>>,
 }
 
-pub(crate) struct ResourceLease {
+pub(crate) struct ProfileWorkLease {
     lock: Option<File>,
     pending: Arc<Mutex<PendingWork>>,
 }
 
-impl Drop for ResourceLease {
+impl Drop for ProfileWorkLease {
     fn drop(&mut self) {
         drop(self.lock.take());
         self.pending.lock().unwrap().count -= 1;
     }
 }
 
-impl SharedResourceWork {
+impl ProfileWork {
     pub(crate) fn reserve(
         app: &crate::ProfileApp,
         resource: Resource,
-    ) -> Result<ResourceLease, String> {
-        let owner = app.state::<Self>();
-        let mut pending = owner.pending.lock().unwrap();
+    ) -> Result<ProfileWorkLease, String> {
+        app.state::<Self>()
+            .track(|| resource.lease(&crate::paths::app_data_dir(app)).map(Some))
+    }
+
+    pub(crate) fn reserve_io(&self) -> Result<ProfileWorkLease, String> {
+        self.track(|| Ok(None))
+    }
+
+    fn track(
+        &self,
+        reserve_lock: impl FnOnce() -> Result<Option<File>, String>,
+    ) -> Result<ProfileWorkLease, String> {
+        let mut pending = self.pending.lock().unwrap();
         if pending.closing {
             return Err("当前账号窗口正在关闭".into());
         }
-        let lock = resource.lease(&crate::paths::app_data_dir(app))?;
+        let lock = reserve_lock()?;
         pending.count += 1;
-        Ok(ResourceLease {
-            lock: Some(lock),
-            pending: owner.pending.clone(),
+        Ok(ProfileWorkLease {
+            lock,
+            pending: self.pending.clone(),
         })
     }
 
@@ -112,9 +123,9 @@ pub(crate) fn reserve_window_start(root: &Path) -> Result<Option<File>, String> 
 
 #[tauri::command]
 pub(crate) fn begin_application_update(app: crate::ProfileApp) -> Result<(), String> {
-    let work = app.state::<SharedResourceWork>();
+    let work = app.state::<ProfileWork>();
     let mut active = work.application.lock().unwrap();
-    let lease = SharedResourceWork::reserve(&app, Resource::Application)?;
+    let lease = ProfileWork::reserve(&app, Resource::Application)?;
     if crate::platform::app_update_needs_closed_windows() {
         app.state::<crate::device_operation::DeviceOperationCoordinator>()
             .require_idle()?;
@@ -132,7 +143,7 @@ pub(crate) fn begin_application_update(app: crate::ProfileApp) -> Result<(), Str
 
 #[tauri::command]
 pub(crate) fn finish_application_update(
-    work: crate::ProfileState<SharedResourceWork>,
+    work: crate::ProfileState<ProfileWork>,
 ) -> Result<(), String> {
     let lease = work.application.lock().unwrap().take();
     drop(lease);
@@ -183,16 +194,20 @@ fn read_change(root: &Path, resource: Resource) -> Option<String> {
     fs::read_to_string(change_path(root, resource)).ok()
 }
 
-pub(crate) fn publish_change(app: &crate::ProfileApp, resource: Resource) {
+pub(crate) enum ResourceChange {
+    Assets,
+    Runtime,
+}
+
+pub(crate) fn publish_change(app: &crate::ProfileApp, change: ResourceChange) {
+    let (resource, event) = match change {
+        ResourceChange::Assets => (Resource::Assets, "catalogs-updated"),
+        ResourceChange::Runtime => (Resource::Runtime, "runtime-updated"),
+    };
     let path = change_path(&crate::paths::app_data_dir(app), resource);
     let revision = uuid::Uuid::new_v4().to_string();
     if let Err(error) = write_bytes_atomic(&path, revision.as_bytes(), "共享资源更新状态") {
         eprintln!("[profile-resources] {error}");
-        let event = match resource {
-            Resource::Assets => "catalogs-updated",
-            Resource::Runtime => "runtime-updated",
-            Resource::Application => return,
-        };
         let _ = app.emit(event, ());
     }
 }
@@ -200,6 +215,19 @@ pub(crate) fn publish_change(app: &crate::ProfileApp, resource: Resource) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_drains_accepted_profile_writes_and_blocks_new_writes_until_cancelled() {
+        let work = ProfileWork::default();
+        let history_write = work.reserve_io().unwrap();
+        work.set_closing(true);
+        assert!(work.is_busy());
+        assert!(work.reserve_io().is_err());
+        drop(history_write);
+        assert!(!work.is_busy());
+        work.set_closing(false);
+        assert!(work.reserve_io().is_ok());
+    }
 
     #[test]
     fn windows_exclude_peer_writes_without_locking_unrelated_resources() {

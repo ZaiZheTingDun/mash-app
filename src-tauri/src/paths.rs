@@ -82,7 +82,7 @@ pub(crate) fn migrate_legacy_app_data_dir(
     candidates: &[PathBuf],
 ) -> Result<Option<PathBuf>, String> {
     fs::create_dir_all(current).map_err(|e| format!("create app data dir failed: {e}"))?;
-    if dir_has_data(current, &[crate::profiles::STARTUP_LOCK_FILE, crate::profiles::windows::APPLICATION_INSTANCE_DIR]) {
+    if dir_has_data(current, &[crate::profiles::STARTUP_LOCK_FILE, crate::profiles::instance::APPLICATION_INSTANCE_DIR]) {
         return Ok(None);
     }
 

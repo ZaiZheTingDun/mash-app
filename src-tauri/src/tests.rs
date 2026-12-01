@@ -388,7 +388,7 @@ fn migrate_legacy_app_data_allows_empty_current_scaffolding() {
     fs::create_dir_all(current.join("assets")).unwrap();
     let _startup_lock = crate::storage::open_lock_file(&current.join(crate::profiles::STARTUP_LOCK_FILE)).unwrap();
     let _instance_lock = crate::storage::open_lock_file(
-        &current.join(crate::profiles::windows::APPLICATION_INSTANCE_DIR).join("instance.lock"),
+        &current.join(crate::profiles::instance::APPLICATION_INSTANCE_DIR).join("instance.lock"),
     ).unwrap();
     fs::create_dir_all(legacy.join("runtime")).unwrap();
     fs::write(legacy.join("projects.json"), b"[]").unwrap();

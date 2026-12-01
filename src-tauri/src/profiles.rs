@@ -8,6 +8,8 @@ use uuid::Uuid;
 #[cfg(test)]
 mod acceptance;
 pub(crate) mod debug_preferences;
+pub(crate) mod instance;
+pub(crate) mod recovery;
 pub(crate) mod runtime;
 pub(crate) mod shared_resources;
 pub(crate) mod shutdown;

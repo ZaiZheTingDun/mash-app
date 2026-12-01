@@ -1,4 +1,4 @@
-use super::{shared_resources::SharedResourceWork, windows::ProfileWindows, Profile};
+use super::{shared_resources::ProfileWork, windows::ProfileWindows, Profile};
 use crate::commands::{debug, emulator, interlude, projects, rank_up_quest};
 use crate::craft_essence_enhancement_runner::CraftEssenceEnhancementRunnerHandle;
 use crate::device_operation::DeviceOperationCoordinator;
@@ -60,7 +60,7 @@ profile_values! {
     projects: projects::ProjectStoreLock,
     formation_share: projects::FormationSharePreviews,
     cancel_resources: Arc<ResourceDownloadCancelState>,
-    resource_work: SharedResourceWork,
+    work: ProfileWork,
     debug_sidecar: debug::DebugSidecar,
     rank_up: rank_up_quest::RankUpQuestCaptureState,
     interlude: interlude::InterludeCaptureState,
@@ -116,7 +116,7 @@ impl ProfileRuntime {
             projects: Arc::default(),
             formation_share: Arc::default(),
             cancel_resources: Arc::default(),
-            resource_work: Arc::default(),
+            work: Arc::default(),
             debug_sidecar: Arc::new(debug::DebugSidecar::new()),
             rank_up: Arc::default(),
             interlude: Arc::default(),
