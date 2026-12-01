@@ -353,6 +353,8 @@ NP_CANNY_LOW = 80
 NP_CANNY_HIGH = 160
 NP_READY_EDGE_THRESHOLD = NP_READY_EDGE_HIGH
 NP_GAUGE_HUNDREDS_TEMPLATE_MIN_SCORE = 0.20
+# The glyph occupies roughly 22 of the 30 slot pixels in a 1080p frame.
+NP_GAUGE_HUNDREDS_GLYPH_HEIGHT_RATIOS = (0.68, 0.72, 0.76, 0.80)
 NP_GAUGE_GLOW_OFFSET_X = 0.05329166666666668
 NP_GAUGE_GLOW_OFFSET_Y = 0.026814814814814736
 NP_GAUGE_GLOW_W = 0.00625
@@ -2997,6 +2999,8 @@ def _best_crit_digit_in_region(
     img: np.ndarray,
     region: dict,
     template_refs: list[tuple[int, np.ndarray, Optional[np.ndarray]]],
+    *,
+    glyph_height_ratios: tuple[float, ...] = (),
 ) -> tuple[Optional[int], float]:
     """Best-matching digit (0..9) inside ``region`` and its raw score.
 
@@ -3020,7 +3024,12 @@ def _best_crit_digit_in_region(
     best_digit: Optional[int] = None
     best_score = -1.0
     for digit, tmpl, mask in template_refs:
-        for scale in (1.8, 1.7, 1.6, 1.5, 1.4, 1.3, 1.2, 1.1, 1.0, 0.9, 0.8):
+        scales = (
+            tuple(rh * ratio / tmpl.shape[0] for ratio in glyph_height_ratios)
+            if glyph_height_ratios
+            else (1.8, 1.7, 1.6, 1.5, 1.4, 1.3, 1.2, 1.1, 1.0, 0.9, 0.8)
+        )
+        for scale in scales:
             tw = max(1, int(round(tmpl.shape[1] * scale)))
             th = max(1, int(round(tmpl.shape[0] * scale)))
             if tw > rw or th > rh:
@@ -4268,7 +4277,10 @@ def _np_gauge_hundreds_slot_visible_legacy(img: np.ndarray, region: dict) -> boo
 
     template_refs = _load_crit_digit_templates("digit/digit_", "")
 
-    digit, score = _best_crit_digit_in_region(img, region, template_refs)
+    digit, score = _best_crit_digit_in_region(
+        img, region, template_refs,
+        glyph_height_ratios=NP_GAUGE_HUNDREDS_GLYPH_HEIGHT_RATIOS,
+    )
     return (
         digit is not None
         and 1 <= digit <= 5
@@ -4453,16 +4465,11 @@ def _find_noble_phantasms(
     include_digit_model_debug: bool = False,
     include_sequence_recognition: bool = False,
 ) -> dict:
-    """Report Noble Phantasm readiness for each fixed NP slot.
+    """Measure each fixed NP slot for the runner's chosen readiness rule.
 
-    Readiness is decided by the bright glow cap near the bottom NP gauge:
-    ``npGlowScore >= NP_GAUGE_GLOW_READY_THRESHOLD``. The bottom digit count
-    and legacy upper NP-card texture detector are returned for debugging and
-    future configuration, but neither participates in the current ``ready``
-    flag.
-
-    Returns one record per slot so callers can render every slot in a
-    debug overlay regardless of readiness.
+    The default ``ready`` flag represents the gauge glow. Battle HUD reads
+    also use the full percentage to populate ``gaugeHundredsVisible`` for
+    pre-attack sampling, with fixed-slot recognition as the fallback.
     """
     h, w = img.shape[:2]
     if h == 0 or w == 0 or not np_regions:
@@ -4493,14 +4500,33 @@ def _find_noble_phantasms(
         edge_fracs, std_bgrs, bright_fracs, None
     )
 
+    sequence_mode = _sequence_recognition_mode if include_sequence_recognition else "disabled"
+    sequence_debug = sequence_mode != "disabled" or include_digit_model_debug
+    prefer_sequence = (
+        include_sequence_recognition
+        and sequence_mode == "disabled"
+        and _digit_recognition_mode == "disabled"
+    )
     collect_model_digits = (
         _digit_recognition_mode == "shadow"
-        or (include_sequence_recognition and _sequence_recognition_mode == "shadow")
+        or sequence_mode == "shadow"
         or include_digit_model_debug
     )
-    collect_sequences = (
-        include_sequence_recognition and _sequence_recognition_mode != "disabled"
-    ) or include_digit_model_debug
+    gauge_sequences: list[SequencePrediction] = []
+    if prefer_sequence or sequence_debug:
+        gauge_count = min(len(measurements), len(gauge_regions))
+        try:
+            gauge_sequences = [
+                _predict_sequence_in_region(img, region)
+                for region in BATTLE_SEQUENCE_REGIONS["np_gauge"][:gauge_count]
+            ]
+        except (OSError, ValueError, RuntimeError, cv2.error) as error:
+            if not prefer_sequence or sequence_debug:
+                raise
+            print(
+                f"[mash-cv] NP sequence recognition failed; using fixed digit slots: {error}",
+                file=sys.stderr,
+            )
     slots: list[dict] = []
     shadow_turn_count = (
         _read_turn_count_model_label(img)
@@ -4509,7 +4535,7 @@ def _find_noble_phantasms(
     )
     sequence_turn = (
         _predict_sequence_in_region(img, BATTLE_SEQUENCE_REGIONS["turn_count"][0])
-        if collect_sequences
+        if sequence_debug
         else None
     )
     shadow_gauge_digit_labels: list[list[str]] = []
@@ -4519,66 +4545,59 @@ def _find_noble_phantasms(
         gauge_digit_count: Optional[int] = None
         gauge_hundreds_visible: Optional[bool] = None
         gauge_digit_model_labels: Optional[list[str]] = None
-        gauge_sequence: Optional[SequencePrediction] = None
-        gauge_sequence_usable: Optional[bool] = None
+        gauge_sequence = gauge_sequences[slot] if slot < len(gauge_sequences) else None
+        gauge_candidate = decode_np_gauge(gauge_sequence) if gauge_sequence is not None else None
+        use_sequence = gauge_candidate is not None and (
+            sequence_mode == "enabled" or (prefer_sequence and gauge_candidate.usable)
+        )
         gauge_region = None
         if slot < len(gauge_regions):
             gauge_region = gauge_regions[slot]
-            digit_regions = [
-                _child_norm_rect(gauge_region, digit_region)
-                for digit_region in DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS
-            ]
-            gauge_hundreds_visible, prediction, mismatch = (
-                _np_gauge_hundreds_slot_read(img, digit_regions[0])
-            )
-            if collect_model_digits:
-                if prediction is None:
-                    prediction = _predict_digit_in_region(img, digit_regions[0])
-                gauge_digit_model_labels = [
-                    _model_digit_label(prediction),
-                    _model_digit_label(_predict_digit_in_region(img, digit_regions[1])),
-                    _model_digit_label(_predict_digit_in_region(img, digit_regions[2])),
+            if not use_sequence or collect_model_digits:
+                digit_regions = [
+                    _child_norm_rect(gauge_region, digit_region)
+                    for digit_region in DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS
                 ]
-                shadow_gauge_digit_labels.append(gauge_digit_model_labels)
-            if mismatch is not None:
-                shadow_mismatches.append(f"槽位{slot + 1}: {mismatch}")
-            gauge_digit_count = _read_np_gauge_digit_count(
-                img,
-                gauge_region,
-                gauge_hundreds_visible,
-            )
-            if collect_sequences and slot < len(BATTLE_SEQUENCE_REGIONS["np_gauge"]):
-                gauge_sequence = _predict_sequence_in_region(
-                    img, BATTLE_SEQUENCE_REGIONS["np_gauge"][slot]
+                gauge_hundreds_visible, prediction, mismatch = (
+                    _np_gauge_hundreds_slot_read(img, digit_regions[0])
                 )
-                gauge_candidate = decode_np_gauge(gauge_sequence)
-                gauge_sequence_usable = gauge_candidate.usable
-                if include_sequence_recognition and _sequence_recognition_mode == "shadow":
-                    comparison = compare_np_sequence(
-                        gauge_digit_model_labels,
-                        gauge_hundreds_visible,
-                        gauge_candidate,
+                if collect_model_digits:
+                    if prediction is None:
+                        prediction = _predict_digit_in_region(img, digit_regions[0])
+                    gauge_digit_model_labels = [
+                        _model_digit_label(prediction),
+                        _model_digit_label(_predict_digit_in_region(img, digit_regions[1])),
+                        _model_digit_label(_predict_digit_in_region(img, digit_regions[2])),
+                    ]
+                    shadow_gauge_digit_labels.append(gauge_digit_model_labels)
+                if mismatch is not None:
+                    shadow_mismatches.append(f"槽位{slot + 1}: {mismatch}")
+
+            if use_sequence:
+                gauge_hundreds_visible = gauge_candidate.hundreds_visible
+                gauge_digit_count = gauge_candidate.digit_count
+            else:
+                gauge_digit_count = _read_np_gauge_digit_count(
+                    img, gauge_region, gauge_hundreds_visible,
+                )
+
+            if sequence_mode == "shadow" and gauge_candidate is not None:
+                comparison = compare_np_sequence(
+                    gauge_digit_model_labels, gauge_hundreds_visible, gauge_candidate,
+                )
+                if comparison.mismatch_kind == "full":
+                    shadow_mismatches.append(
+                        f"槽位{slot + 1}: CNN-CTC 影子模式不一致：宝具完整数字 "
+                        f"单字={comparison.single_value}，序列={gauge_candidate.value or '未识别'} "
+                        f"(置信度={gauge_sequence.confidence:.3f})"
                     )
-                    if comparison.mismatch_kind == "full":
-                        shadow_mismatches.append(
-                            f"槽位{slot + 1}: CNN-CTC 影子模式不一致：宝具完整数字 "
-                            f"单字={comparison.single_value}，序列={gauge_candidate.value or '未识别'} "
-                            f"(置信度={gauge_sequence.confidence:.3f})"
-                        )
-                    elif comparison.mismatch_kind == "hundreds":
-                        shadow_mismatches.append(
-                            f"槽位{slot + 1}: CNN-CTC 影子模式不一致：宝具百位 "
-                            f"现有={gauge_hundreds_visible}，序列={gauge_candidate.hundreds_visible} "
-                            f"(原始={gauge_sequence.value or '未识别'}, "
-                            f"置信度={gauge_sequence.confidence:.3f})"
-                        )
-                elif include_sequence_recognition and _sequence_recognition_mode == "enabled":
-                    gauge_hundreds_visible = select_recognition(
-                        gauge_hundreds_visible,
-                        gauge_candidate.hundreds_visible,
-                        _sequence_recognition_mode,
-                    ).value
-                    gauge_digit_count = gauge_candidate.digit_count
+                elif comparison.mismatch_kind == "hundreds":
+                    shadow_mismatches.append(
+                        f"槽位{slot + 1}: CNN-CTC 影子模式不一致：宝具百位 "
+                        f"现有={gauge_hundreds_visible}，序列={gauge_candidate.hundreds_visible} "
+                        f"(原始={gauge_sequence.value or '未识别'}, "
+                        f"置信度={gauge_sequence.confidence:.3f})"
+                    )
         glow_region = _np_gauge_glow_region(gauge_region) if gauge_region else None
         glow_score = (
             _np_gauge_glow_score(img, glow_region)
@@ -4610,7 +4629,7 @@ def _find_noble_phantasms(
             "turnCountModelLabel": shadow_turn_count,
             "gaugeSequenceValue": gauge_sequence.value if gauge_sequence else None,
             "gaugeSequenceConfidence": gauge_sequence.confidence if gauge_sequence else None,
-            "gaugeSequenceAccepted": gauge_sequence_usable,
+            "gaugeSequenceAccepted": gauge_candidate.usable if gauge_candidate is not None else None,
             "turnSequenceValue": sequence_turn.value if sequence_turn else None,
             "turnSequenceConfidence": sequence_turn.confidence if sequence_turn else None,
             "turnSequenceAccepted": sequence_turn.accepted if sequence_turn else None,
@@ -4625,7 +4644,7 @@ def _find_noble_phantasms(
             shadow_turn_count or "未识别",
             shadow_gauge_digit_labels,
         )
-        if collect_sequences:
+        if gauge_sequences:
             sequence_summary = "；".join(
                 f"宝具{slot['slot'] + 1}={slot['gaugeSequenceValue'] or '未识别'}"
                 f"({slot['gaugeSequenceConfidence'] or 0.0:.3f}"

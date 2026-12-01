@@ -201,6 +201,70 @@ def test_sequence_np_enabled_uses_complete_model_number(monkeypatch, np_template
     assert all(slot["gaugeDigitCount"] == 3 for slot in result["slots"])
 
 
+def test_pre_attack_np_uses_sequence_with_debug_modes_disabled(monkeypatch, np_templates):
+    image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_dimmed_6_11_200.png"))
+    assert image is not None
+    monkeypatch.setattr(mash_cv, "_digit_recognition_mode", "disabled")
+    monkeypatch.setattr(mash_cv, "_sequence_recognition_mode", "disabled")
+    card_regions = list(mash_cv.DEFAULT_NP_CARD_SLOTS)
+
+    baseline = mash_cv._find_noble_phantasms(image, card_regions)
+    assert baseline["slots"][2]["npGlowReady"] is False
+
+    result = mash_cv._find_noble_phantasms(
+        image, card_regions, include_sequence_recognition=True,
+    )
+    assert [slot["gaugeSequenceValue"] for slot in result["slots"]] == ["6", "11", "200"]
+    assert all(slot["gaugeSequenceAccepted"] for slot in result["slots"])
+    assert [slot["gaugeHundredsVisible"] for slot in result["slots"]] == [False, False, True]
+
+
+@pytest.mark.parametrize(
+    "rejected_prediction",
+    [SequencePrediction("12", 0.4, False), SequencePrediction("999", 0.99, True)],
+)
+def test_pre_attack_np_falls_back_only_for_rejected_slot(
+    monkeypatch, np_templates, rejected_prediction,
+):
+    image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_100_100_200.png"))
+    assert image is not None
+    monkeypatch.setattr(mash_cv, "_digit_recognition_mode", "disabled")
+    monkeypatch.setattr(mash_cv, "_sequence_recognition_mode", "disabled")
+    gauge_regions = BATTLE_SEQUENCE_REGIONS["np_gauge"]
+    predictions = [
+        SequencePrediction("60", 0.98, True),
+        rejected_prediction,
+        SequencePrediction("200", 0.98, True),
+    ]
+    monkeypatch.setattr(
+        mash_cv, "_predict_sequence_in_region",
+        lambda _img, region: predictions[gauge_regions.index(region)],
+    )
+
+    result = mash_cv._find_noble_phantasms(
+        image, list(mash_cv.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
+    )
+    assert [slot["gaugeSequenceAccepted"] for slot in result["slots"]] == [True, False, True]
+    assert [slot["gaugeHundredsVisible"] for slot in result["slots"]] == [False, True, True]
+
+
+def test_pre_attack_np_falls_back_when_sequence_model_is_unavailable(monkeypatch, np_templates):
+    image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_dimmed_6_11_200.png"))
+    assert image is not None
+    monkeypatch.setattr(mash_cv, "_digit_recognition_mode", "disabled")
+    monkeypatch.setattr(mash_cv, "_sequence_recognition_mode", "disabled")
+
+    def missing_model():
+        raise FileNotFoundError("missing sequence model")
+
+    monkeypatch.setattr(mash_cv, "get_sequence_classifier", missing_model)
+    result = mash_cv._find_noble_phantasms(
+        image, list(mash_cv.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
+    )
+    assert [slot["gaugeSequenceValue"] for slot in result["slots"]] == [None, None, None]
+    assert [slot["gaugeHundredsVisible"] for slot in result["slots"]] == [False, False, True]
+
+
 def test_sequence_np_does_not_run_on_attack_card_read(monkeypatch, np_templates):
     image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_100_100_200.png"))
     assert image is not None
