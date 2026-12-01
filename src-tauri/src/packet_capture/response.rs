@@ -102,8 +102,7 @@ pub(crate) enum ResponsePhase {
     Error,
 }
 
-#[derive(Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Default)]
 pub(crate) struct ResponseState {
     pub(super) phase: ResponsePhase,
     pub(super) serial: Option<String>,

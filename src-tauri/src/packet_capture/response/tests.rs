@@ -106,7 +106,7 @@ fn session_key_is_used_for_polling_and_stop_and_is_never_serialized() {
         },
     );
     assert_eq!(state.phase, ResponsePhase::Found);
-    assert!(!serde_json::to_string(&state)
+    assert!(!serde_json::to_string(&state.status())
         .unwrap()
         .contains("synthetic-private-key"));
     store

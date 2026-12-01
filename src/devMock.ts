@@ -634,8 +634,6 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       return { records: [], defaultRecordId: null } satisfies CaptureHistoryState as T;
     case "copy_packet_capture_response":
       throw new Error("暂无可复制的抓包结果");
-    case "get_packet_capture_response":
-      return { phase: "idle", serial: null, message: "", warnings: [], retryAfterMs: 1000, response: null } as T;
     case "get_device_resolution":
       return deviceResolutionStatus() as T;
     case "reset_device_resolution": {

@@ -129,7 +129,6 @@ pub fn run() {
             commands::packet_capture::start_packet_capture,
             commands::packet_capture::get_packet_capture_authorization,
             commands::packet_capture::submit_packet_capture_api_key,
-            commands::packet_capture::get_packet_capture_response,
             commands::packet_capture::setup_packet_capture,
             commands::packet_capture::get_packet_capture_apps,
             commands::packet_capture::select_packet_capture_app,

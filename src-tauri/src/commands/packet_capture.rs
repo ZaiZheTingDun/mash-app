@@ -5,7 +5,7 @@ use crate::operation_log;
 use crate::packet_capture::{
     self, CaptureAppList, CaptureClientContext, CaptureConfiguration, CaptureHistoryState,
     CaptureRecord, CaptureStarted, CaptureTargetStore, CertificateInstallation, HistoryStore,
-    ResponseState, ResponseStatus, ResponseStore,
+    ResponseStatus, ResponseStore,
 };
 use crate::runner::LogLevel;
 use std::sync::{Arc, Mutex};
@@ -348,13 +348,6 @@ pub(crate) async fn configure_packet_capture(
     })
     .await
     .map_err(|error| format!("Reqable 配置任务失败：{error}"))?
-}
-
-#[tauri::command]
-pub(crate) async fn get_packet_capture_response(
-    responses: crate::ProfileState<ResponseStore>,
-) -> Result<ResponseState, String> {
-    Ok(responses.snapshot())
 }
 
 fn watch_profile_response(app: crate::ProfileApp, generation: u64) {
