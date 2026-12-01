@@ -308,6 +308,54 @@ test("stable release planning emits pinned job outputs and fails immediately for
   assert.match(fs.readFileSync(summaryFile, "utf8"), /BLOCKED/);
 });
 
+test("Beta skips documentation-only pushes and keeps mixed or unverified pushes eligible", {
+  skip: process.platform === "win32",
+}, t => {
+  const release = createReleaseFixture(t);
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/app-release.yml", import.meta.url), "utf8");
+  const step = workflow.split("        id: beta_changes\n")[1].split("\n      - ")[0];
+  const command = step.split("        run: |\n")[1];
+  const output = path.join(release.directory, "github-output");
+  const summaryFile = path.join(release.directory, "github-summary");
+  const checkPush = before => {
+    fs.writeFileSync(output, "");
+    const result = spawnSync("/bin/bash", ["-e", "-c", command], {
+      env: {
+        ...process.env,
+        BEFORE_SHA: before,
+        AFTER_SHA: release.git("rev-parse", "HEAD"),
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summaryFile,
+      },
+      encoding: "utf8",
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    return { output: fs.readFileSync(output, "utf8"), stdout: result.stdout };
+  };
+
+  const before = release.git("rev-parse", "HEAD");
+  release.write("CHANGELOG.md", "Updated notes\n");
+  release.write("src/AGENTS.md", "Updated instructions\n");
+  release.write("docs/diagram.png", "documentation image");
+  release.write("README.mdx", "New guide\n");
+  release.commit();
+  assert.equal(checkPush(before).output, "docs_only=true\n");
+
+  release.write("src/feature.ts", "export const feature = true;\n");
+  release.commit();
+  assert.equal(checkPush(before).output, "");
+
+  const beforeMove = release.git("rev-parse", "HEAD");
+  fs.renameSync("src/feature.ts", "docs/example.ts");
+  release.commit();
+  assert.equal(checkPush(beforeMove).output, "");
+
+  const unverified = checkPush("0".repeat(40));
+  assert.equal(unverified.output, "");
+  assert.match(unverified.stdout, /::warning::Could not compare the push commits/);
+});
+
 test("a Beta run uses its source and build number, with a separate app identity and update feed", (t) => {
   const release = createReleaseFixture(t);
   const changelog = "# Changelog\n\n## 未发布\n\n## v1.0.0 - 2026-10-15\n\n- Old release\n";
