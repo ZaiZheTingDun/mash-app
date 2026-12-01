@@ -2,17 +2,17 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithTheme } from "../../../test/renderWithTheme";
-import { emit, invoke, listen, type Event } from "../../../tauri";
+import { emit, invoke, listen, listenWindowResize, type Event } from "../../../tauri";
 import type { WindowChrome } from "../../../types/windowChrome";
 import { WindowTitlebar } from "../WindowTitlebar";
 
-vi.mock("../../../tauri", () => ({ invoke: vi.fn(), listen: vi.fn(), emit: vi.fn() }));
+vi.mock("../../../tauri", () => ({ invoke: vi.fn(), listen: vi.fn(), listenWindowResize: vi.fn(), emit: vi.fn() }));
 
 const initialChrome: WindowChrome = {
   customTitlebar: true, maximized: false, title: "Mash", version: "0.15.0",
 };
 let currentChrome: WindowChrome;
-let onResize: (event: Event<unknown>) => void;
+let onResize: () => void;
 let onProfileChanged: (event: Event<unknown>) => void;
 const stopListening = vi.fn();
 
@@ -27,8 +27,11 @@ beforeEach(() => {
     return undefined;
   });
   vi.mocked(emit).mockResolvedValue();
+  vi.mocked(listenWindowResize).mockImplementation(async (handler) => {
+    onResize = handler;
+    return stopListening;
+  });
   vi.mocked(listen).mockImplementation(async (event, handler) => {
-    if (event === "tauri://resize") onResize = handler;
     if (event === "profile-changed") onProfileChanged = handler;
     return stopListening;
   });
@@ -52,7 +55,7 @@ describe("WindowTitlebar", () => {
     const { unmount } = renderWithTheme(<WindowTitlebar ready />);
     await screen.findByRole("button", { name: "最大化" });
     currentChrome.maximized = true;
-    await act(async () => onResize({ event: "tauri://resize", id: 1, payload: {} }));
+    await act(async () => onResize());
     expect(await screen.findByRole("button", { name: "还原窗口" })).toBeInTheDocument();
     unmount();
     await waitFor(() => expect(stopListening).toHaveBeenCalledTimes(2));

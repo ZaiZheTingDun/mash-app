@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emitTo, listen as tauriListen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { emit, emitToWindow, listen, openExternalUrl } from "../tauri";
+import { emit, emitToWindow, listen, listenWindowResize, openExternalUrl } from "../tauri";
+
+const onResized = vi.hoisted(() => vi.fn());
 
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 
@@ -12,7 +14,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 vi.mock("@tauri-apps/api/webviewWindow", () => ({
-  getCurrentWebviewWindow: () => ({ label: "profile-account-two" }),
+  getCurrentWebviewWindow: () => ({ label: "profile-account-two", onResized }),
 }));
 
 const url = "https://docs.mash.xiaotongx.com/guides/package-capture/#api-%E6%9C%8D%E5%8A%A1";
@@ -57,6 +59,16 @@ describe("openExternalUrl", () => {
 });
 
 describe("account window events", () => {
+  it("subscribes to native resize on the current webview window", async () => {
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    const handler = vi.fn();
+    const unlisten = vi.fn();
+    onResized.mockResolvedValueOnce(unlisten);
+
+    expect(await listenWindowResize(handler)).toBe(unlisten);
+    expect(onResized).toHaveBeenCalledWith(handler);
+  });
+
   it("routes each event to its current window or explicitly named popout", async () => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
     const handler = vi.fn();

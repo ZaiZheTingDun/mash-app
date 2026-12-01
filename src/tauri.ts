@@ -67,6 +67,12 @@ export function listen<T>(
     : tauriListen<T>(event, handler);
 }
 
+export function listenWindowResize(handler: () => void): Promise<UnlistenFn> {
+  return hasTauriRuntime()
+    ? getCurrentWebviewWindow().onResized(handler)
+    : Promise.resolve(() => {});
+}
+
 export function emit<T>(event: string, payload?: T): Promise<void> {
   if (shouldUseDevMock()) {
     void event;

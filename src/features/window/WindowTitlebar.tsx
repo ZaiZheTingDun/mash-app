@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Dialog, DropdownMenu, Flex, Text } from "@radix-ui/themes";
 import { Cross1Icon, HamburgerMenuIcon, MinusIcon, SquareIcon, CopyIcon } from "@radix-ui/react-icons";
-import { emit, invoke, listen } from "../../tauri";
+import { emit, invoke, listen, listenWindowResize } from "../../tauri";
 import type { WindowChrome, WindowChromeAction } from "../../types/windowChrome";
 import appIcon from "../../../src-tauri/icons/32x32.png";
 
@@ -22,7 +22,7 @@ export function WindowTitlebar({ ready }: { ready: boolean }) {
     void invoke<WindowChrome>("get_window_chrome")
       .then((next) => { if (current === request.current) setChrome(next); })
       .catch((err: unknown) => console.error("Failed to load window chrome", err));
-    const unlisten = listen("tauri://resize", () => {
+    const unlisten = listenWindowResize(() => {
       void refresh().catch((err: unknown) => console.error("Failed to refresh window chrome", err));
     }).catch((err: unknown) => {
       console.error("Failed to listen for window resize", err);
