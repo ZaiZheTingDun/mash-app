@@ -593,13 +593,12 @@ pub(crate) fn set_unknown_screen_timeout_count(
 #[tauri::command]
 pub(crate) async fn run_startup_migration(
     app: crate::ProfileApp,
-    status: tauri::State<'_, Result<StartupMigrationStatus, String>>,
+    status: tauri::State<'_, StartupMigrationStatus>,
 ) -> Result<StartupMigrationStatus, String> {
-    let status = status.inner().clone()?;
     if let Err(err) = crate::battle_statistics::initialize(&app) {
         eprintln!("[battle-statistics] {err}");
     }
-    Ok(status)
+    Ok(status.inner().clone())
 }
 
 mod debug_settings;

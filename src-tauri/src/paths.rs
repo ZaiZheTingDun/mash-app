@@ -114,11 +114,8 @@ pub(crate) struct StartupMigrationStatus {
     pub(crate) to: String,
 }
 
-pub(crate) fn migrate_legacy_app_data(
-    app: &tauri::AppHandle,
-) -> Result<StartupMigrationStatus, String> {
-    let current = app_data_dir(app);
-    let source = migrate_legacy_app_data_dir(&current, &legacy_app_data_candidates(&current))?;
+pub(crate) fn migrate_legacy_app_data(current: &Path) -> Result<StartupMigrationStatus, String> {
+    let source = migrate_legacy_app_data_dir(current, &legacy_app_data_candidates(current))?;
     if let Some(source) = &source {
         eprintln!(
             "[app-data-migration] migrated legacy app data from {} to {}",

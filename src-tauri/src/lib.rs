@@ -87,8 +87,13 @@ pub fn run() {
                     return Ok(());
                 }
             };
-            let (profiles, migration) = profiles::prepare_startup(app.handle(), &data_root)
-                .map_err(std::io::Error::other)?;
+            let (profiles, migration) = match profiles::prepare_startup(&data_root) {
+                Ok(startup) => startup,
+                Err(error) => {
+                    report_open_error(error);
+                    return Ok(());
+                }
+            };
             app.manage(profiles);
             app.manage(migration);
             app.manage(profiles::windows::ProfileWindows::default());

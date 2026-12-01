@@ -39,20 +39,14 @@ pub(crate) struct Profiles {
 pub(crate) struct ProfileDataRoot(pub(crate) PathBuf);
 
 pub(crate) fn prepare_startup(
-    app: &tauri::AppHandle,
     root: &Path,
-) -> Result<
-    (
-        Profiles,
-        Result<crate::paths::StartupMigrationStatus, String>,
-    ),
-    String,
-> {
+) -> Result<(Profiles, crate::paths::StartupMigrationStatus), String> {
     let lock = open_lock_file(&root.join(STARTUP_LOCK_FILE))
         .map_err(|error| format!("打开账号初始化锁失败：{error}"))?;
     lock.lock()
         .map_err(|error| format!("锁定账号初始化失败：{error}"))?;
-    let migration = crate::paths::migrate_legacy_app_data(app);
+    let migration = crate::paths::migrate_legacy_app_data(root)
+        .map_err(|error| format!("旧版 Mash 数据迁移失败，请处理错误后重新启动。{error}"))?;
     let server = if root.join("profiles.json").exists() {
         Server::default()
     } else {
@@ -295,6 +289,26 @@ pub(crate) fn rename_profile(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_start_retries_legacy_migration_before_creating_the_account_list() {
+        let parent = tempfile::tempdir().unwrap();
+        let current = parent.path().join("com.xiaotongx.mash");
+        let legacy = parent.path().join("com.mash.app");
+        std::fs::create_dir(&legacy).unwrap();
+        std::fs::write(legacy.join("projects.json"), b"[]").unwrap();
+        // An empty destination directory passes the data check but blocks copying the file.
+        std::fs::create_dir_all(current.join("projects.json")).unwrap();
+
+        assert!(prepare_startup(&current).is_err());
+        assert!(!current.join("profiles.json").exists());
+
+        std::fs::remove_dir(current.join("projects.json")).unwrap();
+        let (profiles, migration) = prepare_startup(&current).unwrap();
+        assert!(migration.migrated);
+        assert_eq!(profiles.default_profile().unwrap().name, "原有配置");
+        assert_eq!(std::fs::read(current.join("projects.json")).unwrap(), b"[]");
+    }
 
     #[test]
     fn same_server_profiles_keep_distinct_ids_after_rename_and_reopen() {
