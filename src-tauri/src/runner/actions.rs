@@ -847,7 +847,7 @@ impl Runner {
     }
 
     fn capture_skill_use_probe_frame(&mut self) -> AutomationResult<PathBuf> {
-        let dir = crate::app_data_dir(&self.app_handle)
+        let dir = crate::profile_data_dir(&self.app_handle)
             .join("debug")
             .join("skill-use-probes");
         std::fs::create_dir_all(&dir).context("创建技能确认 probe 截图目录失败")?;

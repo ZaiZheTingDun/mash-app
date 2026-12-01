@@ -1,6 +1,33 @@
 //! Native window presentation and controls.
 
 use serde::{Deserialize, Serialize};
+use tauri_plugin_dialog::{FileDialogBuilder, MessageDialogBuilder};
+
+pub(crate) fn with_file_dialog_parent(
+    dialog: FileDialogBuilder<tauri::Wry>,
+    window: Option<tauri::WebviewWindow>,
+) -> FileDialogBuilder<tauri::Wry> {
+    #[cfg(desktop)]
+    if let Some(window) = window {
+        return dialog.set_parent(&window);
+    }
+    #[cfg(not(desktop))]
+    let _ = window;
+    dialog
+}
+
+pub(crate) fn with_message_dialog_parent(
+    dialog: MessageDialogBuilder<tauri::Wry>,
+    window: Option<tauri::WebviewWindow>,
+) -> MessageDialogBuilder<tauri::Wry> {
+    #[cfg(desktop)]
+    if let Some(window) = window {
+        return dialog.parent(&window);
+    }
+    #[cfg(not(desktop))]
+    let _ = window;
+    dialog
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,7 +58,7 @@ pub(crate) fn window_chrome(window: &tauri::WebviewWindow) -> Result<WindowChrom
 }
 
 fn uses_custom_titlebar(label: &str) -> bool {
-    cfg!(target_os = "windows") && label == "main"
+    cfg!(target_os = "windows") && crate::profiles::windows::is_account_window(label)
 }
 
 pub(crate) fn apply_window_chrome_action(
@@ -61,8 +88,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn custom_titlebar_is_only_for_the_windows_main_window() {
+    fn custom_titlebar_is_only_for_windows_account_windows() {
         assert_eq!(uses_custom_titlebar("main"), cfg!(target_os = "windows"));
+        assert_eq!(
+            uses_custom_titlebar("profile-19d1a1f004a34b52ade983723d76fd56"),
+            cfg!(target_os = "windows")
+        );
         assert!(!uses_custom_titlebar("debug-canvas"));
     }
 

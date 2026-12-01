@@ -25,7 +25,7 @@ pub(crate) use configuration::{configure, CaptureConfiguration};
 pub(crate) use credentials::{ApiKeyStore, AuthorizationPrompt, AuthorizationStore};
 pub(crate) use history::{CaptureHistoryState, CaptureRecord, HistoryStore};
 pub(crate) use lifecycle::stop_task;
-pub(crate) use response::{ResponseState, ResponseStatus, ResponseStore};
+pub(crate) use response::{ResponseStatus, ResponseStore};
 pub(crate) use target::{CaptureAppList, CaptureClientContext, CaptureTargetStore};
 #[cfg(test)]
 mod root_tests;

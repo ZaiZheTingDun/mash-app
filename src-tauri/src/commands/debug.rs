@@ -38,7 +38,7 @@ pub(crate) use session::{
 };
 
 fn cv_element_spec(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     server: Server,
     screen: &str,
     element: &str,
@@ -132,13 +132,13 @@ fn find_cv_target_spec<'a>(
 
 #[tauri::command]
 pub fn debug_find_element(
-    app: tauri::AppHandle,
-    server_state: tauri::State<'_, Mutex<Server>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
-    enhancement_handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
-    ce_enhancement_handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
-    friend_point_summon_handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    app: crate::ProfileApp,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
     template_key: String,
     region: Option<NormRect>,
     threshold: Option<f64>,
@@ -187,13 +187,13 @@ pub fn debug_find_element(
 
 #[tauri::command]
 pub fn debug_read_bond_level_up(
-    app: tauri::AppHandle,
-    server_state: tauri::State<'_, Mutex<Server>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
-    enhancement_handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
-    ce_enhancement_handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
-    friend_point_summon_handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    app: crate::ProfileApp,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> Result<BondLevelUpReadResult, String> {
     require_automation_idle(
         &handle_state,
@@ -227,8 +227,8 @@ pub fn debug_read_bond_level_up(
 
 #[tauri::command]
 pub fn debug_list_templates(
-    app: tauri::AppHandle,
-    server_state: tauri::State<'_, Mutex<Server>>,
+    app: crate::ProfileApp,
+    server_state: crate::ProfileState<Mutex<Server>>,
 ) -> Vec<String> {
     let server = current_server(&server_state);
     let mut keys = Vec::new();
@@ -295,13 +295,13 @@ fn collect_template_keys(
 
 #[tauri::command]
 pub fn debug_find_element_by_name(
-    app: tauri::AppHandle,
-    server_state: tauri::State<'_, Mutex<Server>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
-    enhancement_handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
-    ce_enhancement_handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
-    friend_point_summon_handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    app: crate::ProfileApp,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
     screen: String,
     element: String,
 ) -> Result<ElementMatch, String> {
@@ -335,8 +335,8 @@ pub fn debug_find_element_by_name(
 
 #[tauri::command]
 pub fn debug_get_cv_config(
-    app: tauri::AppHandle,
-    server_state: tauri::State<'_, Mutex<Server>>,
+    app: crate::ProfileApp,
+    server_state: crate::ProfileState<Mutex<Server>>,
 ) -> Result<serde_json::Value, String> {
     let server = current_server(&server_state);
     let path = resolve_cv_config_path(&app, server)
@@ -350,13 +350,13 @@ pub fn debug_get_cv_config(
 
 #[tauri::command]
 pub fn debug_reload_sidecar(
-    app: tauri::AppHandle,
-    server_state: tauri::State<'_, Mutex<Server>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
-    enhancement_handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
-    ce_enhancement_handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
-    friend_point_summon_handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    app: crate::ProfileApp,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> Result<(), String> {
     require_automation_idle(
         &handle_state,
@@ -372,7 +372,7 @@ pub fn debug_reload_sidecar(
 }
 
 #[tauri::command]
-pub fn debug_shutdown(debug_state: tauri::State<'_, DebugSidecar>) -> Result<(), String> {
+pub fn debug_shutdown(debug_state: crate::ProfileState<DebugSidecar>) -> Result<(), String> {
     let mut guard = debug_state.0.lock().unwrap();
     guard.take();
     Ok(())
@@ -391,13 +391,13 @@ pub fn debug_get_runner_coordinates() -> runner::DebugCoordinates {
 /// identification; pass an empty list to only locate the 5 slots + suits.
 #[tauri::command]
 pub fn debug_find_command_cards(
-    app: tauri::AppHandle,
-    server_state: tauri::State<'_, Mutex<Server>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
-    enhancement_handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
-    ce_enhancement_handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
-    friend_point_summon_handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    app: crate::ProfileApp,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
     servant_ids: Vec<u32>,
 ) -> Result<Vec<CommandCardMatch>, String> {
     require_automation_idle(
@@ -452,7 +452,7 @@ pub(crate) use support::*;
 /// ``card_servant_*.png`` file. The Debug UI uses this to populate the
 /// candidate-id picker without the user having to know what ships.
 #[tauri::command]
-pub fn debug_list_servant_assets(app: tauri::AppHandle) -> Vec<u32> {
+pub fn debug_list_servant_assets(app: crate::ProfileApp) -> Vec<u32> {
     let Some(dir) = resolve_servant_assets_dir(&app) else {
         eprintln!("[debug_list_servant_assets] no assets dir resolved");
         return Vec::new();
@@ -516,13 +516,13 @@ pub fn debug_list_servant_assets(app: tauri::AppHandle) -> Vec<u32> {
 /// `debug_capture` itself.
 #[tauri::command]
 pub fn warm_sidecar(
-    app: tauri::AppHandle,
-    server_state: tauri::State<'_, Mutex<Server>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
-    enhancement_handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
-    ce_enhancement_handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
-    friend_point_summon_handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    app: crate::ProfileApp,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> Result<(), String> {
     require_automation_idle(
         &handle_state,

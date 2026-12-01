@@ -20,25 +20,6 @@ export interface CaptureStarted {
   warnings: string[];
 }
 
-export interface PacketCaptureResponseState {
-  phase: "idle" | "waiting" | "found" | "error";
-  serial: string | null;
-  message: string;
-  warnings: string[];
-  retryAfterMs: number;
-  response: {
-    captureId: string;
-    capturedAt: number;
-    recordId: number;
-    url: string;
-    statusCode: number;
-    byteLength: number;
-    format: string;
-    body: string;
-    items: CapturedItem[];
-  } | null;
-}
-
 export interface CapturedItem {
   itemId: number;
   name: string;
@@ -53,7 +34,17 @@ export interface CaptureHistoryEntry {
 
 export interface CaptureRecord {
   entry: CaptureHistoryEntry;
-  response: NonNullable<PacketCaptureResponseState["response"]>;
+  response: {
+    captureId: string;
+    capturedAt: number;
+    recordId: number;
+    url: string;
+    statusCode: number;
+    byteLength: number;
+    format: string;
+    body: string;
+    items: CapturedItem[];
+  };
 }
 
 export interface CaptureHistoryState {
@@ -62,7 +53,13 @@ export interface CaptureHistoryState {
 }
 
 export interface PacketCaptureWorkspace {
-  capture: Omit<PacketCaptureResponseState, "response">;
+  capture: {
+    phase: "idle" | "waiting" | "found" | "error";
+    serial: string | null;
+    message: string;
+    warnings: string[];
+    retryAfterMs: number;
+  };
   history: CaptureHistoryState;
 }
 

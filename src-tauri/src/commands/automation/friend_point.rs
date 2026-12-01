@@ -11,7 +11,7 @@ fn apply_friend_point_summon_lifecycle_event(
 }
 
 fn emit_friend_point_summon_status(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     state: &Arc<Mutex<FriendPointSummonRunnerState>>,
     screen: &str,
     message: &str,
@@ -36,7 +36,7 @@ fn emit_friend_point_summon_status(
 }
 
 fn fail_friend_point_summon_start(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     state: &Arc<Mutex<FriendPointSummonRunnerState>>,
     message: String,
 ) {
@@ -50,7 +50,7 @@ fn fail_friend_point_summon_start(
 }
 
 fn stop_friend_point_summon_start(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     state: &Arc<Mutex<FriendPointSummonRunnerState>>,
 ) {
     apply_friend_point_summon_lifecycle_event(
@@ -62,10 +62,10 @@ fn stop_friend_point_summon_start(
 
 #[tauri::command]
 pub(crate) fn start_friend_point_summon_automation(
-    app: tauri::AppHandle,
-    handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
-    coordinator: tauri::State<'_, DeviceOperationCoordinator>,
-    debug_state: tauri::State<'_, debug::DebugSidecar>,
+    app: crate::ProfileApp,
+    handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
+    coordinator: crate::ProfileState<DeviceOperationCoordinator>,
+    debug_state: crate::ProfileState<debug::DebugSidecar>,
 ) -> Result<(), String> {
     let automation_lease = coordinator.reserve(DeviceOperation::Automation(
         AutomationKind::FriendPointSummon,
@@ -92,7 +92,7 @@ pub(crate) fn start_friend_point_summon_automation(
 
     let debug_sidecar = debug_state.0.clone();
     std::thread::spawn(move || {
-        let _automation_lease = automation_lease;
+        let automation_lease = automation_lease;
         let Some(AutomationSession {
             adb: adb_dev,
             sidecar,
@@ -102,6 +102,7 @@ pub(crate) fn start_friend_point_summon_automation(
             &app,
             server,
             selected_adb_serial,
+            &automation_lease,
             &debug::DebugSidecar(debug_sidecar.clone()),
             &cancel,
             StartupFeedback {
@@ -132,7 +133,7 @@ pub(crate) fn start_friend_point_summon_automation(
 
 #[tauri::command]
 pub(crate) fn stop_friend_point_summon_automation(
-    handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> Result<(), String> {
     let handle = handle_state.lock().unwrap();
     handle.cancel.store(true, Ordering::Relaxed);
@@ -141,7 +142,7 @@ pub(crate) fn stop_friend_point_summon_automation(
 
 #[tauri::command]
 pub(crate) fn get_friend_point_summon_automation_status(
-    handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> FriendPointSummonRunnerState {
     let handle = handle_state.lock().unwrap();
     let state = handle.state.lock().unwrap().clone();

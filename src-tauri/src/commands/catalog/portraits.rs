@@ -195,8 +195,8 @@ fn saved_portrait_id(settings: &Mutex<AppUiSettings>, variant_key: Option<&str>)
 /// placeholder without surfacing an error toast.
 #[tauri::command]
 pub(crate) fn get_servant_portrait_path(
-    app: tauri::AppHandle,
-    settings_state: tauri::State<'_, Mutex<AppUiSettings>>,
+    app: crate::ProfileApp,
+    settings_state: crate::ProfileState<Mutex<AppUiSettings>>,
     servant_id: u32,
     face_id: Option<u32>,
     variant_key: Option<String>,
@@ -260,8 +260,8 @@ fn portrait_options_in(
 /// numeric order, along with the effective portrait id, including the default.
 #[tauri::command]
 pub(crate) fn list_servant_portraits(
-    app: tauri::AppHandle,
-    settings_state: tauri::State<'_, Mutex<AppUiSettings>>,
+    app: crate::ProfileApp,
+    settings_state: crate::ProfileState<Mutex<AppUiSettings>>,
     servant_id: u32,
     variant_key: String,
 ) -> Result<ServantPortraitOptions, String> {
@@ -285,8 +285,8 @@ pub(crate) fn list_servant_portraits(
 /// the default first portrait for all teams using this variant.
 #[tauri::command]
 pub(crate) fn save_servant_portrait_selection(
-    app: tauri::AppHandle,
-    settings_state: tauri::State<'_, Mutex<AppUiSettings>>,
+    app: crate::ProfileApp,
+    settings_state: crate::ProfileState<Mutex<AppUiSettings>>,
     variant_key: String,
     portrait_id: u32,
 ) -> Result<(), String> {
@@ -312,8 +312,8 @@ pub(crate) fn save_servant_portrait_selection(
 
 #[tauri::command]
 pub(crate) fn get_servant_face_path(
-    app: tauri::AppHandle,
-    settings_state: tauri::State<'_, Mutex<AppUiSettings>>,
+    app: crate::ProfileApp,
+    settings_state: crate::ProfileState<Mutex<AppUiSettings>>,
     servant_id: u32,
     face_id: Option<u32>,
     variant_key: Option<String>,

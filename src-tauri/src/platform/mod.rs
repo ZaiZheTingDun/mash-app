@@ -7,10 +7,12 @@ mod filesystem;
 mod menu;
 mod mumu;
 mod process;
+mod updater;
 mod window_chrome;
 
 pub(crate) use window_chrome::{
-    apply_window_chrome_action, window_chrome, WindowChrome, WindowChromeAction,
+    apply_window_chrome_action, window_chrome, with_file_dialog_parent, with_message_dialog_parent,
+    WindowChrome, WindowChromeAction,
 };
 
 #[cfg(test)]
@@ -24,6 +26,11 @@ pub(crate) use mumu::{
     supports_emulator_selection, validate_mumu_installation, MuMuLookupState,
 };
 pub(crate) use process::{external_command, output_with_timeout};
+pub(crate) use updater::application_updater;
+
+pub(crate) fn app_update_needs_closed_windows() -> bool {
+    cfg!(windows)
+}
 
 #[cfg(not(desktop))]
 pub(crate) fn configure_app_menu<R: tauri::Runtime>(_app: &tauri::App<R>) -> tauri::Result<()> {

@@ -81,12 +81,6 @@ def _ensure_tcp_connected(adb_path: str, serial: Optional[str]) -> None:
     time.sleep(0.2)
 
 
-def _alloc_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 class ScrcpyStream:
     """Manages a single device-side scrcpy server and its decoded frame cache."""
 
@@ -153,10 +147,9 @@ class ScrcpyStream:
                 print("[scrcpy-control] secondary display control unavailable; using ADB input",
                       file=sys.stderr)
         self._push_jar()
-        self.port = _alloc_free_port()
-        self._adb_forward_add()
 
         try:
+            self.port = self._adb_forward_add()
             self._spawn_server()
             self._sock = self._connect_and_handshake_dummy()
             if self.control_enabled:
@@ -340,11 +333,18 @@ class ScrcpyStream:
             + ["push", self.jar_path, "/data/local/tmp/scrcpy-server.jar"]
         )
 
-    def _adb_forward_add(self) -> None:
-        self._run_adb(
+    def _adb_forward_add(self) -> int:
+        result = self._run_adb(
             _adb_base(self.adb_path, self.serial)
-            + ["forward", f"tcp:{self.port}", f"localabstract:{self.socket_name}"]
+            + ["forward", "tcp:0", f"localabstract:{self.socket_name}"]
         )
+        try:
+            port = int(result.stdout.strip())
+        except ValueError as error:
+            raise RuntimeError("adb did not return a scrcpy forward port") from error
+        if not 1 <= port <= 65535:
+            raise RuntimeError("adb returned an invalid scrcpy forward port")
+        return port
 
     def _spawn_server(self) -> None:
         env = _clean_env()

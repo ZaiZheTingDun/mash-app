@@ -1,5 +1,20 @@
 /* ── Status Bar ── */
 
+.profile-menu-item.rt-Button {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--space-6);
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0 var(--space-2);
+}
+
+.profile-menu-item.rt-Button[aria-current="true"] {
+  color: var(--accent-11);
+  background-color: var(--accent-a4);
+}
+
 .status-bar {
   width: 100%;
   height: 28px;
@@ -801,7 +816,7 @@
 /* TODO: consinder to have a common class */
 .status-log-btn,
 .status-run-btn,
-.status-settings-btn,
+.status-profile-btn,
 .status-support-btn,
 .status-debug-btn,
 .status-update-btn,
@@ -816,7 +831,7 @@
 
 .status-log-btn,
 .status-run-btn,
-.status-settings-btn,
+.status-profile-btn,
 .status-support-btn,
 .status-debug-btn,
 .status-update-btn,
@@ -828,7 +843,8 @@
 .status-debug-btn:hover,
 .status-support-btn:hover,
 .status-update-btn:hover:not(:disabled),
-.status-settings-btn:hover,
+.status-profile-btn:hover,
+.status-profile-btn[data-state="open"],
 .status-log-btn:hover,
 .status-log-btn[aria-pressed="true"],
 .status-run-btn:hover,
@@ -841,7 +857,7 @@
 
 .status-debug-btn:focus-visible,
 .status-support-btn:focus-visible,
-.status-settings-btn:focus-visible,
+.status-profile-btn:focus-visible,
 .status-log-btn:focus-visible,
 .status-run-btn:focus-visible,
 .status-update-btn:focus-visible,

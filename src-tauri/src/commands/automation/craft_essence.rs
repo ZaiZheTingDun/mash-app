@@ -11,7 +11,7 @@ fn apply_ce_lifecycle_event(
 }
 
 fn emit_ce_enhancement_status(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     state: &Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
     screen: &str,
     message: &str,
@@ -34,7 +34,7 @@ fn emit_ce_enhancement_status(
 }
 
 fn fail_ce_enhancement_start(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     state: &Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
     message: String,
 ) {
@@ -48,7 +48,7 @@ fn fail_ce_enhancement_start(
 }
 
 fn stop_ce_enhancement_start(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     state: &Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
 ) {
     apply_ce_lifecycle_event(state, CeLifecycleEvent::StopRequested);
@@ -57,10 +57,10 @@ fn stop_ce_enhancement_start(
 
 #[tauri::command]
 pub(crate) fn start_craft_essence_enhancement_automation(
-    app: tauri::AppHandle,
-    handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
-    coordinator: tauri::State<'_, DeviceOperationCoordinator>,
-    debug_state: tauri::State<'_, debug::DebugSidecar>,
+    app: crate::ProfileApp,
+    handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    coordinator: crate::ProfileState<DeviceOperationCoordinator>,
+    debug_state: crate::ProfileState<debug::DebugSidecar>,
     mode: Option<CraftEssenceEnhancementMode>,
 ) -> Result<(), String> {
     let automation_lease = coordinator.reserve(DeviceOperation::Automation(
@@ -88,7 +88,7 @@ pub(crate) fn start_craft_essence_enhancement_automation(
     let debug_sidecar = debug_state.0.clone();
     let mode = mode.unwrap_or_default();
     std::thread::spawn(move || {
-        let _automation_lease = automation_lease;
+        let automation_lease = automation_lease;
         let Some(AutomationSession {
             adb: adb_dev,
             sidecar,
@@ -98,6 +98,7 @@ pub(crate) fn start_craft_essence_enhancement_automation(
             &app,
             server,
             selected_adb_serial,
+            &automation_lease,
             &debug::DebugSidecar(debug_sidecar.clone()),
             &cancel,
             StartupFeedback {
@@ -128,7 +129,7 @@ pub(crate) fn start_craft_essence_enhancement_automation(
 
 #[tauri::command]
 pub(crate) fn stop_craft_essence_enhancement_automation(
-    handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
 ) -> Result<(), String> {
     let handle = handle_state.lock().unwrap();
     handle.cancel.store(true, Ordering::Relaxed);
@@ -137,7 +138,7 @@ pub(crate) fn stop_craft_essence_enhancement_automation(
 
 #[tauri::command]
 pub(crate) fn get_craft_essence_enhancement_automation_status(
-    handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
 ) -> CraftEssenceEnhancementRunnerState {
     let handle = handle_state.lock().unwrap();
     let state = handle.state.lock().unwrap().clone();

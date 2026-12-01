@@ -426,7 +426,7 @@ impl PickerIndex {
     }
 }
 
-fn source(app: &tauri::AppHandle) -> Source {
+fn source(app: &crate::ProfileApp) -> Source {
     Source {
         ces: resolve_ce_assets_dir(app),
         icons: resolve_item_icons_dir(app),
@@ -444,7 +444,7 @@ fn now_seconds() -> u64 {
 }
 
 pub(crate) fn craft_essence_picker_data(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     server: Server,
     grand_bond_only: bool,
     servant_id: Option<u32>,
@@ -462,8 +462,8 @@ pub(crate) fn craft_essence_picker_data(
 
 #[tauri::command]
 pub(crate) async fn get_craft_essence_picker_data(
-    app: tauri::AppHandle,
-    server_state: tauri::State<'_, Mutex<Server>>,
+    app: crate::ProfileApp,
+    server_state: crate::ProfileState<Mutex<Server>>,
     grand_bond_only: bool,
     servant_id: Option<u32>,
 ) -> Result<CraftEssencePickerData, String> {

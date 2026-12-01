@@ -52,7 +52,6 @@ use crate::{resolve_cv_config_paths, resolve_template_dirs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use tauri::{Emitter, Manager};
 
 struct BattleRunFinishGuard {
     recorder: Option<BattleRunRecorder>,
@@ -69,7 +68,7 @@ impl Drop for BattleRunFinishGuard {
 }
 
 pub(crate) fn spawn_configured_sidecar(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     server: Server,
 ) -> Result<screen::SidecarClient, String> {
     let template_dirs = resolve_template_dirs(app, server);
@@ -78,7 +77,7 @@ pub(crate) fn spawn_configured_sidecar(
 }
 
 fn take_or_spawn_sidecar(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     shared_sidecar: &debug::DebugSidecar,
     server: Server,
 ) -> Result<screen::SidecarClient, String> {
@@ -120,7 +119,7 @@ fn stream_mapping_debug_message(
 }
 
 fn emit_stream_mapping_debug(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     scope: &str,
     input_size: (u32, u32),
     stream_size: (u32, u32),
@@ -153,7 +152,7 @@ fn scrcpy_stream_start_user_message(error: &str) -> Option<&'static str> {
 }
 
 fn emit_automation_status(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     state: &Arc<Mutex<RunnerState>>,
     screen: &str,
     message: &str,
@@ -162,7 +161,7 @@ fn emit_automation_status(
 }
 
 fn emit_automation_status_with_level(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     state: &Arc<Mutex<RunnerState>>,
     screen: &str,
     message: &str,
@@ -195,7 +194,7 @@ fn apply_runner_lifecycle_event(state: &Arc<Mutex<RunnerState>>, event: RunnerLi
     }
 }
 
-fn fail_automation_start(app: &tauri::AppHandle, state: &Arc<Mutex<RunnerState>>, message: String) {
+fn fail_automation_start(app: &crate::ProfileApp, state: &Arc<Mutex<RunnerState>>, message: String) {
     apply_runner_lifecycle_event(
         state,
         RunnerLifecycleEvent::Failed {
@@ -205,7 +204,7 @@ fn fail_automation_start(app: &tauri::AppHandle, state: &Arc<Mutex<RunnerState>>
     emit_automation_status(app, state, "", &format!("启动失败: {message}"));
 }
 
-fn stop_automation_start(app: &tauri::AppHandle, state: &Arc<Mutex<RunnerState>>) {
+fn stop_automation_start(app: &crate::ProfileApp, state: &Arc<Mutex<RunnerState>>) {
     apply_runner_lifecycle_event(state, RunnerLifecycleEvent::StopRequested);
     emit_automation_status(app, state, "", "自动化已停止");
 }
@@ -247,16 +246,16 @@ pub(crate) fn effective_recognition_settings(
 }
 
 #[tauri::command]
-pub(crate) fn start_automation(app: tauri::AppHandle, config: RunConfig) -> Result<(), String> {
+pub(crate) fn start_automation(app: crate::ProfileApp, config: RunConfig) -> Result<(), String> {
     start_battle(&app, BattleStart::Desktop(config)).map(|_| ())
 }
 
 #[tauri::command]
 pub(crate) fn start_rank_up_quest_automation(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     mut config: RunConfig,
     workflow: RankUpQuestStartRequest,
-    capture_state: tauri::State<'_, RankUpQuestCaptureState>,
+    capture_state: crate::ProfileState<RankUpQuestCaptureState>,
 ) -> Result<(), String> {
     let server = *app.state::<Mutex<Server>>().lock().unwrap();
     apply_rank_up_quest_workflow(&mut config, workflow, &capture_state, server)?;
@@ -265,10 +264,10 @@ pub(crate) fn start_rank_up_quest_automation(
 
 #[tauri::command]
 pub(crate) fn start_interlude_automation(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     mut config: RunConfig,
     workflow: RankUpQuestStartRequest,
-    capture_state: tauri::State<'_, super::interlude::InterludeCaptureState>,
+    capture_state: crate::ProfileState<super::interlude::InterludeCaptureState>,
 ) -> Result<(), String> {
     let server = *app.state::<Mutex<Server>>().lock().unwrap();
     super::interlude::apply_interlude_workflow(&mut config, workflow, &capture_state, server)?;
@@ -286,7 +285,7 @@ fn validate_grand_lineup(config: &mut RunConfig) -> Result<(), String> {
     strategy.validate_servants(&config.grand_servants)
 }
 
-pub(crate) fn start_battle(app: &tauri::AppHandle, start: BattleStart) -> Result<String, String> {
+pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Result<String, String> {
     let automation_lease = app
         .state::<DeviceOperationCoordinator>()
         .reserve(DeviceOperation::Automation(AutomationKind::Battle))?;
@@ -407,7 +406,7 @@ pub(crate) fn start_battle(app: &tauri::AppHandle, start: BattleStart) -> Result
     }
     let debug_sidecar = app.state::<debug::DebugSidecar>().0.clone();
     std::thread::spawn(move || {
-        let _automation_lease = automation_lease;
+        let automation_lease = automation_lease;
         let _run_finish_guard = BattleRunFinishGuard {
             recorder: run_recorder.clone(),
             state: run.state.clone(),
@@ -421,6 +420,7 @@ pub(crate) fn start_battle(app: &tauri::AppHandle, start: BattleStart) -> Result
             &app,
             server,
             selected_adb_serial,
+            &automation_lease,
             &debug::DebugSidecar(debug_sidecar.clone()),
             &run.cancel,
             StartupFeedback {
@@ -487,7 +487,7 @@ pub(crate) fn start_battle(app: &tauri::AppHandle, start: BattleStart) -> Result
 
 #[tauri::command]
 pub(crate) fn get_team_verification(
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
 ) -> Result<Option<TeamVerificationReport>, String> {
     let handle = handle_state.lock().unwrap();
     let run = &handle.current;
@@ -500,7 +500,7 @@ pub(crate) fn resolve_team_verification(
     run_id: String,
     check_id: u64,
     decision: TeamVerificationDecision,
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
 ) -> Result<(), String> {
     let handle = handle_state.lock().unwrap();
     let run = &handle.current;
@@ -517,7 +517,7 @@ pub(crate) fn resolve_team_verification(
 
 #[tauri::command]
 pub(crate) fn stop_automation(
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
 ) -> Result<(), String> {
     let handle = handle_state.lock().unwrap();
     let run = &handle.current;
@@ -525,9 +525,16 @@ pub(crate) fn stop_automation(
     Ok(())
 }
 
+pub(crate) fn stop_all_for_profile(app: &crate::ProfileApp) {
+    let _ = stop_automation(app.command_state());
+    let _ = stop_enhancement_automation(app.command_state());
+    let _ = stop_craft_essence_enhancement_automation(app.command_state());
+    let _ = stop_friend_point_summon_automation(app.command_state());
+}
+
 #[tauri::command]
 pub(crate) fn stop_automation_after_current(
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
 ) -> Result<(), String> {
     let handle = handle_state.lock().unwrap();
     let run = &handle.current;
@@ -537,7 +544,7 @@ pub(crate) fn stop_automation_after_current(
 
 #[tauri::command]
 pub(crate) fn get_automation_status(
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
 ) -> RunnerState {
     let handle = handle_state.lock().unwrap();
     let run = &handle.current;

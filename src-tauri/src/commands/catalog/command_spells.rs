@@ -21,7 +21,7 @@ fn command_spell_icon_paths(icons_dir: &Path) -> [SkillIconEntry; 2] {
 
 #[tauri::command]
 pub(crate) fn get_command_spell_icon_paths(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
 ) -> Result<[SkillIconEntry; 2], String> {
     Ok(command_spell_icon_paths(
         &app_assets_dir(&app).join("icons"),

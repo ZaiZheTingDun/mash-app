@@ -1,5 +1,5 @@
 import { invoke } from "../../tauri";
-import type { CaptureAuthorizationPrompt, CaptureAppList, CaptureClientContext, CaptureConfiguration, CaptureStarted, CertificateInstallation, PacketCaptureResponseState, CaptureHistoryState, CaptureRecord, PacketCaptureWorkspace } from "../../types/packetCapture";
+import type { CaptureAuthorizationPrompt, CaptureAppList, CaptureClientContext, CaptureConfiguration, CaptureStarted, CertificateInstallation, CaptureHistoryState, CaptureRecord, PacketCaptureWorkspace } from "../../types/packetCapture";
 
 export function installCaptureCertificate(): Promise<CertificateInstallation> {
   return invoke<CertificateInstallation>("install_capture_certificate");
@@ -11,10 +11,6 @@ export function configurePacketCapture(): Promise<CaptureConfiguration> {
 
 export function startPacketCapture(clientContext?: CaptureClientContext): Promise<CaptureStarted> {
   return invoke<CaptureStarted>("start_packet_capture", clientContext ? { clientContext } : undefined);
-}
-
-export function getPacketCaptureResponse(): Promise<PacketCaptureResponseState> {
-  return invoke<PacketCaptureResponseState>("get_packet_capture_response");
 }
 
 export function setupPacketCapture(clientContext?: CaptureClientContext): Promise<CaptureConfiguration> {

@@ -332,7 +332,7 @@ impl Runner {
         image_path: &Path,
         evidence: &serde_json::Value,
     ) {
-        let directory = crate::app_data_dir(&self.app_handle)
+        let directory = crate::profile_data_dir(&self.app_handle)
             .join("debug")
             .join("team-verification");
         match save_team_check_evidence(&directory, image_path, evidence) {

@@ -135,7 +135,7 @@ impl Runner {
 
     fn capture_battle_before_attack_screenshot(&mut self) -> AutomationResult<PathBuf> {
         let dir = battle_before_attack_screenshot_dir_in_root(
-            &crate::app_data_dir(&self.app_handle),
+            &crate::profile_data_dir(&self.app_handle),
             self.server,
         );
         std::fs::create_dir_all(&dir).context("创建点击攻击前截图目录失败")?;

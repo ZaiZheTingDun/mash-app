@@ -12,14 +12,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
-use tauri::Emitter;
 
 pub(crate) fn runtime_downloads_dir(runtime_root: &Path) -> PathBuf {
     runtime_root.join(".downloads")
 }
 
 pub(crate) fn emit_runtime_download_progress(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     kind: &str,
     phase: &str,
     downloaded_bytes: u64,
@@ -42,7 +41,7 @@ pub(crate) fn emit_runtime_download_progress(
 }
 
 pub(crate) fn download_runtime_artifact(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     kind: &str,
     url: &str,
     destination: &Path,
@@ -128,7 +127,7 @@ pub(crate) fn download_runtime_artifact(
 }
 
 struct RuntimeDownloadContext<'a> {
-    app: &'a tauri::AppHandle,
+    app: &'a crate::ProfileApp,
     cancel: &'a AtomicBool,
     manifest: &'a RuntimeManifest,
     runtime_root: &'a Path,
@@ -157,7 +156,7 @@ impl RuntimeDownloadContext<'_> {
 }
 
 pub(crate) fn download_and_install_runtime_bundles_inner(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     cancel: Arc<ResourceDownloadCancelState>,
     force: bool,
 ) -> Result<RuntimeDownloadInstallResult, String> {

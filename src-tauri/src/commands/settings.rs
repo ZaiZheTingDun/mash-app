@@ -1,22 +1,21 @@
 //! Persisted application settings and related IPC commands.
 //!
 //! Settings in this module are backend-owned state: commands update the shared
-//! Tauri state and persist the matching JSON file under app_data_dir(). Server
+//! Tauri state and persist the matching JSON file in the current profile. Server
 //! switches also invalidate idle sidecars so future CV calls load the selected
 //! server resources.
 
 use crate::adb::BLUESTACKS_SERIAL;
 use crate::commands::debug;
 use crate::device_operation::DeviceOperationCoordinator;
-use crate::paths::{app_data_dir, migrate_legacy_app_data, StartupMigrationStatus};
+use crate::paths::{profile_data_dir, StartupMigrationStatus};
 use crate::runner::bond_level_up_screenshot_dir;
 use crate::storage::{read_json_or_default, write_json_atomic};
 use crate::Server;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
-use tauri::{Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 pub(crate) const SUPPORT_CE_THRESHOLD_DEFAULT: f64 = 0.70;
@@ -171,7 +170,7 @@ fn update_persisted_state<T: Copy>(
 }
 
 fn update_recognition_settings(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     state: &Mutex<RecognitionSettings>,
     update: impl FnOnce(&mut RecognitionSettings),
 ) -> Result<RecognitionSettings, String> {
@@ -261,6 +260,17 @@ pub(crate) struct AdbDeviceSettings {
     // Runtime generation invalidates in-flight queries, including A -> B -> A.
     #[serde(skip)]
     pub(crate) selection_revision: u64,
+    #[serde(skip)]
+    pub(crate) selection_closing: bool,
+}
+
+impl AdbDeviceSettings {
+    pub(crate) fn set_selection_closing(&mut self, closing: bool) {
+        self.selection_closing = closing;
+        if closing {
+            self.selection_revision = self.selection_revision.wrapping_add(1);
+        }
+    }
 }
 
 fn normalize_adb_serial(value: Option<String>) -> Option<String> {
@@ -288,47 +298,43 @@ fn adb_device_settings_from_value(v: &serde_json::Value) -> AdbDeviceSettings {
     }
 }
 
-fn adb_settings_path(app: &tauri::AppHandle) -> PathBuf {
-    app_data_dir(app).join("adb_settings.json")
+fn adb_settings_path(app: &crate::ProfileApp) -> PathBuf {
+    profile_data_dir(app).join("adb_settings.json")
 }
 
 pub(crate) fn load_adb_device_settings(
-    app: &tauri::AppHandle,
+    root: &Path,
 ) -> Result<AdbDeviceSettings, String> {
-    let path = adb_settings_path(app);
+    let path = root.join("adb_settings.json");
     let value: serde_json::Value = read_json_or_default(&path, "ADB 设置")?;
     Ok(adb_device_settings_from_value(&value))
 }
 
 pub(crate) fn save_adb_device_settings(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     settings: &AdbDeviceSettings,
 ) -> Result<(), String> {
     let path = adb_settings_path(app);
     write_json_atomic(&path, settings, "ADB 设置")
 }
 
-fn server_settings_path(app: &tauri::AppHandle) -> PathBuf {
-    app_data_dir(app).join("server_settings.json")
+fn server_settings_path(app: &crate::ProfileApp) -> PathBuf {
+    profile_data_dir(app).join("server_settings.json")
 }
 
-fn update_check_settings_path(app: &tauri::AppHandle) -> PathBuf {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .unwrap_or_else(|_| PathBuf::from("."));
-    dir.join("update_check_settings.json")
+fn update_check_settings_path(app: &crate::ProfileApp) -> PathBuf {
+    crate::paths::app_data_dir(app).join("update_check_settings.json")
 }
 
-fn recognition_settings_path(app: &tauri::AppHandle) -> PathBuf {
-    app_data_dir(app).join("recognition_settings.json")
+fn recognition_settings_path(app: &crate::ProfileApp) -> PathBuf {
+    profile_data_dir(app).join("recognition_settings.json")
 }
 
-pub(crate) fn load_server_setting(app: &tauri::AppHandle) -> Result<Server, String> {
-    let path = server_settings_path(app);
+pub(crate) fn load_server_setting_from_root(root: &Path, fallback: Server) -> Result<Server, String> {
+    let path = root.join("server_settings.json");
     let value: serde_json::Value = read_json_or_default(&path, "服务器设置")?;
     if value.is_null() {
-        return Ok(Server::default());
+        return Ok(fallback);
     }
     let server = value
         .get("server")
@@ -338,9 +344,9 @@ pub(crate) fn load_server_setting(app: &tauri::AppHandle) -> Result<Server, Stri
 }
 
 pub(crate) fn load_recognition_settings(
-    app: &tauri::AppHandle,
+    root: &Path,
 ) -> Result<RecognitionSettings, String> {
-    let path = recognition_settings_path(app);
+    let path = root.join("recognition_settings.json");
     let settings: RecognitionSettings = read_json_or_default(&path, "识别设置")?;
     Ok(RecognitionSettings {
         noble_phantasm_detection_mode: settings.noble_phantasm_detection_mode,
@@ -374,14 +380,14 @@ pub(crate) fn load_recognition_settings(
 }
 
 fn save_recognition_settings(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     settings: &RecognitionSettings,
 ) -> Result<(), String> {
     let path = recognition_settings_path(app);
     write_json_atomic(&path, settings, "识别设置")
 }
 
-fn load_last_update_check_date(app: &tauri::AppHandle) -> Result<Option<String>, String> {
+fn load_last_update_check_date(app: &crate::ProfileApp) -> Result<Option<String>, String> {
     let path = update_check_settings_path(app);
     if !path.exists() {
         return Ok(None);
@@ -390,35 +396,35 @@ fn load_last_update_check_date(app: &tauri::AppHandle) -> Result<Option<String>,
 }
 
 #[tauri::command]
-pub(crate) fn get_use_bluestack(_state: tauri::State<'_, Mutex<AdbDeviceSettings>>) -> bool {
+pub(crate) fn get_use_bluestack(_state: crate::ProfileState<Mutex<AdbDeviceSettings>>) -> bool {
     false
 }
 
 #[tauri::command]
 pub(crate) fn set_use_bluestack(
-    _app: tauri::AppHandle,
-    _state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
+    _app: crate::ProfileApp,
+    _state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     _value: bool,
 ) -> Result<(), String> {
     Ok(())
 }
 
 #[tauri::command]
-pub(crate) fn get_server(state: tauri::State<'_, Mutex<Server>>) -> Server {
+pub(crate) fn get_server(state: crate::ProfileState<Mutex<Server>>) -> Server {
     *state.lock().unwrap()
 }
 
 #[tauri::command]
 pub(crate) fn get_recognition_settings(
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
 ) -> RecognitionSettings {
     *state.lock().unwrap()
 }
 
 #[tauri::command]
 pub(crate) fn set_noble_phantasm_detection_mode(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
     value: NoblePhantasmDetectionMode,
 ) -> Result<RecognitionSettings, String> {
     update_recognition_settings(&app, state.inner(), |settings| {
@@ -428,8 +434,8 @@ pub(crate) fn set_noble_phantasm_detection_mode(
 
 #[tauri::command]
 pub(crate) fn set_support_ce_threshold(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
     value: f64,
 ) -> Result<RecognitionSettings, String> {
     let value = normalize_support_ce_threshold(value)?;
@@ -440,8 +446,8 @@ pub(crate) fn set_support_ce_threshold(
 
 #[tauri::command]
 pub(crate) fn set_support_ce_full_gate_threshold(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
     value: f64,
 ) -> Result<RecognitionSettings, String> {
     let value = normalize_support_ce_full_gate_threshold(value)?;
@@ -452,8 +458,8 @@ pub(crate) fn set_support_ce_full_gate_threshold(
 
 #[tauri::command]
 pub(crate) fn set_support_mlb_icon_threshold(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
     value: f64,
 ) -> Result<RecognitionSettings, String> {
     let value = normalize_support_icon_threshold(value, "满破图标阈值")?;
@@ -464,8 +470,8 @@ pub(crate) fn set_support_mlb_icon_threshold(
 
 #[tauri::command]
 pub(crate) fn set_support_bond_icon_threshold(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
     value: f64,
 ) -> Result<RecognitionSettings, String> {
     let value = normalize_support_icon_threshold(value, "牵绊图标阈值")?;
@@ -476,8 +482,8 @@ pub(crate) fn set_support_bond_icon_threshold(
 
 #[tauri::command]
 pub(crate) fn set_stop_on_bond_level_up(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
     value: bool,
 ) -> Result<RecognitionSettings, String> {
     update_recognition_settings(&app, state.inner(), |settings| {
@@ -487,8 +493,8 @@ pub(crate) fn set_stop_on_bond_level_up(
 
 #[tauri::command]
 pub(crate) fn set_stop_on_bond_max_level(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
     value: bool,
 ) -> Result<RecognitionSettings, String> {
     update_recognition_settings(&app, state.inner(), |settings| {
@@ -498,8 +504,8 @@ pub(crate) fn set_stop_on_bond_max_level(
 
 #[tauri::command]
 pub(crate) fn set_auto_capture_bond_level_up(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
     value: bool,
 ) -> Result<RecognitionSettings, String> {
     update_recognition_settings(&app, state.inner(), |settings| {
@@ -508,7 +514,7 @@ pub(crate) fn set_auto_capture_bond_level_up(
 }
 
 #[tauri::command]
-pub(crate) fn open_bond_level_up_screenshot_folder(app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) fn open_bond_level_up_screenshot_folder(app: crate::ProfileApp) -> Result<(), String> {
     let dir = bond_level_up_screenshot_dir(&app);
     fs::create_dir_all(&dir).map_err(|err| format!("创建牵绊升级截图目录失败: {err}"))?;
     app.opener()
@@ -518,8 +524,8 @@ pub(crate) fn open_bond_level_up_screenshot_folder(app: tauri::AppHandle) -> Res
 
 #[tauri::command]
 pub(crate) fn set_verify_skill_activation(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
     value: bool,
 ) -> Result<RecognitionSettings, String> {
     update_recognition_settings(&app, state.inner(), |settings| {
@@ -529,8 +535,8 @@ pub(crate) fn set_verify_skill_activation(
 
 #[tauri::command]
 pub(crate) fn set_enable_extra_class_filter(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
     value: bool,
 ) -> Result<RecognitionSettings, String> {
     update_recognition_settings(&app, state.inner(), |settings| {
@@ -540,8 +546,8 @@ pub(crate) fn set_enable_extra_class_filter(
 
 #[tauri::command]
 pub(crate) fn set_support_full_list_ocr_fallback(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
     value: bool,
 ) -> Result<RecognitionSettings, String> {
     update_recognition_settings(&app, state.inner(), |settings| {
@@ -551,8 +557,8 @@ pub(crate) fn set_support_full_list_ocr_fallback(
 
 #[tauri::command]
 pub(crate) fn set_auto_friend_request(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
     value: bool,
 ) -> Result<RecognitionSettings, String> {
     update_recognition_settings(&app, state.inner(), |settings| {
@@ -562,8 +568,8 @@ pub(crate) fn set_auto_friend_request(
 
 #[tauri::command]
 pub(crate) fn set_ap_recovery_confirm_wait_ms(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
     value: u32,
 ) -> Result<RecognitionSettings, String> {
     let value = normalize_ap_recovery_confirm_wait_ms(value)?;
@@ -574,8 +580,8 @@ pub(crate) fn set_ap_recovery_confirm_wait_ms(
 
 #[tauri::command]
 pub(crate) fn set_unknown_screen_timeout_count(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<RecognitionSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
     value: u32,
 ) -> Result<RecognitionSettings, String> {
     let value = normalize_unknown_screen_timeout_count(value, "识别超时次数")?;
@@ -586,27 +592,13 @@ pub(crate) fn set_unknown_screen_timeout_count(
 
 #[tauri::command]
 pub(crate) async fn run_startup_migration(
-    app: tauri::AppHandle,
-    adb_settings_state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    server_state: tauri::State<'_, Mutex<Server>>,
+    app: crate::ProfileApp,
+    status: tauri::State<'_, StartupMigrationStatus>,
 ) -> Result<StartupMigrationStatus, String> {
-    let migration_app = app.clone();
-    let status =
-        tauri::async_runtime::spawn_blocking(move || migrate_legacy_app_data(&migration_app))
-            .await
-            .map_err(|e| format!("startup migration task failed: {e}"))??;
-    if status.migrated {
-        let mut settings = adb_settings_state.lock().unwrap();
-        let mut loaded = load_adb_device_settings(&app)?;
-        loaded.selection_revision = settings.selection_revision.wrapping_add(1);
-        *settings = loaded;
-        drop(settings);
-        *server_state.lock().unwrap() = load_server_setting(&app)?;
-    }
     if let Err(err) = crate::battle_statistics::initialize(&app) {
         eprintln!("[battle-statistics] {err}");
     }
-    Ok(status)
+    Ok(status.inner().clone())
 }
 
 mod debug_settings;
@@ -619,10 +611,10 @@ mod tests;
 
 #[tauri::command]
 pub(crate) fn set_server(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<Server>>,
-    coordinator: tauri::State<'_, DeviceOperationCoordinator>,
-    debug_state: tauri::State<'_, debug::DebugSidecar>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<Server>>,
+    coordinator: crate::ProfileState<DeviceOperationCoordinator>,
+    debug_state: crate::ProfileState<debug::DebugSidecar>,
     value: Server,
 ) -> Result<(), String> {
     // Refuse to flip mid-run: the runner cached templates / OCR model /
@@ -637,6 +629,7 @@ pub(crate) fn set_server(
     write_json_atomic(&path, &json, "服务器设置")?;
     *state.lock().unwrap() = value;
     let _ = app.emit("packet-capture-context-changed", ());
+    crate::profiles::windows::profile_changed(&app);
 
     // Tear down any idle sidecar so the next debug or automation call
     // respawns it with the new server's templates / OCR model.
@@ -649,15 +642,46 @@ pub(crate) fn set_server(
 }
 
 #[tauri::command]
+pub(crate) async fn check_application_update(
+    webview: tauri::Webview,
+) -> Result<Option<ApplicationUpdateMetadata>, String> {
+    use tauri::Manager;
+
+    if !crate::profiles::windows::is_account_window(webview.label()) {
+        return Err("请从账号窗口检查应用更新".into());
+    }
+    let update = crate::platform::application_updater(&webview)
+        .map_err(|error| error.to_string())?
+        .check()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(update.map(|update| ApplicationUpdateMetadata {
+        current_version: update.current_version.clone(),
+        version: update.version.clone(),
+        raw_json: update.raw_json.clone(),
+        rid: webview.resources_table().add(update),
+    }))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ApplicationUpdateMetadata {
+    rid: tauri::ResourceId,
+    current_version: String,
+    version: String,
+    raw_json: serde_json::Value,
+}
+
+#[tauri::command]
 pub(crate) fn should_check_updates_today(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     today: String,
 ) -> Result<bool, String> {
     Ok(load_last_update_check_date(&app)?.as_deref() != Some(today.as_str()))
 }
 
 #[tauri::command]
-pub(crate) fn mark_update_checked_today(app: tauri::AppHandle, date: String) -> Result<(), String> {
+pub(crate) fn mark_update_checked_today(app: crate::ProfileApp, date: String) -> Result<(), String> {
     let path = update_check_settings_path(&app);
     write_json_atomic(&path, &date, "更新检查设置")
 }

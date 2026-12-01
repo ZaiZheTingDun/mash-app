@@ -6,7 +6,6 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::Emitter;
 
 mod recovery;
 use recovery::ActiveRun;
@@ -25,7 +24,7 @@ pub(crate) struct BattleDailyStatistics {
 
 #[derive(Clone)]
 pub(crate) struct BattleRunRecorder {
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     path: PathBuf,
     run_id: String,
     _active_run: Arc<ActiveRun>,
@@ -33,7 +32,7 @@ pub(crate) struct BattleRunRecorder {
 
 impl BattleRunRecorder {
     pub(crate) fn start(
-        app: &tauri::AppHandle,
+        app: &crate::ProfileApp,
         max_runs: Option<u32>,
         run_id: uuid::Uuid,
     ) -> Result<Self, String> {
@@ -173,7 +172,7 @@ fn initialize_path(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn initialize(app: &tauri::AppHandle) -> Result<(), String> {
+pub(crate) fn initialize(app: &crate::ProfileApp) -> Result<(), String> {
     let path = battle_statistics_path(app);
     initialize_path(&path)?;
     recovery::recover(&path, &mut open_connection(&path)?)
@@ -357,7 +356,7 @@ fn daily_statistics_path(
 
 #[tauri::command]
 pub(crate) fn get_battle_daily_statistics(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     day_start_ms: i64,
     day_end_ms: i64,
 ) -> Result<BattleDailyStatistics, String> {

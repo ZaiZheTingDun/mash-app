@@ -1,8 +1,7 @@
 //! Narrow Tauri API: select stored records by id, never accept source paths.
 use super::{archive, root};
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, Manager};
-use tauri_plugin_dialog::DialogExt;
+use tauri::Manager;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,7 +17,7 @@ pub(crate) struct DiagnosticSummary {
 
 #[tauri::command]
 pub(crate) async fn list_recognition_diagnostics(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
 ) -> Result<Vec<DiagnosticSummary>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = root(&app);
@@ -61,7 +60,7 @@ pub(crate) async fn list_recognition_diagnostics(
 
 #[tauri::command]
 pub(crate) async fn export_recognition_diagnostic(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     diagnostic_id: String,
     user_description: Option<String>,
 ) -> Result<Option<String>, String> {
@@ -78,8 +77,7 @@ pub(crate) async fn export_recognition_diagnostic(
             super::description::save(&dir, &description)?;
         }
         let target = app
-            .dialog()
-            .file()
+            .file_dialog()
             .add_filter("ZIP", &["zip"])
             .set_title("导出识别诊断包（包含游戏截图）")
             .set_file_name(format!("mash-diagnostic-{diagnostic_id}.zip"))
@@ -105,7 +103,7 @@ pub(crate) async fn export_recognition_diagnostic(
 
 #[tauri::command]
 pub(crate) async fn delete_recognition_diagnostic(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     diagnostic_id: String,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -120,7 +118,7 @@ pub(crate) async fn delete_recognition_diagnostic(
 }
 
 #[tauri::command]
-pub(crate) async fn clear_recognition_diagnostics(app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) async fn clear_recognition_diagnostics(app: crate::ProfileApp) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let store = app.state::<super::DiagnosticStore>();
         let _guard = store.0.lock().unwrap();

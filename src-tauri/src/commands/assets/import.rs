@@ -1,6 +1,7 @@
 //! Local ZIP import and shared asset-tree installation helpers.
 
 use super::*;
+use crate::profiles::shared_resources::{publish_change, ProfileWork, Resource, ResourceChange};
 
 #[derive(serde::Serialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -346,11 +347,10 @@ pub(crate) fn import_asset_bundles_from_zip_paths(
 
 #[tauri::command]
 pub(crate) async fn pick_asset_bundle(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
 ) -> Result<Option<Vec<String>>, String> {
     let picked = app
-        .dialog()
-        .file()
+        .file_dialog()
         .add_filter("ZIP", &["zip"])
         .set_title("选择素材包或升级包（可多选升级包）")
         .blocking_pick_files();
@@ -370,9 +370,9 @@ pub(crate) async fn pick_asset_bundle(
 
 #[tauri::command]
 pub(crate) async fn import_asset_bundle(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     zip_paths: Vec<String>,
-    cancel_state: tauri::State<'_, Arc<ResourceDownloadCancelState>>,
+    cancel_state: crate::ProfileState<Arc<ResourceDownloadCancelState>>,
 ) -> Result<AssetBundleImportResult, String> {
     let zip_paths: Vec<_> = zip_paths.into_iter().map(PathBuf::from).collect();
     if zip_paths.iter().any(|path| !path.is_file()) {
@@ -380,22 +380,23 @@ pub(crate) async fn import_asset_bundle(
     }
     let assets_root = app_assets_dir(&app);
     let manifest = assets_app_manifest(&app)?.manual_import;
+    let lease = ProfileWork::reserve(&app, Resource::Assets)?;
     let cancel_state = cancel_state.inner().clone();
     cancel_state.assets.store(false, Ordering::Relaxed);
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        import_asset_bundles_from_zip_paths(
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
+        let result = import_asset_bundles_from_zip_paths(
             &zip_paths,
             &assets_root,
             &manifest,
             &cancel_state.assets,
-        )
+        )?;
+        publish_change(&app, ResourceChange::Assets);
+        refresh_asset_protocol_scope(&app)?;
+        Ok(result)
     })
     .await
-    .map_err(|e| format!("素材包导入任务失败: {e}"))??;
-    refresh_asset_protocol_scope(&app)?;
-    app.emit("catalogs-updated", ())
-        .map_err(|error| error.to_string())?;
-    Ok(result)
+    .map_err(|e| format!("素材包导入任务失败: {e}"))?
 }
 
 #[cfg(test)]

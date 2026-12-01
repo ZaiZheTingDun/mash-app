@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { PlusIcon } from "@radix-ui/react-icons";
 import { Text } from "@radix-ui/themes";
 
@@ -10,7 +10,7 @@ interface AddRowTriggerProps
   iconSize?: number;
 }
 
-export function AddRowTrigger({
+export const AddRowTrigger = forwardRef<HTMLButtonElement, AddRowTriggerProps>(function AddRowTrigger({
   children,
   leading,
   transparentIconBackground = false,
@@ -18,10 +18,11 @@ export function AddRowTrigger({
   className,
   type = "button",
   ...buttonProps
-}: AddRowTriggerProps) {
+}, ref) {
   return (
     <button
       {...buttonProps}
+      ref={ref}
       type={type}
       className={`add-row-trigger${transparentIconBackground ? " is-icon-background-transparent" : ""}${className ? ` ${className}` : ""}`}
     >
@@ -38,4 +39,4 @@ export function AddRowTrigger({
       </Text>
     </button>
   );
-}
+});

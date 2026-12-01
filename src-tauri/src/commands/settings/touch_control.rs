@@ -1,7 +1,7 @@
 //! Persisted input preference, shared by stream startup and the settings UI.
 
 use super::update_persisted_state;
-use crate::paths::app_data_dir;
+use crate::paths::profile_data_dir;
 use crate::storage::{read_json_or_default, write_json_atomic};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -33,22 +33,22 @@ fn write_settings(path: &Path, settings: &TouchControlSettings) -> Result<(), St
 }
 
 pub(crate) fn load_touch_control_settings(
-    app: &tauri::AppHandle,
+    root: &Path,
 ) -> Result<TouchControlSettings, String> {
-    read_settings(&app_data_dir(app).join("touch_control_settings.json"))
+    read_settings(&root.join("touch_control_settings.json"))
 }
 
 #[tauri::command]
 pub(crate) fn get_touch_control_mode(
-    state: tauri::State<'_, TouchControlSettingsState>,
+    state: crate::ProfileState<TouchControlSettingsState>,
 ) -> TouchControlMode {
     state.0.lock().unwrap().mode
 }
 
 #[tauri::command]
 pub(crate) fn set_touch_control_mode(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, TouchControlSettingsState>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<TouchControlSettingsState>,
     value: TouchControlMode,
 ) -> Result<TouchControlMode, String> {
     let saved = update_persisted_state(
@@ -56,7 +56,7 @@ pub(crate) fn set_touch_control_mode(
         |settings| settings.mode = value,
         |settings| {
             write_settings(
-                &app_data_dir(&app).join("touch_control_settings.json"),
+                &profile_data_dir(&app).join("touch_control_settings.json"),
                 settings,
             )
         },

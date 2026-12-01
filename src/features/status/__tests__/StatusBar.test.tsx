@@ -135,6 +135,33 @@ describe("StatusBar", () => {
     }
   });
 
+  it("preserves the last device status while an update pauses ADB polling", async () => {
+    vi.useFakeTimers();
+    const poll = vi.fn()
+      .mockResolvedValueOnce({ connected: true, deviceName: "emulator-5554" })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ connected: false, deviceName: null });
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === "get_server") return "JP";
+      if (command === "check_adb") return poll();
+      return null;
+    });
+    const view = renderWithTheme(<StatusBar />);
+
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByRole("button", { name: "游戏已连接" })).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(poll).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("button", { name: "游戏已连接" })).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(screen.getByRole("button", { name: "游戏未连接" })).toBeVisible();
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("hydrates the server button from get_server on mount", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "CN";
@@ -704,7 +731,7 @@ describe("StatusBar", () => {
     expect(container.querySelectorAll(".operation-log-face")).toHaveLength(4);
   });
 
-  it("calls the settings handler from the left status bar action", async () => {
+  it("opens a popover from the left status bar group and exposes settings inside it", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
@@ -716,9 +743,16 @@ describe("StatusBar", () => {
 
     renderWithTheme(<StatusBar onOpenSettings={onOpenSettings} />);
 
+    expect(screen.queryByRole("button", { name: "设置" })).not.toBeInTheDocument();
+    const trigger = screen.getByRole("button", { name: "管理账号配置" });
+    expect(trigger.parentElement).toContainElement(screen.getByRole("button", { name: "操作日志" }));
+    await user.click(trigger);
+    expect(screen.getByRole("dialog", { name: "账号配置" })).toBeVisible();
+    expect(onOpenSettings).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "设置" }));
 
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "账号配置" })).not.toBeInTheDocument();
   });
 
   it("resets the ADB connection from the status popover and logs each step", async () => {
@@ -808,6 +842,34 @@ describe("StatusBar", () => {
     expect(onLogEntry).toHaveBeenCalledWith(
       expect.stringContaining("adb -s 127.0.0.1:5555 shell echo ok"),
     );
+  });
+
+  it("keeps the connected device and allows retry when another window blocks an ADB reset", async () => {
+    const busy = "Mash 正在使用 ADB 设备，请先停止相关任务再重置连接";
+    const reset = vi.fn()
+      .mockRejectedValueOnce(busy)
+      .mockResolvedValueOnce({ ok: true, steps: [] });
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === "get_server") return "JP";
+      if (command === "check_adb") return { connected: true, deviceName: "127.0.0.1:5555" };
+      if (command === "reset_bluestacks_adb_connection") return reset();
+      return null;
+    });
+    const onLogEntry = vi.fn();
+    const user = userEvent.setup();
+    renderWithTheme(<StatusBar onLogEntry={onLogEntry} />);
+
+    await user.click(await screen.findByRole("button", { name: /游戏已连接/ }));
+    const resetButton = screen.getByRole("button", { name: "重置 ADB" });
+    await user.click(resetButton);
+
+    expect(onLogEntry).toHaveBeenCalledWith(`ADB 链接重置失败: ${busy}`);
+    expect(screen.getByRole("button", { name: /游戏已连接/ })).toBeVisible();
+    expect(screen.getByText("127.0.0.1:5555")).toBeVisible();
+    expect(resetButton).toBeEnabled();
+
+    await user.click(resetButton);
+    expect(reset).toHaveBeenCalledTimes(2);
   });
 
   it("opens the device selection dialog with a loading state before showing previews", async () => {

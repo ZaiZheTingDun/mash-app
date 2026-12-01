@@ -4,7 +4,6 @@ use crate::device_operation::{DeviceOperation, DeviceOperationLease, OperationCa
 use crate::packet_capture::{CaptureClientContext, CaptureTargetStore, ResponseStore};
 use crate::Server;
 use std::{path::PathBuf, sync::Mutex};
-use tauri::Manager;
 
 #[derive(Debug)]
 pub(super) struct CaptureTarget {
@@ -21,12 +20,12 @@ pub(super) struct CaptureOperation {
     pub(super) cancellation: OperationCancellation,
     pub(super) responses: ResponseStore,
     // Keep ownership through worker cleanup and release it after the other fields.
-    _lease: DeviceOperationLease,
+    pub(super) lease: DeviceOperationLease,
 }
 
 impl CaptureOperation {
     pub(super) fn reserve(
-        app: &tauri::AppHandle,
+        app: &crate::ProfileApp,
         operation: DeviceOperation,
     ) -> Result<Self, String> {
         let lease = app
@@ -41,7 +40,7 @@ impl CaptureOperation {
             .selected_adb_serial
             .clone();
         Ok(Self {
-            _lease: lease,
+            lease,
             server,
             selected,
             targets: app.state::<CaptureTargetStore>().inner().clone(),

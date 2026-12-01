@@ -13,6 +13,7 @@ mod operation_log;
 mod packet_capture;
 mod paths;
 mod platform;
+mod profiles;
 mod recognition_diagnostics;
 mod runner;
 mod screen;
@@ -30,14 +31,8 @@ use std::fs;
 use std::io::Write;
 #[cfg(test)]
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 use tauri::Manager;
-
-use craft_essence_enhancement_runner::CraftEssenceEnhancementRunnerHandle;
-use device_operation::DeviceOperationCoordinator;
-use enhancement_runner::EnhancementRunnerHandle;
-use friend_point_summon_runner::FriendPointSummonRunnerHandle;
-use runner::RunnerHandle;
+pub(crate) use profiles::runtime::{ProfileApp, ProfileState};
 
 pub use models::*;
 pub use server::{
@@ -58,6 +53,13 @@ pub(crate) use paths::*;
 // ---------------------------------------------------------------------------
 
 pub fn run() {
+    let requested_profile = match profiles::windows::startup_profile_arg(std::env::args_os().skip(1)) {
+        Ok(profile) => profile,
+        Err(error) => {
+            eprintln!("[profile] {error}");
+            return;
+        }
+    };
     #[cfg(dev)]
     let mut telemetry = telemetry::init();
 
@@ -67,62 +69,64 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .setup(|app| {
+        .setup(move |app| {
+            let data_root = paths::app_data_dir(app.handle());
+            let report_open_error = |error| {
+                let handle = app.handle().clone();
+                profiles::windows::report_open_error(app.handle(), error, move |_| handle.exit(1));
+            };
+            let instance = match profiles::instance::claim_application(&data_root, requested_profile)
+            {
+                Ok(Some(instance)) => instance,
+                Ok(None) => {
+                    app.handle().exit(0);
+                    return Ok(());
+                }
+                Err(error) => {
+                    report_open_error(error);
+                    return Ok(());
+                }
+            };
+            let (profiles, migration) = match profiles::prepare_startup(&data_root) {
+                Ok(startup) => startup,
+                Err(error) => {
+                    report_open_error(error);
+                    return Ok(());
+                }
+            };
+            app.manage(profiles);
+            app.manage(migration);
+            app.manage(profiles::windows::ProfileWindows::default());
             commands::catalog::initialize_catalogs(paths::app_assets_dir(app.handle()));
-            let adb_device_settings =
-                load_adb_device_settings(app.handle()).map_err(std::io::Error::other)?;
-            let emulator_settings = commands::emulator::load_emulator_settings(app.handle())
-                .map_err(std::io::Error::other)?;
-            let server = load_server_setting(app.handle()).map_err(std::io::Error::other)?;
-            let recognition_settings =
-                load_recognition_settings(app.handle()).map_err(std::io::Error::other)?;
-            let touch_control_settings =
-                load_touch_control_settings(app.handle()).map_err(std::io::Error::other)?;
-            let debug_settings = commands::settings::load_debug_settings(app.handle())
-                .map_err(std::io::Error::other)?;
-            let app_ui_settings = commands::projects::read_app_ui_settings_from_path(
-                &app_ui_settings_path(app.handle()),
-            )
-            .map_err(std::io::Error::other)?;
             platform::configure_app_menu(app)?;
             refresh_asset_protocol_scope(app.handle())?;
-            app.manage(Mutex::new(adb_device_settings));
-            app.manage(commands::emulator::EmulatorSelectionState::new(
-                emulator_settings,
-            ));
-            app.manage(Mutex::new(server));
-            app.manage(platform::MuMuLookupState::default());
-            app.manage(Mutex::new(recognition_settings));
-            app.manage(TouchControlSettingsState(Arc::new(Mutex::new(
-                touch_control_settings,
-            ))));
-            app.manage(Mutex::new(debug_settings));
-            app.manage(Mutex::new(app_ui_settings));
-            app.manage(Mutex::new(RunnerHandle::new_idle()));
-            app.manage(Mutex::new(EnhancementRunnerHandle::new_idle()));
-            app.manage(Mutex::new(CraftEssenceEnhancementRunnerHandle::new_idle()));
-            app.manage(Mutex::new(FriendPointSummonRunnerHandle::new_idle()));
-            app.manage(DeviceOperationCoordinator::default());
-            app.manage(mcp::McpServerState::default());
-            app.manage(packet_capture::ResponseStore::default());
-            app.manage(packet_capture::AuthorizationStore::default());
-            app.manage(packet_capture::CaptureTargetStore::new(
-                paths::app_data_dir(app.handle()).join("packet-capture/clients.json"),
-            ));
-            app.manage(Arc::new(packet_capture::HistoryStore::new(
-                paths::app_data_dir(app.handle()).join("packet-capture"),
-            )));
-            app.manage(recognition_diagnostics::DiagnosticLogs::default());
-            app.manage(recognition_diagnostics::DiagnosticStore::default());
-            app.manage(commands::projects::ProjectStoreLock::default());
-            app.manage(commands::projects::FormationSharePreviews::default());
-            app.manage(Arc::new(ResourceDownloadCancelState::default()));
-            app.manage(commands::debug::DebugSidecar::new());
-            app.manage(commands::rank_up_quest::RankUpQuestCaptureState::default());
-            app.manage(commands::interlude::InterludeCaptureState::default());
+            if let Err(error) = profiles::windows::open_requested(app.handle(), requested_profile) {
+                if requested_profile.is_some() {
+                    report_open_error(error);
+                    return Ok(());
+                }
+                if let Err(error) = profiles::recovery::show(app.handle(), error) {
+                    report_open_error(error);
+                    return Ok(());
+                }
+            }
+            profiles::instance::watch_application(app.handle(), instance, data_root);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            profiles::list_profiles,
+            profiles::create_profile,
+            profiles::rename_profile,
+            profiles::windows::delete_profile,
+            profiles::windows::current_profile,
+            profiles::windows::open_profile,
+            profiles::recovery::get_startup_profile_recovery,
+            profiles::windows::open_debug_canvas,
+            profiles::shared_resources::begin_application_update,
+            profiles::shared_resources::finish_application_update,
+            profiles::debug_preferences::load_debug_page_preferences,
+            profiles::debug_preferences::save_debug_page_preferences,
+            commands::settings::check_application_update,
             mcp::get_mcp_server_status,
             mcp::start_mcp_server,
             mcp::set_mcp_battle_permission,
@@ -133,7 +137,6 @@ pub fn run() {
             commands::packet_capture::start_packet_capture,
             commands::packet_capture::get_packet_capture_authorization,
             commands::packet_capture::submit_packet_capture_api_key,
-            commands::packet_capture::get_packet_capture_response,
             commands::packet_capture::setup_packet_capture,
             commands::packet_capture::get_packet_capture_apps,
             commands::packet_capture::select_packet_capture_app,
@@ -316,13 +319,12 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(move |_, event| {
+        .run(move |app, event| {
+            profiles::shutdown::handle_event(app, &event);
             #[cfg(dev)]
             if matches!(event, tauri::RunEvent::Exit) {
                 drop(telemetry.take());
             }
-            #[cfg(not(dev))]
-            let _ = event;
         });
 }
 

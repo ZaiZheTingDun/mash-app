@@ -14,7 +14,7 @@ pub(crate) use stream::save_stream_resolution_failure;
 pub(crate) struct DiagnosticStore(pub std::sync::Mutex<()>);
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 pub(crate) fn now_ms() -> u128 {
     std::time::SystemTime::now()
@@ -23,8 +23,8 @@ pub(crate) fn now_ms() -> u128 {
         .unwrap_or_default()
 }
 
-pub(crate) fn root(app: &tauri::AppHandle) -> PathBuf {
-    crate::app_data_dir(app)
+pub(crate) fn root(app: &crate::ProfileApp) -> PathBuf {
+    crate::profile_data_dir(app)
         .join("debug")
         .join("recognition-diagnostics")
 }
@@ -55,7 +55,7 @@ pub(crate) fn launch_context(
 }
 
 pub(crate) fn save_failure(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     sidecar: &mut crate::screen::SidecarClient,
     reason: &str,
     device: Option<&str>,
@@ -78,7 +78,7 @@ pub(crate) fn save_failure(
 }
 
 fn save_report(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     sidecar: &crate::screen::SidecarClient,
     reason: &str,
     device: Option<&str>,
@@ -96,7 +96,7 @@ fn save_report(
     // Replace longest paths first, including JSON's escaped Windows spelling.
     for path in [
         app.path().home_dir().ok(),
-        Some(crate::app_data_dir(app)),
+        Some(crate::profile_data_dir(app)),
         crate::resolve_sidecar_code_dir(app),
         crate::resolve_sidecar_exe(app).and_then(|p| p.parent().map(std::path::Path::to_path_buf)),
     ]

@@ -95,17 +95,17 @@ fn normalize_documents(scenes: Vec<Value>, advanced: bool) -> Result<Vec<Value>,
 }
 
 fn read_document(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     project_id: &str,
     advanced: bool,
 ) -> Result<Vec<Value>, String> {
     let values = if advanced {
-        load_advanced_battle_scenes_from_root(&app_data_dir(app), project_id)?
+        load_advanced_battle_scenes_from_root(&profile_data_dir(app), project_id)?
             .into_iter()
             .map(serde_json::to_value)
             .collect::<Result<Vec<_>, _>>()
     } else {
-        load_battle_scenes_from_root(&app_data_dir(app), project_id)?
+        load_battle_scenes_from_root(&profile_data_dir(app), project_id)?
             .into_iter()
             .map(serde_json::to_value)
             .collect::<Result<Vec<_>, _>>()
@@ -115,7 +115,7 @@ fn read_document(
 }
 
 fn write_document(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     project_id: &str,
     advanced: bool,
     scenes: &[Value],
@@ -200,8 +200,8 @@ fn mutate_document(
 
 #[tauri::command]
 pub(crate) fn load_command_editor(
-    app: tauri::AppHandle,
-    editor_lock: tauri::State<'_, ProjectStoreLock>,
+    app: crate::ProfileApp,
+    editor_lock: crate::ProfileState<ProjectStoreLock>,
     project_id: String,
     advanced: bool,
 ) -> Result<CommandEditorState, String> {
@@ -218,8 +218,8 @@ pub(crate) fn load_command_editor(
 
 #[tauri::command]
 pub(crate) fn mutate_command_editor(
-    app: tauri::AppHandle,
-    editor_lock: tauri::State<'_, ProjectStoreLock>,
+    app: crate::ProfileApp,
+    editor_lock: crate::ProfileState<ProjectStoreLock>,
     project_id: String,
     advanced: bool,
     mutation: CommandEditorMutation,
@@ -230,7 +230,7 @@ pub(crate) fn mutate_command_editor(
     let scenes = read_document(&app, &project_id, advanced)?;
     let mut next = mutate_document(scenes, advanced, mutation, wave, turn)?;
     next.scenes = super::member_references::normalize_stored_member_metadata(
-        &app_data_dir(&app),
+        &profile_data_dir(&app),
         &project_id,
         next.scenes,
         advanced,

@@ -4,6 +4,7 @@ use crate::commands::debug::DebugSidecar;
 use crate::commands::settings::AdbDeviceSettings;
 use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator};
 use crate::operation_log::{self, DebugSource};
+use crate::profiles::shared_resources::ProfileWork;
 use std::sync::Mutex;
 
 #[derive(Clone, serde::Serialize)]
@@ -81,11 +82,13 @@ fn reset_result(
 
 #[tauri::command]
 pub(crate) async fn get_device_resolution(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
 ) -> Result<DeviceResolutionStatus, String> {
     let serial = selected_serial(state.lock().unwrap().selected_adb_serial.as_deref(), None)?;
+    let work = app.state::<ProfileWork>().reserve_io()?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         let device = adb::Adb::from_ready_serial(&app, adb::resolve_adb_path(&app), serial);
         DeviceResolutionStatus::read(&device)
     })
@@ -95,10 +98,10 @@ pub(crate) async fn get_device_resolution(
 
 #[tauri::command]
 pub(crate) async fn reset_device_resolution(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
-    coordinator: tauri::State<'_, DeviceOperationCoordinator>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    coordinator: crate::ProfileState<DeviceOperationCoordinator>,
     serial: String,
 ) -> Result<DeviceResolutionResetResult, String> {
     let serial = selected_serial(
@@ -106,6 +109,7 @@ pub(crate) async fn reset_device_resolution(
         Some(&serial),
     )?;
     let lease = coordinator.reserve(DeviceOperation::ResetResolution)?;
+    lease.bind_device(&serial)?;
     let debug = debug_state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _lease = lease;

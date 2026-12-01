@@ -28,12 +28,12 @@ fn ensure_default_project_from_root(
 
 #[tauri::command]
 pub(crate) fn ensure_default_project(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
 ) -> Result<(), String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
     let mut settings = state.lock().map_err(|error| error.to_string())?;
-    ensure_default_project_from_root(&app_data_dir(&app), &mut settings)
+    ensure_default_project_from_root(&profile_data_dir(&app), &mut settings)
 }
 
 #[cfg(test)]

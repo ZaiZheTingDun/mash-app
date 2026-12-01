@@ -17,16 +17,16 @@ use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::{atomic::Ordering, Arc, Mutex};
-use tauri::{AppHandle, Manager};
+use crate::ProfileApp;
 
 #[derive(Clone)]
 pub(super) struct McpTools {
-    app: AppHandle,
+    app: ProfileApp,
     battle_permission: Arc<BattleRunPermission>,
 }
 
 impl McpTools {
-    pub(super) fn new(app: AppHandle, battle_permission: Arc<BattleRunPermission>) -> Self {
+    pub(super) fn new(app: ProfileApp, battle_permission: Arc<BattleRunPermission>) -> Self {
         Self {
             app,
             battle_permission,

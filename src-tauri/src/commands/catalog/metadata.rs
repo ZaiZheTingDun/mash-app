@@ -330,7 +330,7 @@ pub(crate) fn servant_variant_name_candidates(
 }
 
 pub(crate) fn load_servant_metadata_for_variant(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     id: u32,
     server: Server,
     variant_key: Option<&str>,
@@ -417,7 +417,7 @@ pub(crate) fn localize_np_names(jp_names: &[String]) -> Vec<String> {
 /// repeatedly) are free, and so JP and CN entries for the same servant
 /// id never clobber each other.
 pub(crate) fn load_servant_metadata(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     id: u32,
     server: Server,
 ) -> Result<ServantMetadata, String> {
@@ -511,8 +511,8 @@ pub(crate) fn load_servant_metadata(
 
 #[tauri::command]
 pub(crate) fn get_servant_metadata(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<Server>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<Server>>,
     id: u32,
     variant_key: Option<String>,
 ) -> Result<ServantMetadata, String> {

@@ -115,7 +115,7 @@ pub(crate) fn pick_ce_card_in(ce_root: &Path, ce_id: u32) -> Option<PathBuf> {
 /// for the frontend or `None` when the asset tree or card file is unavailable.
 #[tauri::command]
 pub(crate) fn get_craft_essence_card_path(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     craft_essence_id: u32,
 ) -> Result<Option<String>, String> {
     let Some(root) = resolve_ce_assets_dir(&app) else {

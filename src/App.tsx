@@ -4,7 +4,7 @@ import { ObservatoryBackground } from "./components/common/ObservatoryBackground
 import { TaskActionButton } from "./components/common/TaskActionButton";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Box, Flex, Text, Spinner } from "@radix-ui/themes";
-import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
+import type { DownloadEvent, Update } from "@tauri-apps/plugin-updater";
 import { invoke, listen } from "./tauri";
 import { ContentGrid } from "./features/team/ContentGrid";
 import { MysticCodeSelector } from "./features/team/MysticCodeSelector";
@@ -35,6 +35,7 @@ import { SelfCheckDialog } from "./features/settings/SelfCheckDialog";
 import { DeviceResolutionDialog } from "./features/device-resolution/DeviceResolutionDialog";
 import { PacketCapturePage } from "./features/packet-capture/PacketCapturePage";
 import { SoftwareUpdateDialog } from "./features/settings/SoftwareUpdateDialog";
+import { checkApplicationUpdate } from "./features/settings/applicationUpdate";
 import { createInitialProjectSlots } from "./features/team/projectSlots";
 import { relocateGrandCardStrategySlots, relocateGrandServants } from "./features/advanced/grandRuleSlots";
 import { featureToggles } from "./featureToggles";
@@ -199,6 +200,8 @@ function App({
   const [updateInstalling, setUpdateInstalling] = useState(false);
   const [updateProgressText, setUpdateProgressText] = useState<string | null>(null);
   const [updateInstallError, setUpdateInstallError] = useState<string | null>(null);
+  const updateInProgress = useRef(false);
+  const downloadedUpdate = useRef<Update | null>(null);
   const [selfCheckOpen, setSelfCheckOpen] = useState(false);
   const [deviceResolutionOpen, setDeviceResolutionOpen] = useState(false);
   const [selfCheckLoading, setSelfCheckLoading] = useState(false);
@@ -300,7 +303,15 @@ function App({
     setOperationLogOpen(false);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (availableUpdate) void availableUpdate.close().catch(console.error);
+    };
+  }, [availableUpdate]);
+
   const checkForUpdates = useCallback(async (manual: boolean) => {
+    if (updateInProgress.current) return;
+    updateInProgress.current = true;
     setUpdateChecking(true);
     setUpdateProgressText(null);
     if (manual) {
@@ -308,9 +319,10 @@ function App({
     }
     appendOperationLog("正在检查更新…");
     try {
-      const update = await check();
+      const update = await checkApplicationUpdate();
+      downloadedUpdate.current = null;
+      setAvailableUpdate(update);
       if (update) {
-        setAvailableUpdate(update);
         handleOperationLogOpenChange(true);
         if (manual) {
           setUpdateInstallError(null);
@@ -320,12 +332,12 @@ function App({
           `发现新版本 ${update.version}（当前 ${update.currentVersion}）`
         );
       } else {
-        setAvailableUpdate(null);
         appendOperationLog("当前已是最新版本");
       }
     } catch (err) {
       appendOperationLog(`检查更新失败: ${String(err)}`);
     } finally {
+      updateInProgress.current = false;
       setUpdateChecking(false);
     }
   }, [appendOperationLog, handleOperationLogOpenChange]);
@@ -361,12 +373,11 @@ function App({
   }, [appendOperationLog, handleOperationLogOpenChange]);
 
   const handleInstallUpdate = useCallback(async () => {
-    if (!availableUpdate || updateInstalling) return;
+    if (!availableUpdate || updateInProgress.current) return;
+    updateInProgress.current = true;
     setUpdateInstalling(true);
     setUpdateInstallError(null);
     handleOperationLogOpenChange(true);
-    setUpdateProgressText("准备下载");
-    appendOperationLog(`开始下载更新 ${availableUpdate.version}…`);
 
     let downloaded = 0;
     const formatProgress = (event: DownloadEvent) => {
@@ -381,12 +392,24 @@ function App({
         setUpdateProgressText(`${(downloaded / 1024 / 1024).toFixed(1)} MB`);
         return;
       }
-      setUpdateProgressText("正在安装");
+      setUpdateProgressText("下载完成，准备安装");
     };
 
+    let updating = false;
     try {
-      await availableUpdate.downloadAndInstall(formatProgress);
+      if (downloadedUpdate.current !== availableUpdate) {
+        setUpdateProgressText("准备下载");
+        appendOperationLog(`开始下载更新 ${availableUpdate.version}…`);
+        await availableUpdate.download(formatProgress);
+        downloadedUpdate.current = availableUpdate;
+      }
+      setUpdateProgressText("准备安装");
+      await invoke("begin_application_update");
+      updating = true;
+      setUpdateProgressText("正在安装");
+      await availableUpdate.install();
       appendOperationLog("更新已安装，重启软件后生效");
+      downloadedUpdate.current = null;
       setAvailableUpdate(null);
       setUpdateProgressText(null);
       setSoftwareUpdateOpen(false);
@@ -394,9 +417,13 @@ function App({
       appendOperationLog(`安装更新失败: ${String(err)}`);
       setUpdateInstallError(String(err));
     } finally {
+      if (updating) {
+        await invoke("finish_application_update").catch(console.error);
+      }
+      updateInProgress.current = false;
       setUpdateInstalling(false);
     }
-  }, [appendOperationLog, availableUpdate, handleOperationLogOpenChange, updateInstalling]);
+  }, [appendOperationLog, availableUpdate, handleOperationLogOpenChange]);
 
   useEffect(() => {
     const listenerGeneration = ++automationListenerGenerationRef.current;
@@ -565,7 +592,9 @@ function App({
   useEffect(() => {
     let cancelled = false;
     let request = 0;
+    let refreshCatalogs = false;
     const refreshResources = (assetsChanged = false) => {
+      refreshCatalogs ||= assetsChanged;
       const currentRequest = ++request;
       void Promise.all([
         invoke<RuntimeStatus>("get_runtime_status"),
@@ -574,7 +603,10 @@ function App({
         .then(([runtime, assets]) => {
           if (cancelled || currentRequest !== request) return;
           setSetupReady(runtime.installed && assets.installed);
-          if (assetsChanged) setAssetsRefreshKey((key) => key + 1);
+          if (refreshCatalogs) {
+            refreshCatalogs = false;
+            setAssetsRefreshKey((key) => key + 1);
+          }
         })
         .catch((err) => {
           if (cancelled || currentRequest !== request) return;
@@ -586,10 +618,12 @@ function App({
         });
     };
     const unlisten = listen("catalogs-updated", () => refreshResources(true));
+    const unlistenRuntime = listen("runtime-updated", () => refreshResources());
     refreshResources();
     return () => {
       cancelled = true;
       void unlisten.then((stop) => stop());
+      void unlistenRuntime.then((stop) => stop());
     };
   }, []);
 

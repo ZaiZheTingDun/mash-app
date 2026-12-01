@@ -2,14 +2,14 @@ use super::*;
 
 #[tauri::command]
 pub fn debug_read_noble_phantasm_gauges_live(
-    app: tauri::AppHandle,
-    adb_settings_state: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    server_state: tauri::State<'_, Mutex<Server>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
-    enhancement_handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
-    ce_enhancement_handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
-    friend_point_summon_handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    app: crate::ProfileApp,
+    adb_settings_state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> Result<Vec<NoblePhantasmMatch>, String> {
     require_automation_idle(
         &handle_state,
@@ -46,13 +46,13 @@ pub fn debug_read_noble_phantasm_gauges_live(
 }
 
 fn read_noble_phantasm_gauges(
-    app: &tauri::AppHandle,
-    server_state: &tauri::State<'_, Mutex<Server>>,
-    debug_state: &tauri::State<'_, DebugSidecar>,
-    handle_state: &tauri::State<'_, Mutex<RunnerHandle>>,
-    enhancement_handle_state: &tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
-    ce_enhancement_handle_state: &tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
-    friend_point_summon_handle_state: &tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    app: &crate::ProfileApp,
+    server_state: &crate::ProfileState<Mutex<Server>>,
+    debug_state: &crate::ProfileState<DebugSidecar>,
+    handle_state: &crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: &crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: &crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: &crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> Result<Vec<NoblePhantasmMatch>, String> {
     require_automation_idle(
         handle_state,
@@ -80,13 +80,13 @@ fn read_noble_phantasm_gauges(
 /// the gauge ROI and visible digit count.
 #[tauri::command]
 pub fn debug_read_noble_phantasm_gauges(
-    app: tauri::AppHandle,
-    server_state: tauri::State<'_, Mutex<Server>>,
-    debug_state: tauri::State<'_, DebugSidecar>,
-    handle_state: tauri::State<'_, Mutex<RunnerHandle>>,
-    enhancement_handle_state: tauri::State<'_, Mutex<EnhancementRunnerHandle>>,
-    ce_enhancement_handle_state: tauri::State<'_, Mutex<CraftEssenceEnhancementRunnerHandle>>,
-    friend_point_summon_handle_state: tauri::State<'_, Mutex<FriendPointSummonRunnerHandle>>,
+    app: crate::ProfileApp,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> Result<Vec<NoblePhantasmMatch>, String> {
     let slots = read_noble_phantasm_gauges(
         &app,

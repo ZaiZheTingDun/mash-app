@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::Emitter;
 use unicode_normalization::UnicodeNormalization;
 
 const ENHANCEMENT_EVENT_NAME: &str = "enhancement-automation-status";
@@ -420,7 +419,7 @@ pub struct EnhancementRunner {
     touch: Box<dyn TouchBackend>,
     sidecar: Option<SidecarClient>,
     sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
-    app_handle: tauri::AppHandle,
+    app_handle: crate::ProfileApp,
     state: Arc<Mutex<EnhancementRunnerState>>,
     cancel: Arc<AtomicBool>,
     screen_w: u32,

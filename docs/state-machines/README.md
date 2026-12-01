@@ -8,9 +8,9 @@
 | 从者强化 | JP | [从者强化](enhancement-automation.md) |
 | 礼装强化与丸子制作 | CN | [概念礼装强化](craft-essence-enhancement-automation.md) |
 | 友情点召唤 | CN | [友情点召唤](friend-point-summon-automation.md) |
-| 抓包环境配置 | CN | [抓包环境配置](packet-capture.md) |
+| 抓包环境配置 | JP / CN | [抓包环境配置](packet-capture.md) |
 
-设备使用权由 `DeviceOperationCoordinator` 统一互斥管理。`AutomationKind` 只描述自动化流程；`DeviceOperation` 区分自动化和分辨率重置等设备维护操作，各操作持有租约直到 worker 退出。Rust 持有运行状态和计数，前端根据事件展示。
+一个 Mash 应用管理多个原生账号窗口，窗口切换交由系统处理。Rust 根据发起命令的窗口确定账号，后台任务在整个运行期间沿用该账号的状态、计数和事件。`DeviceOperationCoordinator` 按 ADB 设备标识协调自动化、抓包和分辨率重置。不同设备可以并行，同一设备的操作持有租约直到收尾结束。已选设备离线时，任务等待用户重连或重新选择。关闭账号窗口时，Rust 停止该窗口的任务并等待清理完成，其他窗口继续运行。
 
 自动化共用 `TouchBackend`，按“游戏 → 基础设置 → 触控方式”的持久化偏好启动；默认优先使用现有 scrcpy 视频会话的控制通道，初始化不可用时选择 ADB Input。手动选择 ADB Input 时关闭新会话的 scrcpy 控制，保持原有手势和等待时长；偏好更改从下次任务启动生效。手势发送失败沿用各流程的输入错误处理，不在传输层自动重放。模块边界、协议和对比方法见[设备触控](../input-control.md)。
 

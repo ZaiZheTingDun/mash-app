@@ -43,8 +43,8 @@ pub(crate) use metadata::*;
 
 #[tauri::command]
 pub(crate) fn get_template_asset_path(
-    app: tauri::AppHandle,
-    server_state: tauri::State<'_, Mutex<Server>>,
+    app: crate::ProfileApp,
+    server_state: crate::ProfileState<Mutex<Server>>,
     template_key: String,
 ) -> Result<Option<String>, String> {
     let key = template_key.replace('\\', "/");

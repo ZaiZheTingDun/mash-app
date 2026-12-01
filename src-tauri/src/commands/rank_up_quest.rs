@@ -2,7 +2,8 @@ use crate::adb;
 use crate::commands::debug::{ensure_debug_sidecar, DebugSidecar};
 use crate::commands::settings::AdbDeviceSettings;
 use crate::device_operation::DeviceOperationCoordinator;
-use crate::paths::app_data_dir;
+use crate::paths::profile_data_dir;
+use crate::profiles::shared_resources::ProfileWork;
 use crate::runner::{RankUpQuestMode, RankUpQuestStartRequest, RankUpQuestTarget, RunConfig};
 use crate::screen::{RankUpQuestRow, Screen};
 use crate::server::Server;
@@ -32,13 +33,14 @@ pub(crate) struct RankUpQuestCaptureResult {
 
 #[tauri::command]
 pub(crate) fn capture_rank_up_quest_page(
-    app: tauri::AppHandle,
-    adb_settings: tauri::State<'_, Mutex<AdbDeviceSettings>>,
-    server_state: tauri::State<'_, Mutex<Server>>,
-    coordinator: tauri::State<'_, DeviceOperationCoordinator>,
-    debug_sidecar: tauri::State<'_, DebugSidecar>,
-    capture_state: tauri::State<'_, RankUpQuestCaptureState>,
+    app: crate::ProfileApp,
+    adb_settings: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    coordinator: crate::ProfileState<DeviceOperationCoordinator>,
+    debug_sidecar: crate::ProfileState<DebugSidecar>,
+    capture_state: crate::ProfileState<RankUpQuestCaptureState>,
 ) -> Result<RankUpQuestCaptureResult, String> {
+    let _work = app.state::<ProfileWork>().reserve_io()?;
     coordinator.require_idle()?;
     let server = *server_state.lock().unwrap();
 
@@ -71,7 +73,7 @@ pub(crate) fn capture_rank_up_quest_page(
     for (index, row) in rows.iter_mut().enumerate() {
         row.candidate_id = format!("{capture_id}:{index}");
     }
-    let dir = app_data_dir(&app).join("debug").join("rank-up-quest");
+    let dir = profile_data_dir(&app).join("debug").join("rank-up-quest");
     fs::create_dir_all(&dir).map_err(|error| format!("创建强化任务截图目录失败: {error}"))?;
     let image_path = dir.join(format!("capture-{capture_id}.png"));
     fs::copy(&temporary, &image_path).map_err(|error| format!("保存强化任务截图失败: {error}"))?;

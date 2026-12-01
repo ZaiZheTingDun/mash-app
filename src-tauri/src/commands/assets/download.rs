@@ -1,13 +1,14 @@
 //! Remote asset download, verification, and installation commands.
 
 use super::*;
+use crate::profiles::shared_resources::{publish_change, ProfileWork, Resource, ResourceChange};
 
 pub(crate) fn asset_downloads_dir(assets_root: &Path) -> PathBuf {
     assets_root.join(".downloads")
 }
 
 pub(crate) fn emit_asset_download_progress(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     kind: &str,
     phase: &str,
     downloaded_bytes: u64,
@@ -30,7 +31,7 @@ pub(crate) fn emit_asset_download_progress(
 }
 
 pub(crate) fn download_asset_artifact(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     kind: &str,
     url: &str,
     destination: &Path,
@@ -215,7 +216,7 @@ pub(crate) fn verify_asset_artifact(
 }
 
 pub(crate) fn download_and_install_asset_bundles_inner(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     force_base: bool,
     cancel: Arc<ResourceDownloadCancelState>,
 ) -> Result<AssetDownloadInstallResult, String> {
@@ -341,8 +342,7 @@ pub(crate) fn download_and_install_asset_bundles_inner(
     cleanup_replaced_asset_trees(&assets_root);
     refresh_asset_protocol_scope(&app)?;
     if target_version.is_some() {
-        app.emit("catalogs-updated", ())
-            .map_err(|error| error.to_string())?;
+        publish_change(&app, ResourceChange::Assets);
     }
     let final_status = asset_bundle_status_from_root(&assets_root, &app_manifest);
     Ok(AssetDownloadInstallResult {
@@ -357,13 +357,15 @@ pub(crate) fn download_and_install_asset_bundles_inner(
 
 #[tauri::command]
 pub(crate) async fn download_asset_bundles(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
     force_base: Option<bool>,
-    cancel_state: tauri::State<'_, Arc<ResourceDownloadCancelState>>,
+    cancel_state: crate::ProfileState<Arc<ResourceDownloadCancelState>>,
 ) -> Result<AssetDownloadInstallResult, String> {
+    let lease = ProfileWork::reserve(&app, Resource::Assets)?;
     let cancel_state = cancel_state.inner().clone();
     cancel_state.assets.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
         download_and_install_asset_bundles_inner(app, force_base.unwrap_or(false), cancel_state)
     })
     .await
@@ -372,7 +374,7 @@ pub(crate) async fn download_asset_bundles(
 
 #[tauri::command]
 pub(crate) fn cancel_resource_downloads(
-    cancel_state: tauri::State<'_, Arc<ResourceDownloadCancelState>>,
+    cancel_state: crate::ProfileState<Arc<ResourceDownloadCancelState>>,
 ) -> Result<(), String> {
     cancel_state.runtime.store(true, Ordering::Relaxed);
     cancel_state.assets.store(true, Ordering::Relaxed);
@@ -381,7 +383,7 @@ pub(crate) fn cancel_resource_downloads(
 
 #[tauri::command]
 pub(crate) fn cancel_asset_operation(
-    cancel_state: tauri::State<'_, Arc<ResourceDownloadCancelState>>,
+    cancel_state: crate::ProfileState<Arc<ResourceDownloadCancelState>>,
 ) -> Result<(), String> {
     cancel_state.assets.store(true, Ordering::Relaxed);
     Ok(())

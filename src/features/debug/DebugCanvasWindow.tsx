@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Flex, Text } from "@radix-ui/themes";
-import { listen, emit } from "../../tauri";
+import { currentWindowLabel, emitToWindow, listen } from "../../tauri";
 import { DebugCanvas, type DebugCanvasState } from "./DebugCanvas";
 
 const EMPTY_STATE: DebugCanvasState = {
@@ -46,7 +46,9 @@ export function DebugCanvasWindow() {
       // Ask the main window to broadcast its current snapshot. The host
       // listens for this and re-emits state, so we don't render an
       // empty canvas until the next probe runs.
-      await emit(DEBUG_CANVAS_REQUEST_EVENT, null);
+      const label = currentWindowLabel();
+      const host = label === "debug-canvas" ? "main" : label.replace(/^debug-canvas-/, "");
+      await emitToWindow(host, DEBUG_CANVAS_REQUEST_EVENT, null);
     })();
     return () => {
       if (unlisten) unlisten();

@@ -12,7 +12,6 @@ use base64::Engine;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
-use tauri::Manager;
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
@@ -52,7 +51,7 @@ impl SidecarClient {
     /// means an older sidecar binary that doesn't recognize `set_server`
     /// degrades to JP-only behaviour rather than failing the spawn.
     pub fn spawn(
-        app: &tauri::AppHandle,
+        app: &crate::ProfileApp,
         template_dirs: &[TemplateLoadSpec],
         config_paths: &[PathBuf],
         server: crate::Server,

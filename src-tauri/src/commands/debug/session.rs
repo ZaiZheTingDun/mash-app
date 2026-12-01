@@ -14,10 +14,11 @@ use crate::enhancement_runner::{EnhancementRunnerHandle, EnhancementRunnerState}
 use crate::friend_point_summon_runner::{
     FriendPointSummonRunnerHandle, FriendPointSummonRunnerState,
 };
+use crate::profiles::shared_resources::ProfileWork;
 use crate::runner::{RunnerHandle, RunnerState};
 use crate::screen::SidecarClient;
 use crate::{
-    app_data_dir, resolve_cv_config_paths, resolve_scrcpy_jar, resolve_template_dirs, Server,
+    profile_data_dir, resolve_cv_config_paths, resolve_scrcpy_jar, resolve_template_dirs, Server,
     STREAM_BIT_RATE, STREAM_MAX_FPS, STREAM_MAX_SIZE,
 };
 
@@ -67,8 +68,8 @@ pub struct DebugStreamFrameResult {
     pub(super) timestamp_ms: u128,
 }
 
-pub(super) fn debug_image_path(app: &tauri::AppHandle) -> PathBuf {
-    let dir = app_data_dir(app).join("debug");
+pub(super) fn debug_image_path(app: &crate::ProfileApp) -> PathBuf {
+    let dir = profile_data_dir(app).join("debug");
     fs::create_dir_all(&dir).ok();
     dir.join("last.jpg")
 }
@@ -78,7 +79,7 @@ pub(super) fn current_server(server_state: &Mutex<Server>) -> Server {
 }
 
 pub(crate) fn ensure_debug_sidecar(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     debug_state: &DebugSidecar,
     server: Server,
 ) -> Result<(), String> {
@@ -121,7 +122,7 @@ pub(crate) fn ensure_debug_sidecar(
 
 /// Ensure the debug sidecar has a live scrcpy stream. Idempotent.
 pub(super) fn ensure_debug_stream(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     debug_state: &DebugSidecar,
     server: Server,
     adb_dev: &adb::Adb,
@@ -173,11 +174,12 @@ pub(super) fn ensure_debug_stream(
 }
 
 pub(super) fn ensure_debug_stream_for_current_device(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     adb_settings_state: &Mutex<AdbDeviceSettings>,
     server_state: &Mutex<Server>,
     debug_state: &DebugSidecar,
 ) -> Result<(), String> {
+    let _work = app.state::<ProfileWork>().reserve_io()?;
     let selected_adb_serial = adb_settings_state
         .lock()
         .unwrap()

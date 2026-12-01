@@ -101,6 +101,10 @@ vi.mock("@tauri-apps/api/core", () => ({
     switch (cmd) {
       case "run_startup_migration":
         return { migrated: false, from: null, to: "/tmp/mash-app-data" };
+      case "current_profile":
+        return { id: "default", name: "默认配置", server: "JP" };
+      case "list_profiles":
+        return [{ id: "default", name: "默认配置", server: "JP" }];
       case "get_team_verification":
         return null;
       case "get_servants":
@@ -329,8 +333,6 @@ vi.mock("@tauri-apps/api/core", () => ({
         return false;
       case "get_packet_capture_workspace":
         return { capture: { phase: "idle", serial: null, message: "" }, history: { records: [], defaultRecordId: null } };
-      case "get_packet_capture_response":
-        return { phase: "idle", serial: null, message: "", response: null };
       case "mark_update_checked_today":
         return null;
       // Default to "no portrait on disk" so component tests render
@@ -350,10 +352,6 @@ vi.mock("@tauri-apps/api/core", () => ({
   // string that the component can hand to `<img src>` so assertions
   // can target it.
   convertFileSrc: (path: string) => `asset://${path}`,
-}));
-
-vi.mock("@tauri-apps/plugin-updater", () => ({
-  check: vi.fn(async () => null),
 }));
 
 // Reset DOM + mock state between tests so one component leaking state

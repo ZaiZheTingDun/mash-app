@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::Emitter;
 
 pub(crate) const EVENT_NAME: &str = "friend-point-summon-automation-status";
 const SCREEN_NAME: &str = "FriendPointSummon";
@@ -270,7 +269,7 @@ pub struct FriendPointSummonRunner {
     sidecar: Option<SidecarClient>,
     sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
     touch: Box<dyn TouchBackend>,
-    app_handle: tauri::AppHandle,
+    app_handle: crate::ProfileApp,
     state: Arc<Mutex<FriendPointSummonRunnerState>>,
     cancel: Arc<AtomicBool>,
     screen_w: u32,
@@ -284,7 +283,7 @@ impl FriendPointSummonRunner {
     pub(crate) fn new(
         adb: Adb,
         sidecar: SidecarClient,
-        app_handle: tauri::AppHandle,
+        app_handle: crate::ProfileApp,
         state: Arc<Mutex<FriendPointSummonRunnerState>>,
         cancel: Arc<AtomicBool>,
         screen_size: (u32, u32),

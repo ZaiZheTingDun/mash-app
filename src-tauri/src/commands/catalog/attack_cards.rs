@@ -24,7 +24,7 @@ fn attack_card_icon_paths(icons_dir: &Path) -> [SkillIconEntry; 5] {
 
 #[tauri::command]
 pub(crate) fn get_attack_card_icon_paths(
-    app: tauri::AppHandle,
+    app: crate::ProfileApp,
 ) -> Result<[SkillIconEntry; 5], String> {
     Ok(attack_card_icon_paths(&app_assets_dir(&app).join("icons")))
 }

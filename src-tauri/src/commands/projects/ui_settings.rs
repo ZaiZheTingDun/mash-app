@@ -23,7 +23,7 @@ pub(crate) fn write_app_ui_settings_to_path(
 }
 
 pub(crate) fn update_app_ui_settings(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     state: &Mutex<AppUiSettings>,
     update: impl FnOnce(&mut AppUiSettings),
 ) -> Result<AppUiSettings, String> {
@@ -37,15 +37,15 @@ pub(crate) fn update_app_ui_settings(
 
 #[tauri::command]
 pub(crate) fn get_active_project_id(
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
 ) -> Option<String> {
     state.lock().unwrap().active_project_id.clone()
 }
 
 #[tauri::command]
 pub(crate) fn set_active_project_id(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
     active_project_id: Option<String>,
 ) -> Result<(), String> {
     update_app_ui_settings(&app, state.inner(), |settings| {
@@ -55,7 +55,7 @@ pub(crate) fn set_active_project_id(
 }
 
 #[tauri::command]
-pub(crate) fn get_app_theme(state: tauri::State<'_, Mutex<AppUiSettings>>) -> Option<String> {
+pub(crate) fn get_app_theme(state: crate::ProfileState<Mutex<AppUiSettings>>) -> Option<String> {
     state
         .lock()
         .unwrap()
@@ -66,8 +66,8 @@ pub(crate) fn get_app_theme(state: tauri::State<'_, Mutex<AppUiSettings>>) -> Op
 
 #[tauri::command]
 pub(crate) fn set_app_theme(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
     theme: String,
 ) -> Result<(), String> {
     if theme != "light" && theme != "dark" && theme != "system" {
@@ -81,15 +81,15 @@ pub(crate) fn set_app_theme(
 
 #[tauri::command]
 pub(crate) fn get_app_color_theme(
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
 ) -> Result<crate::paths::AppColorTheme, String> {
     Ok(state.lock().map_err(|err| err.to_string())?.color_theme)
 }
 
 #[tauri::command]
 pub(crate) fn set_app_color_theme(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
     value: crate::paths::AppColorTheme,
 ) -> Result<crate::paths::AppColorTheme, String> {
     let saved = update_app_ui_settings(&app, state.inner(), |settings| {
@@ -100,15 +100,15 @@ pub(crate) fn set_app_color_theme(
 
 #[tauri::command]
 pub(crate) fn get_battle_start_panel(
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
 ) -> crate::paths::BattleStartPanel {
     state.lock().unwrap().battle_start_panel
 }
 
 #[tauri::command]
 pub(crate) fn set_battle_start_panel(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
     value: crate::paths::BattleStartPanel,
 ) -> Result<crate::paths::BattleStartPanel, String> {
     update_app_ui_settings(&app, state.inner(), |settings| {
@@ -119,14 +119,14 @@ pub(crate) fn set_battle_start_panel(
 
 #[tauri::command]
 pub(crate) fn get_servant_picker_settings(
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
 ) -> Result<ServantPickerSettings, String> {
     Ok(state.lock().map_err(|err| err.to_string())?.servant_picker)
 }
 
 #[tauri::command]
 pub(crate) fn get_skill_editor_layout(
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
 ) -> Result<crate::paths::SkillEditorLayout, String> {
     Ok(state
         .lock()
@@ -136,8 +136,8 @@ pub(crate) fn get_skill_editor_layout(
 
 #[tauri::command]
 pub(crate) fn set_skill_editor_layout(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
     value: crate::paths::SkillEditorLayout,
 ) -> Result<crate::paths::SkillEditorLayout, String> {
     let saved = update_app_ui_settings(&app, state.inner(), |settings| {
@@ -148,8 +148,8 @@ pub(crate) fn set_skill_editor_layout(
 
 #[tauri::command]
 pub(crate) fn update_servant_picker_settings(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
     action: ServantPickerAction,
 ) -> Result<ServantPickerSettings, String> {
     let saved = update_app_ui_settings(&app, state.inner(), |settings| {
@@ -160,15 +160,15 @@ pub(crate) fn update_servant_picker_settings(
 
 #[tauri::command]
 pub(crate) fn get_mystic_code_gender(
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
 ) -> crate::paths::MysticCodeGender {
     state.lock().unwrap().mystic_code_gender
 }
 
 #[tauri::command]
 pub(crate) fn set_mystic_code_gender(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
     value: crate::paths::MysticCodeGender,
 ) -> Result<crate::paths::MysticCodeGender, String> {
     update_app_ui_settings(&app, state.inner(), |settings| {
@@ -178,7 +178,7 @@ pub(crate) fn set_mystic_code_gender(
 }
 
 #[tauri::command]
-pub(crate) fn get_home_master_figure_id(state: tauri::State<'_, Mutex<AppUiSettings>>) -> u32 {
+pub(crate) fn get_home_master_figure_id(state: crate::ProfileState<Mutex<AppUiSettings>>) -> u32 {
     state
         .lock()
         .unwrap()
@@ -188,8 +188,8 @@ pub(crate) fn get_home_master_figure_id(state: tauri::State<'_, Mutex<AppUiSetti
 
 #[tauri::command]
 pub(crate) fn set_home_master_figure_id(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Mutex<AppUiSettings>>,
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
     id: u32,
 ) -> Result<u32, String> {
     let root =

@@ -1,6 +1,5 @@
 use super::*;
 use crate::screen::{InterludeIdentity, InterludeRow, InterludeRowKind, InterludeRows};
-use tauri::Manager;
 
 const SCROLL_UPPER: Point = Point::new(0.77, 0.31);
 const SCROLL_LOWER: Point = Point::new(0.77, 0.78);
@@ -959,12 +958,7 @@ impl Runner {
     }
 
     fn save_interlude_unlock_sample(&self, path: &Path, sample: UnlockSample) {
-        let saved = self
-            .app_handle
-            .path()
-            .app_data_dir()
-            .map_err(|error| format!("获取应用数据目录失败：{error}"))
-            .and_then(|root| sample.save(&root, path).map_err(|error| error.to_string()));
+        let saved = sample.save(&crate::paths::profile_data_dir(&self.app_handle), path);
         match saved {
             Ok(path) => self.emit(
                 "InterludeCompletion",

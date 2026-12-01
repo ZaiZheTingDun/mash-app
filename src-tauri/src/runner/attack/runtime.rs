@@ -17,7 +17,7 @@ impl Runner {
     }
 
     fn capture_unrecognized_critical_chance_screenshot(&mut self) -> AutomationResult<PathBuf> {
-        let dir = unrecognized_critical_chance_screenshot_dir_in_root(&crate::app_data_dir(
+        let dir = unrecognized_critical_chance_screenshot_dir_in_root(&crate::profile_data_dir(
             &self.app_handle,
         ));
         std::fs::create_dir_all(&dir).context("创建暴击率识别截图目录失败")?;

@@ -1,10 +1,11 @@
 use super::*;
 
 #[test]
-fn adb_selection_revision_is_runtime_only() {
+fn adb_selection_lifecycle_is_runtime_only() {
     let settings = AdbDeviceSettings {
         selected_adb_serial: Some("emulator-5554".into()),
         selection_revision: 42,
+        selection_closing: true,
     };
     let json = serde_json::to_value(&settings).unwrap();
     assert_eq!(
@@ -13,6 +14,7 @@ fn adb_selection_revision_is_runtime_only() {
     );
     let loaded: AdbDeviceSettings = serde_json::from_value(json).unwrap();
     assert_eq!(loaded.selection_revision, 0);
+    assert!(!loaded.selection_closing);
     assert_eq!(loaded.selected_adb_serial, settings.selected_adb_serial);
 }
 

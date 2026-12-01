@@ -66,7 +66,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::Emitter;
 
 #[cfg(dev)]
 macro_rules! battle_span {
@@ -150,7 +149,7 @@ pub struct Runner {
     state: Arc<Mutex<RunnerState>>,
     cancel: Arc<AtomicBool>,
     stop_after_current: Arc<AtomicBool>,
-    app_handle: tauri::AppHandle,
+    app_handle: crate::ProfileApp,
     screen_w: u32,
     screen_h: u32,
     frame_w: u32,
@@ -243,7 +242,7 @@ impl Runner {
         scenes: Vec<BattleScene>,
         advanced_mode: bool,
         advanced_scenes: Vec<AdvancedBattleScene>,
-        app_handle: tauri::AppHandle,
+        app_handle: crate::ProfileApp,
         state: Arc<Mutex<RunnerState>>,
         cancel: Arc<AtomicBool>,
         stop_after_current: Arc<AtomicBool>,

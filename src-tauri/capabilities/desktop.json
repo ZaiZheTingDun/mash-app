@@ -6,7 +6,8 @@
     "linux"
   ],
   "windows": [
-    "main"
+    "main",
+    "profile-*"
   ],
   "permissions": [
     "updater:default"

@@ -9,7 +9,6 @@ import {
   PersonIcon,
   SunIcon,
   Cross1Icon,
-  GearIcon,
   ClockIcon,
 } from "@radix-ui/react-icons";
 import { convertFileSrc, invoke, listen } from "../../tauri";
@@ -34,6 +33,7 @@ import { BattleRunStatusPanel } from "./BattleRunStatusPanel";
 import { RecognitionDiagnosticActions } from "./RecognitionDiagnosticActions";
 import { EmulatorSelector } from "./EmulatorSelector";
 import { SupportAuthorDialog } from "./SupportAuthorDialog";
+import { ProfileMenu } from "../profiles/ProfileMenu";
 
 type LogLevel = "info" | "warn" | "debug" | "localDebug";
 
@@ -715,9 +715,9 @@ export function StatusBar({
   const pollAdb = useCallback(() => {
     if (adbPollRef.current) return adbPollRef.current;
     const revision = adbStatusRevisionRef.current;
-    const request = invoke<AdbStatus>("check_adb")
+    const request = invoke<AdbStatus | null>("check_adb")
       .then((nextStatus) => {
-        if (revision === adbStatusRevisionRef.current) setStatus(nextStatus);
+        if (nextStatus && revision === adbStatusRevisionRef.current) setStatus(nextStatus);
       })
       .catch(() => {
         if (revision === adbStatusRevisionRef.current) {
@@ -868,7 +868,8 @@ export function StatusBar({
       })
       .catch((err) => {
         onLogEntry?.(`ADB 链接重置失败: ${String(err)}`);
-        setStatus({ connected: false, deviceName: null });
+        // A rejected request never starts the reset worker. A completed reset
+        // reports its result via adb-reset-status and triggers a fresh poll.
         setResettingAdb(false);
       });
   }, [onLogEntry, onOperationLogOpenChange, pollAdb]);
@@ -1128,20 +1129,7 @@ export function StatusBar({
       )}
       <Flex className="status-bar" align="center" justify="between">
         <Flex align="center">
-          {onOpenSettings && (
-            <Button
-              type="button"
-              size="1"
-              variant="solid"
-              color="gray"
-              className="status-settings-btn"
-              disabled={navigationDisabled}
-              onClick={onOpenSettings}
-            >
-              <GearIcon width={14} height={14} />
-              <Text size="1">设置</Text>
-            </Button>
-          )}
+          <ProfileMenu onOpenSettings={onOpenSettings} settingsDisabled={navigationDisabled} />
           <Button
             type="button"
             size="1"

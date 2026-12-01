@@ -6,6 +6,7 @@ import type { CraftEssence } from "./types/craftEssence";
 import type { Project, ProjectCatalog } from "./types/project";
 import type { Servant } from "./types/servant";
 import type { Server } from "./types/server";
+import type { Profile } from "./types/profile";
 import type { TouchControlMode } from "./types/deviceControl";
 import type { DeviceResolutionStatus } from "./types/deviceResolution";
 import { isAppColorTheme, type AppColorTheme } from "./types/theme";
@@ -104,6 +105,7 @@ function deviceResolutionStatus(): DeviceResolutionStatus {
   return { serial: selectedAdbSerial, displayId: 0, physicalSize, overrideSize, effectiveSize: overrideSize ?? physicalSize };
 }
 let server: Server = "JP";
+const profiles: Profile[] = [{ id: "preview-profile", name: "默认配置", server }];
 let mysticCodeGender: "female" | "male" = "female";
 let homeMasterFigureId = 470;
 let supportCeThreshold = 0.7;
@@ -612,6 +614,8 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       return { importedProjects: [] } as T;
     case "check_adb":
       return { connected: selectedAdbSerial != null, deviceName: selectedAdbSerial } as T;
+    case "check_application_update":
+      return null as T;
     case "get_packet_capture_authorization":
       return null as T;
     case "submit_packet_capture_api_key":
@@ -632,8 +636,6 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       return { records: [], defaultRecordId: null } satisfies CaptureHistoryState as T;
     case "copy_packet_capture_response":
       throw new Error("暂无可复制的抓包结果");
-    case "get_packet_capture_response":
-      return { phase: "idle", serial: null, message: "", warnings: [], retryAfterMs: 1000, response: null } as T;
     case "get_device_resolution":
       return deviceResolutionStatus() as T;
     case "reset_device_resolution": {
@@ -729,8 +731,45 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       } as T;
     case "get_use_bluestack":
       return false as T;
+    case "begin_application_update":
+    case "finish_application_update":
+    case "save_debug_page_preferences":
+      return null as T;
+    case "load_debug_page_preferences":
+      return { saved: null, useLegacyPreferences: false } as T;
     case "set_use_bluestack":
       return null as T;
+    case "current_profile":
+      return { ...profiles[0], server } as T;
+    case "list_profiles":
+      return [{ ...profiles[0], server }, ...profiles.slice(1)] as T;
+    case "create_profile": {
+      const name = String(args.name ?? "").trim();
+      if (!name) throw new Error("请输入账号配置名称");
+      if (profiles.some((profile) => profile.name === name)) throw new Error("已存在同名账号配置");
+      const created: Profile = { id: crypto.randomUUID(), name, server: args.server as Server };
+      profiles.push(created);
+      return created as T;
+    }
+    case "rename_profile": {
+      const profile = profiles.find((entry) => entry.id === args.id);
+      if (!profile) throw new Error("找不到该账号配置");
+      const name = String(args.name ?? "").trim();
+      if (!name) throw new Error("请输入账号配置名称");
+      if (profiles.some((entry) => entry.id !== profile.id && entry.name === name)) throw new Error("已存在同名账号配置");
+      profile.name = name;
+      return { ...profile } as T;
+    }
+    case "delete_profile": {
+      const index = profiles.findIndex((entry) => entry.id === args.id);
+      if (index < 0) throw new Error("找不到该账号配置");
+      if (index === 0) throw new Error("请先关闭该账号窗口，再删除配置");
+      if (profiles[index].name !== args.confirmation) throw new Error("输入的名称与当前账号配置不一致");
+      profiles.splice(index, 1);
+      return null as T;
+    }
+    case "open_profile":
+      throw new Error("请在 Mash 桌面版打开账号窗口");
     case "get_server":
       return server as T;
     case "set_server":

@@ -158,7 +158,13 @@ impl HistoryStore {
         let mut index = HistoryIndex::default();
         for entry in entries {
             let path = entry.map_err(|error| error.to_string())?.path();
-            if path.extension().and_then(|value| value.to_str()) != Some("json") {
+            let is_history_record = path.extension().and_then(|value| value.to_str())
+                == Some("json")
+                && path
+                    .file_stem()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| uuid::Uuid::parse_str(name).is_ok());
+            if !is_history_record {
                 continue;
             }
             let record = read_record(&path)?;

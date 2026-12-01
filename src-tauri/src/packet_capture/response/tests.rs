@@ -1,6 +1,85 @@
 use super::*;
 
 #[test]
+fn stopping_one_profile_does_not_stop_another_and_ownership_survives_a_failed_stop() {
+    use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator};
+
+    let first = ResponseStore::default();
+    let second = ResponseStore::default();
+    let first_coordinator = DeviceOperationCoordinator::default();
+    let second_coordinator = DeviceOperationCoordinator::default();
+    for (store, coordinator, serial) in [
+        (&first, &first_coordinator, "first-device"),
+        (&second, &second_coordinator, "second-device"),
+    ] {
+        let start = coordinator
+            .reserve(DeviceOperation::StartPacketCapture)
+            .unwrap();
+        let lease = start.begin_capture_session().unwrap();
+        store.begin_session(
+            Server::Cn,
+            serial.into(),
+            Baseline::default(),
+            None,
+            false,
+            Some(lease),
+        );
+    }
+
+    assert!(first
+        .stop_using(|serial| {
+            assert_eq!(serial, "first-device");
+            Err("设备离线".into())
+        })
+        .is_err());
+    assert!(first_coordinator.require_idle().is_err());
+    first
+        .stop_using(|serial| {
+            assert_eq!(serial, "first-device");
+            Ok(())
+        })
+        .unwrap();
+    assert!(first_coordinator.require_idle().is_ok());
+    assert!(second_coordinator.require_idle().is_err());
+    assert_eq!(second.snapshot().phase, ResponsePhase::Waiting);
+    first
+        .stop_using(|_| panic!("a completed stop must not send another device command"))
+        .unwrap();
+}
+
+#[test]
+fn abandoning_a_failed_stop_invalidates_the_watcher_and_drains_its_current_poll() {
+    use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator};
+
+    let coordinator = DeviceOperationCoordinator::default();
+    let start = coordinator
+        .reserve(DeviceOperation::StartPacketCapture)
+        .unwrap();
+    let store = ResponseStore::default();
+    let generation = store.begin_session(
+        Server::Cn,
+        "device".into(),
+        Baseline::default(),
+        None,
+        false,
+        Some(start.begin_capture_session().unwrap()),
+    );
+    drop(start);
+    assert!(coordinator.begin_close());
+    assert!(store.stop_using(|_| Err("设备离线".into())).is_err());
+    assert!(!coordinator.is_drained());
+    let poll = store.begin_watch_poll(generation).unwrap();
+
+    store.reset();
+    assert!(coordinator.is_drained());
+    assert!(store.watch_delay(generation).is_none());
+    assert!(store.begin_watch_poll(generation).is_none());
+    assert!(store.has_watch_polls());
+    drop(poll);
+    assert!(!store.has_watch_polls());
+}
+
+#[test]
 fn session_key_is_used_for_polling_and_stop_and_is_never_serialized() {
     let store = ResponseStore::default();
     store.begin_authenticated(
@@ -11,6 +90,7 @@ fn session_key_is_used_for_polling_and_stop_and_is_never_serialized() {
         false,
     );
     let state = store.poll_authenticated_using(
+        None,
         |_, serial, _, key| {
             assert_eq!(serial, "device");
             assert_eq!(key, Some("synthetic-private-key"));
@@ -26,7 +106,7 @@ fn session_key_is_used_for_polling_and_stop_and_is_never_serialized() {
         },
     );
     assert_eq!(state.phase, ResponsePhase::Found);
-    assert!(!serde_json::to_string(&state)
+    assert!(!serde_json::to_string(&state.status())
         .unwrap()
         .contains("synthetic-private-key"));
     store
@@ -50,6 +130,7 @@ fn superseded_poll_uses_its_original_key_and_cannot_stop_the_new_session() {
         false,
     );
     let state = store.poll_authenticated_using(
+        None,
         |server, serial, _, key| {
             assert_eq!(server, Server::Cn);
             store.begin_authenticated(
@@ -91,7 +172,7 @@ fn changing_clients_is_blocked_until_capture_or_failed_stop_is_resolved() {
     assert!(store.ensure_client_selection_allowed().is_ok());
     store.begin("device".into(), HashSet::new());
     assert!(store.ensure_client_selection_allowed().is_err());
-    store.mark_stop_failed("device", "停止失败");
+    store.mark_stop_failed("device", "停止失败", None);
     assert!(store.ensure_client_selection_allowed().is_err());
     store.mark_stopped("抓包已停止");
     assert!(store.ensure_client_selection_allowed().is_ok());
@@ -133,6 +214,7 @@ fn jp_response_session_keeps_its_server_through_polling_and_automatic_stop() {
             false,
         );
         let state = store.poll_authenticated_using(
+            None,
             |server, _, _, _| {
                 assert_eq!(server, Server::Jp);
                 let mut response = complete_response();
@@ -748,10 +830,10 @@ fn display_toplogin_on_authorized_device() {
     )
     .unwrap();
     let store = ResponseStore::default();
-    started.begin_response_watch(&store);
+    let generation = started.begin_response_watch(&store, None);
     println!("Waiting for a fresh CN toplogin response on {serial}");
     for _ in 0..600 {
-        let state = store.poll(&adb, &mut |_| {});
+        let state = store.poll(generation, &adb, &mut |_| {});
         assert_ne!(state.phase, ResponsePhase::Error, "{}", state.message);
         if let Some(response) = state.response {
             // Only structural metadata enters test output. The account body
@@ -783,8 +865,9 @@ fn read_toplogin_cache_on_authorized_device() {
     let store = ResponseStore::default();
     // Test-only: validate cache decoding without forcing another game login.
     // Production always seeds the baseline from records present before Start.
-    store.begin(serial, HashSet::new());
-    let state = store.poll(&adb, &mut |_| {});
+    let generation =
+        store.begin_session(Server::Cn, serial, Baseline::default(), None, false, None);
+    let state = store.poll(generation, &adb, &mut |_| {});
     assert_eq!(state.phase, ResponsePhase::Found, "{}", state.message);
     assert!(state.message.contains("抓包已停止"));
     let response = state.response.expect("an existing toplogin response");
@@ -930,6 +1013,7 @@ fn record_transport_loss_stops_the_scan_and_recovers_after_backoff() {
         store.begin("device".into(), HashSet::from(["old".into()]));
         let (port, shutdown, worker) = record_transport_failure_server(truncated_body);
         let state = store.poll_authenticated_using(
+            None,
             |server, serial, baseline, _| {
                 scan_session(
                     server,
@@ -964,6 +1048,7 @@ fn record_transport_loss_stops_the_scan_and_recovers_after_backoff() {
         ]);
         store.0.lock().unwrap().next_poll = Some(Instant::now());
         let state = store.poll_authenticated_using(
+            None,
             |server, serial, baseline, _| {
                 scan_session(
                     server,

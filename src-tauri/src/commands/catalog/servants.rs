@@ -58,7 +58,7 @@ pub(crate) struct ServantInfo {
 }
 
 pub(crate) fn load_enhancement_target(
-    app: &tauri::AppHandle,
+    app: &crate::ProfileApp,
     variant_key: &str,
 ) -> Result<EnhancementTarget, String> {
     let servants = servants_data()?;
