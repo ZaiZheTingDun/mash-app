@@ -82,8 +82,8 @@ impl SidecarClient {
         self.find_noble_phantasms_with_options(image_path, np_regions, false, false)
     }
 
-    /// Battle-only gauge read. Complete-number regions do not align with the
-    /// Attack card screen, so sequence recognition is explicitly opted in.
+    /// Battle HUD gauge read, using full percentages with a fixed-digit
+    /// fallback. Complete-number regions do not align with the Attack screen.
     pub fn find_battle_noble_phantasms(
         &mut self,
         image_path: Option<&Path>,
@@ -92,8 +92,8 @@ impl SidecarClient {
         self.find_noble_phantasms_with_options(image_path, np_regions, false, true)
     }
 
-    /// Debug variant that also classifies the current turn and all three
-    /// fixed NP-gauge digit positions without changing readiness decisions.
+    /// Return digit and sequence measurements for the debug overlay without
+    /// applying the battle HUD readiness rule to its input.
     pub fn find_noble_phantasms_with_digit_debug(
         &mut self,
         image_path: Option<&Path>,
@@ -104,7 +104,7 @@ impl SidecarClient {
             image_path,
             np_regions,
             include_digit_model_debug,
-            include_digit_model_debug,
+            false,
         )
     }
 

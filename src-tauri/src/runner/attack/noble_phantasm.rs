@@ -86,9 +86,9 @@ pub(crate) fn aggregate_np_gauge_samples(
         .collect()
 }
 
-/// Aggregate one-second NP-gauge digit samples by majority vote of the
-/// fixed hundreds slot. A visible hundreds digit means the gauge is at least
-/// 100%, which is the only distinction the runner needs for NP readiness.
+/// Aggregate one-second NP-gauge digit samples by majority vote. The sidecar
+/// reports whether the gauge is at least 100% using the recognized percentage
+/// or the fixed hundreds slot.
 pub(crate) fn aggregate_np_gauge_digit_samples(
     samples: &[Vec<NoblePhantasmMatch>],
 ) -> Vec<NoblePhantasmMatch> {

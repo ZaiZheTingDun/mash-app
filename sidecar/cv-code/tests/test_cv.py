@@ -3473,10 +3473,26 @@ class TestFindNoblePhantasms:
         monkeypatch.setattr(
             _cv_module,
             "_best_crit_digit_in_region",
-            lambda _img, _region, _refs: (2, 0.23),
+            lambda _img, _region, _refs, **_kwargs: (2, 0.23),
         )
 
         assert _cv_module._np_gauge_hundreds_slot_visible(img, hundreds) is True
+
+    @pytest.mark.parametrize("width", (1920, 2560))
+    def test_fixed_hundreds_slot_reads_200_in_dimmed_gauge(self, width):
+        from mash_cv import cv as _cv_module
+
+        screenshot = os.path.join(
+            _TEST_SCREENSHOTS_DIR, "battle_np_gauge_cn_dimmed_6_11_200.png"
+        )
+        img = cv2.imread(screenshot)
+        assert img is not None
+        if width != img.shape[1]:
+            img = cv2.resize(img, (width, width * 9 // 16), interpolation=cv2.INTER_CUBIC)
+        _cv_module._load_templates(_PROD_CN_TEMPLATES_DIR)
+
+        result = _cv_module._find_noble_phantasms(img, list(_cv_module.DEFAULT_NP_CARD_SLOTS))
+        assert [slot["gaugeHundredsVisible"] for slot in result["slots"]] == [False, False, True]
 
     @pytest.mark.parametrize(
         ("filename", "expected_counts"),
