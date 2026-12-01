@@ -642,6 +642,37 @@ pub(crate) fn set_server(
 }
 
 #[tauri::command]
+pub(crate) async fn check_application_update(
+    webview: tauri::Webview,
+) -> Result<Option<ApplicationUpdateMetadata>, String> {
+    use tauri::Manager;
+
+    if !crate::profiles::windows::is_account_window(webview.label()) {
+        return Err("请从账号窗口检查应用更新".into());
+    }
+    let update = crate::platform::application_updater(&webview)
+        .map_err(|error| error.to_string())?
+        .check()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(update.map(|update| ApplicationUpdateMetadata {
+        current_version: update.current_version.clone(),
+        version: update.version.clone(),
+        raw_json: update.raw_json.clone(),
+        rid: webview.resources_table().add(update),
+    }))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ApplicationUpdateMetadata {
+    rid: tauri::ResourceId,
+    current_version: String,
+    version: String,
+    raw_json: serde_json::Value,
+}
+
+#[tauri::command]
 pub(crate) fn should_check_updates_today(
     app: crate::ProfileApp,
     today: String,

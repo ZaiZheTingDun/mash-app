@@ -58,8 +58,8 @@ impl SharedDevices {
                 }
                 Ok(SharedDeviceLease {
                     owner_path,
-                    _device: lock,
-                    _adb_server: adb_server,
+                    device_lock: lock,
+                    adb_server_lock: adb_server,
                 })
             }
             Err(TryLockError::WouldBlock) => {
@@ -79,13 +79,38 @@ impl SharedDevices {
 #[derive(Debug)]
 pub(super) struct SharedDeviceLease {
     owner_path: PathBuf,
-    _device: File,
-    _adb_server: File,
+    device_lock: File,
+    adb_server_lock: File,
 }
 
 impl Drop for SharedDeviceLease {
     fn drop(&mut self) {
         // Metadata is advisory. Delete it while the transport is still locked.
         let _ = fs::remove_file(&self.owner_path);
+        // A duplicate handle can outlive this lease, so release the locks explicitly.
+        let _ = self.device_lock.unlock();
+        let _ = self.adb_server_lock.unlock();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_the_device_lease_releases_locks_even_with_duplicate_handles() {
+        let root = tempfile::tempdir().unwrap();
+        let devices = SharedDevices::new(root.path(), Uuid::new_v4());
+        let lease = devices.reserve_device("serial").unwrap();
+        let device_handle = lease.device_lock.try_clone().unwrap();
+        let adb_handle = lease.adb_server_lock.try_clone().unwrap();
+        assert!(devices.reserve_device("serial").is_err());
+        assert!(devices.reserve_adb_restart().is_err());
+
+        drop(lease);
+
+        assert!(devices.reserve_device("serial").is_ok());
+        assert!(devices.reserve_adb_restart().is_ok());
+        drop((device_handle, adb_handle));
     }
 }

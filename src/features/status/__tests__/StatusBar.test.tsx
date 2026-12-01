@@ -135,6 +135,33 @@ describe("StatusBar", () => {
     }
   });
 
+  it("preserves the last device status while an update pauses ADB polling", async () => {
+    vi.useFakeTimers();
+    const poll = vi.fn()
+      .mockResolvedValueOnce({ connected: true, deviceName: "emulator-5554" })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ connected: false, deviceName: null });
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === "get_server") return "JP";
+      if (command === "check_adb") return poll();
+      return null;
+    });
+    const view = renderWithTheme(<StatusBar />);
+
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByRole("button", { name: "游戏已连接" })).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(poll).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("button", { name: "游戏已连接" })).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(screen.getByRole("button", { name: "游戏未连接" })).toBeVisible();
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("hydrates the server button from get_server on mount", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "CN";

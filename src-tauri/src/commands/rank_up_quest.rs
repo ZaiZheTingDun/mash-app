@@ -3,6 +3,7 @@ use crate::commands::debug::{ensure_debug_sidecar, DebugSidecar};
 use crate::commands::settings::AdbDeviceSettings;
 use crate::device_operation::DeviceOperationCoordinator;
 use crate::paths::profile_data_dir;
+use crate::profiles::shared_resources::ProfileWork;
 use crate::runner::{RankUpQuestMode, RankUpQuestStartRequest, RankUpQuestTarget, RunConfig};
 use crate::screen::{RankUpQuestRow, Screen};
 use crate::server::Server;
@@ -39,6 +40,7 @@ pub(crate) fn capture_rank_up_quest_page(
     debug_sidecar: crate::ProfileState<DebugSidecar>,
     capture_state: crate::ProfileState<RankUpQuestCaptureState>,
 ) -> Result<RankUpQuestCaptureResult, String> {
+    let _work = app.state::<ProfileWork>().reserve_io()?;
     coordinator.require_idle()?;
     let server = *server_state.lock().unwrap();
 

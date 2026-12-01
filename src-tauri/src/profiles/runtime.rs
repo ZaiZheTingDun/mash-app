@@ -78,6 +78,7 @@ impl ProfileRuntime {
         root: PathBuf,
         shared_root: &Path,
     ) -> Result<Self, String> {
+        let work = Arc::new(ProfileWork::default());
         let values = ProfileValues {
             server: Arc::new(Mutex::new(crate::load_server_setting_from_root(
                 &root,
@@ -113,10 +114,10 @@ impl ProfileRuntime {
             capture_history: Arc::new(Arc::new(HistoryStore::new(root.join("packet-capture")))),
             diagnostic_logs: Arc::default(),
             diagnostics: Arc::default(),
-            projects: Arc::default(),
+            projects: Arc::new(projects::ProjectStoreLock::new(work.clone())),
             formation_share: Arc::default(),
             cancel_resources: Arc::default(),
-            work: Arc::default(),
+            work,
             debug_sidecar: Arc::new(debug::DebugSidecar::new()),
             rank_up: Arc::default(),
             interlude: Arc::default(),

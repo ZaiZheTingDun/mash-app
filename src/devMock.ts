@@ -614,6 +614,8 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       return { importedProjects: [] } as T;
     case "check_adb":
       return { connected: selectedAdbSerial != null, deviceName: selectedAdbSerial } as T;
+    case "check_application_update":
+      return null as T;
     case "get_packet_capture_authorization":
       return null as T;
     case "submit_packet_capture_api_key":

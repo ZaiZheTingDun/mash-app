@@ -7,6 +7,7 @@ mod filesystem;
 mod menu;
 mod mumu;
 mod process;
+mod updater;
 mod window_chrome;
 
 pub(crate) use window_chrome::{
@@ -25,6 +26,7 @@ pub(crate) use mumu::{
     supports_emulator_selection, validate_mumu_installation, MuMuLookupState,
 };
 pub(crate) use process::{external_command, output_with_timeout};
+pub(crate) use updater::application_updater;
 
 pub(crate) fn app_update_needs_closed_windows() -> bool {
     cfg!(windows)

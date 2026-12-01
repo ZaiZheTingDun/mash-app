@@ -103,6 +103,75 @@ mod tests {
     use super::*;
 
     #[test]
+    fn account_close_drains_import_before_reopen_can_edit_the_same_projects() {
+        use crate::profiles::{shared_resources::ProfileWork, windows};
+        use std::{sync::mpsc, time::Duration};
+
+        for fail_publication in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let profile_id = uuid::Uuid::new_v4();
+            let window = windows::claim(root, profile_id).unwrap().unwrap();
+            let work = Arc::new(ProfileWork::default());
+            let store = ProjectStoreLock::new(work.clone());
+            let existing = new_project("已有队伍".into(), false, GrandClass::Saber);
+            let projects_path = root.join("projects.json");
+            write_projects_to_path(&projects_path, std::slice::from_ref(&existing)).unwrap();
+            let (staged, staged_rx) = mpsc::channel();
+            let (resume, resume_rx) = mpsc::channel();
+
+            std::thread::scope(|scope| {
+                let importing = scope.spawn(|| {
+                    let _transaction = store.lock().unwrap();
+                    let entry = ConfigExportEntry {
+                        project: new_project("导入队伍".into(), false, GrandClass::Saber),
+                        battle_scenes: vec![],
+                        advanced_battle_scenes: vec![],
+                    };
+                    commit_config_import_with(root, vec![entry], None, move |path, projects| {
+                        staged.send(()).unwrap();
+                        resume_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                        if fail_publication {
+                            return Err("模拟项目发布失败".into());
+                        }
+                        write_projects_to_path(path, projects)
+                    })
+                });
+                staged_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                work.set_closing(true);
+                assert!(
+                    work.is_busy(),
+                    "the shutdown drain must keep the window leased"
+                );
+                assert!(store.lock().is_err());
+                assert!(windows::claim(root, profile_id).unwrap().is_none());
+                resume.send(()).unwrap();
+                assert_eq!(importing.join().unwrap().is_err(), fail_publication);
+            });
+
+            assert!(!work.is_busy());
+            window.unlock().unwrap();
+            drop(window);
+            let _reopened_window = windows::claim(root, profile_id).unwrap().unwrap();
+            let reopened = ProjectStoreLock::new(Default::default());
+            let _transaction = reopened.lock().unwrap();
+            let mut projects = read_projects_from_path(&projects_path).unwrap();
+            assert_eq!(projects.len(), if fail_publication { 1 } else { 2 });
+            let project = projects.iter_mut().find(|p| p.id == existing.id).unwrap();
+            project.name = "重开后的编辑".into();
+            write_projects_to_path(&projects_path, &projects).unwrap();
+            let saved = read_projects_from_path(&projects_path).unwrap();
+            assert_eq!(saved[0].name, "重开后的编辑");
+            let catalog =
+                read_project_catalog_from_path(&root.join("project_catalog.json"), &saved).unwrap();
+            assert_eq!(
+                catalog.ungrouped_project_ids,
+                saved.iter().map(|p| p.id.clone()).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
     fn failed_publication_restores_exact_catalog_bytes_and_removes_staged_projects() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

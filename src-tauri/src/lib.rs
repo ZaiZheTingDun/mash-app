@@ -126,6 +126,7 @@ pub fn run() {
             profiles::shared_resources::finish_application_update,
             profiles::debug_preferences::load_debug_page_preferences,
             profiles::debug_preferences::save_debug_page_preferences,
+            commands::settings::check_application_update,
             mcp::get_mcp_server_status,
             mcp::start_mcp_server,
             mcp::set_mcp_battle_permission,

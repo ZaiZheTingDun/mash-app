@@ -354,10 +354,6 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => `asset://${path}`,
 }));
 
-vi.mock("@tauri-apps/plugin-updater", () => ({
-  check: vi.fn(async () => null),
-}));
-
 // Reset DOM + mock state between tests so one component leaking state
 // into the next can't mask a real regression.
 afterEach(() => {

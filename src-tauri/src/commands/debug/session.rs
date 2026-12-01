@@ -14,6 +14,7 @@ use crate::enhancement_runner::{EnhancementRunnerHandle, EnhancementRunnerState}
 use crate::friend_point_summon_runner::{
     FriendPointSummonRunnerHandle, FriendPointSummonRunnerState,
 };
+use crate::profiles::shared_resources::ProfileWork;
 use crate::runner::{RunnerHandle, RunnerState};
 use crate::screen::SidecarClient;
 use crate::{
@@ -178,6 +179,7 @@ pub(super) fn ensure_debug_stream_for_current_device(
     server_state: &Mutex<Server>,
     debug_state: &DebugSidecar,
 ) -> Result<(), String> {
+    let _work = app.state::<ProfileWork>().reserve_io()?;
     let selected_adb_serial = adb_settings_state
         .lock()
         .unwrap()

@@ -3,6 +3,7 @@ use crate::commands::debug::{ensure_debug_sidecar, DebugSidecar};
 use crate::commands::settings::AdbDeviceSettings;
 use crate::device_operation::DeviceOperationCoordinator;
 use crate::paths::profile_data_dir;
+use crate::profiles::shared_resources::ProfileWork;
 use crate::runner::{InterludeWorkflowConfig, RankUpQuestMode, RankUpQuestStartRequest, RunConfig};
 use crate::screen::{InterludeRow, Screen};
 use crate::server::Server;
@@ -34,6 +35,7 @@ pub(crate) fn capture_interlude_page(
     debug_sidecar: crate::ProfileState<DebugSidecar>,
     capture_state: crate::ProfileState<InterludeCaptureState>,
 ) -> Result<InterludeCapture, String> {
+    let _work = app.state::<ProfileWork>().reserve_io()?;
     coordinator.require_idle()?;
     let server = *server_state.lock().unwrap();
 

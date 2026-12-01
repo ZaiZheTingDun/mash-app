@@ -1,4 +1,5 @@
 use super::*;
+use crate::profiles::shared_resources::ProfileWork;
 
 #[tauri::command]
 pub fn debug_capture(
@@ -11,6 +12,7 @@ pub fn debug_capture(
     ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
     friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> Result<DebugCaptureResult, String> {
+    let _work = app.state::<ProfileWork>().reserve_io()?;
     require_automation_idle(
         &handle_state,
         &enhancement_handle_state,
@@ -106,8 +108,10 @@ pub fn debug_stream_connect(
 
 #[tauri::command]
 pub fn debug_stream_disconnect(
+    app: crate::ProfileApp,
     debug_state: crate::ProfileState<DebugSidecar>,
 ) -> Result<DebugStreamStatus, String> {
+    let _work = app.state::<ProfileWork>().reserve_io()?;
     {
         let mut guard = debug_state.0.lock().unwrap();
         if let Some(client) = guard.as_mut() {

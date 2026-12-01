@@ -2,19 +2,40 @@
 //! This module owns the persisted project JSON shape and scene-file round trips.
 
 use super::*;
+use crate::profiles::shared_resources::{ProfileWork, ProfileWorkLease};
 use crate::runner::grand_class_definitions;
 use crate::storage::{read_json_or_default, write_json_atomic};
+use std::sync::{Arc, MutexGuard};
 
 /// All project/catalog/command mutations and transfer snapshots share one lock.
 /// Root-based helpers deliberately do not acquire it, so a transaction can
 /// compose them without nested locking.
-#[derive(Default)]
-pub(crate) struct ProjectStoreLock(Mutex<()>);
+pub(crate) struct ProjectStoreLock {
+    mutex: Mutex<()>,
+    work: Arc<ProfileWork>,
+}
+
+struct ProjectStoreGuard<'a> {
+    _lock: MutexGuard<'a, ()>,
+    _work: ProfileWorkLease,
+}
 
 impl ProjectStoreLock {
-    /// The caller holds the guard for the complete storage operation.
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
-        self.0.lock().map_err(|error| error.to_string())
+    pub(crate) fn new(work: Arc<ProfileWork>) -> Self {
+        Self {
+            mutex: Mutex::new(()),
+            work,
+        }
+    }
+
+    /// Keep the account open until the transaction releases its project lock.
+    fn lock(&self) -> Result<ProjectStoreGuard<'_>, String> {
+        let work = self.work.reserve_io()?;
+        let lock = self.mutex.lock().map_err(|error| error.to_string())?;
+        Ok(ProjectStoreGuard {
+            _lock: lock,
+            _work: work,
+        })
     }
 }
 
@@ -25,10 +46,13 @@ mod store_lock_tests {
 
     #[test]
     fn returned_guard_protects_the_operation_and_releases_on_error() {
-        let store = ProjectStoreLock::default();
+        let store = ProjectStoreLock::new(Default::default());
         let operation = || -> Result<(), String> {
             let _guard = store.lock()?;
-            assert!(matches!(store.0.try_lock(), Err(TryLockError::WouldBlock)));
+            assert!(matches!(
+                store.mutex.try_lock(),
+                Err(TryLockError::WouldBlock)
+            ));
             Err("storage operation failed".into())
         };
         assert_eq!(operation().unwrap_err(), "storage operation failed");
@@ -37,7 +61,7 @@ mod store_lock_tests {
 
     #[test]
     fn poisoned_store_returns_an_error_instead_of_panicking() {
-        let store = ProjectStoreLock::default();
+        let store = ProjectStoreLock::new(Default::default());
         let result = std::panic::catch_unwind(|| {
             let _guard = store.lock().unwrap();
             panic!("interrupted storage operation");

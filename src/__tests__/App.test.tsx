@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { check, type Update } from "@tauri-apps/plugin-updater";
+import type { DownloadEvent, Update } from "@tauri-apps/plugin-updater";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { renderWithTheme } from "../test/renderWithTheme";
@@ -11,6 +11,11 @@ import { createInitialProjectSlots } from "../features/team/projectSlots";
 import type { Project } from "../types/project";
 import type { SelfCheckStatus } from "../types/selfCheck";
 import type { PacketCaptureWorkspace } from "../types/packetCapture";
+import { checkApplicationUpdate } from "../features/settings/applicationUpdate";
+
+vi.mock("../features/settings/applicationUpdate", () => ({
+  checkApplicationUpdate: vi.fn(async () => null),
+}));
 
 async function revealSettings(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "管理账号配置" }));
@@ -57,6 +62,7 @@ function installAppMock(
     battleStartPanel?: "operationLog" | "runStatus" | "none";
     projectList?: Project[];
     serverChangeError?: string;
+    beginApplicationUpdate?: () => Promise<void>;
   } = {},
 ) {
   mockInvoke(async (cmd: string) => {
@@ -109,6 +115,8 @@ function installAppMock(
         return null;
       case "should_check_updates_today":
         return false;
+      case "begin_application_update":
+        return options.beginApplicationUpdate?.() ?? null;
       default:
         return null;
     }
@@ -120,7 +128,7 @@ describe("App active project restore", () => {
     vi.mocked(invoke).mockReset();
     vi.mocked(listen).mockReset();
     vi.mocked(listen).mockResolvedValue(() => {});
-    vi.mocked(check).mockResolvedValue(null);
+    vi.mocked(checkApplicationUpdate).mockResolvedValue(null);
   });
 
   it("waits for resource installation before requesting catalogs", async () => {
@@ -1060,18 +1068,13 @@ describe("App active project restore", () => {
     expect(await screen.findByText("第一套")).toBeInTheDocument();
   });
 
-  it("opens the software update dialog over resource management after a manual check", async () => {
-    let resourceHandler: (() => void) | null = null;
+  it.each([
+    ["download", "下载连接中断"],
+    ["busy", "请先停止设备任务"],
+    ["installer", "安装器启动失败"],
+  ] as const)("reserves the updater only after download and retries a %s failure", async (failure, message) => {
     let updateHandler: (() => void) | null = null;
     vi.mocked(listen).mockImplementation(async (event, handler) => {
-      if (event === "resource-manager-requested") {
-        resourceHandler = () =>
-          handler({
-            event: "resource-manager-requested",
-            id: 0,
-            payload: null,
-          } as Parameters<typeof handler>[0]);
-      }
       if (event === "updater-check-requested") {
         updateHandler = () =>
           handler({
@@ -1082,13 +1085,32 @@ describe("App active project restore", () => {
       }
       return () => {};
     });
-    const downloadAndInstall = vi.fn().mockResolvedValue(undefined);
-    vi.mocked(check).mockResolvedValue({
+    let finishDownload!: () => void;
+    const pendingDownload = new Promise<void>((resolve) => { finishDownload = resolve; });
+    const download = vi.fn(async (onEvent: (event: DownloadEvent) => void) => {
+      await pendingDownload;
+      onEvent({ event: "Finished" });
+    });
+    const install = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const beginApplicationUpdate = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    if (failure === "download") {
+      download.mockImplementationOnce(async () => {
+        await pendingDownload;
+        throw new Error(message);
+      });
+    } else if (failure === "busy") {
+      beginApplicationUpdate.mockRejectedValueOnce(new Error(message));
+    } else {
+      install.mockRejectedValueOnce(new Error(message));
+    }
+    vi.mocked(checkApplicationUpdate).mockResolvedValue({
       version: "0.8.0",
       currentVersion: "0.7.26",
-      downloadAndInstall,
+      download,
+      install,
+      close: vi.fn().mockResolvedValue(undefined),
     } as unknown as Update);
-    installAppMock("project-1");
+    installAppMock("project-1", { beginApplicationUpdate });
     const user = userEvent.setup();
 
     renderWithTheme(
@@ -1097,11 +1119,6 @@ describe("App active project restore", () => {
 
     expect(await screen.findByText("第一套")).toBeInTheDocument();
     await act(async () => {
-      resourceHandler?.();
-    });
-    expect(await screen.findByText("CV 运行时")).toBeInTheDocument();
-
-    await act(async () => {
       updateHandler?.();
     });
 
@@ -1109,9 +1126,28 @@ describe("App active project restore", () => {
     expect(screen.getByText("Mash 0.8.0 已可用，当前版本为 0.7.26。")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "立即更新" }));
 
-    expect(downloadAndInstall).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith("begin_application_update");
-    expect(invoke).toHaveBeenCalledWith("finish_application_update");
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(beginApplicationUpdate).not.toHaveBeenCalled();
+    expect(install).not.toHaveBeenCalled();
+    await act(async () => finishDownload());
+    expect(await screen.findByText(new RegExp(`更新失败：.*${message}`))).toBeVisible();
+    expect(beginApplicationUpdate).toHaveBeenCalledTimes(failure === "download" ? 0 : 1);
+    expect(install).toHaveBeenCalledTimes(failure === "installer" ? 1 : 0);
+
+    await user.click(screen.getByRole("button", { name: "立即更新" }));
+    await waitFor(() => expect(screen.queryByText("发现软件更新")).not.toBeInTheDocument());
+    expect(download).toHaveBeenCalledTimes(failure === "download" ? 2 : 1);
+    expect(install).toHaveBeenCalledTimes(failure === "installer" ? 2 : 1);
+    const reservations = vi.mocked(invoke).mock.calls.map(([command]) => command).filter(
+      (command) => command === "begin_application_update" || command === "finish_application_update",
+    );
+    const successfulAttempt = ["begin_application_update", "finish_application_update"];
+    const firstAttempt = {
+      download: [],
+      busy: ["begin_application_update"],
+      installer: successfulAttempt,
+    }[failure];
+    expect(reservations).toEqual([...firstAttempt, ...successfulAttempt]);
   });
 
   it("opens settings as a page, switches sections and returns to the selected project", async () => {

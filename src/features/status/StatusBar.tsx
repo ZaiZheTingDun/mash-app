@@ -715,9 +715,9 @@ export function StatusBar({
   const pollAdb = useCallback(() => {
     if (adbPollRef.current) return adbPollRef.current;
     const revision = adbStatusRevisionRef.current;
-    const request = invoke<AdbStatus>("check_adb")
+    const request = invoke<AdbStatus | null>("check_adb")
       .then((nextStatus) => {
-        if (revision === adbStatusRevisionRef.current) setStatus(nextStatus);
+        if (nextStatus && revision === adbStatusRevisionRef.current) setStatus(nextStatus);
       })
       .catch(() => {
         if (revision === adbStatusRevisionRef.current) {

@@ -4,6 +4,7 @@ use crate::commands::debug::DebugSidecar;
 use crate::commands::settings::AdbDeviceSettings;
 use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator};
 use crate::operation_log::{self, DebugSource};
+use crate::profiles::shared_resources::ProfileWork;
 use std::sync::Mutex;
 
 #[derive(Clone, serde::Serialize)]
@@ -85,7 +86,9 @@ pub(crate) async fn get_device_resolution(
     state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
 ) -> Result<DeviceResolutionStatus, String> {
     let serial = selected_serial(state.lock().unwrap().selected_adb_serial.as_deref(), None)?;
+    let work = app.state::<ProfileWork>().reserve_io()?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         let device = adb::Adb::from_ready_serial(&app, adb::resolve_adb_path(&app), serial);
         DeviceResolutionStatus::read(&device)
     })
