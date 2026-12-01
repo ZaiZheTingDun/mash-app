@@ -78,11 +78,8 @@ fn request(app: crate::ProfileApp) {
                                 "返回重试".into(),
                             ),
                         );
-                        #[cfg(desktop)]
-                        let dialog = match app.window() {
-                            Some(window) => dialog.parent(&window),
-                            None => dialog,
-                        };
+                        let dialog =
+                            crate::platform::with_message_dialog_parent(dialog, app.window());
                         let close =
                             tauri::async_runtime::spawn_blocking(move || dialog.blocking_show())
                                 .await

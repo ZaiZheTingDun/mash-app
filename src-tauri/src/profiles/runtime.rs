@@ -174,12 +174,7 @@ impl ProfileApp {
     }
 
     pub(crate) fn file_dialog(&self) -> FileDialogBuilder<Wry> {
-        let dialog = self.app.dialog().file();
-        #[cfg(desktop)]
-        if let Some(window) = self.window() {
-            return dialog.set_parent(&window);
-        }
-        dialog
+        crate::platform::with_file_dialog_parent(self.app.dialog().file(), self.window())
     }
 
     pub(crate) fn state<T: ProfileValue>(&self) -> ProfileStateRef<'_, T> {

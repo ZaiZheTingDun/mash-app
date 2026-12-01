@@ -10,7 +10,8 @@ mod process;
 mod window_chrome;
 
 pub(crate) use window_chrome::{
-    apply_window_chrome_action, window_chrome, WindowChrome, WindowChromeAction,
+    apply_window_chrome_action, window_chrome, with_file_dialog_parent, with_message_dialog_parent,
+    WindowChrome, WindowChromeAction,
 };
 
 #[cfg(test)]
