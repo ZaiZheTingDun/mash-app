@@ -1,6 +1,7 @@
 //! Native account windows and the single desktop application instance.
 
 use super::{runtime::ProfileRuntime, Profile, Profiles, PROFILES_CHANGED};
+use crate::device_operation::DeviceOperationCoordinator;
 use crate::storage::{open_lock_file, write_json_atomic};
 use crate::ProfileApp;
 use serde::{Deserialize, Serialize};
@@ -140,6 +141,16 @@ impl ProfileWindows {
         self.windows.lock().unwrap().remove(label);
     }
 
+    fn focus_existing(&self, app: &tauri::AppHandle, window: &WebviewWindow) -> Result<(), String> {
+        if self
+            .find(app, window.label())
+            .is_none_or(|profile| profile.state::<DeviceOperationCoordinator>().is_closing())
+        {
+            return Err("该账号窗口正在关闭，请稍后重试".into());
+        }
+        focus(window).map_err(|error| error.to_string())
+    }
+
     fn open(&self, app: &tauri::AppHandle, requested: Option<Uuid>) -> Result<(), String> {
         let _opening = self.open_gate.lock().unwrap();
         let profiles = app.state::<Profiles>();
@@ -149,7 +160,7 @@ impl ProfileWindows {
         };
         let label = label_for_profile(profile.id, profiles.legacy_profile_id()?);
         if let Some(window) = app.get_webview_window(&label) {
-            return focus(&window).map_err(|error| error.to_string());
+            return self.focus_existing(app, &window);
         }
         let root = crate::paths::app_data_dir(app);
         let lease = claim(&root, profile.id)?.ok_or_else(|| {
@@ -338,7 +349,7 @@ pub(crate) fn open_requested(app: &tauri::AppHandle, profile: Option<Uuid>) -> R
             .focused(app)
             .and_then(|profile| app.get_webview_window(profile.label()))
         {
-            return focus(&window).map_err(|error| error.to_string());
+            return windows.focus_existing(app, &window);
         }
     }
     windows.open(app, profile)

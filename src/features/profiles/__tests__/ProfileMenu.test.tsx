@@ -47,11 +47,15 @@ describe("ProfileMenu", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "账号配置" })).not.toBeInTheDocument());
   });
 
-  it("keeps the menu available for retry when an account window fails to open", async () => {
+  it("keeps the menu open for retry while the selected account window is closing", async () => {
+    const openProfile = vi.fn()
+      .mockRejectedValueOnce("该账号窗口正在关闭，请稍后重试")
+      .mockResolvedValueOnce(undefined);
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "current_profile") return current;
       if (command === "list_profiles") return [current, secondary];
-      throw new Error("账号窗口启动失败");
+      if (command === "open_profile") return openProfile();
+      return undefined;
     });
     const user = userEvent.setup();
     renderWithTheme(<ProfileMenu />);
@@ -59,7 +63,11 @@ describe("ProfileMenu", () => {
     const row = await menu.findByRole("button", { name: /国服小号/ });
     await user.click(row);
 
-    expect(await menu.findByRole("alert")).toHaveTextContent("账号窗口启动失败");
+    expect(await menu.findByRole("alert")).toHaveTextContent("该账号窗口正在关闭，请稍后重试");
     expect(row).toBeEnabled();
+
+    await user.click(row);
+    expect(openProfile).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "账号配置" })).not.toBeInTheDocument());
   });
 });
