@@ -252,7 +252,7 @@ export function SettingsBasicPage({
               </Select.Content>
             </Select.Root>
           </SettingsRow>
-          <SettingsRow label="御主性别" description="影响御主显示以及御主礼装识别">
+          <SettingsRow label="御主性别" description="仅影响 Mash 中的御主显示">
             <Select.Root value={mysticCodeGender ?? "female"}
               onValueChange={(value) => void saveMysticCodeGender(value as MysticCodeGender)} disabled={saving || savingGender}>
               <Select.Trigger aria-label="御主性别" className="recognition-mode-select" />

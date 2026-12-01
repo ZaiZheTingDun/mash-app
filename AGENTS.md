@@ -11,6 +11,12 @@
 - Distinguish confirmed unmet conditions from conditions that cannot be verified. Failed auxiliary checks, unrecognized formats, or transient errors should not directly block the main workflow; consider warnings, bounded retries, or a manual path instead.
 - Tests should verify requirements and user-visible behavior, rather than merely lock in implementation choices. Completion reports must list any new restrictions, or explicitly state "None".
 
+## Code Review Rules
+
+- Establish production reachability before requesting a fix. Identify the supported entry point, trigger conditions, execution order, and observable impact. Check default settings, modal behavior, permissions, and state constraints that may prevent the scenario.
+- State whether the issue was reproduced, established by a complete production call path, or remains unverified. For scenarios constructed in tests, establish that the same preconditions can occur through a supported production entry point to establish reachability. Defer unverified scenarios and exclude them from required fixes and merge blockers.
+- For a new lock, early return, or disabled control, name the affected user action and the requirement or protocol that justifies the restriction. Use the narrowest scope and shortest duration needed, and describe any available retry or recovery path. Limit follow-up reviews to confirmed findings and regressions directly introduced by their fixes.
+
 ## Directory Structure
 
 ```

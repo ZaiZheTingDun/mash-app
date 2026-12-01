@@ -41,7 +41,6 @@ use crate::friend_point_summon_runner::{
 };
 use crate::models::ProjectRecognitionSettings;
 use crate::operation_log::{self, DebugSource};
-use crate::paths::{AppUiSettings, MysticCodeGender};
 use crate::runner::{
     build_team_check_targets, grand_strategy, runner_lifecycle_transition, AutomationEvent,
     BattleRunHandle, LogLevel, RankUpQuestStartRequest, RunConfig, Runner, RunnerHandle,
@@ -50,6 +49,7 @@ use crate::runner::{
 use crate::screen;
 use crate::server::{Server, STREAM_BIT_RATE, STREAM_MAX_FPS, STREAM_MAX_SIZE};
 use crate::{resolve_cv_config_paths, resolve_template_dirs};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
@@ -131,21 +131,13 @@ fn emit_stream_mapping_debug(
     operation_log::emit_debug(app, DebugSource::App, message);
 }
 
-fn resolve_mystic_code_item_template(
-    app: &crate::ProfileApp,
-    config: &RunConfig,
-    gender: MysticCodeGender,
-) -> Option<std::path::PathBuf> {
-    let id = config.mystic_code_id?;
-    let assets_dir = resolve_mystic_code_assets_dir(app)?;
-    let gender_name = match gender {
-        crate::paths::MysticCodeGender::Female => "female",
-        crate::paths::MysticCodeGender::Male => "male",
-    };
-    let path = assets_dir
-        .join(id.to_string())
-        .join(format!("item-{gender_name}.png"));
-    path.is_file().then_some(path)
+fn mystic_code_item_templates(assets_dir: &Path, id: u32) -> Vec<PathBuf> {
+    let code_dir = assets_dir.join(id.to_string());
+    ["item-female.png", "item-male.png"]
+        .into_iter()
+        .map(|name| code_dir.join(name))
+        .filter(|path| path.is_file())
+        .collect()
 }
 
 const ADB_RESET_USER_MESSAGE: &str =
@@ -370,13 +362,12 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     config.auto_capture_unrecognized_critical_chance =
         debug_settings.auto_capture_unrecognized_critical_chance;
     config.prefer_higher_critical_chance = project.prefer_higher_critical_chance;
-    let mystic_code_gender = app
-        .state::<Mutex<AppUiSettings>>()
-        .lock()
-        .unwrap()
-        .mystic_code_gender;
-    let mystic_code_item_template =
-        resolve_mystic_code_item_template(app, &config, mystic_code_gender);
+    let mystic_code_item_templates = config
+        .mystic_code_id
+        .and_then(|id| {
+            resolve_mystic_code_assets_dir(app).map(|dir| mystic_code_item_templates(&dir, id))
+        })
+        .unwrap_or_default();
 
     let team_check_targets = build_team_check_targets(
         &project,
@@ -477,7 +468,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             frame_size,
             assets_dir,
             ce_assets_dir,
-            mystic_code_item_template,
+            mystic_code_item_templates,
             server,
             Some(debug_sidecar),
             run_recorder,
@@ -573,6 +564,31 @@ use startup::{prepare_automation_session, AutomationSession, StartupFeedback};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selects_available_outfit_icons_for_both_genders_of_the_configured_mystic_code() {
+        let assets = tempfile::tempdir().unwrap();
+        let selected = assets.path().join("10");
+        let other = assets.path().join("20");
+        std::fs::create_dir(&selected).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("item-female.png"), []).unwrap();
+        assert!(mystic_code_item_templates(assets.path(), 10).is_empty());
+
+        let male = selected.join("item-male.png");
+        let female = selected.join("item-female.png");
+        std::fs::write(&male, []).unwrap();
+        assert_eq!(
+            mystic_code_item_templates(assets.path(), 10),
+            vec![male.clone()]
+        );
+
+        std::fs::write(&female, []).unwrap();
+        assert_eq!(
+            mystic_code_item_templates(assets.path(), 10),
+            vec![female, male]
+        );
+    }
 
     #[test]
     fn input_size_for_taps_uses_stream_when_adb_size_missing() {
