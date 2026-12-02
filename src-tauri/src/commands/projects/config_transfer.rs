@@ -8,11 +8,26 @@ use super::*;
 #[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExportableConfigSummary {
-    id: String,
-    name: String,
-    advanced_mode: bool,
-    battle_scene_count: usize,
-    advanced_battle_scene_count: usize,
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) advanced_mode: bool,
+    pub(crate) battle_scene_count: usize,
+    pub(crate) advanced_battle_scene_count: usize,
+}
+
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExportableConfigSection {
+    pub(crate) group_id: Option<String>,
+    pub(crate) name: String,
+    pub(crate) configs: Vec<ExportableConfigSummary>,
+}
+
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExportableConfigs {
+    pub(crate) sections: Vec<ExportableConfigSection>,
+    pub(crate) catalog_warning: Option<String>,
 }
 
 #[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
@@ -167,22 +182,63 @@ pub(crate) fn write_advanced_battle_scenes_to_root(
     write_json_atomic(&path, &scenes, "高级指令配置")
 }
 
-pub(crate) fn exportable_config_summaries_from_root(
-    root: &Path,
-) -> Result<Vec<ExportableConfigSummary>, String> {
+pub(crate) fn exportable_configs_from_root(root: &Path) -> Result<ExportableConfigs, String> {
     let projects = read_projects_from_path(&root.join("projects.json"))?;
-    let mut summaries = Vec::with_capacity(projects.len());
-    for project in projects {
-        summaries.push(ExportableConfigSummary {
-            battle_scene_count: load_battle_scenes_from_root(root, &project.id)?.len(),
-            advanced_battle_scene_count: load_advanced_battle_scenes_from_root(root, &project.id)?
+    let (catalog, catalog_warning) = match super::read_project_catalog_from_path(
+        &root.join("project_catalog.json"),
+        &projects,
+    ) {
+        Ok(catalog) => (catalog, None),
+        Err(error) => (
+            super::normalize_project_catalog(ProjectCatalog::default(), &projects),
+            Some(format!("队伍分组读取失败，已暂按未分组显示。{error}")),
+        ),
+    };
+
+    let mut summaries_by_id = std::collections::HashMap::with_capacity(projects.len());
+    for project in &projects {
+        summaries_by_id.insert(
+            project.id.clone(),
+            ExportableConfigSummary {
+                battle_scene_count: load_battle_scenes_from_root(root, &project.id)?.len(),
+                advanced_battle_scene_count: load_advanced_battle_scenes_from_root(
+                    root,
+                    &project.id,
+                )?
                 .len(),
-            id: project.id,
-            name: project.name,
-            advanced_mode: project.advanced_mode,
-        });
+                id: project.id.clone(),
+                name: project.name.clone(),
+                advanced_mode: project.advanced_mode,
+            },
+        );
     }
-    Ok(summaries)
+
+    let mut sections = Vec::with_capacity(catalog.groups.len() + 1);
+    sections.push(ExportableConfigSection {
+        group_id: None,
+        name: "未分组".to_string(),
+        configs: catalog
+            .ungrouped_project_ids
+            .into_iter()
+            .filter_map(|project_id| summaries_by_id.remove(&project_id))
+            .collect(),
+    });
+    sections.extend(catalog.groups.into_iter().map(|group| {
+        ExportableConfigSection {
+            group_id: Some(group.id),
+            name: group.name,
+            configs: group
+                .project_ids
+                .into_iter()
+                .filter_map(|project_id| summaries_by_id.remove(&project_id))
+                .collect(),
+        }
+    }));
+
+    Ok(ExportableConfigs {
+        sections,
+        catalog_warning,
+    })
 }
 
 pub(crate) fn current_export_timestamp() -> String {
@@ -450,11 +506,9 @@ pub(crate) fn import_configurations_from_path(
 }
 
 #[tauri::command]
-pub(crate) fn list_exportable_configs(
-    app: crate::ProfileApp,
-) -> Result<Vec<ExportableConfigSummary>, String> {
+pub(crate) fn list_exportable_configs(app: crate::ProfileApp) -> Result<ExportableConfigs, String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-    exportable_config_summaries_from_root(&profile_data_dir(&app))
+    exportable_configs_from_root(&profile_data_dir(&app))
 }
 
 #[tauri::command]

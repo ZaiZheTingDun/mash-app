@@ -1,0 +1,16 @@
+schema: spec-driven
+
+context: |
+  Follow the root AGENTS.md and any applicable directory-level instructions.
+  Rust owns application state, validation, and persistence. React renders backend state and handles transient UI interactions.
+  Account for relevant differences between Windows x64 and macOS Apple Silicon, and between the CN and JP game servers.
+
+rules:
+  proposal:
+    - For bug fixes, identify the supported entry point and distinguish reproduced, code-confirmed, and unverified cases.
+  specs:
+    - For automation changes, specify observable state transitions, retry and stop conditions, and available recovery actions.
+  design:
+    - Explain compatibility when changing saved data or interfaces between Rust, React, and the Python sidecar.
+  tasks:
+    - Plan updates to affected user and developer documentation, including state-machine docs where required by src-tauri/AGENTS.md.

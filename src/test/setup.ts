@@ -155,7 +155,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       case "pick_config_import_file":
         return null;
       case "list_exportable_configs":
-        return [];
+        return { sections: [], catalogWarning: null };
       case "export_configs":
         return null;
       case "preview_config_import":

@@ -8,6 +8,7 @@ import { SettingsPage, type SettingsSection } from "../SettingsPage";
 import type { AssetBundleImportResult, AssetBundleStatus } from "../../../types/assets";
 import type { SelfCheckStatus } from "../../../types/selfCheck";
 import type { Project } from "../../../types/project";
+import type { ExportableConfigs } from "../../../types/dataManagement";
 
 const selfCheckStatus: SelfCheckStatus = {
   appVersion: "0.5.4",
@@ -28,6 +29,48 @@ const importedProject: Project = {
   name: "导入配置",
   advancedMode: false,
   slots: [],
+};
+
+const exportableConfigs: ExportableConfigs = {
+  sections: [
+    {
+      groupId: null,
+      name: "未分组",
+      configs: [
+        { id: "project-1", name: "第一套", advancedMode: false, battleSceneCount: 1, advancedBattleSceneCount: 0 },
+        { id: "project-2", name: "第二套", advancedMode: true, battleSceneCount: 0, advancedBattleSceneCount: 2 },
+      ],
+    },
+  ],
+  catalogWarning: null,
+};
+
+const groupedExportableConfigs: ExportableConfigs = {
+  sections: [
+    {
+      groupId: null,
+      name: "未分组",
+      configs: [
+        { id: "project-4", name: "第四套", advancedMode: false, battleSceneCount: 0, advancedBattleSceneCount: 0 },
+      ],
+    },
+    {
+      groupId: "weekly",
+      name: "周回",
+      configs: [
+        { id: "project-2", name: "第二套", advancedMode: true, battleSceneCount: 0, advancedBattleSceneCount: 2 },
+        { id: "project-1", name: "第一套", advancedMode: false, battleSceneCount: 1, advancedBattleSceneCount: 0 },
+      ],
+    },
+    {
+      groupId: "event",
+      name: "活动",
+      configs: [
+        { id: "project-3", name: "第三套", advancedMode: false, battleSceneCount: 0, advancedBattleSceneCount: 0 },
+      ],
+    },
+  ],
+  catalogWarning: null,
 };
 
 function SettingsHarness({
@@ -863,22 +906,7 @@ describe("SettingsPage", () => {
     const user = userEvent.setup();
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "list_exportable_configs") {
-        return [
-          {
-            id: "project-1",
-            name: "第一套",
-            advancedMode: false,
-            battleSceneCount: 1,
-            advancedBattleSceneCount: 0,
-          },
-          {
-            id: "project-2",
-            name: "第二套",
-            advancedMode: true,
-            battleSceneCount: 0,
-            advancedBattleSceneCount: 2,
-          },
-        ];
+        return exportableConfigs;
       }
       return null;
     });
@@ -886,15 +914,148 @@ describe("SettingsPage", () => {
 
     await user.click(screen.getByRole("button", { name: "导出队伍" }));
 
+    const ungroupedToggle = await screen.findByRole("button", { name: "展开 未分组" });
+    expect(ungroupedToggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(ungroupedToggle);
     expect(await screen.findByText("第一套")).toBeInTheDocument();
     expect(screen.getByText("第二套")).toBeInTheDocument();
     expect(screen.queryByText(/普通指令/)).not.toBeInTheDocument();
     expect(screen.queryByText(/高级指令/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "导出" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "折叠 未分组" })).toHaveAttribute("aria-expanded", "true");
 
     await user.click(screen.getByRole("checkbox", { name: "全选" }));
 
     expect(screen.getByRole("button", { name: "导出" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "关闭" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "导出队伍" }));
+    expect(await screen.findByRole("button", { name: "展开 未分组" }))
+      .toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("checkbox", { name: "第一套" })).not.toBeInTheDocument();
+  });
+
+  it("shows groups vertically in catalog order and lets each group collapse and expand", async () => {
+    const user = userEvent.setup();
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "list_exportable_configs") return groupedExportableConfigs;
+      return null;
+    });
+    renderWithTheme(<SettingsHarness initialSection="dataManagement" />);
+
+    await user.click(screen.getByRole("button", { name: "导出队伍" }));
+    const dialog = await screen.findByRole("dialog", { name: "导出队伍" });
+    expect(
+      Array.from(
+        dialog.querySelectorAll(".settings-export-section[data-export-section]"),
+        (section) => section.getAttribute("data-export-section"),
+      ),
+    ).toEqual(["ungrouped", "group:weekly", "group:event"]);
+    for (const groupName of ["未分组", "周回", "活动"]) {
+      expect(within(dialog).getByRole("button", { name: `展开 ${groupName}` }))
+        .toHaveAttribute("aria-expanded", "false");
+    }
+
+    const weeklySection = dialog.querySelector<HTMLElement>('[data-export-section="group:weekly"]');
+    expect(weeklySection).not.toBeNull();
+    expect(
+      within(weeklySection!).getAllByRole("checkbox").map((checkbox) => checkbox.getAttribute("aria-label")),
+    ).toEqual(["周回 全选"]);
+    const weeklySelection = within(dialog).getByRole("checkbox", { name: "周回 全选" });
+    const weeklyToggle = within(dialog).getByRole("button", { name: "展开 周回" });
+    expect(weeklySelection.compareDocumentPosition(weeklyToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const weeklyTeams = weeklySection!.querySelector(".settings-export-section-configs");
+    expect(weeklyTeams).toHaveAttribute("hidden");
+    await user.click(weeklyToggle);
+    expect(within(dialog).getByRole("button", { name: "折叠 周回" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(weeklySection!).getAllByRole("checkbox").map((checkbox) => checkbox.getAttribute("aria-label")))
+      .toEqual(["周回 全选", "第二套", "第一套"]);
+    expect(within(weeklySection!).getByText("高级")).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox", { name: "第二套" })).toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: "第一套" })).toBeChecked();
+
+    await user.click(within(dialog).getByRole("button", { name: "折叠 周回" }));
+    expect(within(dialog).getByRole("button", { name: "展开 周回" })).toHaveAttribute("aria-expanded", "false");
+    expect(weeklyTeams).toHaveAttribute("hidden");
+    expect(within(dialog).queryByRole("checkbox", { name: "第二套" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "展开 周回" }));
+    expect(within(dialog).getByRole("checkbox", { name: "第二套" })).toBeChecked();
+
+    expect(within(dialog).queryByRole("checkbox", { name: "第三套" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "展开 活动" }));
+    expect(within(dialog).getByRole("checkbox", { name: "第三套" })).toBeChecked();
+    await user.click(within(dialog).getByRole("button", { name: "展开 未分组" }));
+    expect(within(dialog).getByRole("checkbox", { name: "第四套" })).toBeChecked();
+  });
+
+  it("keeps teams selectable and reports when the group catalog cannot be read", async () => {
+    const user = userEvent.setup();
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "list_exportable_configs") {
+        return {
+          sections: [{ groupId: null, name: "未分组", configs: exportableConfigs.sections[0].configs }],
+          catalogWarning: "队伍分组读取失败，已暂按未分组显示。",
+        } satisfies ExportableConfigs;
+      }
+      return null;
+    });
+    renderWithTheme(<SettingsHarness initialSection="dataManagement" />);
+
+    await user.click(screen.getByRole("button", { name: "导出队伍" }));
+    const dialog = await screen.findByRole("dialog", { name: "导出队伍" });
+
+    expect(within(dialog).getByRole("status")).toHaveTextContent("队伍分组读取失败");
+    await user.click(within(dialog).getByRole("button", { name: "展开 未分组" }));
+    expect(within(dialog).getByRole("checkbox", { name: "第一套" })).toBeChecked();
+    expect(within(dialog).getByRole("button", { name: "导出" })).toBeEnabled();
+    await user.click(within(dialog).getByRole("checkbox", { name: "第一套" }));
+    await user.click(within(dialog).getByRole("button", { name: "导出" }));
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith("export_configs", { projectIds: ["project-2"] });
+    });
+  });
+
+  it("selects groups, reports partial selection, preserves choices, and exports only selected teams", async () => {
+    const user = userEvent.setup();
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "list_exportable_configs") return groupedExportableConfigs;
+      if (cmd === "export_configs") return { filePath: "/tmp/config.zip", exportedCount: 2 };
+      return null;
+    });
+    renderWithTheme(<SettingsHarness initialSection="dataManagement" />);
+
+    await user.click(screen.getByRole("button", { name: "导出队伍" }));
+    const dialog = await screen.findByRole("dialog", { name: "导出队伍" });
+    const globalSelection = within(dialog).getByRole("checkbox", { name: "全选" });
+    expect(globalSelection).toBeChecked();
+    await user.click(globalSelection);
+    expect(within(dialog).getByRole("button", { name: "导出" })).toBeDisabled();
+
+    await user.click(within(dialog).getByRole("checkbox", { name: "周回 全选" }));
+    expect(within(dialog).queryByRole("checkbox", { name: "第二套" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "展开 周回" }));
+    expect(within(dialog).getByRole("checkbox", { name: "第二套" })).toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: "周回 全选" })).toBeChecked();
+    await user.click(within(dialog).getByRole("button", { name: "折叠 周回" }));
+    expect(within(dialog).queryByRole("checkbox", { name: "第二套" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "展开 周回" }));
+    expect(within(dialog).getByRole("checkbox", { name: "第二套" })).toBeChecked();
+    await user.click(within(dialog).getByRole("checkbox", { name: "第二套" }));
+    expect(within(dialog).getByRole("checkbox", { name: "周回 全选" })).toHaveAttribute("aria-checked", "mixed");
+
+    await user.click(within(dialog).getByRole("button", { name: "展开 活动" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "第三套" }));
+    expect(within(dialog).getByRole("checkbox", { name: "第二套" })).not.toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: "第一套" })).toBeChecked();
+
+    await user.click(within(dialog).getByRole("button", { name: "导出" }));
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith("export_configs", {
+        projectIds: ["project-1", "project-3"],
+      });
+    });
   });
 
   it.each(["cancelled", "failed"] as const)("shows %s import feedback below the management actions", async (outcome) => {
@@ -917,7 +1078,7 @@ describe("SettingsPage", () => {
 
   it.each([null, { exportedCount: 1, filePath: "/tmp/config.mashconfig.json" }])("shows export results in the footer", async (result) => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
-      if (cmd === "list_exportable_configs") return [{ id: "project-1", name: "第一套", advancedMode: false, battleSceneCount: 1, advancedBattleSceneCount: 0 }];
+      if (cmd === "list_exportable_configs") return exportableConfigs;
       if (cmd === "export_configs") return result;
       return null;
     });
