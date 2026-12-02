@@ -216,6 +216,62 @@
   padding: 4px 0;
 }
 
+.settings-export-dialog {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.settings-export-sections {
+  max-height: min(430px, calc(100vh - 360px));
+  overflow-y: auto;
+  padding: 4px 2px;
+  border: 1px solid var(--gray-a6);
+  border-radius: var(--radius-3);
+}
+
+.settings-export-section + .settings-export-section {
+  margin-top: 2px;
+}
+
+.settings-export-section-header {
+  padding: 2px 8px;
+}
+
+.settings-export-section-button.rt-Button {
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-start;
+}
+
+.settings-export-section-button.rt-Button:hover {
+  background: var(--gray-a3);
+}
+
+.settings-export-section-count {
+  min-width: 18px;
+  margin-left: auto;
+  text-align: right;
+}
+
+.settings-export-section-configs {
+  margin-left: 20px;
+  padding-left: 7px;
+  padding-right: 8px;
+  border-left: 1px solid var(--gray-a5);
+}
+
+.settings-export-section-configs[hidden] {
+  display: none;
+}
+
+.settings-export-section-empty {
+  display: block;
+  padding: 8px;
+}
+
+.settings-export-team-mode {
+  margin-left: auto;
+}
+
 .settings-data-check-row {
   display: flex;
   align-items: center;

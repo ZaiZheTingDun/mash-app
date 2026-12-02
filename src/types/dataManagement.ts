@@ -8,6 +8,17 @@ export interface ExportableConfigSummary {
   advancedBattleSceneCount: number;
 }
 
+export interface ExportableConfigSection {
+  groupId: string | null;
+  name: string;
+  configs: ExportableConfigSummary[];
+}
+
+export interface ExportableConfigs {
+  sections: ExportableConfigSection[];
+  catalogWarning: string | null;
+}
+
 export interface ConfigImportPreviewItem {
   importKey: string;
   sourceName: string;

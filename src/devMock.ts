@@ -3,6 +3,7 @@ import { commandEditorDevBridge } from "./commandEditorDevMock";
 import { createInitialProjectSlots } from "./features/team/projectSlots";
 import type { AdvancedBattleScene, BattleScene } from "./types/command";
 import type { CraftEssence } from "./types/craftEssence";
+import type { ExportableConfigs } from "./types/dataManagement";
 import type { Project, ProjectCatalog } from "./types/project";
 import type { Servant } from "./types/servant";
 import type { Server } from "./types/server";
@@ -581,13 +582,45 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       );
       return null as T;
     case "list_exportable_configs":
-      return projects.map((project) => ({
-        id: project.id,
-        name: project.name,
-        advancedMode: project.advancedMode === true,
-        battleSceneCount: battleScenesByProject.get(project.id)?.length ?? 0,
-        advancedBattleSceneCount: advancedBattleScenesByProject.get(project.id)?.length ?? 0,
-      })) as T;
+      {
+        const configsById = new Map(
+          projects.map((project) => [
+            project.id,
+            {
+              id: project.id,
+              name: project.name,
+              advancedMode: project.advancedMode === true,
+              battleSceneCount: battleScenesByProject.get(project.id)?.length ?? 0,
+              advancedBattleSceneCount:
+                advancedBattleScenesByProject.get(project.id)?.length ?? 0,
+            },
+          ]),
+        );
+        const sections: ExportableConfigs["sections"] = [
+          {
+            groupId: null,
+            name: "未分组",
+            configs: projectCatalog.ungroupedProjectIds.flatMap((id) => {
+              const config = configsById.get(id);
+              if (!config) return [];
+              configsById.delete(id);
+              return [config];
+            }),
+          },
+          ...projectCatalog.groups.map((group) => ({
+            groupId: group.id,
+            name: group.name,
+            configs: group.projectIds.flatMap((id) => {
+              const config = configsById.get(id);
+              if (!config) return [];
+              configsById.delete(id);
+              return [config];
+            }),
+          })),
+        ];
+        sections[0].configs.push(...configsById.values());
+        return { sections, catalogWarning: null } as T;
+      }
     case "export_configs":
       return {
         filePath: "/tmp/mash-config-dev.mashconfig.zip",
