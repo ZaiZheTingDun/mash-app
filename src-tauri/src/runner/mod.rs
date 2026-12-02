@@ -126,11 +126,9 @@ const ATTACK_RETRY_NAVIGATION_TIMEOUT: Duration = Duration::from_secs(5);
 /// disappear if the game accepted the input. Keep this small so a missed
 /// tap retries promptly instead of stalling the whole turn.
 const SKILL_ACTIVATION_START_TIMEOUT: Duration = Duration::from_secs(2);
-/// After a submitted attack resolves back to Battle, wait briefly for a
-/// reliable `BATTLE m/n` HUD read before advancing the normal-mode turn
-/// counter. If CV keeps failing, fall back to the legacy turn-advance logic
-/// so automation does not stall forever.
-const POST_ATTACK_HUD_READ_TIMEOUT: Duration = Duration::from_secs(3);
+/// Allow the HUD to settle before selecting the initial normal-mode scene
+/// or advancing the turn after a submitted attack.
+const BATTLE_HUD_READ_TIMEOUT: Duration = Duration::from_secs(3);
 const COMMAND_CARD_COUNT: usize = 5;
 const DEFAULT_W: u32 = 1080;
 const DEFAULT_H: u32 = 1920;

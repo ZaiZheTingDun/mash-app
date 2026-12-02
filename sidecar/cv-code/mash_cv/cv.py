@@ -2328,16 +2328,6 @@ BATTLE_DIGIT_THRESHOLD = 0.8
 # certainly either the slash separator (handled separately) or a
 # spurious detection from neighbouring UI text — drop the outlier.
 BATTLE_DIGIT_COHESION_GAP_RATIO = 0.6
-# After NMS we also drop any kept candidate whose match score is more
-# than this margin below the best surviving candidate. Real digits in
-# the same frame match at very similar scores (within a few %); a
-# detection that's noticeably worse is almost always a coincidence — a
-# narrow ``digit_1`` template lighting up on a vertical seam inside the
-# label background, the right edge of an adjacent UI element, etc.
-# CN observed: real digits 0.999, label-seam ``digit_1`` 0.89 ⇒ margin
-# 0.08 cleanly drops the artefact while leaving genuine in-frame
-# scoring noise alone.
-BATTLE_DIGIT_SCORE_MARGIN = 0.08
 
 BOND_LEVEL_UP_SCREEN = "BattleResultBondLevelUp"
 BOND_LEVEL_DIGIT_TEMPLATE_PREFIX = "digit/digit_"
@@ -3123,9 +3113,10 @@ def _read_battle_scene_legacy(
 
     The strip is anchored on the left by the gold ``BATTLE`` label
     (``text_battle_label`` template). Digit glyphs ``digit_0`` .. ``digit_9``
-    are matched in the area to the right of that anchor and split into two
-    integers by the single largest horizontal gap between adjacent kept
-    detections (the slash between ``m`` and ``n``). Returns
+    are matched to the right of that anchor and grouped on either side of
+    the expected slash. Standard 1080p layouts use a fixed pixel band. If
+    partitioning fails, the largest gap between adjacent matches is used.
+    Returns
     ``{"scene": m, "total": n}`` on success or ``{"scene": None,
     "total": None}`` when the anchor misses (e.g. NP overlay) or fewer than
     two digits clear the threshold.
@@ -3200,7 +3191,7 @@ def _read_battle_scene_legacy(
         "h": strip.shape[0] / h,
     }
 
-    cands: list[tuple[int, int, float, int, int, int]] = []
+    cands: list[_BattleDigitMatch] = []
     # (x, digit, score, w, h, y)
     for d in range(10):
         template_key = _available_template_key(f"digit/digit_{d}", f"digit_{d}")
@@ -3234,28 +3225,19 @@ def _read_battle_scene_legacy(
     if not cands:
         return _wrap(None, None, fail="no_digit_candidates")
 
-    # Greedy NMS on x-coordinate: keep the highest-scoring detection first
-    # and drop any later candidate whose centre is within ~half a glyph.
-    cands.sort(key=lambda c: -c[2])
-    kept: list[tuple[int, int, float, int, int, int]] = []
-    for c in cands:
-        if any(abs(c[0] - k[0]) < max(c[3], k[3]) * 0.5 for k in kept):
-            continue
-        kept.append(c)
-
-    # Score-margin filter: real m/n digits in the same frame match at
-    # nearly the same score, so a detection that's measurably worse than
-    # the best one is almost certainly an artefact (label-seam pickup,
-    # adjacent UI element). Drop anything more than
-    # ``BATTLE_DIGIT_SCORE_MARGIN`` below the best surviving score.
-    score_floor = 0.0
-    if kept:
-        best_score = max(k[2] for k in kept)
-        score_floor = best_score - BATTLE_DIGIT_SCORE_MARGIN
-        kept = [k for k in kept if k[2] >= score_floor]
-    diag["scoreFloor"] = float(score_floor)
-
-    kept.sort(key=lambda c: c[0])
+    partitioned = _partition_battle_scene_digits(
+        cands, label_x=rx + ml[0], label_width=label.shape[1], image_size=(w, h)
+    )
+    scene, total, fail = None, None, None
+    if partitioned is not None:
+        kept, split_at = partitioned
+        partition_diag: dict = {}
+        scene, total, fail = _parse_battle_scene_digits(kept, w, partition_diag, split_at)
+        if fail is None:
+            diag.update(partition_diag)
+    if scene is None:
+        kept = _distinct_battle_scene_digits(cands)
+        scene, total, fail = _parse_battle_scene_digits(kept, w, diag)
 
     if debug:
         diag["kept"] = [
@@ -3272,26 +3254,82 @@ def _read_battle_scene_legacy(
             for c in kept
         ]
 
+    return _wrap(scene, total, fail=fail)
+
+
+_BattleDigitMatch = tuple[int, int, float, int, int, int]
+
+
+def _distinct_battle_scene_digits(candidates: list[_BattleDigitMatch]) -> list[_BattleDigitMatch]:
+    # Greedy NMS on x-coordinate: keep the highest-scoring detection first
+    # and drop any later candidate whose centre is within ~half a glyph.
+    kept: list[_BattleDigitMatch] = []
+    for c in sorted(candidates, key=lambda match: -match[2]):
+        if any(abs(c[0] - k[0]) < max(c[3], k[3]) * 0.5 for k in kept):
+            continue
+        kept.append(c)
+
+    kept.sort(key=lambda c: c[0])
+    return kept
+
+
+def _partition_battle_scene_digits(
+    candidates: list[_BattleDigitMatch], *, label_x: int, label_width: int, image_size: tuple[int, int]
+) -> Optional[tuple[list[_BattleDigitMatch], int]]:
+    scale = image_size[0] / 1920
+    # CN and JP share the same pixel band at 1080p. A displaced anchor
+    # or a different frame size uses the band relative to the label instead.
+    reference_label_x = 1181
+    slash_left, slash_right = 1350, 1371
+    if image_size != (1920, 1080) or abs(label_x - reference_label_x) > 1:
+        slash_left = label_x + round((slash_left - reference_label_x) * scale)
+        slash_right = label_x + round((slash_right - reference_label_x) * scale)
+
+    strip_x = label_x + label_width
+    slash_left -= strip_x
+    slash_right -= strip_x
+    # Ignore placements intersecting the slash before suppressing overlaps.
+    left = _distinct_battle_scene_digits([d for d in candidates if d[0] + d[3] <= slash_left])
+    right = _distinct_battle_scene_digits([d for d in candidates if d[0] >= slash_right])
+    if not left or not right:
+        return None
+
+    # Keep the full-strip reader available when the digits sit elsewhere.
+    left_gap = slash_left - (left[-1][0] + left[-1][3])
+    right_gap = right[0][0] - slash_right
+    if max(left_gap, right_gap) > round(18 * scale):
+        return None
+    return left + right, len(left)
+
+
+def _parse_battle_scene_digits(
+    kept: list[_BattleDigitMatch], image_width: int, diag: dict, split_at: Optional[int] = None
+) -> tuple[Optional[int], Optional[int], Optional[str]]:
     if len(kept) < 2:
-        return _wrap(None, None, fail="fewer_than_two_digits")
+        return None, None, "fewer_than_two_digits"
 
     # Split into (m, n) by the largest gap between adjacent kept detections;
     # the gap must exceed half the average glyph width to be considered the
-    # slash separator (otherwise the digits all belong to the same number
-    # and we have no idea where to cut).
+    # slash separator. A seam by the label can create a nearly equal gap
+    # before the first digit. Allow a pixel of rounding at 1080p and compare
+    # the weaker of the two adjacent matches when the gaps are that close.
     avg_w = sum(c[3] for c in kept) / len(kept)
     diag["avgWidth"] = float(avg_w)
-    best_gap = 0.0
-    split_at = -1
-    for i in range(len(kept) - 1):
-        gap = (kept[i + 1][0]) - (kept[i][0] + kept[i][3])
-        if gap > best_gap:
-            best_gap = gap
-            split_at = i + 1
+    gaps = [right[0] - (left[0] + left[3]) for left, right in zip(kept, kept[1:])]
+    if split_at is None:
+        largest_gap = max(gaps)
+        if largest_gap < avg_w * 0.5:
+            diag["bestGap"] = float(max(0, largest_gap))
+            return None, None, "no_separator_gap"
+
+        min_gap = max(avg_w * 0.5, largest_gap - max(1.0, image_width / 1920))
+        split_at = max(
+            (i for i, gap in enumerate(gaps, start=1) if gap >= min_gap),
+            key=lambda i: (min(kept[i - 1][2], kept[i][2]), gaps[i - 1]),
+        )
+    best_gap = gaps[split_at - 1]
     diag["bestGap"] = float(best_gap)
-    diag["splitAt"] = int(split_at) if split_at >= 1 else None
-    if split_at < 1 or best_gap < avg_w * 0.5:
-        return _wrap(None, None, fail="no_separator_gap")
+    diag["splitAt"] = split_at
 
     left_digits = kept[:split_at]
     right_digits = kept[split_at:]
@@ -3334,7 +3372,7 @@ def _read_battle_scene_legacy(
     diag["trimmedRight"] = len(right_digits) - len(trimmed_right)
 
     if not trimmed_left or not trimmed_right:
-        return _wrap(None, None, fail="cohesion_trim_emptied_side")
+        return None, None, "cohesion_trim_emptied_side"
 
     def _digits_value(side: list) -> int:
         return int("".join(str(c[1]) for c in side))
@@ -3342,13 +3380,13 @@ def _read_battle_scene_legacy(
     try:
         total = _digits_value(trimmed_right)
     except ValueError:
-        return _wrap(None, None, fail="parse_error")
+        return None, None, "parse_error"
 
     # Semantic trim: ``BATTLE m/n`` can never have m > n. A narrow
     # ``digit_1`` template can occasionally match a HUD seam immediately
-    # before the real scene digit, close enough to survive both the
-    # score-margin and cohesion filters (observed as ``3/3`` → ``13/3`` on
-    # the JP client). When the parsed scene is impossible, discard leading
+    # before the real scene digit, close enough to survive the cohesion
+    # filter (observed as ``3/3`` → ``13/3`` on the JP client). When the
+    # parsed scene is impossible, discard leading
     # digits from the outer edge of the left cluster until the suffix nearest
     # the slash becomes valid. Legitimate multi-digit readings such as
     # ``10/10`` remain untouched because they already satisfy the range.
@@ -3357,7 +3395,7 @@ def _read_battle_scene_legacy(
             try:
                 scene = _digits_value(trimmed_left)
             except ValueError:
-                return _wrap(None, None, fail="parse_error")
+                return None, None, "parse_error"
             if 1 <= scene <= total:
                 break
             trimmed_left = trimmed_left[1:]
@@ -3366,10 +3404,10 @@ def _read_battle_scene_legacy(
     try:
         scene = _digits_value(trimmed_left)
     except ValueError:
-        return _wrap(None, None, fail="parse_error")
+        return None, None, "parse_error"
     if not (1 <= scene <= total):
-        return _wrap(None, None, fail="invalid_scene_range")
-    return _wrap(scene, total)
+        return None, None, "invalid_scene_range"
+    return scene, total, None
 
 
 def _battle_hud_digit_components(
