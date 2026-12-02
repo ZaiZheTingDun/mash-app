@@ -7122,6 +7122,58 @@ fn tick_scene_state_failed_first_read_executes_default_index_zero() {
 }
 
 #[test]
+fn initial_hud_read_waits_and_uses_the_second_wave_once_confirmed() {
+    let mut battle = BattleState::new();
+    let started_at = Instant::now();
+    assert_eq!(
+        battle.initial_hud_read_gate(true, None, started_at),
+        HudReadGate::Waiting { started_at }
+    );
+
+    let scene = Some((2, 2));
+    let next_poll = started_at + Duration::from_millis(300);
+    assert_eq!(
+        battle.initial_hud_read_gate(true, scene, next_poll),
+        HudReadGate::Ready
+    );
+    let tick = tick_scene_state(
+        battle.last_screen_scene,
+        battle.current_scene_index,
+        battle.executed_scene_index,
+        scene.map(|(current, _)| current),
+    );
+    assert_eq!(tick.current_scene_index, 1);
+    assert!(tick.needs_exec);
+
+    battle.last_screen_scene = tick.last_screen_scene;
+    assert_eq!(
+        battle.initial_hud_read_gate(true, None, next_poll),
+        HudReadGate::Ready
+    );
+}
+
+#[test]
+fn initial_hud_read_with_config_times_out_if_the_wave_is_still_unknown() {
+    let mut battle = BattleState::new();
+    let started_at = Instant::now();
+    battle.initial_hud_read_gate(true, None, started_at);
+
+    assert_eq!(
+        battle.initial_hud_read_gate(true, None, started_at + BATTLE_HUD_READ_TIMEOUT),
+        HudReadGate::TimedOut
+    );
+}
+
+#[test]
+fn initial_hud_read_does_not_wait_when_scene_is_not_required() {
+    let mut battle = BattleState::new();
+    assert_eq!(
+        battle.initial_hud_read_gate(false, None, Instant::now()),
+        HudReadGate::Ready
+    );
+}
+
+#[test]
 fn post_attack_hud_read_gate_continues_when_hud_read_succeeds() {
     let now = Instant::now();
     let gate = post_attack_hud_read_gate(
@@ -7130,43 +7182,42 @@ fn post_attack_hud_read_gate_continues_when_hud_read_succeeds() {
         Some((2, 3)),
         None,
         now,
-        POST_ATTACK_HUD_READ_TIMEOUT,
+        BATTLE_HUD_READ_TIMEOUT,
     );
 
-    assert_eq!(gate, PostAttackHudReadGate::Ready);
+    assert_eq!(gate, HudReadGate::Ready);
 }
 
 #[test]
 fn post_attack_hud_read_gate_waits_before_timeout() {
     let now = Instant::now();
-    let gate =
-        post_attack_hud_read_gate(false, true, None, None, now, POST_ATTACK_HUD_READ_TIMEOUT);
+    let gate = post_attack_hud_read_gate(false, true, None, None, now, BATTLE_HUD_READ_TIMEOUT);
 
-    assert_eq!(gate, PostAttackHudReadGate::Waiting { started_at: now });
+    assert_eq!(gate, HudReadGate::Waiting { started_at: now });
 }
 
 #[test]
 fn post_attack_hud_read_gate_times_out_to_legacy_progression() {
     let started_at = Instant::now();
-    let now = started_at + POST_ATTACK_HUD_READ_TIMEOUT + Duration::from_millis(1);
+    let now = started_at + BATTLE_HUD_READ_TIMEOUT + Duration::from_millis(1);
     let gate = post_attack_hud_read_gate(
         false,
         true,
         None,
         Some(started_at),
         now,
-        POST_ATTACK_HUD_READ_TIMEOUT,
+        BATTLE_HUD_READ_TIMEOUT,
     );
 
-    assert_eq!(gate, PostAttackHudReadGate::TimedOut);
+    assert_eq!(gate, HudReadGate::TimedOut);
 }
 
 #[test]
 fn post_attack_hud_read_gate_does_not_delay_advanced_mode() {
     let now = Instant::now();
-    let gate = post_attack_hud_read_gate(true, true, None, None, now, POST_ATTACK_HUD_READ_TIMEOUT);
+    let gate = post_attack_hud_read_gate(true, true, None, None, now, BATTLE_HUD_READ_TIMEOUT);
 
-    assert_eq!(gate, PostAttackHudReadGate::Ready);
+    assert_eq!(gate, HudReadGate::Ready);
 }
 
 #[test]

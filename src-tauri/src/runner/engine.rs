@@ -516,27 +516,42 @@ impl Runner {
                 return Ok(());
             }
         };
+        let now = Instant::now();
+        let requires_initial_scene = !self.advanced_mode && !self.scenes.is_empty();
+        match self
+            .battle
+            .initial_hud_read_gate(requires_initial_scene, screen_scene, now)
+        {
+            HudReadGate::Ready => {}
+            HudReadGate::Waiting { .. } => {
+                self.emit("Battle", "等待识别当前战斗场次…");
+                return Ok(());
+            }
+            HudReadGate::TimedOut => {
+                return Err("战斗场次识别超时，自动化已停止。".into());
+            }
+        }
         match post_attack_hud_read_gate(
             self.advanced_mode,
             attack_returned_after_submit,
             screen_scene,
             self.battle.post_attack_hud_wait_started_at(),
-            Instant::now(),
-            POST_ATTACK_HUD_READ_TIMEOUT,
+            now,
+            BATTLE_HUD_READ_TIMEOUT,
         ) {
-            PostAttackHudReadGate::Ready => {
+            HudReadGate::Ready => {
                 if attack_returned_after_submit {
                     self.transition_battle_flow(BattleFlowEvent::PostAttackHudResolved);
                 }
             }
-            PostAttackHudReadGate::Waiting { started_at } => {
+            HudReadGate::Waiting { started_at } => {
                 self.transition_battle_flow(BattleFlowEvent::PostAttackHudWaitStarted {
                     at: started_at,
                 });
                 self.emit("Battle", "等待读取 Battle HUD…");
                 return Ok(());
             }
-            PostAttackHudReadGate::TimedOut => {
+            HudReadGate::TimedOut => {
                 #[cfg(dev)]
                 self.battle_trace.hud_timed_out();
                 self.transition_battle_flow(BattleFlowEvent::PostAttackHudResolved);

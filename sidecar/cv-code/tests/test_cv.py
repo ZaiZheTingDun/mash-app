@@ -2330,10 +2330,6 @@ class TestReadBattleScene:
         result = mash_cv._read_battle_scene(img, BATTLE_SCENE_REGION, debug=True)
         assert result["scene"] == 3, result
         assert result["total"] == 3, result
-        diag = result["diagnostics"]
-        assert [match["value"] for match in diag["kept"]] == [1, 3, 3]
-        assert diag["trimmedLeft"] == 1
-        assert diag["failReason"] is None
 
     def test_np_selection_preserves_visible_battle_counter(self):
         # The NP selection screen still shows BATTLE 1/2 in the HUD.
@@ -2402,22 +2398,7 @@ class TestReadBattleScene:
         reason="CN production templates dir not available",
     )
     def test_cn_battle_scene_reads_two_of_three(self):
-        """CN regression: the BATTLE strip on the CN client uses ``战斗场次
-        m/n`` instead of ``BATTLE m/n``. Two failure modes that motivated
-        the score-margin filter:
-
-        1. The CN font is rendered slightly differently from JP, so the
-           shipped JP-derived ``digit_2`` / ``digit_3`` templates only
-           scored 0.76 / 0.77 against the CN HUD — below the 0.80
-           absolute threshold. We re-cropped both from this fixture so
-           the bundled CN templates are now CN-native.
-        2. A faint vertical seam between the ``战斗场次`` label and the
-           ``m/n`` text accidentally matches the narrow ``digit_1``
-           template at ~0.89, producing an extra leading "1" that turns
-           ``2/3`` into ``12/3``. The score-margin filter
-           (``BATTLE_DIGIT_SCORE_MARGIN``) drops this artefact whenever
-           the real digits match noticeably better.
-        """
+        """The vertical seam next to the CN label must not turn ``2/3`` into ``12/3``."""
         mash_cv.templates.clear()
         mash_cv._load_templates(_PROD_CN_TEMPLATES_DIR)
         img = cv2.imread(
@@ -2425,19 +2406,40 @@ class TestReadBattleScene:
         )
         assert img is not None, "battle_scene_cn.png fixture missing"
 
-        result = mash_cv._read_battle_scene(img, BATTLE_SCENE_REGION, debug=True)
-        assert result["scene"] == 2, result
-        assert result["total"] == 3, result
-        diag = result["diagnostics"]
-        assert diag["failReason"] is None
-        # Best two real-digit scores should both be near-perfect after the
-        # CN-native template re-crop.
-        kept_scores = sorted((k["score"] for k in diag["kept"]), reverse=True)
-        assert kept_scores[0] > 0.95
-        assert kept_scores[1] > 0.95
-        # Score floor must sit above the label-seam digit_1 artefact
-        # (observed at ~0.89 in this fixture) so the artefact is dropped.
-        assert diag["scoreFloor"] > 0.89
+        assert mash_cv._read_battle_scene(img, BATTLE_SCENE_REGION) == {
+            "scene": 2,
+            "total": 3,
+        }
+
+    def test_battle_scene_uses_fixed_pixel_band_at_1080p(self):
+        from mash_cv import cv
+
+        # The left digit ends at x=1350, one pixel past the anchor-relative band.
+        digits = [(56, 1, 0.9, 19, 27, 24), (100, 3, 0.9, 19, 27, 24)]
+        result = cv._partition_battle_scene_digits(
+            digits, label_x=1180, label_width=95, image_size=(1920, 1080)
+        )
+
+        assert result == (digits, 1)
+
+    @pytest.mark.parametrize(
+        ("width", "offset"),
+        [(1920, 0), (1920, 12), (1952, 0), (1952, 12), (2240, 0), (2304, 0), (2560, 0)],
+    )
+    def test_cn_battle_scene_reads_one_of_three_with_an_extra_digit_near_the_label(self, width, offset):
+        mash_cv._load_templates(_PROD_CN_TEMPLATES_DIR)
+        img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_np_gauge_cn_120_60_90.jpg"))
+        assert img is not None
+        if width != img.shape[1]:
+            height = round(img.shape[0] * width / img.shape[1])
+            img = cv2.resize(img, (width, height), interpolation=cv2.INTER_CUBIC)
+        if offset:
+            img[:, offset:] = img[:, :-offset].copy()
+
+        assert mash_cv._read_battle_scene(img, BATTLE_SCENE_REGION) == {
+            "scene": 1,
+            "total": 3,
+        }
 
     @pytest.mark.skipif(
         not os.path.isdir(_PROD_CN_TEMPLATES_DIR),
@@ -2463,6 +2465,29 @@ class TestReadBattleScene:
         assert _cv_module._read_battle_scene(img, BATTLE_SCENE_REGION) == {
             "scene": 2,
             "total": 3,
+        }
+
+    def test_cn_battle_scene_reads_two_of_two_against_bright_background(self, monkeypatch):
+        from mash_cv import cv
+
+        def unexpected_model():
+            pytest.fail("template recognition should read both digits directly")
+
+        monkeypatch.setattr(cv, "get_digit_classifier", unexpected_model)
+
+        mash_cv._load_templates(_PROD_CN_TEMPLATES_DIR)
+        hud = cv2.imread(os.path.join(
+            _TEST_SCREENSHOTS_DIR, "battle_scene_cn_two_of_two_moon.png",
+        ))
+        assert hud is not None
+        frame = _make_bgr_image(1920, 1080)
+        x = int(BATTLE_SCENE_REGION["x"] * frame.shape[1])
+        height, width = hud.shape[:2]
+        frame[:height, x:x + width] = hud
+
+        assert mash_cv._read_battle_scene(frame, BATTLE_SCENE_REGION) == {
+            "scene": 2,
+            "total": 2,
         }
 
 
