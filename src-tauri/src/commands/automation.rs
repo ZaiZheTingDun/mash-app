@@ -530,6 +530,7 @@ pub(crate) fn stop_all_for_profile(app: &crate::ProfileApp) {
     let _ = stop_enhancement_automation(app.command_state());
     let _ = stop_craft_essence_enhancement_automation(app.command_state());
     let _ = stop_friend_point_summon_automation(app.command_state());
+    let _ = stop_lottery_draw(app.clone(), app.command_state());
 }
 
 #[tauri::command]
@@ -555,10 +556,12 @@ pub(crate) fn get_automation_status(
 mod craft_essence;
 mod enhancement;
 mod friend_point;
+mod lottery_draw;
 mod startup;
 pub(crate) use craft_essence::*;
 pub(crate) use enhancement::*;
 pub(crate) use friend_point::*;
+pub(crate) use lottery_draw::*;
 use startup::{prepare_automation_session, AutomationSession, StartupFeedback};
 
 #[cfg(test)]

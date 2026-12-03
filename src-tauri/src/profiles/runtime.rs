@@ -49,6 +49,7 @@ profile_values! {
     enhancement: Mutex<EnhancementRunnerHandle>,
     craft_essence: Mutex<CraftEssenceEnhancementRunnerHandle>,
     friend_point: Mutex<FriendPointSummonRunnerHandle>,
+    lottery_draw: Mutex<crate::commands::automation::LotteryDrawHandle>,
     device: DeviceOperationCoordinator,
     mcp: McpServerState,
     capture_response: ResponseStore,
@@ -101,6 +102,7 @@ impl ProfileRuntime {
             enhancement: Arc::new(Mutex::new(EnhancementRunnerHandle::new_idle())),
             craft_essence: Arc::new(Mutex::new(CraftEssenceEnhancementRunnerHandle::new_idle())),
             friend_point: Arc::new(Mutex::new(FriendPointSummonRunnerHandle::new_idle())),
+            lottery_draw: Arc::default(),
             device: Arc::new(DeviceOperationCoordinator::for_profile(
                 shared_root,
                 profile.id,

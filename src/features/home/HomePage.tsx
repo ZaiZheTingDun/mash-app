@@ -16,6 +16,8 @@ interface HomePageProps {
   onSelectFigure: (id: number) => Promise<void>;
   onOpenTeam: () => void;
   onOpenSummon: () => void;
+  onOpenPacketCapture: () => void;
+  onOpenLotteryDraw: () => void;
   onOpenCraftEssenceEnhancement: () => void;
   onOpenRankUpQuest: () => void;
   onOpenInterlude?: () => void;
@@ -31,11 +33,14 @@ export function HomePage({
   onSelectFigure,
   onOpenTeam,
   onOpenSummon,
+  onOpenPacketCapture,
+  onOpenLotteryDraw,
   onOpenCraftEssenceEnhancement,
   onOpenRankUpQuest,
   onOpenInterlude,
 }: HomePageProps) {
-  const [battleMenuOpen, setBattleMenuOpen] = useState(false);
+  const [menu, setMenu] = useState<"home" | "battle" | "tools">("home");
+  const menuTitle = { home: "选择任务", battle: "战斗", tools: "工具" }[menu];
   const [pickerOpen, setPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -146,25 +151,25 @@ export function HomePage({
           </div>
         </div>
 
-        <nav className="home-actions" aria-label={battleMenuOpen ? "战斗菜单" : "主页菜单"}>
+        <nav className="home-actions" aria-label={menu === "home" ? "主页菜单" : `${menuTitle}菜单`}>
           <div className="home-menu-heading">
             <span className="home-menu-kicker">MASH</span>
             <div className="home-menu-title-row">
-              {battleMenuOpen && (
+              {menu !== "home" && (
                 <IconButton
                   className="home-menu-back"
                   variant="ghost"
                   color="gray"
                   aria-label="返回"
-                  onClick={() => setBattleMenuOpen(false)}
+                  onClick={() => setMenu("home")}
                 >
                   <ArrowLeftIcon />
                 </IconButton>
               )}
-              <h1>{battleMenuOpen ? "战斗" : "选择任务"}</h1>
+              <h1>{menuTitle}</h1>
             </div>
           </div>
-          {battleMenuOpen ? (
+          {menu === "battle" ? (
             <>
               <TaskCard appearance="battle" number="01" caption="PARTY" title="编队/开始" description="选择队伍并开始战斗" onClick={onOpenTeam} />
               {showRankUpQuest && (
@@ -174,12 +179,18 @@ export function HomePage({
                 <TaskCard appearance="enhance" number="03" caption="INTERLUDE" title="幕间物语" description="完成幕间物语关卡" onClick={onOpenInterlude} />
               )}
             </>
+          ) : menu === "tools" ? (
+            <>
+              {showSummon && (
+                <TaskCard appearance="summon" number="01" caption="SUMMON" title="友情点召唤" description="批量消耗友情点" onClick={onOpenSummon} />
+              )}
+              <TaskCard appearance="battle" number="02" caption="CAPTURE" title="数据抓取" description="获取游戏响应" onClick={onOpenPacketCapture} />
+              <TaskCard appearance="enhance" number="03" caption="LOTTERY" title="奖池抽取" description="连续点击无限池生成按钮" onClick={onOpenLotteryDraw} />
+            </>
           ) : (
             <>
-              <TaskCard appearance="battle" number="01" caption="BATTLE" title="战斗" description="编队、开始与强化任务" onClick={() => setBattleMenuOpen(true)} />
-              {showSummon && (
-                <TaskCard appearance="summon" number="02" caption="SUMMON" title="召唤" description="友情点召唤" onClick={onOpenSummon} />
-              )}
+              <TaskCard appearance="battle" number="01" caption="BATTLE" title="战斗" description="编队、开始与强化任务" onClick={() => setMenu("battle")} />
+              <TaskCard appearance="summon" number="02" caption="TOOLS" title="工具" description="友情点召唤、数据抓取与无限池" onClick={() => setMenu("tools")} />
               {showEnhancement && (
                 <TaskCard appearance="enhance" number="03" caption="ENHANCE" title="强化" description="概念礼装强化" onClick={onOpenCraftEssenceEnhancement} />
               )}

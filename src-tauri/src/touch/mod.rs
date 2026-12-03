@@ -85,15 +85,22 @@ pub fn build(
     app: &crate::ProfileApp,
     screen_size: (u32, u32),
 ) -> Box<dyn TouchBackend> {
-    let inner: Box<dyn TouchBackend> = match sidecar.scrcpy_control(adb) {
-        Some(control) => Box::new(scrcpy::ScrcpyTouchBackend::new(control, screen_size)),
-        None => Box::new(adb_input::AdbInputBackend::new(adb.clone())),
+    let backend = match sidecar.scrcpy_control(adb) {
+        Some(control) => {
+            let inner = Box::new(scrcpy::ScrcpyTouchBackend::new(control, screen_size));
+            Box::new(HumanizedTouch::new(inner, screen_size)) as Box<dyn TouchBackend>
+        }
+        None => build_adb_input(adb, screen_size),
     };
-    let backend: Box<dyn TouchBackend> = Box::new(HumanizedTouch::new(inner, screen_size));
     let message = format!("[touch] backend selected: {}", backend.name());
     eprintln!("{message}");
     crate::operation_log::emit_debug(app, crate::operation_log::DebugSource::App, message);
     backend
+}
+
+pub(crate) fn build_adb_input(adb: &Adb, screen_size: (u32, u32)) -> Box<dyn TouchBackend> {
+    let inner = Box::new(adb_input::AdbInputBackend::new(adb.clone()));
+    Box::new(HumanizedTouch::new(inner, screen_size))
 }
 
 /// Applies the product-wide touch policy once, at the lowest shared layer.
@@ -230,6 +237,15 @@ mod tests {
     fn jitter_is_clamped_to_screen_edges() {
         assert_eq!(jittered_point((1, 1), (100, 50), (-6, -6)), (0, 0));
         assert_eq!(jittered_point((98, 48), (100, 50), (6, 6)), (99, 49));
+    }
+
+    #[test]
+    fn tap_jitter_stays_within_six_pixels_of_the_lottery_point() {
+        for _ in 0..100 {
+            let (x, y) = jittered_point((630, 655), (1920, 1080), jitter_offset());
+            assert!((624..=636).contains(&x));
+            assert!((649..=661).contains(&y));
+        }
     }
 
     #[test]

@@ -20,6 +20,7 @@ import { BattlePage } from "./features/battle/BattlePage";
 import { EnhancementPage } from "./features/enhancement/EnhancementPage";
 import { CraftEssenceEnhancementPage } from "./features/craft-essence-enhancement/CraftEssenceEnhancementPage";
 import { FriendPointSummonPage } from "./features/friend-point-summon/FriendPointSummonPage";
+import { LotteryDrawPage } from "./features/lottery-draw/LotteryDrawPage";
 import { RankUpQuestPage } from "./features/rank-up-quest/RankUpQuestPage";
 import { HomePage } from "./features/home/HomePage";
 import { DebugPage } from "./features/debug/DebugPage";
@@ -89,6 +90,7 @@ type View =
   | "enhancement"
   | "craftEssenceEnhancement"
   | "friendPointSummon"
+  | "lotteryDraw"
   | "rankUpQuest"
   | "interlude"
   | "packetCapture"
@@ -163,6 +165,11 @@ function App({
   const [server, setServer] = useState<Server | null>(null);
   const [homeMasterFigureId, setHomeMasterFigureId] = useState(470);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const handleOpenPacketCapture = useCallback(() => {
+    if (navigationLocksRef.current.packetCapture) return;
+    setSettingsOpen(false);
+    setView("packetCapture");
+  }, []);
   const [projectSettingsOpen, setProjectSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("basic");
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
@@ -572,11 +579,7 @@ function App({
     const unlistenDeviceResolution = listen("device-resolution-requested", () => {
       setDeviceResolutionOpen(true);
     });
-    const unlistenPacketCapture = listen("packet-capture-requested", () => {
-      if (navigationLocksRef.current.packetCapture) return;
-      setSettingsOpen(false);
-      setView("packetCapture");
-    });
+    const unlistenPacketCapture = listen("packet-capture-requested", handleOpenPacketCapture);
 
     return () => {
       cancelled = true;
@@ -587,7 +590,7 @@ function App({
       unlistenDeviceResolution.then((fn) => fn());
       unlistenPacketCapture.then((fn) => fn());
     };
-  }, [checkForUpdates, runSelfCheck, saveAdbScreenshot, isNavigationLocked]);
+  }, [checkForUpdates, runSelfCheck, saveAdbScreenshot, isNavigationLocked, handleOpenPacketCapture]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1162,6 +1165,8 @@ function App({
               onSelectFigure={handleSelectHomeFigure}
               onOpenTeam={handleBackToConfig}
               onOpenSummon={handleOpenFriendPointSummon}
+              onOpenPacketCapture={handleOpenPacketCapture}
+              onOpenLotteryDraw={() => setView("lotteryDraw")}
               onOpenCraftEssenceEnhancement={handleOpenCraftEssenceEnhancement}
               onOpenRankUpQuest={handleOpenRankUpQuest}
               onOpenInterlude={() => setView("interlude")}
@@ -1244,6 +1249,8 @@ function App({
               onAutomationStart={handleStandaloneAutomationStart}
               onLogEntry={appendOperationLog}
             />
+          ) : view === "lotteryDraw" ? (
+            <LotteryDrawPage onBack={handleOpenHome} />
           ) : view === "debug" && featureToggles.cvDebug ? (
             <DebugPage
               onBack={handleBackToConfig}
