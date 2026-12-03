@@ -6698,6 +6698,27 @@ fn support_level_filter_reports_first_mismatch_per_panel() {
 }
 
 #[test]
+fn ap_recovery_drag_grabs_the_thumb_and_covers_its_full_travel() {
+    // Measured on the CN top-of-list and CN/JP bottom-of-list screenshots.
+    // The overlap is where the thumb can be grabbed from any scroll position.
+    let thumb_overlap_x = 0.785..=0.800;
+    let thumb_overlap_y = 0.380..=0.560;
+    let thumb_travel = 0.225;
+    let jitter_x = 6.0 / 1920.0;
+    let jitter_y = 6.0 / 1080.0;
+    let from = AP_RECOVERY_SCROLL_FROM;
+    let to = AP_RECOVERY_SCROLL_TO;
+
+    for point in [from, to] {
+        assert!(thumb_overlap_x.contains(&(point.x - jitter_x)));
+        assert!(thumb_overlap_x.contains(&(point.x + jitter_x)));
+    }
+    assert!(thumb_overlap_y.contains(&(from.y - jitter_y)));
+    assert!(thumb_overlap_y.contains(&(from.y + jitter_y)));
+    assert!(to.y - from.y - 2.0 * jitter_y >= thumb_travel);
+}
+
+#[test]
 fn ap_recovery_template_maps_frontend_items_to_template_keys() {
     assert_eq!(
         ap_recovery_template(ApRecoveryItem::Rainbow),
