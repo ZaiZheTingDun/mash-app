@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { renderWithTheme } from "../../../test/renderWithTheme";
@@ -30,6 +30,8 @@ function renderHome(overrides: Partial<React.ComponentProps<typeof HomePage>> = 
       onSelectFigure={onSelectFigure}
       onOpenTeam={vi.fn()}
       onOpenSummon={vi.fn()}
+      onOpenPacketCapture={vi.fn()}
+      onOpenLotteryDraw={vi.fn()}
       onOpenCraftEssenceEnhancement={vi.fn()}
       onOpenRankUpQuest={vi.fn()}
       {...overrides}
@@ -41,13 +43,10 @@ function renderHome(overrides: Partial<React.ComponentProps<typeof HomePage>> = 
 describe("HomePage", () => {
   it("routes each task card to its existing action", async () => {
     const onOpenTeam = vi.fn();
-    const onOpenSummon = vi.fn();
     const onOpenCraftEssenceEnhancement = vi.fn();
     const onOpenRankUpQuest = vi.fn();
-    renderHome({ onOpenTeam, onOpenSummon, onOpenCraftEssenceEnhancement, onOpenRankUpQuest });
+    renderHome({ onOpenTeam, onOpenCraftEssenceEnhancement, onOpenRankUpQuest });
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "召唤" }));
-    expect(onOpenSummon).toHaveBeenCalledOnce();
     await user.click(screen.getByRole("button", { name: "强化" }));
     expect(onOpenCraftEssenceEnhancement).toHaveBeenCalledOnce();
     await user.click(screen.getByRole("button", { name: "战斗" }));
@@ -59,11 +58,39 @@ describe("HomePage", () => {
 
   it("keeps disabled feature entries hidden in both menus", async () => {
     renderHome({ showSummon: false, showEnhancement: false, showRankUpQuest: false });
-    expect(screen.queryByRole("button", { name: "召唤" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "强化" })).not.toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole("button", { name: "战斗" }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "工具" }));
+    expect(screen.queryByRole("button", { name: "友情点召唤" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "奖池抽取" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "返回" }));
+    await user.click(screen.getByRole("button", { name: "战斗" }));
     expect(screen.getByRole("button", { name: "编队/开始" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "强化任务" })).not.toBeInTheDocument();
+  });
+
+  it("shows the tools description and routes its three entries in order", async () => {
+    const onOpenSummon = vi.fn();
+    const onOpenPacketCapture = vi.fn();
+    const onOpenLotteryDraw = vi.fn();
+    renderHome({ onOpenSummon, onOpenPacketCapture, onOpenLotteryDraw });
+    const user = userEvent.setup();
+    const tools = screen.getByRole("button", { name: "工具" });
+    expect(tools).toHaveTextContent("友情点召唤、数据抓取与无限池");
+    await user.click(tools);
+    const menu = within(screen.getByRole("navigation", { name: "工具菜单" }));
+    const entries = menu.getAllByRole("button").slice(1);
+    expect(entries.map((entry) => entry.getAttribute("aria-label"))).toEqual([
+      "友情点召唤", "数据抓取", "奖池抽取",
+    ]);
+    await user.click(entries[0]);
+    await user.click(entries[1]);
+    await user.click(entries[2]);
+    expect(onOpenSummon).toHaveBeenCalledOnce();
+    expect(onOpenPacketCapture).toHaveBeenCalledOnce();
+    expect(onOpenLotteryDraw).toHaveBeenCalledOnce();
+    await user.click(menu.getByRole("button", { name: "返回" }));
+    expect(screen.getByRole("navigation", { name: "主页菜单" })).toBeInTheDocument();
   });
 
   it("returns from the battle menu with an icon-only heading button", async () => {

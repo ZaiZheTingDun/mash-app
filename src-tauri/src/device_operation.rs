@@ -16,6 +16,7 @@ pub(crate) enum AutomationKind {
     ServantEnhancement,
     CraftEssenceEnhancement,
     FriendPointSummon,
+    LotteryDraw,
 }
 
 impl AutomationKind {
@@ -25,6 +26,7 @@ impl AutomationKind {
             Self::ServantEnhancement => "从者强化自动化",
             Self::CraftEssenceEnhancement => "概念礼装强化自动化",
             Self::FriendPointSummon => "友情点抽取自动化",
+            Self::LotteryDraw => "奖池抽取",
         }
     }
 }

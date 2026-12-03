@@ -11,6 +11,7 @@ import { createInitialProjectSlots } from "../features/team/projectSlots";
 import type { Project } from "../types/project";
 import type { SelfCheckStatus } from "../types/selfCheck";
 import type { PacketCaptureWorkspace } from "../types/packetCapture";
+import type { LotteryDrawStatus } from "../types/lotteryDraw";
 import { checkApplicationUpdate } from "../features/settings/applicationUpdate";
 
 vi.mock("../features/settings/applicationUpdate", () => ({
@@ -163,6 +164,80 @@ describe("App active project restore", () => {
       command === "get_servants" || command === "get_craft_essences" || command === "get_mystic_codes")).toBe(false);
     await user.click(screen.getByRole("button", { name: "返回" }));
     expect(await screen.findByText("资源管理")).toBeInTheDocument();
+  });
+
+  it("opens the existing packet capture page from the home tools menu", async () => {
+    installAppMock("project-1");
+    const user = userEvent.setup();
+    renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
+    await screen.findByText("第一套");
+    await user.click(screen.getByRole("button", { name: "主页" }));
+    await user.click(screen.getByRole("button", { name: "工具" }));
+    await user.click(screen.getByRole("button", { name: "数据抓取" }));
+    expect(await screen.findByRole("main", { name: "抓包" })).toBeVisible();
+    expect(invoke).not.toHaveBeenCalledWith("start_packet_capture");
+  });
+
+  it("starts and stops lottery draw from tools and restores its Rust status on return", async () => {
+    let status: LotteryDrawStatus = { status: "idle" };
+    let emitStatus: (() => void) | undefined;
+    vi.mocked(listen).mockImplementation(async (event, handler) => {
+      if (event === "lottery-draw-status") {
+        emitStatus = () => handler({ event, id: 0, payload: status } as Parameters<typeof handler>[0]);
+        return () => { emitStatus = undefined; };
+      }
+      return () => {};
+    });
+    installAppMock("project-1");
+    const appInvoke = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "get_lottery_draw_status") return status;
+      if (command === "start_lottery_draw" || command === "stop_lottery_draw") {
+        status = { status: command === "start_lottery_draw" ? "starting" : "stopping" };
+        emitStatus?.();
+        return;
+      }
+      return appInvoke(command, args);
+    });
+    const user = userEvent.setup();
+    renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
+    await screen.findByText("第一套");
+    await user.click(screen.getByRole("button", { name: "主页" }));
+    const openLottery = async () => {
+      await user.click(screen.getByRole("button", { name: "工具" }));
+      await user.click(screen.getByRole("button", { name: "奖池抽取" }));
+    };
+    await openLottery();
+    expect(screen.getByText(/打开游戏的无限池页面/)).toBeVisible();
+    expect(invoke).not.toHaveBeenCalledWith("start_lottery_draw");
+    await user.click(screen.getByRole("button", { name: "开始抽取" }));
+    expect(screen.getByRole("status")).toHaveTextContent("正在连接设备");
+    expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
+
+    await act(async () => {
+      status = { status: "running" };
+      emitStatus?.();
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("正在抽取");
+    await user.click(screen.getByRole("button", { name: "返回" }));
+    await openLottery();
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("正在抽取"));
+    await user.click(screen.getByRole("button", { name: "停止" }));
+    expect(invoke).toHaveBeenCalledWith("stop_lottery_draw");
+    expect(screen.getByRole("button", { name: "正在停止…" })).toBeDisabled();
+
+    await act(async () => {
+      status = { status: "stopped" };
+      emitStatus?.();
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("已停止");
+    await user.click(screen.getByRole("button", { name: "开始抽取" }));
+    await act(async () => {
+      status = { status: "error", message: "设备已断开，请重新连接后开始" };
+      emitStatus?.();
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("设备已断开，请重新连接后开始");
+    expect(screen.getByRole("button", { name: "开始抽取" })).toBeEnabled();
   });
 
   it("blocks settings, debug, resource-menu and back navigation until capture stops", async () => {
@@ -610,7 +685,8 @@ describe("App active project restore", () => {
     renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
     await screen.findByText("第一套");
     await user.click(screen.getByRole("button", { name: "主页" }));
-    await user.click(screen.getByRole("button", { name: "召唤" }));
+    await user.click(screen.getByRole("button", { name: "工具" }));
+    await user.click(screen.getByRole("button", { name: "友情点召唤" }));
     await user.click(screen.getByRole("button", { name: "开始" }));
     await user.click(await revealSettings(user));
     await screen.findByRole("main", { name: "设置" });
@@ -833,7 +909,8 @@ describe("App active project restore", () => {
 
     expect(await screen.findByText("第一套")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "主页" }));
-    await user.click(screen.getByRole("button", { name: "召唤" }));
+    await user.click(screen.getByRole("button", { name: "工具" }));
+    await user.click(screen.getByRole("button", { name: "友情点召唤" }));
 
     expect(
       screen.getByRole("button", { name: "开始" })
