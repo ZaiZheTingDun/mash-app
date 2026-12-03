@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn debug_settings_are_available_in_dev_and_beta_builds() {
+    assert!(build_allows_debug_settings(true, ""));
+    assert!(build_allows_debug_settings(false, "beta.148"));
+    for prerelease in ["", "rc.1", "beta.0", "beta.1.preview"] {
+        assert!(!build_allows_debug_settings(false, prerelease));
+    }
+}
+
+#[test]
+fn beta_debug_settings_can_be_saved_and_reloaded_by_profile() {
+    let profile = tempfile::tempdir().unwrap();
+    let beta_allows_debug_settings = build_allows_debug_settings(false, "beta.148");
+    let initial = load_profile_debug_settings(profile.path(), beta_allows_debug_settings).unwrap();
+    assert!(!initial.auto_capture_battle_before_attack);
+    let state = Mutex::new(initial);
+
+    let saved = update_profile_debug_settings(
+        profile.path(),
+        &state,
+        beta_allows_debug_settings,
+        |settings| {
+            *settings = debug_settings_with_auto_capture_battle_before_attack(*settings, true);
+        },
+    )
+    .unwrap();
+
+    assert!(saved.auto_capture_battle_before_attack);
+    assert!(state.lock().unwrap().auto_capture_battle_before_attack);
+    let reloaded = load_profile_debug_settings(profile.path(), beta_allows_debug_settings).unwrap();
+    assert!(reloaded.auto_capture_battle_before_attack);
+
+    let stable_allows_debug_settings = build_allows_debug_settings(false, "");
+    let stable = load_profile_debug_settings(profile.path(), stable_allows_debug_settings).unwrap();
+    assert!(!stable.auto_capture_battle_before_attack);
+}
+
+#[test]
 fn debug_settings_default_disables_debug_captures() {
     let settings = DebugSettings::default();
 

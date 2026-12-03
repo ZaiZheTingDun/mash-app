@@ -104,7 +104,7 @@ const navItems: Array<{
   {
     group: "application",
     section: "debug",
-    label: "调试",
+    label: "应用调试",
     render: (active) => <SettingsDebugPage active={active} />,
   },
   {

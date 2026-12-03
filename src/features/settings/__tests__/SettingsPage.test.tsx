@@ -76,13 +76,15 @@ const groupedExportableConfigs: ExportableConfigs = {
 function SettingsHarness({
   initialSection = "selfCheck",
   onProjectsImported = vi.fn(),
+  Page = SettingsPage,
 }: {
   initialSection?: SettingsSection;
   onProjectsImported?: (projects: Project[]) => void;
+  Page?: typeof SettingsPage;
 }) {
   const [section, setSection] = useState<SettingsSection>(initialSection);
   return (
-    <SettingsPage
+    <Page
       open
       section={section}
       onOpenChange={vi.fn()}
@@ -124,6 +126,7 @@ function resourceAssetStatus(version: number): AssetBundleStatus {
 describe("SettingsPage", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.doUnmock("../../../../src-tauri/tauri.conf.json");
   });
 
   beforeEach(() => {
@@ -473,7 +476,7 @@ describe("SettingsPage", () => {
     expect(screen.getByText("应用")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "基础设置" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "阈值设置" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "调试" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "应用调试" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "队伍管理" }));
 
@@ -523,8 +526,9 @@ describe("SettingsPage", () => {
     expect(screen.getByRole("region", { name: "外观" })).toBeInTheDocument();
   });
 
-  it("hides debug settings outside local development", async () => {
+  it("hides application debug settings in a stable release", async () => {
     vi.stubEnv("DEV", false);
+    vi.doMock("../../../../src-tauri/tauri.conf.json", () => ({ version: "0.33.0" }));
     vi.resetModules();
     const { SettingsPage: ProductionSettingsPage } = await import("../SettingsPage");
 
@@ -537,11 +541,48 @@ describe("SettingsPage", () => {
       />
     );
 
-    expect(screen.queryByRole("button", { name: "调试" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "应用调试" })).not.toBeInTheDocument();
     expect(screen.queryByText("点击攻击前自动截图")).not.toBeInTheDocument();
     expect(screen.queryByText("自动截图战利品页面")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "基础设置" })).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "外观" })).toBeInTheDocument();
+  });
+
+  it("shows the application debug warning and reloads a saved setting in Beta", async () => {
+    vi.stubEnv("DEV", false);
+    vi.doMock("../../../../src-tauri/tauri.conf.json", () => ({ version: "0.33.0-beta.148" }));
+    vi.resetModules();
+    const { SettingsPage: BetaSettingsPage } = await import("../SettingsPage");
+    const defaultInvoke = vi.mocked(invoke).getMockImplementation()!;
+    let autoCaptureBattleBeforeAttack = false;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "set_auto_capture_battle_before_attack") {
+        autoCaptureBattleBeforeAttack = Boolean(argValue(args));
+      }
+      if (command === "get_debug_settings" || command === "set_auto_capture_battle_before_attack") {
+        return { autoCaptureBattleBeforeAttack };
+      }
+      return defaultInvoke(command, args);
+    });
+    const user = userEvent.setup();
+    renderWithTheme(<SettingsHarness Page={BetaSettingsPage} />);
+
+    const openDebug = screen.getByRole("button", { name: "应用调试" });
+    await user.click(openDebug);
+    const page = within(screen.getByRole("region", { name: "应用调试内容" }));
+    const capture = page.getByRole("switch", { name: "点击攻击前自动截图" });
+    expect(capture).not.toBeChecked();
+    const warning = page.getByRole("note");
+    expect(warning).toHaveTextContent("此处为开发者选项，请勿更改。");
+    expect(capture.compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.click(capture);
+    expect(await page.findByText("已保存")).toBeInTheDocument();
+    expect(capture).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "基础设置" }));
+    await user.click(openDebug);
+    await waitFor(() => expect(screen.getByRole("switch", { name: "点击攻击前自动截图" })).toBeChecked());
   });
 
   it("loads and saves debug settings from the debug page", async () => {
