@@ -3,13 +3,3 @@ schema: spec-driven
 context: |
   Account for relevant differences between Windows x64 and macOS Apple Silicon, and between the CN and JP game servers.
   Mash supports multiple account profiles. Profile-scoped data, settings, runtime state, and operations must remain isolated between profiles.
-
-rules:
-  proposal:
-    - For changes involving account profiles, identify affected profile-scoped data, settings, runtime state, and operations.
-  specs:
-    - For profile-related behavior, state the profile scope of affected data, settings, runtime state, and operations, and require that one profile cannot access or mutate another profile's scoped state.
-  design:
-    - For changes involving account profiles, trace profile identity through persistence, windows, runtime services, and external operations such as packet capture. Preserve existing profile association for legacy data.
-  tasks:
-    - For changes affecting profile isolation, include checks that cover cross-profile data and operation isolation.
