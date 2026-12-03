@@ -116,81 +116,10 @@ impl GrandClassStrategy for ExtraStrategy {
     }
 
     fn built_in_rules(&self, _strategy: &GrandCardStrategy) -> Vec<GrandCardRule> {
-        default_built_in_rules()
+        super::default_rules::default_built_in_rules()
     }
 
     fn incomplete_candidate_priority(&self) -> Option<RuleCandidatePriority> {
         Some(RuleCandidatePriority::MainDeputyOtherThenBusterArtsQuick)
     }
-}
-
-fn filler_slot() -> RuleSlot {
-    with_candidate_priority(
-        slot(RuleOwner::Any, RuleKind::Command, RuleColor::Any),
-        RuleCandidatePriority::MainDeputyOtherThenBusterArtsQuick,
-    )
-}
-
-fn dual_np_rule(same_color: bool) -> GrandCardRule {
-    GrandCardRule {
-        slots: [
-            slot(RuleOwner::MainGrand, RuleKind::Np, RuleColor::Any),
-            slot(RuleOwner::DeputyGrand, RuleKind::Np, RuleColor::Any),
-            filler_slot(),
-        ],
-        same_color,
-        color_set_baq: false,
-        include: Vec::new(),
-        exclude: Vec::new(),
-        target_role: Some(GrandRole::Main),
-    }
-}
-
-fn main_brave_rule(same_color: bool) -> GrandCardRule {
-    GrandCardRule {
-        slots: [
-            slot(RuleOwner::MainGrand, RuleKind::Np, RuleColor::Any),
-            slot(RuleOwner::MainGrand, RuleKind::Command, RuleColor::Any),
-            slot(RuleOwner::MainGrand, RuleKind::Command, RuleColor::Any),
-        ],
-        same_color,
-        color_set_baq: false,
-        include: Vec::new(),
-        exclude: Vec::new(),
-        target_role: Some(GrandRole::Main),
-    }
-}
-
-fn single_np_rule(owner: RuleOwner, role: GrandRole) -> GrandCardRule {
-    GrandCardRule {
-        slots: [
-            slot(owner, RuleKind::Np, RuleColor::Any),
-            filler_slot(),
-            filler_slot(),
-        ],
-        same_color: false,
-        color_set_baq: false,
-        include: Vec::new(),
-        exclude: Vec::new(),
-        target_role: Some(role),
-    }
-}
-
-pub(super) fn default_built_in_rules() -> Vec<GrandCardRule> {
-    vec![
-        dual_np_rule(true),
-        dual_np_rule(false),
-        main_brave_rule(true),
-        main_brave_rule(false),
-        single_np_rule(RuleOwner::MainGrand, GrandRole::Main),
-        single_np_rule(RuleOwner::DeputyGrand, GrandRole::Deputy),
-        GrandCardRule {
-            slots: [filler_slot(), filler_slot(), filler_slot()],
-            same_color: false,
-            color_set_baq: false,
-            include: Vec::new(),
-            exclude: Vec::new(),
-            target_role: None,
-        },
-    ]
 }

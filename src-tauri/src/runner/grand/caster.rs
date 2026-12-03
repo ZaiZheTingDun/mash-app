@@ -18,7 +18,7 @@ impl GrandClassStrategy for CasterStrategy {
     }
 
     fn built_in_rules(&self, _strategy: &GrandCardStrategy) -> Vec<GrandCardRule> {
-        extra::default_built_in_rules()
+        super::default_rules::default_built_in_rules()
     }
 
     fn incomplete_candidate_priority(&self) -> Option<RuleCandidatePriority> {

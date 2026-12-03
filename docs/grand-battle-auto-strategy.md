@@ -22,7 +22,7 @@
 
 ## 策略模块
 
-通用的 candidate builder、custom-rule matcher 与评分引擎位于 `runner/grand.rs`。职阶专属元数据与内置行为通过 `GrandClassStrategy` 接口，位于 `runner/grand/saber.rs`、`lancer.rs` 与 `berserker.rs`。同一个已注册策略还会提供项目规范化、启动校验、运行时 role 顺序、自动 Order Change 目标，以及 `get_grand_class_definitions` UI payload。
+通用的 candidate builder、custom-rule matcher 与评分引擎位于 `runner/grand.rs`。职阶专属元数据与内置行为通过 `GrandClassStrategy` 接口；共享的弓、骑、术、杀与 Extra 默认规则位于 `runner/grand/default_rules.rs`，其他策略位于各自的职阶模块。同一个已注册策略还会提供项目规范化、启动校验、运行时 role 顺序、自动 Order Change 目标，以及 `get_grand_class_definitions` UI payload。
 
 若要新增职阶，请添加 `GrandClass` enum 值、实现一个策略模块，并将其注册到 `grand_class_strategies`。React 会根据返回的 definition 渲染职阶选项、role slot、助战筛选、校验信息与设置，无需按职阶分支。
 
@@ -101,14 +101,28 @@ Berserker mode 使用固定顺序。
 
 Lancer mode 同样使用共享的 `GrandCardRule` matcher。固定规则顺序为双 NP 极致 chain、双 NP 同色 chain、双 NP fallback、单体 NP、AoE NP，最后为三张指令卡。双 NP 规则按 AoE NP、单体 NP、填充卡的顺序点击。指令卡 slot 采用可复用的主／副／其他、随后 Arts/Quick/Buster 的 candidate priority，从而保持旧版 Lancer 填充卡顺序。非 Grand NP 永不满足这些指令卡 slot。
 
+## Archer、Rider、Caster、Assassin 与 Extra 默认规则
+
+这五个模式共用以下基础规则。系统按组从上到下匹配，组内依次尝试同色、精湛（红、蓝、绿各一张）和颜色不限；宝具颜色计入连携。第一条可组成三次攻击的规则决定本回合的选择。
+
+| 顺序 | 出牌组合 | 组内优先级 |
+|---:|---|---|
+| 1 | 主宝具 → 副宝具 → 一张指令卡 | 同色 → 精湛 → 颜色不限 |
+| 2 | 主宝具 → 主冠位的两张指令卡 | 同色 → 精湛 → 颜色不限 |
+| 3 | 主宝具 → 任意两张指令卡 | 同色 → 精湛 → 颜色不限 |
+| 4 | 副宝具 → 任意两张指令卡 | 同色 → 精湛 → 颜色不限 |
+| 5 | 三张指令卡 | 同色 → 精湛 → 颜色不限 |
+
+主、副宝具按表中顺序点击。规则中有任意指令卡位时，同一组合先按主冠位、副冠位、其他从者排序，再按红、蓝、绿排序。自定义规则先于此默认规则匹配。
+
 ## 非 Grand 行为
 
 未配置 `grandServants` 时，runner 保留基于 `mainOutput`、输出类型和 NP 颜色的旧版 advanced 自动评分逻辑。
 
 ## Archer（弓阶冠位）
 
-创建队伍时选择「戴冠战模式 → 弓阶冠位」，主冠位必选，副冠位可选。复用现有骑、杀、Extra 的默认宝具优先规则与主冠位自动换人逻辑，仍可使用自定义出卡规则；本次仅补充职阶接入，不新增弓阶专属机制识别或打法。
+创建队伍时选择「戴冠战模式 → 弓阶冠位」，主冠位必选，副冠位可选。出卡使用上方的共享默认规则，并可使用自定义出卡规则。启动条件可启用主冠位自动换人。
 
 ## Caster（术阶冠位）
 
-创建队伍时选择「戴冠战模式 → 术阶冠位」，主冠位必选，副冠位可选。选择助战从者时默认筛选术阶，出卡沿用弓阶的宝具优先规则。可按回合设置自定义出卡规则，也可在启动条件中启用主冠位自动换人。
+创建队伍时选择「戴冠战模式 → 术阶冠位」，主冠位必选，副冠位可选。选择助战从者时默认筛选术阶，出卡使用上方的共享默认规则。可按回合设置自定义出卡规则，也可在启动条件中启用主冠位自动换人。
