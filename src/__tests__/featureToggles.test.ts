@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { createFeatureToggles } from "../featureToggles";
+import { createFeatureToggles as createTogglesForVersion } from "../featureToggles";
+
+function createFeatureToggles(env: Parameters<typeof createTogglesForVersion>[0], version = "0.33.0") {
+  return createTogglesForVersion(env, version);
+}
 
 describe("feature toggles", () => {
   it("allows tilted star orbits to be disabled without changing other features", () => {
@@ -38,6 +42,20 @@ describe("feature toggles", () => {
       tiltedStarOrbitsBackground: true,
     });
   });
+
+  it("enables the application debug settings for a Beta release", () => {
+    expect(createFeatureToggles({ DEV: false }, "0.33.0-beta.148")).toEqual({
+      ...createFeatureToggles({ DEV: false }),
+      settingsDebug: true,
+    });
+  });
+
+  it.each(["0.33.0-rc.1", "0.33.0-beta.0", "0.33.0-beta.1.preview"])(
+    "keeps application debug settings hidden in a release with version %s",
+    (version) => {
+      expect(createFeatureToggles({ DEV: false }, version).settingsDebug).toBe(false);
+    },
+  );
 
   it("allows production builds to opt in per feature", () => {
     expect(

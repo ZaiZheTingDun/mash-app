@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Box, Flex, Select, Switch, Text } from "@radix-ui/themes";
+import { Flex, Select, Switch, Text } from "@radix-ui/themes";
+import { FooterNote } from "../../components/common/FooterNote";
 import { invoke } from "../../tauri";
 import type { DebugSettings, ImageRecognitionDebugMode } from "../../types/debug";
 
@@ -189,8 +190,8 @@ export function SettingsDebugPage({ active }: { active: boolean }) {
   }, []);
 
   return (
-    <Box className="settings-section-panel">
-      <Flex direction="column" gap="4" className="recognition-setting-block">
+    <Flex direction="column" gap="4" className="settings-with-footer">
+      <Flex direction="column" gap="4" className="settings-section-panel recognition-setting-block">
         <Flex align="start" justify="between" gap="4" wrap="wrap" className="basic-setting-row">
           <Flex direction="column" gap="1" className="basic-setting-copy">
             <Text size="2" weight="bold">
@@ -348,6 +349,7 @@ export function SettingsDebugPage({ active }: { active: boolean }) {
           )}
         </Flex>
       </Flex>
-    </Box>
+      <FooterNote className="settings-footer-note">此处为开发者选项，请勿更改。</FooterNote>
+    </Flex>
   );
 }
