@@ -9,6 +9,7 @@ mod archer;
 mod assassin;
 mod berserker;
 mod caster;
+mod default_rules;
 mod extra;
 mod lancer;
 mod rider;
