@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
+import { changelogSections, readChangelog, releaseNotes } from "./release-notes.mjs";
 
 function parts(version) {
   const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(version);
@@ -29,8 +30,20 @@ export function compareVersions(left, right) {
   return 0;
 }
 
+export function updaterReleaseNotes(version) {
+  const changelog = readChangelog();
+  const releaseHistory = {};
+  for (const { heading, notes } of changelogSections(changelog)) {
+    const match = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?) - /.exec(heading);
+    if (match && notes && compareVersions(match[1], version) < 0) {
+      releaseHistory[match[1]] = notes;
+    }
+  }
+  return { notes: releaseNotes(changelog, version), releaseHistory };
+}
+
 export function mergeUpdaterManifest(release, previous = null, channel = null) {
-  const { version, pubDate, target, url, signature } = release;
+  const { version, pubDate, target, url, signature, notes, releaseHistory } = release;
   parts(version);
   if (!/^(darwin|windows|linux)-(x86_64|aarch64|i686|armv7)$/.test(target)) {
     throw new Error(`Invalid updater target: ${target}`);
@@ -59,13 +72,20 @@ export function mergeUpdaterManifest(release, previous = null, channel = null) {
     }
   }
   const sameVersion = [previous, channel].find(doc => doc && compareVersions(doc.version, version) === 0);
-  return { version, notes: sameVersion?.notes ?? `mash ${version}`,
-    pub_date: sameVersion?.pub_date ?? pubDate, platforms };
+  const history = sameVersion?.releaseHistory ?? releaseHistory;
+  return {
+    version,
+    notes: sameVersion?.notes ?? (notes || `mash ${version}`),
+    ...(history && { releaseHistory: history }),
+    pub_date: sameVersion?.pub_date ?? pubDate,
+    platforms,
+  };
 }
 
 if (process.argv[1] && fs.realpathSync.native(fileURLToPath(import.meta.url)) === fs.realpathSync.native(process.argv[1])) {
   const [out, version, pubDate, target, url, signature, previousPath, channelPath] = process.argv.slice(2);
   const read = path => path && fs.existsSync(path) ? JSON.parse(fs.readFileSync(path, "utf8")) : null;
-  const doc = mergeUpdaterManifest({ version, pubDate, target, url, signature }, read(previousPath), read(channelPath));
+  const release = { version, pubDate, target, url, signature, ...updaterReleaseNotes(version) };
+  const doc = mergeUpdaterManifest(release, read(previousPath), read(channelPath));
   fs.writeFileSync(out, `${JSON.stringify(doc, null, 2)}\n`);
 }

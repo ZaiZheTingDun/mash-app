@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { digest, publishImmutable } from "../release-artifacts.mjs";
-import { compareVersions, mergeUpdaterManifest } from "../updater-manifest.mjs";
+import { compareVersions, mergeUpdaterManifest, updaterReleaseNotes } from "../updater-manifest.mjs";
 import {
   readJson, writeJson, objectKeyFromUrl, createR2Client, releaseVersionsPrefix, channelKey,
 } from "./common.mjs";
@@ -91,9 +91,11 @@ function readObjectHead(aws, key) {
 
 function buildUpdaterManifest(receipt, directory, signatureVerifier) {
   const { plan } = receipt;
+  const { notes, releaseHistory } = updaterReleaseNotes(plan.appVersion);
   const manifest = {
     version: plan.appVersion,
-    notes: `Mash ${plan.appVersion}`,
+    notes: notes || `Mash ${plan.appVersion}`,
+    releaseHistory,
     pub_date: plan.createdAt,
     platforms: {},
   };

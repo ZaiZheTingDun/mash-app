@@ -89,7 +89,7 @@ function createReleaseFixture(t) {
   write("sidecar/cv-code/mash_cv/cv.py", "# original\n");
   write("sidecar/cv-runtime/runtime_launcher.py", "# launcher\n");
   write("sidecar/cv-code/tests/test_cv.py", "# tests\n");
-  write("CHANGELOG.md", "# Changelog\n\n## 未发布\n\n- Feature\n");
+  write("CHANGELOG.md", "# Changelog\n\n## 未发布\n\n- Feature\n\n## v1.0.0 - 2026-10-15\n\n- Previous release\n");
   const commit = () => {
     git("add", ".");
     git("commit", "--quiet", "-m", "fixture");
@@ -760,6 +760,8 @@ test("both channels are validated before writes, and successful promotion can re
   for (const channel of ["stable", "windows-stable"]) {
     const manifest = JSON.parse(store.objects.get(`mash/releases/${channel}/latest.json`).bytes);
     assert.equal(manifest.version, "1.1.0");
+    assert.equal(manifest.notes, "- Feature");
+    assert.deepEqual(manifest.releaseHistory, { "1.0.0": "- Previous release" });
     assert.deepEqual(Object.keys(manifest.platforms), platforms);
   }
   assert.ok(store.calls.some((call) => call.args.includes("--if-match")));

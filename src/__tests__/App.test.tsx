@@ -64,6 +64,7 @@ function installAppMock(
     projectList?: Project[];
     serverChangeError?: string;
     beginApplicationUpdate?: () => Promise<void>;
+    shouldCheckUpdatesToday?: boolean;
   } = {},
 ) {
   mockInvoke(async (cmd: string) => {
@@ -115,13 +116,22 @@ function installAppMock(
         if (options.serverChangeError) throw new Error(options.serverChangeError);
         return null;
       case "should_check_updates_today":
-        return false;
+        return options.shouldCheckUpdatesToday ?? false;
       case "begin_application_update":
         return options.beginApplicationUpdate?.() ?? null;
       default:
         return null;
     }
   });
+}
+
+function captureManualUpdateCheck() {
+  let onCheck: Parameters<typeof listen>[1] | undefined;
+  vi.mocked(listen).mockImplementation(async (event, handler) => {
+    if (event === "updater-check-requested") onCheck = handler;
+    return () => {};
+  });
+  return () => onCheck?.({ event: "updater-check-requested", id: 0, payload: null });
 }
 
 describe("App active project restore", () => {
@@ -1145,23 +1155,71 @@ describe("App active project restore", () => {
     expect(await screen.findByText("第一套")).toBeInTheDocument();
   });
 
+  it.each(["daily", "manual"] as const)("opens release notes only for an available update after a %s check", async (source) => {
+    const checkManually = captureManualUpdateCheck();
+    installAppMock("project-1", { shouldCheckUpdatesToday: source === "daily" });
+    const notes = "v0.8.0\n\n### 修复\n\n- **启动问题**\n  - 改进 `mash` 启动流程。\n\nv0.7.27\n\n1. 提升识别稳定性。";
+    vi.mocked(checkApplicationUpdate).mockResolvedValue({
+      version: "0.8.0",
+      currentVersion: "0.7.26",
+      body: notes,
+      close: vi.fn().mockResolvedValue(undefined),
+    } as unknown as Update);
+    const user = userEvent.setup();
+
+    renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
+    await screen.findByText("第一套");
+    if (source === "manual") {
+      expect(screen.queryByRole("button", { name: "更新日志" })).not.toBeInTheDocument();
+      await act(async () => checkManually());
+    }
+
+    const panel = await screen.findByRole("region", { name: "更新日志" });
+    const log = within(panel);
+    expect(log.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent))
+      .toEqual(["v0.8.0", "v0.7.27"]);
+    expect(log.getByRole("heading", { name: "修复" })).toBeVisible();
+    const parentItem = log.getByText("启动问题").closest("li");
+    expect(parentItem).toBeInTheDocument();
+    expect(log.getByText("启动问题").tagName).toBe("STRONG");
+    expect(log.getByText("mash").tagName).toBe("CODE");
+    expect(parentItem?.querySelector("ul li")).toHaveTextContent("改进 mash 启动流程。");
+    expect(log.getByText("提升识别稳定性。").closest("ol")).toBeInTheDocument();
+    const tab = screen.getByRole("button", { name: "更新日志" });
+    expect(tab).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "操作日志" }));
+    expect(panel).not.toBeInTheDocument();
+    await user.click(tab);
+    expect(screen.getByRole("region", { name: "更新日志" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "关闭操作日志" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "关闭更新日志" }));
+    expect(tab).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it.each(["daily", "manual"] as const)("keeps the release notes tab hidden when a %s check finds no update", async (source) => {
+    const checkManually = captureManualUpdateCheck();
+    installAppMock("project-1", { shouldCheckUpdatesToday: source === "daily" });
+
+    renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
+    await screen.findByText("第一套");
+    if (source === "manual") {
+      await act(async () => checkManually());
+      expect(screen.getByText("当前已是最新版本")).toBeVisible();
+    } else {
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith(
+        "mark_update_checked_today", { date: expect.any(String) },
+      ));
+    }
+    expect(screen.queryByRole("button", { name: "更新日志" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "更新日志" })).not.toBeInTheDocument();
+  });
+
   it.each([
     ["download", "下载连接中断"],
     ["busy", "请先停止设备任务"],
     ["installer", "安装器启动失败"],
   ] as const)("reserves the updater only after download and retries a %s failure", async (failure, message) => {
-    let updateHandler: (() => void) | null = null;
-    vi.mocked(listen).mockImplementation(async (event, handler) => {
-      if (event === "updater-check-requested") {
-        updateHandler = () =>
-          handler({
-            event: "updater-check-requested",
-            id: 0,
-            payload: null,
-          } as Parameters<typeof handler>[0]);
-      }
-      return () => {};
-    });
+    const checkManually = captureManualUpdateCheck();
     let finishDownload!: () => void;
     const pendingDownload = new Promise<void>((resolve) => { finishDownload = resolve; });
     const download = vi.fn(async (onEvent: (event: DownloadEvent) => void) => {
@@ -1196,12 +1254,13 @@ describe("App active project restore", () => {
 
     expect(await screen.findByText("第一套")).toBeInTheDocument();
     await act(async () => {
-      updateHandler?.();
+      checkManually();
     });
 
-    expect(await screen.findByText("发现软件更新")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "更新日志" })).toBeVisible();
+    expect(screen.getByText("该版本暂无更新说明。")).toBeVisible();
     expect(screen.getByText("Mash 0.8.0 已可用，当前版本为 0.7.26。")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "立即更新" }));
+    await user.click(screen.getByRole("button", { name: "更新" }));
 
     expect(download).toHaveBeenCalledTimes(1);
     expect(beginApplicationUpdate).not.toHaveBeenCalled();
@@ -1211,8 +1270,9 @@ describe("App active project restore", () => {
     expect(beginApplicationUpdate).toHaveBeenCalledTimes(failure === "download" ? 0 : 1);
     expect(install).toHaveBeenCalledTimes(failure === "installer" ? 1 : 0);
 
-    await user.click(screen.getByRole("button", { name: "立即更新" }));
-    await waitFor(() => expect(screen.queryByText("发现软件更新")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "更新" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "更新日志" })).not.toBeInTheDocument());
+    expect(screen.queryByRole("region", { name: "更新日志" })).not.toBeInTheDocument();
     expect(download).toHaveBeenCalledTimes(failure === "download" ? 2 : 1);
     expect(install).toHaveBeenCalledTimes(failure === "installer" ? 2 : 1);
     const reservations = vi.mocked(invoke).mock.calls.map(([command]) => command).filter(

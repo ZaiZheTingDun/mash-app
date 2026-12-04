@@ -35,7 +35,6 @@ import { SettingsPage, type SettingsSection } from "./features/settings/Settings
 import { SelfCheckDialog } from "./features/settings/SelfCheckDialog";
 import { DeviceResolutionDialog } from "./features/device-resolution/DeviceResolutionDialog";
 import { PacketCapturePage } from "./features/packet-capture/PacketCapturePage";
-import { SoftwareUpdateDialog } from "./features/settings/SoftwareUpdateDialog";
 import { checkApplicationUpdate } from "./features/settings/applicationUpdate";
 import { createInitialProjectSlots } from "./features/team/projectSlots";
 import { relocateGrandCardStrategySlots, relocateGrandServants } from "./features/advanced/grandRuleSlots";
@@ -192,17 +191,15 @@ function App({
   const handleSetupReady = useCallback(() => setSetupReady(true), []);
   const [assetsRefreshKey, setAssetsRefreshKey] = useState(0);
   const [operationLogs, setOperationLogs] = useState<OperationLogEntry[]>([]);
-  const [operationLogOpen, setOperationLogOpen] = useState(false);
+  const [bottomPanel, setBottomPanel] = useState<BattleStartPanel | "updateLog">("none");
   const [battleRunStatus, setBattleRunStatus] = useState<BattleRunStatus | null>(null);
   const [battleDailyStatistics, setBattleDailyStatistics] =
     useState<BattleDailyStatistics | null>(null);
-  const [battleRunStatusOpen, setBattleRunStatusOpen] = useState(false);
   const [skillEditorLayout, setSkillEditorLayout] = useState<SkillEditorLayout>("guided");
   const [battleStartPanel, setBattleStartPanel] = useState<BattleStartPanel>(
     DEFAULT_BATTLE_START_PANEL
   );
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
-  const [softwareUpdateOpen, setSoftwareUpdateOpen] = useState(false);
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateInstalling, setUpdateInstalling] = useState(false);
   const [updateProgressText, setUpdateProgressText] = useState<string | null>(null);
@@ -250,8 +247,7 @@ function App({
 
   const handleAutomationStart = useCallback(() => {
     setOperationLogs([]);
-    setBattleRunStatusOpen(false);
-    setOperationLogOpen(true);
+    setBottomPanel("operationLog");
   }, []);
 
   const handleBattleAutomationStart = useCallback(
@@ -267,8 +263,7 @@ function App({
         apRecoveryUsage: { ...EMPTY_AP_RECOVERY_USAGE },
       });
       setOperationLogs([]);
-      setOperationLogOpen(battleStartPanel === "operationLog");
-      setBattleRunStatusOpen(battleStartPanel === "runStatus");
+      setBottomPanel(battleStartPanel);
     },
     [battleStartPanel]
   );
@@ -295,19 +290,20 @@ function App({
   }, [handleBattleAutomationStart]);
 
   const handleOperationLogOpenChange = useCallback((open: boolean) => {
-    setOperationLogOpen(open);
-    if (open) setBattleRunStatusOpen(false);
+    setBottomPanel((current) => open ? "operationLog" : current === "operationLog" ? "none" : current);
   }, []);
 
   const handleBattleRunStatusOpenChange = useCallback((open: boolean) => {
-    setBattleRunStatusOpen(open);
-    if (open) setOperationLogOpen(false);
+    setBottomPanel((current) => open ? "runStatus" : current === "runStatus" ? "none" : current);
+  }, []);
+
+  const handleUpdateLogOpenChange = useCallback((open: boolean) => {
+    setBottomPanel((current) => open ? "updateLog" : current === "updateLog" ? "none" : current);
   }, []);
 
   const handleStandaloneAutomationStart = useCallback(() => {
     setOperationLogs([]);
-    setBattleRunStatusOpen(false);
-    setOperationLogOpen(false);
+    setBottomPanel("none");
   }, []);
 
   useEffect(() => {
@@ -321,33 +317,28 @@ function App({
     updateInProgress.current = true;
     setUpdateChecking(true);
     setUpdateProgressText(null);
-    if (manual) {
-      handleOperationLogOpenChange(true);
-    }
-    appendOperationLog("正在检查更新…");
     try {
       const update = await checkApplicationUpdate();
       downloadedUpdate.current = null;
       setAvailableUpdate(update);
+      setUpdateInstallError(null);
       if (update) {
-        handleOperationLogOpenChange(true);
-        if (manual) {
-          setUpdateInstallError(null);
-          setSoftwareUpdateOpen(true);
-        }
-        appendOperationLog(
-          `发现新版本 ${update.version}（当前 ${update.currentVersion}）`
-        );
+        handleUpdateLogOpenChange(true);
       } else {
-        appendOperationLog("当前已是最新版本");
+        handleUpdateLogOpenChange(false);
+        if (manual) {
+          handleOperationLogOpenChange(true);
+          appendOperationLog("当前已是最新版本");
+        }
       }
     } catch (err) {
-      appendOperationLog(`检查更新失败: ${String(err)}`);
+      if (manual) handleOperationLogOpenChange(true);
+      appendOperationLog(`检查更新失败: ${String(err)}`, "warn");
     } finally {
       updateInProgress.current = false;
       setUpdateChecking(false);
     }
-  }, [appendOperationLog, handleOperationLogOpenChange]);
+  }, [appendOperationLog, handleOperationLogOpenChange, handleUpdateLogOpenChange]);
 
   const runSelfCheck = useCallback(async () => {
     setSelfCheckOpen(true);
@@ -384,7 +375,7 @@ function App({
     updateInProgress.current = true;
     setUpdateInstalling(true);
     setUpdateInstallError(null);
-    handleOperationLogOpenChange(true);
+    handleUpdateLogOpenChange(true);
 
     let downloaded = 0;
     const formatProgress = (event: DownloadEvent) => {
@@ -419,7 +410,7 @@ function App({
       downloadedUpdate.current = null;
       setAvailableUpdate(null);
       setUpdateProgressText(null);
-      setSoftwareUpdateOpen(false);
+      handleOperationLogOpenChange(true);
     } catch (err) {
       appendOperationLog(`安装更新失败: ${String(err)}`);
       setUpdateInstallError(String(err));
@@ -430,7 +421,7 @@ function App({
       updateInProgress.current = false;
       setUpdateInstalling(false);
     }
-  }, [appendOperationLog, availableUpdate, handleOperationLogOpenChange]);
+  }, [appendOperationLog, availableUpdate, handleOperationLogOpenChange, handleUpdateLogOpenChange]);
 
   useEffect(() => {
     const listenerGeneration = ++automationListenerGenerationRef.current;
@@ -1401,14 +1392,17 @@ function App({
         onThemeChange={onThemeChange}
         operationLogs={operationLogs}
         servants={servants}
-        operationLogOpen={operationLogOpen}
+        operationLogOpen={bottomPanel === "operationLog"}
         onOperationLogOpenChange={handleOperationLogOpenChange}
         battleRunStatus={battleRunStatus}
         battleDailyStatistics={battleDailyStatistics}
-        battleRunStatusOpen={battleRunStatusOpen}
+        battleRunStatusOpen={bottomPanel === "runStatus"}
         onBattleRunStatusOpenChange={handleBattleRunStatusOpenChange}
         onStopBattle={handleStopBattle}
-        updateAvailable={availableUpdate != null}
+        availableUpdate={availableUpdate}
+        updateLogOpen={bottomPanel === "updateLog"}
+        onUpdateLogOpenChange={handleUpdateLogOpenChange}
+        updateInstallError={updateInstallError}
         updateChecking={updateChecking}
         updateInstalling={updateInstalling}
         updateProgressText={updateProgressText}
@@ -1431,16 +1425,6 @@ function App({
         onOpenChange={setSelfCheckOpen}
       />
       {deviceResolutionDialog}
-      <SoftwareUpdateDialog
-        open={softwareUpdateOpen}
-        currentVersion={availableUpdate?.currentVersion ?? null}
-        version={availableUpdate?.version ?? null}
-        installing={updateInstalling}
-        progressText={updateProgressText}
-        error={updateInstallError}
-        onOpenChange={setSoftwareUpdateOpen}
-        onInstall={handleInstallUpdate}
-      />
     </Flex>
   );
 }

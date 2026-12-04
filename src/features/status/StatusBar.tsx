@@ -1,3 +1,5 @@
+import type { Update } from "@tauri-apps/plugin-updater";
+import { UpdateLogPanel } from "./UpdateLogPanel";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Avatar, Box, Flex, Text, Popover, Button, Spinner, Checkbox, IconButton, Dialog, TextField } from "@radix-ui/themes";
 import {
@@ -10,6 +12,7 @@ import {
   SunIcon,
   Cross1Icon,
   ClockIcon,
+  ReaderIcon,
 } from "@radix-ui/react-icons";
 import { convertFileSrc, invoke, listen } from "../../tauri";
 import type {
@@ -602,7 +605,10 @@ interface StatusBarProps {
   battleRunStatusOpen?: boolean;
   onBattleRunStatusOpenChange?: (open: boolean) => void;
   onStopBattle?: () => void;
-  updateAvailable?: boolean;
+  availableUpdate?: Pick<Update, "version" | "currentVersion" | "body"> | null;
+  updateLogOpen?: boolean;
+  onUpdateLogOpenChange?: (open: boolean) => void;
+  updateInstallError?: string | null;
   updateChecking?: boolean;
   updateInstalling?: boolean;
   updateProgressText?: string | null;
@@ -627,7 +633,10 @@ export function StatusBar({
   battleRunStatusOpen = false,
   onBattleRunStatusOpenChange,
   onStopBattle,
-  updateAvailable = false,
+  availableUpdate,
+  updateLogOpen = false,
+  onUpdateLogOpenChange,
+  updateInstallError,
   updateChecking = false,
   updateInstalling = false,
   updateProgressText,
@@ -1127,6 +1136,15 @@ export function StatusBar({
           onClose={() => onBattleRunStatusOpenChange?.(false)}
         />
       )}
+      {availableUpdate && updateLogOpen && (
+        <UpdateLogPanel
+          version={availableUpdate.version}
+          currentVersion={availableUpdate.currentVersion}
+          notes={availableUpdate.body}
+          error={updateInstallError}
+          onClose={() => onUpdateLogOpenChange?.(false)}
+        />
+      )}
       <Flex className="status-bar" align="center" justify="between">
         <Flex align="center">
           <ProfileMenu onOpenSettings={onOpenSettings} settingsDisabled={navigationDisabled} />
@@ -1161,10 +1179,24 @@ export function StatusBar({
                 : ""}
             </Text>
           </Button>
+          {availableUpdate && (
+            <Button
+              type="button"
+              size="1"
+              variant="solid"
+              color="gray"
+              className="status-log-btn"
+              aria-pressed={updateLogOpen}
+              onClick={() => onUpdateLogOpenChange?.(!updateLogOpen)}
+            >
+              <ReaderIcon width={14} height={14} />
+              <Text size="1">更新日志</Text>
+            </Button>
+          )}
         </Flex>
 
         <Flex align="center" justify="end" gap="1">
-          {updateAvailable && (
+          {availableUpdate && (
             <Button
               type="button"
               size="1"

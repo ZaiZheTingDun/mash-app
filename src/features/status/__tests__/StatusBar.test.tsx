@@ -1145,7 +1145,7 @@ describe("StatusBar", () => {
     expect(screen.getByText("本地滚动诊断")).toBeInTheDocument();
   });
 
-  it("shows the update action in the operation log header when an update is available", async () => {
+  it("shows the update action in the status bar when an update is available", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
@@ -1157,7 +1157,7 @@ describe("StatusBar", () => {
     renderWithTheme(
       <StatusBar
         operationLogOpen
-        updateAvailable
+        availableUpdate={{ version: "2.0.0", currentVersion: "1.0.0" }}
         onInstallUpdate={onInstallUpdate}
       />
     );

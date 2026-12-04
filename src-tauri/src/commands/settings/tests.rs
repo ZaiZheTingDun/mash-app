@@ -333,3 +333,58 @@ fn ap_recovery_wait_requires_at_least_500_ms_and_rejects_excessive_waits() {
         );
     }
 }
+
+#[test]
+fn update_notes_show_only_versions_after_the_installed_version_through_the_target() {
+    let history = serde_json::json!({
+        "0.35.0": "未来版本",
+        "0.34.0": "目标版本的重复记录",
+        "0.33.0": "较新的中间版本",
+        "0.32.0": "较旧的中间版本",
+        "0.31.0": "当前版本",
+        "0.30.0": "更早版本"
+    });
+
+    assert_eq!(
+        update_notes::format_update_notes("0.31.0", "0.34.0", Some("目标版本"), &history)
+            .as_deref(),
+        Some("v0.34.0\n\n目标版本\n\nv0.33.0\n\n较新的中间版本\n\nv0.32.0\n\n较旧的中间版本")
+    );
+    assert_eq!(
+        update_notes::format_update_notes("0.33.0", "0.34.0", Some("目标版本"), &history)
+            .as_deref(),
+        Some("目标版本")
+    );
+}
+
+#[test]
+fn update_notes_keep_valid_history_and_fall_back_for_older_feeds() {
+    let history = serde_json::json!({
+        "0.34.0-beta.2": "之前的 Beta",
+        "0.34.0-beta.10": "中间 Beta",
+        "0.34.0-beta.11": false,
+        "0.34.0": "未来正式版",
+        "unknown": "无效版本"
+    });
+
+    assert_eq!(
+        update_notes::format_update_notes(
+            "0.34.0-beta.2",
+            "0.34.0-beta.12",
+            Some("Mash 0.34.0-beta.12"),
+            &history,
+        )
+        .as_deref(),
+        Some("v0.34.0-beta.10\n\n中间 Beta")
+    );
+    assert_eq!(
+        update_notes::format_update_notes(
+            "0.31.0",
+            "0.34.0",
+            Some("旧清单中的目标版本"),
+            &serde_json::Value::Null,
+        )
+        .as_deref(),
+        Some("旧清单中的目标版本")
+    );
+}

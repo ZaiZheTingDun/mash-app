@@ -1,3 +1,4 @@
+import { releaseNotes } from "../release-notes.mjs";
 import { platforms } from "../release-artifacts.mjs";
 import { compareVersions } from "../updater-manifest.mjs";
 import {
@@ -32,25 +33,6 @@ export function codeDigest(ref) {
   const tree = gitCommand("ls-tree", "-r", ref, "--", "sidecar/cv-code/mash_cv");
   const entries = tree.split("\n").filter(isPackagedCodeEntry);
   return hashBytes(entries.join("\n"));
-}
-
-export function releaseNotes(changelog, version) {
-  const lines = changelog.split(/\r?\n/);
-  let start = lines.findIndex((line) => line.startsWith(`## v${version} - `));
-  if (start < 0) {
-    start = lines.findIndex((line) => line === "## 未发布");
-  }
-  if (start < 0) {
-    return "";
-  }
-  let end = lines.findIndex((line, index) => index > start && line.startsWith("## "));
-  if (end < 0) {
-    end = lines.length;
-  }
-  return lines
-    .slice(start + 1, end)
-    .join("\n")
-    .trim();
 }
 
 function readVersionValue(toml, section, key) {
