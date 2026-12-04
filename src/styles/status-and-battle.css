@@ -77,6 +77,49 @@
   line-height: 2.3;
 }
 
+.update-log-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 24px 22px;
+}
+
+.update-log-notes {
+  margin-top: var(--space-3);
+  max-width: 90ch;
+  color: var(--gray-12);
+  font-size: var(--font-size-2);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.update-log-notes > :where(p, h3, ul, ol) {
+  margin: 0 0 var(--space-2);
+}
+
+.update-log-notes :where(ul, ol) {
+  padding-inline-start: var(--space-4);
+}
+
+.update-log-notes li::marker {
+  color: var(--accent-11);
+}
+
+.update-log-notes li > :where(ul, ol) {
+  margin: 0;
+}
+
+.update-log-notes h3 {
+  color: var(--gray-11);
+}
+
+.update-log-version.rt-Heading {
+  padding: var(--space-2) 0;
+  margin: var(--space-4) 0 var(--space-2);
+  border-top: 1px solid var(--fgo-surface-border);
+  color: var(--accent-11);
+}
+
 .operation-log-placeholder {
   color: var(--gray-9);
 }

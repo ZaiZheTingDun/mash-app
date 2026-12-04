@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { digest } from "../release-artifacts.mjs";
 import { runCommand, gitCommand, resolveTagCommit, hashBytes, releaseTag } from "./common.mjs";
-import { releaseNotes } from "./plan.mjs";
+import { releaseNotes } from "../release-notes.mjs";
 
 export function publishTags(receipt) {
   const tags = [{ name: releaseTag(receipt.plan), commit: receipt.releaseSha }];

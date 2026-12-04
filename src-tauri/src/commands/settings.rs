@@ -602,6 +602,7 @@ pub(crate) async fn run_startup_migration(
 }
 
 mod debug_settings;
+mod update_notes;
 pub(crate) use debug_settings::*;
 mod touch_control;
 pub(crate) use touch_control::*;
@@ -658,6 +659,12 @@ pub(crate) async fn check_application_update(
     Ok(update.map(|update| ApplicationUpdateMetadata {
         current_version: update.current_version.clone(),
         version: update.version.clone(),
+        body: update_notes::format_update_notes(
+            &update.current_version,
+            &update.version,
+            update.body.as_deref(),
+            &update.raw_json["releaseHistory"],
+        ),
         raw_json: update.raw_json.clone(),
         rid: webview.resources_table().add(update),
     }))
@@ -669,6 +676,8 @@ pub(crate) struct ApplicationUpdateMetadata {
     rid: tauri::ResourceId,
     current_version: String,
     version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<String>,
     raw_json: serde_json::Value,
 }
 

@@ -3,11 +3,11 @@ import { fileURLToPath } from "node:url";
 import { runReleaseCommand } from "./app-release/cli.mjs";
 
 export { metadataFiles } from "./app-release/common.mjs";
+export { releaseNotes } from "./release-notes.mjs";
 
 export {
   planDigest,
   codeDigest,
-  releaseNotes,
   createPlan,
   validatePlan,
   summary,
