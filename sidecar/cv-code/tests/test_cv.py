@@ -3906,6 +3906,59 @@ def test_find_supports_reads_grand_rows_with_and_without_friend_message(size, mo
         assert row["scoreAnchor"] is not None
 
 
+@pytest.mark.parametrize(
+    ("server", "shift", "name", "np_name"),
+    [
+        ("CN", 210, "雨之魔女梣", "圣剑遥远梦之遗痕"),
+        ("JP", 225, "教えて！シエル先生", "第七聖典"),
+    ],
+)
+def test_find_supports_keeps_fast_ocr_with_bottom_row_cut_off(
+    server, shift, name, np_name, monkeypatch
+):
+    import mash_cv.cv as cv
+
+    cv._set_server(server)
+    servers = Path(_REPO_ROOT) / "src-tauri/resources/servers"
+    cv._load_templates(str(servers / "shared/templates"), key_prefix="shared")
+    cv._load_templates(str(servers / server.lower() / "templates"), append=True)
+    if server == "CN":
+        panels = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "cn_grand_text_panels.png"))
+        assert panels is not None
+        image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        image[479:1005, 522:1772] = panels
+    else:
+        image = cv2.imread(
+            os.path.join(_TEST_SCREENSHOTS_DIR, "support_score_grand_jp_9_15_5_8.png")
+        )
+        assert image is not None
+        image = cv2.resize(image, (1920, 1080), interpolation=cv2.INTER_AREA)
+    scrolled = np.zeros_like(image)
+    scrolled[shift:] = image[:-shift]
+
+    def unexpected_fallback(_ocr, _crop):
+        pytest.fail("the complete upper row should use the fast OCR path")
+
+    monkeypatch.setattr(cv, "_support_full_list_ocr", unexpected_fallback)
+    result = cv._find_supports(
+        scrolled,
+        cv.SUPPORT_LIST_REGION,
+        name,
+        [np_name],
+        cv.SUPPORT_NAME_THRESHOLD,
+        cv.SUPPORT_NP_THRESHOLD,
+        cv.SUPPORT_ROW_PAIR_DY,
+        require_np_match=True,
+    )
+    anchors = result["diagnostics"]["confirmButtonAnchors"]
+    assert len(anchors) == 2 and anchors[-1]["y"] > 0.9
+    assert len(result["supports"]) == 1, result["diagnostics"]
+    row = result["supports"][0]
+    assert row["nameMatchedName"] == name
+    assert row["npMatchedName"] == np_name
+    assert row["scoreAnchor"]["y"] == anchors[0]["y"]
+
+
 def test_support_text_right_trim_removes_blank_tail_but_keeps_final_glyph_padding():
     import mash_cv.cv as cv
 
@@ -3957,6 +4010,14 @@ def test_find_supports_falls_back_to_full_list_ocr_after_anchor_miss(monkeypatch
     if panel_visible:
         img[281:397, 270:640] = (170, 140, 110)
     anchors = [{"x": 0.85, "y": 0.20, "w": 0.07, "h": 0.06}]
+    panel_probes = []
+    probe_panel = cv._support_text_panel_position
+
+    def count_panel_probe(image, anchor_y):
+        panel_probes.append(anchor_y)
+        return probe_panel(image, anchor_y)
+
+    monkeypatch.setattr(cv, "_support_text_panel_position", count_panel_probe)
     monkeypatch.setattr(cv, "_get_ocr", lambda: ocr)
     monkeypatch.setattr(
         cv, "_support_find_confirm_button_anchors", lambda _img: anchors
@@ -3981,6 +4042,7 @@ def test_find_supports_falls_back_to_full_list_ocr_after_anchor_miss(monkeypatch
     assert len(result["supports"]) == 1
     assert ocr.full_list_calls == 1
     assert ocr.recognizer_calls == int(panel_visible)
+    assert panel_probes == [anchors[0]["y"]]
 
 
 def test_find_supports_name_only_fallback_uses_overwrite_name_alias(monkeypatch):
@@ -5826,6 +5888,25 @@ class TestGrandBondDecorationIcons:
             check["regionKind"] == "inset" and check["selected"]
             for check in result["artworkChecks"]
         ), result
+
+        full = next(
+            check for check in result["artworkChecks"]
+            if check["regionKind"] == "full" and check["variant"] == "full"
+        )
+        assert result["fullGateScore"] == full["score"]
+        strict = _verify_support_ce(
+            img,
+            region,
+            os.path.join(_SUPPORT_FIXTURES_DIR, "ce_1893_card.png"),
+            0.70,
+            mlb_required=True,
+            grand_bond_ce_mode="bondNp",
+            full_gate_threshold=(full["score"] + result["score"]) / 2,
+        )
+        selected = next(check for check in strict["artworkChecks"] if check["selected"])
+        assert selected["regionKind"] == "full", strict
+        assert strict["fullGateScore"] == full["score"]
+        assert not strict["fullGatePassed"] and not strict["passed"], strict
 
         wrong = _verify_support_ce(
             img,
