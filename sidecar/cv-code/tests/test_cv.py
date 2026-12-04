@@ -3837,8 +3837,6 @@ def test_find_supports_uses_anchor_row_recognition_without_full_detector(monkeyp
 
         def text_recognizer(self, crops):
             assert len(crops) == 3
-            assert crops[1].shape == (55, 343, 3)
-            assert crops[2].shape == (60, 368, 3)
             return [
                 ("Lv.100/100", 0.99),
                 ("阿尔托莉雅·Caster", 0.98),
@@ -3846,6 +3844,7 @@ def test_find_supports_uses_anchor_row_recognition_without_full_detector(monkeyp
             ], None
 
     img = np.zeros((1000, 1000, 3), dtype=np.uint8)
+    img[281:397, 270:640] = (170, 140, 110)
     anchors = [{"x": 0.85, "y": 0.20, "w": 0.07, "h": 0.06}]
     ocr = FakeOcr()
     monkeypatch.setattr(cv, "_get_ocr", lambda: ocr)
@@ -3873,17 +3872,38 @@ def test_find_supports_uses_anchor_row_recognition_without_full_detector(monkeyp
     assert result["diagnostics"]["fragmentCount"] == 3
 
 
-def test_support_text_regions_keep_name_edge_and_include_np_level_tail():
+@pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440)])
+def test_find_supports_reads_grand_rows_with_and_without_friend_message(size, monkeypatch):
     import mash_cv.cv as cv
 
-    assert cv.SUPPORT_ROW_NAME_REGION_X == pytest.approx(0.272)
-    assert cv.SUPPORT_ROW_NAME_REGION_X + cv.SUPPORT_ROW_NAME_REGION_W == pytest.approx(
-        0.615
-    )
-    assert cv.SUPPORT_ROW_NP_REGION_X == pytest.approx(0.272)
-    assert cv.SUPPORT_ROW_NP_REGION_X + cv.SUPPORT_ROW_NP_REGION_W == pytest.approx(
-        0.640
-    )
+    cv._set_server("CN")
+    _load_cn_support_templates()
+    panels = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "cn_grand_text_panels.png"))
+    assert panels is not None
+    image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    image[479:1005, 522:1772] = panels
+    image = cv2.resize(image, size, interpolation=cv2.INTER_LINEAR)
+
+    def unexpected_fallback(_ocr, _crop):
+        pytest.fail("the two visible panels should both use the fast OCR path")
+
+    monkeypatch.setattr(cv, "_support_full_list_ocr", unexpected_fallback)
+    for name, np_level in (("雨之魔女梣", 5), ("救世主梣", 1)):
+        result = cv._find_supports(
+            image,
+            cv.SUPPORT_LIST_REGION,
+            name,
+            ["圣剑遥远梦之遗痕"],
+            cv.SUPPORT_NAME_THRESHOLD,
+            cv.SUPPORT_NP_THRESHOLD,
+            cv.SUPPORT_ROW_PAIR_DY,
+            require_np_match=True,
+        )
+        assert len(result["supports"]) == 1, result["diagnostics"]
+        row = result["supports"][0]
+        assert cv._normalize_support_name_text(row["nameText"]) == name
+        assert row["npText"].endswith(f"圣剑遥远梦之遗痕等级{np_level}")
+        assert row["scoreAnchor"] is not None
 
 
 def test_support_text_right_trim_removes_blank_tail_but_keeps_final_glyph_padding():
@@ -3909,12 +3929,14 @@ def test_support_text_right_trim_keeps_uncertain_or_full_width_content():
     assert cv._support_trim_text_right(long_text).shape == long_text.shape
 
 
-def test_find_supports_retries_full_list_ocr_when_enabled_after_anchor_miss(monkeypatch):
+@pytest.mark.parametrize("panel_visible", [True, False])
+def test_find_supports_falls_back_to_full_list_ocr_after_anchor_miss(monkeypatch, panel_visible):
     import mash_cv.cv as cv
 
     class FakeOcr:
         def __init__(self):
             self.full_list_calls = 0
+            self.recognizer_calls = 0
 
         def __call__(self, _crop):
             self.full_list_calls += 1
@@ -3927,10 +3949,13 @@ def test_find_supports_retries_full_list_ocr_when_enabled_after_anchor_miss(monk
             )
 
         def text_recognizer(self, _crops):
+            self.recognizer_calls += 1
             return [("unrelated", 0.98), ("still unrelated", 0.97)], None
 
     ocr = FakeOcr()
     img = np.zeros((1000, 1000, 3), dtype=np.uint8)
+    if panel_visible:
+        img[281:397, 270:640] = (170, 140, 110)
     anchors = [{"x": 0.85, "y": 0.20, "w": 0.07, "h": 0.06}]
     monkeypatch.setattr(cv, "_get_ocr", lambda: ocr)
     monkeypatch.setattr(
@@ -3950,11 +3975,12 @@ def test_find_supports_retries_full_list_ocr_when_enabled_after_anchor_miss(monk
         0.7,
         0.7,
         0.2,
-        support_full_list_ocr_fallback=True,
+        support_full_list_ocr_fallback=panel_visible,
     )
 
     assert len(result["supports"]) == 1
     assert ocr.full_list_calls == 1
+    assert ocr.recognizer_calls == int(panel_visible)
 
 
 def test_find_supports_name_only_fallback_uses_overwrite_name_alias(monkeypatch):

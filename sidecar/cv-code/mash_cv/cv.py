@@ -390,26 +390,23 @@ SUPPORT_NP_BELOW_NAME_MIN_DY = 0.005
 SUPPORT_NAME_THRESHOLD = 0.65
 SUPPORT_NP_THRESHOLD = 0.65
 
-# Once the row's right-side confirmation button is located, the servant name
-# and Noble Phantasm name occupy stable horizontal strips relative to that
-# anchor. Feeding those strips directly to RapidOCR's recognition model avoids
-# running the much heavier text detector over the full support list. Values are
-# normalized to the full frame; Y offsets are anchor-top -> text-strip-top.
-# CN and JP align the actual servant value at the same column, but the
-# longer JP ``サーヴァント`` label reaches farther right. Start after that
-# label while leaving enough leading context for narrow Latin initials, and
-# preserve the previous 0.615 right edge for unusually long servant names.
-SUPPORT_ROW_NAME_REGION_X = 0.272
-SUPPORT_ROW_NAME_REGION_W = 0.343
-SUPPORT_ROW_NAME_REGION_DY = 0.085
-SUPPORT_ROW_NAME_REGION_H = 0.055
-# Skip the NP icon while extending through the trailing NP-level digit. Long
-# localized NP names can place ``Lv.5`` / ``等级5`` just past the old 0.620
-# edge, while 0.640 still stops before the right-side skill panel.
-SUPPORT_ROW_NP_REGION_X = 0.272
-SUPPORT_ROW_NP_REGION_W = 0.368
-SUPPORT_ROW_NP_REGION_DY = 0.135
-SUPPORT_ROW_NP_REGION_H = 0.060
+# The blue name/NP panel moves within the row when a friend message is shown.
+# Search near the button-relative position, then measure the text strips from
+# the panel itself. Values are normalized to the full frame.
+SUPPORT_TEXT_PANEL_SEARCH_TOP_DY = 0.072
+SUPPORT_TEXT_PANEL_SEARCH_BOTTOM_DY = 0.130
+SUPPORT_TEXT_PANEL_PROBE_X = (0.580, 0.630)
+SUPPORT_TEXT_PANEL_MIN_BLUE_HEIGHT = 0.012
+SUPPORT_TEXT_PANEL_DEFAULT_TOP_DY = 0.081
+SUPPORT_TEXT_X = 0.272
+SUPPORT_GRAND_TEXT_X = 0.300
+SUPPORT_ROW_NAME_REGION_RIGHT = 0.615
+SUPPORT_ROW_NAME_REGION_DY = 0.009
+SUPPORT_ROW_NAME_REGION_H = 0.048
+# The NP strip includes the trailing Lv. / 等级 before the skill panel.
+SUPPORT_ROW_NP_REGION_RIGHT = 0.640
+SUPPORT_ROW_NP_REGION_DY = 0.057
+SUPPORT_ROW_NP_REGION_H = 0.050
 # The servant's current level is rendered above the portrait, to the left of
 # the name/NP strips. The y-position is derived from the matched name row so
 # it remains valid after scrolling.
@@ -4998,10 +4995,67 @@ def _support_trim_text_right(crop: np.ndarray) -> np.ndarray:
     return crop[:, :trimmed_width]
 
 
+def _support_text_panel_position(
+    img: np.ndarray, anchor_y: float
+) -> tuple[float, float] | None:
+    """Find the top of the blue panel and choose the left edge for its strips."""
+    h, w = img.shape[:2]
+    if img.ndim != 3:
+        return None
+
+    y0 = max(0, round((anchor_y + SUPPORT_TEXT_PANEL_SEARCH_TOP_DY) * h))
+    min_height = max(1, round(SUPPORT_TEXT_PANEL_MIN_BLUE_HEIGHT * h))
+    y1 = min(h, round((anchor_y + SUPPORT_TEXT_PANEL_SEARCH_BOTTOM_DY) * h) + min_height)
+    x0, x1 = (round(fraction * w) for fraction in SUPPORT_TEXT_PANEL_PROBE_X)
+    probe = img[y0:y1, x0:x1]
+    if probe.shape[0] < min_height or probe.shape[1] == 0:
+        return None
+
+    # The right side of the panel has room outside most names and lies to
+    # the left of the skill icons. Require a continuous band of blue rows.
+    blue = probe[:, :, 0].astype(np.int16) - probe[:, :, 2] >= 30
+    blue_rows = np.mean(blue, axis=1) >= 0.8
+    runs = np.convolve(
+        blue_rows.astype(np.int16), np.ones(min_height, dtype=np.int16), mode="valid"
+    )
+    panel_starts = np.flatnonzero(runs == min_height)
+    if not panel_starts.size:
+        return None
+
+    top = y0 + int(panel_starts[0])
+    # On a Grand row this strip crosses the panel's left bevel, next to the
+    # CE thumbnails. Ordinary rows have solid blue here and start text earlier.
+    edge_x = round(SUPPORT_GRAND_TEXT_X * w)
+    edge_w = max(1, round(0.004 * w))
+    bevel = img[top + min_height // 3 : top + min_height, edge_x : edge_x + edge_w]
+    solid_blue = bevel.size > 0 and (
+        np.median(bevel[:, :, 0].astype(np.int16) - bevel[:, :, 2]) >= 60
+    )
+    return top / h, SUPPORT_TEXT_X if solid_blue else SUPPORT_GRAND_TEXT_X
+
+
+def _support_row_text_regions(panel_top: float, text_x: float) -> tuple[dict, dict]:
+    return (
+        {
+            "x": text_x,
+            "y": panel_top + SUPPORT_ROW_NAME_REGION_DY,
+            "w": SUPPORT_ROW_NAME_REGION_RIGHT - text_x,
+            "h": SUPPORT_ROW_NAME_REGION_H,
+        },
+        {
+            "x": text_x,
+            "y": panel_top + SUPPORT_ROW_NP_REGION_DY,
+            "w": SUPPORT_ROW_NP_REGION_RIGHT - text_x,
+            "h": SUPPORT_ROW_NP_REGION_H,
+        },
+    )
+
+
 def _support_recognize_anchor_rows(
     img: np.ndarray,
     ocr: Any,
     confirm_anchors: list[dict],
+    text_panels: list[tuple[float, float] | None],
     *,
     crop_origin: tuple[int, int],
 ) -> list[tuple[list[list[float]], str, float]]:
@@ -5024,8 +5078,14 @@ def _support_recognize_anchor_rows(
         return []
 
     jobs: list[tuple[np.ndarray, tuple[int, int, int, int]]] = []
-    for anchor in confirm_anchors:
+    for anchor, panel in zip(confirm_anchors, text_panels, strict=True):
         anchor_y = float(anchor.get("y", 0.0))
+        if panel is None:
+            if anchor_y + SUPPORT_TEXT_PANEL_SEARCH_TOP_DY >= 1.0:
+                # The button is visible, but its text panel is below the frame.
+                continue
+            return []
+        name_region, np_region = _support_row_text_regions(*panel)
         regions = (
             (
                 {
@@ -5036,24 +5096,8 @@ def _support_recognize_anchor_rows(
                 },
                 False,
             ),
-            (
-                {
-                    "x": SUPPORT_ROW_NAME_REGION_X,
-                    "y": anchor_y + SUPPORT_ROW_NAME_REGION_DY,
-                    "w": SUPPORT_ROW_NAME_REGION_W,
-                    "h": SUPPORT_ROW_NAME_REGION_H,
-                },
-                True,
-            ),
-            (
-                {
-                    "x": SUPPORT_ROW_NP_REGION_X,
-                    "y": anchor_y + SUPPORT_ROW_NP_REGION_DY,
-                    "w": SUPPORT_ROW_NP_REGION_W,
-                    "h": SUPPORT_ROW_NP_REGION_H,
-                },
-                True,
-            ),
+            (name_region, True),
+            (np_region, True),
         )
         for region, trim_text_right in regions:
             x0 = max(0, min(w, int(round(float(region["x"]) * w))))
@@ -5245,6 +5289,10 @@ def _find_supports(
             "error": "RapidOCR not available",
         }
 
+    text_panels = [
+        _support_text_panel_position(img, float(anchor["y"]))
+        for anchor in confirm_anchors
+    ]
     used_anchor_row_ocr = False
     if _force_full_list_ocr:
         # Shape/template anchor detection can be unavailable on old resource
@@ -5257,6 +5305,7 @@ def _find_supports(
             img,
             ocr,
             confirm_anchors,
+            text_panels,
             crop_origin=(rx, ry),
         )
         used_anchor_row_ocr = bool(raw)
@@ -5390,10 +5439,13 @@ def _find_supports(
         # without applying a servant-name or NP-name filter; the runner can
         # then use the equipped CE as the sole selection requirement.
         rows: list[dict] = []
-        for anchor in confirm_anchors:
+        for anchor, panel in zip(confirm_anchors, text_panels, strict=True):
             anchor_y = float(anchor.get("y", 0.0))
-            name_center = anchor_y + SUPPORT_ROW_NAME_REGION_DY + SUPPORT_ROW_NAME_REGION_H / 2.0
-            np_center = anchor_y + SUPPORT_ROW_NP_REGION_DY + SUPPORT_ROW_NP_REGION_H / 2.0
+            if panel is None:
+                panel = (anchor_y + SUPPORT_TEXT_PANEL_DEFAULT_TOP_DY, SUPPORT_TEXT_X)
+            default_name, default_np = _support_row_text_regions(*panel)
+            name_center = default_name["y"] + default_name["h"] / 2.0
+            np_center = default_np["y"] + default_np["h"] / 2.0
             name_fragment = min(
                 fragments,
                 key=lambda item: abs(
@@ -5423,22 +5475,12 @@ def _find_supports(
             name_region = (
                 name_fragment["region"]
                 if name_fragment is not None
-                else {
-                    "x": SUPPORT_ROW_NAME_REGION_X,
-                    "y": anchor_y + SUPPORT_ROW_NAME_REGION_DY,
-                    "w": SUPPORT_ROW_NAME_REGION_W,
-                    "h": SUPPORT_ROW_NAME_REGION_H,
-                }
+                else default_name
             )
             np_region = (
                 np_fragment["region"]
                 if np_fragment is not None
-                else {
-                    "x": SUPPORT_ROW_NP_REGION_X,
-                    "y": anchor_y + SUPPORT_ROW_NP_REGION_DY,
-                    "w": SUPPORT_ROW_NP_REGION_W,
-                    "h": SUPPORT_ROW_NP_REGION_H,
-                }
+                else default_np
             )
             y0 = min(float(name_region["y"]), float(np_region["y"]))
             y1 = max(
