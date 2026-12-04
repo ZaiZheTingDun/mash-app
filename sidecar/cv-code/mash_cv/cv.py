@@ -390,26 +390,23 @@ SUPPORT_NP_BELOW_NAME_MIN_DY = 0.005
 SUPPORT_NAME_THRESHOLD = 0.65
 SUPPORT_NP_THRESHOLD = 0.65
 
-# Once the row's right-side confirmation button is located, the servant name
-# and Noble Phantasm name occupy stable horizontal strips relative to that
-# anchor. Feeding those strips directly to RapidOCR's recognition model avoids
-# running the much heavier text detector over the full support list. Values are
-# normalized to the full frame; Y offsets are anchor-top -> text-strip-top.
-# CN and JP align the actual servant value at the same column, but the
-# longer JP ``サーヴァント`` label reaches farther right. Start after that
-# label while leaving enough leading context for narrow Latin initials, and
-# preserve the previous 0.615 right edge for unusually long servant names.
-SUPPORT_ROW_NAME_REGION_X = 0.272
-SUPPORT_ROW_NAME_REGION_W = 0.343
-SUPPORT_ROW_NAME_REGION_DY = 0.085
-SUPPORT_ROW_NAME_REGION_H = 0.055
-# Skip the NP icon while extending through the trailing NP-level digit. Long
-# localized NP names can place ``Lv.5`` / ``等级5`` just past the old 0.620
-# edge, while 0.640 still stops before the right-side skill panel.
-SUPPORT_ROW_NP_REGION_X = 0.272
-SUPPORT_ROW_NP_REGION_W = 0.368
-SUPPORT_ROW_NP_REGION_DY = 0.135
-SUPPORT_ROW_NP_REGION_H = 0.060
+# The blue name/NP panel moves within the row when a friend message is shown.
+# Search near the button-relative position, then measure the text strips from
+# the panel itself. Values are normalized to the full frame.
+SUPPORT_TEXT_PANEL_SEARCH_TOP_DY = 0.072
+SUPPORT_TEXT_PANEL_SEARCH_BOTTOM_DY = 0.130
+SUPPORT_TEXT_PANEL_PROBE_X = (0.580, 0.630)
+SUPPORT_TEXT_PANEL_MIN_BLUE_HEIGHT = 0.012
+SUPPORT_TEXT_PANEL_DEFAULT_TOP_DY = 0.081
+SUPPORT_TEXT_X = 0.272
+SUPPORT_GRAND_TEXT_X = 0.300
+SUPPORT_ROW_NAME_REGION_RIGHT = 0.615
+SUPPORT_ROW_NAME_REGION_DY = 0.009
+SUPPORT_ROW_NAME_REGION_H = 0.048
+# The NP strip includes the trailing Lv. / 等级 before the skill panel.
+SUPPORT_ROW_NP_REGION_RIGHT = 0.640
+SUPPORT_ROW_NP_REGION_DY = 0.057
+SUPPORT_ROW_NP_REGION_H = 0.050
 # The servant's current level is rendered above the portrait, to the left of
 # the name/NP strips. The y-position is derived from the matched name row so
 # it remains valid after scrolling.
@@ -4998,12 +4995,70 @@ def _support_trim_text_right(crop: np.ndarray) -> np.ndarray:
     return crop[:, :trimmed_width]
 
 
+def _support_text_panel_position(
+    img: np.ndarray, anchor_y: float
+) -> tuple[float, float] | None:
+    """Find the top of the blue panel and choose the left edge for its strips."""
+    h, w = img.shape[:2]
+    if img.ndim != 3:
+        return None
+
+    y0 = max(0, round((anchor_y + SUPPORT_TEXT_PANEL_SEARCH_TOP_DY) * h))
+    min_height = max(1, round(SUPPORT_TEXT_PANEL_MIN_BLUE_HEIGHT * h))
+    y1 = min(h, round((anchor_y + SUPPORT_TEXT_PANEL_SEARCH_BOTTOM_DY) * h) + min_height)
+    x0, x1 = (round(fraction * w) for fraction in SUPPORT_TEXT_PANEL_PROBE_X)
+    probe = img[y0:y1, x0:x1]
+    if probe.shape[0] < min_height or probe.shape[1] == 0:
+        return None
+
+    # The right side of the panel has room outside most names and lies to
+    # the left of the skill icons. Require a continuous band of blue rows.
+    blue = probe[:, :, 0].astype(np.int16) - probe[:, :, 2] >= 30
+    blue_rows = np.mean(blue, axis=1) >= 0.8
+    runs = np.convolve(
+        blue_rows.astype(np.int16), np.ones(min_height, dtype=np.int16), mode="valid"
+    )
+    panel_starts = np.flatnonzero(runs == min_height)
+    if not panel_starts.size:
+        return None
+
+    top = y0 + int(panel_starts[0])
+    # On a Grand row this strip crosses the panel's left bevel, next to the
+    # CE thumbnails. Ordinary rows have solid blue here and start text earlier.
+    edge_x = round(SUPPORT_GRAND_TEXT_X * w)
+    edge_w = max(1, round(0.004 * w))
+    bevel = img[top + min_height // 3 : top + min_height, edge_x : edge_x + edge_w]
+    solid_blue = bevel.size > 0 and (
+        np.median(bevel[:, :, 0].astype(np.int16) - bevel[:, :, 2]) >= 60
+    )
+    return top / h, SUPPORT_TEXT_X if solid_blue else SUPPORT_GRAND_TEXT_X
+
+
+def _support_row_text_regions(panel_top: float, text_x: float) -> tuple[dict, dict]:
+    return (
+        {
+            "x": text_x,
+            "y": panel_top + SUPPORT_ROW_NAME_REGION_DY,
+            "w": SUPPORT_ROW_NAME_REGION_RIGHT - text_x,
+            "h": SUPPORT_ROW_NAME_REGION_H,
+        },
+        {
+            "x": text_x,
+            "y": panel_top + SUPPORT_ROW_NP_REGION_DY,
+            "w": SUPPORT_ROW_NP_REGION_RIGHT - text_x,
+            "h": SUPPORT_ROW_NP_REGION_H,
+        },
+    )
+
+
 def _support_recognize_anchor_rows(
     img: np.ndarray,
     ocr: Any,
     confirm_anchors: list[dict],
+    text_panels: list[tuple[float, float] | None],
     *,
     crop_origin: tuple[int, int],
+    list_bottom: int,
 ) -> list[tuple[list[list[float]], str, float]]:
     """Recognize support name/NP strips projected from row-button anchors.
 
@@ -5024,8 +5079,20 @@ def _support_recognize_anchor_rows(
         return []
 
     jobs: list[tuple[np.ndarray, tuple[int, int, int, int]]] = []
-    for anchor in confirm_anchors:
+    for anchor, panel in zip(confirm_anchors, text_panels, strict=True):
         anchor_y = float(anchor.get("y", 0.0))
+        if panel is None:
+            earliest_np_bottom = (
+                anchor_y + SUPPORT_TEXT_PANEL_SEARCH_TOP_DY
+                + SUPPORT_ROW_NP_REGION_DY + SUPPORT_ROW_NP_REGION_H
+            )
+            if round(earliest_np_bottom * h) > list_bottom:
+                # Even the highest plausible panel would be cut off here.
+                continue
+            return []
+        name_region, np_region = _support_row_text_regions(*panel)
+        if round((name_region["y"] + name_region["h"]) * h) > list_bottom:
+            continue
         regions = (
             (
                 {
@@ -5036,24 +5103,8 @@ def _support_recognize_anchor_rows(
                 },
                 False,
             ),
-            (
-                {
-                    "x": SUPPORT_ROW_NAME_REGION_X,
-                    "y": anchor_y + SUPPORT_ROW_NAME_REGION_DY,
-                    "w": SUPPORT_ROW_NAME_REGION_W,
-                    "h": SUPPORT_ROW_NAME_REGION_H,
-                },
-                True,
-            ),
-            (
-                {
-                    "x": SUPPORT_ROW_NP_REGION_X,
-                    "y": anchor_y + SUPPORT_ROW_NP_REGION_DY,
-                    "w": SUPPORT_ROW_NP_REGION_W,
-                    "h": SUPPORT_ROW_NP_REGION_H,
-                },
-                True,
-            ),
+            (name_region, True),
+            (np_region, True),
         )
         for region, trim_text_right in regions:
             x0 = max(0, min(w, int(round(float(region["x"]) * w))))
@@ -5065,14 +5116,8 @@ def _support_recognize_anchor_rows(
                     int(round((float(region["x"]) + float(region["w"])) * w)),
                 ),
             )
-            y1 = max(
-                y0,
-                min(
-                    h,
-                    int(round((float(region["y"]) + float(region["h"])) * h)),
-                ),
-            )
-            if x1 <= x0 or y1 <= y0:
+            y1 = round((float(region["y"]) + float(region["h"])) * h)
+            if x1 <= x0 or y1 <= y0 or y1 > list_bottom:
                 continue
             text_crop = img[y0:y1, x0:x1]
             if text_crop.size == 0:
@@ -5251,13 +5296,20 @@ def _find_supports(
         # bundles or unusual layouts. Preserve the proven whole-list detector
         # as a correctness fallback instead of turning those pages into an
         # unconditional miss.
+        text_panels = [None] * len(confirm_anchors)
         raw, _ = _support_full_list_ocr(ocr, crop)
     else:
+        text_panels = [
+            _support_text_panel_position(img, float(anchor["y"]))
+            for anchor in confirm_anchors
+        ]
         raw = _support_recognize_anchor_rows(
             img,
             ocr,
             confirm_anchors,
+            text_panels,
             crop_origin=(rx, ry),
+            list_bottom=ry + rh,
         )
         used_anchor_row_ocr = bool(raw)
         if not raw:
@@ -5288,9 +5340,7 @@ def _find_supports(
                 expected_names,
                 excluded_names,
                 require_np_match,
-                False,
-                True,
-                match_any_servant,
+                _force_full_list_ocr=True,
             )
         return result
 
@@ -5390,10 +5440,13 @@ def _find_supports(
         # without applying a servant-name or NP-name filter; the runner can
         # then use the equipped CE as the sole selection requirement.
         rows: list[dict] = []
-        for anchor in confirm_anchors:
+        for anchor, panel in zip(confirm_anchors, text_panels, strict=True):
             anchor_y = float(anchor.get("y", 0.0))
-            name_center = anchor_y + SUPPORT_ROW_NAME_REGION_DY + SUPPORT_ROW_NAME_REGION_H / 2.0
-            np_center = anchor_y + SUPPORT_ROW_NP_REGION_DY + SUPPORT_ROW_NP_REGION_H / 2.0
+            if panel is None:
+                panel = (anchor_y + SUPPORT_TEXT_PANEL_DEFAULT_TOP_DY, SUPPORT_TEXT_X)
+            default_name, default_np = _support_row_text_regions(*panel)
+            name_center = default_name["y"] + default_name["h"] / 2.0
+            np_center = default_np["y"] + default_np["h"] / 2.0
             name_fragment = min(
                 fragments,
                 key=lambda item: abs(
@@ -5423,22 +5476,12 @@ def _find_supports(
             name_region = (
                 name_fragment["region"]
                 if name_fragment is not None
-                else {
-                    "x": SUPPORT_ROW_NAME_REGION_X,
-                    "y": anchor_y + SUPPORT_ROW_NAME_REGION_DY,
-                    "w": SUPPORT_ROW_NAME_REGION_W,
-                    "h": SUPPORT_ROW_NAME_REGION_H,
-                }
+                else default_name
             )
             np_region = (
                 np_fragment["region"]
                 if np_fragment is not None
-                else {
-                    "x": SUPPORT_ROW_NP_REGION_X,
-                    "y": anchor_y + SUPPORT_ROW_NP_REGION_DY,
-                    "w": SUPPORT_ROW_NP_REGION_W,
-                    "h": SUPPORT_ROW_NP_REGION_H,
-                }
+                else default_np
             )
             y0 = min(float(name_region["y"]), float(np_region["y"]))
             y1 = max(
@@ -5465,7 +5508,7 @@ def _find_supports(
         _support_attach_score_anchors(img, rows, confirm_anchors)
         if include_support_details:
             _support_add_details(img, rows, fragments)
-        return fallback_to_full_list({"supports": rows, "diagnostics": diag})
+        return {"supports": rows, "diagnostics": diag}
 
     # Name-only fallback. We synthesize one row per above-threshold name
     # candidate (expanded horizontally to the full list region) instead
@@ -6619,12 +6662,9 @@ CE_FULL_ARTWORK_OCCLUSIONS = (
 # artwork search drives ``cv2.matchTemplate`` against bright outliers that
 # don't exist in ``card_ce.png`` and the correlation collapses to ~0.05
 # even when the asset and the on-screen thumbnail come from the same
-# source image. ``_verify_support_ce`` therefore tries this inset artwork
-# search when bond / bondNp mode is active. Some Grand-link rows already
-# align with the full slot, so bond mode scores both the inset and full
-# artwork regions and keeps the higher score. Icon checks still fan out
-# from the original (wider) region so the decoration overlays remain
-# inside their search windows.
+# source image. Bond mode searches the inset using both a smaller template
+# for narrow thumbnails and a crop at the original scale for full-width
+# thumbnails. Icon checks use the original slot so they can see the overlays.
 BOND_CE_ARTWORK_INSET_FRAC = 0.18
 
 # Even after the inset, the bond CE artwork match runs over a narrower
@@ -6781,12 +6821,9 @@ def _verify_support_ce(
     # correlation collapses (~0.05 even when the asset and the on-screen
     # thumbnail come from the same source image — see
     # ``src-tauri/assets/ces/1972/card_ce.png`` vs Iori's slot 1). For
-    # bond rows we therefore also try an inset artwork-search rect on each
-    # side so the search box matches the asset's aspect ratio. Other Grand
-    # link rows already align with the full slot; scoring both regions and
-    # taking the max keeps both layouts working. Icon checks below still
-    # receive the *original* (wider) ``region`` so the decoration overlays
-    # remain inside their search windows.
+    # bond rows we also search an inset artwork box that excludes these
+    # margins. Some Grand-link rows render artwork across the whole slot,
+    # so the inset must also be checked at the full-slot template scale.
     if bond_mode_active:
         inset_artwork_region = {
             "x": float(region["x"]) + float(region["w"]) * BOND_CE_ARTWORK_INSET_FRAC,
@@ -6794,9 +6831,13 @@ def _verify_support_ce(
             "w": float(region["w"]) * (1.0 - 2.0 * BOND_CE_ARTWORK_INSET_FRAC),
             "h": float(region["h"]),
         }
-        artwork_regions = [inset_artwork_region, region]
+        artwork_regions = [
+            ("inset_scaled", inset_artwork_region),
+            ("full", region),
+            ("inset", inset_artwork_region),
+        ]
     else:
-        artwork_regions = [region]
+        artwork_regions = [("full", region)]
 
     # Resize the template to match the on-screen icon's pixel size in the
     # **full** screenshot (not the crop), since the crop is sliced at
@@ -6817,15 +6858,11 @@ def _verify_support_ce(
     )
 
     artwork_checks: list[dict] = []
-    best_score: float | None = None
-    best_threshold = effective_base_threshold
-    best_margin: float | None = None
-    best_check_index: int | None = None
     last_error = "empty crop"
-    for artwork_region_index, artwork_region in enumerate(artwork_regions):
-        region_kind = (
-            "inset" if bond_mode_active and artwork_region_index == 0 else "full"
-        )
+    complete_artwork_scores: dict[str, float] = {}
+    effective_full_gate_threshold = float(full_gate_threshold)
+    artwork_templates = _ce_artwork_match_templates(tmpl)
+    for region_kind, artwork_region in artwork_regions:
         rx = max(0, int(round(float(artwork_region["x"]) * w)))
         ry = max(0, int(round(float(artwork_region["y"]) * h)))
         rw = max(1, min(int(round(float(artwork_region["w"]) * w)), w - rx))
@@ -6838,7 +6875,21 @@ def _verify_support_ce(
             cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
         )
 
-        for variant, base_tmpl in _ce_artwork_match_templates(tmpl):
+        region_templates = artwork_templates
+        if region_kind == "inset":
+            # Trim the same horizontal margins from the template as from the
+            # search box. Matching can still slide by the original slot's
+            # extra pixels, and the artwork keeps its rendered scale.
+            full_x = max(0, int(round(float(region["x"]) * w)))
+            full_w = max(1, min(int(round(float(region["w"]) * w)), w - full_x))
+            left = rx - full_x
+            right = full_x + full_w - (rx + rw)
+            end = tmpl.shape[1] - right
+            if left < 0 or right < 0 or end - left < 8:
+                continue
+            region_templates = [("center", tmpl[:, left:end])]
+
+        for variant, base_tmpl in region_templates:
             attempt_tmpl = base_tmpl
             attempt_threshold = effective_base_threshold
 
@@ -6846,7 +6897,7 @@ def _verify_support_ce(
             # SUPPORT_CE_OFFSET_IN_ROW), shrink the template proportionally so
             # matchTemplate can still run instead of failing outright. The score
             # will be lower in that case, surfacing the bad calibration.
-            if (
+            if region_kind != "inset" and (
                 attempt_tmpl.shape[0] > crop_gray.shape[0]
                 or attempt_tmpl.shape[1] > crop_gray.shape[1]
             ):
@@ -6892,8 +6943,8 @@ def _verify_support_ce(
                 res = cv2.matchTemplate(crop_gray, attempt_tmpl, cv2.TM_CCOEFF_NORMED)
             _, max_val, _, _ = cv2.minMaxLoc(res)
             score_candidate = float(max_val)
-            margin = score_candidate - attempt_threshold
-            check_index = len(artwork_checks)
+            if variant == "full":
+                complete_artwork_scores[region_kind] = score_candidate
             artwork_checks.append(
                 {
                     "variant": variant,
@@ -6904,13 +6955,28 @@ def _verify_support_ce(
                     "selected": False,
                 }
             )
-            if best_margin is None or margin > best_margin:
-                best_score = score_candidate
-                best_threshold = attempt_threshold
-                best_margin = margin
-                best_check_index = check_index
+    selected_check = None
+    full_gate_score = 0.0
+    full_gate_passed = False
+    for check in artwork_checks:
+        if "error" in check:
+            continue
+        is_inset = check["regionKind"] == "inset"
+        # The unscaled inset is part of the full-width artwork. Other
+        # partial templates use the complete artwork at their own scale.
+        gate_region = "full" if is_inset else check["regionKind"]
+        gate_score = complete_artwork_scores.get(gate_region, 0.0)
+        gate_passed = (
+            check["variant"] == "full" or gate_score >= effective_full_gate_threshold
+        )
+        if is_inset and not gate_passed:
+            continue
+        if selected_check is None or check["score"] > selected_check["score"]:
+            selected_check = check
+            full_gate_score = gate_score
+            full_gate_passed = gate_passed
 
-    if best_score is None:
+    if selected_check is None:
         return {
             "score": 0.0,
             "passed": False,
@@ -6919,31 +6985,11 @@ def _verify_support_ce(
             "artworkChecks": artwork_checks,
         }
 
-    score = best_score
-    if best_check_index is not None:
-        artwork_checks[best_check_index]["selected"] = True
-    selected_check = (
-        artwork_checks[best_check_index] if best_check_index is not None else None
-    )
+    score = selected_check["score"]
+    selected_check["selected"] = True
     icon_checks: list[dict] = []
-    effective_threshold = best_threshold
-    full_gate_passed = True
-    full_gate_score = score
-    effective_full_gate_threshold = float(full_gate_threshold)
-    if selected_check is not None and selected_check.get("variant") != "full":
-        selected_region_kind = selected_check.get("regionKind")
-        selected_full_score = next(
-            (
-                float(check["score"])
-                for check in artwork_checks
-                if check.get("variant") == "full"
-                and check.get("regionKind") == selected_region_kind
-            ),
-            0.0,
-        )
-        full_gate_score = selected_full_score
-        full_gate_passed = selected_full_score >= effective_full_gate_threshold
-    ce_passed = score >= effective_threshold and full_gate_passed
+    effective_threshold = selected_check["threshold"]
+    ce_passed = selected_check["passed"] and full_gate_passed
 
     if mlb_required:
         icon_checks.append(
