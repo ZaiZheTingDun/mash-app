@@ -6619,12 +6619,9 @@ CE_FULL_ARTWORK_OCCLUSIONS = (
 # artwork search drives ``cv2.matchTemplate`` against bright outliers that
 # don't exist in ``card_ce.png`` and the correlation collapses to ~0.05
 # even when the asset and the on-screen thumbnail come from the same
-# source image. ``_verify_support_ce`` therefore tries this inset artwork
-# search when bond / bondNp mode is active. Some Grand-link rows already
-# align with the full slot, so bond mode scores both the inset and full
-# artwork regions and keeps the higher score. Icon checks still fan out
-# from the original (wider) region so the decoration overlays remain
-# inside their search windows.
+# source image. Bond mode searches the inset using both a smaller template
+# for narrow thumbnails and a crop at the original scale for full-width
+# thumbnails. Icon checks use the original slot so they can see the overlays.
 BOND_CE_ARTWORK_INSET_FRAC = 0.18
 
 # Even after the inset, the bond CE artwork match runs over a narrower
@@ -6781,12 +6778,9 @@ def _verify_support_ce(
     # correlation collapses (~0.05 even when the asset and the on-screen
     # thumbnail come from the same source image — see
     # ``src-tauri/assets/ces/1972/card_ce.png`` vs Iori's slot 1). For
-    # bond rows we therefore also try an inset artwork-search rect on each
-    # side so the search box matches the asset's aspect ratio. Other Grand
-    # link rows already align with the full slot; scoring both regions and
-    # taking the max keeps both layouts working. Icon checks below still
-    # receive the *original* (wider) ``region`` so the decoration overlays
-    # remain inside their search windows.
+    # bond rows we also search an inset artwork box that excludes these
+    # margins. Some Grand-link rows render artwork across the whole slot,
+    # so the inset must also be checked at the full-slot template scale.
     if bond_mode_active:
         inset_artwork_region = {
             "x": float(region["x"]) + float(region["w"]) * BOND_CE_ARTWORK_INSET_FRAC,
@@ -6794,9 +6788,13 @@ def _verify_support_ce(
             "w": float(region["w"]) * (1.0 - 2.0 * BOND_CE_ARTWORK_INSET_FRAC),
             "h": float(region["h"]),
         }
-        artwork_regions = [inset_artwork_region, region]
+        artwork_regions = [
+            ("inset_scaled", inset_artwork_region),
+            ("full", region),
+            ("inset", inset_artwork_region),
+        ]
     else:
-        artwork_regions = [region]
+        artwork_regions = [("full", region)]
 
     # Resize the template to match the on-screen icon's pixel size in the
     # **full** screenshot (not the crop), since the crop is sliced at
@@ -6822,10 +6820,10 @@ def _verify_support_ce(
     best_margin: float | None = None
     best_check_index: int | None = None
     last_error = "empty crop"
-    for artwork_region_index, artwork_region in enumerate(artwork_regions):
-        region_kind = (
-            "inset" if bond_mode_active and artwork_region_index == 0 else "full"
-        )
+    full_region_artwork_score = 0.0
+    effective_full_gate_threshold = float(full_gate_threshold)
+    artwork_templates = _ce_artwork_match_templates(tmpl)
+    for region_kind, artwork_region in artwork_regions:
         rx = max(0, int(round(float(artwork_region["x"]) * w)))
         ry = max(0, int(round(float(artwork_region["y"]) * h)))
         rw = max(1, min(int(round(float(artwork_region["w"]) * w)), w - rx))
@@ -6838,7 +6836,21 @@ def _verify_support_ce(
             cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
         )
 
-        for variant, base_tmpl in _ce_artwork_match_templates(tmpl):
+        region_templates = artwork_templates
+        if region_kind == "inset":
+            # Trim the same horizontal margins from the template as from the
+            # search box. Matching can still slide by the original slot's
+            # extra pixels, and the artwork keeps its rendered scale.
+            full_x = max(0, int(round(float(region["x"]) * w)))
+            full_w = max(1, min(int(round(float(region["w"]) * w)), w - full_x))
+            left = rx - full_x
+            right = full_x + full_w - (rx + rw)
+            end = tmpl.shape[1] - right
+            if left < 0 or right < 0 or end - left < 8:
+                continue
+            region_templates = [("center", tmpl[:, left:end])]
+
+        for variant, base_tmpl in region_templates:
             attempt_tmpl = base_tmpl
             attempt_threshold = effective_base_threshold
 
@@ -6846,7 +6858,7 @@ def _verify_support_ce(
             # SUPPORT_CE_OFFSET_IN_ROW), shrink the template proportionally so
             # matchTemplate can still run instead of failing outright. The score
             # will be lower in that case, surfacing the bad calibration.
-            if (
+            if region_kind != "inset" and (
                 attempt_tmpl.shape[0] > crop_gray.shape[0]
                 or attempt_tmpl.shape[1] > crop_gray.shape[1]
             ):
@@ -6892,6 +6904,8 @@ def _verify_support_ce(
                 res = cv2.matchTemplate(crop_gray, attempt_tmpl, cv2.TM_CCOEFF_NORMED)
             _, max_val, _, _ = cv2.minMaxLoc(res)
             score_candidate = float(max_val)
+            if region_kind == "full" and variant == "full":
+                full_region_artwork_score = score_candidate
             margin = score_candidate - attempt_threshold
             check_index = len(artwork_checks)
             artwork_checks.append(
@@ -6904,6 +6918,10 @@ def _verify_support_ce(
                     "selected": False,
                 }
             )
+            # Like the other partial templates, the inset crop needs
+            # corroboration from the complete artwork at the same scale.
+            if region_kind == "inset" and full_region_artwork_score < effective_full_gate_threshold:
+                continue
             if best_margin is None or margin > best_margin:
                 best_score = score_candidate
                 best_threshold = attempt_threshold
@@ -6929,9 +6947,10 @@ def _verify_support_ce(
     effective_threshold = best_threshold
     full_gate_passed = True
     full_gate_score = score
-    effective_full_gate_threshold = float(full_gate_threshold)
     if selected_check is not None and selected_check.get("variant") != "full":
         selected_region_kind = selected_check.get("regionKind")
+        if selected_region_kind == "inset":
+            selected_region_kind = "full"
         selected_full_score = next(
             (
                 float(check["score"])

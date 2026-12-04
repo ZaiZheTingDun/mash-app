@@ -5773,6 +5773,44 @@ class TestGrandBondDecorationIcons:
         # width changed in some other server) is caught loudly.
         assert 0.15 <= BOND_CE_ARTWORK_INSET_FRAC <= 0.20
 
+    @pytest.mark.parametrize("frame_size", [(1920, 1080), (2560, 1440)])
+    def test_inset_matches_full_width_bond_artwork_at_rendered_scale(self, frame_size):
+        from mash_cv.cv import _verify_support_ce
+
+        frame_w, frame_h = frame_size
+        slot = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "ce_1893_grand_slot_cn.png"))
+        assert slot is not None
+        region = self._slot_region(button_y_norm=509 / 1080, slot=1)
+        x, y = round(region["x"] * frame_w), round(region["y"] * frame_h)
+        w, h = round(region["w"] * frame_w), round(region["h"] * frame_h)
+        img = np.zeros((frame_h, frame_w, 3), dtype=np.uint8)
+        img[y : y + h, x : x + w] = cv2.resize(slot, (w, h))
+
+        result = _verify_support_ce(
+            img,
+            region,
+            os.path.join(_SUPPORT_FIXTURES_DIR, "ce_1893_card.png"),
+            0.70,
+            mlb_required=True,
+            grand_bond_ce_mode="bondNp",
+        )
+        assert result["passed"], result
+        assert result["fullGatePassed"], result
+        assert any(
+            check["regionKind"] == "inset" and check["selected"]
+            for check in result["artworkChecks"]
+        ), result
+
+        wrong = _verify_support_ce(
+            img,
+            region,
+            os.path.join(_SUPPORT_FIXTURES_DIR, "ce_910_card.png"),
+            0.70,
+            mlb_required=True,
+            grand_bond_ce_mode="bondNp",
+        )
+        assert not wrong["passed"], wrong
+
     def test_bond_mode_falls_back_to_full_artwork_region(self, tmp_path):
         """Some Grand-link CE thumbnails already match the full slot region.
         Bond mode must not force the narrow-region score when the full region
