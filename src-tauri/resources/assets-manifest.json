@@ -1,5 +1,5 @@
 {
-  "assetsVersion": 21,
+  "assetsVersion": 22,
   "latestUrl": "https://mash.xiaotongx.com/mash/assets/latest.json",
   "manualImport": {
     "bases": [
@@ -33,6 +33,13 @@
         "file": "patches/v20-to-v21.zip",
         "sha256": "f13699447f1150c08b2e780edf3804332610fce7f00e301cf8ce51bff50decb4",
         "size": 5206559
+      },
+      {
+        "from": 21,
+        "to": 22,
+        "file": "patches/v21-to-v22.zip",
+        "sha256": "ac95f9282a0b9bd70a322ec6ce401da1a9b49d74d32e71e92bd1c1db2542d4b7",
+        "size": 549582
       }
     ]
   }
