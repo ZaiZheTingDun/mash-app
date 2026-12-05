@@ -7289,7 +7289,7 @@ def _start_stream(cmd: dict) -> dict:
         stream = None
 
     try:
-        from mash_cv.stream import ScrcpyStream
+        from mash_cv.stream_startup import start_with_retry
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"failed to import stream module: {exc}"}
 
@@ -7308,40 +7308,10 @@ def _start_stream(cmd: dict) -> dict:
         max_fps=max_fps,
         display_id=display_id,
     )
-    control = cmd.get("control") is True
-    new_stream = ScrcpyStream(**stream_options, control=control)
-    try:
-        width, height = new_stream.start()
-    except Exception as exc:  # noqa: BLE001
-        if not control:
-            return {"ok": False, "error": f"failed to start stream: {exc}"}
-        print(f"[scrcpy-control] startup failed; using video only and ADB input: {exc}", file=sys.stderr)
-        new_stream.stop()
-        new_stream = ScrcpyStream(**stream_options, control=False)
-        try:
-            width, height = new_stream.start()
-        except Exception as fallback_exc:  # noqa: BLE001
-            return {"ok": False, "error": f"failed to start stream: {fallback_exc}"}
-
-    # Wait for the first decoded frame. Scrcpy on BlueStacks / the bundled
-    # sidecar can take several seconds to warm up the H.264 pipeline before
-    # the first NAL unit arrives; returning from start_stream before then
-    # means the very next CV call sees "no frame yet" and fails.
-    warmup = float(cmd.get("warmupSeconds", 15.0))
-    if new_stream.wait_for_frame(timeout=warmup) is None:
-        try:
-            new_stream.stop()
-        except Exception:  # noqa: BLE001
-            pass
-        return {
-            "ok": False,
-            "error": f"stream started but no frame arrived within {warmup:.0f}s",
-        }
-
-    stream = new_stream
-    result = {"ok": True, "width": width, "height": height, "displayId": display_id}
-    if control:
-        result["control"] = new_stream.control_info()
+    stream, result = start_with_retry(
+        stream_options, cmd.get("control") is True, float(cmd.get("warmupSeconds", 15.0)),
+        cmd.get("emulatorName"), cmd.get("mashVersion"),
+    )
     return result
 
 
