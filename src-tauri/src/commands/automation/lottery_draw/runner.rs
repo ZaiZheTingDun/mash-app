@@ -1,11 +1,14 @@
 //! Timed short taps for the manually opened lottery screen.
 
+use super::LotteryDrawPosition;
 use crate::device_operation::OperationCancellation;
 use crate::touch::TouchBackend;
 use std::time::Duration;
 
-const REFERENCE_SIZE: (u32, u32) = (1920, 1080);
-const REFERENCE_POINT: (u32, u32) = (630, 655);
+const DEFAULT_POINT: LotteryDrawPosition = LotteryDrawPosition {
+    x: 630.0 / 1920.0,
+    y: 655.0 / 1080.0,
+};
 const MIN_DELAY_MS: u64 = 400;
 const MAX_DELAY_MS: u64 = 600;
 
@@ -13,15 +16,12 @@ pub(super) fn landscape_size((width, height): (u32, u32)) -> (u32, u32) {
     (width.max(height), width.min(height))
 }
 
-fn tap_point((width, height): (u32, u32)) -> (u32, u32) {
-    let scale = |position: u32, length: u32, reference: u32| {
-        ((u64::from(position) * u64::from(length) + u64::from(reference / 2))
-            / u64::from(reference)) as u32
+fn tap_point((width, height): (u32, u32), point: Option<LotteryDrawPosition>) -> (u32, u32) {
+    let point = point.unwrap_or(DEFAULT_POINT);
+    let scale = |position: f64, length: u32| {
+        ((position * f64::from(length)).round() as u32).min(length.saturating_sub(1))
     };
-    (
-        scale(REFERENCE_POINT.0, width, REFERENCE_SIZE.0),
-        scale(REFERENCE_POINT.1, height, REFERENCE_SIZE.1),
-    )
+    (scale(point.x, width), scale(point.y, height))
 }
 
 fn next_delay() -> Duration {
@@ -33,9 +33,10 @@ fn next_delay() -> Duration {
 pub(super) fn run(
     touch: &mut dyn TouchBackend,
     screen_size: (u32, u32),
+    point: Option<LotteryDrawPosition>,
     cancellation: &OperationCancellation,
 ) -> Result<(), String> {
-    let (x, y) = tap_point(screen_size);
+    let (x, y) = tap_point(screen_size, point);
     repeat_taps(cancellation, || touch.tap(x, y), next_delay)
 }
 
@@ -58,8 +59,19 @@ mod tests {
 
     #[test]
     fn scales_the_reference_point_using_landscape_dimensions() {
-        assert_eq!(tap_point(landscape_size((1080, 1920))), (630, 655));
-        assert_eq!(tap_point(landscape_size((1280, 720))), (420, 437));
+        assert_eq!(tap_point(landscape_size((1080, 1920)), None), (630, 655));
+        assert_eq!(tap_point(landscape_size((1280, 720)), None), (420, 437));
+    }
+
+    #[test]
+    fn scales_a_selected_point_and_keeps_screen_edges_addressable() {
+        let point = Some(LotteryDrawPosition { x: 0.75, y: 0.25 });
+        assert_eq!(tap_point((1920, 1080), point), (1440, 270));
+        assert_eq!(tap_point((1280, 720), point), (960, 180));
+        assert_eq!(
+            tap_point((1280, 720), Some(LotteryDrawPosition { x: 0.0, y: 1.0 })),
+            (0, 719)
+        );
     }
 
     #[test]

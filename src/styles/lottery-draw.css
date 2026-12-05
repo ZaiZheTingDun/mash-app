@@ -32,3 +32,27 @@
   letter-spacing: 0.1em;
   line-height: 1.6;
 }
+
+.lottery-position-preview {
+  position: relative;
+  align-self: center;
+  max-width: 100%;
+}
+
+.lottery-position-preview > img {
+  display: block;
+  max-width: 100%;
+  max-height: 57vh;
+  cursor: crosshair;
+}
+
+.lottery-position-marker {
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  border: 2px solid var(--blue-9);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--gray-1);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}

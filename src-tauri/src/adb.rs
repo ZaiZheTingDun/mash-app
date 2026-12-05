@@ -25,6 +25,7 @@ enum DisplayBinding {
     Ordinary,
     Preview,
     Automation,
+    AutomationPreview,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +124,11 @@ impl Adb {
         self.bind_game_display_with_policy(DisplayBinding::Automation)
     }
 
+    pub(crate) fn connect_for_automation_preview(&mut self) -> Result<(), String> {
+        self.connect()?;
+        self.bind_game_display_with_policy(DisplayBinding::AutomationPreview)
+    }
+
     pub(crate) fn bind_game_display(&mut self) -> Result<(), String> {
         self.bind_game_display_with_policy(DisplayBinding::Ordinary)
     }
@@ -142,10 +148,14 @@ impl Adb {
             crate::commands::emulator::EmulatorMode::Other => {
                 if crate::platform::is_mumu_device(self.path(), serial)? {
                     let mut settings = self.emulator_selection.lock().unwrap();
-                    let allowed = binding == DisplayBinding::Automation
-                        && settings.skip_other_once_for.as_deref() == Some(serial);
+                    let allowed = matches!(
+                        binding,
+                        DisplayBinding::Automation | DisplayBinding::AutomationPreview
+                    ) && settings.skip_other_once_for.as_deref() == Some(serial);
                     if allowed {
-                        settings.skip_other_once_for = None;
+                        if binding == DisplayBinding::Automation {
+                            settings.skip_other_once_for = None;
+                        }
                     } else {
                         return Err("所选 ADB 设备具有 MuMu 显示屏。请在右下角“选择模拟器”中选择安装路径，或确认本次按其他模拟器使用".into());
                     }

@@ -182,3 +182,54 @@
     font-size: 13px;
   }
 }
+
+.task-secondary-action-button.rt-Button {
+  box-sizing: border-box;
+  flex-shrink: 0;
+  align-self: flex-end;
+  justify-content: flex-start;
+  width: 180px;
+  height: 66px;
+  margin: 0;
+  padding: 7.5px 0 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--mash-color-text-muted);
+}
+
+.task-secondary-action-button > span {
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7.5px;
+}
+
+.task-secondary-action-button small {
+  font-size: 8.25px;
+  letter-spacing: 1.8px;
+  line-height: 12px;
+}
+
+.task-secondary-action-button > span > span {
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.task-secondary-action-button.rt-Button:enabled:hover {
+  background: transparent;
+  color: var(--mash-color-accent-default);
+}
+
+.task-secondary-action-button.rt-Button:disabled {
+  color: var(--mash-color-text-disabled);
+  background: transparent;
+}
+
+@media (max-width: 850px) {
+  .task-secondary-action-button.rt-Button {
+    width: 120px;
+  }
+}
