@@ -279,17 +279,6 @@ impl Adb {
         }
     }
 
-    pub(crate) fn refresh_connection(adb_path: &std::path::Path) {
-        for args in [
-            ["disconnect", BLUESTACKS_SERIAL].as_slice(),
-            ["kill-server"].as_slice(),
-            ["start-server"].as_slice(),
-            ["connect", BLUESTACKS_SERIAL].as_slice(),
-        ] {
-            adb_command(adb_path).args(args).output().ok();
-        }
-    }
-
     pub(crate) fn connect_bluestacks(adb_path: &std::path::Path) {
         adb_command(adb_path)
             .args(["connect", BLUESTACKS_SERIAL])

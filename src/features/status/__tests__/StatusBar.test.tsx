@@ -17,12 +17,7 @@ import type { AutomationStatus } from "../../../types/automation";
 // component the same way the runners do.
 type AutomationPayload = { status: AutomationStatus };
 type AutomationListener = (event: Event<AutomationPayload>) => void;
-type AdbResetPayload = {
-  message: string;
-  done: boolean;
-  ok?: boolean | null;
-};
-type AdbResetListener = (event: Event<AdbResetPayload>) => void;
+type AdbResetListener = (event: Event<string>) => void;
 
 const LOG_SERVANTS: Servant[] = [
   {
@@ -755,23 +750,28 @@ describe("StatusBar", () => {
     expect(screen.queryByRole("dialog", { name: "账号配置" })).not.toBeInTheDocument();
   });
 
-  it("resets the ADB connection from the status popover and logs each step", async () => {
-    let resetHandler: AdbResetListener | null = null;
+  it("logs recovery for the saved remote device and allows retry after failed verification", async () => {
+    const serial = "android.local:5565";
+    const failure = `ADB 连接未恢复：${serial}。请在设备上允许 ADB 调试后重试`;
+    const success = `ADB 连接已恢复：${serial}`;
+    let reportStep: AdbResetListener | undefined;
     vi.mocked(listen).mockImplementation(async (event, cb) => {
-      if (event === "adb-reset-status") {
-        resetHandler = cb as AdbResetListener;
-      }
+      if (event === "adb-reset-status") reportStep = cb as AdbResetListener;
       return () => {};
     });
+    const reset = vi.fn()
+      .mockResolvedValueOnce({ serial, ok: false, message: failure })
+      .mockResolvedValueOnce({ serial, ok: true, message: success });
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "get_use_bluestack") return true;
-      if (cmd === "check_adb") return { connected: true, deviceName: "127.0.0.1:5555" };
-      if (cmd === "reset_bluestacks_adb_connection") {
-        return {
-          ok: true,
-          steps: [],
-        };
+      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "reset_adb_connection") {
+        reportStep?.({
+          event: "adb-reset-status",
+          id: 1,
+          payload: `正在重置 ADB 连接：${serial}`,
+        });
+        return reset();
       }
       return null;
     });
@@ -779,80 +779,35 @@ describe("StatusBar", () => {
     const onOpenChange = vi.fn();
     const user = userEvent.setup();
     renderWithTheme(
-      <StatusBar
-        onLogEntry={onLogEntry}
-        onOperationLogOpenChange={onOpenChange}
-      />
+      <StatusBar onLogEntry={onLogEntry} onOperationLogOpenChange={onOpenChange} />,
     );
 
-    await user.click(await screen.findByRole("button", { name: /游戏已连接/ }));
-    await user.click(screen.getByRole("button", { name: "重置 ADB" }));
+    await user.click(await screen.findByRole("button", { name: /游戏未连接/ }));
+    const resetButton = screen.getByRole("button", { name: "重置 ADB" });
+    await user.click(resetButton);
 
-    await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("reset_bluestacks_adb_connection");
-    });
+    expect(invoke).toHaveBeenCalledWith("reset_adb_connection");
     expect(onOpenChange).toHaveBeenCalledWith(true);
+    expect(onLogEntry).toHaveBeenCalledWith(`正在重置 ADB 连接：${serial}`);
+    expect(onLogEntry).toHaveBeenCalledWith(failure);
+    expect(onLogEntry).not.toHaveBeenCalledWith(success);
+    expect(resetButton).toBeEnabled();
 
-    act(() => {
-      resetHandler?.({
-        event: "adb-reset-status",
-        id: 0,
-        payload: {
-          message: "开始重置 BlueStacks ADB 链接…",
-          done: false,
-          ok: null,
-        },
-      } as Event<AdbResetPayload>);
-      resetHandler?.({
-        event: "adb-reset-status",
-        id: 1,
-        payload: {
-          message: "成功: adb disconnect 127.0.0.1:5555 (exit 0) - disconnected 127.0.0.1:5555",
-          done: false,
-          ok: null,
-        },
-      } as Event<AdbResetPayload>);
-      resetHandler?.({
-        event: "adb-reset-status",
-        id: 2,
-        payload: {
-          message: "成功: adb -s 127.0.0.1:5555 shell echo ok (exit 0) - ok",
-          done: false,
-          ok: null,
-        },
-      } as Event<AdbResetPayload>);
-      resetHandler?.({
-        event: "adb-reset-status",
-        id: 3,
-        payload: {
-          message: "ADB 链接重置完成",
-          done: true,
-          ok: true,
-        },
-      } as Event<AdbResetPayload>);
-    });
-
-    await waitFor(() => {
-      expect(onLogEntry).toHaveBeenCalledWith("ADB 链接重置完成");
-    });
-    expect(onLogEntry).toHaveBeenCalledWith("开始重置 BlueStacks ADB 链接…");
-    expect(onLogEntry).toHaveBeenCalledWith(
-      expect.stringContaining("adb disconnect 127.0.0.1:5555"),
-    );
-    expect(onLogEntry).toHaveBeenCalledWith(
-      expect.stringContaining("adb -s 127.0.0.1:5555 shell echo ok"),
-    );
+    await user.click(resetButton);
+    expect(onLogEntry).toHaveBeenCalledWith(success);
+    expect(reset).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps the connected device and allows retry when another window blocks an ADB reset", async () => {
-    const busy = "Mash 正在使用 ADB 设备，请先停止相关任务再重置连接";
+  it("keeps the connected device and allows retry when the target device is busy", async () => {
+    const serial = "127.0.0.1:5555";
+    const busy = "设备正在被其他账号使用";
     const reset = vi.fn()
       .mockRejectedValueOnce(busy)
-      .mockResolvedValueOnce({ ok: true, steps: [] });
+      .mockResolvedValueOnce({ serial, ok: true, message: `ADB 连接已恢复：${serial}` });
     vi.mocked(invoke).mockImplementation(async (command: string) => {
       if (command === "get_server") return "JP";
-      if (command === "check_adb") return { connected: true, deviceName: "127.0.0.1:5555" };
-      if (command === "reset_bluestacks_adb_connection") return reset();
+      if (command === "check_adb") return { connected: true, deviceName: serial };
+      if (command === "reset_adb_connection") return reset();
       return null;
     });
     const onLogEntry = vi.fn();
@@ -863,13 +818,52 @@ describe("StatusBar", () => {
     const resetButton = screen.getByRole("button", { name: "重置 ADB" });
     await user.click(resetButton);
 
-    expect(onLogEntry).toHaveBeenCalledWith(`ADB 链接重置失败: ${busy}`);
+    expect(onLogEntry).toHaveBeenCalledWith(`ADB 连接重置失败：${busy}`);
     expect(screen.getByRole("button", { name: /游戏已连接/ })).toBeVisible();
-    expect(screen.getByText("127.0.0.1:5555")).toBeVisible();
+    expect(screen.getByText(serial)).toBeVisible();
     expect(resetButton).toBeEnabled();
 
     await user.click(resetButton);
     expect(reset).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs a late reset result for its original device after selecting another device", async () => {
+    const original = "android.local:5565";
+    const local = "emulator-5554";
+    const message = `ADB 连接已恢复：${original}`;
+    let finishReset: (value: unknown) => void = () => {};
+    const poll = vi.fn(() => ({ connected: true, deviceName: original }));
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === "get_server") return "JP";
+      if (command === "check_adb") return poll();
+      if (command === "reset_adb_connection") {
+        return new Promise((resolve) => { finishReset = resolve; });
+      }
+      if (command === "refresh_adb_devices_with_previews") {
+        return [{ serial: local, description: "", previewPath: "/tmp/emulator.png", selected: false }];
+      }
+      if (command === "select_adb_device") return { connected: true, deviceName: local };
+      return null;
+    });
+    const onLogEntry = vi.fn();
+    const user = userEvent.setup();
+    renderWithTheme(<StatusBar onLogEntry={onLogEntry} />);
+
+    await user.click(await screen.findByRole("button", { name: /游戏已连接/ }));
+    await user.click(screen.getByRole("button", { name: "重置 ADB" }));
+    expect(screen.getByRole("button", { name: "重置中…" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "选择设备" }));
+    await user.click(await screen.findByRole("button", { name: new RegExp(local) }));
+
+    const pollsBeforeCompletion = poll.mock.calls.length;
+    await act(async () => finishReset({ serial: original, ok: true, message }));
+    expect(onLogEntry).toHaveBeenCalledWith(message);
+    expect(poll).toHaveBeenCalledTimes(pollsBeforeCompletion);
+    if (!screen.queryByText(local)) {
+      await user.click(screen.getByRole("button", { name: /游戏已连接/ }));
+    }
+    expect(screen.getByText(local)).toBeVisible();
+    expect(screen.getByRole("button", { name: "重置 ADB" })).toBeEnabled();
   });
 
   it("opens the device selection dialog with a loading state before showing previews", async () => {
@@ -891,7 +885,7 @@ describe("StatusBar", () => {
     await user.click(screen.getByRole("button", { name: "选择设备" }));
 
     expect(screen.getByText("正在读取现有 ADB 设备…")).toBeInTheDocument();
-    expect(invoke).toHaveBeenCalledWith("refresh_adb_devices_with_previews", { refresh: false });
+    expect(invoke).toHaveBeenCalledWith("refresh_adb_devices_with_previews");
 
     act(() => {
       resolveDevices([
@@ -969,7 +963,7 @@ describe("StatusBar", () => {
     expect(screen.getAllByRole("button", { name: "重新扫描" }).length).toBeGreaterThan(0);
   });
 
-  it("refreshes adb connections only when the rescan action is clicked", async () => {
+  it("rescans an empty list without running a connection check", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "check_adb") return { connected: false, deviceName: null };
@@ -983,13 +977,21 @@ describe("StatusBar", () => {
     await user.click(screen.getByRole("button", { name: "选择设备" }));
     await screen.findByText("未检测到可用 ADB 设备");
 
-    expect(invoke).toHaveBeenCalledWith("refresh_adb_devices_with_previews", { refresh: false });
+    const scanCalls = () => vi.mocked(invoke).mock.calls
+      .filter(([command]) => command === "refresh_adb_devices_with_previews");
+    const pollCount = vi.mocked(invoke).mock.calls
+      .filter(([command]) => command === "check_adb").length;
+    expect(scanCalls()).toEqual([["refresh_adb_devices_with_previews"]]);
 
     await user.click(screen.getAllByRole("button", { name: "重新扫描" })[0]);
 
-    await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("refresh_adb_devices_with_previews", { refresh: true });
-    });
+    await screen.findByText("未检测到可用 ADB 设备");
+    expect(scanCalls()).toEqual([
+      ["refresh_adb_devices_with_previews"],
+      ["refresh_adb_devices_with_previews"],
+    ]);
+    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "check_adb"))
+      .toHaveLength(pollCount);
   });
 
   it.each(["127.0.0.1", "192.168.1.42"])("adds %s with a custom port and displays the connected device", async (host) => {
@@ -1005,7 +1007,7 @@ describe("StatusBar", () => {
       }
       if (cmd === "refresh_adb_devices_with_previews") {
         if (!added) return [];
-        expect(args).toEqual({ refresh: false });
+        expect(args).toBeUndefined();
         return [{ serial, description: "", previewPath: "/tmp/adb-preview.png", selected: false }];
       }
       return null;
