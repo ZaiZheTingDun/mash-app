@@ -183,9 +183,7 @@ impl Runner {
             if screen != Screen::BattleResultLoot {
                 self.battle_result_loot_handled = false;
             }
-            if screen != Screen::BattleResultFriendRequest {
-                self.battle_result_friend_request_handled = false;
-            }
+            self.friend_request.observe_screen(screen);
             if screen != Screen::BattleResultBond {
                 self.battle_result_bond_handled = false;
             }

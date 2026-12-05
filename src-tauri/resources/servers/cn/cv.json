@@ -643,7 +643,30 @@
       },
       "variants": {
         "main": {
-          "elements": {}
+          "elements": {
+            "friend_limit_reached": {
+              "template": "battle-result/text_friend_limit_reached",
+              "templateReferenceWidth": 1920,
+              "region": {
+                "x": 0.40,
+                "y": 0.43,
+                "w": 0.20,
+                "h": 0.08
+              },
+              "threshold": 0.85
+            },
+            "friend_limit_close": {
+              "template": "battle-result/button_friend_limit_close",
+              "templateReferenceWidth": 1920,
+              "region": {
+                "x": 0.38,
+                "y": 0.72,
+                "w": 0.24,
+                "h": 0.12
+              },
+              "threshold": 0.85
+            }
+          }
         }
       }
     },

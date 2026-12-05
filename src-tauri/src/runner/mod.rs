@@ -222,7 +222,7 @@ pub struct Runner {
     /// Keep its settlement log to one entry per result sequence.
     battle_result_bond_handled: bool,
     battle_result_loot_handled: bool,
-    battle_result_friend_request_handled: bool,
+    friend_request: FriendRequestProgress,
     battle_result_continue_handled: bool,
     /// Pluggable touch-injection backend (see `touch::TouchBackend`).
     /// Chooses scrcpy when available, otherwise ADB Input.
@@ -311,7 +311,7 @@ impl Runner {
             five_star_ce_drop_count: 0,
             battle_result_bond_handled: false,
             battle_result_loot_handled: false,
-            battle_result_friend_request_handled: false,
+            friend_request: FriendRequestProgress::default(),
             battle_result_continue_handled: false,
             team_verification,
             team_check_targets,

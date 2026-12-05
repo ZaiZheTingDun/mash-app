@@ -90,6 +90,73 @@ def _rank_up_quest_fixture(filename: str) -> np.ndarray:
     return image
 
 
+def _load_friend_request_assets():
+    resources = Path(__file__).resolve().parents[3] / "src-tauri/resources/servers"
+    mash_cv._load_templates(str(resources / "shared/templates"), key_prefix="shared")
+    mash_cv._load_templates(str(resources / "cn/templates"), append=True)
+    mash_cv._load_config(str(resources / "shared/cv.json"))
+    mash_cv._load_config(str(resources / "cn/cv.json"), merge=True)
+
+
+@pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080), (1280, 720)))
+def test_friend_limit_dialog_is_detected_over_the_friend_request_page(size):
+    _load_friend_request_assets()
+    from mash_cv import cv as cv_module
+    fixture = Path(__file__).with_name("test_data") / "screenshots/battle_result_friend_limit_cn.png"
+    image = cv2.imread(str(fixture))
+    assert image is not None
+    # Only the three relevant regions of the real capture are retained; player data is omitted.
+    image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+
+    assert cv_module._detect_screen(image)["screen"] == "BattleResultFriendRequest"
+    limit = cv_module._find_element_by_name(image, "BattleResultFriendRequest", "friend_limit_reached")
+    close = cv_module._find_element_by_name(image, "BattleResultFriendRequest", "friend_limit_close")
+    assert limit["found"]
+    assert close["found"]
+    assert close["x"] == pytest.approx(0.5, abs=0.01)
+    assert close["y"] == pytest.approx(0.78, abs=0.01)
+
+
+@pytest.mark.parametrize("filename", (
+    "battle_result_friend_request.png",
+    "battle_result_exp_level_up_cn.png",
+    "battle_result_bond_level_up_cn_level_6.png",
+))
+def test_friend_limit_probe_does_not_match_other_result_pages(filename):
+    _load_friend_request_assets()
+    from mash_cv import cv as cv_module
+    fixture = Path(__file__).with_name("test_data") / "screenshots" / filename
+    image = cv2.imread(str(fixture))
+    assert image is not None
+    assert not cv_module._find_element_by_name(
+        image, "BattleResultFriendRequest", "friend_limit_reached"
+    )["found"]
+
+
+def test_friend_limit_message_and_close_button_are_independent_probes():
+    _load_friend_request_assets()
+    from mash_cv import cv as cv_module
+    fixture = Path(__file__).with_name("test_data") / "screenshots/battle_result_friend_limit_cn.png"
+    image = cv2.imread(str(fixture))
+    assert image is not None
+    without_close = image.copy()
+    without_close[777:908, 729:1191] = 0
+    assert cv_module._find_element_by_name(
+        without_close, "BattleResultFriendRequest", "friend_limit_reached"
+    )["found"]
+    assert not cv_module._find_element_by_name(
+        without_close, "BattleResultFriendRequest", "friend_limit_close"
+    )["found"]
+    without_limit = image.copy()
+    without_limit[464:551, 768:1152] = 0
+    assert not cv_module._find_element_by_name(
+        without_limit, "BattleResultFriendRequest", "friend_limit_reached"
+    )["found"]
+    assert cv_module._find_element_by_name(
+        without_limit, "BattleResultFriendRequest", "friend_limit_close"
+    )["found"]
+
+
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080)))
 def test_detect_rank_up_quest_page_at_supported_sizes(size):
     _load_rank_up_quest_assets()
