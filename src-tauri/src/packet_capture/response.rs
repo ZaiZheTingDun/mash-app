@@ -549,6 +549,7 @@ fn target_url(server: Server, raw: &str) -> Option<String> {
         return None;
     }
     match server {
+        Server::Tw => return None,
         Server::Jp => {
             if host != "game.fate-go.jp" || url.path() != "/login/top" {
                 return None;

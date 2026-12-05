@@ -373,6 +373,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         &project,
         resolve_servant_assets_dir(app).as_deref(),
         resolve_ce_assets_dir(app).as_deref(),
+        server,
     )?;
     let mystic_code_name = config.mystic_code_id.and_then(|id| {
         crate::commands::catalog::get_mystic_codes(app.clone())

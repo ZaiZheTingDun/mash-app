@@ -14,6 +14,8 @@ pub(crate) struct ServantNameAlias {
     pub(crate) ids: Vec<u32>,
     pub(crate) name_jp: Option<String>,
     pub(crate) name_cn: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) name_tw: Option<String>,
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -35,13 +37,19 @@ pub(crate) struct ServantInfo {
     #[serde(skip_serializing)]
     pub(crate) recognition_names_jp: Vec<String>,
     #[serde(skip_serializing)]
+    pub(crate) recognition_names_tw: Vec<String>,
+    #[serde(skip_serializing)]
     pub(crate) recognition_np_names_cn: Vec<String>,
     #[serde(skip_serializing)]
     pub(crate) recognition_np_names_jp: Vec<String>,
+    #[serde(skip_serializing)]
+    pub(crate) recognition_np_names_tw: Vec<String>,
     pub(crate) name_cn: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) name_cn_server: Option<String>,
     pub(crate) name_jp: String,
+    #[serde(rename = "nameTW", skip_serializing_if = "Option::is_none")]
+    pub(crate) name_tw: Option<String>,
     pub(crate) name_en: String,
     pub(crate) name_other: Option<String>,
     #[serde(
@@ -135,8 +143,9 @@ pub(crate) fn servant_name_aliases(value: &serde_json::Value) -> Vec<ServantName
                 ids: u32_array_field(entry, &["ids"]),
                 name_jp: string_field(entry, &["nameJP", "name_jp"]),
                 name_cn: string_field(entry, &["nameCN", "name_cn"]),
+                name_tw: string_field(entry, &["nameTW"]),
             };
-            if alias.name_jp.is_none() && alias.name_cn.is_none() {
+            if alias.name_jp.is_none() && alias.name_cn.is_none() && alias.name_tw.is_none() {
                 None
             } else {
                 Some(alias)
@@ -257,6 +266,7 @@ fn variant_recognition_names(
         match server {
             Server::Jp => alias.name_jp.as_deref(),
             Server::Cn => alias.name_cn.as_deref(),
+            Server::Tw => alias.name_tw.as_deref(),
         }
     }
     let mut names = Vec::new();
@@ -282,14 +292,34 @@ fn variant_recognition_names(
 }
 
 pub(crate) fn servants_data() -> Result<Arc<Vec<ServantInfo>>, String> {
+    servants_data_for_server(Server::Jp)
+}
+
+pub(crate) fn servants_data_for_server(server: Server) -> Result<Arc<Vec<ServantInfo>>, String> {
     static SERVANTS: CatalogCache<Vec<ServantInfo>> = CatalogCache::new();
-    SERVANTS.get_or_try_init(|| {
+    static TW_SERVANTS: CatalogCache<Vec<ServantInfo>> = CatalogCache::new();
+    let (cache, summary, variants, localized_variants) = if server == Server::Tw {
+        (
+            &TW_SERVANTS,
+            "tw/servants.json",
+            "tw/servants_variants.json",
+            None,
+        )
+    } else {
+        (
+            &SERVANTS,
+            "servants.json",
+            "servants_variants.json",
+            Some("servants_variants_cn.json"),
+        )
+    };
+    cache.get_or_try_init(|| {
         let raw: Vec<serde_json::Value> =
-            catalog_json("servants.json")?;
+            catalog_json(summary)?;
         let variants_raw: Vec<serde_json::Value> =
-            catalog_json("servants_variants.json")?;
+            catalog_json(variants)?;
         let variants_cn_raw: Vec<serde_json::Value> =
-            catalog_json("servants_variants_cn.json")?;
+            localized_variants.map(catalog_json).transpose()?.unwrap_or_default();
         let variants_by_id: HashMap<u32, Vec<serde_json::Value>> = variants_raw
             .into_iter()
             .filter_map(|entry| {
@@ -313,9 +343,10 @@ pub(crate) fn servants_data() -> Result<Arc<Vec<ServantInfo>>, String> {
                 let result = (|| {
                     let id = u32_field(s, &["collectionNo", "id"])?;
                     let atlas_id = u32_field(s, &["id"])?;
-                    let name_cn = string_field(s, &["nameCN", "name_cn"])?;
+                    let name_tw = string_field(s, &["nameTW"]);
+                    let name_cn = string_field(s, &["nameCN", "name_cn"]).or_else(|| name_tw.clone())?;
                     let name_cn_server = string_field(s, &["nameCNServer", "name_cn_server"]);
-                    let name_jp = string_field(s, &["nameJP", "name_jp"])?;
+                    let name_jp = string_field(s, &["nameJP", "name_jp"]).or_else(|| name_tw.clone())?;
                     let name_en = string_field(s, &["nameEN", "name_en", "name"]).unwrap_or_default();
                     let name_other = string_field(s, &["nameOther", "name_other"]);
                     let over_write_servant_names = servant_name_aliases(s);
@@ -366,10 +397,14 @@ pub(crate) fn servants_data() -> Result<Arc<Vec<ServantInfo>>, String> {
                                     &portrait_ids,
                                     Server::Jp,
                                 );
+                                let recognition_names_tw = name_tw.as_ref().map_or_else(Vec::new, |name|
+                                    variant_recognition_names(name, &over_write_servant_names, &portrait_ids, Server::Tw)
+                                );
                                 let recognition_np_names_cn = variant_np_names(np_variant);
                                 let recognition_np_names_jp = variant_np_names(variant);
                                 let name_alias =
                                     variant_name_alias(&over_write_servant_names, face_id);
+                                let variant_name_tw = name_alias.and_then(|alias| alias.name_tw.clone()).or_else(|| name_tw.clone());
                                 let variant_name_cn = name_alias
                                     .and_then(|alias| alias.name_cn.clone())
                                     .unwrap_or_else(|| name_cn.clone());
@@ -394,7 +429,10 @@ pub(crate) fn servants_data() -> Result<Arc<Vec<ServantInfo>>, String> {
                                     recognition_names_jp,
                                     recognition_np_names_cn,
                                     recognition_np_names_jp,
-                                    name_cn: variant_name_cn,
+                                    recognition_names_tw,
+                                    recognition_np_names_tw: if server == Server::Tw { variant_np_names(variant) } else { Vec::new() },
+                                    name_cn: variant_name_tw.clone().unwrap_or(variant_name_cn),
+                                    name_tw: variant_name_tw,
                                     name_cn_server: variant_name_cn_server,
                                     name_jp: variant_name_jp,
                                     name_en: name_en.clone(),
@@ -430,6 +468,9 @@ pub(crate) fn servants_data() -> Result<Arc<Vec<ServantInfo>>, String> {
                             ),
                             recognition_np_names_cn: Vec::new(),
                             recognition_np_names_jp: Vec::new(),
+                            recognition_names_tw: name_tw.iter().cloned().collect(),
+                            recognition_np_names_tw: Vec::new(),
+                            name_tw,
                             name_cn,
                             name_cn_server,
                             name_jp,
@@ -480,6 +521,26 @@ pub(crate) fn selectable_servants_data() -> Result<Arc<Vec<ServantInfo>>, String
 }
 
 #[tauri::command]
-pub(crate) fn get_servants() -> Result<Vec<ServantInfo>, String> {
-    Ok(selectable_servants_data()?.as_ref().clone())
+pub(crate) fn get_servants(
+    server: crate::ProfileState<std::sync::Mutex<Server>>,
+) -> Result<Vec<ServantInfo>, String> {
+    Ok(selectable_servants_for_server(*server.lock().unwrap())?
+        .as_ref()
+        .clone())
+}
+
+pub(crate) fn selectable_servants_for_server(
+    server: Server,
+) -> Result<Arc<Vec<ServantInfo>>, String> {
+    if server != Server::Tw {
+        return selectable_servants_data();
+    }
+    static SELECTABLE_TW: CatalogCache<Vec<ServantInfo>> = CatalogCache::new();
+    SELECTABLE_TW.get_or_try_init(|| {
+        Ok(servants_data_for_server(server)?
+            .iter()
+            .filter(|servant| is_selectable_servant_type(&servant.servant_type))
+            .cloned()
+            .collect())
+    })
 }

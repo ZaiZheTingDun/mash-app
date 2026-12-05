@@ -68,11 +68,11 @@ fn empty_and_support_slots_skip_the_entire_slot() {
     project.slots[0].craft_essence_id = Some(1);
     project.slots[2].servant_id = Some(1);
     project.slots[2].craft_essence_id = Some(1);
-    assert!(build_team_check_targets(&project, None, None)
+    assert!(build_team_check_targets(&project, None, None, Server::Jp)
         .unwrap()
         .is_empty());
     project.slots[4].servant_id = Some(1);
-    let targets = build_team_check_targets(&project, None, None).unwrap();
+    let targets = build_team_check_targets(&project, None, None, Server::Jp).unwrap();
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].slot_index, 4);
     assert_eq!(targets[0].kind, TeamCheckKind::Servant);
@@ -92,7 +92,7 @@ fn only_grand_members_ce_is_excluded() {
     }]))
     .unwrap();
     // Stable member identity wins over stale position, never servant id alone.
-    let targets = build_team_check_targets(&project, None, None).unwrap();
+    let targets = build_team_check_targets(&project, None, None, Server::Jp).unwrap();
     assert_eq!(
         targets
             .iter()
@@ -107,14 +107,14 @@ fn only_grand_members_ce_is_excluded() {
     project.grand_servants[0].member_id = None;
     project.grand_servants[0].slot_index = 4;
     assert_eq!(
-        build_team_check_targets(&project, None, None)
+        build_team_check_targets(&project, None, None, Server::Jp)
             .unwrap()
             .len(),
         3
     );
     project.advanced_mode = false;
     assert_eq!(
-        build_team_check_targets(&project, None, None)
+        build_team_check_targets(&project, None, None, Server::Jp)
             .unwrap()
             .len(),
         4
@@ -138,7 +138,7 @@ fn accepts_all_ascensions_and_costumes_and_resolves_configured_ce() {
     let mut project = project();
     project.slots[0].servant_id = Some(1);
     project.slots[0].craft_essence_id = Some(1);
-    let targets = build_team_check_targets(&project, Some(dir.path()), Some(dir.path())).unwrap();
+    let targets = build_team_check_targets(&project, Some(dir.path()), Some(dir.path()), Server::Jp).unwrap();
     assert_eq!(targets[0].template_paths.len(), 3);
     assert_eq!(
         targets[1].template_paths,

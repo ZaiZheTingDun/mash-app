@@ -12,7 +12,7 @@ Lifecycle / streaming:
 → {"cmd":"ping"}                                    ← {"ok":true}
 → {"cmd":"load_templates","dir":"..."}              ← {"ok":true,"count":3}
 → {"cmd":"load_config","path":"..."}                ← {"ok":true,"screens":4}
-→ {"cmd":"set_server","server":"JP"|"CN"}           ← {"ok":true,"server":"CN","ocrReset":true}
+→ {"cmd":"set_server","server":"JP"|"CN"|"TW"}           ← {"ok":true,"server":"CN","ocrReset":true}
 → {"cmd":"set_digit_recognition_mode","mode":"disabled"|"enabled"|"shadow"}
 → {"cmd":"set_sequence_recognition_mode","mode":"disabled"|"enabled"|"shadow"}
                                                     ← {"ok":true,"mode":"shadow"}
@@ -4725,7 +4725,7 @@ _current_server: str = "JP"
 
 
 def _set_server(server: str) -> dict:
-    """REPL handler for ``{"cmd":"set_server","server":"JP"|"CN"}``.
+    """REPL handler for ``{"cmd":"set_server","server":"JP"|"CN"|"TW"}``.
 
     Normalizes the value, drops the cached OCR engine so the next
     ``find_supports`` rebuilds against the matching rec model, and
@@ -4736,7 +4736,7 @@ def _set_server(server: str) -> dict:
     """
     global _current_server, _ocr_engine
     requested = (server or "").strip().upper()
-    resolved = requested if requested in ("JP", "CN") else "JP"
+    resolved = requested if requested in ("JP", "CN", "TW") else "JP"
     changed = resolved != _current_server
     _current_server = resolved
     if changed:

@@ -144,7 +144,7 @@ class OcrWorkerClient:
     """RapidOCR-compatible facade backed by a disposable child process."""
 
     def __init__(self, server: str) -> None:
-        self.server = server if server in ("JP", "CN") else "JP"
+        self.server = server if server in ("JP", "CN", "TW") else "JP"
         self._worker: Optional[_WorkerProcess] = None
         self._next_id = 1
         self._generation = 0

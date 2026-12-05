@@ -6,6 +6,7 @@
 use super::data::{catalog_json, CatalogCache};
 use crate::commands::runtime::resolve_servant_assets_dir;
 use crate::paths::app_assets_dir;
+use crate::server::Server;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -17,10 +18,16 @@ pub(crate) use selection::SkillSelectionEntry;
 #[cfg(test)]
 use selection::SkillSelectionOption;
 
-fn variants_raw_data() -> Result<Arc<HashMap<u32, Vec<serde_json::Value>>>, String> {
+fn variants_raw_data(server: Server) -> Result<Arc<HashMap<u32, Vec<serde_json::Value>>>, String> {
     static VARIANTS: CatalogCache<HashMap<u32, Vec<serde_json::Value>>> = CatalogCache::new();
-    VARIANTS.get_or_try_init(|| {
-        let raw: Vec<serde_json::Value> = catalog_json("servants_variants.json")?;
+    static TW_VARIANTS: CatalogCache<HashMap<u32, Vec<serde_json::Value>>> = CatalogCache::new();
+    let (cache, name) = if server == Server::Tw {
+        (&TW_VARIANTS, "tw/servants_variants.json")
+    } else {
+        (&VARIANTS, "servants_variants.json")
+    };
+    cache.get_or_try_init(|| {
+        let raw: Vec<serde_json::Value> = catalog_json(name)?;
         Ok(raw
             .into_iter()
             .filter_map(|entry| {
@@ -326,7 +333,25 @@ fn resolve_skill_targeting_entry(
     })
 }
 
-fn servant_skill_maps(app: &crate::ProfileApp, servant_id: u32) -> Option<Arc<ServantSkillMaps>> {
+fn servant_skill_maps(
+    app: &crate::ProfileApp,
+    servant_id: u32,
+    server: Server,
+) -> Option<Arc<ServantSkillMaps>> {
+    if server == Server::Tw {
+        static TW_CACHE: CatalogCache<Mutex<HashMap<u32, Arc<ServantSkillMaps>>>> =
+            CatalogCache::new();
+        let cache = TW_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut guard = cache.lock().ok()?;
+        if let Some(cached) = guard.get(&servant_id) {
+            return Some(Arc::clone(cached));
+        }
+        let raw: serde_json::Value =
+            catalog_json(&format!("tw/servants/{servant_id}.json")).ok()?;
+        let maps = Arc::new(parse_servant_skill_maps(&raw, None));
+        guard.insert(servant_id, Arc::clone(&maps));
+        return Some(maps);
+    }
     static CACHE: OnceLock<Mutex<HashMap<u32, Arc<ServantSkillMaps>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     {
@@ -377,11 +402,12 @@ pub(crate) fn get_skill_icon_paths(
         ]
     };
 
-    let Some(skill_ids) = variant_skill_ids(&*variants_raw_data()?, servant_id, &variant_key)
+    let server = *app.state::<Mutex<Server>>().lock().unwrap();
+    let Some(skill_ids) = variant_skill_ids(&*variants_raw_data(server)?, servant_id, &variant_key)
     else {
         return Ok(empty());
     };
-    let Some(maps) = servant_skill_maps(&app, servant_id) else {
+    let Some(maps) = servant_skill_maps(&app, servant_id, server) else {
         return Ok(empty());
     };
 
@@ -406,9 +432,10 @@ pub(crate) fn get_servant_skill_targeting(
     servant_id: u32,
     variant_key: String,
 ) -> Result<Vec<SkillTargetingEntry>, String> {
-    let skill_ids = variant_skill_form_ids(&*variants_raw_data()?, servant_id, &variant_key)
+    let server = *app.state::<Mutex<Server>>().lock().unwrap();
+    let skill_ids = variant_skill_form_ids(&*variants_raw_data(server)?, servant_id, &variant_key)
         .ok_or_else(|| format!("未找到从者技能配置: {servant_id} ({variant_key})"))?;
-    let maps = servant_skill_maps(&app, servant_id)
+    let maps = servant_skill_maps(&app, servant_id, server)
         .ok_or_else(|| format!("未找到从者资源: {servant_id}"))?;
     let skills_dir = resolve_servant_assets_dir(&app)
         .and_then(|servants_dir| {
@@ -433,9 +460,10 @@ pub(crate) fn get_servant_skill_selection(
     servant_id: u32,
     variant_key: String,
 ) -> Result<Vec<SkillSelectionEntry>, String> {
-    let skill_ids = variant_skill_ids(&*variants_raw_data()?, servant_id, &variant_key)
+    let server = *app.state::<Mutex<Server>>().lock().unwrap();
+    let skill_ids = variant_skill_ids(&*variants_raw_data(server)?, servant_id, &variant_key)
         .ok_or_else(|| format!("未找到从者技能配置: {servant_id} ({variant_key})"))?;
-    let maps = servant_skill_maps(&app, servant_id)
+    let maps = servant_skill_maps(&app, servant_id, server)
         .ok_or_else(|| format!("未找到从者资源: {servant_id}"))?;
 
     Ok(skill_ids

@@ -4,6 +4,7 @@ use super::{formation, BattleRunPermission};
 use crate::commands::automation::{start_battle, BattleStart};
 use crate::commands::{catalog, projects};
 use crate::runner::{RunnerHandle, RunnerState};
+use crate::ProfileApp;
 use crate::Server;
 use rmcp::handler::server::tool::schema_for_type;
 use rmcp::model::{
@@ -17,7 +18,6 @@ use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::{atomic::Ordering, Arc, Mutex};
-use crate::ProfileApp;
 
 #[derive(Clone)]
 pub(super) struct McpTools {
@@ -103,6 +103,7 @@ enum CatalogKind {
 enum CatalogServer {
     Jp,
     Cn,
+    Tw,
 }
 
 impl From<CatalogServer> for Server {
@@ -110,6 +111,7 @@ impl From<CatalogServer> for Server {
         match server {
             CatalogServer::Jp => Self::Jp,
             CatalogServer::Cn => Self::Cn,
+            CatalogServer::Tw => Self::Tw,
         }
     }
 }
@@ -171,17 +173,19 @@ impl McpTools {
 
         Ok(match args.kind {
             CatalogKind::Servant => {
-                let entries = catalog::selectable_servants_data()?;
+                let entries = catalog::selectable_servants_for_server(server)?;
                 filter_map(&mut entries.iter().filter_map(|entry| {
                     let names = [
                         entry.name_cn.as_str(), entry.name_cn_server.as_deref().unwrap_or_default(),
                         entry.name_jp.as_str(), entry.name_en.as_str(),
+                        entry.name_tw.as_deref().unwrap_or_default(),
                         entry.name_other.as_deref().unwrap_or_default(), entry.variant_key.as_str()
                     ];
                     matches(entry.id, &names).then(|| {
                         let name = match server {
                             Server::Jp => &entry.name_jp,
                             Server::Cn => entry.name_cn_server.as_ref().unwrap_or(&entry.name_cn),
+                            Server::Tw => entry.name_tw.as_ref().unwrap_or(&entry.name_cn),
                         };
                         json!({
                             "id": entry.id, "variantKey": entry.variant_key, "name": name,
@@ -193,7 +197,7 @@ impl McpTools {
                 }))
             }
             CatalogKind::CraftEssence => {
-                let entries = catalog::craft_essences_data()?;
+                let entries = catalog::craft_essences_for_server(server)?;
                 filter_map(&mut entries.iter().filter_map(|entry| {
                     matches(entry.id, &[&entry.name]).then(|| {
                         json!({

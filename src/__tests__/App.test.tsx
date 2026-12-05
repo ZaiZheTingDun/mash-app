@@ -946,12 +946,14 @@ describe("App active project restore", () => {
     expect(screen.getByRole("button", { name: "截取游戏画面" })).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: "日服" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "国服" }));
     await screen.findByRole("button", { name: "国服" });
     expect(screen.getByRole("button", { name: "截取游戏画面" })).toBeEnabled();
     await user.click(screen.getByRole("radio", { name: "按顺序完成所有强化任务" }));
     expect(screen.getByRole("button", { name: "开始强化任务" })).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: "国服" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "日服" }));
     await screen.findByRole("button", { name: "日服" });
     expect(screen.getByRole("button", { name: "开始强化任务" })).toBeEnabled();
     expect(screen.getByRole("radio", { name: "按顺序完成所有强化任务" })).toBeChecked();
@@ -964,6 +966,7 @@ describe("App active project restore", () => {
     await screen.findByText("第一套");
     if (server === "国服") {
       await user.click(screen.getByRole("button", { name: "日服" }));
+      await user.click(await screen.findByRole("menuitemradio", { name: "国服" }));
       await screen.findByRole("button", { name: "国服" });
     }
     await user.click(screen.getByRole("button", { name: "主页" }));
@@ -988,6 +991,7 @@ describe("App active project restore", () => {
     await user.click(screen.getByRole("button", { name: "强化任务" }));
     await user.click(screen.getByRole("radio", { name: "按顺序完成所有强化任务" }));
     await user.click(screen.getByRole("button", { name: "日服" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "国服" }));
     await waitFor(() => expect(errorSpy).toHaveBeenCalled());
     expect(screen.getByRole("button", { name: "日服" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "按顺序完成所有强化任务" })).toBeChecked();

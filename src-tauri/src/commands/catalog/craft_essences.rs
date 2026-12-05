@@ -1,6 +1,7 @@
 use super::data::CatalogCache;
 use super::summaries::catalog_summaries;
 use crate::commands::runtime::resolve_ce_assets_dir;
+use crate::server::Server;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -52,10 +53,19 @@ pub(super) fn craft_essence_category(flag: &str, flags: &[String]) -> CraftEssen
     }
 }
 
+#[cfg(test)]
 pub(crate) fn craft_essences_data() -> Result<Arc<Vec<CraftEssenceInfo>>, String> {
+    craft_essences_for_server(Server::Jp)
+}
+
+pub(crate) fn craft_essences_for_server(
+    server: Server,
+) -> Result<Arc<Vec<CraftEssenceInfo>>, String> {
     static CES: CatalogCache<Vec<CraftEssenceInfo>> = CatalogCache::new();
-    CES.get_or_try_init(|| {
-        Ok(catalog_summaries()?.ces.iter()
+    static TW_CES: CatalogCache<Vec<CraftEssenceInfo>> = CatalogCache::new();
+    let cache = if server == Server::Tw { &TW_CES } else { &CES };
+    cache.get_or_try_init(|| {
+        Ok(catalog_summaries(server)?.ces.iter()
             .enumerate()
             .filter_map(|(idx, ce)| {
                 let result = (|| {
@@ -94,9 +104,12 @@ pub(crate) fn craft_essences_data() -> Result<Arc<Vec<CraftEssenceInfo>>, String
 }
 
 #[tauri::command]
-pub(crate) async fn get_craft_essences() -> Result<Vec<CraftEssenceInfo>, String> {
+pub(crate) async fn get_craft_essences(
+    server: crate::ProfileState<std::sync::Mutex<Server>>,
+) -> Result<Vec<CraftEssenceInfo>, String> {
+    let server = *server.lock().unwrap();
     // Loading a basic list must not initialize recommendations or read details.
-    tauri::async_runtime::spawn_blocking(|| Ok(craft_essences_data()?.to_vec()))
+    tauri::async_runtime::spawn_blocking(move || Ok(craft_essences_for_server(server)?.to_vec()))
         .await
         .map_err(|error| format!("加载礼装目录任务失败: {error}"))?
 }

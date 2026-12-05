@@ -27,7 +27,7 @@ pub(super) fn build_preview(
     target_name: String,
     server: Server,
 ) -> FormationSharePreview {
-    let servants = crate::commands::catalog::servants_data();
+    let servants = crate::commands::catalog::servants_data_for_server(server);
     let members = entry
         .project
         .slots
@@ -60,6 +60,7 @@ pub(super) fn build_preview(
                         .unwrap_or(&s.name_cn)
                         .to_string(),
                     Server::Jp => s.name_jp.clone(),
+                    Server::Tw => s.name_tw.clone().unwrap_or_default(),
                 })
                 .unwrap_or_else(|| {
                     id.map(|id| format!("从者 #{id}"))

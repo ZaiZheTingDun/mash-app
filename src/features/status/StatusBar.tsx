@@ -1,7 +1,7 @@
 import type { Update } from "@tauri-apps/plugin-updater";
 import { UpdateLogPanel } from "./UpdateLogPanel";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { Avatar, Box, Flex, Text, Popover, Button, Spinner, Checkbox, IconButton, Dialog, TextField } from "@radix-ui/themes";
+import { Avatar, Box, Flex, Text, Popover, Button, Spinner, Checkbox, IconButton, Dialog, DropdownMenu, TextField } from "@radix-ui/themes";
 import {
   HamburgerMenuIcon,
   Link2Icon,
@@ -24,7 +24,7 @@ import {
   useServantSkillIcons,
   type SkillIcons,
 } from "../team/useServantSkillIcons";
-import { SERVER_LABELS, type Server } from "../../types/server";
+import { SERVERS, SERVER_LABELS, isServer, type Server } from "../../types/server";
 import type { Servant } from "../../types/servant";
 import type { AppTheme, AppThemePreference } from "../../types/theme";
 import { isAutomationRunning, type AutomationStatus } from "../../types/automation";
@@ -851,17 +851,12 @@ export function StatusBar({
   }, [onLogEntry, onOperationLogOpenChange, pollAdb]);
 
   const handleServerChange = useCallback((value: string) => {
-    if (value !== "JP" && value !== "CN") return;
-    const next = value as Server;
-    const previous = server;
-    // Optimistic update; revert + log on backend rejection (e.g. the
-    // runner started between this render and the IPC round-trip).
-    setServer(next);
-    invoke("set_server", { value: next }).then(() => {
-      onServerChange?.(next);
+    if (!isServer(value) || value === server) return;
+    invoke("set_server", { value }).then(() => {
+      setServer(value);
+      onServerChange?.(value);
     }).catch((err) => {
       console.error("set_server failed", err);
-      setServer(previous);
     });
   }, [onServerChange, server]);
 
@@ -1229,17 +1224,29 @@ export function StatusBar({
               </Text>
             </Button>
           )}
-          <Button
-            type="button"
-            size="1"
-            variant="solid"
-            color="gray"
-            className="status-server-btn"
-            disabled={runnerRunning}
-            onClick={() => handleServerChange(server === "JP" ? "CN" : "JP")}
-          >
-            <Text size="1">{SERVER_LABELS[server]}</Text>
-          </Button>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger>
+              <Button
+                type="button"
+                size="1"
+                variant="solid"
+                color="gray"
+                className="status-server-btn"
+                disabled={runnerRunning}
+              >
+                <Text size="1">{SERVER_LABELS[server]}</Text>
+              </Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Content>
+              <DropdownMenu.RadioGroup value={server} onValueChange={handleServerChange}>
+                {SERVERS.map((option) => (
+                  <DropdownMenu.RadioItem key={option} value={option}>
+                    {SERVER_LABELS[option]}
+                  </DropdownMenu.RadioItem>
+                ))}
+              </DropdownMenu.RadioGroup>
+            </DropdownMenu.Content>
+          </DropdownMenu.Root>
           <Popover.Root>
             <Popover.Trigger>
               <Button type="button" size="1" variant="solid" color="gray" className="status-trigger">

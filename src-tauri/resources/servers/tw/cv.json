@@ -1,0 +1,385 @@
+{
+  "screens": {
+    "Battle": {
+      "variants": {
+        "main": {
+          "elements": {
+            "battle_action_menu": {
+              "template": "battle/battle_action_menu",
+              "region": {
+                "x": 0.8896,
+                "y": 0.2083,
+                "w": 0.0896,
+                "h": 0.1454
+              },
+              "threshold": 0.84,
+              "templateReferenceWidth": 1920
+            }
+          }
+        }
+      }
+    },
+    "Attack": {
+      "detect": {
+        "templateOptions": [
+          {
+            "template": "battle/button_battle_speed_2",
+            "region": {
+              "x": 0.862,
+              "y": 0.056,
+              "w": 0.05,
+              "h": 0.06
+            },
+            "threshold": 0.8,
+            "templateScale": 1.86,
+            "masked": true
+          },
+          {
+            "template": "battle/button_battle_speed_1",
+            "region": {
+              "x": 0.873,
+              "y": 0.056,
+              "w": 0.026,
+              "h": 0.06
+            },
+            "threshold": 0.8,
+            "templateScale": 1.82,
+            "masked": true
+          }
+        ],
+        "priority": 10
+      },
+      "variants": {
+        "main": {
+          "elements": {
+            "battle_speed_2": {
+              "template": "battle/button_battle_speed_2",
+              "region": {
+                "x": 0.862,
+                "y": 0.056,
+                "w": 0.05,
+                "h": 0.06
+              },
+              "threshold": 0.8,
+              "templateScale": 1.86,
+              "masked": true
+            },
+            "battle_speed_1": {
+              "template": "battle/button_battle_speed_1",
+              "region": {
+                "x": 0.873,
+                "y": 0.056,
+                "w": 0.026,
+                "h": 0.06
+              },
+              "threshold": 0.8,
+              "templateScale": 1.82,
+              "masked": true
+            }
+          }
+        }
+      }
+    },
+    "TeamConfirm": {
+      "variants": {
+        "main": {
+          "elements": {
+            "mission_start": {
+              "template": "screen_team_confirm/button_mission_start",
+              "region": {
+                "x": 0.8187,
+                "y": 0.8519,
+                "w": 0.1812,
+                "h": 0.1481
+              },
+              "threshold": 0.84,
+              "templateReferenceWidth": 1920
+            },
+            "return": {
+              "template": "button_return",
+              "region": {
+                "x": 0.0,
+                "y": 0.0,
+                "w": 0.151,
+                "h": 0.1204
+              },
+              "threshold": 0.84,
+              "templateReferenceWidth": 1920
+            }
+          }
+        }
+      },
+      "detect": {
+        "requiredTemplates": [
+          {
+            "template": "shared/screen_team_party",
+            "region": {
+              "x": 0.1635,
+              "y": 0.1454,
+              "w": 0.0286,
+              "h": 0.0463
+            },
+            "threshold": 0.84
+          },
+          {
+            "template": "screen_team_confirm/button_mission_start",
+            "region": {
+              "x": 0.8187,
+              "y": 0.8519,
+              "w": 0.1812,
+              "h": 0.1481
+            },
+            "threshold": 0.84,
+            "templateReferenceWidth": 1920
+          }
+        ]
+      }
+    },
+    "TeamChange": {
+      "variants": {
+        "main": {
+          "elements": {
+            "confirm": {
+              "template": "button_confirm",
+              "region": {
+                "x": 0.8187,
+                "y": 0.8519,
+                "w": 0.1812,
+                "h": 0.1481
+              },
+              "threshold": 0.84,
+              "templateReferenceWidth": 1920
+            },
+            "close": {
+              "template": "button_close",
+              "region": {
+                "x": 0.0,
+                "y": 0.0,
+                "w": 0.151,
+                "h": 0.1204
+              },
+              "threshold": 0.84,
+              "templateReferenceWidth": 1920
+            }
+          }
+        }
+      },
+      "detect": {
+        "requiredTemplates": [
+          {
+            "template": "shared/screen_team_party",
+            "region": {
+              "x": 0.1635,
+              "y": 0.1454,
+              "w": 0.0286,
+              "h": 0.0463
+            },
+            "threshold": 0.84
+          },
+          {
+            "template": "button_confirm",
+            "region": {
+              "x": 0.8187,
+              "y": 0.8519,
+              "w": 0.1812,
+              "h": 0.1481
+            },
+            "threshold": 0.84,
+            "templateReferenceWidth": 1920
+          }
+        ]
+      }
+    },
+    "SupportSelect": {
+      "variants": {
+        "main": {
+          "elements": {
+            "return": {
+              "template": "button_return",
+              "region": {
+                "x": 0.0,
+                "y": 0.0,
+                "w": 0.151,
+                "h": 0.1204
+              },
+              "threshold": 0.84,
+              "templateReferenceWidth": 1920
+            }
+          }
+        },
+        "refreshConfirm": {
+          "detect": {
+            "template": "screen_support/dialog_refresh_support",
+            "region": {
+              "x": 0.4089,
+              "y": 0.1398,
+              "w": 0.1833,
+              "h": 0.0991
+            },
+            "threshold": 0.84,
+            "templateReferenceWidth": 1920
+          },
+          "elements": {
+            "dialog_refresh_support": {
+              "template": "screen_support/dialog_refresh_support",
+              "region": {
+                "x": 0.4089,
+                "y": 0.1398,
+                "w": 0.1833,
+                "h": 0.0991
+              },
+              "threshold": 0.84,
+              "templateReferenceWidth": 1920
+            }
+          }
+        }
+      }
+    },
+    "BattleResultBond": {
+      "detect": {
+        "template": "battle-result/text_battle_result_bond",
+        "region": {
+          "x": 0.0526,
+          "y": 0.2269,
+          "w": 0.2,
+          "h": 0.0741
+        },
+        "threshold": 0.84,
+        "templateReferenceWidth": 1920
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    },
+    "BattleResultMasterLevelUp": {
+      "detect": {
+        "template": "battle-result/text_battle_result_master_level_up",
+        "region": {
+          "x": 0.5385,
+          "y": 0.3519,
+          "w": 0.162,
+          "h": 0.088
+        },
+        "threshold": 0.84,
+        "templateReferenceWidth": 1920,
+        "priority": 10
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    },
+    "BattleResultExp": {
+      "detect": {
+        "template": "battle-result/text_battle_result_exp",
+        "region": {
+          "x": 0.4979,
+          "y": 0.238,
+          "w": 0.1479,
+          "h": 0.087
+        },
+        "threshold": 0.84,
+        "templateReferenceWidth": 1920
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    },
+    "BattleResultLoot": {
+      "detect": {
+        "template": "battle-result/text_battle_result_loot",
+        "region": {
+          "x": 0.0745,
+          "y": 0.0389,
+          "w": 0.1938,
+          "h": 0.0657
+        },
+        "threshold": 0.84,
+        "templateReferenceWidth": 1920
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    },
+    "BattleResultFriendRequest": {
+      "detect": {
+        "template": "battle-result/text_battle_result_friend_request",
+        "region": {
+          "x": 0.6135,
+          "y": 0.8148,
+          "w": 0.2635,
+          "h": 0.0926
+        },
+        "threshold": 0.84,
+        "templateReferenceWidth": 1920
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    },
+    "APRecovery": {
+      "detect": {
+        "template": "battle-result/dialog_ap_recovery",
+        "region": {
+          "x": 0.437,
+          "y": 0.045,
+          "w": 0.126,
+          "h": 0.065
+        },
+        "threshold": 0.84,
+        "templateReferenceWidth": 1920
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    },
+    "QuestMap": {
+      "detect": {
+        "template": "battle-result/map_control_room",
+        "region": {
+          "x": 0.0,
+          "y": 0.0,
+          "w": 0.15,
+          "h": 0.117
+        },
+        "threshold": 0.86,
+        "templateReferenceWidth": 1920
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    },
+    "BattleResultContinue": {
+      "detect": {
+        "template": "battle-result/text_battle_result_continue",
+        "region": {
+          "x": 0.349,
+          "y": 0.117,
+          "w": 0.31,
+          "h": 0.091
+        },
+        "threshold": 0.86,
+        "templateReferenceWidth": 1920,
+        "priority": 10
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    }
+  }
+}

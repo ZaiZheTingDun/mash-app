@@ -5,7 +5,7 @@ mod details;
 mod display;
 use display::{reward_details, BonusDetail, ItemIcons};
 
-use super::craft_essences::{craft_essence_category, craft_essences_data, CraftEssenceInfo};
+use super::craft_essences::{craft_essence_category, craft_essences_for_server, CraftEssenceInfo};
 use super::summaries::{
     catalog_summaries, Bonus, CatalogSummaries, EventSchedule, RegionBonuses, RewardBonusValue,
 };
@@ -155,7 +155,7 @@ impl PickerIndex {
             };
             return Self::from_summaries(source, server, now, &summaries);
         }
-        Self::from_summaries(source, server, now, &*catalog_summaries()?)
+        Self::from_summaries(source, server, now, &*catalog_summaries(server)?)
     }
 
     fn from_summaries(
@@ -165,7 +165,7 @@ impl PickerIndex {
         summaries: &CatalogSummaries,
     ) -> Result<Self, String> {
         let mut index = Self {
-            catalog: craft_essences_data()?
+            catalog: craft_essences_for_server(server)?
                 .iter()
                 .cloned()
                 .map(|ce| (ce.id, ce))
@@ -179,6 +179,7 @@ impl PickerIndex {
                     let schedule = match server {
                         Server::Jp => event.jp.as_ref(),
                         Server::Cn => event.cn.as_ref(),
+                        Server::Tw => event.tw.as_ref(),
                     }?;
                     (schedule.ended_at > now).then(|| (event.id, schedule.clone()))
                 })

@@ -622,7 +622,7 @@ function App({
   }, []);
 
   useEffect(() => {
-    if (!setupReady) return;
+    if (!setupReady || !server) return;
     let active = true;
     void invoke<MysticCode[]>("get_mystic_codes")
       .then((value) => {
@@ -636,7 +636,7 @@ function App({
     return () => {
       active = false;
     };
-  }, [setupReady, assetsRefreshKey]);
+  }, [setupReady, assetsRefreshKey, server]);
 
   useEffect(() => {
     if (!startupReady) return;
@@ -647,7 +647,7 @@ function App({
 
   // Catalogs are supplied by the installed resource pack.
   useEffect(() => {
-    if (!startupReady || !setupReady) return;
+    if (!startupReady || !setupReady || !server) return;
     let active = true;
     void Promise.all([
       invoke<Servant[]>("get_servants"),
@@ -668,7 +668,7 @@ function App({
     return () => {
       active = false;
     };
-  }, [startupReady, setupReady, assetsRefreshKey]);
+  }, [startupReady, setupReady, assetsRefreshKey, server]);
 
   const persistActiveProjectId = useCallback((id: string | null) => {
     void invoke("set_active_project_id", { activeProjectId: id }).catch(console.error);

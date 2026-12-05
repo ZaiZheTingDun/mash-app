@@ -38,6 +38,8 @@ pub(super) struct EventSummary {
     pub jp: Option<EventSchedule>,
     #[serde(rename = "CN")]
     pub cn: Option<EventSchedule>,
+    #[serde(rename = "TW")]
+    pub tw: Option<EventSchedule>,
 }
 
 #[derive(Deserialize)]
@@ -64,13 +66,19 @@ pub(super) struct CatalogSummaries {
     pub items: ItemCatalog,
 }
 
-pub(super) fn catalog_summaries() -> Result<Arc<CatalogSummaries>, String> {
+pub(super) fn catalog_summaries(server: Server) -> Result<Arc<CatalogSummaries>, String> {
     static SUMMARIES: CatalogCache<CatalogSummaries> = CatalogCache::new();
-    SUMMARIES.get_or_try_init(|| {
+    static TW_SUMMARIES: CatalogCache<CatalogSummaries> = CatalogCache::new();
+    let (cache, prefix) = if server == Server::Tw {
+        (&TW_SUMMARIES, "tw/")
+    } else {
+        (&SUMMARIES, "")
+    };
+    cache.get_or_try_init(|| {
         Ok(CatalogSummaries {
-            ces: catalog_json("craft_essences.json")?,
-            events: catalog_json("events.json")?,
-            items: catalog_json("event_items.json")?,
+            ces: catalog_json(&format!("{prefix}craft_essences.json"))?,
+            events: catalog_json(&format!("{prefix}events.json"))?,
+            items: catalog_json(&format!("{prefix}event_items.json"))?,
         })
     })
 }

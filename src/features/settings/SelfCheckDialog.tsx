@@ -1,5 +1,6 @@
 import { Badge, Box, Button, DataList, Dialog, Flex, Spinner, Text } from "@radix-ui/themes";
 import type { SelfCheckAssetGroup, SelfCheckStatus } from "../../types/selfCheck";
+import { SERVER_LABELS, isServer } from "../../types/server";
 
 interface SelfCheckDialogProps {
   open: boolean;
@@ -129,7 +130,7 @@ export function SelfCheckContent({
           {status.templates.map((group) => (
             <Box key={group.server}>
               <Flex align="center" justify="between" gap="3">
-                <Text size="2">{group.server === "CN" ? "国服" : "日服"} · 已检查 {group.checked} 张</Text>
+                <Text size="2">{isServer(group.server) ? SERVER_LABELS[group.server] : group.server} · 已检查 {group.checked} 张</Text>
                 <Badge color={group.errors.length === 0 ? "green" : "red"}>
                   {group.errors.length === 0 ? "正常" : `${group.errors.length} 项异常`}
                 </Badge>

@@ -17,6 +17,7 @@ use std::str::FromStr;
 pub enum Server {
     Jp,
     Cn,
+    Tw,
 }
 
 impl Default for Server {
@@ -26,12 +27,23 @@ impl Default for Server {
 }
 
 impl Server {
+    pub(crate) const ALL: [Self; 3] = [Self::Jp, Self::Cn, Self::Tw];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Jp => "日服",
+            Self::Cn => "国服",
+            Self::Tw => "台服",
+        }
+    }
+
     /// Lowercase directory token used under `resources/servers/{token}/...`.
     /// Kept intentionally tiny so the resource resolvers stay one-liners.
     pub fn dir_token(&self) -> &'static str {
         match self {
             Self::Jp => "jp",
             Self::Cn => "cn",
+            Self::Tw => "tw",
         }
     }
 }
@@ -41,6 +53,7 @@ impl fmt::Display for Server {
         match self {
             Self::Jp => write!(f, "JP"),
             Self::Cn => write!(f, "CN"),
+            Self::Tw => write!(f, "TW"),
         }
     }
 }
@@ -51,8 +64,23 @@ impl FromStr for Server {
         match s.to_ascii_uppercase().as_str() {
             "JP" => Ok(Self::Jp),
             "CN" => Ok(Self::Cn),
+            "TW" => Ok(Self::Tw),
             other => Err(format!("unknown server: {other}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn taiwan_is_distinct_in_settings_and_resources() {
+        assert_eq!("tw".parse::<Server>(), Ok(Server::Tw));
+        assert_eq!(serde_json::from_str::<Server>("\"TW\"").unwrap(), Server::Tw);
+        assert_eq!(serde_json::to_string(&Server::Tw).unwrap(), "\"TW\"");
+        assert_eq!(Server::Tw.dir_token(), "tw");
+        assert_eq!(Server::default(), Server::Jp);
     }
 }
 

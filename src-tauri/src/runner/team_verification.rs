@@ -1,7 +1,7 @@
 //! Backend-owned formation expectations and the recoverable prebattle gate.
 use super::*;
 use crate::commands::catalog::{
-    ce_card_path, craft_essences_data, list_portraits_in, servants_data,
+    ce_card_path, craft_essences_for_server, list_portraits_in, servants_data_for_server,
 };
 use crate::models::Project;
 use crate::screen::CvError;
@@ -122,13 +122,14 @@ pub(crate) fn build_team_check_targets(
     project: &Project,
     servants_root: Option<&Path>,
     ce_root: Option<&Path>,
+    server: Server,
 ) -> Result<Vec<TeamCheckTarget>, String> {
     let mut targets = Vec::new();
     for (index, slot) in project.slots.iter().enumerate().take(6) {
         let Some(id) = slot.servant_id.filter(|_| slot.kind == "servant") else {
             continue;
         };
-        let servants = servants_data()?;
+        let servants = servants_data_for_server(server)?;
         let servant = servants.iter().find(|s| {
             s.id == id
                 && slot
@@ -162,7 +163,7 @@ pub(crate) fn build_team_check_targets(
                     }
             });
         if let Some(ce_id) = slot.craft_essence_id.filter(|_| !is_grand) {
-            let ces = craft_essences_data()?;
+            let ces = craft_essences_for_server(server)?;
             targets.push(TeamCheckTarget {
                 slot_index: index as u32,
                 kind: TeamCheckKind::CraftEssence,

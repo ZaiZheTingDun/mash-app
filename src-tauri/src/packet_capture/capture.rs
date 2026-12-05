@@ -91,6 +91,9 @@ pub(crate) fn start_capture(
     progress: &mut dyn FnMut(&str),
     debug: &mut dyn FnMut(&str),
 ) -> Result<CaptureStarted, String> {
+    if server == Server::Tw {
+        return Err("台服登录响应尚未适配，暂不可自动抓包".into());
+    }
     let client = std::cell::RefCell::new(client::Client::new()?);
     let api_key = std::cell::RefCell::new(None);
     let progress = std::cell::RefCell::new(progress);

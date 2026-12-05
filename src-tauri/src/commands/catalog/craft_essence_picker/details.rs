@@ -52,10 +52,11 @@ impl RegionBonuses {
             return;
         }
         let detail = root.and_then(|root| {
-            let path = root.join(ce_id.to_string()).join(match server {
-                Server::Jp => "craft-essence.json",
-                Server::Cn => "craft-essence-cn.json",
-            });
+            let path = match server {
+                Server::Jp => root.join(ce_id.to_string()).join("craft-essence.json"),
+                Server::Cn => root.join(ce_id.to_string()).join("craft-essence-cn.json"),
+                Server::Tw => root.parent()?.join(format!("catalogs/tw/ces/{ce_id}.json")),
+            };
             // Missing assets must not prevent the summary catalog from working.
             // CN display conditions must never fall back to a JP detail file.
             if !path.is_file() {

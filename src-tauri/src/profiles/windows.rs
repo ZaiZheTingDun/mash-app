@@ -246,10 +246,7 @@ fn focus(window: &WebviewWindow) -> tauri::Result<()> {
 }
 
 fn title(profile: &Profile) -> String {
-    let region = match profile.server {
-        crate::Server::Cn => "国服",
-        crate::Server::Jp => "日服",
-    };
+    let region = profile.server.label();
     format!("Mash · {} · {region}", profile.name)
 }
 

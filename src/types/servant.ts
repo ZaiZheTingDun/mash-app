@@ -2,6 +2,7 @@ export interface ServantNameAlias {
   ids: number[];
   nameJp?: string | null;
   nameCn?: string | null;
+  nameTw?: string | null;
 }
 
 export interface Servant {
@@ -11,6 +12,7 @@ export interface Servant {
   name_cn: string;
   name_cn_server?: string;
   name_jp: string;
+  nameTW?: string;
   name_en: string;
   name_other?: string;
   overWriteServantNames?: ServantNameAlias[];

@@ -267,7 +267,7 @@ pub(super) fn matches_server(server: Server, name: &str) -> bool {
         return false;
     }
     match server {
-        Server::Jp => name == package(Server::Jp),
+        Server::Jp | Server::Tw => name == package(server),
         Server::Cn => {
             let name = name.to_ascii_lowercase();
             !name.starts_with("com.aniplex.")
@@ -284,19 +284,17 @@ pub(super) fn package(server: Server) -> &'static str {
     match server {
         Server::Cn => "com.bilibili.fatego",
         Server::Jp => "com.aniplex.fategrandorder",
+        Server::Tw => "com.xiaomeng.fategrandorder",
     }
 }
 
 pub(super) fn label(server: Server) -> &'static str {
-    match server {
-        Server::Cn => "国服",
-        Server::Jp => "日服",
-    }
+    server.label()
 }
 
 pub(super) fn selector(server: Server) -> &'static str {
     match server {
-        Server::Cn => "_key=toplogin",
+        Server::Cn | Server::Tw => "_key=toplogin",
         Server::Jp => "/login/top",
     }
 }
@@ -305,5 +303,6 @@ pub(super) fn response_label(server: Server) -> &'static str {
     match server {
         Server::Cn => "国服 toplogin",
         Server::Jp => "日服 login/top",
+        Server::Tw => "台服登录",
     }
 }

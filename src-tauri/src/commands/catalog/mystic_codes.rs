@@ -81,7 +81,7 @@ fn mystic_code_icon_path(assets_root: &Path, skill: &serde_json::Value) -> Optio
     path.is_file().then(|| path.to_string_lossy().into_owned())
 }
 
-fn load_mystic_codes_from_dir(root: &Path) -> Vec<MysticCodeInfo> {
+fn load_mystic_codes_from_dir(root: &Path, server: crate::Server) -> Vec<MysticCodeInfo> {
     let assets_root = root.parent().unwrap_or(root);
     let mut ids = fs::read_dir(root)
         .ok()
@@ -100,29 +100,31 @@ fn load_mystic_codes_from_dir(root: &Path) -> Vec<MysticCodeInfo> {
     ids.into_iter()
         .filter_map(|id| {
             let code_dir = root.join(id.to_string());
-            let jp: serde_json::Value =
-                serde_json::from_str(&fs::read_to_string(code_dir.join("mystic-code.json")).ok()?)
-                    .ok()?;
-            let cn = fs::read_to_string(code_dir.join("mystic-code-cn.json"))
-                .ok()
+            let primary = if server == crate::Server::Tw {
+                super::data::catalog_json(&format!("tw/mystic-codes/{id}.json")).ok()?
+            } else {
+                serde_json::from_str(&fs::read_to_string(code_dir.join("mystic-code.json")).ok()?).ok()?
+            };
+            let localized = (server != crate::Server::Tw).then(|| fs::read_to_string(code_dir.join("mystic-code-cn.json")))
+                .and_then(Result::ok)
                 .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
-            let name = cn
+            let name = localized
                 .as_ref()
                 .and_then(|value| string_field(value, &["name"]))
-                .or_else(|| string_field(&jp, &["name"]))
+                .or_else(|| string_field(&primary, &["name"]))
                 .unwrap_or_else(|| format!("御主礼装 {id}"));
-            let jp_skills = jp.get("skills").and_then(|value| value.as_array())?;
-            let cn_skills = cn
+            let primary_skills = primary.get("skills").and_then(|value| value.as_array())?;
+            let localized_skills = localized
                 .as_ref()
                 .and_then(|value| value.get("skills"))
                 .and_then(|value| value.as_array());
-            let skills = jp_skills
+            let skills = primary_skills
                 .iter()
                 .enumerate()
                 .filter_map(|(index, skill)| {
                     let slot = index as u32 + 1;
                     let skill_id = u32_field(skill, &["id"])?;
-                    let localized = cn_skills
+                    let localized = localized_skills
                         .and_then(|values| values.get(index))
                         .and_then(|value| string_field(value, &["name"]))
                         .or_else(|| string_field(skill, &["name"]))
@@ -156,7 +158,8 @@ fn load_mystic_codes_from_dir(root: &Path) -> Vec<MysticCodeInfo> {
 pub(crate) fn get_mystic_codes(app: crate::ProfileApp) -> Result<Vec<MysticCodeInfo>, String> {
     let root =
         resolve_mystic_code_assets_dir(&app).ok_or_else(|| "未找到御主礼装资源目录".to_string())?;
-    Ok(load_mystic_codes_from_dir(&root))
+    let server = *app.state::<std::sync::Mutex<crate::Server>>().lock().unwrap();
+    Ok(load_mystic_codes_from_dir(&root, server))
 }
 
 #[cfg(test)]
