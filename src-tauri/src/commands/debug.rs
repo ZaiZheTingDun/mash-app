@@ -28,7 +28,7 @@ mod capture;
 mod command_codes;
 mod session;
 pub use capture::*;
-use command_codes::{CommandCardCheck, DebugCommandCards};
+use command_codes::{CommandCardCheck, CommandCardScreen, DebugCommandCards};
 
 use session::{
     current_server, debug_image_path, debug_stream_status, ensure_debug_stream,
@@ -444,6 +444,16 @@ pub fn debug_find_command_cards(
     let client = guard
         .as_mut()
         .ok_or_else(|| "debug sidecar not initialized".to_string())?;
+    let screen = match client.detect_label_full(Some(&image_path)) {
+        Ok((label, _)) => CommandCardScreen::from(label.as_str()),
+        Err(error) => {
+            eprintln!("[debug_find_command_cards] screenshot classification failed: {error}");
+            CommandCardScreen::Unknown
+        }
+    };
+    if screen == CommandCardScreen::Other {
+        return Ok(DebugCommandCards::non_attack());
+    }
     let read = client.find_command_cards_with_codes(
         Some(&image_path),
         None,
@@ -457,7 +467,7 @@ pub fn debug_find_command_cards(
         "[debug_find_command_cards] {} card(s) found",
         read.cards.len()
     );
-    Ok(DebugCommandCards::from_read(read, conditions))
+    Ok(DebugCommandCards::from_read(read, conditions, screen))
 }
 
 mod battle;

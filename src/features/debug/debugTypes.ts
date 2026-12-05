@@ -118,6 +118,11 @@ export interface CommandCodeCatalogEntry {
   name: string;
 }
 
+export type CommandCodeCatalog =
+  | { status: "ready"; entries: CommandCodeCatalogEntry[] }
+  | { status: "missing" | "unreadable"; installedVersion: number | null }
+  | { status: "ipcError" };
+
 export interface CommandCardCheck {
   servantId: number;
   suit: "a" | "b" | "q";
@@ -128,11 +133,13 @@ export interface CommandCardCheckResult {
   condition: CommandCardCheck;
   templateAvailable: boolean;
   matchedSlots: number[];
+  unconfirmedOwnerSlots: number[];
 }
 
 export interface DebugCommandCardResult {
   cards: CommandCardMatchDto[];
   checks: CommandCardCheckResult[];
+  screen: "attack" | "unknown" | "other";
 }
 
 export interface CritDigitReadDto {

@@ -35,54 +35,97 @@ struct CommandCardCheckResult {
     condition: CommandCardCheck,
     template_available: bool,
     matched_slots: Vec<u32>,
+    unconfirmed_owner_slots: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum CommandCardScreen {
+    Attack,
+    Unknown,
+    Other,
+}
+
+impl From<&str> for CommandCardScreen {
+    fn from(label: &str) -> Self {
+        match label {
+            "Attack" => Self::Attack,
+            "Unknown" => Self::Unknown,
+            _ => Self::Other,
+        }
+    }
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DebugCommandCards {
     pub(super) cards: Vec<CommandCardMatch>,
     checks: Vec<CommandCardCheckResult>,
+    screen: CommandCardScreen,
 }
 
 impl DebugCommandCards {
-    pub(super) fn from_read(mut read: CommandCardRead, conditions: Vec<CommandCardCheck>) -> Self {
+    pub(super) fn non_attack() -> Self {
+        Self {
+            cards: Vec::new(),
+            checks: Vec::new(),
+            screen: CommandCardScreen::Other,
+        }
+    }
+
+    pub(super) fn from_read(
+        mut read: CommandCardRead,
+        conditions: Vec<CommandCardCheck>,
+        screen: CommandCardScreen,
+    ) -> Self {
         let checks: Vec<_> = conditions
             .into_iter()
             .map(|condition| {
                 let template_available = read
                     .loaded_command_code_ids
                     .contains(&condition.command_code_id);
-                let matched_slots = read
-                    .cards
-                    .iter()
-                    .filter(|card| {
-                        template_available
-                            && card.servant_id == Some(condition.servant_id)
-                            && card.suit.as_deref() == Some(condition.suit.code())
-                            && card.command_code.as_ref().map(|code| code.id)
-                                == Some(condition.command_code_id)
-                    })
-                    .map(|card| card.slot)
-                    .collect();
+                let mut matched_slots = Vec::new();
+                let mut unconfirmed_owner_slots = Vec::new();
+                for card in read.cards.iter().filter(|card| {
+                    template_available
+                        && card.suit.as_deref() == Some(condition.suit.code())
+                        && card.command_code.as_ref().map(|code| code.id)
+                            == Some(condition.command_code_id)
+                }) {
+                    match card.servant_id {
+                        Some(id) if id == condition.servant_id => matched_slots.push(card.slot),
+                        None => unconfirmed_owner_slots.push(card.slot),
+                        _ => {}
+                    }
+                }
                 CommandCardCheckResult {
                     condition,
                     template_available,
                     matched_slots,
+                    unconfirmed_owner_slots,
                 }
             })
             .collect();
 
-        let verified_slots: BTreeSet<_> = checks
+        let reported_slots: BTreeSet<_> = checks
             .iter()
-            .flat_map(|check| check.matched_slots.iter().copied())
+            .flat_map(|check| {
+                check
+                    .matched_slots
+                    .iter()
+                    .chain(&check.unconfirmed_owner_slots)
+            })
+            .copied()
             .collect();
         for card in &mut read.cards {
-            if !verified_slots.contains(&card.slot) {
+            if !reported_slots.contains(&card.slot) {
                 card.command_code = None;
             }
         }
         Self {
             cards: read.cards,
             checks,
+            screen,
         }
     }
 }
@@ -96,10 +139,11 @@ mod tests {
     fn checks_require_the_same_slots_owner_suit_and_code() {
         let rect = json!({"x": 0.1, "y": 0.2, "w": 0.2, "h": 0.4});
         let cards: Vec<_> = [
-            (21, "b", 101),
-            (21, "b", 102),
-            (21, "q", 102),
-            (22, "b", 101),
+            (Some(21), "b", 101),
+            (Some(21), "b", 102),
+            (Some(21), "q", 102),
+            (Some(22), "b", 101),
+            (None, "b", 101),
         ]
         .into_iter()
         .enumerate()
@@ -129,10 +173,12 @@ mod tests {
         })
         .collect();
 
-        let result = DebugCommandCards::from_read(read, conditions);
+        let result = DebugCommandCards::from_read(read, conditions, CommandCardScreen::Attack);
         assert_eq!(result.checks[0].matched_slots, [0]);
         assert_eq!(result.checks[1].matched_slots, [2]);
         assert!(result.checks[2].matched_slots.is_empty());
+        assert_eq!(result.checks[2].unconfirmed_owner_slots, [4]);
+        assert_eq!(result.cards[4].command_code.as_ref().unwrap().score, 0.92);
         assert!(result.checks[2].template_available);
         assert!(result.checks[3].matched_slots.is_empty());
         assert!(!result.checks[3].template_available);
@@ -143,6 +189,19 @@ mod tests {
     }
 
     #[test]
+    fn known_non_attack_labels_skip_card_checks() {
+        assert_eq!(CommandCardScreen::from("Battle"), CommandCardScreen::Other);
+        assert_eq!(
+            CommandCardScreen::from("CraftEssenceEnhancement"),
+            CommandCardScreen::Other
+        );
+        let result = DebugCommandCards::non_attack();
+        assert_eq!(result.screen, CommandCardScreen::Other);
+        assert!(result.cards.is_empty());
+        assert!(result.checks.is_empty());
+    }
+
+    #[test]
     fn legacy_cards_without_texture_information_remain_available() {
         let rect = json!({"x": 0.1, "y": 0.2, "w": 0.2, "h": 0.4});
         let read = serde_json::from_value(json!({"cards": [{
@@ -150,7 +209,8 @@ mod tests {
             "suit": "a", "servantId": 21, "isStunned": false
         }]}))
         .unwrap();
-        let result = DebugCommandCards::from_read(read, Vec::new());
+        let result = DebugCommandCards::from_read(read, Vec::new(), "Unknown".into());
+        assert_eq!(result.screen, CommandCardScreen::Unknown);
         assert_eq!(result.cards[0].servant_id, Some(21));
         assert!(result.checks.is_empty());
     }

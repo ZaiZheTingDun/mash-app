@@ -183,6 +183,12 @@
   background: var(--violet-a3);
 }
 
+.debug-overlay-command-code.unconfirmed {
+  border-style: dashed;
+  border-color: var(--amber-9);
+  background: var(--amber-a3);
+}
+
 .debug-overlay-crit {
   border-width: 2px;
   border-style: solid;

@@ -234,12 +234,13 @@ export function DebugCanvas({
           ];
           const code = c.commandCode;
           if (code) {
+            const ownerUnknown = c.servantId == null;
             overlays.push(
               <Box
                 key={`card-command-code-${c.slot}`}
                 role="img"
-                aria-label={`C${c.slot + 1} 纹章命中`}
-                className="debug-overlay-box debug-overlay-command-code"
+                aria-label={`C${c.slot + 1} 纹章${ownerUnknown ? "候选" : "命中"}`}
+                className={`debug-overlay-box debug-overlay-command-code${ownerUnknown ? " unconfirmed" : ""}`}
                 style={{
                   left: `${code.region.x * 100}%`,
                   top: `${code.region.y * 100}%`,

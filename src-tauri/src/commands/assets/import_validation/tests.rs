@@ -61,12 +61,22 @@ fn assert_unchanged(root: &Path) {
 
 #[test]
 fn v22_is_ready_and_can_import_regional_command_code_assets() {
+    use crate::commands::catalog::{load_command_codes, CommandCodeCatalog};
+    use crate::Server;
+
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("installed");
     installed(&root);
     write_asset_version(&root, 22).unwrap();
     let app_manifest = parse_assets_app_manifest(ASSETS_MANIFEST_JSON).unwrap();
     assert!(asset_bundle_status_from_root(&root, &app_manifest).installed);
+    let mut trusted = app_manifest.manual_import;
+    let official = trusted
+        .patches
+        .iter_mut()
+        .find(|patch| patch.from == 22 && patch.to == 23)
+        .expect("official v22 to v23 patch must be available for manual import");
+    assert_eq!(official.file, "patches/v22-to-v23.zip");
 
     let zip = temp.path().join("regional-command-codes.zip");
     let files: [(&str, &[u8]); 4] = [
@@ -74,11 +84,11 @@ fn v22_is_ready_and_can_import_regional_command_code_assets() {
         ("icons/command-codes/jp/8400010.png", b"jp icon"),
         (
             "catalogs/command-codes-cn.json",
-            br#"[{"id":8400010,"name":"CN"}]"#,
+            br#"[{"id":8400010,"collectionNo":1,"name":"CN"}]"#,
         ),
         (
             "catalogs/command-codes-jp.json",
-            br#"[{"id":8400010,"name":"JP"}]"#,
+            br#"[{"id":8400010,"collectionNo":1,"name":"JP"}]"#,
         ),
     ];
     let mut entries: Vec<(&str, &[u8])> = vec![
@@ -90,13 +100,30 @@ fn v22_is_ready_and_can_import_regional_command_code_assets() {
     ];
     entries.extend(files);
     archive(&zip, &entries);
-    let trusted = fixture_manual_import_manifest(std::slice::from_ref(&zip));
+    // The local fixture has its own bytes. Keep the official release metadata
+    // and substitute the fixture's fingerprint so the real importer can verify it.
+    official.sha256 = sha256_file(&zip).unwrap();
+    official.size = fs::metadata(&zip).unwrap().len();
     assert_eq!(
         import(&[zip], &root, &trusted).unwrap().installed_version,
         23
     );
     for (path, contents) in files {
         assert_eq!(fs::read(root.join(path)).unwrap(), contents);
+    }
+    for (server, name) in [(Server::Cn, "CN"), (Server::Jp, "JP")] {
+        let CommandCodeCatalog::Ready { entries } = load_command_codes(&root, server) else {
+            panic!("expected installed {name} command-code catalog");
+        };
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            (
+                entries[0].id,
+                entries[0].collection_no,
+                entries[0].name.as_str()
+            ),
+            (8400010, 1, name)
+        );
     }
 }
 

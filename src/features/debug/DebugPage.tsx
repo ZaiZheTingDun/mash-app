@@ -48,7 +48,7 @@ import type {
   CommandCardCheck,
   CommandCardCheckResult,
   CommandCardMatchDto,
-  CommandCodeCatalogEntry,
+  CommandCodeCatalog,
   DebugCommandCardResult,
   DebugCaptureResult,
   DebugStreamFrameResultDto,
@@ -211,7 +211,9 @@ function DebugPageContent({
       : defaultCardServantIds
   );
   const [commandCards, setCommandCards] = useState<CommandCardMatchDto[]>([]);
-  const [commandCodeCatalog, setCommandCodeCatalog] = useState<CommandCodeCatalogEntry[] | null>(null);
+  const [commandCodeCatalog, setCommandCodeCatalog] = useState<CommandCodeCatalog | null>(null);
+  const [catalogRetry, setCatalogRetry] = useState(0);
+  const [commandCardScreen, setCommandCardScreen] = useState<DebugCommandCardResult["screen"] | null>(null);
   const [commandCardConditions, setCommandCardConditions] = useState<CommandCardCheck[]>([]);
   const [commandCardChecks, setCommandCardChecks] = useState<CommandCardCheckResult[]>([]);
   const [checkServantId, setCheckServantId] = useState<number | null>(null);
@@ -220,21 +222,21 @@ function DebugPageContent({
   const clearCommandCardResults = useCallback(() => {
     commandCardRequest.current += 1;
     setFindingCards(false);
+    setCommandCardScreen(null);
     setCommandCards([]);
     setCommandCardChecks([]);
   }, []);
   useEffect(() => {
-    let active = true;
     clearCommandCardResults();
-    setCommandCodeCatalog(null);
-    void invoke<CommandCodeCatalogEntry[]>("get_command_codes")
-      .then((catalog) => { if (active) setCommandCodeCatalog(catalog ?? []); })
-      .catch(() => { if (active) setCommandCodeCatalog([]); });
-    return () => {
-      active = false;
-      commandCardRequest.current += 1;
-    };
   }, [assetRevision, server, clearCommandCardResults]);
+  useEffect(() => {
+    let active = true;
+    setCommandCodeCatalog(null);
+    void invoke<CommandCodeCatalog>("get_command_codes")
+      .then((catalog) => { if (active) setCommandCodeCatalog(catalog ?? { status: "ipcError" }); })
+      .catch(() => { if (active) setCommandCodeCatalog({ status: "ipcError" }); });
+    return () => { active = false; };
+  }, [assetRevision, server, catalogRetry]);
   const [npGaugeSlots, setNpGaugeSlots] = useState<NoblePhantasmMatchDto[]>([]);
   const [debuggingNpGauges, setDebuggingNpGauges] = useState(false);
   const [recognizingDigitRegions, setRecognizingDigitRegions] = useState(false);
@@ -827,15 +829,23 @@ function DebugPageContent({
     const candidates = Array.from(candidateIds, displayServantName).join("、");
     log(`开始识别指令卡 · 候选从者 ${candidates || "无"}`);
     try {
-      const { cards, checks } = await invoke<DebugCommandCardResult>(
+      const { cards, checks, screen } = await invoke<DebugCommandCardResult>(
         "debug_find_command_cards",
         { servantIds: selectedCardServantIds, conditions: commandCardConditions }
       );
       if (request !== commandCardRequest.current) return;
+      setCommandCardScreen(screen);
       setCommandCards(cards);
       setCommandCardChecks(checks);
+      if (screen === "other") {
+        log("当前截图不是选卡画面，请重新截取选卡画面。", "warn");
+        return;
+      }
+      if (screen === "unknown") {
+        log("无法确认截图是否为选卡画面，请手动检查或重新截图。", "warn");
+      }
       if (cards.length === 0) {
-        log("未识别到指令卡 — 检查截图是否为攻击画面", "warn");
+        log("未识别到指令卡，请重新截取选卡画面。", "warn");
       } else {
         const summary = cards.map((card) => {
           const color = card.suit ? COMMAND_CARD_SUIT_LABELS[card.suit] : "未识别卡色";
@@ -847,8 +857,11 @@ function DebugPageContent({
           if (card.faceScore != null) details.push(`头像相似度 ${card.faceScore.toFixed(2)}`);
           if (card.commandCode) {
             const id = card.commandCode.id;
-            const name = commandCodeCatalog?.find((code) => code.id === id)?.name;
+            const name = commandCodeCatalog?.status === "ready"
+              ? commandCodeCatalog.entries.find((code) => code.id === id)?.name
+              : undefined;
             details.push(`纹章 ${name ?? `#${id}`}`, `纹章相似度 ${card.commandCode.score.toFixed(2)}`);
+            if (card.servantId == null) details.push("无法确认从者");
           }
           return details.join(" · ");
         });
@@ -1701,6 +1714,8 @@ function DebugPageContent({
             </Flex>
             <CommandCodeChecks
               catalog={commandCodeCatalog}
+              onRetryCatalog={() => setCatalogRetry((retry) => retry + 1)}
+              screen={commandCardScreen}
               conditions={commandCardConditions}
               checks={commandCardChecks}
               draftServantId={checkServantId}
