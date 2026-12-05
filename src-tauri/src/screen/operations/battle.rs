@@ -19,6 +19,28 @@ impl SidecarClient {
         await_card_presentation: bool,
         include_critical_chance: bool,
     ) -> Result<Vec<CommandCardMatch>, CvError> {
+        self.find_command_cards_with_codes(
+            image_path,
+            card_regions,
+            servant_ids,
+            assets_dir,
+            await_card_presentation,
+            include_critical_chance,
+            None,
+        )
+        .map(|result| result.cards)
+    }
+
+    pub(crate) fn find_command_cards_with_codes(
+        &mut self,
+        image_path: Option<&Path>,
+        card_regions: Option<&[NormRect]>,
+        servant_ids: &[u32],
+        assets_dir: Option<&Path>,
+        await_card_presentation: bool,
+        include_critical_chance: bool,
+        command_codes: Option<&CommandCodeTemplates>,
+    ) -> Result<CommandCardRead, CvError> {
         let mut req = request(
             SidecarCommand::FindCommandCards,
             serde_json::json!({
@@ -55,6 +77,10 @@ impl SidecarClient {
                 );
             }
         }
+        if let Some(command_codes) = command_codes {
+            req["commandCodes"] = serde_json::to_value(command_codes)
+                .map_err(|error| format!("invalid command-code templates: {error}"))?;
+        }
         Self::add_image_path(&mut req, image_path);
 
         let resp = self.send_recv(&req)?;
@@ -62,13 +88,8 @@ impl SidecarClient {
             // Sidecar reports a missing frame / bad path here. Surface it.
             return Err(CvError::Other(err.to_string()));
         }
-        let cards = resp
-            .get("cards")
-            .ok_or_else(|| "find_command_cards: response missing 'cards'".to_string())?;
-        Ok(
-            serde_json::from_value::<Vec<CommandCardMatch>>(cards.clone())
-                .map_err(|error| format!("invalid command-card response: {error}"))?,
-        )
+        serde_json::from_value(resp)
+            .map_err(|error| format!("invalid command-card response: {error}").into())
     }
 
     /// Report NP readiness from the bottom gauge percentages. ``np_regions``

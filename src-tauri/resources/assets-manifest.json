@@ -40,6 +40,13 @@
         "file": "patches/v21-to-v22.zip",
         "sha256": "ac95f9282a0b9bd70a322ec6ce401da1a9b49d74d32e71e92bd1c1db2542d4b7",
         "size": 549582
+      },
+      {
+        "from": 22,
+        "to": 23,
+        "file": "patches/v22-to-v23.zip",
+        "sha256": "df65cd3fadaa475bbba42d7ee22db6030da5170bb157d7d41a063b2da37285a3",
+        "size": 11939769
       }
     ]
   }

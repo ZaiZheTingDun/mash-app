@@ -19,6 +19,7 @@ export const BATTLE_SCENE_FAIL_HINTS: Record<string, string> = {
 };
 
 export const EMPTY_DEBUG_SELECT_VALUE = "__empty__";
+export const COMMAND_CARD_SUIT_LABELS = { b: "红卡", a: "蓝卡", q: "绿卡" } as const;
 
 const DEBUG_PREFS_STORAGE_KEY = "mash.debugPagePrefs.v1";
 

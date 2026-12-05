@@ -91,6 +91,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Optional
 
 import cv2
+from mash_cv.command_codes import match_command_codes
 from mash_cv.host.io import configure_stdio, read_image
 import numpy as np
 
@@ -4071,6 +4072,7 @@ def _find_command_cards(
     assets_dir: Optional[str],
     face_threshold: float = 0.5,
     include_critical_chance: bool = True,
+    command_codes: Optional[dict] = None,
 ) -> dict:
     """Identify the suit and (optionally) servant occupying each fixed
     command-card slot.
@@ -4215,7 +4217,14 @@ def _find_command_cards(
             record["ascension"] = ident["ascension"]
             record["faceScore"] = ident["faceScore"]
 
-    return {"cards": cards}
+    response = {"cards": cards}
+    if command_codes is not None:
+        matches, loaded_ids = match_command_codes(img, card_regions, command_codes)
+        response["loadedCommandCodeIds"] = loaded_ids
+        for card, match in zip(cards, matches):
+            if match is not None:
+                card["commandCode"] = match
+    return response
 
 
 def _command_cards_upright(img: np.ndarray, regions: list[dict]) -> bool:
@@ -7681,6 +7690,7 @@ def _main_repl() -> None:
                             cmd.get("assetsDir"),
                             float(cmd.get("faceThreshold", 0.5)),
                             bool(cmd.get("includeCriticalChance", True)),
+                            cmd.get("commandCodes"),
                         ),
                     )
             elif action == "find_noble_phantasms":

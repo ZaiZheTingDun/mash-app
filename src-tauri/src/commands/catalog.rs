@@ -35,6 +35,9 @@ pub(crate) use command_spells::*;
 mod attack_cards;
 pub(crate) use attack_cards::*;
 
+mod command_codes;
+pub(crate) use command_codes::*;
+
 mod mystic_codes;
 pub(crate) use mystic_codes::*;
 

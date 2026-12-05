@@ -528,6 +528,30 @@ pub struct CommandCardMatch {
     pub support_icon_score: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_icon_region: Option<NormRect>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_code: Option<CommandCodeMatch>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CommandCodeMatch {
+    pub id: u32,
+    pub score: f64,
+    pub region: NormRect,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct CommandCodeTemplates {
+    pub(crate) directory: std::path::PathBuf,
+    pub(crate) ids: Vec<u32>,
+    pub(crate) revision: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommandCardRead {
+    pub(crate) cards: Vec<CommandCardMatch>,
+    #[serde(default)]
+    pub(crate) loaded_command_code_ids: Vec<u32>,
 }
 
 /// Result of NP-readiness detection for a single Noble Phantasm card slot.

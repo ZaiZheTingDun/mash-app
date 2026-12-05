@@ -135,6 +135,7 @@ fn command_card_with_state(
         crit_chance: crit,
         support_icon_score: None,
         support_icon_region: None,
+        command_code: None,
     }
 }
 
