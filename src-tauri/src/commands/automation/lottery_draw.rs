@@ -4,9 +4,13 @@ use crate::device_operation::{
     OperationCancellation,
 };
 use crate::{AdbDeviceSettings, ProfileApp, ProfileState};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::sync::Mutex;
 
+mod position;
 mod runner;
+
+pub(crate) use position::*;
 
 const STATUS_EVENT: &str = "lottery-draw-status";
 const OPERATION: DeviceOperation = DeviceOperation::Automation(AutomationKind::LotteryDraw);
@@ -50,18 +54,38 @@ impl LotteryDrawHandle {
     }
 }
 
+fn selected_device_serial(app: &ProfileApp) -> Option<String> {
+    app.state::<Mutex<AdbDeviceSettings>>()
+        .lock()
+        .unwrap()
+        .selected_adb_serial
+        .clone()
+}
+
+#[tauri::command]
+pub(crate) async fn capture_lottery_draw_screen(app: ProfileApp) -> Result<String, String> {
+    let selected_serial = selected_device_serial(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut adb = Adb::new(&app, selected_serial);
+        adb.connect_for_automation_preview()?;
+        let png = adb.screenshot_png()?;
+        Ok(format!("data:image/png;base64,{}", STANDARD.encode(png)))
+    })
+    .await
+    .map_err(|error| format!("读取奖池画面失败：{error}"))?
+}
+
 #[tauri::command]
 pub(crate) fn start_lottery_draw(
     app: ProfileApp,
     handle: ProfileState<Mutex<LotteryDrawHandle>>,
     coordinator: ProfileState<DeviceOperationCoordinator>,
 ) -> Result<(), String> {
-    let selected_serial = app
-        .state::<Mutex<AdbDeviceSettings>>()
-        .lock()
-        .unwrap()
-        .selected_adb_serial
-        .clone();
+    let selected_serial = selected_device_serial(&app);
+    let point = get_lottery_draw_position(app.clone()).unwrap_or_else(|error| {
+        eprintln!("[lottery-draw] {error}");
+        None
+    });
     let mut current = handle.lock().unwrap();
     let lease = coordinator.reserve(OPERATION)?;
     current.cancellation = Some(lease.cancellation());
@@ -89,7 +113,7 @@ pub(crate) fn start_lottery_draw(
                         .ok_or("无法读取设备触控尺寸，请检查设备连接后重新开始")?;
                     let mut touch = crate::touch::build_adb_input(&adb, size);
                     Ok(move |cancellation: &OperationCancellation| {
-                        runner::run(touch.as_mut(), size, cancellation)
+                        runner::run(touch.as_mut(), size, point, cancellation)
                     })
                 },
             );

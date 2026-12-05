@@ -5,6 +5,7 @@ import { PageHeader } from "../../components/common/PageHeader";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
 import { invoke, listen } from "../../tauri";
 import type { LotteryDrawStatus } from "../../types/lotteryDraw";
+import { LotteryDrawPositionDialog } from "./LotteryDrawPositionDialog";
 
 const STATUS_LABELS: Record<LotteryDrawStatus["status"], string> = {
   idle: "等待启动",
@@ -86,12 +87,15 @@ export function LotteryDrawPage({ onBack }: { onBack: () => void }) {
             setStatusAttempt((attempt) => attempt + 1);
           }}>重新读取</Button>
         ) : (
-          <TaskActionButton
-            label={stopping ? "正在停止…" : running ? "停止" : "开始抽取"}
-            running={running}
-            disabled={!state || pending || stopping}
-            onClick={() => void handleAction()}
-          />
+          <Flex gap={{ initial: "2", sm: "5" }} align="end">
+            <LotteryDrawPositionDialog />
+            <TaskActionButton
+              label={stopping ? "正在停止…" : running ? "停止" : "开始抽取"}
+              running={running}
+              disabled={!state || pending || stopping}
+              onClick={() => void handleAction()}
+            />
+          </Flex>
         )}
       </Flex>
     </main>

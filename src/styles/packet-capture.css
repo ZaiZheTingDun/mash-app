@@ -63,12 +63,6 @@
 .capture-history .capture-empty-diamonds { width: 30px; height: 30px; }
 .capture-history .capture-empty-diamonds i + i { display: none; }
 .capture-empty.is-loading .capture-empty-diamonds { color: var(--mash-color-accent-default); animation: capture-pulse 1.6s ease-in-out infinite alternate; }
-.capture-setup.rt-Button { box-sizing: border-box; flex-shrink: 0; align-self: flex-end; justify-content: flex-start; height: 66px; width: 180px; margin: 0; padding: 7.5px 0 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; color: var(--mash-color-text-muted); }
-.capture-setup > span { align-self: flex-start; display: flex; flex-direction: column; align-items: flex-start; gap: 7.5px; }
-.capture-setup small { font-size: 8.25px; letter-spacing: 1.8px; line-height: 12px; }
-.capture-setup span > span { font-size: 15px; line-height: 22px; }
-.capture-setup.rt-Button:enabled:hover { background: transparent; color: var(--mash-color-accent-default); }
-.capture-setup.rt-Button:disabled { color: var(--mash-color-text-disabled); background: transparent; }
 @keyframes capture-pulse { to { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .capture-empty.is-loading .capture-empty-diamonds { animation: none; } }
 @media (max-width: 850px) {
@@ -77,7 +71,6 @@
   .capture-history-select { gap: 10px; }
   .capture-inventory { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .capture-section-header { flex-wrap: wrap; }
-  .capture-setup.rt-Button { width: 120px; }
 }
 @media (max-width: 600px) {
   .capture-body { grid-template-columns: 155px minmax(0, 1fr); gap: 12px; padding-inline: 16px; }

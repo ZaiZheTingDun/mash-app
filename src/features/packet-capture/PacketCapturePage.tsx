@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { PageHeader } from "../../components/common/PageHeader";
 import { SectionHeading } from "../../components/common/SectionHeading";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
+import { TaskSecondaryActionButton } from "../../components/common/TaskSecondaryActionButton";
 import { FooterNote } from "../../components/common/FooterNote";
 import type { CaptureHistoryEntry } from "../../types/packetCapture";
 import { CaptureAuthorization } from "./CaptureAuthorization";
@@ -125,7 +126,13 @@ export function PacketCapturePage({ onBack, onNavigationLockChange }: { onBack: 
           <button type="button" onClick={() => setAuthorizationDialogId(authorization.requestId)}>手动输入</button>
         </Link>} />}
       </FooterNote>
-      <Button variant="ghost" color="gray" className="capture-setup" aria-label="环境配置" title="设备需已安装 Reqable 并具备 root 权限；设备重启后需重新配置" disabled={capture.busy || capture.canStop} onClick={() => void capture.setup()}><span><small>SETUP</small><span>环境配置</span></span></Button>
+      <TaskSecondaryActionButton
+        label="环境配置"
+        eyebrow="SETUP"
+        title="设备需已安装 Reqable 并具备 root 权限；设备重启后需重新配置"
+        disabled={capture.busy || capture.canStop}
+        onClick={() => void capture.setup()}
+      />
       <TaskActionButton label={capture.canStop ? "停止" : "开始"} running={capture.canStop} disabled={capture.operation === "stop" || (capture.busy && !capture.canStop)} onClick={() => void (capture.canStop ? capture.stop() : capture.start())} />
     </Flex>
   </main>;
