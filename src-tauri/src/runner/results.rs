@@ -7,6 +7,9 @@ use super::*;
 use crate::commands::runtime::resolve_resource_image_path;
 use crate::paths::profile_data_dir;
 
+mod friend_request;
+pub(crate) use friend_request::FriendRequestProgress;
+
 // ---------------------------------------------------------------------------
 // Battle-result tap targets. Each post-battle page has a single forward
 // button; constants are kept here so the debug page (and future overlay)
@@ -479,36 +482,6 @@ impl Runner {
             .context("获取视频帧失败")?;
         std::fs::write(&path, jpeg).context("写入截图失败")?;
         Ok(path)
-    }
-
-    pub(crate) fn handle_battle_result_friend_request(&mut self) -> AutomationResult<()> {
-        if self.battle_result_friend_request_handled {
-            thread::sleep(BATTLE_RESULT_TAP_INTERVAL);
-            return Ok(());
-        }
-        self.battle_result_friend_request_handled = true;
-        let should_request = self.config.auto_friend_request
-            && self
-                .sidecar()
-                .find_element(
-                    None,
-                    BATTLE_RESULT_FRIEND_REQUEST_TEMPLATE,
-                    BATTLE_RESULT_FRIEND_REQUEST_REGION,
-                    0.85,
-                )
-                .recoverable()?
-                .ok()
-                .flatten()
-                .is_some();
-        let (message, point) = if should_request {
-            ("自动申请好友", BATTLE_RESULT_FRIEND_REQUEST)
-        } else {
-            ("跳过好友申请", BATTLE_RESULT_FRIEND_SKIP)
-        };
-        self.emit("BattleResultFriendRequest", message);
-        Ok(if self.tap_at("BattleResultFriendRequest", point) {
-            thread::sleep(ACTION_DELAY);
-        })
     }
 
     /// Final continue page. Branches on `RunConfig::repeat_mission`:
