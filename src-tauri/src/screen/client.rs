@@ -36,6 +36,32 @@ struct StreamSession {
     control: Option<ScrcpyControl>,
 }
 
+fn log_stream_start_without_sidecar_diagnostics(
+    app: &crate::ProfileApp,
+    adb: &crate::adb::Adb,
+    request: &serde_json::Value,
+    error: &str,
+) {
+    let device = adb.serial().map(|_| adb.diagnostic_device_info());
+    let details = serde_json::json!({
+        "error": error,
+        "mashVersion": app.package_info().version.to_string(),
+        "serial": adb.serial(),
+        "emulator": adb.emulator_name(),
+        "android": device,
+        "displayId": adb.display_id(),
+        "control": request["control"],
+        "maxSize": request["maxSize"],
+        "bitRate": request["bitRate"],
+        "maxFps": request["maxFps"],
+    });
+    operation_log::emit_debug(
+        app,
+        DebugSource::App,
+        format!("[scrcpy-startup] sidecarUnavailable {details}"),
+    );
+}
+
 #[derive(Debug, Clone)]
 pub struct TemplateLoadSpec {
     pub dir: PathBuf,
@@ -138,7 +164,17 @@ impl SidecarClient {
                         eprintln!("{message}");
                         operation_log::emit_debug(&log_app, DebugSource::Sidecar, message);
                     }
-                    CommandEvent::Terminated(_) => break,
+                    CommandEvent::Terminated(status) => {
+                        operation_log::emit_debug(
+                            &log_app,
+                            DebugSource::Sidecar,
+                            format!(
+                                "[mash-cv] process exited: code={:?}, signal={:?}",
+                                status.code, status.signal
+                            ),
+                        );
+                        break;
+                    }
                     _ => {}
                 }
             }
@@ -359,6 +395,7 @@ impl SidecarClient {
     /// frame will measure, not the raw display size.
     pub fn start_stream(
         &mut self,
+        app: &crate::ProfileApp,
         adb: &crate::adb::Adb,
         jar_path: &Path,
         max_size: u32,
@@ -380,6 +417,8 @@ impl SidecarClient {
                 "bitRate": bit_rate,
                 "maxFps": max_fps,
                 "displayId": adb.display_id(),
+                "emulatorName": adb.emulator_name(),
+                "mashVersion": app.package_info().version.to_string(),
                 "control": crate::touch::scrcpy_enabled(mode),
             }),
         )?;
@@ -388,10 +427,23 @@ impl SidecarClient {
                 obj.insert("serial".into(), serde_json::Value::String(s.to_string()));
             }
         }
-        let resp = self.send_recv_with_timeout(&req, Duration::from_secs(45))?;
+        // The sidecar bounds each of its two attempts and runs short diagnostics
+        // after cleanup. Leave time for both before expiring the IPC request.
+        let resp = self.send_recv_with_timeout(&req, Duration::from_secs(110));
+        let resp = match resp {
+            Ok(resp) => resp,
+            Err(error) => {
+                self.healthy = false;
+                log_stream_start_without_sidecar_diagnostics(app, adb, &req, &error.to_string());
+                return Err(error);
+            }
+        };
         if !resp["ok"].as_bool().unwrap_or(false) {
             let err = resp["error"].as_str().unwrap_or("unknown error");
-            return Err(format!("start_stream failed: {err}").into());
+            if resp["diagnosticsLogged"].as_bool() != Some(true) {
+                log_stream_start_without_sidecar_diagnostics(app, adb, &req, err);
+            }
+            return Err(err.to_owned().into());
         }
         if let Err(error) = validate_stream_display(&resp, adb.display_id()) {
             let _ = self.stop_stream();

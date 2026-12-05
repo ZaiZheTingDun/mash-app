@@ -162,6 +162,7 @@ pub(super) fn ensure_debug_stream(
         jar.display()
     );
     let (w, h) = client.start_stream(
+        app,
         adb_dev,
         &jar,
         STREAM_MAX_SIZE,
