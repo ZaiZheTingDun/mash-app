@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithTheme } from "../../../test/renderWithTheme";
 import { DebugPage } from "../DebugPage";
@@ -64,6 +64,8 @@ describe("DebugPage", () => {
     renderWithTheme(
       <DebugPage
         onBack={() => {}}
+        server="CN"
+        assetRevision={0}
         servants={SERVANTS}
         craftEssences={CRAFT_ESSENCES}
         defaultCardServantIds={[]}
@@ -411,7 +413,7 @@ describe("DebugPage", () => {
     expect(await screen.findByText("从者等级：120")).toBeInTheDocument();
   });
 
-  it("includes the support marker in command-card debug summaries", async () => {
+  it("labels card colors, owners, and portrait similarity in debug logs", async () => {
     const user = userEvent.setup();
     mockDebugPageBootstrap((cmd) => {
       if (cmd === "debug_capture") {
@@ -423,7 +425,7 @@ describe("DebugPage", () => {
         };
       }
       if (cmd === "debug_find_command_cards") {
-        return [
+        return { cards: [
           {
             slot: 1,
             x: 0.3,
@@ -437,7 +439,16 @@ describe("DebugPage", () => {
             isSupport: true,
             isStunned: true,
           },
-        ];
+          {
+            slot: 2,
+            x: 0.5,
+            y: 0.6,
+            cardRegion: { x: 0.4, y: 0.46, w: 0.2, h: 0.4 },
+            faceRegion: { x: 0.44, y: 0.55, w: 0.1, h: 0.14 },
+            suit: "q",
+            isStunned: false,
+          },
+        ], checks: [] };
       }
       return null;
     });
@@ -447,9 +458,72 @@ describe("DebugPage", () => {
     await user.click(screen.getByRole("button", { name: "截取画面" }));
     await user.click(screen.getByRole("button", { name: "识别指令卡" }));
 
-    expect(
-      await screen.findByText(/C2:a 150@1\(0.88\) \[S\] \[无法行动\]/)
-    ).toBeInTheDocument();
+    const summary = await screen.findByText(/识别到 2 张指令卡/);
+    expect(summary.textContent).toBe(
+      "识别到 2 张指令卡\nC2 蓝卡 · 梅林 · 助战 · 无法行动 · 头像模板 1 · 头像相似度 0.88\nC3 绿卡 · 未识别从者",
+    );
+  });
+
+  it("verifies multiple configured command cards and drops a stale response after editing", async () => {
+    const user = userEvent.setup();
+    const red = { servantId: 150, suit: "b", commandCodeId: 8400120 };
+    const green = { servantId: 150, suit: "q", commandCodeId: 8400140 };
+    const region = { x: 0.2, y: 0.46, w: 0.2, h: 0.4 };
+    const result = {
+      cards: [{
+        slot: 1, x: 0.3, y: 0.6, cardRegion: region, faceRegion: region,
+        suit: "b", servantId: 150, critChance: 70, isStunned: false,
+        commandCode: { id: red.commandCodeId, score: 0.94, region },
+      }],
+      checks: [
+        { condition: red, templateAvailable: true, matchedSlots: [1] },
+        { condition: green, templateAvailable: true, matchedSlots: [] },
+      ],
+    };
+    let checksStarted = 0;
+    let resolveLate: (value: typeof result) => void = () => {};
+    const late = new Promise<typeof result>((resolve) => { resolveLate = resolve; });
+    mockDebugPageBootstrap((cmd) => {
+      if (cmd === "get_command_codes") return [
+        { id: red.commandCodeId, collectionNo: 12, name: "第一位从者" },
+        { id: green.commandCodeId, collectionNo: 14, name: "人理的纹章" },
+      ];
+      if (cmd === "debug_capture") return { imagePath: "/tmp/debug.png", screen: "Attack", score: 0.95 };
+      if (cmd === "debug_find_command_cards") return checksStarted++ === 0 ? result : late;
+      return null;
+    });
+    await renderDebugPage();
+
+    await user.click(screen.getByRole("button", { name: "选择条件从者" }));
+    await user.click(screen.getByRole("option", { name: /梅林/ }));
+    await user.click(screen.getByRole("combobox", { name: "选择纹章" }));
+    await user.click(await screen.findByRole("option", { name: /第一位从者/ }));
+    await user.click(screen.getByRole("button", { name: "添加条件" }));
+    await user.click(screen.getByRole("combobox", { name: "条件卡色" }));
+    await user.click(await screen.findByRole("option", { name: "绿卡" }));
+    await user.click(screen.getByRole("combobox", { name: "选择纹章" }));
+    await user.click(await screen.findByRole("option", { name: /人理的纹章/ }));
+    await user.click(screen.getByRole("button", { name: "添加条件" }));
+    await user.click(screen.getByRole("button", { name: "截取画面" }));
+    await user.click(screen.getByRole("button", { name: "识别指令卡" }));
+
+    expect(await screen.findByText("找到 · C2")).toBeInTheDocument();
+    expect(screen.getByText("未找到")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "C2 纹章命中" })).toBeInTheDocument();
+    expect(screen.getByText(/暴击 70%/)).toBeInTheDocument();
+    const summary = screen.getByText(/识别到 1 张指令卡/);
+    expect(summary.textContent).toContain("C2 红卡 · 梅林 · 纹章 第一位从者 · 纹章相似度 0.94");
+    expect(summary.textContent).not.toContain("人理的纹章");
+    expect(invoke).toHaveBeenCalledWith("debug_find_command_cards", {
+      servantIds: [], conditions: [red, green],
+    });
+
+    await user.click(screen.getByRole("button", { name: "识别指令卡" }));
+    await user.click(screen.getByRole("button", { name: "移除条件 1" }));
+    await act(async () => { resolveLate(result); });
+    expect(screen.queryByText("找到 · C2")).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "C2 纹章命中" })).not.toBeInTheDocument();
+    expect(screen.getByText("待验证")).toBeInTheDocument();
   });
 
   it("prints the raw template match center after a successful probe", async () => {

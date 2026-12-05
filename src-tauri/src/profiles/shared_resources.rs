@@ -259,6 +259,10 @@ fn read_change(root: &Path, resource: Resource) -> Option<String> {
     fs::read_to_string(change_path(root, resource)).ok()
 }
 
+pub(crate) fn asset_change_revision(root: &Path) -> Option<String> {
+    read_change(root, Resource::Assets)
+}
+
 pub(crate) enum ResourceChange {
     Assets,
     Runtime,

@@ -109,6 +109,30 @@ export interface CommandCardMatchDto {
   critChance?: number;
   supportIconScore?: number;
   supportIconRegion?: NormRectDto;
+  commandCode?: { id: number; score: number; region: NormRectDto };
+}
+
+export interface CommandCodeCatalogEntry {
+  id: number;
+  collectionNo: number;
+  name: string;
+}
+
+export interface CommandCardCheck {
+  servantId: number;
+  suit: "a" | "b" | "q";
+  commandCodeId: number;
+}
+
+export interface CommandCardCheckResult {
+  condition: CommandCardCheck;
+  templateAvailable: boolean;
+  matchedSlots: number[];
+}
+
+export interface DebugCommandCardResult {
+  cards: CommandCardMatchDto[];
+  checks: CommandCardCheckResult[];
 }
 
 export interface CritDigitReadDto {

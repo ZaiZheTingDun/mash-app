@@ -178,6 +178,11 @@
   background: rgba(255, 170, 0, 0.08);
 }
 
+.debug-overlay-command-code {
+  border: 2px solid var(--violet-9);
+  background: var(--violet-a3);
+}
+
 .debug-overlay-crit {
   border-width: 2px;
   border-style: solid;
@@ -511,6 +516,7 @@
 }
 
 .debug-log-msg {
+  white-space: pre-line;
   word-break: break-all;
   color: var(--gray-12);
 }

@@ -1245,6 +1245,8 @@ function App({
           ) : view === "debug" && featureToggles.cvDebug ? (
             <DebugPage
               onBack={handleBackToConfig}
+              server={server}
+              assetRevision={assetsRefreshKey}
               servants={servants}
               craftEssences={craftEssences}
               defaultCardServantIds={partyServantIds}

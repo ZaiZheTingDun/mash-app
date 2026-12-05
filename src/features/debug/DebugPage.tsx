@@ -17,14 +17,17 @@ import { invoke, convertFileSrc } from "../../tauri";
 import type { CvConfig } from "../../types/cv";
 import type { CraftEssence } from "../../types/craftEssence";
 import type { Servant } from "../../types/servant";
+import type { Server } from "../../types/server";
 import type { SupportGrandBondCeMode } from "../../types/project";
 import { DebugCanvas, type DebugCanvasState } from "./DebugCanvas";
 import { CraftEssenceSelectDialog } from "../team/CraftEssenceSelectDialog";
 import { ServantSelectDialog } from "../team/ServantSelectDialog";
 import { DebugSection } from "./DebugSection";
+import { CommandCodeChecks } from "./CommandCodeChecks";
 import { useDebugCanvasPopout } from "./useDebugCanvasPopout";
 import {
   BATTLE_SCENE_FAIL_HINTS,
+  COMMAND_CARD_SUIT_LABELS,
   EMPTY_DEBUG_SELECT_VALUE,
   asGrandCeIds,
   asGrandMlbRequired,
@@ -42,7 +45,11 @@ import type {
   AttackButtonResultDto,
   BattleSceneResultDto,
   BondLevelUpReadResultDto,
+  CommandCardCheck,
+  CommandCardCheckResult,
   CommandCardMatchDto,
+  CommandCodeCatalogEntry,
+  DebugCommandCardResult,
   DebugCaptureResult,
   DebugStreamFrameResultDto,
   DebugStreamStatusDto,
@@ -69,6 +76,8 @@ interface LogEntry {
 
 interface DebugPageProps {
   onBack: () => void;
+  server: Server | null;
+  assetRevision: number;
   servants: Servant[];
   craftEssences: CraftEssence[];
   /**
@@ -82,7 +91,7 @@ interface DebugPageProps {
   defaultCardServantIds: number[];
 }
 
-type DebugServantPickerTarget = "card" | "support" | "enhancement";
+type DebugServantPickerTarget = "card" | "commandCode" | "support" | "enhancement";
 
 function npCardStatus(slot: NoblePhantasmMatchDto) {
   return slot.cardReady == null ? "unknown" : slot.cardReady ? "ready" : "not ready";
@@ -129,6 +138,8 @@ export function DebugPage(props: DebugPageProps) {
 
 function DebugPageContent({
   onBack,
+  server,
+  assetRevision,
   servants,
   craftEssences,
   defaultCardServantIds,
@@ -200,7 +211,30 @@ function DebugPageContent({
       : defaultCardServantIds
   );
   const [commandCards, setCommandCards] = useState<CommandCardMatchDto[]>([]);
+  const [commandCodeCatalog, setCommandCodeCatalog] = useState<CommandCodeCatalogEntry[] | null>(null);
+  const [commandCardConditions, setCommandCardConditions] = useState<CommandCardCheck[]>([]);
+  const [commandCardChecks, setCommandCardChecks] = useState<CommandCardCheckResult[]>([]);
+  const [checkServantId, setCheckServantId] = useState<number | null>(null);
   const [findingCards, setFindingCards] = useState(false);
+  const commandCardRequest = useRef(0);
+  const clearCommandCardResults = useCallback(() => {
+    commandCardRequest.current += 1;
+    setFindingCards(false);
+    setCommandCards([]);
+    setCommandCardChecks([]);
+  }, []);
+  useEffect(() => {
+    let active = true;
+    clearCommandCardResults();
+    setCommandCodeCatalog(null);
+    void invoke<CommandCodeCatalogEntry[]>("get_command_codes")
+      .then((catalog) => { if (active) setCommandCodeCatalog(catalog ?? []); })
+      .catch(() => { if (active) setCommandCodeCatalog([]); });
+    return () => {
+      active = false;
+      commandCardRequest.current += 1;
+    };
+  }, [assetRevision, server, clearCommandCardResults]);
   const [npGaugeSlots, setNpGaugeSlots] = useState<NoblePhantasmMatchDto[]>([]);
   const [debuggingNpGauges, setDebuggingNpGauges] = useState(false);
   const [recognizingDigitRegions, setRecognizingDigitRegions] = useState(false);
@@ -498,7 +532,7 @@ function DebugPageContent({
       setCacheBuster(Date.now());
       if (options.clearOverlays) {
         setProbes([]);
-        setCommandCards([]);
+        clearCommandCardResults();
         setNpGaugeSlots([]);
         setBattleScene(null);
         setAttackButton(null);
@@ -517,7 +551,7 @@ function DebugPageContent({
         setSelectedScreen(result.screen);
       }
     },
-    [log, screenNames]
+    [clearCommandCardResults, log, screenNames]
   );
 
   const handleCapture = useCallback(async () => {
@@ -693,7 +727,7 @@ function DebugPageContent({
 
   const handleClearOverlays = useCallback(() => {
     setProbes([]);
-    setCommandCards([]);
+    clearCommandCardResults();
     setNpGaugeSlots([]);
     setBattleScene(null);
     setBondLevelUpResult(null);
@@ -701,7 +735,7 @@ function DebugPageContent({
     setSupportResult(null);
     setEnhancementServantResult(null);
     log("已清除标注");
-  }, [log]);
+  }, [clearCommandCardResults, log]);
 
   const servantById = useMemo(() => {
     const map = new Map<number, Servant>();
@@ -758,6 +792,8 @@ function DebugPageContent({
         setSelectedCardServantIds((prev) =>
           prev.includes(servant.id) ? prev : [...prev, servant.id]
         );
+      } else if (servantPickerTarget === "commandCode") {
+        setCheckServantId(servant.id);
       } else if (servantPickerTarget === "support") {
         if (servant.id !== supportServantId) {
           setSupportGrandCraftEssenceIds((previous) => [previous[0], null, previous[2]]);
@@ -782,35 +818,50 @@ function DebugPageContent({
 
   const handleFindCommandCards = useCallback(async () => {
     if (!capture) return;
+    const request = ++commandCardRequest.current;
     setFindingCards(true);
-    log(
-      `调用 debug_find_command_cards (servants=[${selectedCardServantIds.map(displayServantName).join(", ")}])`
-    );
+    const candidateIds = new Set([
+      ...selectedCardServantIds,
+      ...commandCardConditions.map((condition) => condition.servantId),
+    ]);
+    const candidates = Array.from(candidateIds, displayServantName).join("、");
+    log(`开始识别指令卡 · 候选从者 ${candidates || "无"}`);
     try {
-      const cards = await invoke<CommandCardMatchDto[]>(
+      const { cards, checks } = await invoke<DebugCommandCardResult>(
         "debug_find_command_cards",
-        { servantIds: selectedCardServantIds }
+        { servantIds: selectedCardServantIds, conditions: commandCardConditions }
       );
+      if (request !== commandCardRequest.current) return;
       setCommandCards(cards);
+      setCommandCardChecks(checks);
       if (cards.length === 0) {
         log("未识别到指令卡 — 检查截图是否为攻击画面", "warn");
       } else {
-        const summary = cards
-          .map((c) => {
-            const ident = c.servantId
-              ? ` ${c.servantId}@${c.ascension ?? "?"}(${(c.faceScore ?? 0).toFixed(2)})`
-              : "";
-            return `C${c.slot + 1}:${c.suit}${ident}${c.isSupport ? " [S]" : ""}${c.isStunned ? " [无法行动]" : ""}`;
-          })
-          .join("  ");
-        log(`识别到 ${cards.length} 张指令卡 | ${summary}`);
+        const summary = cards.map((card) => {
+          const color = card.suit ? COMMAND_CARD_SUIT_LABELS[card.suit] : "未识别卡色";
+          const owner = card.servantId == null ? "未识别从者" : displayServantName(card.servantId);
+          const details = [`C${card.slot + 1} ${color}`, owner];
+          if (card.isSupport) details.push("助战");
+          if (card.isStunned) details.push("无法行动");
+          if (card.ascension != null) details.push(`头像模板 ${card.ascension}`);
+          if (card.faceScore != null) details.push(`头像相似度 ${card.faceScore.toFixed(2)}`);
+          if (card.commandCode) {
+            const id = card.commandCode.id;
+            const name = commandCodeCatalog?.find((code) => code.id === id)?.name;
+            details.push(`纹章 ${name ?? `#${id}`}`, `纹章相似度 ${card.commandCode.score.toFixed(2)}`);
+          }
+          return details.join(" · ");
+        });
+        log([`识别到 ${cards.length} 张指令卡`, ...summary].join("\n"));
       }
     } catch (err) {
-      log(`debug_find_command_cards 失败: ${err}`, "error");
+      if (request === commandCardRequest.current) {
+        log(`debug_find_command_cards 失败: ${err}`, "error");
+      }
     } finally {
-      setFindingCards(false);
+      if (request === commandCardRequest.current) setFindingCards(false);
     }
-  }, [capture, selectedCardServantIds, displayServantName, log]);
+  }, [capture, commandCardConditions, commandCodeCatalog, selectedCardServantIds, displayServantName, log]);
 
   const readNpGauges = useCallback(
     async (options: { logResult: boolean; live: boolean }) => {
@@ -1601,7 +1652,9 @@ function DebugPageContent({
               <Flex align="center" gap="1" wrap="wrap" className="debug-servant-choice-list">
                 {selectedCardServantIds.length === 0 ? (
                   <Text size="1" color="gray">
-                    未选择候选从者，可留空只定位卡槽
+                    {commandCardConditions.length > 0
+                      ? "条件中的从者会自动加入候选"
+                      : "未选择候选从者，可留空只定位卡槽"}
                   </Text>
                 ) : (
                   selectedCardServantIds.map((id) => (
@@ -1646,6 +1699,22 @@ function DebugPageContent({
                 {findingCards ? "识别中…" : "识别指令卡"}
               </Button>
             </Flex>
+            <CommandCodeChecks
+              catalog={commandCodeCatalog}
+              conditions={commandCardConditions}
+              checks={commandCardChecks}
+              draftServantId={checkServantId}
+              servantName={displayServantName}
+              onPickServant={() => setServantPickerTarget("commandCode")}
+              onAdd={(condition) => {
+                clearCommandCardResults();
+                setCommandCardConditions((conditions) => [...conditions, condition]);
+              }}
+              onRemove={(index) => {
+                clearCommandCardResults();
+                setCommandCardConditions((conditions) => conditions.filter((_, i) => i !== index));
+              }}
+            />
           </DebugSection>
 
           <DebugSection title="宝具调试">

@@ -232,6 +232,23 @@ export function DebugCanvas({
               </span>
             </Box>,
           ];
+          const code = c.commandCode;
+          if (code) {
+            overlays.push(
+              <Box
+                key={`card-command-code-${c.slot}`}
+                role="img"
+                aria-label={`C${c.slot + 1} 纹章命中`}
+                className="debug-overlay-box debug-overlay-command-code"
+                style={{
+                  left: `${code.region.x * 100}%`,
+                  top: `${code.region.y * 100}%`,
+                  width: `${code.region.w * 100}%`,
+                  height: `${code.region.h * 100}%`,
+                }}
+              />
+            );
+          }
           if (c.iconRegion) {
             overlays.push(
               <Box

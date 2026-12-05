@@ -60,6 +60,47 @@ fn assert_unchanged(root: &Path) {
 }
 
 #[test]
+fn v22_is_ready_and_can_import_regional_command_code_assets() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("installed");
+    installed(&root);
+    write_asset_version(&root, 22).unwrap();
+    let app_manifest = parse_assets_app_manifest(ASSETS_MANIFEST_JSON).unwrap();
+    assert!(asset_bundle_status_from_root(&root, &app_manifest).installed);
+
+    let zip = temp.path().join("regional-command-codes.zip");
+    let files: [(&str, &[u8]); 4] = [
+        ("icons/command-codes/cn/8400010.png", b"cn icon"),
+        ("icons/command-codes/jp/8400010.png", b"jp icon"),
+        (
+            "catalogs/command-codes-cn.json",
+            br#"[{"id":8400010,"name":"CN"}]"#,
+        ),
+        (
+            "catalogs/command-codes-jp.json",
+            br#"[{"id":8400010,"name":"JP"}]"#,
+        ),
+    ];
+    let mut entries: Vec<(&str, &[u8])> = vec![
+        (
+            "patch-manifest.json",
+            br#"{"fromVersion":22,"toVersion":23}"#,
+        ),
+        ("deletes.json", br#"{"files":[]}"#),
+    ];
+    entries.extend(files);
+    archive(&zip, &entries);
+    let trusted = fixture_manual_import_manifest(std::slice::from_ref(&zip));
+    assert_eq!(
+        import(&[zip], &root, &trusted).unwrap().installed_version,
+        23
+    );
+    for (path, contents) in files {
+        assert_eq!(fs::read(root.join(path)).unwrap(), contents);
+    }
+}
+
+#[test]
 fn trusted_base_can_be_renamed_and_hash_matching_is_case_insensitive() {
     for version in [18, 19] {
         let temp = tempfile::tempdir().unwrap();
