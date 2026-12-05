@@ -264,8 +264,8 @@ vi.mock("@tauri-apps/api/core", () => ({
         return { connected: true, deviceName: args?.serial };
       case "connect_adb_device":
         return `${args?.host}:${args?.port}`;
-      case "reset_bluestacks_adb_connection":
-        return { ok: true, steps: [] };
+      case "reset_adb_connection":
+        throw new Error("请先在状态栏选择或连接 ADB 设备");
       case "get_use_bluestack":
         return false;
       case "get_server":

@@ -53,24 +53,10 @@ interface AdbDevicePreview {
   selectedMumu: boolean;
 }
 
-interface AdbResetStep {
-  command: string;
-  success: boolean;
-  status: number | null;
-  stdout: string;
-  stderr: string;
-}
-
 interface AdbResetResult {
+  serial: string;
   ok: boolean;
-  steps: AdbResetStep[];
-}
-
-interface AdbResetStatusEvent {
   message: string;
-  step?: AdbResetStep | null;
-  done: boolean;
-  ok?: boolean | null;
 }
 
 interface AutomationStatusEvent {
@@ -778,18 +764,13 @@ export function StatusBar({
   }, []);
 
   useEffect(() => {
-    const unlisten = listen<AdbResetStatusEvent>("adb-reset-status", (event) => {
-      const { done, message } = event.payload;
-      onLogEntry?.(message);
-      if (done) {
-        setResettingAdb(false);
-        pollAdb();
-      }
+    const unlisten = listen<string>("adb-reset-status", (event) => {
+      onLogEntry?.(event.payload);
     });
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, [onLogEntry, pollAdb]);
+  }, [onLogEntry]);
 
   const handleConnect = useCallback(() => {
     setChecking(true);
@@ -797,11 +778,11 @@ export function StatusBar({
       .finally(() => setChecking(false));
   }, [pollAdb]);
 
-  const refreshDevicePreviews = useCallback((refresh = false) => {
+  const refreshDevicePreviews = useCallback(() => {
     setDeviceScanState("loading");
     setDeviceScanError(null);
     setDevicePreviews([]);
-    invoke<AdbDevicePreview[]>("refresh_adb_devices_with_previews", { refresh })
+    invoke<AdbDevicePreview[]>("refresh_adb_devices_with_previews")
       .then((devices) => {
         setDevicePreviews(devices);
         setDeviceScanState(devices.length > 0 ? "ready" : "empty");
@@ -809,15 +790,13 @@ export function StatusBar({
         if (selected) {
           adbStatusRevisionRef.current += 1;
           setStatus({ connected: true, deviceName: selected.serial });
-        } else {
-          pollAdb();
         }
       })
       .catch((err) => {
         setDeviceScanError(String(err));
         setDeviceScanState("error");
       });
-  }, [pollAdb]);
+  }, []);
 
   const handleSelectDevice = useCallback((serial: string) => {
     setSelectingSerial(serial);
@@ -857,30 +836,18 @@ export function StatusBar({
   }, [manualDeviceBusy, manualHost, manualPort, refreshDevicePreviews]);
 
   const handleResetAdb = useCallback(() => {
+    const revision = adbStatusRevisionRef.current;
     setResettingAdb(true);
     onOperationLogOpenChange?.(true);
-    invoke<AdbResetResult>("reset_bluestacks_adb_connection")
-      .then((result) => {
-        if (result.steps.length === 0) return;
-        result.steps.forEach((step) => {
-          const statusText = step.status == null ? "spawn failed" : `exit ${step.status}`;
-          const output = [step.stdout, step.stderr].filter(Boolean).join(" | ");
-          onLogEntry?.(
-            `${step.success ? "成功" : "失败"}: ${step.command} (${statusText})${
-              output ? ` - ${output}` : ""
-            }`,
-          );
-        });
-        onLogEntry?.(result.ok ? "ADB 链接重置完成" : "ADB 链接重置完成，但存在失败命令");
-        setResettingAdb(false);
-        pollAdb();
+    invoke<AdbResetResult>("reset_adb_connection")
+      .then(({ message }) => {
+        onLogEntry?.(message);
+        if (revision === adbStatusRevisionRef.current) pollAdb();
       })
       .catch((err) => {
-        onLogEntry?.(`ADB 链接重置失败: ${String(err)}`);
-        // A rejected request never starts the reset worker. A completed reset
-        // reports its result via adb-reset-status and triggers a fresh poll.
-        setResettingAdb(false);
-      });
+        onLogEntry?.(`ADB 连接重置失败：${String(err)}`);
+      })
+      .finally(() => setResettingAdb(false));
   }, [onLogEntry, onOperationLogOpenChange, pollAdb]);
 
   const handleServerChange = useCallback((value: string) => {
@@ -951,7 +918,7 @@ export function StatusBar({
                 variant="soft"
                 color="gray"
                 disabled={deviceScanState === "loading" || selectingSerial != null}
-                onClick={() => refreshDevicePreviews(true)}
+                onClick={refreshDevicePreviews}
               >
                 {deviceScanState === "loading" ? <Spinner size="1" /> : <Link2Icon width={14} height={14} />}
                 重新扫描
@@ -970,14 +937,14 @@ export function StatusBar({
             <Flex direction="column" align="center" justify="center" gap="3" className="adb-device-dialog-state">
               <DesktopIcon width={28} height={28} style={{ color: "var(--gray-9)" }} />
               <Text size="2" color="gray">未检测到可用 ADB 设备</Text>
-              <Button size="1" variant="soft" onClick={() => refreshDevicePreviews(true)}>重新扫描</Button>
+              <Button size="1" variant="soft" onClick={refreshDevicePreviews}>重新扫描</Button>
             </Flex>
           )}
 
           {deviceScanState === "error" && (
             <Flex direction="column" align="center" justify="center" gap="3" className="adb-device-dialog-state">
               <Text size="2" color="red">{deviceScanError ?? "读取 ADB 设备失败"}</Text>
-              <Button size="1" variant="soft" onClick={() => refreshDevicePreviews(true)}>重新扫描</Button>
+              <Button size="1" variant="soft" onClick={refreshDevicePreviews}>重新扫描</Button>
             </Flex>
           )}
 

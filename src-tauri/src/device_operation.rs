@@ -102,6 +102,7 @@ impl DeviceOperationCoordinator {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn reserve_adb_restart(&self) -> Result<AdbRestartLease, String> {
         let local = self.reserve(DeviceOperation::ResetAdbConnection)?;
         let adb_server = self
@@ -261,6 +262,7 @@ pub(crate) struct DeviceOperationLease {
     cancellation: OperationCancellation,
 }
 
+#[cfg(test)]
 pub(crate) struct AdbRestartLease {
     _adb_server: Option<std::fs::File>,
     _local: DeviceOperationLease,

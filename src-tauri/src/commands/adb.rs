@@ -1,6 +1,6 @@
 //! ADB-facing IPC commands.
 //!
-//! This module owns direct ADB status checks, BlueStacks ADB reset orchestration,
+//! This module owns direct ADB status checks, selected-device recovery,
 //! and raw screenshot export. It stays separate from the lower-level adb module,
 //! which contains the reusable device connection and input primitives.
 
@@ -8,6 +8,7 @@ use crate::adb;
 use crate::commands::debug::DebugSidecar;
 use crate::commands::emulator;
 use crate::commands::settings::{save_adb_device_settings, AdbDeviceSettings};
+use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator, DeviceOperationLease};
 use crate::paths::profile_data_dir;
 use crate::platform;
 use crate::profiles::shared_resources::ProfileWork;
@@ -30,28 +31,10 @@ pub(crate) struct AdbStatus {
 
 #[derive(serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct AdbResetStep {
-    pub(crate) command: String,
-    pub(crate) success: bool,
-    pub(crate) status: Option<i32>,
-    pub(crate) stdout: String,
-    pub(crate) stderr: String,
-}
-
-#[derive(serde::Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct AdbResetResult {
-    pub(crate) ok: bool,
-    pub(crate) steps: Vec<AdbResetStep>,
-}
-
-#[derive(serde::Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AdbResetStatusEvent {
-    pub(crate) message: String,
-    pub(crate) step: Option<AdbResetStep>,
-    pub(crate) done: bool,
-    pub(crate) ok: Option<bool>,
+    serial: String,
+    ok: bool,
+    message: String,
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -338,36 +321,44 @@ pub(crate) async fn connect_adb_device(
     .map_err(|e| format!("ADB 连接任务失败: {e}"))?
 }
 
+fn scan_online_adb_devices(
+    selected_serial: Option<&str>,
+    run_adb: impl FnOnce(&[&str]) -> Result<String, String>,
+) -> Result<(Vec<adb::AdbDevice>, Option<String>), String> {
+    let devices = adb::Adb::ready_devices_from_output(&run_adb(&["devices", "-l"])?);
+    let selected = adb::Adb::select_ready_serial(&devices, selected_serial)
+        .ok()
+        .flatten();
+    Ok((devices, selected))
+}
+
 #[tauri::command]
 pub(crate) async fn refresh_adb_devices_with_previews(
     app: crate::ProfileApp,
     state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     debug_state: crate::ProfileState<DebugSidecar>,
-    refresh: Option<bool>,
 ) -> Result<Vec<AdbDevicePreview>, String> {
     let work = app.state::<ProfileWork>().reserve_io()?;
     let app_for_task = app.clone();
     let snapshot = state.lock().unwrap().clone();
     let selected_serial = snapshot.selected_adb_serial;
     let selected_mumu_root = emulator::selected_mumu_installation(&app);
-    let should_refresh = refresh.unwrap_or(false);
     let previews = tauri::async_runtime::spawn_blocking(move || {
         let adb_path = adb::resolve_adb_path(&app_for_task);
-        if should_refresh {
-            let coordinator = app_for_task.state::<crate::device_operation::DeviceOperationCoordinator>();
-            match coordinator.reserve_adb_restart() {
-                Ok(_lease) => adb::Adb::refresh_connection(&adb_path),
-                Err(error) => eprintln!("[adb] 扫描设备时跳过 ADB 重启：{error}"),
+        let (devices, selected) = scan_online_adb_devices(selected_serial.as_deref(), |args| {
+            let output = adb::adb_command(&adb_path)
+                .args(args)
+                .output()
+                .map_err(|error| format!("无法扫描 ADB 设备：{error}"))?;
+            if !output.status.success() {
+                return Err(format!(
+                    "无法扫描 ADB 设备：{}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ));
             }
-        }
-        adb::Adb::connect_preferred_serial(&adb_path, selected_serial.as_deref());
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        })?;
         clear_device_previews(&app_for_task);
-        let output = adb::adb_command(&adb_path)
-            .args(["devices", "-l"])
-            .output()
-            .map_err(|e| format!("failed to run adb: {e}"))?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let devices = adb::Adb::ready_devices_from_output(&stdout);
         let matching_mumu_serials: HashSet<String> = selected_mumu_root
             .as_deref()
             .map(|root| {
@@ -381,9 +372,6 @@ pub(crate) async fn refresh_adb_devices_with_previews(
             })
             .into_iter()
             .collect();
-        let selected = adb::Adb::select_ready_serial(&devices, selected_serial.as_deref())
-            .ok()
-            .flatten();
         let mut previews = Vec::new();
         for device in devices {
             let Some(preview_path) =
@@ -419,76 +407,142 @@ pub(crate) async fn refresh_adb_devices_with_previews(
     Ok(previews)
 }
 
+fn reserve_selected_adb_reset(
+    state: &Mutex<AdbDeviceSettings>,
+    coordinator: &DeviceOperationCoordinator,
+) -> Result<(String, DeviceOperationLease), String> {
+    let serial = state
+        .lock()
+        .unwrap()
+        .selected_adb_serial
+        .clone()
+        .ok_or("请先在状态栏选择或连接 ADB 设备")?;
+    let lease = coordinator.reserve(DeviceOperation::ResetAdbConnection)?;
+    lease.bind_device(&serial)?;
+    Ok((serial, lease))
+}
+
 #[tauri::command]
-pub(crate) fn reset_bluestacks_adb_connection(
+pub(crate) async fn reset_adb_connection(
     app: crate::ProfileApp,
-    coordinator: crate::ProfileState<crate::device_operation::DeviceOperationCoordinator>,
+    state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
+    coordinator: crate::ProfileState<DeviceOperationCoordinator>,
 ) -> Result<AdbResetResult, String> {
-    let lease = coordinator.reserve_adb_restart()?;
+    let work = app.state::<ProfileWork>().reserve_io()?;
+    let (serial, lease) = reserve_selected_adb_reset(&state, &coordinator)?;
     let adb_path = adb::resolve_adb_path(&app);
-    let commands: Vec<Vec<String>> = vec![
-        vec!["disconnect".into(), "127.0.0.1:5555".into()],
-        vec!["kill-server".into()],
-        vec!["start-server".into()],
-        vec!["connect".into(), "127.0.0.1:5555".into()],
-        vec!["devices".into(), "-l".into()],
-        vec![
-            "-s".into(),
-            "127.0.0.1:5555".into(),
-            "shell".into(),
-            "echo".into(),
-            "ok".into(),
-        ],
-    ];
 
-    std::thread::spawn(move || {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         let _lease = lease;
-        let mut steps = Vec::with_capacity(commands.len());
-        let _ = app.emit(
-            "adb-reset-status",
-            AdbResetStatusEvent {
-                message: "开始重置 BlueStacks ADB 链接…".into(),
-                step: None,
-                done: false,
-                ok: None,
-            },
-        );
-        eprintln!("[adb-reset] begin (adb={})", adb_path.display());
-        for args in commands {
-            let step = run_adb_reset_step(&adb_path, &args);
-            let message = format_adb_reset_step_message(&step);
-            let _ = app.emit(
-                "adb-reset-status",
-                AdbResetStatusEvent {
-                    message,
-                    step: Some(step.clone()),
-                    done: false,
-                    ok: None,
-                },
-            );
-            steps.push(step);
-        }
-        let ok = steps.iter().all(|step| step.success);
-        eprintln!("[adb-reset] done ok={ok}");
-        let _ = app.emit(
-            "adb-reset-status",
-            AdbResetStatusEvent {
-                message: if ok {
-                    "ADB 链接重置完成".into()
-                } else {
-                    "ADB 链接重置完成，但存在失败命令".into()
-                },
-                step: None,
-                done: true,
-                ok: Some(ok),
-            },
-        );
-    });
+        let report = |message: String| {
+            eprintln!("[adb-reset] {message}");
+            let _ = app.emit("adb-reset-status", message);
+        };
+        report(format!("正在重置 ADB 连接：{serial}"));
+        let result = recover_adb_device(&serial, |args, timeout| {
+            let command = format!("adb {}", args.join(" "));
+            let output =
+                platform::output_with_timeout(adb::adb_command(&adb_path).args(args), timeout)
+                    .map_err(|error| {
+                        if error.kind() == std::io::ErrorKind::TimedOut {
+                            format!("{command} 超时")
+                        } else {
+                            format!("{command} 无法执行：{error}")
+                        }
+                    })
+                    .and_then(|output| {
+                        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+                        let stderr = String::from_utf8_lossy(&output.stderr);
+                        if args.first() == Some(&"connect") {
+                            check_adb_connect_response(
+                                &serial,
+                                output.status.success(),
+                                &stdout,
+                                &stderr,
+                            )?;
+                        } else if !output.status.success() {
+                            let detail = [&*stderr, &stdout]
+                                .into_iter()
+                                .map(str::trim)
+                                .find(|detail| !detail.is_empty());
+                            return Err(match detail {
+                                Some(detail) => format!("{command} 失败：{detail}"),
+                                None => format!("{command} 失败（{}）", output.status),
+                            });
+                        }
+                        Ok(stdout)
+                    });
+            match &output {
+                Ok(stdout) if stdout.is_empty() => report(format!("成功：{command}")),
+                Ok(stdout) => report(format!("成功：{command} · {stdout}")),
+                Err(error) => report(error.clone()),
+            }
+            output
+        });
 
-    Ok(AdbResetResult {
-        ok: true,
-        steps: Vec::new(),
+        let ok = result.is_ok();
+        let message = match result {
+            Ok(()) => format!("ADB 连接已恢复：{serial}"),
+            Err(error) => format!("ADB 连接未恢复：{serial}。{error}"),
+        };
+        Ok(AdbResetResult {
+            serial,
+            ok,
+            message,
+        })
     })
+    .await
+    .map_err(|error| format!("ADB 重置任务失败：{error}"))?
+}
+
+fn recover_adb_device(
+    serial: &str,
+    mut run_adb: impl FnMut(&[&str], Duration) -> Result<String, String>,
+) -> Result<(), String> {
+    let reconnect = if adb::Adb::is_tcp_serial(serial) {
+        // An offline endpoint might have nothing left to disconnect.
+        let _ = run_adb(&["disconnect", serial], Duration::from_secs(3));
+        run_adb(&["connect", serial], Duration::from_secs(5))
+    } else {
+        run_adb(&["-s", serial, "reconnect"], Duration::from_secs(5))
+    };
+
+    let verification = run_adb(&["-s", serial, "wait-for-device"], Duration::from_secs(5))
+        .and_then(|_| {
+            let actual_serial = run_adb(&["-s", serial, "get-serialno"], Duration::from_secs(2))?;
+            if actual_serial != serial {
+                return Err(format!("ADB 返回的设备序列号与目标不符：{actual_serial}"));
+            }
+            let reply = run_adb(
+                &["-s", serial, "shell", "echo", "ok"],
+                Duration::from_secs(3),
+            )?;
+            if reply == "ok" {
+                Ok(())
+            } else {
+                Err(format!("设备探测返回异常：{reply}"))
+            }
+        });
+    let Err(verification_error) = verification else {
+        return Ok(());
+    };
+
+    let device_status = run_adb(&["devices", "-l"], Duration::from_secs(2))
+        .ok()
+        .and_then(|stdout| {
+            adb::Adb::parse_devices(&stdout)
+                .into_iter()
+                .find(|device| device.serial == serial)
+                .map(|device| device.status)
+        });
+    let hint = match device_status.as_deref() {
+        Some("unauthorized") => "请在设备上允许 ADB 调试后重试",
+        Some("offline") => "设备仍处于离线状态，请检查连接后重试",
+        _ => "请检查设备连接后重试，或重新选择设备",
+    };
+    let error = reconnect.err().unwrap_or(verification_error);
+    Err(format!("{error}。{hint}"))
 }
 
 fn persist_auto_selected_serial(
@@ -606,70 +660,6 @@ fn sanitize_serial_filename(serial: &str) -> String {
         .collect()
 }
 
-fn run_adb_reset_step(adb_path: &Path, args: &[String]) -> AdbResetStep {
-    let command = format!("{} {}", adb_path.display(), args.join(" "));
-    eprintln!("[adb-reset] running: {command}");
-    match adb::adb_command(adb_path).args(args).output() {
-        Ok(output) => {
-            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            let success = output.status.success();
-            let status = output.status.code();
-            eprintln!(
-                "[adb-reset] finished: success={success} status={status:?} command={command}"
-            );
-            if !stdout.is_empty() {
-                eprintln!("[adb-reset] stdout: {stdout}");
-            }
-            if !stderr.is_empty() {
-                eprintln!("[adb-reset] stderr: {stderr}");
-            }
-            AdbResetStep {
-                command,
-                success,
-                status,
-                stdout,
-                stderr,
-            }
-        }
-        Err(err) => {
-            let stderr = err.to_string();
-            eprintln!("[adb-reset] spawn failed: command={command} error={stderr}");
-            AdbResetStep {
-                command,
-                success: false,
-                status: None,
-                stdout: String::new(),
-                stderr,
-            }
-        }
-    }
-}
-
-fn format_adb_reset_step_message(step: &AdbResetStep) -> String {
-    let status_text = step
-        .status
-        .map(|status| format!("exit {status}"))
-        .unwrap_or_else(|| "spawn failed".into());
-    let output = [&step.stdout, &step.stderr]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(" | ");
-    format!(
-        "{}: {} ({}){}",
-        if step.success { "成功" } else { "失败" },
-        step.command,
-        status_text,
-        if output.is_empty() {
-            String::new()
-        } else {
-            format!(" - {output}")
-        }
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -725,6 +715,159 @@ mod tests {
             Err("adb connect localhost:5555 失败: error: server unavailable".into())
         );
         assert!(check_adb_connect_response(serial, true, "", "").is_err());
+    }
+
+    #[test]
+    fn reset_reservation_uses_only_the_current_accounts_saved_device() {
+        let root = tempfile::tempdir().unwrap();
+        let profiles =
+            crate::profiles::Profiles::load(root.path(), "主号", crate::Server::Cn).unwrap();
+        let current = DeviceOperationCoordinator::for_profile(
+            root.path(),
+            profiles.default_profile().unwrap().id,
+        );
+        let other = DeviceOperationCoordinator::for_profile(
+            root.path(),
+            profiles
+                .create("小号".into(), crate::Server::Cn)
+                .unwrap()
+                .id,
+        );
+        let settings = Mutex::new(AdbDeviceSettings::default());
+        let error = reserve_selected_adb_reset(&settings, &current).unwrap_err();
+        assert!(error.contains("选择或连接 ADB 设备"));
+
+        let task = other.reserve(DeviceOperation::ResetResolution).unwrap();
+        task.bind_device("android.local:5565").unwrap();
+        update_selected_serial(&settings, "android.local:5565", None, |_| Ok(())).unwrap();
+        let error = reserve_selected_adb_reset(&settings, &current).unwrap_err();
+        assert!(error.contains("小号"));
+
+        update_selected_serial(&settings, "emulator-5554", None, |_| Ok(())).unwrap();
+        let (serial, reset) = reserve_selected_adb_reset(&settings, &current).unwrap();
+        assert_eq!(serial, "emulator-5554");
+        assert_eq!(
+            reset.cancellation().device().as_deref(),
+            Some(serial.as_str())
+        );
+        assert_eq!(
+            task.cancellation().device().as_deref(),
+            Some("android.local:5565")
+        );
+    }
+
+    #[test]
+    fn recovery_targets_the_saved_transport_and_verifies_it() {
+        for (serial, is_tcp) in [
+            ("android.local:5565", true),
+            ("[2001:db8::42]:5557", true),
+            ("adb-example._adb-tls-connect._tcp", true),
+            ("R58M123456", false),
+            ("emulator-5554", false),
+        ] {
+            let mut expected = Vec::new();
+            if is_tcp {
+                expected.extend([vec!["disconnect", serial], vec!["connect", serial]]);
+            } else {
+                expected.push(vec!["-s", serial, "reconnect"]);
+            }
+            expected.extend([
+                vec!["-s", serial, "wait-for-device"],
+                vec!["-s", serial, "get-serialno"],
+                vec!["-s", serial, "shell", "echo", "ok"],
+            ]);
+
+            let mut commands = expected.into_iter();
+            recover_adb_device(serial, |args, timeout| {
+                assert_eq!(Some(args), commands.next().as_deref());
+                assert!(timeout > Duration::ZERO);
+                if args[0] == "disconnect" {
+                    return Err("目标本来就未连接".into());
+                }
+                Ok(match args {
+                    ["-s", _, "get-serialno"] => serial,
+                    ["-s", _, "shell", "echo", "ok"] => "ok",
+                    _ => "",
+                }
+                .into())
+            })
+            .unwrap();
+            assert!(commands.next().is_none());
+        }
+    }
+
+    #[test]
+    fn recovery_timeout_reports_selected_device_failure_and_can_be_retried() {
+        let serial = "android.local:5565";
+        let error = recover_adb_device(serial, |args, _| match args {
+            ["disconnect" | "connect", target] if *target == serial => Ok(String::new()),
+            ["-s", target, "wait-for-device"] if *target == serial => Err("等待设备超时".into()),
+            ["devices", "-l"] => Ok("List of devices attached\n127.0.0.1:5555 device\nandroid.local:5565 unauthorized\n".into()),
+            _ => panic!("unexpected ADB command: {args:?}"),
+        })
+        .unwrap_err();
+        assert!(error.contains("等待设备超时"));
+        assert!(error.contains("允许 ADB 调试"));
+
+        recover_adb_device(serial, |args, _| match args {
+            ["disconnect" | "connect", target] if *target == serial => Ok(String::new()),
+            ["-s", target, "wait-for-device"] if *target == serial => Ok(String::new()),
+            ["-s", target, "get-serialno"] if *target == serial => Ok(serial.into()),
+            ["-s", target, "shell", "echo", "ok"] if *target == serial => Ok("ok".into()),
+            _ => panic!("unexpected ADB command: {args:?}"),
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn recovery_rejects_a_transport_reporting_a_different_serial() {
+        let error = recover_adb_device("android.local:5565", |args, _| match args {
+            ["disconnect" | "connect", "android.local:5565"]
+            | ["-s", "android.local:5565", "wait-for-device"] => Ok(String::new()),
+            ["-s", "android.local:5565", "get-serialno"] => Ok("127.0.0.1:5555".into()),
+            ["devices", "-l"] => Ok("List of devices attached\n127.0.0.1:5555 device\n".into()),
+            _ => panic!("unexpected ADB command: {args:?}"),
+        })
+        .unwrap_err();
+        assert!(error.contains("设备序列号与目标不符"));
+    }
+
+    #[test]
+    fn recovery_requires_a_working_probe_after_wait_for_device() {
+        let error = recover_adb_device("emulator-5554", |args, _| match args {
+            ["-s", "emulator-5554", "reconnect" | "wait-for-device"] => Ok(String::new()),
+            ["-s", "emulator-5554", "get-serialno"] => Ok("emulator-5554".into()),
+            ["-s", "emulator-5554", "shell", "echo", "ok"] => Err("设备连接已断开".into()),
+            ["devices", "-l"] => Err("辅助状态查询失败".into()),
+            _ => panic!("unexpected ADB command: {args:?}"),
+        })
+        .unwrap_err();
+        assert!(error.contains("设备连接已断开"));
+    }
+
+    #[test]
+    fn scan_lists_local_devices_without_reconnecting_or_replacing_offline_remote_selection() {
+        let state = Mutex::new(AdbDeviceSettings {
+            selected_adb_serial: Some("android.local:5565".into()),
+            ..Default::default()
+        });
+        let saved = state.lock().unwrap().clone();
+        let (devices, selected) = scan_online_adb_devices(saved.selected_adb_serial.as_deref(), |args| {
+            assert_eq!(args, ["devices", "-l"]);
+            Ok("List of devices attached\nandroid.local:5565\toffline\n127.0.0.1:5555\tdevice\nemulator-5554\tdevice\n".into())
+        }).unwrap();
+        assert_eq!(
+            devices
+                .iter()
+                .map(|device| device.serial.as_str())
+                .collect::<Vec<_>>(),
+            ["127.0.0.1:5555", "emulator-5554"],
+        );
+        assert_eq!(selected, None);
+        assert_eq!(
+            state.lock().unwrap().selected_adb_serial,
+            saved.selected_adb_serial
+        );
     }
 
     #[test]

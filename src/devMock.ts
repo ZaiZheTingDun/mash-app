@@ -680,7 +680,9 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
     case "get_selected_adb_device":
       return selectedAdbSerial as T;
     case "refresh_adb_devices_with_previews":
-      if (selectedAdbSerial == null) selectedAdbSerial = defaultAdbSerial;
+      if (selectedAdbSerial == null && connectedAdbSerials.has(defaultAdbSerial)) {
+        selectedAdbSerial = defaultAdbSerial;
+      }
       return Array.from(connectedAdbSerials, (serial) => ({
         serial,
         description: serial === defaultAdbSerial ? "product:bluestacks model:dev" : "",
@@ -714,54 +716,18 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       connectedAdbSerials.add(serial);
       return serial as T;
     }
-    case "reset_bluestacks_adb_connection":
+    case "reset_adb_connection": {
+      if (selectedAdbSerial == null) throw new Error("请先在状态栏选择或连接 ADB 设备");
+      const serial = selectedAdbSerial;
+      const ok = connectedAdbSerials.has(serial);
       return {
-        ok: true,
-        steps: [
-          {
-            command: "adb disconnect 127.0.0.1:5555",
-            success: true,
-            status: 0,
-            stdout: "disconnected 127.0.0.1:5555",
-            stderr: "",
-          },
-          {
-            command: "adb kill-server",
-            success: true,
-            status: 0,
-            stdout: "",
-            stderr: "",
-          },
-          {
-            command: "adb start-server",
-            success: true,
-            status: 0,
-            stdout: "",
-            stderr: "",
-          },
-          {
-            command: "adb connect 127.0.0.1:5555",
-            success: true,
-            status: 0,
-            stdout: "connected to 127.0.0.1:5555",
-            stderr: "",
-          },
-          {
-            command: "adb devices -l",
-            success: true,
-            status: 0,
-            stdout: "List of devices attached\n127.0.0.1:5555 device",
-            stderr: "",
-          },
-          {
-            command: "adb -s 127.0.0.1:5555 shell echo ok",
-            success: true,
-            status: 0,
-            stdout: "ok",
-            stderr: "",
-          },
-        ],
+        serial,
+        ok,
+        message: ok
+          ? `ADB 连接已恢复：${serial}`
+          : `ADB 连接未恢复：${serial}。请检查设备连接后重试，或重新选择设备`,
       } as T;
+    }
     case "get_use_bluestack":
       return false as T;
     case "begin_application_update":

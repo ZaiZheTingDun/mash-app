@@ -26,6 +26,7 @@ impl SharedDevices {
             .map_err(|error| format!("打开 ADB 操作锁失败：{error}"))
     }
 
+    #[cfg(test)]
     pub(super) fn reserve_adb_restart(&self) -> Result<File, String> {
         let lock = self.adb_server_file()?;
         match lock.try_lock() {

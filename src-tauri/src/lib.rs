@@ -227,7 +227,7 @@ pub fn run() {
             commands::adb::connect_adb_device,
             commands::adb::get_selected_adb_device,
             commands::adb::refresh_adb_devices_with_previews,
-            commands::adb::reset_bluestacks_adb_connection,
+            commands::adb::reset_adb_connection,
             commands::adb::save_adb_screenshot,
             commands::adb::resolution::get_device_resolution,
             commands::adb::resolution::reset_device_resolution,
