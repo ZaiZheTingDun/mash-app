@@ -33,6 +33,12 @@ interface SortableSlotProps {
   supportGrandCeCardSrcGroups: (string | null | undefined)[][];
   supportGrandCeMlbRequired: SupportGrandCraftEssenceMlbRequired;
   supportGrandBondCeMode: SupportGrandBondCeMode;
+  ownedGrand?: {
+    craftEssenceGroups: CraftEssence[][];
+    cardSrcGroups: (string | null | undefined)[][];
+    onSelect: (index: number) => void;
+    onClear: (index: number) => void;
+  };
   mlbIconSrc: string | null | undefined;
   bondIconSrc: string | null | undefined;
   bondNpIconSrc: string | null | undefined;
@@ -47,7 +53,7 @@ interface SortableSlotProps {
   onCeAdd: () => void;
   onCeManage: () => void;
   onCeClear: () => void;
-  onGrandModeToggle: () => void;
+  onGrandModeToggle?: () => void;
   onGrandCeSelect: (index: number) => void;
   onGrandCeAdd: (index: number) => void;
   onGrandCeManage: (index: number) => void;
@@ -80,6 +86,7 @@ export function SortableSlot({
   supportGrandCeCardSrcGroups,
   supportGrandCeMlbRequired,
   supportGrandBondCeMode,
+  ownedGrand,
   mlbIconSrc,
   bondIconSrc,
   bondNpIconSrc,
@@ -121,6 +128,7 @@ export function SortableSlot({
 
   const { servant } = slot;
   const isSupport = slot.type === "support";
+  const grandMode = isSupport ? supportGrandMode : ownedGrand != null;
   const rarityClass = servant ? rarityFrameClass(servant.rarity) : "";
 
   return (
@@ -180,12 +188,12 @@ export function SortableSlot({
               {isSupport && (
                 <span className="support-corner-badge">支援</span>
               )}
-              {isSupport && (
+              {onGrandModeToggle && (
                 <button
                   type="button"
-                  className={`support-grand-toggle${supportGrandMode ? " active" : ""}`}
-                  aria-pressed={supportGrandMode}
-                  aria-label={supportGrandMode ? "关闭冠位模式" : "开启冠位模式"}
+                  className={`support-grand-toggle${grandMode ? " active" : ""}`}
+                  aria-pressed={grandMode}
+                  aria-label={grandMode ? "关闭冠位模式" : "开启冠位模式"}
                   onClick={(event) => {
                     event.stopPropagation();
                     onGrandModeToggle();
@@ -233,6 +241,11 @@ export function SortableSlot({
                   onAdd={onGrandCeAdd}
                   onManage={onGrandCeManage}
                   onClear={onGrandCeClear}
+                />
+              ) : ownedGrand ? (
+                <GrandCraftEssenceOverlay
+                  {...ownedGrand}
+                  slotLabels={["普通礼装", "羁绊礼装", "冠位礼装"]}
                 />
               ) : (
                 <CraftEssenceOverlay

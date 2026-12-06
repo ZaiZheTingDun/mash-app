@@ -367,6 +367,10 @@
   white-space: nowrap;
 }
 
+.grand-ce-slot-label:only-child {
+  grid-column: 1 / -1;
+}
+
 .grand-ce-slot-clear,
 .grand-ce-slot-add {
   position: absolute;

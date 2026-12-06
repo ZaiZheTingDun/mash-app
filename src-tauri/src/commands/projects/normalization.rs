@@ -5,6 +5,9 @@ use crate::runner::grand_strategy;
 
 pub(crate) fn normalize_project(mut project: Project) -> Project {
     for slot in &mut project.slots {
+        if slot.kind != "servant" || slot.servant_id.is_none() {
+            slot.clear_owned_grand();
+        }
         let mut ids = Vec::new();
         for id in slot
             .craft_essence_ids

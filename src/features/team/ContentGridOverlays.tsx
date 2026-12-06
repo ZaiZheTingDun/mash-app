@@ -24,14 +24,15 @@ interface CraftEssenceOverlayProps {
 interface GrandCraftEssenceOverlayProps {
   craftEssenceGroups: CraftEssence[][];
   cardSrcGroups: (string | null | undefined)[][];
-  mlbRequired: SupportGrandCraftEssenceMlbRequired;
-  mlbIconSrc: string | null | undefined;
-  grandBondCeMode: SupportGrandBondCeMode;
-  bondIconSrc: string | null | undefined;
-  bondNpIconSrc: string | null | undefined;
+  mlbRequired?: SupportGrandCraftEssenceMlbRequired;
+  mlbIconSrc?: string | null;
+  grandBondCeMode?: SupportGrandBondCeMode;
+  bondIconSrc?: string | null;
+  bondNpIconSrc?: string | null;
+  slotLabels?: readonly string[];
   onSelect: (index: number) => void;
-  onAdd: (index: number) => void;
-  onManage: (index: number) => void;
+  onAdd?: (index: number) => void;
+  onManage?: (index: number) => void;
   onClear: (index: number) => void;
 }
 
@@ -183,9 +184,10 @@ export function GrandCraftEssenceOverlay({
   cardSrcGroups,
   mlbRequired,
   mlbIconSrc,
-  grandBondCeMode,
+  grandBondCeMode = "any",
   bondIconSrc,
   bondNpIconSrc,
+  slotLabels,
   onSelect,
   onAdd,
   onManage,
@@ -199,10 +201,12 @@ export function GrandCraftEssenceOverlay({
       {craftEssenceGroups.map((craftEssences, index) => {
         const craftEssence = craftEssences[0] ?? null;
         const cardSrc = cardSrcGroups[index]?.[0];
+        const label = slotLabels?.[index] ?? `冠位礼装 ${index + 1}`;
         const isStack = craftEssences.length > 1;
         const visibleStackSize = Math.min(craftEssences.length, 4);
         const showCardImage =
           craftEssence != null && cardSrc != null && failedCardSrcs[index] !== cardSrc;
+        const open = craftEssence && index !== 1 && onManage ? onManage : onSelect;
         return (
           <div
             key={index}
@@ -212,21 +216,19 @@ export function GrandCraftEssenceOverlay({
             aria-label={
               craftEssence
                 ? isStack
-                  ? `冠位礼装 ${index + 1}：${craftEssence.name}等 ${craftEssences.length} 张`
-                  : `冠位礼装 ${index + 1}：${craftEssence.name}`
-                : `选择冠位礼装 ${index + 1}`
+                  ? `${label}：${craftEssence.name}等 ${craftEssences.length} 张`
+                  : `${label}：${craftEssence.name}`
+                : `选择${label}`
             }
             onClick={(event) => {
               event.stopPropagation();
-              if (craftEssence && index !== 1) onManage(index);
-              else onSelect(index);
+              open(index);
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
+              if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
                 event.preventDefault();
                 event.stopPropagation();
-                if (craftEssence && index !== 1) onManage(index);
-                else onSelect(index);
+                open(index);
               }
             }}
           >
@@ -262,19 +264,19 @@ export function GrandCraftEssenceOverlay({
               />
             ) : (
               <span className="grand-ce-slot-scrim">
-                <span className="grand-ce-slot-index">{index + 1}</span>
+                {!slotLabels && <span className="grand-ce-slot-index">{index + 1}</span>}
                 <span className="grand-ce-slot-label">
-                  {craftEssence ? craftEssence.name : "选择礼装"}
+                  {craftEssence?.name ?? slotLabels?.[index] ?? "选择礼装"}
                 </span>
               </span>
             )}
             {craftEssence && (
               <>
-                {index !== 1 && craftEssences.length < 10 && (
+                {onAdd && index !== 1 && craftEssences.length < 10 && (
                   <button
                     type="button"
                     className="grand-ce-slot-add"
-                    aria-label={`新增冠位礼装 ${index + 1}`}
+                    aria-label={`新增${label}`}
                     onClick={(event) => {
                       event.stopPropagation();
                       onAdd(index);
@@ -286,7 +288,7 @@ export function GrandCraftEssenceOverlay({
                 <button
                   type="button"
                   className="grand-ce-slot-clear"
-                  aria-label={`清除冠位礼装 ${index + 1}`}
+                  aria-label={`清除${label}`}
                   onClick={(event) => {
                     event.stopPropagation();
                     onClear(index);
@@ -296,7 +298,7 @@ export function GrandCraftEssenceOverlay({
                 </button>
               </>
             )}
-            {craftEssence && mlbRequired[index] && (
+            {craftEssence && mlbRequired?.[index] && (
               mlbIconSrc ? (
                 <img
                   className="ce-condition-icon ce-condition-icon-mlb"

@@ -46,6 +46,7 @@ import type { MysticCode } from "./types/mysticCode";
 import type {
   GrandClass,
   GrandClassDefinition,
+  OwnedGrandSlotChange,
   Project,
   ProjectCatalog,
 } from "./types/project";
@@ -756,6 +757,15 @@ function App({
       setProjects((prev) => prev.map((project) => project.id === saved.id ? saved : project));
     }), []);
 
+  const handleUpdateOwnedGrandSlot = useCallback((
+    projectId: string, slotId: string, servantId: number, change: OwnedGrandSlotChange,
+  ) => projectWrites.current.track(projectId, `owned-grand:${slotId}:${change.type}`, async () => {
+    const saved = await invoke<Project>("update_owned_grand_slot", {
+      projectId, slotId, servantId, change,
+    });
+    setProjects((prev) => prev.map((project) => project.id === saved.id ? saved : project));
+  }), []);
+
   // Derive the SlotItem array shown by ContentGrid from the active project.
   // The backend owns slot order + servant ids; here we just rehydrate the
   // referenced Servant objects so the UI can render names/classes/rarity.
@@ -1350,6 +1360,7 @@ function App({
                         activeProject={activeProject}
                         grandClassDefinitions={grandClassDefinitions}
                         onUpdateActiveProject={handleUpdateProject}
+                        onUpdateOwnedGrandSlot={handleUpdateOwnedGrandSlot}
                       />
                     </Box>
                   </Box>

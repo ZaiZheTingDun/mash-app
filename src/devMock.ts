@@ -4,7 +4,7 @@ import { createInitialProjectSlots } from "./features/team/projectSlots";
 import type { AdvancedBattleScene, BattleScene } from "./types/command";
 import type { CraftEssence } from "./types/craftEssence";
 import type { ExportableConfigs } from "./types/dataManagement";
-import type { Project, ProjectCatalog } from "./types/project";
+import type { OwnedGrandSlotChange, Project, ProjectCatalog } from "./types/project";
 import type { Servant } from "./types/servant";
 import { isServer, type Server } from "./types/server";
 import type { Profile } from "./types/profile";
@@ -87,11 +87,13 @@ const servants: Servant[] = [
   },
 ];
 
+const altriaBondCe: CraftEssence = { id: 191, rarity: 4, category: "bond", name: "星之王冠" };
 const craftEssences: CraftEssence[] = [
   { id: 1001, rarity: 5, category: "normal", name: "万华镜" },
   { id: 1002, rarity: 5, category: "normal", name: "黑之圣杯" },
   { id: 1003, rarity: 5, category: "manaExchange", name: "迦勒底午餐时光" },
   { id: 1004, rarity: 4, category: "normal", name: "虚数魔术" },
+  altriaBondCe,
 ];
 
 const defaultAdbSerial = "127.0.0.1:5555";
@@ -294,15 +296,17 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       return clone(servants) as T;
     case "get_craft_essences":
       return clone(craftEssences) as T;
-    case "get_craft_essence_picker_data":
+    case "get_craft_essence_picker_data": {
+      const bondCe = args.servantId === 2 ? altriaBondCe : null;
       return {
-        craftEssences: args.grandBondOnly ? [] : clone(craftEssences),
+        craftEssences: clone(args.grandBondOnly ? (bondCe ? [bondCe] : []) : craftEssences),
         recommendedIds: args.grandBondOnly ? [] : [1003],
         bonusDetails: { 1003: [{ text: "牵绊点数增加10%" }] },
-        emptyReason: args.grandBondOnly
+        emptyReason: args.grandBondOnly && !bondCe
           ? args.servantId == null ? "请先选择冠位从者" : "未找到该从者的牵绊礼装数据"
           : null,
       } as T;
+    }
     case "get_team_verification":
       return null as T;
     case "get_mystic_codes":
@@ -540,8 +544,28 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       return clone(project) as T;
     }
     case "update_project": {
-      const project = args.project as Project;
+      const project = clone(args.project as Project);
+      const previous = projects.find((item) => item.id === project.id);
+      for (const slot of project.slots) {
+        if (slot.type !== "servant") continue;
+        const old = previous?.slots.find((item) => item.id === slot.id && item.servantId === slot.servantId);
+        slot.ownedGrandMode = old?.ownedGrandMode;
+        slot.ownedGrandBondCraftEssenceId = old?.ownedGrandBondCraftEssenceId;
+        slot.ownedGrandCraftEssenceId = old?.ownedGrandCraftEssenceId;
+      }
       projects = projects.map((item) => (item.id === project.id ? clone(project) : item));
+      return clone(project) as T;
+    }
+    case "update_owned_grand_slot": {
+      const project = projects.find((item) => item.id === args.projectId);
+      const slot = project?.slots.find((item) =>
+        item.id === args.slotId && item.type === "servant" && item.servantId === args.servantId,
+      );
+      if (!project || !slot) throw new Error("从者已更换，请重新打开编队设置");
+      const change = args.change as OwnedGrandSlotChange;
+      if (change.type === "mode") slot.ownedGrandMode = change.enabled;
+      else if (change.type === "bondCraftEssence") slot.ownedGrandBondCraftEssenceId = change.craftEssenceId;
+      else slot.ownedGrandCraftEssenceId = change.craftEssenceId;
       return clone(project) as T;
     }
     case "get_project_recognition_settings": {
