@@ -227,6 +227,9 @@ def test_start_stream_forwards_max_fps(monkeypatch, tmp_path):
         def wait_for_first_frame(self, timeout):
             return True
 
+        def is_running(self):
+            return True
+
         def stop(self):
             pass
 
@@ -324,6 +327,9 @@ def test_control_startup_failure_retries_video_only(monkeypatch, tmp_path):
         def wait_for_first_frame(self, timeout):
             return True
 
+        def is_running(self):
+            return True
+
         def control_info(self):
             return None
 
@@ -356,6 +362,9 @@ def test_repl_waits_for_retry_decision_before_starting_again(monkeypatch, tmp_pa
             stopped.append(self.control_enabled)
 
         def wait_for_first_frame(self, timeout):
+            return True
+
+        def is_running(self):
             return True
 
     jar = tmp_path / "server.jar"
@@ -410,6 +419,9 @@ def test_startup_retry_preserves_device_and_reports_actual_failure(monkeypatch, 
                 return False
             return True
 
+        def is_running(self):
+            return failure == "push"
+
         def stop(self):
             stopped.append(self.startup_stage)
 
@@ -447,6 +459,82 @@ def test_startup_retry_preserves_device_and_reports_actual_failure(monkeypatch, 
         assert stopped == ["adb_push"]
 
 
+@pytest.mark.parametrize(
+    ("first_failure", "exit_during_probe"),
+    [("video_handshake", "decoder"), ("video_handshake", "server"),
+     ("adb_push", "server"), ("video_handshake", None)],
+)
+def test_retry_checks_stream_liveness_after_diagnostics(
+    monkeypatch, tmp_path, capsys, first_failure, exit_during_probe,
+):
+    attempts = []
+    stopped = []
+    diagnostics = []
+    crash_probes = []
+    decoder_alive = True
+    server_exit = None
+
+    class StreamExitsDuringProbes(ScrcpyStream):
+        def start(self):
+            attempts.append(self)
+            if len(attempts) == 1:
+                self.startup_stage = first_failure
+                raise ConnectionError("first connection closed")
+            self.startup_stage = "first_frame"
+            self._decode_thread = SimpleNamespace(is_alive=lambda: decoder_alive)
+            self._server_proc = SimpleNamespace(poll=lambda: server_exit)
+            self._publish_frame(np.zeros((2, 2, 3), dtype=np.uint8))
+            return 1920, 1080
+
+        def wait_for_first_frame(self, timeout):
+            assert self.get_latest_bgr() is not None
+            return True
+
+        def stop(self):
+            stopped.append(self)
+
+    def collect_diagnostics(options, emulator, mash_version, collect_crash):
+        nonlocal decoder_alive, server_exit
+        assert attempts[-1].get_latest_bgr() is not None
+        diagnostics.append(collect_crash)
+        if exit_during_probe == "decoder":
+            decoder_alive = False
+        elif exit_during_probe == "server":
+            server_exit = 1
+
+    def probe(args):
+        if "logcat" in args:
+            crash_probes.append(args[:3])
+        return {}
+
+    jar = tmp_path / "server.jar"
+    jar.touch()
+    monkeypatch.setattr(stream_module, "ScrcpyStream", StreamExitsDuringProbes)
+    monkeypatch.setattr(stream_startup.time, "sleep", lambda _: None)
+    monkeypatch.setattr(stream_startup, "_probe", probe)
+    monkeypatch.setattr(stream_startup, "_log_device_diagnostics", collect_diagnostics)
+    monkeypatch.setattr(cv, "stream", None)
+
+    result = cv._start_stream({"jarPath": str(jar), "serial": "device"})
+    assert len(attempts) == 2
+    assert diagnostics == [first_failure != "adb_push"]
+    assert crash_probes == ([["adb", "-s", "device"]] if first_failure == "adb_push" else [])
+    logs = capsys.readouterr().err
+    if exit_during_probe is None:
+        assert result["ok"] is True
+        assert cv._get_frame({"waitSeconds": 0})["ok"] is True
+        assert stopped == attempts[:1]
+        assert "[scrcpy-startup] recovered" in logs
+    else:
+        assert result["ok"] is False
+        assert "中断" in result["error"] or "已结束" in result["error"]
+        assert "已自动重试 1 次" in result["error"]
+        assert cv._get_frame({"waitSeconds": 0}) == {"ok": False, "error": "stream not started"}
+        assert stopped == attempts
+        assert '"attempt": 2' in logs and "attemptFailed" in logs
+        assert "[scrcpy-startup] recovered" not in logs
+
+
 def test_failure_diagnostics_include_android_version_emulator_and_matching_crash(monkeypatch, capsys):
     calls = []
 
@@ -469,12 +557,19 @@ def test_failure_diagnostics_include_android_version_emulator_and_matching_crash
                 ("100  100 F AndroidRuntime", "FATAL EXCEPTION: unrelated"),
                 ("200  200 F AndroidRuntime", "FATAL EXCEPTION: main"),
                 ("100  100 F AndroidRuntime", "Process: unrelated.app, PID: 100"),
+                ("100  100 F AndroidRuntime", "java.lang.IllegalStateException: SurfaceFlinger did not reply"),
+                ("100  100 F AndroidRuntime", "at com.genymobile.scrcpy.Server.main(Unrelated.java:9)"),
+                ("200  200 F AndroidRuntime", "Process: app_process, PID: 200"),
                 ("200  200 F AndroidRuntime", "at com.genymobile.scrcpy.Server.main(Server.java:1)"),
                 ("300  300 F DEBUG", "*** *** *** unrelated"),
-                ("300  300 F DEBUG", "Cmdline: unrelated.native"),
-                ("300  300 F DEBUG", "*** *** *** relevant"),
-                ("300  300 F DEBUG", "Cmdline: app_process / com.genymobile.scrcpy.Server"),
+                ("300  300 F DEBUG", "Cmdline: surfaceflinger.unrelated"),
+                ("300  300 F DEBUG", "#00 pc 00001234 /system/lib64/libsurfaceflinger.so"),
+                ("300  300 F DEBUG", "*** *** *** scrcpy"),
+                ("300  300 F DEBUG", "Cmdline: /system/bin/app_process64 / com.genymobile.scrcpy.Server 2.7"),
                 ("300  300 F DEBUG", "signal 11 (SIGSEGV)"),
+                ("400  400 F DEBUG", "*** *** *** media service"),
+                ("400  400 F DEBUG", "Cmdline: /vendor/bin/hw/android.hardware.media.c2@1.2-service"),
+                ("400  400 F DEBUG", "media service tombstone"),
             ]
             output = "\n".join(
                 f"12-05 11:10:09.000 {reporter}: {message}" for reporter, message in entries
@@ -490,7 +585,9 @@ def test_failure_diagnostics_include_android_version_emulator_and_matching_crash
     assert '"androidVersion": "16"' in logs and '"androidSdk": "36"' in logs
     assert '"emulator": "BlueStacks"' in logs and "Physical size: 1080x1920" in logs
     assert "SIGSEGV" in logs and "Server.java:1" in logs
-    assert "unrelated" not in logs
+    assert "media service tombstone" in logs
+    assert "unrelated" not in logs and "Unrelated.java" not in logs
+    assert "SurfaceFlinger did not reply" not in logs and "libsurfaceflinger.so" not in logs
 
 
 @pytest.mark.parametrize("segments", [(25, 25), (15, 15, 15)])

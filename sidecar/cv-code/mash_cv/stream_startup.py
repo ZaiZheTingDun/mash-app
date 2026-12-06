@@ -39,15 +39,38 @@ _STAGE_MESSAGES = {
 }
 _ADB_STAGES = ("adb_connection", "adb_push", "adb_forward")
 
-_CRASH_SERVICE = re.compile(
-    r"com\.genymobile\.scrcpy\.Server|media\.codec|mediaserver|android\.hardware\.media\."
-    r"|surfaceflinger|\[scrcpy\]", re.IGNORECASE,
-)
-
+_SCRCPY_ENTRY_CLASS = "com.genymobile.scrcpy.Server"
+_APP_PROCESS = {"app_process", "app_process32", "app_process64"}
+_CRASH_PROCESSES = {_SCRCPY_ENTRY_CLASS, "[scrcpy]", "media.codec", "mediaserver", "surfaceflinger"}
+_HARDWARE_MEDIA_PROCESS = re.compile(r"android\.hardware\.media\.[a-zA-Z0-9._@-]+")
+_SCRCPY_ENTRY_FRAME = re.compile(rf"^at {re.escape(_SCRCPY_ENTRY_CLASS)}\.(?:main|internalMain)\(")
 
 _CRASH_LINE = re.compile(
     r"^\s*\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+(\d+)\s+(\d+)\s+[A-Z]\s+([^:]+):\s*(.*)$",
 )
+
+
+def _is_relevant_crash(tag: str, entries: list[tuple[str, str]]) -> bool:
+    field = "Process:" if tag == "AndroidRuntime" else "Cmdline:"
+    identity = next(
+        (message.removeprefix(field).strip() for _, message in entries if message.startswith(field)),
+        "",
+    )
+    if tag == "AndroidRuntime":
+        identity = identity.partition(",")[0].strip()
+    arguments = identity.split()
+    process = arguments[0].rsplit("/", 1)[-1] if arguments else ""
+    if process in _CRASH_PROCESSES:
+        return True
+    if tag == "AndroidRuntime":
+        # The generic launcher name alone cannot identify scrcpy. An explicitly
+        # named app stays excluded even if its exception mentions scrcpy.
+        return (not process or process in _APP_PROCESS) and any(
+            _SCRCPY_ENTRY_FRAME.match(message) for _, message in entries
+        )
+    return _HARDWARE_MEDIA_PROCESS.fullmatch(process) is not None or (
+        process in _APP_PROCESS and arguments[1:3] == ["/", _SCRCPY_ENTRY_CLASS]
+    )
 
 
 def _matching_crash_lines(output: str) -> list[str]:
@@ -66,13 +89,14 @@ def _matching_crash_lines(output: str) -> list[str]:
             tag == "DEBUG" and message.startswith("*** *** ***")
         ):
             active[reporter] = []
-            reports.append(active[reporter])
+            reports.append((tag, active[reporter]))
         if reporter in active:
-            active[reporter].append(line)
-    return [
-        line for report in reports if any(_CRASH_SERVICE.search(line) for line in report)
-        for line in report
-    ]
+            active[reporter].append((line, message))
+    relevant = []
+    for tag, entries in reports:
+        if _is_relevant_crash(tag, entries):
+            relevant.extend(line for line, _ in entries)
+    return relevant
 
 
 def _log(event: str, details: dict) -> None:
@@ -163,14 +187,21 @@ def _log_device_diagnostics(
                     "emulator": _emulator_name(emulator_hint, serial, android), "probe": device})
 
     if collect_crash:
+        _log_crash_diagnostics(adb)
+
+
+def _log_crash_diagnostics(adb: list[str]) -> None:
+    try:
         crash = _probe(adb + ["logcat", "-b", "crash", "-d", "-t", "160", "-v", "threadtime"])
         relevant = _matching_crash_lines(crash.pop("output", ""))
         _log("androidCrash", {**crash, "matchingLines": len(relevant)})
         for line in "\n".join(relevant)[-16000:].splitlines():
             print(f"[scrcpy-android-crash] {line}", file=sys.stderr, flush=True)
+    except Exception as exc:  # noqa: BLE001
+        _log("diagnosticsFailed", {"error": str(exc)})
 
 
-def _failure_summary(evidence: dict, elapsed: float, warmup: float) -> str:
+def _failure_summary(evidence: dict, elapsed: float, warmup: float, first_frame_ready: bool) -> str:
     stage = evidence["stage"]
     server_crashed = any("segmentation fault" in line.lower() for line in evidence["serverLog"])
     if server_crashed or evidence["serverExitCode"] == 139:
@@ -179,6 +210,8 @@ def _failure_summary(evidence: dict, elapsed: float, warmup: float) -> str:
         return f"scrcpy 视频会话已结束（ADB shell 退出码 {evidence['serverExitCode']}）"
     if stage != "first_frame":
         return _STAGE_MESSAGES[stage]
+    if first_frame_ready:
+        return "scrcpy 视频流在首帧解出后、启动完成前中断"
     if not evidence["decoderAlive"]:
         return "scrcpy 视频流在首帧解出前中断"
     return f"scrcpy 首帧未就绪（本次启动用时 {elapsed:.1f} 秒，首帧等待上限 {warmup:g} 秒）"
@@ -220,22 +253,26 @@ def start_with_retry(
     """Keep the selected device and display fixed through both attempts."""
     requested_control = control
     failed_stages = []
+    diagnostics_reported = False
     for attempt in (1, 2):
         candidate = stream.ScrcpyStream(**options, control=control)
         started = time.monotonic()
         error = None
-        success = False
+        first_frame_ready = False
         frame_wait_started = None
         try:
             width, height = candidate.start()
             frame_wait_started = time.monotonic()
-            success = candidate.wait_for_first_frame(warmup)
+            first_frame_ready = candidate.wait_for_first_frame(warmup)
         except Exception as exc:  # noqa: BLE001
             error = exc
-        if success:
+        frame_wait_finished = time.monotonic()
+        if first_frame_ready and failed_stages:
+            _report_diagnostics(options, emulator_hint, mash_version, failed_stages)
+            diagnostics_reported = True
+        if first_frame_ready and candidate.is_running():
             if failed_stages:
                 _log("recovered", {"attempt": attempt, "control": control, "width": width, "height": height})
-                _report_diagnostics(options, emulator_hint, mash_version, failed_stages)
             result = {"ok": True, "width": width, "height": height, "displayId": options["display_id"]}
             if requested_control:
                 result["control"] = candidate.control_info()
@@ -245,9 +282,9 @@ def start_with_retry(
         elapsed = finished - started
         evidence = candidate.startup_evidence()
         stage = evidence["stage"]
-        summary = _failure_summary(evidence, elapsed, warmup)
+        summary = _failure_summary(evidence, elapsed, warmup, first_frame_ready)
         if frame_wait_started is not None:
-            evidence["firstFrameWaitMs"] = round((finished - frame_wait_started) * 1000)
+            evidence["firstFrameWaitMs"] = round((frame_wait_finished - frame_wait_started) * 1000)
         _log("attemptFailed", {"attempt": attempt, "elapsedMs": round(elapsed * 1000),
                                "serial": options["serial"], "displayId": options["display_id"],
                                "summary": summary, "error": str(error) if error else None, **evidence})
@@ -269,7 +306,12 @@ def start_with_retry(
             return None, {"ok": False, "cancelled": True, "error": "scrcpy startup cancelled"}
         _log("retry", {"attempt": attempt + 1, "control": control, "serial": options["serial"]})
 
-    _report_diagnostics(options, emulator_hint, mash_version, failed_stages)
+    if not diagnostics_reported:
+        _report_diagnostics(options, emulator_hint, mash_version, failed_stages)
+    elif failed_stages[0] in _ADB_STAGES:
+        # The first failure only called for ADB probes. The retry has now
+        # exited, so collect crash evidence without repeating those probes.
+        _log_crash_diagnostics(stream._adb_base(options["adb_path"], options["serial"]))
     detail = str(error) if error else evidence["decoderExit"] or evidence["decoderError"]
     if detail:
         summary += f"（{detail}）"

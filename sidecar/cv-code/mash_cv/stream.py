@@ -371,6 +371,15 @@ class ScrcpyStream:
         ok, buf = cv2.imencode(".png", frame)
         return buf.tobytes() if ok else None
 
+    def is_running(self) -> bool:
+        """A cached frame can outlive either side of the video connection."""
+        return (
+            self._decode_exit is None
+            and self.is_decoder_alive()
+            and self._server_proc is not None
+            and self._server_proc.poll() is None
+        )
+
     def is_decoder_alive(self) -> bool:
         """Return True iff the H.264 decode thread is still running.
 
