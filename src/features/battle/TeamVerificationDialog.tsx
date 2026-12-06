@@ -10,9 +10,9 @@ const KIND_LABELS = {
 };
 
 const GRAND_CE_SLOT_LABELS = {
-  normal: "普通礼装",
+  normal: "通常礼装",
   bond: "羁绊礼装",
-  rewardBonus: "冠位礼装",
+  rewardBonus: "报酬提升礼装",
 };
 
 export function TeamVerificationDialog() {

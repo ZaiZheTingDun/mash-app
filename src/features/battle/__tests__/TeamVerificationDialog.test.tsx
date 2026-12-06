@@ -83,9 +83,9 @@ describe("TeamVerificationDialog", () => {
       { slotIndex: 3, kind: "craftEssence", grandCeSlot: "rewardBonus", expectedName: "午餐时光", reason: "无法验证：缺少礼装识别图片，请更新资源" },
       { slotIndex: 3, kind: "craftEssence", expectedName: "冠位礼装弹窗", reason: "无法验证：请在游戏中关闭礼装弹窗并回到「队伍确认」" },
     ] });
-    expect(screen.getByText(/第 4 位普通礼装：宝石翁.*已确认不符/)).toBeInTheDocument();
+    expect(screen.getByText(/第 4 位通常礼装：宝石翁.*已确认不符/)).toBeInTheDocument();
     expect(screen.getByText(/第 4 位羁绊礼装：尽头之塔.*无法验证/)).toBeInTheDocument();
-    expect(screen.getByText(/第 4 位冠位礼装：午餐时光.*缺少礼装识别图片/)).toBeInTheDocument();
+    expect(screen.getByText(/第 4 位报酬提升礼装：午餐时光.*缺少礼装识别图片/)).toBeInTheDocument();
     expect(screen.getByText(/请在游戏中关闭礼装弹窗并回到「队伍确认」/)).toBeInTheDocument();
   });
 
