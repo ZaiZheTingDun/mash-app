@@ -18,7 +18,8 @@ const HEADER_LEN: usize = 10;
 const CONTAINER_VERSION: u8 = 1;
 const GZIP: u8 = 1;
 const SCHEMA_VERSION: u8 = 1;
-const SUPPORTED_FEATURES: &[u8] = &[1, 2, 3, 4];
+const OWNED_GRAND_FEATURE: u8 = 6;
+const SUPPORTED_FEATURES: &[u8] = &[1, 2, 3, 4, OWNED_GRAND_FEATURE];
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
