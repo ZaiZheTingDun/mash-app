@@ -1,6 +1,11 @@
 import base64
 import errno
+import io
+import json
+import socket
+import struct
 import subprocess
+import sys
 import time
 from types import SimpleNamespace
 
@@ -50,6 +55,24 @@ def test_parallel_streams_use_distinct_adb_assigned_ports_and_remove_only_their_
         ["-s", "first", "forward", "--remove", "tcp:47101"],
         ["-s", "second", "forward", "--remove", "tcp:47102"],
     ]
+
+
+def test_stop_stream_detaches_cached_frames_when_forward_removal_times_out(monkeypatch, capsys):
+    candidate = ScrcpyStream("unused", serial="device")
+    candidate.port = 47101
+    candidate._publish_frame(np.zeros((2, 2, 3), dtype=np.uint8))
+    monkeypatch.setattr(cv, "stream", candidate)
+
+    def time_out(args, *, timeout):
+        assert args[-3:] == ["forward", "--remove", "tcp:47101"]
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(stream_module, "_run_adb", time_out)
+    assert cv._get_frame({"waitSeconds": 0})["ok"]
+    assert cv._stop_stream() == {"ok": True, "running": False}
+    assert cv._get_frame({"waitSeconds": 0}) == {"ok": False, "error": "stream not started"}
+    assert candidate.port is None
+    assert "could not remove ADB forward tcp:47101" in capsys.readouterr().err
 
 
 def test_is_tcp_serial_only_matches_host_port_serials():
@@ -316,6 +339,51 @@ def test_control_startup_failure_retries_video_only(monkeypatch, tmp_path):
     assert stopped == [True]
 
 
+@pytest.mark.parametrize("retry", [False, True])
+def test_repl_waits_for_retry_decision_before_starting_again(monkeypatch, tmp_path, capsys, retry):
+    attempts = []
+    stopped = []
+
+    class FirstHandshakeFails(ScrcpyStream):
+        def start(self):
+            attempts.append(self.control_enabled)
+            if len(attempts) == 1:
+                self.startup_stage = "video_handshake"
+                raise OSError("first connection closed")
+            return 1920, 1080
+
+        def stop(self):
+            stopped.append(self.control_enabled)
+
+        def wait_for_first_frame(self, timeout):
+            return True
+
+    jar = tmp_path / "server.jar"
+    jar.touch()
+    commands = [
+        {"id": 1, "cmd": "start_stream", "jarPath": str(jar), "serial": "device",
+         "control": True, "confirmRetry": True},
+        {"id": 1, "retry": retry},
+        {"id": 2, "cmd": "ping"},
+    ]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(map(json.dumps, commands))))
+    monkeypatch.setattr(stream_module, "ScrcpyStream", FirstHandshakeFails)
+    monkeypatch.setattr(stream_startup.time, "sleep", lambda _: None)
+    monkeypatch.setattr(stream_startup, "_log_device_diagnostics", lambda *args: None)
+    monkeypatch.setattr(cv, "stream", None)
+
+    cv._main_repl()
+
+    pending, result, ping = map(json.loads, capsys.readouterr().out.splitlines())
+    assert pending == {"id": 1, "retryReady": True}
+    assert result["id"] == 1 and result["ok"] is retry
+    assert result.get("cancelled", False) is not retry
+    assert attempts == ([True, False] if retry else [True])
+    assert stopped == [True]
+    assert (cv.stream is not None) is retry
+    assert ping["id"] == 2 and ping["ok"]
+
+
 @pytest.mark.parametrize("failure", ["push", "crash", "permission"])
 def test_startup_retry_preserves_device_and_reports_actual_failure(monkeypatch, tmp_path, capsys, failure):
     attempts = []
@@ -397,9 +465,20 @@ def test_failure_diagnostics_include_android_version_emulator_and_matching_crash
                       "ro.product.manufacturer=BlueStacks\nPhysical size: 1080x1920")
         else:
             assert "logcat" in args and "crash" in args
-            output = ("*** *** *** unrelated\nCmdline: unrelated.app\n"
-                      "*** *** *** relevant\nCmdline: app_process / com.genymobile.scrcpy.Server\n"
-                      "signal 11 (SIGSEGV)")
+            entries = [
+                ("100  100 F AndroidRuntime", "FATAL EXCEPTION: unrelated"),
+                ("200  200 F AndroidRuntime", "FATAL EXCEPTION: main"),
+                ("100  100 F AndroidRuntime", "Process: unrelated.app, PID: 100"),
+                ("200  200 F AndroidRuntime", "at com.genymobile.scrcpy.Server.main(Server.java:1)"),
+                ("300  300 F DEBUG", "*** *** *** unrelated"),
+                ("300  300 F DEBUG", "Cmdline: unrelated.native"),
+                ("300  300 F DEBUG", "*** *** *** relevant"),
+                ("300  300 F DEBUG", "Cmdline: app_process / com.genymobile.scrcpy.Server"),
+                ("300  300 F DEBUG", "signal 11 (SIGSEGV)"),
+            ]
+            output = "\n".join(
+                f"12-05 11:10:09.000 {reporter}: {message}" for reporter, message in entries
+            )
         return subprocess.CompletedProcess(args, 0, output, "")
 
     monkeypatch.setattr(stream_module, "_run_adb", adb)
@@ -410,7 +489,40 @@ def test_failure_diagnostics_include_android_version_emulator_and_matching_crash
     assert all(args[:3] == ["bundled-adb", "-s", "device"] for args in calls[2:])
     assert '"androidVersion": "16"' in logs and '"androidSdk": "36"' in logs
     assert '"emulator": "BlueStacks"' in logs and "Physical size: 1080x1920" in logs
-    assert "SIGSEGV" in logs and "unrelated.app" not in logs
+    assert "SIGSEGV" in logs and "Server.java:1" in logs
+    assert "unrelated" not in logs
+
+
+@pytest.mark.parametrize("segments", [(25, 25), (15, 15, 15)])
+def test_fragmented_startup_metadata_cannot_exceed_attempt_deadline(monkeypatch, segments):
+    now = 0.0
+    payload = b"Android".ljust(64, b"\0") + struct.pack(">4sII", b"h264", 1920, 1080)
+    chunks = [payload[:64], payload[64:]] if len(segments) == 2 else [
+        payload[:32], payload[32:64], payload[64:],
+    ]
+
+    class SlowSocket:
+        def settimeout(self, timeout):
+            self.timeout = timeout
+
+        def recv(self, size):
+            nonlocal now
+            delay, chunk = next(receives)
+            now += min(delay, self.timeout)
+            if delay > self.timeout:
+                raise socket.timeout("no metadata before deadline")
+            assert len(chunk) <= size
+            return chunk
+
+    receives = iter(zip(segments, chunks))
+    monkeypatch.setattr(stream_module.time, "monotonic", lambda: now)
+    candidate = ScrcpyStream("unused")
+    candidate._sock = SlowSocket()
+    candidate._startup_deadline = stream_module.STARTUP_ATTEMPT_SECONDS
+
+    with pytest.raises(TimeoutError):
+        candidate._read_device_meta()
+    assert now == stream_module.STARTUP_ATTEMPT_SECONDS
 
 
 def test_first_frame_wait_ends_when_server_exits_even_if_decoder_is_still_running(monkeypatch):

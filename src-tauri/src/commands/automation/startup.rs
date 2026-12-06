@@ -2,8 +2,7 @@
 //! worker lease and runner; this module prepares the device and video session.
 use super::{
     adb, debug, emit_stream_mapping_debug, input_size_for_taps, resolve_scrcpy_jar,
-    scrcpy_stream_start_user_message, screen, take_or_spawn_sidecar, Server, STREAM_BIT_RATE,
-    STREAM_MAX_FPS, STREAM_MAX_SIZE,
+    scrcpy_stream_start_user_message, screen, take_or_spawn_sidecar, Server,
 };
 use crate::commands::stream::validate_stream_resolution;
 use crate::device_operation::DeviceOperationLease;
@@ -99,17 +98,11 @@ pub(super) fn prepare_automation_session(
         let mut sidecar =
             take_or_spawn_sidecar(app, shared_sidecar, server).map_err(StartupError::runtime)?;
         configure(&mut sidecar)?;
+        check_cancelled(cancel)?;
 
-        let frame_size = sidecar
-            .start_stream(
-                app,
-                &adb,
-                &jar,
-                STREAM_MAX_SIZE,
-                STREAM_BIT_RATE,
-                STREAM_MAX_FPS,
-            )
-            .map_err(|error| StartupError::stream(error.to_string()))?;
+        let stream_result = sidecar.start_stream(app, &adb, &jar, Some(cancel));
+        check_cancelled(cancel)?;
+        let frame_size = stream_result.map_err(|error| StartupError::stream(error.to_string()))?;
         validate_stream_resolution(app, &mut sidecar, &adb, frame_size)?;
 
         let input_size = input_size_for_taps(adb.screen_size(), frame_size);
@@ -123,17 +116,18 @@ pub(super) fn prepare_automation_session(
         })
     })();
 
-    finish_startup(prepared, feedback, |message| {
+    finish_startup(prepared, cancel, feedback, |message| {
         operation_log::emit_debug(app, DebugSource::App, message)
     })
 }
 
 fn finish_startup<T>(
     result: Result<T, StartupError>,
+    cancel: &AtomicBool,
     feedback: StartupFeedback<'_>,
     emit_debug: impl FnOnce(String),
 ) -> Option<T> {
-    match result {
+    match check_cancelled(cancel).and(result) {
         Ok(session) => Some(session),
         Err(StartupError::Cancelled) => {
             (feedback.cancelled)();
@@ -170,18 +164,21 @@ mod tests {
         };
         let debug = |message| events.borrow_mut().push(format!("debug:{message}"));
 
-        assert_eq!(finish_startup(Ok(42), feedback(), debug), Some(42));
+        let cancel = AtomicBool::new(false);
+        assert_eq!(finish_startup(Ok(42), &cancel, feedback(), debug), Some(42));
         assert!(events.borrow().is_empty());
-        assert_eq!(
-            finish_startup::<()>(check_cancelled(&AtomicBool::new(true)), feedback(), debug),
-            None
-        );
-        assert_eq!(*events.borrow(), ["cancelled"]);
-        events.borrow_mut().clear();
+        cancel.store(true, Ordering::Relaxed);
+        for result in [Ok(()), Err(StartupError::stream("device offline".into()))] {
+            assert_eq!(finish_startup(result, &cancel, feedback(), debug), None);
+            assert_eq!(*events.borrow(), ["cancelled"]);
+            events.borrow_mut().clear();
+        }
+        cancel.store(false, Ordering::Relaxed);
 
         assert_eq!(
             finish_startup::<()>(
                 Err(StartupError::stream("device offline".into())),
+                &cancel,
                 feedback(),
                 debug
             ),

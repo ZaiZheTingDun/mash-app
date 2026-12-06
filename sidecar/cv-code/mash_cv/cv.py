@@ -7270,6 +7270,17 @@ def _load_command_card_frame(cmd: dict, regions: list[dict]) -> tuple[Optional[n
     return frame, None
 
 
+def _stream_retry_allowed(req_id) -> bool:
+    # Rust holds the transport lock and answers this continuation before any
+    # other request can reach the REPL.
+    _reply(req_id, {"retryReady": True})
+    try:
+        decision = json.loads(sys.stdin.readline())
+    except json.JSONDecodeError:
+        return False
+    return isinstance(decision, dict) and decision.get("id") == req_id and decision.get("retry") is True
+
+
 def _start_stream(cmd: dict) -> dict:
     global stream
 
@@ -7308,9 +7319,13 @@ def _start_stream(cmd: dict) -> dict:
         max_fps=max_fps,
         display_id=display_id,
     )
+    req_id = cmd.get("id")
+    retry_allowed = None
+    if cmd.get("confirmRetry") is True and type(req_id) is int:
+        retry_allowed = lambda: _stream_retry_allowed(req_id)
     stream, result = start_with_retry(
         stream_options, cmd.get("control") is True, float(cmd.get("warmupSeconds", 15.0)),
-        cmd.get("emulatorName"), cmd.get("mashVersion"),
+        cmd.get("emulatorName"), cmd.get("mashVersion"), retry_allowed,
     )
     return result
 
@@ -7332,11 +7347,11 @@ def _stop_stream() -> dict:
     recognition_diagnostics.reset()
     if stream is None:
         return {"ok": True, "running": False}
+    stopped, stream = stream, None
     try:
-        stream.stop()
+        stopped.stop()
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": str(exc)}
-    stream = None
+        return {"ok": False, "running": False, "error": str(exc)}
     return {"ok": True, "running": False}
 
 

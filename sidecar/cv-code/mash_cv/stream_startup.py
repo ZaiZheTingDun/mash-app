@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 
 from mash_cv import stream
 
@@ -42,6 +43,36 @@ _CRASH_SERVICE = re.compile(
     r"com\.genymobile\.scrcpy\.Server|media\.codec|mediaserver|android\.hardware\.media\."
     r"|surfaceflinger|\[scrcpy\]", re.IGNORECASE,
 )
+
+
+_CRASH_LINE = re.compile(
+    r"^\s*\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+(\d+)\s+(\d+)\s+[A-Z]\s+([^:]+):\s*(.*)$",
+)
+
+
+def _matching_crash_lines(output: str) -> list[str]:
+    # Logcat can interleave reporters. Track each reporter's current record and
+    # omit fragments that started before the bounded crash buffer.
+    reports = []
+    active = {}
+    for line in output.splitlines():
+        match = _CRASH_LINE.match(line)
+        if match is None:
+            continue
+        pid, tid, tag, message = match.groups()
+        tag = tag.strip()
+        reporter = (pid, tid, tag)
+        if (tag == "AndroidRuntime" and message.startswith("FATAL EXCEPTION:")) or (
+            tag == "DEBUG" and message.startswith("*** *** ***")
+        ):
+            active[reporter] = []
+            reports.append(active[reporter])
+        if reporter in active:
+            active[reporter].append(line)
+    return [
+        line for report in reports if any(_CRASH_SERVICE.search(line) for line in report)
+        for line in report
+    ]
 
 
 def _log(event: str, details: dict) -> None:
@@ -133,13 +164,9 @@ def _log_device_diagnostics(
 
     if collect_crash:
         crash = _probe(adb + ["logcat", "-b", "crash", "-d", "-t", "160", "-v", "threadtime"])
-        output = crash.pop("output", "")
-        # Android native crash reports start with a tombstone banner. Keep only
-        # reports about scrcpy and its capture/codec services.
-        reports = re.split(r"(?m)(?=^.*?\*\*\* \*\*\* \*\*\*)", output)
-        relevant = "\n".join(report.strip() for report in reports if _CRASH_SERVICE.search(report))
-        _log("androidCrash", {**crash, "matchingLines": len(relevant.splitlines())})
-        for line in relevant[-16000:].splitlines():
+        relevant = _matching_crash_lines(crash.pop("output", ""))
+        _log("androidCrash", {**crash, "matchingLines": len(relevant)})
+        for line in "\n".join(relevant)[-16000:].splitlines():
             print(f"[scrcpy-android-crash] {line}", file=sys.stderr, flush=True)
 
 
@@ -188,6 +215,7 @@ def _can_retry(stage: str, error: Exception | None) -> bool:
 
 def start_with_retry(
     options: dict, control: bool, warmup: float, emulator_hint: str | None, mash_version: str | None,
+    retry_allowed: Callable[[], bool] | None = None,
 ) -> tuple[stream.ScrcpyStream | None, dict]:
     """Keep the selected device and display fixed through both attempts."""
     requested_control = control
@@ -233,11 +261,13 @@ def start_with_retry(
             break
         if stage in ("control_handshake", "video_handshake", "video_metadata", "server_launch"):
             control = False
-        _log("retry", {"attempt": attempt + 1, "control": control, "serial": options["serial"]})
         time.sleep(0.3)
         if stage in _ADB_STAGES:
             adb = stream._adb_base(options["adb_path"], options["serial"])
             _log("retryDevice", _probe(adb + ["wait-for-device"]))
+        if retry_allowed is not None and not retry_allowed():
+            return None, {"ok": False, "cancelled": True, "error": "scrcpy startup cancelled"}
+        _log("retry", {"attempt": attempt + 1, "control": control, "serial": options["serial"]})
 
     _report_diagnostics(options, emulator_hint, mash_version, failed_stages)
     detail = str(error) if error else evidence["decoderExit"] or evidence["decoderError"]

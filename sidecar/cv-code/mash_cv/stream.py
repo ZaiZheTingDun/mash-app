@@ -237,13 +237,14 @@ class ScrcpyStream:
             self._server_proc = None
 
         if self.port is not None:
-            _run_adb(
-                _adb_base(self.adb_path, self.serial)
-                + ["forward", "--remove", f"tcp:{self.port}"],
-                check=False,
-                timeout=2.0,
-            )
-            self.port = None
+            port, self.port = self.port, None
+            try:
+                _run_adb(
+                    _adb_base(self.adb_path, self.serial) + ["forward", "--remove", f"tcp:{port}"],
+                    timeout=2.0,
+                )
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                print(f"[scrcpy] could not remove ADB forward tcp:{port}: {exc}", file=sys.stderr, flush=True)
 
     def control_info(self):
         if self._control is None:
@@ -529,10 +530,12 @@ class ScrcpyStream:
             f"failed to reach scrcpy server on port {self.port}: {last_err}"
         )
 
-    def _recv_exact(self, n: int) -> bytes:
+    def _recv_exact(self, n: int, *, startup: bool = False) -> bytes:
         assert self._sock is not None
         buf = bytearray()
         while len(buf) < n:
+            if startup:
+                self._sock.settimeout(self._startup_remaining())
             chunk = self._sock.recv(n - len(buf))
             if not chunk:
                 raise ConnectionError("scrcpy socket closed")
@@ -540,12 +543,12 @@ class ScrcpyStream:
         return bytes(buf)
 
     def _read_device_meta(self) -> None:
-        self._sock.settimeout(self._startup_remaining())
         # send_device_meta (default true) -- 64 bytes device name
-        raw_name = self._recv_exact(DEVICE_NAME_FIELD_LENGTH)
+        raw_name = self._recv_exact(DEVICE_NAME_FIELD_LENGTH, startup=True)
         self.device_name = raw_name.split(b"\x00", 1)[0].decode("utf-8", errors="replace")
         # send_codec_meta (default true) -- codec id + width + height
-        codec_meta = self._recv_exact(CODEC_META_LENGTH)
+        codec_meta = self._recv_exact(CODEC_META_LENGTH, startup=True)
+        self._startup_remaining()
         codec_id, width, height = struct.unpack(">4sII", codec_meta)
         self._video_codec = codec_id.decode("ascii", errors="replace")
         self.width = width
