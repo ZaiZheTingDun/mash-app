@@ -525,6 +525,36 @@
   color: var(--gray-8);
 }
 
+.settings-resource-row + .settings-resource-row {
+  border-top: 1px solid var(--gray-4);
+  padding-top: 24px;
+}
+
+.settings-resources .basic-setting-control {
+  flex-wrap: wrap;
+}
+
+.settings-resource-action.rt-Button {
+  margin: 0;
+  padding-inline: 5px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.settings-resource-progress {
+  margin-top: 10px;
+  max-width: 325px;
+}
+
+.settings-resource-percent {
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-resource-feedback {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+
 .settings-profile-list {
   list-style: none;
 }

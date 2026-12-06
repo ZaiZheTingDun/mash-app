@@ -150,7 +150,3 @@
 .setup-requirement.missing {
   border-color: var(--amber-7);
 }
-
-.resource-panel-embedded {
-  max-width: 760px;
-}

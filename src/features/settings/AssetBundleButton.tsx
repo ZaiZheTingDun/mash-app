@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, Spinner, Text } from "@radix-ui/themes";
+import { Cross2Icon, DownloadIcon, UploadIcon } from "@radix-ui/react-icons";
 import { invoke, listen } from "../../tauri";
+import { SettingsResourceAction, SettingsResourceRow } from "./SettingsResourceRow";
 import type {
   AssetBundleImportResult,
   AssetBundleStatus,
@@ -10,6 +12,7 @@ import type {
 
 interface AssetBundleButtonProps {
   status?: AssetBundleStatus | null;
+  layout?: "setup" | "settings";
   onImported?: () => void;
   onBusyChange?: (busy: boolean) => void;
 }
@@ -53,6 +56,21 @@ function statusText(status: AssetBundleStatus | null): string {
     return `素材包已安装：${versionLabel(status.currentVersion)}（检查更新失败）`;
   }
   return `素材包已安装：${versionLabel(status.currentVersion)}`;
+}
+
+function settingsDescription(status: AssetBundleStatus | null) {
+  if (!status) return "安装状态未知";
+  if (status.updateAvailable) {
+    return (
+      <>
+        <Text color="amber">有可用更新</Text>
+        {status.targetVersion != null && ` · ${versionLabel(status.currentVersion)} → v${status.targetVersion}`}
+        {status.updateDownloadSize > 0 && ` · ${formatBytes(status.updateDownloadSize)}`}
+      </>
+    );
+  }
+  if (!status.installed) return <Text color="amber">未安装 · 需要 v{status.appAssetsVersion}</Text>;
+  return `已安装 · ${versionLabel(status.currentVersion)}`;
 }
 
 function progressLabel(progress: AssetDownloadProgress | null): string {
@@ -105,6 +123,7 @@ function isCancelledError(error: unknown): boolean {
 
 export function AssetBundleButton({
   status: controlledStatus,
+  layout = "setup",
   onImported,
   onBusyChange,
 }: AssetBundleButtonProps) {
@@ -226,6 +245,62 @@ export function AssetBundleButton({
 
   const canDownload = Boolean(bundleStatus?.updateAvailable || !bundleStatus?.installed);
   const progressValue = progressPercent(downloadProgress);
+
+  if (layout === "settings") {
+    const downloading = busyAction === "download";
+    const importing = busyAction === "import";
+    const hasFiles = bundleStatus && (bundleStatus.importedServants || bundleStatus.importedCraftEssences);
+    const cancelIcon = cancelling ? <Spinner size="1" /> : <Cross2Icon />;
+    return (
+      <SettingsResourceRow
+        label="素材包"
+        description={settingsDescription(bundleStatus)}
+        help={hasFiles && (
+          <Text size="1" color="gray">
+            从者 {bundleStatus.servantFiles.toLocaleString()} 个文件 · 礼装 {bundleStatus.craftEssenceFiles.toLocaleString()} 个文件
+          </Text>
+        )}
+        progress={downloading ? {
+          value: progressValue,
+          label: downloadProgress ? progressLabel(downloadProgress) : "正在准备下载…",
+        } : undefined}
+        feedback={(importing || status || bundleStatus?.updateCheckError) && (
+          <>
+            {importing && <Text size="1" color="gray" role="status">正在导入素材包…</Text>}
+            {bundleStatus?.updateCheckError && (
+              <Text size="1" color="gray">检查更新失败：{bundleStatus.updateCheckError}</Text>
+            )}
+            {status && (
+              <Text size="1" color={status.includes("失败：") ? "red" : "gray"} role="status">{status}</Text>
+            )}
+          </>
+        )}
+      >
+        {downloading ? (
+          <SettingsResourceAction color="gray" disabled={cancelling} onClick={handleCancel}>
+            {cancelIcon}{cancelling ? "正在取消…" : "取消下载"}
+          </SettingsResourceAction>
+        ) : (
+          <SettingsResourceAction
+            variant={canDownload ? "soft" : "ghost"}
+            disabled={busy || !bundleStatus}
+            onClick={handleDownload}
+          >
+            <DownloadIcon />{canDownload ? "在线更新" : "重新下载"}
+          </SettingsResourceAction>
+        )}
+        {importing ? (
+          <SettingsResourceAction color="gray" disabled={cancelling} onClick={handleCancel}>
+            {cancelIcon}{cancelling ? "正在取消…" : "取消导入"}
+          </SettingsResourceAction>
+        ) : (
+          <SettingsResourceAction disabled={busy} onClick={handleImport}>
+            <UploadIcon />从本地导入
+          </SettingsResourceAction>
+        )}
+      </SettingsResourceRow>
+    );
+  }
 
   return (
     <div className="asset-import-block runtime-import-block">
