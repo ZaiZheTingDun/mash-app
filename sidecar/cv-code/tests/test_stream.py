@@ -1,5 +1,12 @@
 import base64
 import errno
+import io
+import json
+import socket
+import struct
+import subprocess
+import sys
+import time
 from types import SimpleNamespace
 
 import av
@@ -9,6 +16,7 @@ import pytest
 
 from mash_cv import cv
 from mash_cv import stream as stream_module
+from mash_cv import stream_startup
 from mash_cv.stream import ScrcpyStream, _adb_base, _is_tcp_serial
 
 
@@ -31,8 +39,13 @@ def test_parallel_streams_use_distinct_adb_assigned_ports_and_remove_only_their_
         return SimpleNamespace(stdout=ports[args[2]])
 
     monkeypatch.setattr(stream_module, "_run_adb", run)
-    first.port = first._adb_forward_add()
-    second.port = second._adb_forward_add()
+    for candidate in (first, second):
+        monkeypatch.setattr(candidate, "_push_jar", lambda: None)
+        monkeypatch.setattr(candidate, "_spawn_server", lambda: None)
+        monkeypatch.setattr(candidate, "_connect_and_handshake_dummy", lambda: None)
+        monkeypatch.setattr(candidate, "_read_device_meta", lambda: None)
+        monkeypatch.setattr(candidate, "_decode_loop", lambda: None)
+        candidate.start()
     first.stop()
     assert second.port == 47102
     second.stop()
@@ -42,6 +55,24 @@ def test_parallel_streams_use_distinct_adb_assigned_ports_and_remove_only_their_
         ["-s", "first", "forward", "--remove", "tcp:47101"],
         ["-s", "second", "forward", "--remove", "tcp:47102"],
     ]
+
+
+def test_stop_stream_detaches_cached_frames_when_forward_removal_times_out(monkeypatch, capsys):
+    candidate = ScrcpyStream("unused", serial="device")
+    candidate.port = 47101
+    candidate._publish_frame(np.zeros((2, 2, 3), dtype=np.uint8))
+    monkeypatch.setattr(cv, "stream", candidate)
+
+    def time_out(args, *, timeout):
+        assert args[-3:] == ["forward", "--remove", "tcp:47101"]
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(stream_module, "_run_adb", time_out)
+    assert cv._get_frame({"waitSeconds": 0})["ok"]
+    assert cv._stop_stream() == {"ok": True, "running": False}
+    assert cv._get_frame({"waitSeconds": 0}) == {"ok": False, "error": "stream not started"}
+    assert candidate.port is None
+    assert "could not remove ADB forward tcp:47101" in capsys.readouterr().err
 
 
 def test_is_tcp_serial_only_matches_host_port_serials():
@@ -193,8 +224,11 @@ def test_start_stream_forwards_max_fps(monkeypatch, tmp_path):
         def start(self):
             return 1920, 1080
 
-        def wait_for_frame(self, timeout):
-            return object()
+        def wait_for_first_frame(self, timeout):
+            return True
+
+        def is_running(self):
+            return True
 
         def stop(self):
             pass
@@ -275,21 +309,26 @@ def test_control_startup_failure_retries_video_only(monkeypatch, tmp_path):
     attempts = []
     stopped = []
 
-    class FakeScrcpyStream:
+    class FakeScrcpyStream(ScrcpyStream):
         def __init__(self, **options):
+            super().__init__(**options)
             self.options = options
 
         def start(self):
             attempts.append(self.options)
             if self.options["control"]:
+                self.startup_stage = "control_handshake"
                 raise OSError("control unavailable")
             return 1920, 1080
 
         def stop(self):
             stopped.append(self.options["control"])
 
-        def wait_for_frame(self, timeout):
-            return object()
+        def wait_for_first_frame(self, timeout):
+            return True
+
+        def is_running(self):
+            return True
 
         def control_info(self):
             return None
@@ -297,6 +336,7 @@ def test_control_startup_failure_retries_video_only(monkeypatch, tmp_path):
     jar = tmp_path / "server.jar"
     jar.touch()
     monkeypatch.setattr(stream_module, "ScrcpyStream", FakeScrcpyStream)
+    monkeypatch.setattr(stream_startup, "_log_device_diagnostics", lambda *args: None)
     monkeypatch.setattr(cv, "stream", None)
     result = cv._start_stream({"jarPath": str(jar), "serial": "device", "displayId": 2, "control": True})
     assert result == {"ok": True, "width": 1920, "height": 1080, "displayId": 2, "control": None}
@@ -305,13 +345,302 @@ def test_control_startup_failure_retries_video_only(monkeypatch, tmp_path):
     assert stopped == [True]
 
 
+@pytest.mark.parametrize("retry", [False, True])
+def test_repl_waits_for_retry_decision_before_starting_again(monkeypatch, tmp_path, capsys, retry):
+    attempts = []
+    stopped = []
+
+    class FirstHandshakeFails(ScrcpyStream):
+        def start(self):
+            attempts.append(self.control_enabled)
+            if len(attempts) == 1:
+                self.startup_stage = "video_handshake"
+                raise OSError("first connection closed")
+            return 1920, 1080
+
+        def stop(self):
+            stopped.append(self.control_enabled)
+
+        def wait_for_first_frame(self, timeout):
+            return True
+
+        def is_running(self):
+            return True
+
+    jar = tmp_path / "server.jar"
+    jar.touch()
+    commands = [
+        {"id": 1, "cmd": "start_stream", "jarPath": str(jar), "serial": "device",
+         "control": True, "confirmRetry": True},
+        {"id": 1, "retry": retry},
+        {"id": 2, "cmd": "ping"},
+    ]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(map(json.dumps, commands))))
+    monkeypatch.setattr(stream_module, "ScrcpyStream", FirstHandshakeFails)
+    monkeypatch.setattr(stream_startup.time, "sleep", lambda _: None)
+    monkeypatch.setattr(stream_startup, "_log_device_diagnostics", lambda *args: None)
+    monkeypatch.setattr(cv, "stream", None)
+
+    cv._main_repl()
+
+    pending, result, ping = map(json.loads, capsys.readouterr().out.splitlines())
+    assert pending == {"id": 1, "retryReady": True}
+    assert result["id"] == 1 and result["ok"] is retry
+    assert result.get("cancelled", False) is not retry
+    assert attempts == ([True, False] if retry else [True])
+    assert stopped == [True]
+    assert (cv.stream is not None) is retry
+    assert ping["id"] == 2 and ping["ok"]
+
+
+@pytest.mark.parametrize("failure", ["push", "crash", "permission"])
+def test_startup_retry_preserves_device_and_reports_actual_failure(monkeypatch, tmp_path, capsys, failure):
+    attempts = []
+    stopped = []
+    diagnostics = []
+
+    class FailingStream(ScrcpyStream):
+        def start(self):
+            attempts.append((self.serial, self.display_id, self.control_enabled))
+            if failure == "push" and len(attempts) == 1:
+                self.startup_stage = "adb_push"
+                raise RuntimeError("protocol fault: failed to read stat response")
+            if failure == "permission":
+                self.startup_stage = "adb_push"
+                raise RuntimeError("remote Permission denied")
+            self.startup_stage = "first_frame"
+            return 1920, 1080
+
+        def wait_for_first_frame(self, timeout):
+            if failure == "crash":
+                self._server_proc = SimpleNamespace(poll=lambda: 139)
+                self._server_log.append("Segmentation fault")
+                self._decode_exit = "reading video packet header: scrcpy socket closed"
+                return False
+            return True
+
+        def is_running(self):
+            return failure == "push"
+
+        def stop(self):
+            stopped.append(self.startup_stage)
+
+    jar = tmp_path / "server.jar"
+    jar.touch()
+    monkeypatch.setattr(stream_module, "ScrcpyStream", FailingStream)
+    monkeypatch.setattr(stream_startup.time, "sleep", lambda _: None)
+    monkeypatch.setattr(cv, "stream", None)
+    monkeypatch.setattr(stream_startup, "_probe", lambda _: {"error": "diagnostic wait timed out"})
+
+    def collect_diagnostics(options, emulator, mash_version, collect_crash):
+        diagnostics.append((options["serial"], emulator, mash_version, collect_crash))
+        raise OSError("diagnostic unavailable")
+
+    monkeypatch.setattr(stream_startup, "_log_device_diagnostics", collect_diagnostics)
+    result = cv._start_stream({"jarPath": str(jar), "serial": "emulator-5554", "displayId": 2,
+                               "control": True, "emulatorName": "MuMu", "mashVersion": "0.0.1"})
+    logs = capsys.readouterr().err
+    assert attempts == [("emulator-5554", 2, True)] * (1 if failure == "permission" else 2)
+    assert diagnostics == [("emulator-5554", "MuMu", "0.0.1", failure == "crash")]
+    assert "diagnostic unavailable" in logs
+    if failure == "push":
+        assert result["ok"] and cv.stream is not None
+        assert stopped == ["adb_push"]
+        assert "failed to read stat response" in logs and "recovered" in logs
+        assert "diagnostic wait timed out" in logs
+    elif failure == "crash":
+        assert not result["ok"] and cv.stream is None
+        assert "Segmentation fault" in result["error"] and "已自动重试 1 次" in result["error"]
+        assert "15" not in result["error"]
+        assert '"serverExitCode": 139' in logs and "scrcpy socket closed" in logs
+        assert stopped == ["first_frame", "first_frame"]
+    else:
+        assert not result["ok"] and "remote Permission denied" in result["error"]
+        assert stopped == ["adb_push"]
+
+
+@pytest.mark.parametrize(
+    ("first_failure", "exit_during_probe"),
+    [("video_handshake", "decoder"), ("video_handshake", "server"),
+     ("adb_push", "server"), ("video_handshake", None)],
+)
+def test_retry_checks_stream_liveness_after_diagnostics(
+    monkeypatch, tmp_path, capsys, first_failure, exit_during_probe,
+):
+    attempts = []
+    stopped = []
+    diagnostics = []
+    crash_probes = []
+    decoder_alive = True
+    server_exit = None
+
+    class StreamExitsDuringProbes(ScrcpyStream):
+        def start(self):
+            attempts.append(self)
+            if len(attempts) == 1:
+                self.startup_stage = first_failure
+                raise ConnectionError("first connection closed")
+            self.startup_stage = "first_frame"
+            self._decode_thread = SimpleNamespace(is_alive=lambda: decoder_alive)
+            self._server_proc = SimpleNamespace(poll=lambda: server_exit)
+            self._publish_frame(np.zeros((2, 2, 3), dtype=np.uint8))
+            return 1920, 1080
+
+        def wait_for_first_frame(self, timeout):
+            assert self.get_latest_bgr() is not None
+            return True
+
+        def stop(self):
+            stopped.append(self)
+
+    def collect_diagnostics(options, emulator, mash_version, collect_crash):
+        nonlocal decoder_alive, server_exit
+        assert attempts[-1].get_latest_bgr() is not None
+        diagnostics.append(collect_crash)
+        if exit_during_probe == "decoder":
+            decoder_alive = False
+        elif exit_during_probe == "server":
+            server_exit = 1
+
+    def probe(args):
+        if "logcat" in args:
+            crash_probes.append(args[:3])
+        return {}
+
+    jar = tmp_path / "server.jar"
+    jar.touch()
+    monkeypatch.setattr(stream_module, "ScrcpyStream", StreamExitsDuringProbes)
+    monkeypatch.setattr(stream_startup.time, "sleep", lambda _: None)
+    monkeypatch.setattr(stream_startup, "_probe", probe)
+    monkeypatch.setattr(stream_startup, "_log_device_diagnostics", collect_diagnostics)
+    monkeypatch.setattr(cv, "stream", None)
+
+    result = cv._start_stream({"jarPath": str(jar), "serial": "device"})
+    assert len(attempts) == 2
+    assert diagnostics == [first_failure != "adb_push"]
+    assert crash_probes == ([["adb", "-s", "device"]] if first_failure == "adb_push" else [])
+    logs = capsys.readouterr().err
+    if exit_during_probe is None:
+        assert result["ok"] is True
+        assert cv._get_frame({"waitSeconds": 0})["ok"] is True
+        assert stopped == attempts[:1]
+        assert "[scrcpy-startup] recovered" in logs
+    else:
+        assert result["ok"] is False
+        assert "中断" in result["error"] or "已结束" in result["error"]
+        assert "已自动重试 1 次" in result["error"]
+        assert cv._get_frame({"waitSeconds": 0}) == {"ok": False, "error": "stream not started"}
+        assert stopped == attempts
+        assert '"attempt": 2' in logs and "attemptFailed" in logs
+        assert "[scrcpy-startup] recovered" not in logs
+
+
+def test_failure_diagnostics_include_android_version_emulator_and_matching_crash(monkeypatch, capsys):
+    calls = []
+
+    def adb(args, *, check, timeout):
+        assert not check and timeout == 2
+        calls.append(args)
+        if args[-1] == "version":
+            output = "Android Debug Bridge version 1.0.41"
+        elif args[-1] == "server-status":
+            output = "Server version: 36.0.2"
+        elif args[-1] == "get-state":
+            output = "device"
+        elif "shell" in args:
+            assert "wm size -d 2" in args[-1]
+            output = ("ro.build.version.release=16\nro.build.version.sdk=36\n"
+                      "ro.product.manufacturer=BlueStacks\nPhysical size: 1080x1920")
+        else:
+            assert "logcat" in args and "crash" in args
+            entries = [
+                ("100  100 F AndroidRuntime", "FATAL EXCEPTION: unrelated"),
+                ("200  200 F AndroidRuntime", "FATAL EXCEPTION: main"),
+                ("100  100 F AndroidRuntime", "Process: unrelated.app, PID: 100"),
+                ("100  100 F AndroidRuntime", "java.lang.IllegalStateException: SurfaceFlinger did not reply"),
+                ("100  100 F AndroidRuntime", "at com.genymobile.scrcpy.Server.main(Unrelated.java:9)"),
+                ("200  200 F AndroidRuntime", "Process: app_process, PID: 200"),
+                ("200  200 F AndroidRuntime", "at com.genymobile.scrcpy.Server.main(Server.java:1)"),
+                ("300  300 F DEBUG", "*** *** *** unrelated"),
+                ("300  300 F DEBUG", "Cmdline: surfaceflinger.unrelated"),
+                ("300  300 F DEBUG", "#00 pc 00001234 /system/lib64/libsurfaceflinger.so"),
+                ("300  300 F DEBUG", "*** *** *** scrcpy"),
+                ("300  300 F DEBUG", "Cmdline: /system/bin/app_process64 / com.genymobile.scrcpy.Server 2.7"),
+                ("300  300 F DEBUG", "signal 11 (SIGSEGV)"),
+                ("400  400 F DEBUG", "*** *** *** media service"),
+                ("400  400 F DEBUG", "Cmdline: /vendor/bin/hw/android.hardware.media.c2@1.2-service"),
+                ("400  400 F DEBUG", "media service tombstone"),
+            ]
+            output = "\n".join(
+                f"12-05 11:10:09.000 {reporter}: {message}" for reporter, message in entries
+            )
+        return subprocess.CompletedProcess(args, 0, output, "")
+
+    monkeypatch.setattr(stream_module, "_run_adb", adb)
+    options = {"adb_path": "bundled-adb", "serial": "device", "display_id": 2,
+               "max_size": 1920, "bit_rate": 12_000_000, "max_fps": 15}
+    stream_startup._log_device_diagnostics(options, None, "0.0.1", True)
+    logs = capsys.readouterr().err
+    assert all(args[:3] == ["bundled-adb", "-s", "device"] for args in calls[2:])
+    assert '"androidVersion": "16"' in logs and '"androidSdk": "36"' in logs
+    assert '"emulator": "BlueStacks"' in logs and "Physical size: 1080x1920" in logs
+    assert "SIGSEGV" in logs and "Server.java:1" in logs
+    assert "media service tombstone" in logs
+    assert "unrelated" not in logs and "Unrelated.java" not in logs
+    assert "SurfaceFlinger did not reply" not in logs and "libsurfaceflinger.so" not in logs
+
+
+@pytest.mark.parametrize("segments", [(25, 25), (15, 15, 15)])
+def test_fragmented_startup_metadata_cannot_exceed_attempt_deadline(monkeypatch, segments):
+    now = 0.0
+    payload = b"Android".ljust(64, b"\0") + struct.pack(">4sII", b"h264", 1920, 1080)
+    chunks = [payload[:64], payload[64:]] if len(segments) == 2 else [
+        payload[:32], payload[32:64], payload[64:],
+    ]
+
+    class SlowSocket:
+        def settimeout(self, timeout):
+            self.timeout = timeout
+
+        def recv(self, size):
+            nonlocal now
+            delay, chunk = next(receives)
+            now += min(delay, self.timeout)
+            if delay > self.timeout:
+                raise socket.timeout("no metadata before deadline")
+            assert len(chunk) <= size
+            return chunk
+
+    receives = iter(zip(segments, chunks))
+    monkeypatch.setattr(stream_module.time, "monotonic", lambda: now)
+    candidate = ScrcpyStream("unused")
+    candidate._sock = SlowSocket()
+    candidate._startup_deadline = stream_module.STARTUP_ATTEMPT_SECONDS
+
+    with pytest.raises(TimeoutError):
+        candidate._read_device_meta()
+    assert now == stream_module.STARTUP_ATTEMPT_SECONDS
+
+
+def test_first_frame_wait_ends_when_server_exits_even_if_decoder_is_still_running(monkeypatch):
+    candidate = ScrcpyStream("unused.jar")
+    candidate._startup_deadline = time.monotonic() + 20.0
+    candidate._server_proc = SimpleNamespace(poll=lambda: 139)
+    candidate._decode_thread = SimpleNamespace(is_alive=lambda: True)
+    monkeypatch.setattr(time, "sleep", lambda _: pytest.fail("waited for an exited server"))
+
+    assert not candidate.wait_for_first_frame(15.0)
+    assert candidate.startup_evidence()["serverExitCode"] == 139
+
+
 @pytest.mark.parametrize("sdk,enabled", [("28", False), ("29", True), ("unknown", False)])
 def test_secondary_display_control_requires_android_10(monkeypatch, sdk, enabled):
     stream = ScrcpyStream("unused", display_id=2, control=True)
     monkeypatch.setattr(stream_module, "_ensure_tcp_connected", lambda *args: None)
 
-    def getprop(args):
+    def getprop(args, *, timeout):
         assert args[-3:] == ["shell", "getprop", "ro.build.version.sdk"]
+        assert timeout == 2.0
         return SimpleNamespace(stdout=sdk)
 
     monkeypatch.setattr(stream, "_run_adb", getprop)

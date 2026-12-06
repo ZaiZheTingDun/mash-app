@@ -8,8 +8,10 @@ use crate::commands::settings::{
     TouchControlMode, TouchControlSettings, TouchControlSettingsState,
 };
 use crate::operation_log::{self, DebugSource};
+use crate::server::{STREAM_BIT_RATE, STREAM_MAX_FPS, STREAM_MAX_SIZE};
 use base64::Engine;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use tauri_plugin_shell::process::CommandEvent;
@@ -34,6 +36,32 @@ struct StreamSession {
     device: Option<(String, u32)>,
     control_mode: TouchControlMode,
     control: Option<ScrcpyControl>,
+}
+
+fn log_stream_start_without_sidecar_diagnostics(
+    app: &crate::ProfileApp,
+    adb: &crate::adb::Adb,
+    request: &serde_json::Value,
+    error: &str,
+) {
+    let device = adb.serial().map(|_| adb.diagnostic_device_info());
+    let details = serde_json::json!({
+        "error": error,
+        "mashVersion": app.package_info().version.to_string(),
+        "serial": adb.serial(),
+        "emulator": adb.emulator_name(),
+        "android": device,
+        "displayId": adb.display_id(),
+        "control": request["control"],
+        "maxSize": request["maxSize"],
+        "bitRate": request["bitRate"],
+        "maxFps": request["maxFps"],
+    });
+    operation_log::emit_debug(
+        app,
+        DebugSource::App,
+        format!("[scrcpy-startup] sidecarUnavailable {details}"),
+    );
 }
 
 #[derive(Debug, Clone)]
@@ -138,7 +166,17 @@ impl SidecarClient {
                         eprintln!("{message}");
                         operation_log::emit_debug(&log_app, DebugSource::Sidecar, message);
                     }
-                    CommandEvent::Terminated(_) => break,
+                    CommandEvent::Terminated(status) => {
+                        operation_log::emit_debug(
+                            &log_app,
+                            DebugSource::Sidecar,
+                            format!(
+                                "[mash-cv] process exited: code={:?}, signal={:?}",
+                                status.code, status.signal
+                            ),
+                        );
+                        break;
+                    }
                     _ => {}
                 }
             }
@@ -359,11 +397,10 @@ impl SidecarClient {
     /// frame will measure, not the raw display size.
     pub fn start_stream(
         &mut self,
+        app: &crate::ProfileApp,
         adb: &crate::adb::Adb,
         jar_path: &Path,
-        max_size: u32,
-        bit_rate: u32,
-        max_fps: u32,
+        cancel: Option<&AtomicBool>,
     ) -> Result<(u32, u32), CvError> {
         self.stream = None;
         let mode = self
@@ -376,11 +413,14 @@ impl SidecarClient {
             serde_json::json!({
                 "adbPath": adb.path().to_string_lossy(),
                 "jarPath": jar_path.to_string_lossy(),
-                "maxSize": max_size,
-                "bitRate": bit_rate,
-                "maxFps": max_fps,
+                "maxSize": STREAM_MAX_SIZE,
+                "bitRate": STREAM_BIT_RATE,
+                "maxFps": STREAM_MAX_FPS,
                 "displayId": adb.display_id(),
+                "emulatorName": adb.emulator_name(),
+                "mashVersion": app.package_info().version.to_string(),
                 "control": crate::touch::scrcpy_enabled(mode),
+                "confirmRetry": cancel.is_some(),
             }),
         )?;
         if let Some(s) = adb.serial() {
@@ -388,10 +428,32 @@ impl SidecarClient {
                 obj.insert("serial".into(), serde_json::Value::String(s.to_string()));
             }
         }
-        let resp = self.send_recv_with_timeout(&req, Duration::from_secs(45))?;
+        // The sidecar bounds each of its two attempts and runs short diagnostics
+        // after cleanup. Leave time for both before expiring the IPC request.
+        let resp = self
+            .transport
+            .lock()
+            .map_err(|_| "sidecar transport lock poisoned")?
+            .send_recv_with_retry_gate(&req, Duration::from_secs(110), cancel);
+        let resp = match resp {
+            Ok(resp) => resp,
+            Err(error) => {
+                self.healthy = false;
+                if !cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                    log_stream_start_without_sidecar_diagnostics(app, adb, &req, &error.to_string());
+                }
+                return Err(error);
+            }
+        };
+        self.check_response(&resp)?;
         if !resp["ok"].as_bool().unwrap_or(false) {
             let err = resp["error"].as_str().unwrap_or("unknown error");
-            return Err(format!("start_stream failed: {err}").into());
+            if resp["diagnosticsLogged"].as_bool() != Some(true)
+                && !cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
+            {
+                log_stream_start_without_sidecar_diagnostics(app, adb, &req, err);
+            }
+            return Err(err.to_owned().into());
         }
         if let Err(error) = validate_stream_display(&resp, adb.display_id()) {
             let _ = self.stop_stream();
@@ -416,7 +478,8 @@ impl SidecarClient {
             control,
         });
         self.recognition_context["stream"] = serde_json::json!({"width": w, "height": h,
-            "maxSize": max_size, "bitRate": bit_rate, "maxFps": max_fps, "displayId": adb.display_id()});
+            "maxSize": STREAM_MAX_SIZE, "bitRate": STREAM_BIT_RATE,
+            "maxFps": STREAM_MAX_FPS, "displayId": adb.display_id()});
         Ok((w, h))
     }
 
@@ -481,6 +544,9 @@ impl SidecarClient {
     pub fn stop_stream(&mut self) -> Result<(), CvError> {
         let req = request(SidecarCommand::StopStream, serde_json::json!({}))?;
         let resp = self.send_recv(&req)?;
+        if resp["running"].as_bool() == Some(false) {
+            self.stream = None;
+        }
         if !resp["ok"].as_bool().unwrap_or(false) {
             let err = resp["error"].as_str().unwrap_or("unknown error");
             return Err(format!("stop_stream failed: {err}").into());

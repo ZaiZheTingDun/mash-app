@@ -19,7 +19,6 @@ use crate::runner::{RunnerHandle, RunnerState};
 use crate::screen::SidecarClient;
 use crate::{
     profile_data_dir, resolve_cv_config_paths, resolve_scrcpy_jar, resolve_template_dirs, Server,
-    STREAM_BIT_RATE, STREAM_MAX_FPS, STREAM_MAX_SIZE,
 };
 
 // ---------------------------------------------------------------------------
@@ -161,13 +160,7 @@ pub(super) fn ensure_debug_stream(
         adb_dev.serial().unwrap_or("<auto>"),
         jar.display()
     );
-    let (w, h) = client.start_stream(
-        adb_dev,
-        &jar,
-        STREAM_MAX_SIZE,
-        STREAM_BIT_RATE,
-        STREAM_MAX_FPS,
-    )?;
+    let (w, h) = client.start_stream(app, adb_dev, &jar, None)?;
     eprintln!("[debug] scrcpy stream started: {w}x{h}");
     validate_stream_resolution(app, client, adb_dev, (w, h))?;
     Ok(())

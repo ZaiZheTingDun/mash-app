@@ -47,7 +47,7 @@ use crate::runner::{
     RunnerLifecycleEvent, RunnerState, TeamVerificationDecision, TeamVerificationReport,
 };
 use crate::screen;
-use crate::server::{Server, STREAM_BIT_RATE, STREAM_MAX_FPS, STREAM_MAX_SIZE};
+use crate::server::Server;
 use crate::{resolve_cv_config_paths, resolve_template_dirs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;

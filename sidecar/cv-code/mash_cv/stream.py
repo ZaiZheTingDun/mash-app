@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 import uuid
+from collections import deque
 from typing import Optional
 
 import cv2
@@ -38,6 +39,7 @@ from mash_cv.host.process import (
 )
 
 SCRCPY_VERSION = "2.7"
+STARTUP_ATTEMPT_SECONDS = 42.0
 
 DEVICE_NAME_FIELD_LENGTH = 64
 CODEC_META_LENGTH = 12
@@ -61,23 +63,27 @@ def _clean_env() -> dict[str, str]:
     return clean_external_env()
 
 
-def _run_adb(args: list[str], check: bool = True) -> subprocess.CompletedProcess:
+def _run_adb(
+    args: list[str], *, timeout: float, check: bool = True,
+) -> subprocess.CompletedProcess:
     with external_process_scope():
         proc = subprocess.run(
-            args, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+            stdin=subprocess.DEVNULL,
             env=_clean_env(), **hidden_process_options(),
         )
     if check and proc.returncode != 0:
         raise RuntimeError(
-            f"adb {' '.join(args[1:])} failed ({proc.returncode}): {proc.stderr.strip()}"
+            f"adb {' '.join(args[1:])} failed ({proc.returncode}): "
+            f"{proc.stderr.strip() or proc.stdout.strip()}"
         )
     return proc
 
 
-def _ensure_tcp_connected(adb_path: str, serial: Optional[str]) -> None:
+def _ensure_tcp_connected(adb_path: str, serial: Optional[str], timeout: float) -> None:
     if not _is_tcp_serial(serial):
         return
-    _run_adb([adb_path, "connect", serial], check=False)
+    _run_adb([adb_path, "connect", serial], check=False, timeout=timeout)
     time.sleep(0.2)
 
 
@@ -122,6 +128,14 @@ class ScrcpyStream:
         self._frame_id = 0
         self._decoded_at_ms = None
         self._color_metadata_fallback_logged = False
+        self.startup_stage = "adb_connection"
+        self._startup_deadline = 0.0
+        self._decode_issue: Optional[str] = None
+        self._decode_exit: Optional[str] = None
+        self._video_packets = 0
+        self._video_codec: Optional[str] = None
+        self._server_log = deque(maxlen=48)
+        self._server_log_lock = threading.Lock()
 
         self.width = 0
         self.height = 0
@@ -134,35 +148,45 @@ class ScrcpyStream:
 
         Returns the (width, height) reported by the device.
         """
-        _ensure_tcp_connected(self.adb_path, self.serial)
+        self._startup_deadline = time.monotonic() + STARTUP_ATTEMPT_SECONDS
+        _ensure_tcp_connected(self.adb_path, self.serial, self._startup_remaining())
         if self.control_enabled and self.display_id != 0:
             # scrcpy 2.7 cannot inject into secondary displays before Android 10.
             try:
-                sdk = self._run_adb(_adb_base(self.adb_path, self.serial)
-                                    + ["shell", "getprop", "ro.build.version.sdk"])
+                sdk = self._run_adb(
+                    _adb_base(self.adb_path, self.serial) + ["shell", "getprop", "ro.build.version.sdk"],
+                    timeout=2.0,
+                )
                 self.control_enabled = int(sdk.stdout.strip()) >= 29
-            except (RuntimeError, ValueError):
+            except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
                 self.control_enabled = False
             if not self.control_enabled:
                 print("[scrcpy-control] secondary display control unavailable; using ADB input",
                       file=sys.stderr)
+        self.startup_stage = "adb_push"
         self._push_jar()
+        self.startup_stage = "adb_forward"
+        self.port = self._adb_forward_add()
 
-        try:
-            self.port = self._adb_forward_add()
-            self._spawn_server()
-            self._sock = self._connect_and_handshake_dummy()
-            if self.control_enabled:
-                from mash_cv.scrcpy_control import ScrcpyControl
-                # v2.7 accepts video, then control (audio is disabled), before
-                # sending device/codec metadata. Only video has a dummy byte.
-                control_sock = socket.create_connection(("127.0.0.1", self.port), timeout=2.0)
+        self.startup_stage = "server_launch"
+        self._spawn_server()
+        self.startup_stage = "video_handshake"
+        self._sock = self._connect_and_handshake_dummy()
+        if self.control_enabled:
+            self.startup_stage = "control_handshake"
+            from mash_cv.scrcpy_control import ScrcpyControl
+            # v2.7 accepts control before sending device/codec metadata.
+            control_sock = socket.create_connection(
+                ("127.0.0.1", self.port), timeout=min(2.0, self._startup_remaining()),
+            )
+            try:
                 control_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 self._control = ScrcpyControl(control_sock)
-            self._read_device_meta()
-        except Exception:
-            self.stop()
-            raise
+            except Exception:
+                control_sock.close()
+                raise
+        self.startup_stage = "video_metadata"
+        self._read_device_meta()
 
         self._stop_event.clear()
         self._decode_thread = threading.Thread(
@@ -171,6 +195,7 @@ class ScrcpyStream:
             daemon=True,
         )
         self._decode_thread.start()
+        self.startup_stage = "first_frame"
 
         return self.width, self.height
 
@@ -178,7 +203,10 @@ class ScrcpyStream:
         self._stop_event.set()
 
         if self._control is not None:
-            self._control.close()
+            try:
+                self._control.close()
+            except OSError as exc:
+                print(f"[scrcpy-control] close failed: {exc}", file=sys.stderr, flush=True)
             self._control = None
 
         if self._sock is not None:
@@ -203,17 +231,20 @@ class ScrcpyStream:
                     self._server_proc.wait(timeout=1.5)
                 except subprocess.TimeoutExpired:
                     self._server_proc.kill()
-            except OSError:
+                    self._server_proc.wait(timeout=0.25)
+            except (OSError, subprocess.TimeoutExpired):
                 pass
             self._server_proc = None
 
         if self.port is not None:
-            _run_adb(
-                _adb_base(self.adb_path, self.serial)
-                + ["forward", "--remove", f"tcp:{self.port}"],
-                check=False,
-            )
-            self.port = None
+            port, self.port = self.port, None
+            try:
+                _run_adb(
+                    _adb_base(self.adb_path, self.serial) + ["forward", "--remove", f"tcp:{port}"],
+                    timeout=2.0,
+                )
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                print(f"[scrcpy] could not remove ADB forward tcp:{port}: {exc}", file=sys.stderr, flush=True)
 
     def control_info(self):
         if self._control is None:
@@ -270,20 +301,53 @@ class ScrcpyStream:
             return None, None
         return self.get_latest_snapshot()
 
-    def wait_for_frame(self, timeout: float = 5.0) -> Optional[np.ndarray]:
+    def wait_for_frame(self, timeout: float = 5.0, *, check_server: bool = False) -> Optional[np.ndarray]:
         """Block until at least one frame has been decoded or ``timeout`` s pass."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             frame = self.get_latest_bgr()
             if frame is not None:
                 return frame
-            if (
-                self._decode_thread is None
-                or not self._decode_thread.is_alive()
-            ):
+            if not self.is_decoder_alive():
+                return None
+            if check_server and self._server_proc is not None and self._server_proc.poll() is not None:
                 return None
             time.sleep(0.05)
         return self.get_latest_bgr()
+
+    def wait_for_first_frame(self, timeout: float) -> bool:
+        return self.wait_for_frame(min(timeout, self._startup_remaining()), check_server=True) is not None
+
+    def startup_evidence(self) -> dict:
+        proc = self._server_proc
+        exit_code = proc.poll() if proc is not None else None
+        if proc is not None and exit_code is None and self._decode_exit is not None:
+            # The video socket can close just before `adb shell` reports its exit.
+            try:
+                exit_code = proc.wait(timeout=0.2)
+            except subprocess.TimeoutExpired:
+                pass
+        if exit_code is not None and self._stderr_thread is not None:
+            self._stderr_thread.join(timeout=0.15)
+        with self._server_log_lock:
+            server_log = list(self._server_log)
+        return {
+            "stage": self.startup_stage,
+            "scid": f"{self.scid:08x}",
+            "forwardPort": self.port,
+            "control": self.control_enabled,
+            "deviceName": self.device_name or None,
+            "videoCodec": self._video_codec,
+            "width": self.width or None,
+            "height": self.height or None,
+            "videoPackets": self._video_packets,
+            "decoderAlive": self.is_decoder_alive(),
+            "decoderExit": self._decode_exit,
+            "decoderError": self._decode_issue,
+            "serverStarted": proc is not None,
+            "serverExitCode": exit_code,
+            "serverLog": server_log,
+        }
 
     def get_latest_jpeg(
         self, quality: int = 85, wait: float = 0.0
@@ -307,6 +371,15 @@ class ScrcpyStream:
         ok, buf = cv2.imencode(".png", frame)
         return buf.tobytes() if ok else None
 
+    def is_running(self) -> bool:
+        """A cached frame can outlive either side of the video connection."""
+        return (
+            self._decode_exit is None
+            and self.is_decoder_alive()
+            and self._server_proc is not None
+            and self._server_proc.poll() is None
+        )
+
     def is_decoder_alive(self) -> bool:
         """Return True iff the H.264 decode thread is still running.
 
@@ -318,14 +391,14 @@ class ScrcpyStream:
 
     # -- internal ------------------------------------------------------------
 
-    def _run_adb(self, args: list[str], check: bool = True) -> subprocess.CompletedProcess:
-        try:
-            return _run_adb(args, check=check)
-        except RuntimeError as exc:
-            if _is_tcp_serial(self.serial) and "connect failed" in str(exc):
-                _ensure_tcp_connected(self.adb_path, self.serial)
-                return _run_adb(args, check=check)
-            raise
+    def _startup_remaining(self) -> float:
+        remaining = self._startup_deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("scrcpy startup attempt reached its deadline")
+        return remaining
+
+    def _run_adb(self, args: list[str], *, timeout: float = STARTUP_ATTEMPT_SECONDS) -> subprocess.CompletedProcess:
+        return _run_adb(args, timeout=min(timeout, self._startup_remaining()))
 
     def _push_jar(self) -> None:
         self._run_adb(
@@ -348,7 +421,6 @@ class ScrcpyStream:
 
     def _spawn_server(self) -> None:
         env = _clean_env()
-        _ensure_tcp_connected(self.adb_path, self.serial)
         cmd = self._server_command()
         # ``adb shell`` folds the device-side stderr into stdout, so merge our
         # local handles and read from stdout to capture every server message.
@@ -370,6 +442,8 @@ class ScrcpyStream:
             for raw in iter(pipe.readline, b""):
                 line = raw.decode("utf-8", errors="replace").rstrip()
                 if line:
+                    with self._server_log_lock:
+                        self._server_log.append(line[-1200:])
                     print(f"[scrcpy-server] {line}", file=sys.stderr, flush=True)
 
         self._stderr_thread = threading.Thread(
@@ -390,7 +464,7 @@ class ScrcpyStream:
             "com.genymobile.scrcpy.Server",
             SCRCPY_VERSION,
             f"scid={self.scid:08x}",
-            "log_level=warn",
+            "log_level=debug",
             "audio=false",
             f"control={str(self.control_enabled).lower()}",
             "power_on=false",
@@ -417,20 +491,21 @@ class ScrcpyStream:
         tunnel is live and we are talking to scrcpy.
         """
         last_err: Optional[Exception] = None
-        for attempt in range(attempts):
+        for _ in range(attempts):
             if self._server_proc is not None and self._server_proc.poll() is not None:
                 raise RuntimeError(
                     f"scrcpy server exited before accepting (code {self._server_proc.returncode})"
                 )
+            remaining = self._startup_remaining()
             try:
-                sock = socket.create_connection(("127.0.0.1", self.port), timeout=2.0)
+                sock = socket.create_connection(("127.0.0.1", self.port), timeout=min(2.0, remaining))
             except OSError as exc:
                 last_err = exc
                 time.sleep(delay)
                 continue
 
             try:
-                sock.settimeout(2.0)
+                sock.settimeout(min(2.0, self._startup_remaining()))
                 chunk = sock.recv(1)
                 if not chunk:
                     last_err = ConnectionError("tunnel closed before dummy byte")
@@ -464,10 +539,12 @@ class ScrcpyStream:
             f"failed to reach scrcpy server on port {self.port}: {last_err}"
         )
 
-    def _recv_exact(self, n: int) -> bytes:
+    def _recv_exact(self, n: int, *, startup: bool = False) -> bytes:
         assert self._sock is not None
         buf = bytearray()
         while len(buf) < n:
+            if startup:
+                self._sock.settimeout(self._startup_remaining())
             chunk = self._sock.recv(n - len(buf))
             if not chunk:
                 raise ConnectionError("scrcpy socket closed")
@@ -476,13 +553,16 @@ class ScrcpyStream:
 
     def _read_device_meta(self) -> None:
         # send_device_meta (default true) -- 64 bytes device name
-        raw_name = self._recv_exact(DEVICE_NAME_FIELD_LENGTH)
+        raw_name = self._recv_exact(DEVICE_NAME_FIELD_LENGTH, startup=True)
         self.device_name = raw_name.split(b"\x00", 1)[0].decode("utf-8", errors="replace")
         # send_codec_meta (default true) -- codec id + width + height
-        codec_meta = self._recv_exact(CODEC_META_LENGTH)
-        _codec_id, width, height = struct.unpack(">III", codec_meta)
+        codec_meta = self._recv_exact(CODEC_META_LENGTH, startup=True)
+        self._startup_remaining()
+        codec_id, width, height = struct.unpack(">4sII", codec_meta)
+        self._video_codec = codec_id.decode("ascii", errors="replace")
         self.width = width
         self.height = height
+        self._sock.settimeout(None)
         print(
             f"[scrcpy] connected to {self.device_name!r} @ {width}x{height}",
             file=sys.stderr,
@@ -519,13 +599,19 @@ class ScrcpyStream:
         return bgr
 
     def _decode_loop(self) -> None:
-        codec = av.CodecContext.create("h264", "r")
+        try:
+            codec = av.CodecContext.create("h264", "r")
+        except Exception as exc:  # noqa: BLE001
+            self._decode_exit = f"could not initialize H.264 decoder: {exc}"
+            print(f"[scrcpy] {self._decode_exit}", file=sys.stderr, flush=True)
+            return
         first_frame_logged = False
         try:
             while not self._stop_event.is_set():
                 try:
                     header = self._recv_exact(FRAME_META_LENGTH)
-                except (ConnectionError, OSError):
+                except OSError as exc:
+                    self._decode_exit = f"reading video packet header: {exc}"
                     break
 
                 pts_flags, size = struct.unpack(">QI", header)
@@ -533,8 +619,10 @@ class ScrcpyStream:
                     continue
                 try:
                     payload = self._recv_exact(size)
-                except (ConnectionError, OSError):
+                except OSError as exc:
+                    self._decode_exit = f"reading video packet payload: {exc}"
                     break
+                self._video_packets += 1
 
                 is_config = bool(pts_flags & CONFIG_FLAG)
 
@@ -552,12 +640,14 @@ class ScrcpyStream:
                             )
                 except av.InvalidDataError as exc:
                     if not is_config:
+                        self._decode_issue = str(exc)
                         print(
                             f"[scrcpy] decode error: {exc}",
                             file=sys.stderr,
                             flush=True,
                         )
                 except Exception as exc:  # noqa: BLE001
+                    self._decode_issue = str(exc)
                     print(
                         f"[scrcpy] unexpected decode error: {exc}",
                         file=sys.stderr,
