@@ -74,6 +74,21 @@ describe("TeamVerificationDialog", () => {
     expect(invoke).toHaveBeenLastCalledWith("resolve_team_verification", { runId: "run-1", checkId: 3, decision: "skip" });
   });
 
+  it("shows the position and reason for each owned grand CE issue", async () => {
+    renderWithTheme(<TeamVerificationDialog />);
+    await screen.findByRole("alertdialog");
+    emit({ ...report, checkId: 3, issues: [
+      { slotIndex: 3, kind: "craftEssence", grandCeSlot: "normal", expectedName: "宝石翁", reason: "已确认不符：该位置为空" },
+      { slotIndex: 3, kind: "craftEssence", grandCeSlot: "bond", expectedName: "空位", reason: "无法验证：该位置的礼装画面无法可靠识别" },
+      { slotIndex: 3, kind: "craftEssence", grandCeSlot: "rewardBonus", expectedName: "午餐时光", reason: "无法验证：缺少礼装识别图片，请更新资源" },
+      { slotIndex: 3, kind: "craftEssence", expectedName: "冠位礼装弹窗", reason: "无法验证：请在游戏中关闭礼装弹窗并回到「队伍确认」" },
+    ] });
+    expect(screen.getByText(/第 4 位普通礼装：宝石翁.*已确认不符/)).toBeInTheDocument();
+    expect(screen.getByText(/第 4 位羁绊礼装：空位.*无法验证/)).toBeInTheDocument();
+    expect(screen.getByText(/第 4 位冠位礼装：午餐时光.*缺少礼装识别图片/)).toBeInTheDocument();
+    expect(screen.getByText(/请在游戏中关闭礼装弹窗并回到「队伍确认」/)).toBeInTheDocument();
+  });
+
   it("ignores a slow initial query after a newer event", async () => {
     let resolveQuery!: (value: TeamVerificationReport) => void;
     vi.mocked(invoke).mockImplementation(() => new Promise((resolve) => { resolveQuery = resolve; }));

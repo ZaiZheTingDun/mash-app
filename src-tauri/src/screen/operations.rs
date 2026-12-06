@@ -477,4 +477,5 @@ mod interlude;
 mod rank_up_quest;
 mod support;
 mod team_verification;
+pub(crate) use team_verification::{GrandCeArtwork, GrandCeObservation, OwnedGrandCeFrame};
 mod template_matching;

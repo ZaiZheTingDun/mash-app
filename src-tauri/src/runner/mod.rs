@@ -22,6 +22,7 @@ mod runtime;
 mod state;
 mod support;
 mod team_verification;
+mod team_verification_grand;
 
 pub(crate) use actions::*;
 #[cfg(test)]
@@ -37,7 +38,8 @@ pub(crate) use rank_up_quest::*;
 pub(crate) use results::*;
 pub(crate) use state::*;
 pub(crate) use support::*;
-pub(crate) use team_verification::{build_team_check_targets, TeamCheckTarget};
+pub(crate) use team_verification::{build_team_check_targets, GrandCeExpectation, TeamCheckTarget};
+use team_verification::TeamCheckPlan;
 pub use team_verification::{
     TeamCheckIssue, TeamVerificationControl, TeamVerificationDecision, TeamVerificationReport,
 };
@@ -186,7 +188,7 @@ pub struct Runner {
     support_extra_class_filter_configured: bool,
     /// Per-run recoverable gate shared with the IPC commands.
     team_verification: Arc<Mutex<TeamVerificationControl>>,
-    team_check_targets: Vec<TeamCheckTarget>,
+    team_check_targets: TeamCheckPlan,
     mystic_code_name: Option<String>,
     /// Cached `(name, np_names, class_name)` for the pinned support
     /// servant. Loaded lazily on the first `handle_support_select` poll so
@@ -254,7 +256,7 @@ impl Runner {
         run_recorder: Option<BattleRunRecorder>,
         progress: Arc<Mutex<BattleRunProgressEvent>>,
         team_verification: Arc<Mutex<TeamVerificationControl>>,
-        team_check_targets: Vec<TeamCheckTarget>,
+        team_check_targets: TeamCheckPlan,
         mystic_code_name: Option<String>,
         #[cfg(dev)] run_id: uuid::Uuid,
     ) -> Self {

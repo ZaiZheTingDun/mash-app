@@ -137,14 +137,18 @@ impl Runner {
     }
 
     pub(crate) fn tap_at(&mut self, screen: &str, point: Point) -> bool {
-        let (px, py) = point.to_physical(self.screen_w, self.screen_h);
-        match self.touch.tap(px, py) {
+        match self.try_tap_at(point) {
             Ok(()) => true,
             Err(err) => {
                 self.fail_action(screen, "点击", err);
                 false
             }
         }
+    }
+
+    pub(super) fn try_tap_at(&mut self, point: Point) -> Result<(), String> {
+        let (px, py) = point.to_physical(self.screen_w, self.screen_h);
+        self.touch.tap(px, py)
     }
 
     /// Hold a stationary touch at `point` for a controlled duration. The

@@ -9,6 +9,12 @@ const KIND_LABELS = {
   mysticCode: "御主礼装",
 };
 
+const GRAND_CE_SLOT_LABELS = {
+  normal: "普通礼装",
+  bond: "羁绊礼装",
+  rewardBonus: "冠位礼装",
+};
+
 export function TeamVerificationDialog() {
   const [report, setReport] = useState<TeamVerificationReport | null>(null);
   const [busy, setBusy] = useState(false);
@@ -82,7 +88,7 @@ export function TeamVerificationDialog() {
             <li key={index}>
               <Text size="2">
                 {issue.slotIndex != null ? `第 ${issue.slotIndex + 1} 位` : ""}
-                {KIND_LABELS[issue.kind]}：{issue.expectedName} — {issue.reason}
+                {issue.grandCeSlot ? GRAND_CE_SLOT_LABELS[issue.grandCeSlot] : KIND_LABELS[issue.kind]}：{issue.expectedName} — {issue.reason}
               </Text>
             </li>
           ))}

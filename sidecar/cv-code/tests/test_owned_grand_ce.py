@@ -1,0 +1,131 @@
+"""Offline recognition checks on the recorded CN formation popup."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import cv2
+import numpy as np
+import pytest
+
+from mash_cv.owned_grand_ce import CE_RECTANGLES, EMPTY_SLOT_NAMES, recognize_owned_grand_ce
+
+
+DATA = Path(__file__).with_name("test_data")
+RESOURCES = Path(__file__).resolve().parents[3] / "src-tauri" / "resources" / "servers" / "cn" / "templates"
+POPUP = DATA / "screenshots" / "team_grand_ce_cn.jpg"
+
+
+@pytest.fixture
+def recorded(tmp_path):
+    frame = cv2.imread(str(POPUP))
+    expectations = []
+    for ce_id, (left, top, right, bottom) in zip((2052, 411, 910), CE_RECTANGLES, strict=True):
+        path = tmp_path / f"ce-{ce_id}.png"
+        artwork = cv2.resize(frame[top:bottom, left:right], (150, 68), interpolation=cv2.INTER_AREA)
+        assert cv2.imwrite(str(path), artwork)
+        expectations.append({"id": ce_id, "templatePath": str(path)})
+    def template(name):
+        image = cv2.imread(str(RESOURCES / "team_grand_ce" / f"{name}.png"), 0)
+        assert image is not None
+        return image
+
+    templates = (template("title"), template("cancel"), tuple(map(template, EMPTY_SLOT_NAMES)))
+    return frame, expectations, templates
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440), (1280, 720)])
+def test_recorded_popup_matches_three_columns_at_stream_resolutions(recorded, size):
+    frame, expectations, templates = recorded
+    result = recognize_owned_grand_ce(cv2.resize(frame, size), expectations, *templates)
+    assert result["popupPresent"]
+    assert result["cancel"]["x"] == pytest.approx(659 / 1920, abs=.005)
+    assert result["cancel"]["y"] == pytest.approx(845 / 1080, abs=.005)
+    assert [slot["matchedId"] for slot in result["slots"]] == [2052, 411, 910]
+
+
+def test_cards_are_recognized_at_their_actual_positions(recorded):
+    frame, expectations, templates = recorded
+    boxes = [frame[top:bottom, left:right] for left, top, right, bottom in CE_RECTANGLES]
+    left = boxes[0].copy()
+    boxes[0][:] = boxes[2]
+    boxes[2][:] = left
+    boxes[1][:20, :36] = 255
+    boxes[1][-23:, -38:] = 0
+    result = recognize_owned_grand_ce(frame, expectations, *templates)
+    assert [slot["matchedId"] for slot in result["slots"]] == [910, 411, 2052]
+
+
+def test_one_unexpected_artwork_does_not_change_the_other_columns(recorded):
+    frame, expectations, templates = recorded
+    x0, y0, x1, y1 = CE_RECTANGLES[0]
+    x2, y2, x3, y3 = CE_RECTANGLES[2]
+    frame[y0:y1, x0:x1] = frame[y2:y3, x2:x3]
+    result = recognize_owned_grand_ce(frame, expectations, *templates)
+    assert [slot["matchedId"] for slot in result["slots"]] == [910, 411, 910]
+
+
+def test_filled_positions_are_not_empty_when_no_ces_are_configured(recorded):
+    frame, expectations, templates = recorded
+    expectations = [{"id": None} for _ in expectations]
+    result = recognize_owned_grand_ce(frame, expectations, *templates)
+    assert [slot["observed"] for slot in result["slots"]] == ["occupied"] * 3
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440), (1280, 720)])
+@pytest.mark.parametrize(("fixture", "empty_columns"), [
+    ("team_grand_ce_cn_empty_bond.jpg", (1,)),
+    ("team_grand_ce_cn_empty_outer.jpg", (0, 2)),
+])
+def test_actual_empty_slots_across_stream_resolutions(recorded, fixture, empty_columns, size):
+    _, expectations, templates = recorded
+    frame = cv2.imread(str(POPUP.with_name(fixture)))
+    assert frame is not None
+    result = recognize_owned_grand_ce(cv2.resize(frame, size), expectations, *templates)
+    for column, slot in enumerate(result["slots"]):
+        if column in empty_columns:
+            assert slot["observed"] == "empty"
+        else:
+            assert slot["matchedId"] == expectations[column]["id"]
+
+
+def test_missing_template_and_unrecognizable_frame_supply_no_identity(recorded, tmp_path):
+    frame, expectations, templates = recorded
+    expectations[0]["templatePath"] = str(tmp_path / "missing.png")
+    x0, y0, x1, y1 = CE_RECTANGLES[1]
+    frame[y0:y1, x0:x1] = 0
+    result = recognize_owned_grand_ce(frame, expectations, *templates)
+    assert not result["slots"][0]["templateAvailable"]
+    assert result["slots"][1]["observed"] == "unknown"
+    assert result["slots"][2]["matchedId"] == 910
+    assert recognize_owned_grand_ce(np.zeros_like(frame), expectations, *templates) == {
+        "popupPresent": False, "cancel": None, "slots": None,
+    }
+
+
+def test_popup_without_a_visible_cancel_control_has_no_safe_action(recorded):
+    frame, expectations, templates = recorded
+    frame[780:912, 437:881] = 0
+    assert recognize_owned_grand_ce(frame, expectations, *templates) == {
+        "popupPresent": True, "cancel": None, "slots": None,
+    }
+
+
+def test_repl_loads_cn_templates_and_recognizes_popup(recorded):
+    _, expectations, _ = recorded
+    requests = [
+        {"cmd": "load_templates", "dir": str(RESOURCES)},
+        {"cmd": "recognize_owned_grand_ce", "imagePath": str(POPUP), "slots": expectations},
+        {"cmd": "recognize_owned_grand_ce", "imagePath": str(POPUP.with_name("team_grand_ce_cn_empty_bond.jpg")),
+         "slots": [expectations[0], {"id": None}, expectations[2]]},
+        {"cmd": "quit"},
+    ]
+    process = subprocess.run(
+        [sys.executable, "-m", "mash_cv"],
+        input="".join(json.dumps(request) + "\n" for request in requests),
+        text=True, capture_output=True, check=True, timeout=30,
+    )
+    _, filled, one_empty = [json.loads(line) for line in process.stdout.splitlines()]
+    assert [slot["matchedId"] for slot in filled["slots"]] == [2052, 411, 910]
+    assert [slot["observed"] for slot in one_empty["slots"]] == ["matchedArtwork", "empty", "matchedArtwork"]

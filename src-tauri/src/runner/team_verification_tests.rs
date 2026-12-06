@@ -8,6 +8,7 @@ fn issue() -> TeamCheckIssue {
     TeamCheckIssue {
         slot_index: Some(2),
         kind: TeamCheckKind::Servant,
+        grand_ce_slot: None,
         expected_name: "测试从者".into(),
         reason: "未匹配到预期对象".into(),
     }
@@ -70,9 +71,12 @@ fn empty_and_support_slots_skip_the_entire_slot() {
     project.slots[2].craft_essence_id = Some(1);
     assert!(build_team_check_targets(&project, None, None, Server::Jp)
         .unwrap()
+        .formation
         .is_empty());
     project.slots[4].servant_id = Some(1);
-    let targets = build_team_check_targets(&project, None, None, Server::Jp).unwrap();
+    let targets = build_team_check_targets(&project, None, None, Server::Jp)
+        .unwrap()
+        .formation;
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].slot_index, 4);
     assert_eq!(targets[0].kind, TeamCheckKind::Servant);
@@ -92,7 +96,9 @@ fn only_grand_members_ce_is_excluded() {
     }]))
     .unwrap();
     // Stable member identity wins over stale position, never servant id alone.
-    let targets = build_team_check_targets(&project, None, None, Server::Jp).unwrap();
+    let targets = build_team_check_targets(&project, None, None, Server::Jp)
+        .unwrap()
+        .formation;
     assert_eq!(
         targets
             .iter()
@@ -109,6 +115,7 @@ fn only_grand_members_ce_is_excluded() {
     assert_eq!(
         build_team_check_targets(&project, None, None, Server::Jp)
             .unwrap()
+            .formation
             .len(),
         3
     );
@@ -116,6 +123,7 @@ fn only_grand_members_ce_is_excluded() {
     assert_eq!(
         build_team_check_targets(&project, None, None, Server::Jp)
             .unwrap()
+            .formation
             .len(),
         4
     );
@@ -130,15 +138,48 @@ fn owned_grand_mode_verifies_only_servant_identity_with_three_configured_ces() {
     project.slots[0].owned_grand_bond_craft_essence_id = Some(2);
     project.slots[0].owned_grand_craft_essence_id = Some(3);
 
-    let targets = build_team_check_targets(&project, None, None, Server::Jp).unwrap();
-    assert_eq!(targets.len(), 1);
-    assert_eq!(targets[0].slot_index, 0);
-    assert_eq!(targets[0].kind, TeamCheckKind::Servant);
+    let plan = build_team_check_targets(&project, None, None, Server::Jp).unwrap();
+    assert!(plan.owned_grand.is_empty());
+    assert_eq!(plan.formation.len(), 1);
+    assert_eq!(plan.formation[0].slot_index, 0);
+    assert_eq!(plan.formation[0].kind, TeamCheckKind::Servant);
 
     project.slots[0].owned_grand_mode = false;
-    let targets = build_team_check_targets(&project, None, None, Server::Jp).unwrap();
+    let targets = build_team_check_targets(&project, None, None, Server::Jp)
+        .unwrap()
+        .formation;
     assert_eq!(targets.len(), 2);
     assert_eq!(targets[1].kind, TeamCheckKind::CraftEssence);
+}
+
+#[test]
+fn cn_owned_grand_verifies_the_saved_ce_in_each_position_including_empty() {
+    let mut project = project();
+    let slot = &mut project.slots[3];
+    slot.servant_id = Some(1);
+    slot.owned_grand_mode = true;
+    slot.craft_essence_id = Some(1);
+    slot.owned_grand_craft_essence_id = Some(3);
+    let dir = tempfile::tempdir().unwrap();
+    let ce_dir = dir.path().join("1");
+    std::fs::create_dir(&ce_dir).unwrap();
+    let card = ce_dir.join("card_ce.png");
+    std::fs::write(&card, []).unwrap();
+
+    let plan = build_team_check_targets(&project, None, Some(dir.path()), Server::Cn).unwrap();
+    assert_eq!(plan.formation.len(), 1);
+    assert_eq!(plan.formation[0].kind, TeamCheckKind::Servant);
+    let [member] = plan.owned_grand.as_slice() else {
+        panic!("expected one owned grand slot");
+    };
+    assert_eq!(member.slot_index, 3);
+    assert_eq!(
+        member.slots.each_ref().map(|slot| slot.id),
+        [Some(1), None, Some(3)]
+    );
+    assert_eq!(member.slots[0].template_path.as_ref(), Some(&card));
+    assert_eq!(member.slots[1].name, "空位");
+    assert!(member.slots[2].template_path.is_none());
 }
 
 #[test]
@@ -158,7 +199,9 @@ fn accepts_all_ascensions_and_costumes_and_resolves_configured_ce() {
     let mut project = project();
     project.slots[0].servant_id = Some(1);
     project.slots[0].craft_essence_id = Some(1);
-    let targets = build_team_check_targets(&project, Some(dir.path()), Some(dir.path()), Server::Jp).unwrap();
+    let targets = build_team_check_targets(&project, Some(dir.path()), Some(dir.path()), Server::Jp)
+        .unwrap()
+        .formation;
     assert_eq!(targets[0].template_paths.len(), 3);
     assert_eq!(
         targets[1].template_paths,
@@ -272,6 +315,7 @@ fn camel_case_report_aligns_frontend_and_sidecar() {
     let report = control.block(vec![TeamCheckIssue {
         slot_index: None,
         kind: TeamCheckKind::MysticCode,
+        grand_ce_slot: None,
         expected_name: "迦勒底战斗服".into(),
         reason: "未匹配到预期御主礼装".into(),
     }]);
