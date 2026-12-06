@@ -5,6 +5,8 @@ use crate::{adb::Adb, platform, Server};
 use std::path::Path;
 use std::time::Duration;
 
+mod account_inventory;
+pub(crate) use account_inventory::{AccountInventory, BondProgress};
 mod capture;
 mod certificate;
 mod client;
@@ -23,7 +25,7 @@ mod version;
 pub(crate) use capture::{start_capture, CaptureStarted};
 pub(crate) use configuration::{configure, CaptureConfiguration};
 pub(crate) use credentials::{ApiKeyStore, AuthorizationPrompt, AuthorizationStore};
-pub(crate) use history::{CaptureHistoryState, CaptureRecord, HistoryStore};
+pub(crate) use history::{AutofillSource, CaptureHistoryState, CaptureRecord, HistoryStore};
 pub(crate) use lifecycle::stop_task;
 pub(crate) use response::{ResponseStatus, ResponseStore};
 pub(crate) use target::{CaptureAppList, CaptureClientContext, CaptureTargetStore};

@@ -28,6 +28,12 @@ export interface CapturedItem {
   quantity: number;
 }
 
+export interface AutofillSource {
+  id: string;
+  capturedAt: number;
+  server: Server;
+}
+
 export interface CaptureHistoryEntry {
   id: string;
   capturedAt: number;

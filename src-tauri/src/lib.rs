@@ -141,6 +141,7 @@ pub fn run() {
             commands::packet_capture::get_packet_capture_apps,
             commands::packet_capture::select_packet_capture_app,
             commands::packet_capture::get_packet_capture_workspace,
+            commands::packet_capture::list_team_autofill_sources,
             commands::packet_capture::select_packet_capture_record,
             commands::packet_capture::delete_packet_capture_record,
             commands::packet_capture::copy_packet_capture_response,

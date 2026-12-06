@@ -77,6 +77,7 @@ fn migrates_legacy_once_then_returns_index_before_reading_any_payload() {
                 serial: capture.serial,
             },
             response: capture.response.unwrap(),
+            inventory: Default::default(),
         };
         write_json_atomic(&temp.path().join(format!("{id}.json")), &record, "test").unwrap();
     }
@@ -278,4 +279,75 @@ fn corrupted_and_unwritable_history_is_reported_without_overwriting_data() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "broken");
     let store = HistoryStore::new(file);
     assert!(store.sync(&capture(&id, 1, "secret-response")).is_err());
+}
+
+#[test]
+fn sources_scope_by_store_and_region_and_read_legacy_headers() {
+    use crate::Server;
+    let temp = tempfile::tempdir().unwrap();
+    let store = HistoryStore::new(temp.path().join("first"));
+    let other = HistoryStore::new(temp.path().join("other"));
+    let mut ids = Vec::new();
+    for (i, url) in [
+        "https://game.fate-go.jp/login/top",
+        "https://le1-ios-fate.bilibiligame.net/rongame_beta/rgfate/60_1001/ac.php?_key=toplogin",
+        "https://game.fate-go.jp/login/top",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut state = capture(&id, i as u64, "unparseable inventory");
+        state.response.as_mut().unwrap().url = url.to_string();
+        store.sync(&state).unwrap();
+        ids.push(id);
+    }
+    let mut index = store.inner.lock().unwrap().index.clone();
+    index.servers.remove(&ids[0]);
+    store.save_index(&index).unwrap();
+    let reopened = HistoryStore::new(temp.path().join("first"));
+    fs::remove_file(store.path(&ids[2]).unwrap()).unwrap();
+    let jp = reopened.autofill_sources(Server::Jp).unwrap();
+    assert_eq!(
+        jp.iter().map(|s| &s.id).collect::<Vec<_>>(),
+        [&ids[2], &ids[0]]
+    );
+    assert_eq!(reopened.autofill_sources(Server::Cn).unwrap()[0].id, ids[1]);
+    assert!(other.autofill_sources(Server::Jp).unwrap().is_empty());
+}
+
+#[test]
+fn inventory_is_shared_by_concurrent_reads_and_follows_record_eviction_and_deletion() {
+    use crate::Server;
+    let temp = tempfile::tempdir().unwrap();
+    let store = HistoryStore::new(temp.path().into());
+    let insert = |time| {
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut state = capture(
+            &id,
+            time,
+            r#"{"cache":{"replaced":{"userGame":[{"costMax":113}]}}}"#,
+        );
+        state.response.as_mut().unwrap().url = "https://game.fate-go.jp/login/top".into();
+        store.sync(&state).unwrap();
+        id
+    };
+    let id = insert(1);
+    let initial = std::thread::scope(|s| {
+        let read = || store.account_inventory(&id, Server::Jp).unwrap();
+        let a = s.spawn(read);
+        let b = s.spawn(read);
+        let a = a.join().unwrap();
+        assert!(Arc::ptr_eq(&a, &b.join().unwrap()));
+        a
+    });
+    assert!(store.account_inventory(&id, Server::Cn).is_err());
+    for t in 2..=4 {
+        insert(t);
+    }
+    let reloaded = store.account_inventory(&id, Server::Jp).unwrap();
+    assert!(!Arc::ptr_eq(&initial, &reloaded));
+    assert_eq!(reloaded.cost_max, Some(113));
+    store.delete(Some(&id)).unwrap();
+    assert!(store.account_inventory(&id, Server::Jp).is_err());
 }
