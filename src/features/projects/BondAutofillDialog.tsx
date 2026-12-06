@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Badge, Button, Callout, Dialog, Flex, Spinner, Text } from "@radix-ui/themes";
-import { BattleActorIcon } from "../../components/common/BattleActorIcon";
+import { ReloadIcon } from "@radix-ui/react-icons";
+import { BondFormationPreview } from "./BondFormationPreview";
 import { invoke } from "../../tauri";
 import type { AutofillPreview } from "../../types/bondAutofill";
 import type { AutofillSource } from "../../types/packetCapture";
@@ -8,8 +9,6 @@ import type { Project } from "../../types/project";
 import type { CraftEssence } from "../../types/craftEssence";
 import type { Servant } from "../../types/servant";
 import { SERVER_LABELS, type Server } from "../../types/server";
-import { useServantFaceImages } from "../team/useServantFaceImages";
-import "./bondAutofill.css";
 
 export interface AutofillContext {
   server: Server;
@@ -96,21 +95,33 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
     const groups = project.supportGrandMode
       ? project.supportGrandCraftEssenceIdLists ?? project.supportGrandCraftEssenceIds?.map((id) => id == null ? [] : [id]) ?? []
       : [slot?.craftEssenceIds ?? (slot?.craftEssenceId == null ? [] : [slot.craftEssenceId])];
-    return groups.filter((ids) => ids.length).map((ids) => ids.map(ceName).join(" 或 ")).join(" / ") || "未指定礼装";
+    const firstGroup = groups.findIndex((ids) => ids.length > 0);
+    const mlb = project.supportGrandMode
+      ? project.supportGrandCraftEssenceMlbRequired?.[firstGroup] ?? true
+      : slot?.craftEssenceMlbRequired ?? true;
+    return { ids: groups.flat(), mlb, label: groups.filter((ids) => ids.length).map((ids) => ids.map(ceName).join(" 或 ")).join(" / ") || "未指定礼装" };
   }
   const members = preview?.slots.map((slot) => lookup(slot.servantId, slot.variant)) ?? [];
-  const faces = useServantFaceImages(members);
+  const names = preview?.slots.map((slot, i) => name(members[i], slot.servantId)) ?? [];
+  const equipment = preview?.slots.map((slot) => slot.support ? supportEquipment(slot.id) : {
+    ids: slot.ceId == null ? [] : [slot.ceId],
+    label: slot.ceId == null ? "无礼装" : ceName(slot.ceId),
+    mlb: slot.mlb === true,
+  }) ?? [];
   const busy = loadingSources || computing || applying;
 
   return <Dialog.Root open onOpenChange={(open) => { if (!open && !applying) close(); }}>
-    <Dialog.Content maxWidth="740px">
-      <Dialog.Title>自动补全</Dialog.Title>
-      <Dialog.Description size="2" color="gray" mb="3">为「{project.name}」的空位选择从者和礼装，优先提高全队牵绊收益。</Dialog.Description>
-      {!!sources.length && <label className="bond-field">登录抓包
-        <select value={capture} disabled={applying} onChange={(e) => selectRecord(e.target.value)}>
-          {sources.map((r) => <option key={r.id} value={r.id}>{SERVER_LABELS[r.server]} · {new Date(r.capturedAt).toLocaleString("zh-CN", { hour12: false })}</option>)}
-        </select>
-      </label>}
+    <Dialog.Content className="bond-dialog" maxWidth="910px">
+      <header className="bond-header">
+        <Dialog.Title size="5" mb="0">自动补全</Dialog.Title>
+        <Dialog.Description className="sr-only">{project.name}</Dialog.Description>
+        {!!sources.length && <label className="bond-field bond-source">游戏数据
+          <select value={capture} disabled={applying} onChange={(e) => selectRecord(e.target.value)}>
+            {sources.map((r) => <option key={r.id} value={r.id}>{SERVER_LABELS[r.server]} · {new Date(r.capturedAt).toLocaleString("zh-CN", { hour12: false })}</option>)}
+          </select>
+        </label>}
+      </header>
+      <div className="bond-body">
       {(loadingSources || computing) && <Flex align="center" gap="2" my="3" role="status"><Spinner size="1" />{loadingSources ? "正在读取抓包列表…" : "正在计算补全方案…"}</Flex>}
       {!loadingSources && !sources.length && !error && <Flex align="start" direction="column" gap="2">
         <Text>当前账号没有可用的{SERVER_LABELS[server]}登录抓包。</Text>
@@ -118,23 +129,22 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
       </Flex>}
       {error && <Callout.Root color="red" my="2"><Callout.Text role="alert">{error}</Callout.Text></Callout.Root>}
       {preview && <>
-        <div className="bond-team" aria-label="补全预览">
-          {preview.slots.map((slot, i) => <div key={slot.id} className="bond-slot">
-            <Text size="1" color="gray">{slot.support ? "助战" : `第 ${i + 1} 位`}</Text>
-            <BattleActorIcon kind="servant" size="button" label={name(members[i], slot.servantId)} isSupport={slot.support} src={faces[members[i]?.variantKey ?? ""]} />
-            <Text size="2" weight="medium" color={slot.addedMember ? "teal" : undefined}>{name(members[i], slot.servantId)} {slot.addedMember && <Badge color="teal">新增</Badge>}</Text>
-            <Text size="1" color={slot.addedCe ? "teal" : "gray"}>{slot.support ? supportEquipment(slot.id) : slot.ceId == null ? "未指定礼装" : ceName(slot.ceId)} {slot.mlb != null && (slot.mlb ? "满破" : "普通")}{slot.addedCe && <Badge color="teal">新增</Badge>}</Text>
-          </div>)}
-        </div>
-        <Flex gap="4" wrap="wrap" my="3">
-          <Text size="2">Cost <strong>{preview.beforeCost ?? "待定"} → {preview.afterCost ?? "待定"}</strong> / {preview.cap ?? "待定"}</Text>
-          <Text size="2">已确认牵绊收益 <strong>{score(preview.before)} → {score(preview.after)}</strong> {preview.before > 0 && `（+${((preview.after / preview.before - 1) * 100).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}%）`}</Text>
-        </Flex>
+        <BondFormationPreview key={assetRevision} slots={preview.slots} members={members} names={names} equipment={equipment} ceName={ceName}
+          applying={applying} onConfirmMashPaladin={() => {
+            setPreview(null);
+            setAnswers((prev) => ({ ...prev, forms: { ...prev.forms, 1: "1:3" } }));
+          }} />
+        <dl className="bond-metrics">
+          <div><dt>队伍 Cost</dt><dd><strong>{preview.beforeCost ?? "待定"} → {preview.afterCost ?? "待定"}</strong><small> / {preview.cap ?? "待定"}</small></dd></div>
+          <div><dt>已确认牵绊收益</dt><dd><strong>{score(preview.before)} → {score(preview.after)}</strong>
+            {preview.before > 0 && <Badge variant="soft">+{((preview.after / preview.before - 1) * 100).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}%</Badge>}
+          </dd></div>
+        </dl>
         {preview.forms.map(({ member, options }) => <label key={member} className="bond-field">
           {name(lookup(member, null), member)}出战形态
           <select value={answers.forms[member] ?? ""} onChange={(e) => setAnswers({ ...answers, forms: { ...answers.forms, [member]: e.target.value } })}>
             <option value="">待确认</option>
-            {options.map((o) => <option key={o.variant} value={o.variant}>{member === 1 ? ({ "1:1": "普通", "1:2": "奥特瑙斯", "1:3": "圣骑士" } as Record<string, string>)[o.variant] ?? o.variant : name(lookup(member, o.variant), member)} · Cost {o.cost}</option>)}
+            {options.map((o) => <option key={o.variant} value={o.variant}>{name(lookup(member, o.variant), member)} · Cost {o.cost}</option>)}
           </select>
         </label>)}
         {preview.tiers.map((id) => <label key={id} className="bond-field">第 {preview.slots.findIndex((s) => s.id === id) + 1} 位已有礼装档位
@@ -144,18 +154,16 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
             setAnswers({ ...answers, tiers });
           }}><option value="">待确认</option><option value="false">普通</option><option value="true">满破</option></select>
         </label>)}
-        {preview.blockers.map((s) => <Text key={s} as="p" size="2" color="amber">{s}</Text>)}
-        <details className="bond-details"><summary>收益明细{preview.warnings.length > 0 && ` · ${preview.warnings.length} 项提示`}</summary>
-          <p>1 表示一名可涨绊从者的基础收益，仅计百分比加成及站位效果。</p>
-          {preview.slots.map((s, i) => <p key={s.id}>{i + 1}. {name(members[i], s.servantId)} {score(s.before)} → {score(s.after)} {s.note ?? (s.support ? "助战自身不计收益" : "")}</p>)}
-          {preview.warnings.map((w) => <p key={w}>{w}</p>)}
-        </details>
+        {preview.blockers.map((s) => <Callout.Root key={s} size="1" color="amber"><Callout.Text>{s}</Callout.Text></Callout.Root>)}
       </>}
-      <Flex justify="end" gap="2" mt="4" wrap="wrap">
-        {(error || preview) && <Button variant="ghost" mr="auto" disabled={busy} onClick={() => { setPreview(null); retry((v) => v + 1); }}>重新计算</Button>}
-        <Button variant="soft" color="gray" disabled={applying} onClick={close}>取消</Button>
-        <Button disabled={!preview?.previewId || busy} onClick={() => void apply()}>{applying ? "应用中…" : "应用补全"}</Button>
-      </Flex>
+      </div>
+      <footer className="bond-footer">
+        {(error || preview) && <Button variant="ghost" size="2" disabled={busy} onClick={() => { setPreview(null); retry((v) => v + 1); }}><ReloadIcon />重新计算</Button>}
+        <Flex gap="2" ml="auto">
+          <Button variant="soft" color="gray" disabled={applying} onClick={close}>取消</Button>
+          <Button disabled={!preview?.previewId || busy} onClick={() => void apply()}>{applying ? "应用中…" : "应用补全"}</Button>
+        </Flex>
+      </footer>
     </Dialog.Content>
   </Dialog.Root>;
 }

@@ -81,43 +81,74 @@ impl Effect {
     }
 }
 
-/// One baseline earning member at neutral position has score 1_000_000.
-/// A borrowed servant only supplies confirmed equipment and the starting-support bonus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BonusSource<'a> {
+    Equipment(usize, &'a Effect),
+    BorrowedEffect(usize),
+    Guidance(usize),
+    Frontline,
+    StartingSupport,
+}
+
+/// One baseline earning member has score 1_000_000. Report the same matched
+/// rates used by the search in basis points, only collecting them for the final team.
+pub(crate) fn member_score<'a>(
+    seats: &[Seat<'a>],
+    i: usize,
+    support: usize,
+    borrowed: &'a [Effect],
+    mut record: impl FnMut(BonusSource<'a>, u32),
+) -> u64 {
+    let Some(member) = seats[i].member else {
+        return 0;
+    };
+    if i == support || member.earning != BondState::Earning {
+        return 0;
+    }
+    let mut rate = 10000u64;
+    for (j, seat) in seats.iter().enumerate() {
+        if j != support && seat.member.is_some_and(|m| m.guidance) {
+            rate += 2500;
+            record(BonusSource::Guidance(j), 2500);
+        }
+        let effects = if j == support {
+            borrowed
+        } else {
+            seat.equipment.map_or(&[][..], |e| e.effects.as_slice())
+        };
+        for (index, e) in effects.iter().enumerate() {
+            if (!e.self_only || i == j)
+                && e.accepts_target(&member.traits)
+                && (j == support || seat.member.is_some())
+                && e.accepts_wearer(seat.member.map_or(&[], |m| m.traits.as_slice()))
+            {
+                rate += u64::from(e.rate);
+                record(
+                    if j == support {
+                        BonusSource::BorrowedEffect(index)
+                    } else {
+                        BonusSource::Equipment(j, e)
+                    },
+                    e.rate,
+                );
+            }
+        }
+    }
+    let mut position = 100;
+    if i < 3 {
+        position += 20;
+        record(BonusSource::Frontline, 2000);
+    }
+    if support < 3 {
+        position += 4;
+        record(BonusSource::StartingSupport, 400);
+    }
+    rate * position
+}
+
 pub(crate) fn breakdown(seats: &[Seat], support: usize, borrowed: &[Effect]) -> Vec<u64> {
-    let guidance = seats
-        .iter()
-        .enumerate()
-        .filter(|(i, s)| *i != support && s.member.is_some_and(|m| m.guidance))
-        .count() as u64
-        * 2500;
-    seats
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            let Some(member) = s.member else { return 0 };
-            if i == support || member.earning != BondState::Earning {
-                return 0;
-            }
-            let mut rate = 10000 + guidance;
-            for (j, seat) in seats.iter().enumerate() {
-                let effects = if j == support {
-                    borrowed
-                } else {
-                    seat.equipment.map_or(&[][..], |e| e.effects.as_slice())
-                };
-                for e in effects {
-                    if (!e.self_only || i == j)
-                        && e.accepts_target(&member.traits)
-                        && (j == support || seat.member.is_some())
-                        && e.accepts_wearer(seat.member.map_or(&[], |m| m.traits.as_slice()))
-                    {
-                        rate += u64::from(e.rate);
-                    }
-                }
-            }
-            let position = 100 + if i < 3 { 20 } else { 0 } + if support < 3 { 4 } else { 0 };
-            rate * position
-        })
+    (0..seats.len())
+        .map(|i| member_score(seats, i, support, borrowed, |_, _| {}))
         .collect()
 }
 
@@ -189,6 +220,25 @@ mod tests {
                 equipment: None,
             },
         ];
+        let mut sources = Vec::new();
+        let value = member_score(&team, 1, 2, &borrowed, |source, rate| {
+            sources.push((source, rate))
+        });
+        assert_eq!(value, 1_860_000);
+        assert_eq!(
+            sources,
+            vec![
+                (BonusSource::Guidance(0), 2500),
+                (BonusSource::Equipment(0, &e.effects[0]), 1000),
+                (BonusSource::BorrowedEffect(0), 1500),
+                (BonusSource::Frontline, 2000),
+                (BonusSource::StartingSupport, 400),
+            ]
+        );
+        assert_eq!(
+            member_score(&team, 2, 2, &borrowed, |_, _| panic!("support cannot earn")),
+            0
+        );
         assert_eq!(
             breakdown(&team, 2, &borrowed),
             [0, 15000 * 124, 0, 15000 * 104]

@@ -1,9 +1,12 @@
 //! Preview and apply are separate profile-scoped operations. Only the latter writes.
 use super::*;
-use crate::bond_team_autofill::{rules::BondState, solve, SolveResult};
+use crate::bond_team_autofill::{
+    rules::{member_score, BondState, BonusSource, Effect, Seat},
+    solve, SolveResult,
+};
 use crate::commands::catalog::{
     autofill::{planner_catalog, regional_forms},
-    catalog_generation,
+    catalog_generation, trait_label,
 };
 use crate::packet_capture::HistoryStore;
 use crate::profiles::shared_resources::{asset_change_revision, Resource};
@@ -62,6 +65,56 @@ struct PreviewSlot {
     before: u64,
     after: u64,
     note: Option<String>,
+    bonuses: Vec<BonusLine>,
+}
+
+#[derive(Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum PreviewSource {
+    Equipment { slot: usize },
+    Borrowed { ids: Vec<u32> },
+    Guidance { slot: usize },
+    Frontline,
+    StartingSupport,
+}
+
+#[derive(Serialize)]
+struct BonusLine {
+    #[serde(flatten)]
+    source: PreviewSource,
+    rate: u32,
+    #[serde(rename = "traitLabels", skip_serializing_if = "Vec::is_empty")]
+    trait_labels: Vec<String>,
+}
+
+/// Called for effects that the scorer already accepted. Only a fully satisfied
+/// alternative contributes its traits, even when another group partially matches.
+fn effect_labels(effect: &Effect, target: &[u32], wearer: &[u32]) -> Vec<String> {
+    let matched_groups = effect
+        .target_groups
+        .iter()
+        .filter(|group| group.iter().all(|id| target.contains(id)))
+        .flatten();
+    let mut labels = Vec::new();
+    for id in effect
+        .target_any
+        .iter()
+        .filter(|id| target.contains(id))
+        .chain(matched_groups)
+        .chain(effect.target_individuality.iter())
+    {
+        let label = trait_label(u64::from(*id));
+        if !labels.contains(&label) {
+            labels.push(label);
+        }
+    }
+    for id in effect.wearer_any.iter().filter(|id| wearer.contains(id)) {
+        let label = format!("装备者·{}", trait_label(u64::from(*id)));
+        if !labels.contains(&label) {
+            labels.push(label);
+        }
+    }
+    labels
 }
 
 fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
@@ -83,6 +136,20 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
             + 1;
         warnings.insert(format!("第 {pos} 位已有从者与戴冠战职阶不符，保留原配置"));
     }
+    let seats: Vec<_> = prepared
+        .input
+        .slots
+        .iter()
+        .zip(&result.changes)
+        .map(|(slot, change)| Seat {
+            member: slot.member.as_ref().or(change.member.as_ref()),
+            equipment: slot
+                .equipment
+                .as_ref()
+                .or(change.equipment.as_ref())
+                .map(|c| &c.equipment),
+        })
+        .collect();
     let slots: Vec<_> = project
         .slots
         .iter()
@@ -90,14 +157,54 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
         .zip(&result.changes)
         .map(|((i, s), c)| {
             let support = i == prepared.input.support;
-            let member = prepared.input.slots[i]
-                .member
-                .as_ref()
-                .or(c.member.as_ref());
+            let member = seats[i].member;
             let eq = prepared.input.slots[i]
                 .equipment
                 .as_ref()
                 .or(c.equipment.as_ref());
+            let mut bonuses: Vec<BonusLine> = Vec::new();
+            let after = member_score(
+                &seats,
+                i,
+                prepared.input.support,
+                &prepared.input.borrowed,
+                |source, rate| {
+                    let labels_for = |effect: &Effect, slot: usize| {
+                        effect_labels(
+                            effect,
+                            member.map_or(&[][..], |m| m.traits.as_slice()),
+                            seats[slot].member.map_or(&[][..], |m| m.traits.as_slice()),
+                        )
+                    };
+                    let (source, trait_labels) = match source {
+                        BonusSource::Equipment(slot, effect) => {
+                            (PreviewSource::Equipment { slot }, labels_for(effect, slot))
+                        }
+                        BonusSource::BorrowedEffect(n) => (
+                            PreviewSource::Borrowed {
+                                ids: prepared.borrowed_ce_ids[n].clone(),
+                            },
+                            labels_for(&prepared.input.borrowed[n], prepared.input.support),
+                        ),
+                        BonusSource::Guidance(slot) => (PreviewSource::Guidance { slot }, vec![]),
+                        BonusSource::Frontline => (PreviewSource::Frontline, vec![]),
+                        BonusSource::StartingSupport => (PreviewSource::StartingSupport, vec![]),
+                    };
+                    if let Some(line) = bonuses
+                        .iter_mut()
+                        .find(|line| line.source == source && line.trait_labels == trait_labels)
+                    {
+                        line.rate += rate;
+                    } else {
+                        bonuses.push(BonusLine {
+                            source,
+                            rate,
+                            trait_labels,
+                        });
+                    }
+                },
+            );
+            debug_assert_eq!(after, c.after);
             let id = member.map(|m| m.id);
             let mut notes = vec![];
             if !support {
@@ -143,7 +250,8 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
                 added_member: c.member.is_some(),
                 added_ce: c.equipment.is_some(),
                 before: c.before,
-                after: c.after,
+                after,
+                bonuses,
                 note: (!notes.is_empty()).then(|| notes.join("。")),
             }
         })

@@ -63,7 +63,7 @@ fn labels() -> &'static Labels {
     })
 }
 
-fn trait_label(id: u64) -> String {
+pub(crate) fn trait_label(id: u64) -> String {
     labels()
         .traits
         .get(&id.to_string())

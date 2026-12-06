@@ -20,6 +20,7 @@ pub(super) struct Materials<'a> {
 
 pub(super) struct Prepared {
     pub input: SolveInput,
+    pub borrowed_ce_ids: Vec<Vec<u32>>,
     pub warnings: BTreeSet<String>,
     pub blockers: BTreeSet<String>,
     pub forms: Vec<FormControl>,
@@ -50,10 +51,24 @@ impl Materials<'_> {
     ) -> Option<Member> {
         let id = s.collection_no;
         let groups = self.forms.get(&id).map_or(&[][..], Vec::as_slice);
-        let configured = forms_for(groups, id, configured);
-        let mut variant = None;
-        let mut facts = s.facts(self.server, configured, self.now);
-        if facts.cost.is_none() && configured.is_empty() {
+        // A saved Mash without a variant (including the legacy base key "1")
+        // uses the ordinary form. Only an unoccupied slot may take the preview override.
+        let variant_key = if id == 1 {
+            Some(configured.filter(|key| *key != "1").unwrap_or("1:1"))
+        } else {
+            configured
+        };
+        let configured_forms = forms_for(groups, id, variant_key);
+        // The base appearance is still known if a partial pack lacks the variant list.
+        let configured_forms =
+            if id == 1 && variant_key == Some("1:1") && configured_forms.is_empty() {
+                &[1][..]
+            } else {
+                configured_forms
+            };
+        let mut variant = variant_key.map(str::to_owned);
+        let mut facts = s.facts(self.server, configured_forms, self.now);
+        if id != 1 && facts.cost.is_none() && configured_forms.is_empty() {
             let options: Vec<_> = groups
                 .iter()
                 .enumerate()
@@ -123,6 +138,7 @@ impl Materials<'_> {
                     })
                     .collect(),
             },
+            borrowed_ce_ids: Vec::new(),
             cap,
             cost_known: true,
             warnings: self.inventory.warnings.clone(),
@@ -152,7 +168,13 @@ impl Materials<'_> {
                 {
                     continue;
                 }
-                if let Some(m) = self.member(s, None, answers, &mut out) {
+                let variant =
+                    if s.collection_no == 1 && answers.forms.get(&1).is_some_and(|v| v == "1:3") {
+                        Some("1:3")
+                    } else {
+                        None
+                    };
+                if let Some(m) = self.member(s, variant, answers, &mut out) {
                     out.input.members.push(m)
                 } else {
                     missing.push(s.collection_no)
@@ -244,6 +266,10 @@ impl Materials<'_> {
             .values()
             .map(|c| (c.collection_no, c))
             .collect();
+        let label = |id: u32| match by_id.get(&id).map(|ce| ce.display_name(self.server)) {
+            Some(name) if !name.is_empty() => format!("礼装「{name}」"),
+            _ => format!("礼装 #{id}"),
+        };
         let mut locked = BTreeMap::<u32, Vec<usize>>::new();
         for (i, s) in project.slots.iter().enumerate() {
             if i == out.input.support {
@@ -267,7 +293,8 @@ impl Materials<'_> {
                                 .get(id)
                                 .and_then(|ce| ce.equipment(self.ce_root, self.server, tier, true));
                             if !eq.as_ref().is_some_and(|(_, known)| *known) {
-                                out.warnings.insert(format!("助战礼装 #{id} 有待核实效果"));
+                                out.warnings
+                                    .insert(format!("助战{}有待核实效果", label(*id)));
                             }
                             alternatives.push(eq.map_or_else(Vec::new, |(e, _)| e.effects));
                         }
@@ -276,7 +303,10 @@ impl Materials<'_> {
                         out.warnings
                             .insert("助战礼装有多个可能结果，仅计共同确认的加成".into());
                     }
-                    out.input.borrowed.extend(common_effects(&alternatives));
+                    for effect in common_effects(&alternatives) {
+                        out.input.borrowed.push(effect);
+                        out.borrowed_ce_ids.push(ids.clone());
+                    }
                 }
             } else if let Some(id) = s.craft_essence_id {
                 locked.entry(id).or_default().push(i);
@@ -294,19 +324,20 @@ impl Materials<'_> {
             if price.is_none() {
                 if positions.is_empty() {
                     out.warnings
-                        .insert(format!("礼装 #{id} 缺少 Cost，更新素材后可重新计算"));
+                        .insert(format!("{}缺少 Cost，更新素材后可重新计算", label(id)));
                 } else {
                     out.cost_known = false;
                     out.blockers
-                        .insert(format!("已装备礼装 #{id} 缺少 Cost，请更新素材"));
+                        .insert(format!("已装备{}缺少 Cost，请更新素材", label(id)));
                 }
             }
             if items.len() < positions.len() {
                 out.blockers
-                    .insert(format!("已装备礼装 #{id} 副本不足，请切换抓包"));
+                    .insert(format!("已装备{}副本不足，请切换抓包", label(id)));
             }
             if tiers.iter().flatten().any(|(_, known)| !*known) {
-                out.warnings.insert(format!("礼装 #{id} 的部分效果待核实"));
+                out.warnings
+                    .insert(format!("{}的部分效果待核实", label(id)));
             }
             let mut available = items;
             let mut undecided = vec![];
@@ -406,7 +437,7 @@ impl Materials<'_> {
                 && (!make(false).effects.is_empty() || !make(true).effects.is_empty())
             {
                 out.warnings
-                    .insert(format!("礼装 #{id} 有未确认档位的副本，未用于新增装备"));
+                    .insert(format!("{}有未确认档位的副本，未用于新增装备", label(id)));
             }
         }
     }

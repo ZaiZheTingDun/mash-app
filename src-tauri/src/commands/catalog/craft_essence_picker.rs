@@ -3,6 +3,7 @@
 
 mod details;
 mod display;
+pub(crate) use display::trait_label;
 use display::{reward_details, BonusDetail, ItemIcons};
 
 use super::craft_essences::{craft_essence_category, craft_essences_for_server, CraftEssenceInfo};

@@ -1,6 +1,6 @@
 //! Translate installed regional catalog fields into the planner's small rule vocabulary.
 use super::data::{catalog_json, CatalogCache};
-use super::summaries::{Bonus, RegionBonuses};
+use super::summaries::{ce_display_name, Bonus, RegionBonuses};
 use crate::bond_team_autofill::rules::{Effect, Equipment};
 use crate::Server;
 use serde::Deserialize;
@@ -146,6 +146,12 @@ pub(crate) struct PlannerCe {
     #[serde(default)]
     pub id: u64,
     pub collection_no: u32,
+    #[serde(default)]
+    name: String,
+    #[serde(rename = "name_cn")]
+    name_cn: Option<String>,
+    #[serde(rename = "name_tw")]
+    name_tw: Option<String>,
     pub cost: Option<u32>,
     #[serde(default)]
     regions: HashMap<Server, Option<RegionBonuses>>,
@@ -281,6 +287,10 @@ fn parse_effects(b: &Bonus, borrowed: bool, known: &mut bool) -> Vec<Effect> {
 }
 
 impl PlannerCe {
+    pub fn display_name(&self, server: Server) -> &str {
+        ce_display_name(server, &self.name, self.name_cn.as_deref(), self.name_tw.as_deref())
+    }
+
     pub fn equipment(
         &self,
         root: Option<&Path>,

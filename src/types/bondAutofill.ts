@@ -1,3 +1,10 @@
+export type BondBonus = { rate: number } & (
+  | { kind: "equipment"; slot: number; traitLabels?: string[] }
+  | { kind: "guidance"; slot: number }
+  | { kind: "borrowed"; ids: number[]; traitLabels?: string[] }
+  | { kind: "frontline" | "startingSupport" }
+);
+
 export interface AutofillSlot {
   id: string;
   support: boolean;
@@ -10,6 +17,7 @@ export interface AutofillSlot {
   before: number;
   after: number;
   note: string | null;
+  bonuses: BondBonus[];
 }
 
 export interface AutofillPreview {
