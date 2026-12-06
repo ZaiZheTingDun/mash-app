@@ -14,7 +14,6 @@
 | `BattleResultBond` / `BattleResultExp` / `BattleResultLoot` | 依次关闭结算及升级提示 |
 | `BattleResultFriendRequest` | 按设置申请或跳过；国服好友上限提示关闭后跳过本次申请 |
 | `BattleResultContinue` | 重复关卡时返回助战选择，并重置战斗上下文 |
-| `QuestMap` | 台服掉落或好友申请结算后直接返回地图，记为完成一轮并结束本次运行 |
 | `APRecovery` | 按配置恢复 AP，再交回页面路由 |
 
 `TeamConfirm` / `TeamChange` 同时检测队伍栏和右下按钮以区分页面；助战页使用独立页面锚点。`BattleAction` 仅指攻击按钮已可用的处理阶段，不是独立画面。

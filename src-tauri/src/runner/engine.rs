@@ -291,18 +291,7 @@ impl Runner {
                     last_detected_screen = screen;
                     self.handle_ap_recovery()?;
                 }
-                Screen::QuestMap
-                    if self.interlude.is_none()
-                        && !self.rank_up_quest_active()
-                        && matches!(last_detected_screen, Screen::BattleResultLoot | Screen::BattleResultFriendRequest) =>
-                {
-                    self.completed_mission_runs += 1;
-                    self.emit_run_progress();
-                    self.emit("QuestMap", "已完成本轮，游戏已返回地图。可手动选择关卡再次开始。");
-                    self.transition_lifecycle(RunnerLifecycleEvent::Finished);
-                }
                 Screen::Unknown
-                | Screen::QuestMap
                 | Screen::InterludeList
                 | Screen::InterludeMap
                 | Screen::InterludeStory

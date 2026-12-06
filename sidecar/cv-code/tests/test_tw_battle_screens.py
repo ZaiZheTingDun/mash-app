@@ -42,7 +42,6 @@ def taiwan_templates(monkeypatch):
     ("settlement5", "BattleResultFriendRequest"),
     ("repeat", "BattleResultContinue"),
     ("ap", "APRecovery"),
-    ("map", "QuestMap"),
 ])
 def test_taiwan_screen_routing(frame, screen, width):
     image = cv2.imread(str(FRAMES / f"{frame}.jpg"))

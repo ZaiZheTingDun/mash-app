@@ -344,24 +344,6 @@
         }
       }
     },
-    "QuestMap": {
-      "detect": {
-        "template": "battle-result/map_control_room",
-        "region": {
-          "x": 0.0,
-          "y": 0.0,
-          "w": 0.15,
-          "h": 0.117
-        },
-        "threshold": 0.86,
-        "templateReferenceWidth": 1920
-      },
-      "variants": {
-        "main": {
-          "elements": {}
-        }
-      }
-    },
     "BattleResultContinue": {
       "detect": {
         "template": "battle-result/text_battle_result_continue",
