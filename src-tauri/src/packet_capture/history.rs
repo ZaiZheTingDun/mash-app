@@ -258,7 +258,9 @@ impl HistoryStore {
         }
         let inventory = record
             .inventory
-            .get_or_init(|| super::AccountInventory::parse(&record.response.body).map(Arc::new))
+            .get_or_init(|| {
+                super::AccountInventory::parse(&record.response.body, server).map(Arc::new)
+            })
             .clone()?;
         if !self
             .inner

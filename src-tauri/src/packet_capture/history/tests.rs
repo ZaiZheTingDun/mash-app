@@ -317,6 +317,34 @@ fn sources_scope_by_store_and_region_and_read_legacy_headers() {
 }
 
 #[test]
+fn autofill_reads_inventory_from_a_nested_jp_history_record() {
+    use crate::Server;
+    let temp = tempfile::tempdir().unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let raw = r#"{"response":[{"success":{"cache":{"replaced":{
+        "userGame":[{"costMax":113}],
+        "userSvt":[{"id":20,"svtId":800100},{"id":21,"svtId":9400010,"limitCount":4}],
+        "userSvtCollection":[{"svtId":800100,"friendshipRank":7}]
+    }}}}]}"#;
+    let mut state = capture(&id, 1, raw);
+    state.response.as_mut().unwrap().url = "https://game.fate-go.jp/login/top".into();
+    HistoryStore::new(temp.path().into()).sync(&state).unwrap();
+
+    let reopened = HistoryStore::new(temp.path().into());
+    let sources = reopened.autofill_sources(Server::Jp).unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].id, id);
+    let inventory = reopened
+        .account_inventory(&sources[0].id, Server::Jp)
+        .unwrap();
+    assert_eq!(inventory.cost_max, Some(113));
+    assert_eq!(inventory.cards[&20].master_id, 800100);
+    assert_eq!(inventory.cards[&21].limit_count, Some(4));
+    assert_eq!(inventory.bonds[&800100].rank, Some(7));
+    assert_eq!(reopened.body(&id).unwrap(), raw);
+}
+
+#[test]
 fn inventory_is_shared_by_concurrent_reads_and_follows_record_eviction_and_deletion() {
     use crate::Server;
     let temp = tempfile::tempdir().unwrap();

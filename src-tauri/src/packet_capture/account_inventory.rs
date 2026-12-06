@@ -1,5 +1,6 @@
 //! Compact account data used by the team planner. No raw login fields cross IPC.
 use super::response::decoded_json;
+use crate::Server;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,13 +34,28 @@ fn update_number(row: &Value, key: &str, field: &mut Option<u64>) {
     }
 }
 
+fn jp_cache(doc: &Value) -> Option<&Value> {
+    doc.get("response")?
+        .as_array()?
+        .iter()
+        .find_map(|response| {
+            response
+                .get("success")?
+                .get("cache")
+                .filter(|cache| cache.is_object())
+        })
+}
+
 impl AccountInventory {
-    pub(crate) fn parse(raw: &str) -> Result<Self, String> {
+    pub(crate) fn parse(raw: &str, server: Server) -> Result<Self, String> {
         let doc = decoded_json(raw).ok_or("登录抓包正文无法解码")?;
-        let cache = doc
-            .get("cache")
-            .filter(|c| c.is_object())
-            .ok_or("登录抓包缺少 cache")?;
+        let root_cache = doc.get("cache").filter(|cache| cache.is_object());
+        let cache = match server {
+            Server::Cn => root_cache,
+            Server::Jp => jp_cache(&doc).or(root_cache),
+            Server::Tw => None,
+        }
+        .ok_or("登录抓包缺少 cache")?;
         let mut inventory = Self::default();
         for table in ["userGame", "userSvt", "userSvtCollection"] {
             if cache["replaced"][table].as_array().is_none() {
@@ -103,7 +119,8 @@ mod tests {
 
     #[test]
     fn both_regional_encodings_project_live_rows_and_apply_partial_updates() {
-        for cn in [false, true] {
+        for server in [Server::Cn, Server::Jp] {
+            let cn = server == Server::Cn;
             let n = |v: u64| if cn { json!(v.to_string()) } else { json!(v) };
             let doc = json!({"cache":{
                 "replaced":{"userGame":[{"costMax":n(110)}],"userSvt":[
@@ -121,7 +138,7 @@ mod tests {
             } else {
                 doc
             };
-            let result = AccountInventory::parse(&raw).unwrap();
+            let result = AccountInventory::parse(&raw, server).unwrap();
             assert_eq!(result.cost_max, Some(112));
             assert_eq!(result.cards.keys().copied().collect::<Vec<_>>(), [20, 21]);
             assert_eq!(result.cards[&21].limit_count, Some(4));
@@ -132,9 +149,11 @@ mod tests {
 
     #[test]
     fn missing_inventory_facts_are_distinct_from_zero() {
-        let result =
-            AccountInventory::parse(r#"{"cache":{"replaced":{"userSvt":[{"id":2,"svtId":7}]}}}"#)
-                .unwrap();
+        let result = AccountInventory::parse(
+            r#"{"cache":{"replaced":{"userSvt":[{"id":2,"svtId":7}]}}}"#,
+            Server::Jp,
+        )
+        .unwrap();
         assert_eq!(result.cards[&2].limit_count, None);
         assert!(result.cost_max.is_none());
         assert!(!result.warnings.is_empty());

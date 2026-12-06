@@ -415,17 +415,13 @@ impl Materials<'_> {
                     equipment,
                 });
             }
-            // For an unresolved existing CE, only offer copies guaranteed to remain
-            // under every assignment of the locked tiers.
-            for tier in [false, true] {
-                let equipment = make(tier);
-                if price.is_none() || equipment.effects.is_empty() {
-                    continue;
-                }
+            // Only offer confirmed MLB copies that remain under every assignment of locked tiers.
+            let equipment = make(true);
+            if price.is_some() && !equipment.effects.is_empty() {
                 out.input.copies.extend(
                     available
                         .iter()
-                        .filter(|(_, t)| *t == Some(tier))
+                        .filter(|(_, t)| *t == Some(true))
                         .skip(uncertain_reservations)
                         .map(|(instance, _)| Copy {
                             instance: *instance,
@@ -434,7 +430,7 @@ impl Materials<'_> {
                 );
             }
             if available.iter().any(|(_, t)| t.is_none())
-                && (!make(false).effects.is_empty() || !make(true).effects.is_empty())
+                && (!make(false).effects.is_empty() || !equipment.effects.is_empty())
             {
                 out.warnings
                     .insert(format!("{}有未确认档位的副本，未用于新增装备", label(id)));

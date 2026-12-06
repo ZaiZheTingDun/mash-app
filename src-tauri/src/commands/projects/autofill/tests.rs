@@ -18,7 +18,7 @@ fn fixture(
     let servants:Vec<PlannerServant>=serde_json::from_value(json!([{"id":100,"collectionNo":1,"type":"heroine","cost":0,"className":"shielder","traits":{"CN":[]},"costOverrides":{"CN":{"costume":{"800190":16}}}},{"id":200,"collectionNo":2,"type":"normal","cost":3,"className":"saber","traits":{"CN":[]}}])).unwrap();
     let ce:PlannerCe=serde_json::from_value(json!({"id":300,"collectionNo":17,"cost":2,"regions":{"CN":{"bondBonuses":[{"functionId":90,"limitBreak":0,"values":[{"percent":5}]},{"functionId":90,"limitBreak":4,"values":[{"percent":10}]}]}}})).unwrap();
     (
-        AccountInventory::parse(&capture.to_string()).unwrap(),
+        AccountInventory::parse(&capture.to_string(), Server::Cn).unwrap(),
         PlannerCatalog {
             servants: servants.into_iter().map(|s| (s.id, s)).collect(),
             ces: BTreeMap::from([(300, ce)]),
@@ -45,7 +45,7 @@ fn preview_and_application_keep_stable_slots_and_bind_to_the_inputs() {
     let initial = formation(&p);
     let (preview, plan) = present(&p, prepared);
     assert_eq!(formation(&p), initial);
-    assert_eq!(preview.after_cost, Some(7));
+    assert_eq!(preview.after_cost, Some(5));
     assert_eq!(preview.before_cost, Some(3));
     assert_eq!(
         preview.after,
@@ -83,8 +83,80 @@ fn preview_and_application_keep_stable_slots_and_bind_to_the_inputs() {
         .slots
         .iter()
         .filter(|s| s.craft_essence_id.is_some())
-        .all(|s| s.owned_craft_essence_mlb.is_some()));
+        .all(|s| s.owned_craft_essence_mlb == Some(true)));
     assert!(pending.apply(&mut p, Server::Cn, 1).is_err());
+}
+
+#[test]
+fn autofill_only_adds_confirmed_mlb_copies_after_reserving_equipped_copies() {
+    let (mut inventory, catalog, mut project, forms) = fixture(Some(7));
+    project.slots[0].servant_id = Some(2);
+    project.slots[0].craft_essence_id = Some(17);
+    project.slots[0].owned_craft_essence_mlb = Some(false);
+    inventory.cards.get_mut(&1004).unwrap().limit_count = Some(3);
+    inventory.cards.entry(1005).or_default().master_id = 300;
+    let preview = |inventory: &AccountInventory, project: &Project| {
+        let materials = Materials {
+            inventory,
+            catalog: &catalog,
+            forms: &forms,
+            ce_root: None,
+            server: Server::Cn,
+            now: 0,
+        };
+        present(
+            project,
+            materials.prepare(project, &Confirmations::default()),
+        )
+    };
+
+    // The existing ordinary copy still costs 2 and provides its 5% bonus.
+    // A spare ordinary copy and a copy with unknown tier cannot fill empty slots.
+    let (ordinary_only, _) = preview(&inventory, &project);
+    assert!(ordinary_only.blockers.is_empty());
+    assert_eq!(ordinary_only.before_cost, Some(5));
+    assert_eq!(ordinary_only.after_cost, Some(5));
+    assert_eq!(ordinary_only.slots[0].ce_id, Some(17));
+    assert_eq!(ordinary_only.slots[0].mlb, Some(false));
+    assert!(ordinary_only.slots[0]
+        .bonuses
+        .iter()
+        .any(|line| { line.source == PreviewSource::Equipment { slot: 0 } && line.rate == 500 }));
+    assert!(ordinary_only.slots.iter().all(|slot| !slot.added_ce));
+
+    inventory.cards.get_mut(&1004).unwrap().limit_count = Some(4);
+    let (with_mlb, plan) = preview(&inventory, &project);
+    assert_eq!(with_mlb.after_cost, Some(7));
+    let mut additions = with_mlb
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.added_ce);
+    let (index, added) = additions.next().unwrap();
+    assert_eq!(added.mlb, Some(true));
+    assert!(additions.next().is_none());
+    let mut applied = project.clone();
+    Pending {
+        token: "mlb".into(),
+        capture: "capture".into(),
+        server: Server::Cn,
+        generation: 1,
+        asset_revision: None,
+        formation: formation(&project),
+        plan: Some(plan),
+    }
+    .apply(&mut applied, Server::Cn, 1)
+    .unwrap();
+    assert_eq!(applied.slots[0].craft_essence_id, Some(17));
+    assert_eq!(applied.slots[0].owned_craft_essence_mlb, Some(false));
+    assert_eq!(applied.slots[index].owned_craft_essence_mlb, Some(true));
+
+    // If the only MLB copy is already equipped, it cannot also fill an empty slot.
+    project.slots[0].owned_craft_essence_mlb = Some(true);
+    let (reserved, _) = preview(&inventory, &project);
+    assert!(reserved.blockers.is_empty());
+    assert_eq!(reserved.after_cost, Some(5));
+    assert!(reserved.slots.iter().all(|slot| !slot.added_ce));
 }
 #[test]
 fn missing_cost_tier_and_form_degrade_at_the_item_that_needs_confirmation() {
@@ -284,7 +356,7 @@ fn event_ce_warning_uses_the_catalog_name_even_when_the_card_is_only_in_inventor
         "userSvtCollection": [],
         "userSvt": [{"id": 1, "svtId": 9408830, "limitCount": 4}]
     }}});
-    let inventory = AccountInventory::parse(&capture.to_string()).unwrap();
+    let inventory = AccountInventory::parse(&capture.to_string(), Server::Cn).unwrap();
     let ce: PlannerCe = serde_json::from_value(json!({
         "id": 9408830, "collectionNo": 2440, "cost": 5,
         "name": "クイーンズ・ボヤージュ", "name_cn": "女王的航海",

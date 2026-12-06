@@ -35,3 +35,7 @@ macOS，本机 Rust debug 构建，v24 图鉴。两份登录记录仅保留库�
 - `cargo test --manifest-path src-tauri/Cargo.toml` 通过 1179 项，11 项标记为 ignored。双服性能测试另外提供本机资源与记录运行通过。
 - `cd sidecar/cv-runtime && poetry run pytest` 通过 981 项，7 项跳过。在当前工作树复用了已安装的 Poetry 依赖环境。
 - `openspec validate add-bond-team-autofill --strict` 通过。
+
+## 满破礼装补位回归
+
+Rust 预览与应用回归验证了普通和档位未知的副本不参与补位、既有普通礼装保留并计入 Cost 和牵绊收益、已装备的满破副本不会被重复分配。应用后仅为新增礼装写入满破档位。本次全量 Rust 测试通过 1181 项，11 项标记为 ignored。
