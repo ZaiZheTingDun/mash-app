@@ -16,6 +16,7 @@ import {
 import {
   CopyIcon,
   DotsHorizontalIcon,
+  MagicWandIcon,
   Pencil1Icon,
   PlusIcon,
   Share1Icon,
@@ -298,7 +299,10 @@ export function ProjectBar({
               </Flex>
             </DropdownMenu.Item>
             {autofill && <DropdownMenu.Item disabled={disabled || !activeProject} onSelect={() => setAutofillId(activeProjectId)}>
-              自动补全
+              <Flex align="center" gap="2">
+                <MagicWandIcon width={12} height={12} aria-hidden="true" />
+                <Text size="2">自动补全</Text>
+              </Flex>
             </DropdownMenu.Item>}
             <DropdownMenu.Item
               disabled={disabled || share.busy || !activeProject}
