@@ -452,9 +452,7 @@ pub(crate) fn load_servant_metadata(
     let cn_path = servant_dir.join("servant-cn.json");
     let jp_path = servant_dir.join("servant.json");
     let path = match server {
-        Server::Tw => {
-            crate::paths::app_assets_dir(app).join(format!("catalogs/tw/servants/{id}.json"))
-        }
+        Server::Tw => servant_dir.join("servant-tw.json"),
         Server::Cn if cn_path.is_file() => cn_path,
         Server::Jp | Server::Cn => jp_path,
     };

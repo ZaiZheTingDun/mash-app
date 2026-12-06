@@ -283,8 +283,8 @@ fn variant_recognition_names(
     for id in ids {
         let name = aliases
             .iter()
-            .find(|alias| alias.ids.contains(id))
-            .and_then(|alias| alias_name(alias, server))
+            .filter(|alias| alias.ids.contains(id))
+            .find_map(|alias| alias_name(alias, server))
             .unwrap_or(base_name);
         push_unique_nonempty(&mut names, name);
     }
@@ -298,24 +298,22 @@ pub(crate) fn servants_data() -> Result<Arc<Vec<ServantInfo>>, String> {
 pub(crate) fn servants_data_for_server(server: Server) -> Result<Arc<Vec<ServantInfo>>, String> {
     static SERVANTS: CatalogCache<Vec<ServantInfo>> = CatalogCache::new();
     static TW_SERVANTS: CatalogCache<Vec<ServantInfo>> = CatalogCache::new();
-    let (cache, summary, variants, localized_variants) = if server == Server::Tw {
+    let (cache, variants, localized_variants) = if server == Server::Tw {
         (
             &TW_SERVANTS,
-            "tw/servants.json",
-            "tw/servants_variants.json",
+            "servants_variants_tw.json",
             None,
         )
     } else {
         (
             &SERVANTS,
-            "servants.json",
             "servants_variants.json",
             Some("servants_variants_cn.json"),
         )
     };
     cache.get_or_try_init(|| {
         let raw: Vec<serde_json::Value> =
-            catalog_json(summary)?;
+            catalog_json("servants.json")?;
         let variants_raw: Vec<serde_json::Value> =
             catalog_json(variants)?;
         let variants_cn_raw: Vec<serde_json::Value> =
@@ -344,7 +342,11 @@ pub(crate) fn servants_data_for_server(server: Server) -> Result<Arc<Vec<Servant
                     let id = u32_field(s, &["collectionNo", "id"])?;
                     let atlas_id = u32_field(s, &["id"])?;
                     let name_tw = string_field(s, &["nameTW"]);
-                    let name_cn = string_field(s, &["nameCN", "name_cn"]).or_else(|| name_tw.clone())?;
+                    let name_cn = if server == Server::Tw {
+                        name_tw.clone()
+                    } else {
+                        string_field(s, &["nameCN", "name_cn"])
+                    }?;
                     let name_cn_server = string_field(s, &["nameCNServer", "name_cn_server"]);
                     let name_jp = string_field(s, &["nameJP", "name_jp"]).or_else(|| name_tw.clone())?;
                     let name_en = string_field(s, &["nameEN", "name_en", "name"]).unwrap_or_default();
@@ -404,7 +406,11 @@ pub(crate) fn servants_data_for_server(server: Server) -> Result<Arc<Vec<Servant
                                 let recognition_np_names_jp = variant_np_names(variant);
                                 let name_alias =
                                     variant_name_alias(&over_write_servant_names, face_id);
-                                let variant_name_tw = name_alias.and_then(|alias| alias.name_tw.clone()).or_else(|| name_tw.clone());
+                                let variant_name_tw = face_id.and_then(|id| {
+                                    over_write_servant_names.iter()
+                                        .filter(|alias| alias.ids.contains(&id))
+                                        .find_map(|alias| alias.name_tw.clone())
+                                }).or_else(|| name_tw.clone());
                                 let variant_name_cn = name_alias
                                     .and_then(|alias| alias.name_cn.clone())
                                     .unwrap_or_else(|| name_cn.clone());
@@ -431,7 +437,11 @@ pub(crate) fn servants_data_for_server(server: Server) -> Result<Arc<Vec<Servant
                                     recognition_np_names_jp,
                                     recognition_names_tw,
                                     recognition_np_names_tw: if server == Server::Tw { variant_np_names(variant) } else { Vec::new() },
-                                    name_cn: variant_name_tw.clone().unwrap_or(variant_name_cn),
+                                    name_cn: if server == Server::Tw {
+                                        variant_name_tw.clone().unwrap_or(variant_name_cn)
+                                    } else {
+                                        variant_name_cn
+                                    },
                                     name_tw: variant_name_tw,
                                     name_cn_server: variant_name_cn_server,
                                     name_jp: variant_name_jp,

@@ -155,7 +155,7 @@ impl PickerIndex {
             };
             return Self::from_summaries(source, server, now, &summaries);
         }
-        Self::from_summaries(source, server, now, &*catalog_summaries(server)?)
+        Self::from_summaries(source, server, now, &*catalog_summaries()?)
     }
 
     fn from_summaries(
@@ -186,26 +186,27 @@ impl PickerIndex {
                 .collect(),
             bonuses: HashMap::new(),
         };
-        let item_icons = ItemIcons::from_summary(source.icons.as_deref(), &summaries.items);
+        let item_icons = ItemIcons::from_summary(source.icons.as_deref(), &summaries.items, server);
         for ce in &summaries.ces {
-            if !(1..=5).contains(&ce.rarity) {
+            if !(1..=5).contains(&ce.rarity) || !ce.available_in_catalog(server) {
                 continue;
             }
+            let collection_no = ce.collection_no_for(server);
             index
                 .catalog
-                .entry(ce.collection_no)
+                .entry(collection_no)
                 .or_insert_with(|| CraftEssenceInfo {
-                    id: ce.collection_no,
+                    id: collection_no,
                     rarity: ce.rarity,
                     category: craft_essence_category(&ce.flag, &ce.flags),
-                    name: ce.name.clone(),
+                    name: ce.display_name(server).to_string(),
                     name_aliases: Vec::new(),
                     name_link: None,
                 });
             if ce.flag == "svtEquipCampaign"
                 || ce.flags.iter().any(|flag| flag == "svtEquipCampaign")
             {
-                index.campaign_equip_ids.insert(ce.collection_no);
+                index.campaign_equip_ids.insert(collection_no);
             }
             // Region availability and all numeric/owner data come from the
             // catalog summary. Never activate JP bonuses for a missing CN row.
@@ -215,7 +216,7 @@ impl PickerIndex {
             let mut region = region.clone();
             region.enrich_details(
                 source.ces.as_deref(),
-                ce.collection_no,
+                collection_no,
                 server,
                 &index.events,
             );
@@ -273,7 +274,7 @@ impl PickerIndex {
                 || !bonuses.permanent.is_empty()
                 || !bonuses.events.is_empty()
             {
-                index.bonuses.insert(ce.collection_no, bonuses);
+                index.bonuses.insert(collection_no, bonuses);
             }
         }
         Ok(index)

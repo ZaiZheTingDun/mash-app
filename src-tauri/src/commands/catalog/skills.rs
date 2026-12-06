@@ -22,7 +22,7 @@ fn variants_raw_data(server: Server) -> Result<Arc<HashMap<u32, Vec<serde_json::
     static VARIANTS: CatalogCache<HashMap<u32, Vec<serde_json::Value>>> = CatalogCache::new();
     static TW_VARIANTS: CatalogCache<HashMap<u32, Vec<serde_json::Value>>> = CatalogCache::new();
     let (cache, name) = if server == Server::Tw {
-        (&TW_VARIANTS, "tw/servants_variants.json")
+        (&TW_VARIANTS, "servants_variants_tw.json")
     } else {
         (&VARIANTS, "servants_variants.json")
     };
@@ -346,8 +346,10 @@ fn servant_skill_maps(
         if let Some(cached) = guard.get(&servant_id) {
             return Some(Arc::clone(cached));
         }
-        let raw: serde_json::Value =
-            catalog_json(&format!("tw/servants/{servant_id}.json")).ok()?;
+        let detail = resolve_servant_assets_dir(app)?
+            .join(servant_id.to_string())
+            .join("servant-tw.json");
+        let raw = serde_json::from_str(&fs::read_to_string(detail).ok()?).ok()?;
         let maps = Arc::new(parse_servant_skill_maps(&raw, None));
         guard.insert(servant_id, Arc::clone(&maps));
         return Some(maps);

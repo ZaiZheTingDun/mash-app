@@ -65,21 +65,17 @@ pub(crate) fn craft_essences_for_server(
     static TW_CES: CatalogCache<Vec<CraftEssenceInfo>> = CatalogCache::new();
     let cache = if server == Server::Tw { &TW_CES } else { &CES };
     cache.get_or_try_init(|| {
-        Ok(catalog_summaries(server)?.ces.iter()
+        Ok(catalog_summaries()?.ces.iter()
+            .filter(|ce| ce.available_in_catalog(server))
             .enumerate()
             .filter_map(|(idx, ce)| {
                 let result = (|| {
-                    let id = ce.collection_no;
+                    let id = ce.collection_no_for(server);
                     let rarity = ce.rarity;
                     if !(1..=5).contains(&rarity) {
                         return None;
                     }
-                    let raw_name = ce.name_cn.as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(&ce.name)
-                        .to_string();
-                    let name = raw_name;
+                    let name = ce.display_name(server).to_string();
                     let name_aliases = Vec::new();
                     let name_link = ce.name_link.clone();
                     Some(CraftEssenceInfo {

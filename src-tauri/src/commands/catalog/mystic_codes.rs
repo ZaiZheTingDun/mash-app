@@ -100,11 +100,12 @@ fn load_mystic_codes_from_dir(root: &Path, server: crate::Server) -> Vec<MysticC
     ids.into_iter()
         .filter_map(|id| {
             let code_dir = root.join(id.to_string());
-            let primary = if server == crate::Server::Tw {
-                super::data::catalog_json(&format!("tw/mystic-codes/{id}.json")).ok()?
+            let detail_name = if server == crate::Server::Tw {
+                "mystic-code-tw.json"
             } else {
-                serde_json::from_str(&fs::read_to_string(code_dir.join("mystic-code.json")).ok()?).ok()?
+                "mystic-code.json"
             };
+            let primary = serde_json::from_str(&fs::read_to_string(code_dir.join(detail_name)).ok()?).ok()?;
             let localized = (server != crate::Server::Tw).then(|| fs::read_to_string(code_dir.join("mystic-code-cn.json")))
                 .and_then(Result::ok)
                 .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());

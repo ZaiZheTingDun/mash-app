@@ -13,6 +13,7 @@ resources/
     shared/{cv.json,templates/}
     jp/{cv.json,templates/}
     cn/{cv.json,templates/}
+    tw/{cv.json,templates/}
   images/                     Bundled UI images
   scrcpy/scrcpy-server.jar     Pinned streaming server
   adb/                        Platform-specific ADB binaries
@@ -22,7 +23,7 @@ Tauri resource maps preserve installed paths. Common resources belong in `tauri.
 
 ## Server configuration and templates
 
-The app loads `servers/shared/` first, then the selected JP, CN, or TW bundle. Shared `cv.json` is deep-merged with the server config. Server selection is persisted in the account's `server_settings.json`. Taiwan game data is loaded from `assets/catalogs/tw/` in the installed asset bundle.
+The app loads `servers/shared/` first, then the selected JP, CN, or TW bundle. Shared `cv.json` is deep-merged with the server config. Server selection is persisted in the account's `server_settings.json`. Game data uses the shared `assets/catalogs/` summaries and regional detail files beside the existing servant, craft essence, and mystic code assets.
 
 PNG keys preserve their relative path without the extension. Shared templates receive a `shared/` prefix; for example:
 
