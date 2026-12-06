@@ -13,7 +13,9 @@ from mash_cv.owned_grand_ce import CE_RECTANGLES, EMPTY_SLOT_NAMES, recognize_ow
 
 
 DATA = Path(__file__).with_name("test_data")
-RESOURCES = Path(__file__).resolve().parents[3] / "src-tauri" / "resources" / "servers" / "cn" / "templates"
+SERVERS = Path(__file__).resolve().parents[3] / "src-tauri" / "resources" / "servers"
+RESOURCES = SERVERS / "cn" / "templates"
+SHARED_RESOURCES = SERVERS / "shared" / "templates"
 POPUP = DATA / "screenshots" / "team_grand_ce_cn.jpg"
 
 
@@ -26,12 +28,17 @@ def recorded(tmp_path):
         artwork = cv2.resize(frame[top:bottom, left:right], (150, 68), interpolation=cv2.INTER_AREA)
         assert cv2.imwrite(str(path), artwork)
         expectations.append({"id": ce_id, "templatePath": str(path)})
-    def template(name):
-        image = cv2.imread(str(RESOURCES / "team_grand_ce" / f"{name}.png"), 0)
+    def template(path):
+        image = cv2.imread(str(path), 0)
         assert image is not None
         return image
 
-    templates = (template("title"), template("cancel"), tuple(map(template, EMPTY_SLOT_NAMES)))
+    popup_templates = RESOURCES / "team_grand_ce"
+    templates = (
+        template(popup_templates / "title.png"),
+        template(SHARED_RESOURCES / "button_dialog.png"),
+        tuple(template(popup_templates / f"{name}.png") for name in EMPTY_SLOT_NAMES),
+    )
     return frame, expectations, templates
 
 
@@ -40,7 +47,7 @@ def test_recorded_popup_matches_three_columns_at_stream_resolutions(recorded, si
     frame, expectations, templates = recorded
     result = recognize_owned_grand_ce(cv2.resize(frame, size), expectations, *templates)
     assert result["popupPresent"]
-    assert result["cancel"]["x"] == pytest.approx(659 / 1920, abs=.005)
+    assert 725 / 1920 < result["cancel"]["x"] < 822 / 1920
     assert result["cancel"]["y"] == pytest.approx(845 / 1080, abs=.005)
     assert [slot["matchedId"] for slot in result["slots"]] == [2052, 411, 910]
 
@@ -104,10 +111,14 @@ def test_missing_template_and_unrecognizable_frame_supply_no_identity(recorded, 
     }
 
 
-def test_popup_without_a_visible_cancel_control_has_no_safe_action(recorded):
+@pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440), (1280, 720)])
+def test_popup_without_a_visible_cancel_control_has_no_safe_action(recorded, size):
     frame, expectations, templates = recorded
-    frame[780:912, 437:881] = 0
-    assert recognize_owned_grand_ce(frame, expectations, *templates) == {
+    background = cv2.imread(str(POPUP.with_name("team_confirm_cn_olga.png")))
+    assert background is not None
+    background = cv2.resize(background, (1920, 1080))
+    frame[780:912, 437:881] = background[780:912, 437:881]
+    assert recognize_owned_grand_ce(cv2.resize(frame, size), expectations, *templates) == {
         "popupPresent": True, "cancel": None, "slots": None,
     }
 
@@ -115,7 +126,8 @@ def test_popup_without_a_visible_cancel_control_has_no_safe_action(recorded):
 def test_repl_loads_cn_templates_and_recognizes_popup(recorded):
     _, expectations, _ = recorded
     requests = [
-        {"cmd": "load_templates", "dir": str(RESOURCES)},
+        {"cmd": "load_templates", "dir": str(SHARED_RESOURCES), "keyPrefix": "shared"},
+        {"cmd": "load_templates", "dir": str(RESOURCES), "append": True},
         {"cmd": "recognize_owned_grand_ce", "imagePath": str(POPUP), "slots": expectations},
         {"cmd": "recognize_owned_grand_ce", "imagePath": str(POPUP.with_name("team_grand_ce_cn_empty_bond.jpg")),
          "slots": [expectations[0], {"id": None}, expectations[2]]},
@@ -126,6 +138,6 @@ def test_repl_loads_cn_templates_and_recognizes_popup(recorded):
         input="".join(json.dumps(request) + "\n" for request in requests),
         text=True, capture_output=True, check=True, timeout=30,
     )
-    _, filled, one_empty = [json.loads(line) for line in process.stdout.splitlines()]
+    _, _, filled, one_empty = [json.loads(line) for line in process.stdout.splitlines()]
     assert [slot["matchedId"] for slot in filled["slots"]] == [2052, 411, 910]
     assert [slot["observed"] for slot in one_empty["slots"]] == ["matchedArtwork", "empty", "matchedArtwork"]

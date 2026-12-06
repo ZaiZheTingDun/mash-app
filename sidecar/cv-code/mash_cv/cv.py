@@ -7807,7 +7807,7 @@ def _main_repl() -> None:
                     _reply(req_id, recognize_owned_grand_ce(
                         img, slots,
                         _get_template("team_grand_ce/title"),
-                        _get_template("team_grand_ce/cancel"),
+                        _get_template("shared/button_dialog"),
                         empty_templates,
                     ))
             elif action == "verify_support_ce":

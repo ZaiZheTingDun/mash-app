@@ -10,7 +10,10 @@ REFERENCE_WIDTH = 1920
 REFERENCE_HEIGHT = 1080
 TITLE_REGION = (756, 120, 1168, 226)
 TITLE_CENTER = (962, 175)
-CANCEL_REGION = (437, 780, 881, 912)
+# Shared silver-button artwork is text-free. Search the portion of the left
+# button beside the label so a match also locates a safe point to tap.
+CANCEL_REGION = (725, 809, 822, 880)
+DIALOG_BUTTON_REFERENCE_WIDTH = 2560
 CE_RECTANGLES = ((444, 401, 726, 530), (819, 401, 1101, 530), (1195, 401, 1477, 530))
 EMPTY_SLOT_NAMES = ("empty_normal", "empty_bond", "empty_reward")
 ARTWORK_MATCH = .82
@@ -31,7 +34,7 @@ def _match(image, template):
     return float(score), (x + width // 2, y + height // 2)
 
 
-def _find_anchor(frame, template, region, offset=(0, 0)):
+def _find_anchor(frame, template, region, offset=(0, 0), *, template_reference_width=REFERENCE_WIDTH):
     x0, y0, x1, y1 = region
     height, width = frame.shape
     sx, sy = width / REFERENCE_WIDTH, height / REFERENCE_HEIGHT
@@ -40,8 +43,9 @@ def _find_anchor(frame, template, region, offset=(0, 0)):
     crop = frame[max(0, top):round(y1 * sy) + dy, max(0, left):round(x1 * sx) + dx]
     if crop.size == 0:
         return None
-    template = _resize(template, max(1, round(template.shape[1] * sx)),
-                       max(1, round(template.shape[0] * sy)))
+    template_scale = REFERENCE_WIDTH / template_reference_width
+    template = _resize(template, max(1, round(template.shape[1] * sx * template_scale)),
+                       max(1, round(template.shape[0] * sy * template_scale)))
     score, (x, y) = _match(crop, template)
     if score < .88:
         return None
@@ -101,7 +105,8 @@ def recognize_owned_grand_ce(image, expectations, title, cancel, empty_templates
     sx, sy = width / REFERENCE_WIDTH, height / REFERENCE_HEIGHT
     dx = title_center[0] - round(TITLE_CENTER[0] * sx)
     dy = title_center[1] - round(TITLE_CENTER[1] * sy)
-    cancel_center = _find_anchor(frame, cancel, CANCEL_REGION, (dx, dy))
+    cancel_center = _find_anchor(frame, cancel, CANCEL_REGION, (dx, dy),
+                                 template_reference_width=DIALOG_BUTTON_REFERENCE_WIDTH)
     if cancel_center is None:
         return result
     result["cancel"] = {"x": cancel_center[0] / width, "y": cancel_center[1] / height}
