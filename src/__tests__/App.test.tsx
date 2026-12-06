@@ -416,8 +416,8 @@ describe("App active project restore", () => {
       openResources?.({ event: "resource-manager-requested", id: 1, payload: null });
     });
     const settings = await screen.findByRole("main", { name: "设置" });
-    const assetSection = within(settings).getByText("素材包").closest(".setup-requirement") as HTMLElement;
-    const localImport = () => within(assetSection).getByRole("button", { name: "从本地导入" });
+    const assets = within(within(settings).getByRole("region", { name: "素材包" }));
+    const localImport = () => assets.getByRole("button", { name: "从本地导入" });
     const expectNavigationLocked = async () => {
       expect(await revealSettings(user)).toBeDisabled();
       await user.keyboard("{Escape}");
@@ -428,7 +428,7 @@ describe("App active project restore", () => {
       expect(screen.getByRole("button", { name: "运行状态" })).toBeEnabled();
     };
     await user.click(localImport());
-    expect(await screen.findByRole("button", { name: "导入中…" })).toBeInTheDocument();
+    expect(await assets.findByText("正在导入素材包…")).toBeInTheDocument();
     expect(screen.getByRole("main", { name: "设置" })).toBe(settings);
     expect(settings.closest(".app-container .main-content")).not.toBeNull();
     await expectNavigationLocked();
@@ -442,13 +442,13 @@ describe("App active project restore", () => {
     expect(screen.getByRole("button", { name: "操作日志" })).toHaveAttribute("aria-pressed", "true");
     await act(async () => { finishImport(); });
     expect(await screen.findByText("导入完成：素材包 v18")).toBeInTheDocument();
-    expect(await screen.findByText("需要更新素材包 v18 → v19")).toBeInTheDocument();
+    expect(await assets.findByText(/v18 → v19/)).toBeInTheDocument();
     expect(localImport()).toBeEnabled();
     await expectNavigationLocked();
 
     nextVersion = 19;
     await user.click(localImport());
-    expect(await screen.findByRole("button", { name: "导入中…" })).toBeInTheDocument();
+    expect(await assets.findByText("正在导入素材包…")).toBeInTheDocument();
     expect(screen.getByRole("main", { name: "设置" })).toBe(settings);
     await act(async () => { finishImport(); });
     expect(await screen.findByText("导入完成：素材包 v19")).toBeInTheDocument();
@@ -489,8 +489,11 @@ describe("App active project restore", () => {
       options.resourcesInstalled = false;
       options.assetVersion = 18;
       await act(async () => menu.get("resource-manager-requested")?.());
+      const assets = within(await screen.findByRole("region", { name: "素材包" }));
+      await assets.findByText(/v18 → v19/);
+    } else {
+      await screen.findByText("需要更新素材包 v18 → v19");
     }
-    await screen.findByText("需要更新素材包 v18 → v19");
     expect(await revealSettings(user)).toBeDisabled();
     await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: "操作日志" })).toBeVisible();
