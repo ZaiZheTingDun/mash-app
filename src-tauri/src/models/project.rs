@@ -30,6 +30,9 @@ pub struct ProjectSlot {
     /// the support-select screen, party slots store it for future use.
     #[serde(default)]
     pub craft_essence_id: Option<u32>,
+    /// Tier actually assigned to this owned CE by a local formation preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owned_craft_essence_mlb: Option<bool>,
     /// Ordered allow-list used by ordinary support selection. Legacy
     /// projects only carry `craft_essence_id`; normalization migrates that
     /// value into this list. The UI and runner cap it at ten unique ids.
@@ -54,6 +57,7 @@ pub(crate) fn default_project_slots() -> Vec<ProjectSlot> {
         servant_id: None,
         servant_variant_key: None,
         craft_essence_id: None,
+        owned_craft_essence_mlb: None,
         craft_essence_ids: Vec::new(),
         craft_essence_multi_select: false,
         craft_essence_mlb_required: true,

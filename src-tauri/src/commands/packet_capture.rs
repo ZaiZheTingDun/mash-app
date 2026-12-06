@@ -148,6 +148,23 @@ pub(crate) async fn get_packet_capture_workspace(
 }
 
 #[tauri::command]
+pub(crate) async fn list_team_autofill_sources(
+    server: crate::ProfileState<Mutex<crate::Server>>,
+    history: crate::ProfileState<Arc<HistoryStore>>,
+    work: crate::ProfileState<ProfileWork>,
+) -> Result<Vec<packet_capture::AutofillSource>, String> {
+    let lease = work.reserve_io()?;
+    let server = *server.lock().unwrap();
+    let history = history.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
+        history.autofill_sources(server)
+    })
+    .await
+    .map_err(|error| format!("读取编队补全来源失败：{error}"))?
+}
+
+#[tauri::command]
 pub(crate) async fn select_packet_capture_record(
     record_id: String,
     history: crate::ProfileState<Arc<HistoryStore>>,

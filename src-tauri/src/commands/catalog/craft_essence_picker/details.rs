@@ -28,7 +28,7 @@ impl Bonus {
 }
 
 impl RegionBonuses {
-    pub(super) fn enrich_details(
+    pub(in crate::commands::catalog) fn enrich_details(
         &mut self,
         root: Option<&Path>,
         ce_id: u32,

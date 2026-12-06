@@ -140,7 +140,7 @@ pub(super) struct LoginResponse {
     pub(super) capture_id: String,
     pub(super) captured_at: u64,
     record_id: u64,
-    url: String,
+    pub(super) url: String,
     status_code: u16,
     byte_length: usize,
     format: String,
@@ -540,7 +540,7 @@ struct Body {
     encoding: String,
 }
 
-fn target_url(server: Server, raw: &str) -> Option<String> {
+pub(super) fn target_url(server: Server, raw: &str) -> Option<String> {
     let mut url = reqwest::Url::parse(raw).ok()?;
     let host = url.host_str()?;
     if url.scheme() != "https"

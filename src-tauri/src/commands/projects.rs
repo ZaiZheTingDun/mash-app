@@ -13,6 +13,7 @@ use std::sync::{Arc, MutexGuard};
 pub(crate) struct ProjectStoreLock {
     mutex: Mutex<()>,
     work: Arc<ProfileWork>,
+    autofill: Mutex<HashMap<String, autofill::Pending>>,
 }
 
 struct ProjectStoreGuard<'a> {
@@ -24,6 +25,7 @@ impl ProjectStoreLock {
     pub(crate) fn new(work: Arc<ProfileWork>) -> Self {
         Self {
             mutex: Mutex::new(()),
+            autofill: Mutex::new(HashMap::new()),
             work,
         }
     }
@@ -229,7 +231,7 @@ pub(crate) fn update_project(app: crate::ProfileApp, project: Project) -> Result
     let Some(index) = projects.iter().position(|item| item.id == project.id) else {
         return Err(format!("project not found: {}", project.id));
     };
-    projects[index] = normalize_project(project);
+    projects[index] = update_preserving_ce_tiers(&projects[index], project);
     let project = &mut projects[index];
     if project.support_grand_craft_essence_ids[1].is_some() {
         let server = *app.state::<Mutex<Server>>().lock().unwrap();
@@ -243,6 +245,17 @@ pub(crate) fn update_project(app: crate::ProfileApp, project: Project) -> Result
     }
     write_projects(&app, &projects)?;
     Ok(projects[index].clone())
+}
+
+fn update_preserving_ce_tiers(previous: &Project, project: Project) -> Project {
+    let mut next = normalize_project(project);
+    for slot in &mut next.slots {
+        slot.owned_craft_essence_mlb = previous.slots.iter()
+            .find(|old| slot.kind == "servant" && old.id == slot.id
+                && slot.craft_essence_id.is_some() && old.craft_essence_id == slot.craft_essence_id)
+            .and_then(|old| old.owned_craft_essence_mlb);
+    }
+    next
 }
 
 fn normalize_grand_bond_selection(project: &mut Project, allowed_id: Option<u32>) {
@@ -341,6 +354,7 @@ pub(crate) fn load_advanced_battle_scenes(
     load_advanced_battle_scenes_from_root(&profile_data_dir(&app), &project_id)
 }
 
+pub(crate) mod autofill;
 mod catalog;
 pub(crate) use catalog::*;
 

@@ -11,7 +11,9 @@ use std::{
 };
 
 mod cache;
+mod sources;
 use cache::RecordCache;
+pub(crate) use sources::AutofillSource;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +28,8 @@ pub(crate) struct CaptureHistoryEntry {
 pub(crate) struct CaptureRecord {
     entry: CaptureHistoryEntry,
     response: LoginResponse,
+    #[serde(skip)]
+    inventory: std::sync::OnceLock<Result<Arc<super::AccountInventory>, String>>,
 }
 
 impl CaptureRecord {
@@ -57,6 +61,8 @@ pub(crate) struct CaptureHistoryState {
 #[serde(rename_all = "camelCase")]
 struct HistoryIndex {
     version: u8,
+    #[serde(default)]
+    servers: std::collections::HashMap<String, crate::Server>,
     records: Vec<CaptureHistoryEntry>,
     // Commit removals before unlinking payloads. Interrupted cleanup can be retried
     // without rediscovering deleted records during a future startup.
@@ -67,6 +73,7 @@ impl Default for HistoryIndex {
     fn default() -> Self {
         Self {
             version: 1,
+            servers: Default::default(),
             records: Vec::new(),
             pending_deletions: Vec::new(),
         }
@@ -171,6 +178,7 @@ impl HistoryStore {
             if self.path(&record.entry.id)? != path {
                 return Err("抓包记录标识与文件不一致".into());
             }
+            sources::index_server(&mut index, &record);
             index.records.push(record.entry);
         }
         sort_entries(&mut index.records);
@@ -230,8 +238,53 @@ impl HistoryStore {
         if !inner.index.records.contains(&entry) {
             return Err("抓包记录已删除".into());
         }
+        if let Some(cached) = inner.cache.get(id) {
+            return Ok(cached);
+        }
         inner.cache.insert(record.clone());
         Ok(record)
+    }
+
+    /// Called from the preview command's blocking worker. The projection lives
+    /// with the bounded raw record and is discarded on eviction or deletion.
+    pub(crate) fn account_inventory(
+        &self,
+        id: &str,
+        server: crate::Server,
+    ) -> Result<Arc<super::AccountInventory>, String> {
+        let record = self.record(id)?;
+        if sources::login_server(&record.response.url) != Some(server) {
+            return Err("请选择当前服区的登录抓包".into());
+        }
+        let inventory = record
+            .inventory
+            .get_or_init(|| {
+                super::AccountInventory::parse(&record.response.body, server).map(Arc::new)
+            })
+            .clone()?;
+        if !self
+            .inner
+            .lock()
+            .unwrap()
+            .index
+            .records
+            .iter()
+            .any(|e| e.id == id)
+        {
+            return Err("抓包记录已删除".into());
+        }
+        Ok(inventory)
+    }
+
+    /// Keep a deletion from interleaving with the final project write.
+    pub(crate) fn with_autofill_record<T>(
+        &self, id: &str, write: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let inner = self.inner.lock().map_err(|e| e.to_string())?;
+        if !inner.index.records.iter().any(|e| e.id == id) {
+            return Err("抓包已删除，请切换记录并重新计算".into());
+        }
+        write()
     }
 
     fn view(&self, inner: &Inner) -> CaptureHistoryState {
@@ -253,11 +306,13 @@ impl HistoryStore {
                         serial: capture.serial.clone(),
                     },
                     response: response.clone(),
+                    inventory: Default::default(),
                 });
                 // Payload first, index second: an interrupted save never exposes
                 // an index entry whose complete response has not been persisted.
                 write_json_atomic(&self.path(&record.entry.id)?, record.as_ref(), "抓包记录")?;
                 let mut index = inner.index.clone();
+                sources::index_server(&mut index, &record);
                 index.records.insert(0, record.entry.clone());
                 sort_entries(&mut index.records);
                 self.save_index(&index)?;
@@ -286,6 +341,7 @@ impl HistoryStore {
             let removed: HashSet<_> = ids.iter().collect();
             let mut index = inner.index.clone();
             index.records.retain(|entry| !removed.contains(&entry.id));
+            index.servers.retain(|id, _| !removed.contains(id));
             index.pending_deletions = ids.clone();
             self.save_index(&index)?;
             inner.index = index;

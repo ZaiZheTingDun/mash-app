@@ -1,6 +1,7 @@
 mod adb;
 mod automation_error;
 mod battle_statistics;
+mod bond_team_autofill;
 mod commands;
 mod craft_essence_enhancement_runner;
 mod device_operation;
@@ -141,6 +142,9 @@ pub fn run() {
             commands::packet_capture::get_packet_capture_apps,
             commands::packet_capture::select_packet_capture_app,
             commands::packet_capture::get_packet_capture_workspace,
+            commands::packet_capture::list_team_autofill_sources,
+            commands::projects::autofill::preview_team_autofill,
+            commands::projects::autofill::apply_team_autofill,
             commands::packet_capture::select_packet_capture_record,
             commands::packet_capture::delete_packet_capture_record,
             commands::packet_capture::copy_packet_capture_response,

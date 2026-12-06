@@ -12,6 +12,10 @@ pub(crate) fn initialize_catalogs(assets_root: PathBuf) {
     invalidate_catalogs();
 }
 
+pub(crate) fn catalog_generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
+
 pub(crate) fn invalidate_catalogs() {
     GENERATION.fetch_add(1, Ordering::AcqRel);
 }

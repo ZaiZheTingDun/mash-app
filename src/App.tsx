@@ -1255,6 +1255,9 @@ function App({
             <Box className={`main-content-inner workspace-page ${view === "command" ? "command-stage" : "formation-stage"}`}>
               <PageHeader title={view === "command" ? "指令" : "编队"} english={view === "command" ? "COMMAND" : "FORMATION"} onBack={view === "command" ? handleBackToTeam : handleOpenHome} backLabel={view === "command" ? "返回队伍" : "主页"} backDisabled={view === "command" && commandBusy}>
               <ProjectBar
+                autofill={view === "team" && server ? { server, assetRevision: assetsRefreshKey, servants, craftEssences, openCapture: handleOpenPacketCapture,
+                  applied: (saved) => setProjects((current) => current.map((p) => p.id === saved.id ? saved : p)),
+                } : undefined}
                 beforeShare={beforeFormationShare}
                 onFormationImported={handleFormationImported}
                 headerStyle

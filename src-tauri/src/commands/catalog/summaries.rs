@@ -47,12 +47,21 @@ impl CraftEssenceSummary {
     }
 
     pub(super) fn display_name(&self, server: Server) -> &str {
-        let name = match server {
-            Server::Tw => self.name_tw.as_deref(),
-            Server::Jp | Server::Cn => self.name_cn.as_deref(),
-        };
-        name.map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&self.name)
+        ce_display_name(server, &self.name, self.name_cn.as_deref(), self.name_tw.as_deref())
     }
+}
+
+pub(super) fn ce_display_name<'a>(
+    server: Server,
+    original: &'a str,
+    cn: Option<&'a str>,
+    tw: Option<&'a str>,
+) -> &'a str {
+    let localized = match server {
+        Server::Tw => tw,
+        Server::Jp | Server::Cn => cn,
+    };
+    localized.map(str::trim).filter(|name| !name.is_empty()).unwrap_or(original)
 }
 
 #[derive(Clone, Deserialize)]
