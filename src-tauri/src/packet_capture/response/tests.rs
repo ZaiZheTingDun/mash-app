@@ -66,9 +66,9 @@ fn abandoning_a_failed_stop_invalidates_the_watcher_and_drains_its_current_poll(
     );
     drop(start);
     assert!(coordinator.begin_close());
+    let poll = store.begin_watch_poll(generation).unwrap();
     assert!(store.stop_using(|_| Err("设备离线".into())).is_err());
     assert!(!coordinator.is_drained());
-    let poll = store.begin_watch_poll(generation).unwrap();
 
     store.reset();
     assert!(coordinator.is_drained());
@@ -888,16 +888,45 @@ fn read_toplogin_cache_on_authorized_device() {
 }
 
 #[test]
-fn manual_stop_preserves_waiting_on_failure_and_supersedes_an_inflight_poll_on_success() {
+fn failed_manual_stop_keeps_the_device_retryable_and_does_not_resume_the_watcher() {
     let store = ResponseStore::default();
-    store.begin("device".into(), HashSet::new());
-    assert!(store
+    let generation = store.begin_session(
+        Server::Cn,
+        "device".into(),
+        Baseline::default(),
+        None,
+        false,
+        None,
+    );
+    let result = store.poll_using(
+        |_, _| {
+            assert!(store
+                .stop_using(|serial| {
+                    assert_eq!(serial, "device");
+                    Err("设备离线".into())
+                })
+                .is_err());
+            Ok(Some(complete_response()))
+        },
+        |_| panic!("a failed manual stop must not resume the old watcher"),
+    );
+    assert_eq!(result.phase, ResponsePhase::Error);
+    assert_eq!(result.serial.as_deref(), Some("device"));
+    assert!(result.message.contains("设备离线"));
+    assert!(store.watch_delay(generation).is_none());
+    store
         .stop_using(|serial| {
             assert_eq!(serial, "device");
-            Err("stop failed".into())
+            Ok(())
         })
-        .is_err());
-    assert_eq!(store.0.lock().unwrap().state.phase, ResponsePhase::Waiting);
+        .unwrap();
+    assert_eq!(store.snapshot().phase, ResponsePhase::Idle);
+}
+
+#[test]
+fn successful_manual_stop_supersedes_an_inflight_poll() {
+    let store = ResponseStore::default();
+    store.begin("device".into(), HashSet::new());
     let result = store.poll_using(
         |_, _| {
             store.stop_using(|_| Ok(())).unwrap();
@@ -908,6 +937,63 @@ fn manual_stop_preserves_waiting_on_failure_and_supersedes_an_inflight_poll_on_s
     assert_eq!(result.phase, ResponsePhase::Idle);
     assert!(result.response.is_none());
     assert_eq!(result.message, "抓包已停止");
+}
+
+#[cfg(unix)]
+#[test]
+fn retry_after_automatic_stop_failure_can_recover_without_the_reqable_api() {
+    use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator};
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let root = tempfile::tempdir().unwrap();
+    let adb = root.path().join("adb");
+    fs::write(
+        &adb,
+        r#"#!/bin/sh
+[ "$1" = '-s' ] && [ "$2" = 'original-device' ] || exit 1
+case "$3 $4" in
+  'forward tcp:0') exit 1 ;;
+  'shell am force-stop com.reqable.android') exit 0 ;;
+  'wait-for-device ') exit 0 ;;
+  'shell command -v pidof '*) echo MASH_REQABLE_STOPPED ;;
+  *) exit 1 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&adb, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let coordinator = DeviceOperationCoordinator::default();
+    let start = coordinator
+        .reserve(DeviceOperation::StartPacketCapture)
+        .unwrap();
+    start.bind_device("original-device").unwrap();
+    let store = ResponseStore::default();
+    store.begin_session(
+        Server::Cn,
+        "original-device".into(),
+        Baseline::default(),
+        None,
+        false,
+        Some(start.begin_capture_session().unwrap()),
+    );
+    drop(start);
+    let captured = store.poll_using(
+        |_, _| Ok(Some(complete_response())),
+        |_| Err("无法确认 Reqable 抓包已停止，请在设备上手动关闭抓包".into()),
+    );
+    assert_eq!(captured.phase, ResponsePhase::Error);
+    assert!(coordinator.require_idle().is_err());
+
+    super::super::stop_task(&adb, &coordinator, &store, &mut |_, _| {}).unwrap();
+
+    let recovered = store.snapshot();
+    assert_eq!(recovered.phase, ResponsePhase::Idle);
+    assert_eq!(
+        recovered.response.unwrap().body,
+        captured.response.unwrap().body
+    );
+    assert!(coordinator.require_idle().is_ok());
 }
 
 #[test]

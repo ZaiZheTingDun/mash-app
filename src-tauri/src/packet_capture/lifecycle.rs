@@ -12,7 +12,7 @@ pub(crate) fn stop_task(
     stop_using(
         coordinator,
         responses,
-        &mut |serial| super::stop::stop_interrupted_capture(adb_path, serial),
+        &mut |serial| super::stop::force_stop_reqable(adb_path, serial),
         &mut || responses.stop(adb_path),
         log,
     )

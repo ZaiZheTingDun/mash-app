@@ -262,7 +262,12 @@ impl ResponseStore {
 
     pub(crate) fn stop(&self, adb_path: &Path) -> Result<(), String> {
         self.stop_authenticated_using(|serial, key| {
-            super::stop::stop_capture(adb_path, serial, key)
+            super::stop::stop_capture(adb_path, serial, key).or_else(|api_error| {
+                // A manual stop can also finish a session whose control API is gone.
+                super::stop::force_stop_reqable(adb_path, serial).map_err(|adb_error| {
+                    format!("{api_error}；通过 ADB 关闭 Reqable 失败（{adb_error}），请检查设备连接后重试")
+                })
+            })
         })
     }
 
@@ -276,15 +281,19 @@ impl ResponseStore {
         stop: impl FnOnce(&str, Option<&str>) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut inner = self.0.lock().unwrap();
-        if let Some(serial) = inner.state.serial.as_ref().filter(|_| {
+        let target = inner.state.serial.as_ref().filter(|_| {
             matches!(
                 inner.state.phase,
                 ResponsePhase::Waiting | ResponsePhase::Error
             )
-        }) {
-            stop(serial, inner.api_key.as_deref())?;
-        }
+        });
+        let result = target.map_or(Ok(()), |serial| stop(serial, inner.api_key.as_deref()));
         inner.generation = inner.generation.wrapping_add(1);
+        if let Err(error) = result {
+            inner.state.phase = ResponsePhase::Error;
+            inner.state.message = format!("停止失败：{error}");
+            return Err(error);
+        }
         inner.state.phase = ResponsePhase::Idle;
         inner.state.message = "抓包已停止".into();
         inner.interrupted_stop_target = None;

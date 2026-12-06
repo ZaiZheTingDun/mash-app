@@ -250,7 +250,7 @@ describe("App active project restore", () => {
     expect(screen.getByRole("button", { name: "开始抽取" })).toBeEnabled();
   });
 
-  it("blocks settings, debug, resource-menu and back navigation until capture stops", async () => {
+  it.each(["抓包已停止", "无法确认 Reqable 抓包已停止，请在设备上手动关闭抓包"])("restores navigation after the capture stop attempt ends with %s", async message => {
     const menu = new Map<string, () => void>();
     vi.mocked(listen).mockImplementation(async (event, handler) => {
       menu.set(event, () => handler({ event, id: 0, payload: null } as Parameters<typeof handler>[0]));
@@ -265,7 +265,9 @@ describe("App active project restore", () => {
     vi.mocked(invoke).mockImplementation(async (command, args) => {
       if (command === "get_packet_capture_workspace") return workspace;
       if (command === "stop_packet_capture") {
-        workspace = { ...workspace, capture: { phase: "idle", serial: null, message: "抓包已停止", warnings: [], retryAfterMs: 1000 } };
+        const stopped = message === "抓包已停止";
+        workspace = { ...workspace, capture: { ...workspace.capture, phase: stopped ? "idle" : "error", serial: stopped ? null : "device", message } };
+        if (!stopped) throw message;
         return;
       }
       return appInvoke(command, args);
@@ -285,8 +287,10 @@ describe("App active project restore", () => {
     expect(screen.getByRole("main", { name: "抓包" })).toBeVisible();
     expect(screen.queryByText("资源管理")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "停止" }));
-    expect(await screen.findByText("抓包已停止")).toBeInTheDocument();
-    for (const name of ["返回", "CV 调试"]) expect(screen.getByRole("button", { name })).toBeEnabled();
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    await waitFor(() => {
+      for (const name of ["返回", "CV 调试"]) expect(screen.getByRole("button", { name })).toBeEnabled();
+    });
     expect(await revealSettings(user)).toBeEnabled();
     await user.keyboard("{Escape}");
     await act(async () => menu.get("resource-manager-requested")?.());
