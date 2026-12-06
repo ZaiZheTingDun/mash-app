@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import type { ComponentProps } from "react";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithTheme } from "../../../test/renderWithTheme";
 import { ProjectBar } from "../ProjectBar";
@@ -458,6 +459,67 @@ describe("ProjectBar", () => {
     await user.click(await screen.findByRole("menuitem", { name: /队伍设置/ }));
 
     expect(onOpenProjectSettings).toHaveBeenCalledOnce();
+  });
+
+  it("opens autofill under settings, changes records, confirms a form and applies only on request", async () => {
+    const user = userEvent.setup();
+    const saved = makeProject("p1", "项目甲");
+    const applied = vi.fn();
+    const slots = saved.slots.map((s, i) => ({
+      id: s.id, support: s.type === "support", servantId: i === 0 ? 1 : null, variant: null,
+      ceId: i === 0 ? 330 : null, mlb: i === 0 ? true : null, addedMember: false, addedCe: i === 0,
+      before: 0, after: i === 0 ? 1240000 : 0, note: null,
+    }));
+    const preview = { previewId: "new", before: 0, after: 1240000, beforeCost: 0, afterCost: 12, cap: 112,
+      slots, blockers: [], warnings: [], tiers: [], forms: [{ member: 1, options: [{ variant: "1:1", cost: 0 }] }] };
+    let finish!: (value: typeof preview) => void;
+    const slow = new Promise<typeof preview>((resolve) => { finish = resolve; });
+    vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      if (cmd === "list_team_autofill_sources") return ["latest","older"].map((id, i) => ({ id, server: "CN", capturedAt: 1700000000000 - i * 86400000 }));
+      if (cmd === "preview_team_autofill") return (args as {captureId: string}).captureId === "latest" ? slow : preview;
+      if (cmd === "apply_team_autofill") return saved;
+      return null;
+    });
+    renderProjectBar({ autofill: { server: "CN", assetRevision: 0, servants: [], craftEssences: [], openCapture: vi.fn(), applied } });
+    await user.click(screen.getByRole("button", { name: "队伍操作" }));
+    const settings = await screen.findByRole("menuitem", { name: "队伍设置" });
+    expect(settings.nextElementSibling).toHaveTextContent("自动补全");
+    await user.click(screen.getByRole("menuitem", { name: "自动补全" }));
+    expect(await screen.findByRole("combobox", { name: "登录抓包" })).toHaveValue("latest");
+    await user.selectOptions(screen.getByRole("combobox", { name: "登录抓包" }), "older");
+    const grid = await screen.findByLabelText("补全预览");
+    expect(grid.children).toHaveLength(6);
+    expect(grid.children[2]).toHaveTextContent("助战");
+    expect(within(grid).getAllByText("新增")).toHaveLength(1);
+    expect(grid.children[0]).toHaveTextContent("满破");
+    await act(async () => { finish({ ...preview, previewId: "stale" }); });
+    await user.selectOptions(screen.getByRole("combobox", { name: /出战形态/ }), "1:1");
+    expect(invoke).toHaveBeenCalledWith("preview_team_autofill", { projectId: "p1", captureId: "older", confirmations: { forms: { 1: "1:1" }, tiers: {} } });
+    expect(await screen.findByText("0 → 12")).toBeInTheDocument();
+    expect(screen.getByText("0 → 1.24")).toBeInTheDocument();
+    await user.click(screen.getByText("收益明细"));
+    expect(screen.getByText("收益明细").parentElement).toHaveAttribute("open");
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(applied).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "队伍操作" }));
+    await user.click(await screen.findByRole("menuitem", { name: "自动补全" }));
+    await user.selectOptions(await screen.findByRole("combobox", { name: "登录抓包" }), "older");
+    await screen.findByLabelText("补全预览");
+    await user.click(screen.getByRole("button", { name: "应用补全" }));
+    expect(invoke).toHaveBeenCalledWith("apply_team_autofill", { previewId: "new" });
+    expect(applied).toHaveBeenCalledWith(saved);
+  });
+
+  it("opens data capture when the current account has no compatible history", async () => {
+    const user = userEvent.setup();
+    const openCapture = vi.fn();
+    vi.mocked(invoke).mockResolvedValue([]);
+    renderProjectBar({ autofill: { server: "JP", assetRevision: 0, servants: [], craftEssences: [], openCapture, applied: vi.fn() } });
+    await user.click(screen.getByRole("button", { name: "队伍操作" }));
+    await user.click(await screen.findByRole("menuitem", { name: "自动补全" }));
+    expect(await screen.findByText(/没有可用的日服/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "前往数据抓包" }));
+    expect(openCapture).toHaveBeenCalledOnce();
   });
 
   it("disables team settings when no project is active", async () => {

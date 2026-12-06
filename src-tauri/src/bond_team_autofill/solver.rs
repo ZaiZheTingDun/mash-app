@@ -225,7 +225,13 @@ impl<'a> Search<'a> {
             .iter()
             .flatten()
             .copied()
-            .chain(self.seats.iter().flatten().copied())
+            .chain(
+                self.seats
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != self.input.support)
+                    .filter_map(|(_, m)| *m),
+            )
             .map(|m| {
                 let rate = if m.earning == BondState::Earning {
                     10000

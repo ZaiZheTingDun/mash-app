@@ -14,7 +14,7 @@ pub(crate) use portraits::*;
 
 pub(crate) mod autofill;
 mod data;
-pub(crate) use data::{initialize_catalogs, invalidate_catalogs};
+pub(crate) use data::{catalog_generation, initialize_catalogs, invalidate_catalogs};
 
 mod summaries;
 

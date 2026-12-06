@@ -19,8 +19,10 @@ struct Overrides<T> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PlannerServant {
+    #[serde(default)]
     pub id: u64,
     pub collection_no: u32,
+    #[serde(default)]
     pub class_name: String,
     #[serde(rename = "type")]
     pub kind: String,
@@ -50,7 +52,7 @@ impl PlannerServant {
         let mut choices = forms.to_vec();
         // No explicit form: consider every known override together with the base form.
         if choices.is_empty() {
-            choices.push(1);
+            choices.extend(1..=5);
             if let Some(c) = costs {
                 choices.extend(c.costume.keys().copied());
                 choices.extend(c.ascension.keys().map(|n| n + 1));
@@ -141,6 +143,7 @@ impl PlannerServant {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PlannerCe {
+    #[serde(default)]
     pub id: u64,
     pub collection_no: u32,
     pub cost: Option<u32>,
@@ -285,7 +288,17 @@ impl PlannerCe {
         mlb: bool,
         borrowed: bool,
     ) -> Option<(Equipment, bool)> {
-        let mut region = self.regions.get(&server)?.clone()?;
+        let Some(mut region) = self.regions.get(&server).cloned().flatten() else {
+            return Some((
+                Equipment {
+                    id: self.collection_no,
+                    mlb,
+                    cost: if borrowed { 0 } else { self.cost? },
+                    effects: vec![],
+                },
+                false,
+            ));
+        };
         region.enrich_details(root, self.collection_no, server, &HashMap::new());
         let tier = if mlb && region.bond_bonuses.iter().any(|b| b.limit_break == 4) {
             4
@@ -357,4 +370,31 @@ mod tests {
             assert_eq!(eq.effects[0].rate, expected);
         }
     }
+}
+
+#[derive(Deserialize)]
+struct RegionalVariants {
+    id: u32,
+    variants: Vec<VariantGroup>,
+}
+#[derive(Deserialize)]
+struct VariantGroup {
+    ids: Vec<u32>,
+}
+
+pub(crate) fn regional_forms(server: Server) -> Result<Arc<BTreeMap<u32, Vec<Vec<u32>>>>, String> {
+    static CN: CatalogCache<BTreeMap<u32, Vec<Vec<u32>>>> = CatalogCache::new();
+    static JP: CatalogCache<BTreeMap<u32, Vec<Vec<u32>>>> = CatalogCache::new();
+    let (cache, name) = match server {
+        Server::Cn => (&CN, "servants_variants_cn.json"),
+        Server::Jp => (&JP, "servants_variants.json"),
+        Server::Tw => return Err("暂无台服抓包来源".into()),
+    };
+    cache.get_or_try_init(|| {
+        let rows: Vec<RegionalVariants> = catalog_json(name)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.id, r.variants.into_iter().map(|v| v.ids).collect()))
+            .collect())
+    })
 }

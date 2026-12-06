@@ -365,3 +365,20 @@ fn benchmark_regional_inventory() {
         plan.pruned
     );
 }
+
+#[test]
+fn separate_borrowed_copy_of_owned_identity_cannot_reduce_the_score_ceiling() {
+    let mut input = empty();
+    input.slots[2].member = Some(Member {
+        earning: BondState::Capped,
+        ..member(2, 1)
+    });
+    input.members = vec![member(2, 1), member(3, 3)];
+    input.copies.push(gear(7, 500, 2));
+    let r = solve(&input);
+    assert_eq!(r.changes.iter().filter(|c| c.member.is_some()).count(), 2);
+    assert_eq!(
+        r.changes.iter().map(|c| c.after).sum::<u64>(),
+        2 * 10500 * 124
+    );
+}

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 mod account_inventory;
-pub(crate) use account_inventory::{AccountInventory, BondProgress};
+pub(crate) use account_inventory::AccountInventory;
 mod capture;
 mod certificate;
 mod client;

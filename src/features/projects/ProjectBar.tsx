@@ -33,6 +33,7 @@ import { FormationShareFeedback } from "./FormationShareFeedback";
 import { FormationShareInput } from "./FormationShareInput";
 import { useFormationShare } from "./useFormationShare";
 import { useFormationShareDraft } from "./useFormationShareDraft";
+import { BondAutofillDialog, type AutofillContext } from "./BondAutofillDialog";
 import { ProjectSelector } from "./ProjectSelector";
 
 interface ProjectBarProps {
@@ -59,6 +60,7 @@ interface ProjectBarProps {
   onReorderProjectGroups: (groupIds: string[]) => Promise<void>;
   onReorderProjectsInGroup: (groupId: string | null, projectIds: string[]) => Promise<void>;
   onOpenProjectSettings: () => void;
+  autofill?: AutofillContext;
   beforeShare?: (projectId: string) => Promise<void>;
   onFormationImported?: (project: Project) => void;
   onOpenHome?: () => void;
@@ -95,9 +97,11 @@ export function ProjectBar({
   onReorderProjectsInGroup,
   onOpenProjectSettings,
   onOpenHome,
+  autofill,
   beforeShare,
   onFormationImported,
 }: ProjectBarProps) {
+  const [autofillId, setAutofillId] = useState<string | null>(null);
   const [nameDialogMode, setNameDialogMode] = useState<NameDialogMode | null>(null);
   const [draftName, setDraftName] = useState("");
   const [draftAdvancedMode, setDraftAdvancedMode] = useState(false);
@@ -239,6 +243,9 @@ export function ProjectBar({
 
   return (
     <Box className={`project-bar${headerStyle ? " is-page-context" : ""}`}>
+      {autofill && activeProject && autofillId === activeProject.id && <BondAutofillDialog
+        key={activeProject.id + autofill.server} {...autofill} project={activeProject} beforeRead={beforeShare} close={() => setAutofillId(null)}
+      />}
       {onOpenHome && !headerStyle && (
         <Button type="button" variant="surface" color="gray" className="project-home-button" disabled={disabled} onClick={onOpenHome}>
           主页
@@ -290,6 +297,9 @@ export function ProjectBar({
                 <Text size="2">队伍设置</Text>
               </Flex>
             </DropdownMenu.Item>
+            {autofill && <DropdownMenu.Item disabled={disabled || !activeProject} onSelect={() => setAutofillId(activeProjectId)}>
+              自动补全
+            </DropdownMenu.Item>}
             <DropdownMenu.Item
               disabled={disabled || share.busy || !activeProject}
               onSelect={() => void share.share()}

@@ -25,6 +25,7 @@ export interface ProjectSlot {
   craftEssenceIds?: number[];
   craftEssenceMultiSelect?: boolean;
   craftEssenceMlbRequired?: boolean;
+  ownedCraftEssenceMlb?: boolean;
 }
 
 export type BattleRepeatMode = "single" | "infinite" | "count";

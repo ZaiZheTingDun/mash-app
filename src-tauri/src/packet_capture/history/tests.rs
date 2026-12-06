@@ -348,6 +348,10 @@ fn inventory_is_shared_by_concurrent_reads_and_follows_record_eviction_and_delet
     let reloaded = store.account_inventory(&id, Server::Jp).unwrap();
     assert!(!Arc::ptr_eq(&initial, &reloaded));
     assert_eq!(reloaded.cost_max, Some(113));
+    assert_eq!(store.with_autofill_record(&id, || Ok(42)).unwrap(), 42);
     store.delete(Some(&id)).unwrap();
+    let mut wrote = false;
+    assert!(store.with_autofill_record(&id, || { wrote = true; Ok(()) }).is_err());
+    assert!(!wrote);
     assert!(store.account_inventory(&id, Server::Jp).is_err());
 }

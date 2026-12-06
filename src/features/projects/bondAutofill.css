@@ -1,0 +1,6 @@
+.bond-team { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: var(--space-2); margin: var(--space-3) 0; }
+.bond-slot { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); padding: var(--space-2); background: var(--gray-a2); border: 1px solid var(--gray-a4); border-radius: var(--radius-2); overflow-wrap: anywhere; }
+.bond-field { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block: var(--space-2); font-size: var(--font-size-2); }
+.bond-field select { color: var(--gray-12); background: var(--color-panel-solid); border: 1px solid var(--gray-a6); border-radius: var(--radius-2); padding: var(--space-1) var(--space-2); font: inherit; }
+.bond-details { font-size: var(--font-size-2); }
+.bond-details summary { cursor: pointer; }

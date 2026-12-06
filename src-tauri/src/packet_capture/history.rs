@@ -274,6 +274,17 @@ impl HistoryStore {
         Ok(inventory)
     }
 
+    /// Keep a deletion from interleaving with the final project write.
+    pub(crate) fn with_autofill_record<T>(
+        &self, id: &str, write: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let inner = self.inner.lock().map_err(|e| e.to_string())?;
+        if !inner.index.records.iter().any(|e| e.id == id) {
+            return Err("抓包已删除，请切换记录并重新计算".into());
+        }
+        write()
+    }
+
     fn view(&self, inner: &Inner) -> CaptureHistoryState {
         CaptureHistoryState {
             records: inner.index.records.clone(),
