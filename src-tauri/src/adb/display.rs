@@ -223,6 +223,7 @@ esac
             device: Some("emulator-5554".into()),
             selected_serial: None,
             display_id: 0,
+            is_mumu: false,
             mumu_lookup: Default::default(),
             emulator_selection: Default::default(),
         };
@@ -272,6 +273,7 @@ esac
             device: Some("emulator-5554".into()),
             selected_serial: None,
             display_id: 2,
+            is_mumu: false,
             mumu_lookup: Default::default(),
             emulator_selection: Default::default(),
         };

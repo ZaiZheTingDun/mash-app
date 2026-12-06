@@ -101,7 +101,14 @@ pub(super) fn prepare_automation_session(
         configure(&mut sidecar)?;
 
         let frame_size = sidecar
-            .start_stream(&adb, &jar, STREAM_MAX_SIZE, STREAM_BIT_RATE, STREAM_MAX_FPS)
+            .start_stream(
+                app,
+                &adb,
+                &jar,
+                STREAM_MAX_SIZE,
+                STREAM_BIT_RATE,
+                STREAM_MAX_FPS,
+            )
             .map_err(|error| StartupError::stream(error.to_string()))?;
         validate_stream_resolution(app, &mut sidecar, &adb, frame_size)?;
 
