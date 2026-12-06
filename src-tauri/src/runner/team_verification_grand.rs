@@ -11,28 +11,21 @@ const SCREEN: &str = "TeamConfirm";
 const PAGE_WAIT: Duration = Duration::from_secs(3);
 const FRAME_POLL: Duration = Duration::from_millis(180);
 const CE_STRIP_Y: f64 = 0.665;
-const FORMATION_CLOSE_REGION: NormRect = NormRect {
-    x: 0.0,
-    y: 0.0,
-    w: 0.155,
-    h: 0.13,
-};
 
 #[derive(Default)]
 struct GrandCeReturn {
     cancelled_popup: bool,
-    closed_formation: bool,
 }
 
 enum ReturnPage {
     Popup(Option<Point>),
     Confirmation,
-    Formation(Option<Point>),
+    Formation,
     Unknown,
 }
 
 enum ReturnAction {
-    Tap(Point),
+    CancelPopup(Point),
     Restored,
     Wait,
 }
@@ -49,11 +42,7 @@ impl GrandCeReturn {
             ReturnPage::Confirmation => ReturnAction::Restored,
             ReturnPage::Popup(Some(cancel)) if !self.cancelled_popup => {
                 self.cancelled_popup = true;
-                ReturnAction::Tap(cancel)
-            }
-            ReturnPage::Formation(Some(close)) if !self.closed_formation => {
-                self.closed_formation = true;
-                ReturnAction::Tap(close)
+                ReturnAction::CancelPopup(cancel)
             }
             _ => ReturnAction::Wait,
         }
@@ -281,12 +270,12 @@ impl Runner {
             let page = self.grand_ce_return_page(image_path);
             match progress.observe(page) {
                 ReturnAction::Restored => return true,
-                ReturnAction::Tap(point) => {
+                ReturnAction::CancelPopup(point) => {
                     if self.is_cancelled() {
                         break;
                     }
                     if let Err(error) = self.try_tap_at(point) {
-                        self.emit_debug(SCREEN, &format!("关闭冠位礼装弹窗或编制页：{error}"));
+                        self.emit_debug(SCREEN, &format!("关闭冠位礼装弹窗：{error}"));
                     }
                     deadline = Instant::now() + PAGE_WAIT;
                 }
@@ -305,17 +294,9 @@ impl Runner {
         }
         match self.sidecar().detect(Some(image_path)) {
             Ok(Screen::TeamConfirm) => ReturnPage::Confirmation,
-            Ok(Screen::TeamChange) => ReturnPage::Formation(
-                self.sidecar()
-                    .find_element(
-                        Some(image_path),
-                        "button_close",
-                        FORMATION_CLOSE_REGION,
-                        0.8,
-                    )
-                    .ok()
-                    .flatten(),
-            ),
+            // A formation frame can arrive while confirmation already handles
+            // input. The upper-left Close and Back hitboxes overlap.
+            Ok(Screen::TeamChange) => ReturnPage::Formation,
             _ => ReturnPage::Unknown,
         }
     }

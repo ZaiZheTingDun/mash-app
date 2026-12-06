@@ -69,16 +69,15 @@ fn cannot_advance_to_the_next_member_after_page_recovery_failure_or_cancel() {
 }
 
 #[test]
-fn return_requires_a_recognized_safe_control_or_confirmation() {
+fn stale_formation_frame_after_cancel_does_not_authorize_another_tap() {
     let cancel = Point::new(0.344, 0.782);
-    let close = Point::new(0.07, 0.06);
     let mut direct = GrandCeReturn::default();
     assert!(matches!(
         direct.observe(ReturnPage::Popup(None)),
         ReturnAction::Wait
     ));
     assert!(
-        matches!(direct.observe(ReturnPage::Popup(Some(cancel))), ReturnAction::Tap(point) if point.x == cancel.x)
+        matches!(direct.observe(ReturnPage::Popup(Some(cancel))), ReturnAction::CancelPopup(point) if point.x == cancel.x)
     );
     assert!(matches!(
         direct.observe(ReturnPage::Popup(Some(cancel))),
@@ -91,22 +90,23 @@ fn return_requires_a_recognized_safe_control_or_confirmation() {
 
     let mut via_formation = GrandCeReturn::default();
     assert!(matches!(
+        via_formation.observe(ReturnPage::Formation),
+        ReturnAction::Wait
+    ));
+    assert!(matches!(
         via_formation.observe(ReturnPage::Popup(Some(cancel))),
-        ReturnAction::Tap(_)
+        ReturnAction::CancelPopup(_)
     ));
     assert!(matches!(
         via_formation.observe(ReturnPage::Unknown),
         ReturnAction::Wait
     ));
     assert!(matches!(
-        via_formation.observe(ReturnPage::Formation(None)),
+        via_formation.observe(ReturnPage::Formation),
         ReturnAction::Wait
     ));
-    assert!(
-        matches!(via_formation.observe(ReturnPage::Formation(Some(close))), ReturnAction::Tap(point) if point.x == close.x)
-    );
     assert!(matches!(
-        via_formation.observe(ReturnPage::Formation(Some(close))),
+        via_formation.observe(ReturnPage::Formation),
         ReturnAction::Wait
     ));
     assert!(matches!(
