@@ -223,12 +223,11 @@ export function ContentGrid({
     });
   };
 
-  const findOwnedGrandCe = (target: OwnedGrandCeTarget) => {
+  const ownedGrandCeId = (target: OwnedGrandCeTarget) => {
     const slot = activeProject?.slots.find((item) => item.id === target.slotId);
-    const id = target.position === "bondCraftEssence"
+    return target.position === "bondCraftEssence"
       ? slot?.ownedGrandBondCraftEssenceId
       : slot?.ownedGrandCraftEssenceId;
-    return craftEssences.find((ce) => ce.id === id);
   };
 
   const slotCraftEssences = (slotId: string) => {
@@ -279,13 +278,9 @@ export function ContentGrid({
   };
 
   const selectedForTarget = (
-    target: CeTarget | null
+    target: ManagedCeTarget | null
   ): CraftEssence[] => {
     if (!target) return [];
-    if (target.type === "ownedGrand") {
-      const ce = findOwnedGrandCe(target);
-      return ce ? [ce] : [];
-    }
     return target.type === "slot"
       ? slotCraftEssences(target.slotId)
       : supportGrandCraftEssenceGroups[target.index];
@@ -420,9 +415,10 @@ export function ContentGrid({
         )
         .map((s) => s.servant!.id)
       : undefined;
-  const cePickerDisabledIds = selectedForTarget(activeCeTarget)
-    .map((ce) => ce.id)
-    .filter((id) => id !== ceReplaceId);
+  const selectedCeIds = activeCeTarget?.type === "ownedGrand"
+    ? [ownedGrandCeId(activeCeTarget)]
+    : selectedForTarget(activeCeTarget).map((ce) => ce.id);
+  const cePickerDisabledIds = selectedCeIds.filter((id): id is number => id != null && id !== ceReplaceId);
   const managedCraftEssences = selectedForTarget(ceManageTarget);
 
   const leftSlots = displaySlots.slice(0, 3);
@@ -489,10 +485,14 @@ export function ContentGrid({
     const ownedServant = slot.type === "servant" ? slot.servant : null;
     const savedSlot = ownedServant ? activeProject?.slots.find((item) => item.id === slot.id) : null;
     const ownedGrandMode = savedSlot?.ownedGrandMode === true;
-    const ownedCeGroups = [slot.craftEssence, ...[
+    const ownedExtraCeIds = [
       savedSlot?.ownedGrandBondCraftEssenceId,
       savedSlot?.ownedGrandCraftEssenceId,
-    ].map((id) => craftEssences.find((ce) => ce.id === id))].map((ce) => ce ? [ce] : []);
+    ];
+    const ownedCeGroups = [
+      slot.craftEssence,
+      ...ownedExtraCeIds.map((id) => craftEssences.find((ce) => ce.id === id)),
+    ].map((ce) => ce ? [ce] : []);
     const ceTarget = { type: "slot", slotId: slot.id } as const;
     const targetForOwnedCe = (index: number, servantId: number): OwnedGrandCeTarget => ({
       type: "ownedGrand", slotId: slot.id, servantId,
@@ -528,6 +528,7 @@ export function ContentGrid({
       ownedGrand={ownedGrandMode && ownedServant ? {
         craftEssenceGroups: ownedCeGroups,
         cardSrcGroups: ownedCeGroups.map((group) => group.map((ce) => ceCardMap[ce.id])),
+        savedCraftEssenceIds: [null, ...ownedExtraCeIds],
         onSelect: (index) => openCePicker(
           index === 0 ? ceTarget : targetForOwnedCe(index, ownedServant.id), "single",
         ),

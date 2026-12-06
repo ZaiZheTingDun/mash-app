@@ -36,6 +36,7 @@ interface SortableSlotProps {
   ownedGrand?: {
     craftEssenceGroups: CraftEssence[][];
     cardSrcGroups: (string | null | undefined)[][];
+    savedCraftEssenceIds: readonly (number | null | undefined)[];
     onSelect: (index: number) => void;
     onClear: (index: number) => void;
   };

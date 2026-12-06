@@ -24,6 +24,7 @@ interface CraftEssenceOverlayProps {
 interface GrandCraftEssenceOverlayProps {
   craftEssenceGroups: CraftEssence[][];
   cardSrcGroups: (string | null | undefined)[][];
+  savedCraftEssenceIds?: readonly (number | null | undefined)[];
   mlbRequired?: SupportGrandCraftEssenceMlbRequired;
   mlbIconSrc?: string | null;
   grandBondCeMode?: SupportGrandBondCeMode;
@@ -182,6 +183,7 @@ export function CraftEssenceOverlay({
 export function GrandCraftEssenceOverlay({
   craftEssenceGroups,
   cardSrcGroups,
+  savedCraftEssenceIds,
   mlbRequired,
   mlbIconSrc,
   grandBondCeMode = "any",
@@ -202,6 +204,8 @@ export function GrandCraftEssenceOverlay({
         const craftEssence = craftEssences[0] ?? null;
         const cardSrc = cardSrcGroups[index]?.[0];
         const label = slotLabels?.[index] ?? `冠位礼装 ${index + 1}`;
+        const savedId = savedCraftEssenceIds?.[index];
+        const ceName = craftEssence?.name ?? (savedId != null ? `未识别 #${savedId}` : null);
         const isStack = craftEssences.length > 1;
         const visibleStackSize = Math.min(craftEssences.length, 4);
         const showCardImage =
@@ -210,14 +214,14 @@ export function GrandCraftEssenceOverlay({
         return (
           <div
             key={index}
-            className={`grand-ce-slot${craftEssence ? " filled" : " empty"}${isStack ? " stacked" : ""}`}
+            className={`grand-ce-slot${ceName != null ? " filled" : " empty"}${isStack ? " stacked" : ""}`}
             role="button"
             tabIndex={0}
             aria-label={
-              craftEssence
+              ceName != null
                 ? isStack
-                  ? `${label}：${craftEssence.name}等 ${craftEssences.length} 张`
-                  : `${label}：${craftEssence.name}`
+                  ? `${label}：${ceName}等 ${craftEssences.length} 张`
+                  : `${label}：${ceName}`
                 : `选择${label}`
             }
             onClick={(event) => {
@@ -266,37 +270,35 @@ export function GrandCraftEssenceOverlay({
               <span className="grand-ce-slot-scrim">
                 {!slotLabels && <span className="grand-ce-slot-index">{index + 1}</span>}
                 <span className="grand-ce-slot-label">
-                  {craftEssence?.name ?? slotLabels?.[index] ?? "选择礼装"}
+                  {ceName ?? slotLabels?.[index] ?? "选择礼装"}
                 </span>
               </span>
             )}
-            {craftEssence && (
-              <>
-                {onAdd && index !== 1 && craftEssences.length < 10 && (
-                  <button
-                    type="button"
-                    className="grand-ce-slot-add"
-                    aria-label={`新增${label}`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onAdd(index);
-                    }}
-                  >
-                    <PlusIcon width={10} height={10} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="grand-ce-slot-clear"
-                  aria-label={`清除${label}`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onClear(index);
-                  }}
-                >
-                  <Cross2Icon width={10} height={10} />
-                </button>
-              </>
+            {craftEssence && onAdd && index !== 1 && craftEssences.length < 10 && (
+              <button
+                type="button"
+                className="grand-ce-slot-add"
+                aria-label={`新增${label}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onAdd(index);
+                }}
+              >
+                <PlusIcon width={10} height={10} />
+              </button>
+            )}
+            {ceName != null && (
+              <button
+                type="button"
+                className="grand-ce-slot-clear"
+                aria-label={`清除${label}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onClear(index);
+                }}
+              >
+                <Cross2Icon width={10} height={10} />
+              </button>
             )}
             {craftEssence && mlbRequired?.[index] && (
               mlbIconSrc ? (

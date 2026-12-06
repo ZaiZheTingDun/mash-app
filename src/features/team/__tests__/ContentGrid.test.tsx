@@ -986,6 +986,42 @@ describe("ContentGrid", () => {
     expect(onUpdateOwnedGrandSlot).toHaveBeenCalledTimes(3);
   });
 
+  it("can clear either owned Grand CE after switching to a catalog without it", async () => {
+    const user = userEvent.setup();
+    const onUpdateOwnedGrandSlot = vi.fn().mockResolvedValue(undefined);
+    const slots = buildSlots();
+    slots[0] = { ...slots[0], servant: ALTRIA_SABER };
+    const project = {
+      ...PROJECT,
+      slots: PROJECT.slots.map((slot, index) => index === 0 ? {
+        ...slot, servantId: ALTRIA_SABER.id, ownedGrandMode: true,
+        ownedGrandBondCraftEssenceId: 2, ownedGrandCraftEssenceId: 2223,
+      } : slot),
+    };
+    const regionalCatalog: CraftEssence[] = [
+      ...CES, { id: 2223, rarity: 5, category: "normal", name: "固有时制御" },
+    ];
+    const grid = (catalog: CraftEssence[]) => <ContentGrid
+      servants={[ALTRIA_SABER]} craftEssences={catalog} slots={slots}
+      onSlotsChange={vi.fn()} onUpdateActiveProject={vi.fn()}
+      onUpdateOwnedGrandSlot={onUpdateOwnedGrandSlot} activeProject={project}
+    />;
+    const { container, rerender } = renderWithTheme(grid(regionalCatalog));
+    const owned = within(container.querySelector<HTMLElement>(".slot-card")!);
+    expect(owned.getByRole("button", { name: "羁绊礼装：Black Grail" })).toBeVisible();
+    expect(owned.getByRole("button", { name: "冠位礼装：固有时制御" })).toBeVisible();
+
+    rerender(grid(CES.slice(0, 1)));
+    expect(owned.getByRole("button", { name: "羁绊礼装：未识别 #2" })).toBeVisible();
+    expect(owned.getByRole("button", { name: "冠位礼装：未识别 #2223" })).toBeVisible();
+    await user.click(owned.getByRole("button", { name: "清除冠位礼装" }));
+    await user.click(owned.getByRole("button", { name: "清除羁绊礼装" }));
+    expect(onUpdateOwnedGrandSlot.mock.calls).toEqual([
+      ["p1", "slot-0", ALTRIA_SABER.id, { type: "grandCraftEssence", craftEssenceId: null }],
+      ["p1", "slot-0", ALTRIA_SABER.id, { type: "bondCraftEssence", craftEssenceId: null }],
+    ]);
+  });
+
   it("supports managed multi-select for grand CE slots 1 and 3 but keeps slot 2 single-select", async () => {
     const user = userEvent.setup();
     const onUpdateActiveProject = vi.fn();
