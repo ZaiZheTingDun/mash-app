@@ -484,7 +484,9 @@ impl Runner {
             command_card_candidate_ids(party_ids)
         };
 
-        let mut await_card_presentation = true;
+        let np_detection_mode = self.config.noble_phantasm_detection_mode;
+        let mut await_card_presentation =
+            should_wait_for_command_card_presentation(np_detection_mode);
         let cards = if recognize_command_cards {
             self.emit_attack(
                 &format!("指令卡候选从者: {:?}", candidate_ids),
@@ -649,7 +651,6 @@ impl Runner {
                 ),
             }
         }
-        let np_detection_mode = self.config.noble_phantasm_detection_mode;
         let recognize_noble_phantasms = self.current_attack_requires_np_recognition();
         let nps = if !recognize_noble_phantasms {
             self.battle.pre_attack_nps = None;

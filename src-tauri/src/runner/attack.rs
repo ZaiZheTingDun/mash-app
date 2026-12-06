@@ -136,6 +136,10 @@ pub(crate) fn command_cards_visible(cards: &[CommandCardMatch]) -> bool {
             .all(|card| card.suit.is_some() && card.icon_region.is_some())
 }
 
+pub(crate) fn should_wait_for_command_card_presentation(mode: NoblePhantasmDetectionMode) -> bool {
+    mode != NoblePhantasmDetectionMode::Card
+}
+
 /// Return only command cards that can currently act. Unable-to-act cards stay
 /// outside the priority pool and are considered only by the final positional
 /// fallback when fewer than three actionable picks exist.
