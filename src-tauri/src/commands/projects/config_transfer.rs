@@ -416,6 +416,36 @@ pub(crate) fn parse_config_import_from_bytes(
     Ok(ParsedConfigImport { valid, invalid })
 }
 
+#[cfg(test)]
+#[test]
+fn owned_grand_slots_round_trip_through_saved_projects_and_config_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("projects.json");
+    fs::write(&path, r#"[{"id":"team","name":"队伍","slots":[{"id":"owned","type":"servant","servantId":1,"craftEssenceId":10}]}]"#).unwrap();
+    let mut projects = read_projects_from_path(&path).unwrap();
+    let slot = &mut projects[0].slots[0];
+    assert!(!slot.owned_grand_mode);
+    assert_eq!(slot.owned_grand_bond_craft_essence_id, None);
+    assert_eq!(slot.owned_grand_craft_essence_id, None);
+    assert_eq!(slot.craft_essence_id, Some(10));
+
+    slot.owned_grand_mode = true;
+    slot.owned_grand_bond_craft_essence_id = Some(20);
+    slot.owned_grand_craft_essence_id = Some(30);
+    write_projects_to_path(&path, &projects).unwrap();
+    let package = export_package_for_project_ids(root, &["team".into()]).unwrap();
+    let zip = root.join("config.zip");
+    write_config_package_zip(&package, &zip).unwrap();
+    let imported = parse_config_import_from_bytes(&read_config_package_bytes(&zip).unwrap(), &[])
+        .unwrap();
+    let slot = &imported.valid[0].entry.project.slots[0];
+    assert!(slot.owned_grand_mode);
+    assert_eq!(slot.craft_essence_id, Some(10));
+    assert_eq!(slot.owned_grand_bond_craft_essence_id, Some(20));
+    assert_eq!(slot.owned_grand_craft_essence_id, Some(30));
+}
+
 pub(crate) fn unique_import_name(source_name: &str, existing_names: &[String]) -> String {
     let base = format!("{source_name}（导入）");
     if !existing_names.iter().any(|name| name == &base) {

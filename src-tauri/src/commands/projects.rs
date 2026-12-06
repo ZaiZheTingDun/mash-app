@@ -231,7 +231,7 @@ pub(crate) fn update_project(app: crate::ProfileApp, project: Project) -> Result
     let Some(index) = projects.iter().position(|item| item.id == project.id) else {
         return Err(format!("project not found: {}", project.id));
     };
-    projects[index] = update_preserving_ce_tiers(&projects[index], project);
+    projects[index] = update_preserving_slot_equipment(&projects[index], project);
     let project = &mut projects[index];
     if project.support_grand_craft_essence_ids[1].is_some() {
         let server = *app.state::<Mutex<Server>>().lock().unwrap();
@@ -247,13 +247,29 @@ pub(crate) fn update_project(app: crate::ProfileApp, project: Project) -> Result
     Ok(projects[index].clone())
 }
 
-fn update_preserving_ce_tiers(previous: &Project, project: Project) -> Project {
+fn update_preserving_slot_equipment(previous: &Project, project: Project) -> Project {
     let mut next = normalize_project(project);
     for slot in &mut next.slots {
-        slot.owned_craft_essence_mlb = previous.slots.iter()
-            .find(|old| slot.kind == "servant" && old.id == slot.id
-                && slot.craft_essence_id.is_some() && old.craft_essence_id == slot.craft_essence_id)
+        let previous_slot = previous.slots.iter().find(|old| old.id == slot.id);
+        slot.owned_craft_essence_mlb = previous_slot
+            .filter(|old| {
+                slot.kind == "servant"
+                    && slot.craft_essence_id.is_some()
+                    && old.craft_essence_id == slot.craft_essence_id
+            })
             .and_then(|old| old.owned_craft_essence_mlb);
+        // The per-slot command owns these fields. Whole-project writes can carry
+        // an older snapshot, for example when changing the order of the team.
+        if let Some(old) = previous_slot.filter(|old| {
+            slot.kind == "servant" && old.kind == "servant"
+                && old.servant_id == slot.servant_id && slot.servant_id.is_some()
+        }) {
+            slot.owned_grand_mode = old.owned_grand_mode;
+            slot.owned_grand_bond_craft_essence_id = old.owned_grand_bond_craft_essence_id;
+            slot.owned_grand_craft_essence_id = old.owned_grand_craft_essence_id;
+        } else {
+            slot.clear_owned_grand();
+        }
     }
     next
 }
@@ -380,7 +396,9 @@ pub(crate) use config_transfer::*;
 
 mod formation_share;
 mod import_commit;
+mod owned_grand;
 mod snapshots;
+pub(crate) use owned_grand::*;
 pub(crate) use snapshots::{read_config_snapshot, save_new_config};
 pub(crate) use formation_share::*;
 
@@ -429,6 +447,7 @@ pub(crate) fn clear_project_slot_servant(
     let is_support = slot.kind == "support";
     slot.servant_id = None;
     slot.servant_variant_key = None;
+    slot.clear_owned_grand();
     slot.craft_essence_id = None;
     slot.craft_essence_ids.clear();
     slot.craft_essence_multi_select = false;

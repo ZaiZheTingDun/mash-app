@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertDialog, Box, Button, Flex } from "@radix-ui/themes";
+import { AlertDialog, Box, Button, Flex, Text } from "@radix-ui/themes";
 import {
   DndContext,
   closestCenter,
@@ -34,6 +34,7 @@ import type { Servant } from "../../types/servant";
 import type { CraftEssence } from "../../types/craftEssence";
 import type {
   Project,
+  OwnedGrandSlotChange,
   SupportGrandBondCeMode,
   SupportGrandCraftEssenceIdLists,
   SupportGrandCraftEssenceIds,
@@ -48,6 +49,15 @@ import grandBondNpIconSrc from "../../../src-tauri/resources/images/icon_grand_b
 
 export type { SlotItem } from "./contentGridTypes";
 
+type ManagedCeTarget = { type: "slot"; slotId: string } | { type: "grand"; index: number };
+type OwnedGrandCeTarget = {
+  type: "ownedGrand";
+  slotId: string;
+  servantId: number;
+  position: "bondCraftEssence" | "grandCraftEssence";
+};
+type CeTarget = ManagedCeTarget | OwnedGrandCeTarget;
+
 interface ContentGridProps {
   servants: Servant[];
   craftEssences: CraftEssence[];
@@ -61,6 +71,9 @@ interface ContentGridProps {
   activeProject: Project | null;
   grandClassDefinitions?: GrandClassDefinition[];
   onUpdateActiveProject: (next: Project) => Promise<void> | void;
+  onUpdateOwnedGrandSlot: (
+    projectId: string, slotId: string, servantId: number, change: OwnedGrandSlotChange,
+  ) => Promise<void>;
 }
 
 export function ContentGrid({
@@ -71,31 +84,27 @@ export function ContentGrid({
   activeProject,
   grandClassDefinitions = [],
   onUpdateActiveProject,
+  onUpdateOwnedGrandSlot,
 }: ContentGridProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [activeSlotId, setActiveSlotId] = useState<string | null>(null);
   const [ceDialogOpen, setCeDialogOpen] = useState(false);
-  const [activeCeTarget, setActiveCeTarget] = useState<
-    { type: "slot"; slotId: string } | { type: "grand"; index: number } | null
-  >(null);
+  const [activeCeTarget, setActiveCeTarget] = useState<CeTarget | null>(null);
   const [cePickerMode, setCePickerMode] = useState<"single" | "add" | "replace">(
     "single"
   );
   const [ceReplaceId, setCeReplaceId] = useState<number | null>(null);
-  const [ceManageTarget, setCeManageTarget] = useState<
-    { type: "slot"; slotId: string } | { type: "grand"; index: number } | null
-  >(null);
+  const [ceManageTarget, setCeManageTarget] = useState<ManagedCeTarget | null>(null);
   const [ceManageOpen, setCeManageOpen] = useState(false);
   const [supportSettingsOpen, setSupportSettingsOpen] = useState(false);
 
   const [deleteTargetSlotId, setDeleteTargetSlotId] = useState<string | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  const [clearAllCeTarget, setClearAllCeTarget] = useState<
-    { type: "slot"; slotId: string } | { type: "grand"; index: number } | null
-  >(null);
+  const [clearAllCeTarget, setClearAllCeTarget] = useState<ManagedCeTarget | null>(null);
   const [clearAllCeConfirmOpen, setClearAllCeConfirmOpen] = useState(false);
   const [portraitSlotId, setPortraitSlotId] = useState<string | null>(null);
   const [portraitRefreshKey, setPortraitRefreshKey] = useState(0);
+  const [ownedGrandError, setOwnedGrandError] = useState<{ projectId: string; message: string } | null>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
@@ -137,6 +146,9 @@ export function ContentGrid({
       ),
       ...(activeProject?.supportGrandCraftEssenceIds ?? []),
       ...(activeProject?.supportGrandCraftEssenceIdLists ?? []).flat(),
+      ...(activeProject?.slots ?? []).flatMap((slot) => slot.ownedGrandMode
+        ? [slot.ownedGrandBondCraftEssenceId, slot.ownedGrandCraftEssenceId]
+        : []),
     ]
       .filter((id): id is number => id != null)
   );
@@ -156,7 +168,7 @@ export function ContentGrid({
   };
 
   const openCePicker = (
-    target: NonNullable<typeof activeCeTarget>,
+    target: CeTarget,
     mode: "single" | "add" | "replace",
     replaceId: number | null = null
   ) => {
@@ -200,6 +212,22 @@ export function ContentGrid({
       supportGrandCraftEssenceMlbRequired: supportGrandCeMlbRequired,
       supportGrandBondCeMode,
     });
+  };
+
+  const saveOwnedGrand = (slotId: string, servantId: number, change: OwnedGrandSlotChange) => {
+    if (!activeProject) return;
+    const projectId = activeProject.id;
+    setOwnedGrandError(null);
+    void onUpdateOwnedGrandSlot(projectId, slotId, servantId, change).catch((error: unknown) => {
+      setOwnedGrandError({ projectId, message: String(error) });
+    });
+  };
+
+  const ownedGrandCeId = (target: OwnedGrandCeTarget) => {
+    const slot = activeProject?.slots.find((item) => item.id === target.slotId);
+    return target.position === "bondCraftEssence"
+      ? slot?.ownedGrandBondCraftEssenceId
+      : slot?.ownedGrandCraftEssenceId;
   };
 
   const slotCraftEssences = (slotId: string) => {
@@ -250,7 +278,7 @@ export function ContentGrid({
   };
 
   const selectedForTarget = (
-    target: NonNullable<typeof activeCeTarget> | null
+    target: ManagedCeTarget | null
   ): CraftEssence[] => {
     if (!target) return [];
     return target.type === "slot"
@@ -259,7 +287,7 @@ export function ContentGrid({
   };
 
   const updateTargetCraftEssences = (
-    target: NonNullable<typeof activeCeTarget>,
+    target: ManagedCeTarget,
     selected: CraftEssence[]
   ) => {
     if (target.type === "slot") updateSlotCraftEssences(target.slotId, selected);
@@ -268,6 +296,12 @@ export function ContentGrid({
 
   const handleCeSelect = (ce: CraftEssence) => {
     if (!activeCeTarget) return;
+    if (activeCeTarget.type === "ownedGrand") {
+      saveOwnedGrand(activeCeTarget.slotId, activeCeTarget.servantId, {
+        type: activeCeTarget.position, craftEssenceId: ce.id,
+      });
+      return;
+    }
     const current = selectedForTarget(activeCeTarget);
     const next =
       cePickerMode === "add"
@@ -294,7 +328,7 @@ export function ContentGrid({
   };
 
   const handleCeMlbRequiredChange = (required: boolean) => {
-    if (!activeCeTarget) return;
+    if (!activeCeTarget || activeCeTarget.type === "ownedGrand") return;
     if (activeCeTarget.type === "slot") {
       onSlotsChange(
         slots.map((s) =>
@@ -366,8 +400,10 @@ export function ContentGrid({
       : activeCeSlot?.craftEssenceMlbRequired ?? true;
   const showCeMlbOption =
     activeCeTarget?.type === "grand" || activeCeSlot?.type === "support";
-  const showGrandBondOption =
+  const showSupportGrandBondOption =
     activeCeTarget?.type === "grand" && activeCeTarget.index === 1;
+  const showOwnedGrandBondOption =
+    activeCeTarget?.type === "ownedGrand" && activeCeTarget.position === "bondCraftEssence";
   const disabledIds: number[] | undefined =
     activeSlot && activeSlot.type !== "support"
       ? slots
@@ -379,9 +415,10 @@ export function ContentGrid({
         )
         .map((s) => s.servant!.id)
       : undefined;
-  const cePickerDisabledIds = selectedForTarget(activeCeTarget)
-    .map((ce) => ce.id)
-    .filter((id) => id !== ceReplaceId);
+  const selectedCeIds = activeCeTarget?.type === "ownedGrand"
+    ? [ownedGrandCeId(activeCeTarget)]
+    : selectedForTarget(activeCeTarget).map((ce) => ce.id);
+  const cePickerDisabledIds = selectedCeIds.filter((id): id is number => id != null && id !== ceReplaceId);
   const managedCraftEssences = selectedForTarget(ceManageTarget);
 
   const leftSlots = displaySlots.slice(0, 3);
@@ -444,8 +481,27 @@ export function ContentGrid({
     ? displaySlots.find((s) => s.id === portraitSlotId) ?? null
     : null;
 
-  const renderSlot = (slot: SlotItem) => (
-    <SortableSlot
+  const renderSlot = (slot: SlotItem) => {
+    const ownedServant = slot.type === "servant" ? slot.servant : null;
+    const savedSlot = ownedServant ? activeProject?.slots.find((item) => item.id === slot.id) : null;
+    const ownedGrandMode = savedSlot?.ownedGrandMode === true;
+    const ownedExtraCeIds = [
+      savedSlot?.ownedGrandBondCraftEssenceId,
+      savedSlot?.ownedGrandCraftEssenceId,
+    ];
+    const ownedCeGroups = [
+      slot.craftEssence,
+      ...ownedExtraCeIds.map((id) => craftEssences.find((ce) => ce.id === id)),
+    ].map((ce) => ce ? [ce] : []);
+    const ceTarget = { type: "slot", slotId: slot.id } as const;
+    const targetForOwnedCe = (index: number, servantId: number): OwnedGrandCeTarget => ({
+      type: "ownedGrand", slotId: slot.id, servantId,
+      position: index === 1 ? "bondCraftEssence" : "grandCraftEssence",
+    });
+    const toggleOwnedGrand = ownedServant && activeProject
+      ? () => saveOwnedGrand(slot.id, ownedServant.id, { type: "mode", enabled: !ownedGrandMode })
+      : undefined;
+    return <SortableSlot
       key={slot.id}
       slot={slot}
       slotIndex={displaySlots.findIndex(item => item.id === slot.id)}
@@ -469,6 +525,20 @@ export function ContentGrid({
       supportGrandCeCardSrcGroups={supportGrandCeCardSrcGroups}
       supportGrandCeMlbRequired={supportGrandCeMlbRequired}
       supportGrandBondCeMode={supportGrandBondCeMode}
+      ownedGrand={ownedGrandMode && ownedServant ? {
+        craftEssenceGroups: ownedCeGroups,
+        cardSrcGroups: ownedCeGroups.map((group) => group.map((ce) => ceCardMap[ce.id])),
+        savedCraftEssenceIds: [null, ...ownedExtraCeIds],
+        onSelect: (index) => openCePicker(
+          index === 0 ? ceTarget : targetForOwnedCe(index, ownedServant.id), "single",
+        ),
+        onClear: (index) => {
+          if (index === 0) handleCeClear(ceTarget);
+          else saveOwnedGrand(slot.id, ownedServant.id, {
+            type: targetForOwnedCe(index, ownedServant.id).position, craftEssenceId: null,
+          });
+        },
+      } : undefined}
       mlbIconSrc={mlbIconSrc}
       bondIconSrc={grandBondIconSrc}
       bondNpIconSrc={grandBondNpIconSrc}
@@ -483,7 +553,7 @@ export function ContentGrid({
       onCeAdd={() => openCePicker({ type: "slot", slotId: slot.id }, "add")}
       onCeManage={() => openCeManager({ type: "slot", slotId: slot.id })}
       onCeClear={() => handleCeClear({ type: "slot", slotId: slot.id })}
-      onGrandModeToggle={handleGrandModeToggle}
+      onGrandModeToggle={slot.type === "support" ? handleGrandModeToggle : toggleOwnedGrand}
       onGrandCeSelect={(index) =>
         openCePicker({ type: "grand", index }, "single")
       }
@@ -497,11 +567,14 @@ export function ContentGrid({
       onPortraitSettingsOpen={
         slot.servant ? () => handlePortraitSettingsOpen(slot) : undefined
       }
-    />
-  );
+    />;
+  };
 
   return (
     <>
+      {ownedGrandError && ownedGrandError.projectId === activeProject?.id && (
+        <Text as="p" size="2" color="red" role="alert">保存冠位设置失败：{ownedGrandError.message}</Text>
+      )}
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -540,13 +613,13 @@ export function ContentGrid({
         }}
         onSelect={handleCeSelect}
         craftEssences={craftEssences}
-        grandBondOnly={showGrandBondOption}
-        servantId={activeProject?.supportServantId ?? null}
+        grandBondOnly={showSupportGrandBondOption || showOwnedGrandBondOption}
+        servantId={activeCeTarget?.type === "ownedGrand" ? activeCeTarget.servantId : activeProject?.supportServantId ?? null}
         mlbRequired={activeCeTargetMlbRequired}
         onMlbRequiredChange={showCeMlbOption ? handleCeMlbRequiredChange : undefined}
         grandBondCeMode={supportGrandBondCeMode}
         onGrandBondCeModeChange={
-          showGrandBondOption ? handleGrandBondCeModeChange : undefined
+          showSupportGrandBondOption ? handleGrandBondCeModeChange : undefined
         }
         disabledIds={cePickerDisabledIds}
       />

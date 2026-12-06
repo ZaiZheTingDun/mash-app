@@ -120,6 +120,31 @@ fn future_formats_features_and_fields_are_never_silently_ignored() {
 }
 
 #[test]
+fn each_owned_grand_setting_requires_the_owned_grand_capability() {
+    let original = entry();
+    assert_eq!(envelope(&encode(&original).unwrap())["f"], json!([]));
+    for (field, setting) in [
+        ("ownedGrandMode", json!(true)),
+        ("ownedGrandBondCraftEssenceId", json!(20)),
+        ("ownedGrandCraftEssenceId", json!(2223)),
+    ] {
+        let mut input = original.clone();
+        input["project"]["slots"][0][field] = setting.clone();
+        let code = encode(&input).unwrap();
+        assert_eq!(
+            decode(&code).unwrap()["project"]["slots"][0][field],
+            setting
+        );
+        let mut value = envelope(&code);
+        assert_eq!(value["f"], json!([6]));
+        value["f"] = json!([]);
+        assert!(decode(&packet(&serde_json::to_vec(&value).unwrap()))
+            .unwrap_err()
+            .contains("功能声明"));
+    }
+}
+
+#[test]
 fn corruption_trailing_data_and_false_lengths_are_rejected() {
     let code = encode(&entry()).unwrap();
     let bytes = STANDARD.decode(code).unwrap();

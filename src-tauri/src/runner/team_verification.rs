@@ -153,15 +153,15 @@ pub(crate) fn build_team_check_targets(
                 })
                 .unwrap_or_default(),
         });
-        let is_grand = project.advanced_mode
-            && project.grand_servants.iter().any(|member| {
+        let is_grand = slot.owned_grand_mode
+            || (project.advanced_mode && project.grand_servants.iter().any(|member| {
                 !member.is_support
                     && member.servant_id == Some(id)
                     && match member.member_id.as_deref() {
                         Some(member_id) => member_id == slot.id,
                         None => member.slot_index == index as u32,
                     }
-            });
+            }));
         if let Some(ce_id) = slot.craft_essence_id.filter(|_| !is_grand) {
             let ces = craft_essences_for_server(server)?;
             targets.push(TeamCheckTarget {

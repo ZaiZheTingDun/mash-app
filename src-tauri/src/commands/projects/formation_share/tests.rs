@@ -8,7 +8,7 @@ fn fixture() -> ConfigExportEntry {
 #[test]
 fn fixed_v1_fixture_deserializes_into_current_models_and_reexports() {
     let entry = fixture();
-    let code = transport::encode(&serde_json::to_value(&entry).unwrap()).unwrap();
+    let code = code_from_entry(&entry).unwrap();
     let restored = decode_entry(&code).unwrap();
     assert_eq!(restored.project.name, entry.project.name);
     assert_eq!(
@@ -18,12 +18,60 @@ fn fixed_v1_fixture_deserializes_into_current_models_and_reexports() {
     assert_eq!(restored.project.slots.len(), 6);
     assert_eq!(restored.project.slots[2].kind, "support");
     assert_eq!(restored.project.support_servant_id, Some(309));
+    for slot in &restored.project.slots {
+        assert!(!slot.owned_grand_mode);
+        assert_eq!(slot.owned_grand_bond_craft_essence_id, None);
+        assert_eq!(slot.owned_grand_craft_essence_id, None);
+    }
     assert!(matches!(
         restored.project.repeat_mode,
         Some(ProjectRepeatMode::Single)
     ));
     assert!(!restored.project.repeat_mission);
     assert!(restored.project.ap_recovery_items.is_empty());
+}
+
+#[test]
+fn share_code_import_preserves_owned_grand_settings_from_the_saved_project() {
+    for (enabled, bond_ce, grand_ce) in [
+        (true, Some(20), Some(2223)),
+        (false, Some(20), Some(2223)),
+        (true, None, None),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut entry = fixture();
+        let slot = &mut entry.project.slots[0];
+        slot.craft_essence_id = Some(10);
+        slot.owned_grand_mode = enabled;
+        slot.owned_grand_bond_craft_essence_id = bond_ce;
+        slot.owned_grand_craft_essence_id = grand_ce;
+        let projects_path = root.join("projects.json");
+        write_projects_to_path(&projects_path, &[entry.project.clone()]).unwrap();
+
+        let snapshot = snapshot_from_root(root, &entry.project.id).unwrap();
+        let code = code_from_entry(&snapshot).unwrap();
+        let mut pending = HashMap::from([(
+            "token".into(),
+            PendingPreview {
+                expires_at: Instant::now() + PREVIEW_LIFETIME,
+                entry: decode_entry(&code).unwrap(),
+            },
+        )]);
+        let imported =
+            import_preview_from_root(root, &mut pending, "token", "导入冠位队伍".into(), None)
+                .unwrap();
+        let saved = read_projects_from_path(&projects_path).unwrap();
+        let project = saved
+            .iter()
+            .find(|project| project.id == imported.id)
+            .unwrap();
+        let slot = &project.slots[0];
+        assert_eq!(slot.craft_essence_id, Some(10));
+        assert_eq!(slot.owned_grand_mode, enabled);
+        assert_eq!(slot.owned_grand_bond_craft_essence_id, bond_ce);
+        assert_eq!(slot.owned_grand_craft_essence_id, grand_ce);
+    }
 }
 
 #[test]

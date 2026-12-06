@@ -122,6 +122,26 @@ fn only_grand_members_ce_is_excluded() {
 }
 
 #[test]
+fn owned_grand_mode_verifies_only_servant_identity_with_three_configured_ces() {
+    let mut project = project();
+    project.slots[0].servant_id = Some(1);
+    project.slots[0].craft_essence_id = Some(1);
+    project.slots[0].owned_grand_mode = true;
+    project.slots[0].owned_grand_bond_craft_essence_id = Some(2);
+    project.slots[0].owned_grand_craft_essence_id = Some(3);
+
+    let targets = build_team_check_targets(&project, None, None, Server::Jp).unwrap();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].slot_index, 0);
+    assert_eq!(targets[0].kind, TeamCheckKind::Servant);
+
+    project.slots[0].owned_grand_mode = false;
+    let targets = build_team_check_targets(&project, None, None, Server::Jp).unwrap();
+    assert_eq!(targets.len(), 2);
+    assert_eq!(targets[1].kind, TeamCheckKind::CraftEssence);
+}
+
+#[test]
 fn accepts_all_ascensions_and_costumes_and_resolves_configured_ce() {
     let dir = tempfile::tempdir().unwrap();
     let servant_dir = dir.path().join("1");

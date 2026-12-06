@@ -31,6 +31,9 @@ fn fixture(
 fn preview_and_application_keep_stable_slots_and_bind_to_the_inputs() {
     let (inv, catalog, mut p, forms) = fixture(Some(7));
     p.slots[3].servant_id = Some(2);
+    p.slots[3].owned_grand_mode = true;
+    p.slots[3].owned_grand_bond_craft_essence_id = Some(20);
+    p.slots[3].owned_grand_craft_essence_id = Some(30);
     let slot_id = p.slots[3].id.clone();
     let adapter = Materials {
         inventory: &inv,
@@ -79,6 +82,9 @@ fn preview_and_application_keep_stable_slots_and_bind_to_the_inputs() {
     assert_eq!(p.name, "改名");
     assert_eq!(p.slots[3].id, slot_id);
     assert_eq!(p.slots[3].servant_id, Some(2));
+    assert!(p.slots[3].owned_grand_mode);
+    assert_eq!(p.slots[3].owned_grand_bond_craft_essence_id, Some(20));
+    assert_eq!(p.slots[3].owned_grand_craft_essence_id, Some(30));
     assert!(p
         .slots
         .iter()
@@ -336,14 +342,14 @@ fn owned_tier_follows_slot_identity_until_equipment_is_changed() {
     let mut moved = p.clone();
     moved.slots.swap(0, 3);
     moved.slots[3].owned_craft_essence_mlb = None;
-    let moved = super::super::update_preserving_ce_tiers(&p, moved);
+    let moved = super::super::update_preserving_slot_equipment(&p, moved);
     assert_eq!(moved.slots[3].owned_craft_essence_mlb, Some(false));
     for id in [Some(18), None] {
         let mut next = moved.clone();
         next.slots[3].craft_essence_id = id;
         next.slots[3].craft_essence_ids = id.into_iter().collect();
         assert_eq!(
-            super::super::update_preserving_ce_tiers(&moved, next).slots[3].owned_craft_essence_mlb,
+            super::super::update_preserving_slot_equipment(&moved, next).slots[3].owned_craft_essence_mlb,
             None
         );
     }
