@@ -129,18 +129,16 @@ fn report_identifies_the_actual_column_and_keeps_mismatch_distinct_from_unknown(
             },
         ],
     );
-    assert_eq!(issues.len(), 3);
+    assert_eq!(issues.len(), 2);
     assert!(issues.iter().all(|issue| issue.slot_index == Some(3)));
     assert_eq!(issues[0].grand_ce_slot, Some(GrandCeSlot::Normal));
     assert_eq!(issues[0].expected_name, "2052");
     assert!(issues[0].reason.starts_with("已确认不符"));
-    assert_eq!(issues[1].grand_ce_slot, Some(GrandCeSlot::Bond));
-    assert_eq!(issues[1].expected_name, "空位");
+    assert_eq!(issues[1].grand_ce_slot, Some(GrandCeSlot::RewardBonus));
     assert!(issues[1].reason.starts_with("无法验证"));
-    assert_eq!(issues[2].grand_ce_slot, Some(GrandCeSlot::RewardBonus));
-    assert!(issues[2].reason.contains("缺少礼装识别图片"));
+    assert!(issues[1].reason.contains("缺少礼装识别图片"));
     assert_eq!(
-        serde_json::to_value(&issues[2]).unwrap()["grandCeSlot"],
+        serde_json::to_value(&issues[1]).unwrap()["grandCeSlot"],
         "rewardBonus"
     );
     assert!(grand_ce_issues(
@@ -155,7 +153,7 @@ fn report_identifies_the_actual_column_and_keeps_mismatch_distinct_from_unknown(
 }
 
 #[test]
-fn recognized_empty_only_passes_when_the_same_slot_is_configured_empty() {
+fn recognized_empty_is_a_mismatch_for_a_configured_ce() {
     let target = member(3);
     let issues = grand_ce_issues(
         &target,
@@ -168,6 +166,31 @@ fn recognized_empty_only_passes_when_the_same_slot_is_configured_empty() {
     assert_eq!(issues.len(), 1);
     assert_eq!(issues[0].grand_ce_slot, Some(GrandCeSlot::Normal));
     assert_eq!(issues[0].reason, "已确认不符：该位置为空");
+}
+
+#[test]
+fn unconfigured_grand_ce_slot_ignores_all_game_states() {
+    let target = member(3);
+    for ignored in [
+        observation(GrandCeArtwork::Occupied, None),
+        observation(GrandCeArtwork::MatchedArtwork, Some(2052)),
+        observation(GrandCeArtwork::Empty, None),
+        observation(GrandCeArtwork::Unknown, None),
+    ] {
+        let slots = [
+            observation(GrandCeArtwork::MatchedArtwork, Some(2052)),
+            ignored,
+            observation(GrandCeArtwork::MatchedArtwork, Some(910)),
+        ];
+        assert!(grand_ce_popup_ready(&target, &slots));
+        assert!(grand_ce_issues(&target, &slots).is_empty());
+    }
+    let slots = [
+        observation(GrandCeArtwork::Unknown, None),
+        observation(GrandCeArtwork::Occupied, None),
+        observation(GrandCeArtwork::MatchedArtwork, Some(910)),
+    ];
+    assert!(!grand_ce_popup_ready(&target, &slots));
 }
 
 #[test]

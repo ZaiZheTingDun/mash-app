@@ -184,16 +184,17 @@ pub(crate) fn build_team_check_targets(
                 })
                 .unwrap_or_default(),
         });
-        if slot.owned_grand_mode && server == Server::Cn {
+        let grand_ce_ids = [
+            slot.craft_essence_id,
+            slot.owned_grand_bond_craft_essence_id,
+            slot.owned_grand_craft_essence_id,
+        ];
+        if slot.owned_grand_mode && server == Server::Cn && grand_ce_ids.iter().any(Option::is_some)
+        {
             let ces = craft_essences_for_server(server).ok();
             owned_grand.push(OwnedGrandCheckTarget {
                 slot_index: index as u32,
-                slots: [
-                    slot.craft_essence_id,
-                    slot.owned_grand_bond_craft_essence_id,
-                    slot.owned_grand_craft_essence_id,
-                ]
-                .map(|id| GrandCeExpectation {
+                slots: grand_ce_ids.map(|id| GrandCeExpectation {
                     id,
                     name: id.map_or_else(
                         || "空位".to_string(),

@@ -64,23 +64,28 @@ fn mystic_code_accepts_an_available_match_even_if_the_other_icon_fails() {
 }
 
 #[test]
-fn empty_and_support_slots_skip_the_entire_slot() {
+fn empty_and_support_slots_are_skipped_and_unconfigured_ordinary_ce_is_ignored() {
     let mut project = project();
     project.slots[0].craft_essence_id = Some(1);
     project.slots[2].servant_id = Some(1);
     project.slots[2].craft_essence_id = Some(1);
-    assert!(build_team_check_targets(&project, None, None, Server::Jp)
-        .unwrap()
-        .formation
-        .is_empty());
+    for server in [Server::Cn, Server::Jp] {
+        assert!(build_team_check_targets(&project, None, None, server)
+            .unwrap()
+            .formation
+            .is_empty());
+    }
     project.slots[4].servant_id = Some(1);
-    let targets = build_team_check_targets(&project, None, None, Server::Jp)
-        .unwrap()
-        .formation;
-    assert_eq!(targets.len(), 1);
-    assert_eq!(targets[0].slot_index, 4);
-    assert_eq!(targets[0].kind, TeamCheckKind::Servant);
-    assert!(targets[0].template_paths.is_empty());
+    for server in [Server::Cn, Server::Jp] {
+        let plan = build_team_check_targets(&project, None, None, server).unwrap();
+        assert!(plan.owned_grand.is_empty());
+        let [target] = plan.formation.as_slice() else {
+            panic!("expected only the configured servant target");
+        };
+        assert_eq!(target.slot_index, 4);
+        assert_eq!(target.kind, TeamCheckKind::Servant);
+        assert!(target.template_paths.is_empty());
+    }
 }
 
 #[test]
@@ -153,7 +158,7 @@ fn owned_grand_mode_verifies_only_servant_identity_with_three_configured_ces() {
 }
 
 #[test]
-fn cn_owned_grand_verifies_the_saved_ce_in_each_position_including_empty() {
+fn cn_owned_grand_preserves_the_positions_of_configured_ces() {
     let mut project = project();
     let slot = &mut project.slots[3];
     slot.servant_id = Some(1);
@@ -180,6 +185,19 @@ fn cn_owned_grand_verifies_the_saved_ce_in_each_position_including_empty() {
     assert_eq!(member.slots[0].template_path.as_ref(), Some(&card));
     assert_eq!(member.slots[1].name, "空位");
     assert!(member.slots[2].template_path.is_none());
+}
+
+#[test]
+fn cn_owned_grand_skips_popup_when_all_ce_slots_are_unconfigured() {
+    let mut project = project();
+    project.slots[3].servant_id = Some(1);
+    project.slots[3].owned_grand_mode = true;
+
+    let plan = build_team_check_targets(&project, None, None, Server::Cn).unwrap();
+    assert!(plan.owned_grand.is_empty());
+    assert_eq!(plan.formation.len(), 1);
+    assert_eq!(plan.formation[0].slot_index, 3);
+    assert_eq!(plan.formation[0].kind, TeamCheckKind::Servant);
 }
 
 #[test]

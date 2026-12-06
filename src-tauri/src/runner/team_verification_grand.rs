@@ -77,19 +77,24 @@ fn grand_ce_reason(
     observation: &GrandCeObservation,
 ) -> Option<&'static str> {
     use GrandCeArtwork::*;
+    let expected_id = expected.id?;
     if !observation.template_available {
         return Some("无法验证：缺少礼装识别图片，请更新资源");
     }
-    match (expected.id, observation.observed) {
-        (None, Empty) => None,
-        (Some(id), MatchedArtwork) if observation.matched_id == Some(id) => None,
-        (None, MatchedArtwork | Occupied | DifferentArtwork) => {
-            Some("已确认不符：该位置已装备礼装")
-        }
-        (Some(_), Empty) => Some("已确认不符：该位置为空"),
-        (Some(_), MatchedArtwork | DifferentArtwork) => Some("已确认不符：该位置装备了其他礼装"),
+    match observation.observed {
+        MatchedArtwork if observation.matched_id == Some(expected_id) => None,
+        Empty => Some("已确认不符：该位置为空"),
+        MatchedArtwork | DifferentArtwork => Some("已确认不符：该位置装备了其他礼装"),
         _ => Some("无法验证：该位置的礼装画面无法可靠识别"),
     }
+}
+
+fn grand_ce_popup_ready(member: &OwnedGrandCheckTarget, slots: &[GrandCeObservation; 3]) -> bool {
+    member.slots.iter().zip(slots).all(|(expected, slot)| {
+        expected.id.is_none()
+            || !slot.template_available
+            || slot.observed != GrandCeArtwork::Unknown
+    })
 }
 
 fn grand_ce_issues(
@@ -244,9 +249,7 @@ impl Runner {
                 Ok(OwnedGrandCeFrame {
                     slots: Some(slots), ..
                 }) => {
-                    if slots.iter().all(|slot| {
-                        !slot.template_available || slot.observed != GrandCeArtwork::Unknown
-                    }) {
+                    if grand_ce_popup_ready(member, &slots) {
                         return Ok(slots);
                     }
                     last_slots = Some(slots);
