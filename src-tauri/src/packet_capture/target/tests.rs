@@ -262,6 +262,40 @@ fn discovery_filters_foreign_servers_and_deduplicates_package_names() {
 }
 
 #[test]
+fn taiwan_capture_rejects_discovery_and_saved_targets_before_device_io() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("clients.json");
+    let package_name = "com.xiaomeng.fategrandorder";
+    std::fs::write(
+        &path,
+        serde_json::json!([{
+            "server": "TW", "serial": "device", "packageName": package_name
+        }])
+        .to_string(),
+    )
+    .unwrap();
+    let store = CaptureTargetStore::new(path);
+    let mut run = |_: &[&str]| panic!("unsupported server must not touch the device");
+    assert!(!matches_server(Server::Tw, package_name));
+    assert_eq!(
+        store.list_using(Server::Tw, None, &mut run).unwrap_err(),
+        "台服暂不支持抓包"
+    );
+    assert_eq!(
+        store
+            .select_using(Server::Tw, None, "device", package_name, &mut run)
+            .unwrap_err(),
+        "台服暂不支持抓包"
+    );
+    assert_eq!(
+        store
+            .resolve_using(Server::Tw, None, None, &mut run)
+            .unwrap_err(),
+        "台服暂不支持抓包"
+    );
+}
+
+#[test]
 fn saved_choices_survive_restart_and_remain_scoped_to_device_and_server() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("packet-capture/clients.json");

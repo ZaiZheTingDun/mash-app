@@ -1142,7 +1142,7 @@ function App({
           {/* Keep task pages subscribed to runtime events while settings cover them. */}
           <Box style={{ display: settingsOpen ? "none" : "contents" }}>
           {view === "packetCapture" ? (
-            <PacketCapturePage onBack={handleOpenHome} onNavigationLockChange={handlePacketCaptureNavigationLockChange} />
+            <PacketCapturePage server={server} onBack={handleOpenHome} onNavigationLockChange={handlePacketCaptureNavigationLockChange} />
           ) : !setupReady ? (
             !settingsOpen && <SetupPage onReady={handleSetupReady} onExitBlockedChange={handleResourcesNavigationLockChange} />
           ) : view === "home" ? (
