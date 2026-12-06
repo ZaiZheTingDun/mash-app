@@ -51,6 +51,18 @@ def test_taiwan_screen_routing(frame, screen, width):
     assert cv._detect_screen(image)["screen"] == screen
 
 
+@pytest.mark.parametrize("width", [1920, 2560])
+def test_taiwan_friend_request_action_finds_the_apply_button(width):
+    image = cv2.imread(str(FRAMES / "settlement5.jpg"))
+    assert image is not None
+    if width != image.shape[1]:
+        image = cv2.resize(image, (width, width * 9 // 16), interpolation=cv2.INTER_CUBIC)
+    button = cv._find_element_by_name(image, "BattleResultFriendRequest", "friend_request")
+    assert button["found"]
+    assert 0.70 < button["x"] < 0.79
+    assert 0.82 < button["y"] < 0.89
+
+
 def test_support_confirmation_buttons_anchor_multiple_taiwan_rows():
     image = cv2.imread(str(FRAMES / "support.jpg"))
     assert image is not None

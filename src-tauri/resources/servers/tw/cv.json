@@ -322,7 +322,19 @@
       },
       "variants": {
         "main": {
-          "elements": {}
+          "elements": {
+            "friend_request": {
+              "template": "battle-result/text_battle_result_friend_request",
+              "region": {
+                "x": 0.6135,
+                "y": 0.8148,
+                "w": 0.2635,
+                "h": 0.0926
+              },
+              "threshold": 0.84,
+              "templateReferenceWidth": 1920
+            }
+          }
         }
       }
     },

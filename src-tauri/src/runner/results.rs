@@ -26,14 +26,6 @@ pub(crate) const BATTLE_RESULT_LOOT_NEXT: Point = Point::new(0.874, 0.890);
 /// after using a non-friend support.
 pub(crate) const BATTLE_RESULT_FRIEND_SKIP: Point = Point::new(0.254, 0.854);
 pub(crate) const BATTLE_RESULT_FRIEND_REQUEST: Point = Point::new(0.746, 0.854);
-const BATTLE_RESULT_FRIEND_REQUEST_TEMPLATE: &str =
-    "battle-result/text_battle_result_friend_request";
-const BATTLE_RESULT_FRIEND_REQUEST_REGION: NormRect = NormRect {
-    x: 0.62,
-    y: 0.806,
-    w: 0.157,
-    h: 0.095,
-};
 /// "Continue / Repeat" button on the final continue page — taps this when
 /// `RunConfig::repeat_mission` is true.
 pub(crate) const BATTLE_RESULT_CONTINUE_REPEAT: Point = Point::new(0.657, 0.809);
