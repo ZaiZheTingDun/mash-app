@@ -4,7 +4,6 @@
 //! before the quest enters battle automation.
 
 use super::team_verification::{TeamArtworkLoadGate, TeamArtworkLoadWait, TEAM_ARTWORK_LOAD_POLL};
-use super::team_verification_grand::restore_grand_ce_issue;
 use super::*;
 
 /// Normalized location of the Master outfit icon on the TeamConfirm page.
@@ -75,10 +74,9 @@ impl Runner {
                 return Ok(());
             }
             if let Some(slot) = manual_recovery.take() {
-                if !self.team_confirmation_visible() {
-                    self.wait_for_team_verification(vec![restore_grand_ce_issue(slot)]);
-                    manual_recovery = Some(slot);
-                    continue;
+                self.wait_for_grand_ce_confirmation(Some(slot));
+                if self.is_cancelled() {
+                    return Ok(());
                 }
             }
             // Static checks use one frame. The owned-grand popup flow takes
@@ -152,7 +150,7 @@ impl Runner {
         }
     }
 
-    fn team_confirmation_visible(&mut self) -> bool {
+    pub(super) fn team_confirmation_visible(&mut self) -> bool {
         let Ok(snapshot) = self.capture_team_confirm_frame() else {
             return false;
         };

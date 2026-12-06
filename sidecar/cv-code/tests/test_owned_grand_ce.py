@@ -73,11 +73,11 @@ def test_one_unexpected_artwork_does_not_change_the_other_columns(recorded):
     assert [slot["matchedId"] for slot in result["slots"]] == [910, 411, 910]
 
 
-def test_filled_positions_are_not_empty_when_no_ces_are_configured(recorded):
+def test_unconfigured_columns_supply_no_artwork_or_empty_evidence(recorded):
     frame, expectations, templates = recorded
     expectations = [{"id": None} for _ in expectations]
     result = recognize_owned_grand_ce(frame, expectations, *templates)
-    assert [slot["observed"] for slot in result["slots"]] == ["occupied"] * 3
+    assert [slot["observed"] for slot in result["slots"]] == ["unknown"] * 3
 
 
 @pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440), (1280, 720)])
@@ -111,6 +111,18 @@ def test_missing_template_and_unrecognizable_frame_supply_no_identity(recorded, 
     }
 
 
+def test_an_empty_configured_slot_is_recognized_without_its_card_template(recorded):
+    _, expectations, templates = recorded
+    frame = cv2.imread(str(POPUP.with_name("team_grand_ce_cn_empty_bond.jpg")))
+    expectations[1]["templatePath"] = None
+
+    result = recognize_owned_grand_ce(frame, expectations, *templates)
+
+    assert result["slots"][1] == {
+        "templateAvailable": False, "observed": "empty", "matchedId": None,
+    }
+
+
 @pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440), (1280, 720)])
 def test_popup_without_a_visible_cancel_control_has_no_safe_action(recorded, size):
     frame, expectations, templates = recorded
@@ -140,4 +152,36 @@ def test_repl_loads_cn_templates_and_recognizes_popup(recorded):
     )
     _, _, filled, one_empty = [json.loads(line) for line in process.stdout.splitlines()]
     assert [slot["matchedId"] for slot in filled["slots"]] == [2052, 411, 910]
-    assert [slot["observed"] for slot in one_empty["slots"]] == ["matchedArtwork", "empty", "matchedArtwork"]
+    assert [slot["observed"] for slot in one_empty["slots"]] == ["matchedArtwork", "unknown", "matchedArtwork"]
+
+
+def test_cn_battle_detection_routes_recorded_popups_ahead_of_formation(tmp_path):
+    requests = [
+        {"cmd": "load_templates", "dir": str(SHARED_RESOURCES), "keyPrefix": "shared"},
+        {"cmd": "load_templates", "dir": str(RESOURCES), "append": True},
+        {"cmd": "load_config", "path": str(SERVERS / "shared" / "cv.json")},
+        {"cmd": "load_config", "path": str(SERVERS / "cn" / "cv.json"), "merge": True},
+        {"cmd": "set_server", "server": "CN"},
+    ]
+    screens = ["TeamConfirm", "TeamChange", "OwnedGrandCePopup"]
+    for path in sorted(POPUP.parent.glob("team_grand_ce_cn*.jpg")):
+        requests.append({"cmd": "detect", "imagePath": str(path), "screenNames": screens})
+    frame = cv2.imread(str(POPUP))
+    confirmation = cv2.imread(str(POPUP.with_name("team_confirm_cn_olga.png")))
+    confirmation = cv2.resize(confirmation, (1920, 1080))
+    frame[780:912, 437:881] = confirmation[780:912, 437:881]
+    without_cancel = tmp_path / "popup-without-cancel.png"
+    assert cv2.imwrite(str(without_cancel), cv2.resize(frame, (1280, 720)))
+    requests.extend([
+        {"cmd": "detect", "imagePath": str(without_cancel), "screenNames": screens},
+        {"cmd": "detect", "imagePath": str(POPUP.with_name("team_confirm_cn_olga.png")),
+         "screenNames": screens},
+        {"cmd": "quit"},
+    ])
+    process = subprocess.run(
+        [sys.executable, "-m", "mash_cv"],
+        input="".join(json.dumps(request) + "\n" for request in requests),
+        text=True, capture_output=True, check=True, timeout=30,
+    )
+    results = [json.loads(line) for line in process.stdout.splitlines()]
+    assert [result["screen"] for result in results[5:]] == ["OwnedGrandCePopup"] * 4 + ["TeamConfirm"]

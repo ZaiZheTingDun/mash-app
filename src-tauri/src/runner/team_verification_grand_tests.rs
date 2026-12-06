@@ -1,8 +1,14 @@
 use super::*;
+use crate::runner::team_verification::TeamCheckTarget;
 
 fn member(slot_index: u32) -> OwnedGrandCheckTarget {
     OwnedGrandCheckTarget {
-        slot_index,
+        servant: TeamCheckTarget {
+            slot_index,
+            kind: TeamCheckKind::Servant,
+            expected_name: "预期从者".into(),
+            template_paths: Vec::new(),
+        },
         slots: [Some(2052), None, Some(910)].map(|id| GrandCeExpectation {
             id,
             name: id.map(|id| id.to_string()).unwrap_or_else(|| "空位".into()),
@@ -32,7 +38,7 @@ fn checks_actual_candidates_in_formation_order_and_skips_failed_identities() {
     let mut visited = Vec::new();
     assert_eq!(
         check_grand_members(&members, &mut issues, |target, _| {
-            visited.push(target.slot_index);
+            visited.push(target.servant.slot_index);
             MemberCheck::Done
         }),
         None
@@ -52,8 +58,8 @@ fn cannot_advance_to_the_next_member_after_page_recovery_failure_or_cancel() {
     let mut issues = Vec::new();
     assert_eq!(
         check_grand_members(&members, &mut issues, |target, issues| {
-            assert_eq!(target.slot_index, 2);
-            issues.push(restore_grand_ce_issue(target.slot_index));
+            assert_eq!(target.servant.slot_index, 2);
+            issues.push(restore_grand_ce_issue(Some(target.servant.slot_index)));
             MemberCheck::NeedsConfirmation
         }),
         Some(2)
@@ -61,7 +67,7 @@ fn cannot_advance_to_the_next_member_after_page_recovery_failure_or_cancel() {
     assert!(issues[0].reason.contains("回到「队伍确认」"));
     assert_eq!(
         check_grand_members(&members, &mut issues, |target, _| {
-            assert_eq!(target.slot_index, 2);
+            assert_eq!(target.servant.slot_index, 2);
             MemberCheck::Cancelled
         }),
         None
@@ -165,6 +171,31 @@ fn recognized_empty_is_a_mismatch_for_a_configured_ce() {
     );
     assert_eq!(issues.len(), 1);
     assert_eq!(issues[0].grand_ce_slot, Some(GrandCeSlot::Normal));
+    assert_eq!(issues[0].reason, "已确认不符：该位置为空");
+}
+
+#[test]
+fn confirmed_empty_takes_precedence_over_a_missing_card_template() {
+    let mut target = member(3);
+    target.slots[1] = GrandCeExpectation {
+        id: Some(411),
+        name: "预期羁绊礼装".into(),
+        template_path: None,
+    };
+    let mut slots = [
+        observation(GrandCeArtwork::MatchedArtwork, Some(2052)),
+        GrandCeObservation {
+            template_available: false,
+            ..observation(GrandCeArtwork::Unknown, None)
+        },
+        observation(GrandCeArtwork::MatchedArtwork, Some(910)),
+    ];
+    assert!(!grand_ce_popup_ready(&target, &slots));
+    slots[1].observed = GrandCeArtwork::Empty;
+    assert!(grand_ce_popup_ready(&target, &slots));
+    let issues = grand_ce_issues(&target, &slots);
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].grand_ce_slot, Some(GrandCeSlot::Bond));
     assert_eq!(issues[0].reason, "已确认不符：该位置为空");
 }
 

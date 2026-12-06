@@ -423,6 +423,25 @@
         }
       }
     },
+    "OwnedGrandCePopup": {
+      "detect": {
+        "template": "team_grand_ce/title",
+        "region": {
+          "x": 0.39375,
+          "y": 0.1111,
+          "w": 0.2146,
+          "h": 0.0982
+        },
+        "threshold": 0.88,
+        "templateReferenceWidth": 1920,
+        "priority": 10
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    },
     "TeamChange": {
       "variants": {
         "main": {

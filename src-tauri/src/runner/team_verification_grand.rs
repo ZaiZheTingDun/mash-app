@@ -61,10 +61,11 @@ fn check_grand_members(
     mut check: impl FnMut(&OwnedGrandCheckTarget, &mut Vec<TeamCheckIssue>) -> MemberCheck,
 ) -> Option<u32> {
     for member in members {
-        if identity_passed(issues, member.slot_index) {
+        let slot_index = member.servant.slot_index;
+        if identity_passed(issues, slot_index) {
             match check(member, issues) {
                 MemberCheck::Done => {}
-                MemberCheck::NeedsConfirmation => return Some(member.slot_index),
+                MemberCheck::NeedsConfirmation => return Some(slot_index),
                 MemberCheck::Cancelled => break,
             }
         }
@@ -78,23 +79,24 @@ fn grand_ce_reason(
 ) -> Option<&'static str> {
     use GrandCeArtwork::*;
     let expected_id = expected.id?;
-    if !observation.template_available {
-        return Some("无法验证：缺少礼装识别图片，请更新资源");
-    }
     match observation.observed {
         MatchedArtwork if observation.matched_id == Some(expected_id) => None,
         Empty => Some("已确认不符：该位置为空"),
-        MatchedArtwork | DifferentArtwork => Some("已确认不符：该位置装备了其他礼装"),
+        MatchedArtwork if observation.matched_id.is_some() => {
+            Some("已确认不符：该位置装备了其他礼装")
+        }
+        DifferentArtwork => Some("已确认不符：该位置装备了其他礼装"),
+        _ if !observation.template_available => Some("无法验证：缺少礼装识别图片，请更新资源"),
         _ => Some("无法验证：该位置的礼装画面无法可靠识别"),
     }
 }
 
 fn grand_ce_popup_ready(member: &OwnedGrandCheckTarget, slots: &[GrandCeObservation; 3]) -> bool {
-    member.slots.iter().zip(slots).all(|(expected, slot)| {
-        expected.id.is_none()
-            || !slot.template_available
-            || slot.observed != GrandCeArtwork::Unknown
-    })
+    member
+        .slots
+        .iter()
+        .zip(slots)
+        .all(|(expected, slot)| expected.id.is_none() || slot.observed != GrandCeArtwork::Unknown)
 }
 
 fn grand_ce_issues(
@@ -113,7 +115,7 @@ fn grand_ce_issues(
         .filter_map(|((expected, observation), slot)| {
             let reason = grand_ce_reason(expected, observation)?;
             Some(TeamCheckIssue {
-                slot_index: Some(target.slot_index),
+                slot_index: Some(target.servant.slot_index),
                 kind: TeamCheckKind::CraftEssence,
                 grand_ce_slot: Some(slot),
                 expected_name: expected.name.clone(),
@@ -123,9 +125,9 @@ fn grand_ce_issues(
         .collect()
 }
 
-fn grand_popup_issue(slot_index: u32, message: impl std::fmt::Display) -> TeamCheckIssue {
+fn grand_popup_issue(slot_index: Option<u32>, message: impl std::fmt::Display) -> TeamCheckIssue {
     TeamCheckIssue {
-        slot_index: Some(slot_index),
+        slot_index,
         kind: TeamCheckKind::CraftEssence,
         grand_ce_slot: None,
         expected_name: "冠位礼装弹窗".into(),
@@ -133,11 +135,32 @@ fn grand_popup_issue(slot_index: u32, message: impl std::fmt::Display) -> TeamCh
     }
 }
 
-pub(super) fn restore_grand_ce_issue(slot_index: u32) -> TeamCheckIssue {
+fn restore_grand_ce_issue(slot_index: Option<u32>) -> TeamCheckIssue {
     grand_popup_issue(slot_index, "请在游戏中关闭礼装弹窗并回到「队伍确认」")
 }
 
 impl Runner {
+    pub(super) fn handle_owned_grand_ce_popup(&mut self) {
+        let restored = match tempfile::tempdir() {
+            Ok(directory) => {
+                self.restore_grand_ce_confirmation(&directory.path().join("grand-ce.png"))
+            }
+            Err(error) => {
+                self.emit_debug(SCREEN, &format!("创建冠位礼装弹窗截图目录：{error}"));
+                false
+            }
+        };
+        if !restored {
+            self.wait_for_grand_ce_confirmation(None);
+        }
+    }
+
+    pub(super) fn wait_for_grand_ce_confirmation(&mut self, slot_index: Option<u32>) {
+        while !self.is_cancelled() && !self.team_confirmation_visible() {
+            self.wait_for_team_verification(vec![restore_grand_ce_issue(slot_index)]);
+        }
+    }
+
     /// Returns the member that needs manual page recovery, if any. This stays
     /// inside the start flow so the generic TeamChange handler cannot act here.
     pub(super) fn check_owned_grand_ces(
@@ -161,17 +184,17 @@ impl Runner {
         image_path: &Path,
         issues: &mut Vec<TeamCheckIssue>,
     ) -> MemberCheck {
-        let slot_index = member.slot_index;
+        let slot_index = member.servant.slot_index;
         if self.is_cancelled() {
             return MemberCheck::Cancelled;
         }
-        match self.verify_grand_member_on_confirmation(slot_index, image_path) {
+        match self.verify_grand_member_on_confirmation(member, image_path) {
             Ok(identity_issues) if !identity_issues.is_empty() => {
                 issues.extend(identity_issues);
                 return MemberCheck::Done;
             }
             Err(error) => {
-                issues.push(grand_popup_issue(slot_index, error));
+                issues.push(grand_popup_issue(Some(slot_index), error));
                 return MemberCheck::NeedsConfirmation;
             }
             Ok(_) => {}
@@ -185,13 +208,13 @@ impl Runner {
             .and_then(|()| self.read_grand_ce_popup(member, image_path))
         {
             Ok(slots) => issues.extend(grand_ce_issues(member, &slots)),
-            Err(error) => issues.push(grand_popup_issue(slot_index, error)),
+            Err(error) => issues.push(grand_popup_issue(Some(slot_index), error)),
         }
         if self.is_cancelled() {
             return MemberCheck::Cancelled;
         }
         if !self.restore_grand_ce_confirmation(image_path) {
-            issues.push(restore_grand_ce_issue(slot_index));
+            issues.push(restore_grand_ce_issue(Some(slot_index)));
             return MemberCheck::NeedsConfirmation;
         }
         MemberCheck::Done
@@ -199,7 +222,7 @@ impl Runner {
 
     fn verify_grand_member_on_confirmation(
         &mut self,
-        slot_index: u32,
+        member: &OwnedGrandCheckTarget,
         image_path: &Path,
     ) -> Result<Vec<TeamCheckIssue>, String> {
         self.capture_grand_ce_frame(image_path)?;
@@ -210,23 +233,8 @@ impl Runner {
         if page != Screen::TeamConfirm {
             return Err("请回到「队伍确认」后重新检查".into());
         }
-        self.grand_member_identity_issues(slot_index, image_path)
-    }
-
-    fn grand_member_identity_issues(
-        &mut self,
-        slot_index: u32,
-        image_path: &Path,
-    ) -> Result<Vec<TeamCheckIssue>, String> {
-        let target = self
-            .team_check_targets
-            .formation
-            .iter()
-            .find(|target| target.slot_index == slot_index && target.kind == TeamCheckKind::Servant)
-            .cloned()
-            .ok_or_else(|| "缺少该编队槽位的从者校验目标".to_string())?;
         self.sidecar()
-            .verify_team_slots(image_path, &[target])
+            .verify_team_slots(image_path, std::slice::from_ref(&member.servant))
             .map(|(issues, _)| issues)
             .map_err(|error| error.to_string())
     }

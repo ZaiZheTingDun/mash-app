@@ -133,7 +133,7 @@ pub(crate) struct TeamCheckPlan {
 
 #[derive(Debug, Clone)]
 pub(super) struct OwnedGrandCheckTarget {
-    pub(super) slot_index: u32,
+    pub(super) servant: TeamCheckTarget,
     pub(super) slots: [GrandCeExpectation; 3],
 }
 
@@ -168,7 +168,7 @@ pub(crate) fn build_team_check_targets(
                     .as_ref()
                     .is_none_or(|key| s.variant_key == *key)
         });
-        targets.push(TeamCheckTarget {
+        let servant_target = TeamCheckTarget {
             slot_index: index as u32,
             kind: TeamCheckKind::Servant,
             expected_name: servant
@@ -183,7 +183,7 @@ pub(crate) fn build_team_check_targets(
                         .collect()
                 })
                 .unwrap_or_default(),
-        });
+        };
         let grand_ce_ids = [
             slot.craft_essence_id,
             slot.owned_grand_bond_craft_essence_id,
@@ -193,7 +193,7 @@ pub(crate) fn build_team_check_targets(
         {
             let ces = craft_essences_for_server(server).ok();
             owned_grand.push(OwnedGrandCheckTarget {
-                slot_index: index as u32,
+                servant: servant_target.clone(),
                 slots: grand_ce_ids.map(|id| GrandCeExpectation {
                     id,
                     name: id.map_or_else(
@@ -212,6 +212,7 @@ pub(crate) fn build_team_check_targets(
                 }),
             });
         }
+        targets.push(servant_target);
         let is_grand = slot.owned_grand_mode
             || (project.advanced_mode && project.grand_servants.iter().any(|member| {
                 !member.is_support

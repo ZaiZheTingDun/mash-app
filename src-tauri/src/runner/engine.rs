@@ -201,6 +201,11 @@ impl Runner {
                     last_detected_screen = screen;
                     self.handle_team_change();
                 }
+                Screen::OwnedGrandCePopup => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_owned_grand_ce_popup();
+                }
                 Screen::SupportSelect => {
                     unknown_count = 0;
                     let entry_wait = support_select_entry_wait(last_detected_screen, screen);

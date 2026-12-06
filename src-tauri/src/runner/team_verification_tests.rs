@@ -177,7 +177,12 @@ fn cn_owned_grand_preserves_the_positions_of_configured_ces() {
     let [member] = plan.owned_grand.as_slice() else {
         panic!("expected one owned grand slot");
     };
-    assert_eq!(member.slot_index, 3);
+    assert_eq!(member.servant.slot_index, 3);
+    assert_eq!(member.servant.expected_name, plan.formation[0].expected_name);
+    assert_eq!(
+        member.servant.template_paths,
+        plan.formation[0].template_paths
+    );
     assert_eq!(
         member.slots.each_ref().map(|slot| slot.id),
         [Some(1), None, Some(3)]

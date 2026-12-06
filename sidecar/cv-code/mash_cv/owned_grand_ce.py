@@ -115,19 +115,23 @@ def recognize_owned_grand_ce(image, expectations, title, cancel, empty_templates
 
     templates = {}
     for item in expectations:
-        if (path := item.get("templatePath")) and item["id"] not in templates:
-            templates[item["id"]] = read_image(path, cv2.IMREAD_GRAYSCALE)
+        ce_id = item["id"]
+        if ce_id is not None and (path := item.get("templatePath")) and ce_id not in templates:
+            templates[ce_id] = read_image(path, cv2.IMREAD_GRAYSCALE)
 
     slots = []
     empty_templates = empty_templates if empty_templates is not None else (None, None, None)
     for expectation, (x0, y0, x1, y1), empty_template in zip(
         expectations, CE_RECTANGLES, empty_templates, strict=True
     ):
-        left, right = round(x0 * sx) + dx, round(x1 * sx) + dx
-        top, bottom = round(y0 * sy) + dy, round(y1 * sy) + dy
         ce_id = expectation["id"]
         evidence = {"templateAvailable": ce_id is None or templates.get(ce_id) is not None,
                     "observed": "unknown", "matchedId": None}
+        slots.append(evidence)
+        if ce_id is None:
+            continue
+        left, right = round(x0 * sx) + dx, round(x1 * sx) + dx
+        top, bottom = round(y0 * sy) + dy, round(y1 * sy) + dy
         if 0 <= left < right <= width and 0 <= top < bottom <= height:
             card = frame[top:bottom, left:right]
             scores = {key: _card_score(card, template) for key, template in templates.items()
@@ -141,6 +145,5 @@ def recognize_owned_grand_ce(image, expectations, title, cancel, empty_templates
                 evidence["observed"] = (
                     "differentArtwork" if scores.get(ce_id, 1.0) < ARTWORK_DIFFERENT else "occupied"
                 )
-        slots.append(evidence)
     result["slots"] = slots
     return result
