@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { invoke } from "../../../tauri";
@@ -99,7 +99,7 @@ describe("SettingsBasicPage", () => {
     expect(select).toHaveTextContent("紫色");
   });
 
-  it("keeps the Mystic Code gender visible when automatic friend requests are gated off", async () => {
+  it("shows the Mystic Code gender setting", async () => {
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "get_recognition_settings") return SETTINGS;
       if (command === "get_mystic_code_gender") return "female";
@@ -112,9 +112,35 @@ describe("SettingsBasicPage", () => {
     expect(await screen.findByRole("combobox", {
       name: "御主性别",
     })).toBeInTheDocument();
-    expect(screen.queryByRole("switch", {
-      name: "自动申请好友",
-    })).not.toBeInTheDocument();
+  });
+
+  it("shows automatic friend requests off by default and reloads the saved setting", async () => {
+    let settings = { ...SETTINGS };
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "get_recognition_settings") return settings;
+      if (command === "set_auto_friend_request") {
+        settings = { ...settings, autoFriendRequest: (args as { value: boolean }).value };
+        return settings;
+      }
+      return null;
+    });
+
+    const user = userEvent.setup();
+    const { unmount } = renderWithTheme(<SettingsBasicPage active />);
+    const runSettings = screen.getByRole("region", { name: "运行" });
+    const toggle = await within(runSettings).findByRole("switch", { name: "自动申请好友" });
+    expect(toggle).not.toBeChecked();
+
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(invoke).toHaveBeenCalledWith("set_auto_friend_request", { value: true });
+
+    unmount();
+    renderWithTheme(<SettingsBasicPage active />);
+    const reloadedToggle = await screen.findByRole("switch", { name: "自动申请好友", checked: true });
+    await user.click(reloadedToggle);
+    await waitFor(() => expect(reloadedToggle).not.toBeChecked());
+    expect(invoke).toHaveBeenCalledWith("set_auto_friend_request", { value: false });
   });
 
   it("persists the panel opened after battle automation starts", async () => {
