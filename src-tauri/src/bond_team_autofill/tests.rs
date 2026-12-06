@@ -18,7 +18,7 @@ fn gear(id: u32, rate: u32, cost: u32) -> Copy {
         instance: u64::from(id),
         equipment: Equipment {
             id,
-            cost,
+            cost: Some(cost),
             effects: vec![Effect {
                 rate,
                 ..Default::default()
@@ -46,8 +46,26 @@ fn empty() -> SolveInput {
 
 // Independent slot-by-slot enumeration: try all remaining instances/identities and
 // no addition, without sorting, merging equivalent effects or bounding scores.
-fn oracle(input: &SolveInput) -> (Merit, Vec<(u32, u32, u32, u32, bool, u64)>) {
-    type Answer = (Merit, Vec<(u32, u32, u32, u32, bool, u64)>);
+type CopyKey = (u32, u32, bool, u64);
+type TeamKey = (Vec<((u32, u32), CopyKey)>, Vec<CopyKey>);
+
+fn oracle(input: &SolveInput) -> (Merit, TeamKey) {
+    type Answer = (Merit, TeamKey);
+    fn available<'a>(input: &'a SolveInput, slots: &[Slot]) -> Vec<&'a Copy> {
+        input
+            .copies
+            .iter()
+            .filter(|copy| {
+                !copy.equipment.effects.is_empty()
+                    && slots.iter().all(|slot| {
+                        slot.equipment
+                            .iter()
+                            .chain(&slot.reward)
+                            .all(|used| used.instance != copy.instance)
+                    })
+            })
+            .collect()
+    }
     fn visit(i: usize, input: &SolveInput, slots: &mut [Slot], best: &mut Option<Answer>) {
         if i == slots.len() {
             let cost = slots
@@ -56,7 +74,10 @@ fn oracle(input: &SolveInput) -> (Merit, Vec<(u32, u32, u32, u32, bool, u64)>) {
                 .filter(|(i, _)| *i != input.support)
                 .map(|(_, s)| {
                     s.member.as_ref().map_or(0, |m| m.cost)
-                        + s.equipment.as_ref().map_or(0, |c| c.equipment.cost)
+                        + s.equipment
+                            .as_ref()
+                            .and_then(|c| c.equipment.cost)
+                            .unwrap_or(0)
                 })
                 .sum();
             if cost > input.cap {
@@ -67,6 +88,7 @@ fn oracle(input: &SolveInput) -> (Merit, Vec<(u32, u32, u32, u32, bool, u64)>) {
                 .map(|s| Seat {
                     member: s.member.as_ref(),
                     equipment: s.equipment.as_ref().map(|c| &c.equipment),
+                    reward: s.reward.as_ref().map(|c| &c.equipment),
                 })
                 .collect();
             let merit = Merit {
@@ -110,23 +132,26 @@ fn oracle(input: &SolveInput) -> (Merit, Vec<(u32, u32, u32, u32, bool, u64)>) {
             let mut ces = vec![slots[i].equipment.clone()];
             if slots[i].member.is_some() && slots[i].equipment.is_none() {
                 ces.extend(
-                    input
-                        .copies
-                        .iter()
-                        .filter(|c| {
-                            !slots.iter().any(|s| {
-                                s.equipment
-                                    .as_ref()
-                                    .is_some_and(|x| x.instance == c.instance)
-                            })
-                        })
+                    available(input, slots)
+                        .into_iter()
+                        .filter(|c| c.equipment.cost.is_some())
                         .cloned()
                         .map(Some),
-                )
+                );
             }
             for ce in ces {
                 slots[i].equipment = ce;
-                visit(i + 1, input, slots, best)
+                visit(i + 1, input, slots, best);
+                if slots[i].reward_open && slots[i].member.is_some() && slots[i].reward.is_none() {
+                    for copy in available(input, slots)
+                        .into_iter()
+                        .filter(|c| c.equipment.reward_eligible)
+                    {
+                        slots[i].reward = Some(copy.clone());
+                        visit(i + 1, input, slots, best);
+                    }
+                    slots[i].reward = None;
+                }
             }
             slots[i].equipment = input.slots[i].equipment.clone();
         }
@@ -136,28 +161,31 @@ fn oracle(input: &SolveInput) -> (Merit, Vec<(u32, u32, u32, u32, bool, u64)>) {
     visit(0, input, &mut input.slots.clone(), &mut best);
     best.unwrap()
 }
-fn slot_keys(slots: &[Slot]) -> Vec<(u32, u32, u32, u32, bool, u64)> {
-    slots
-        .iter()
-        .map(|s| {
-            let (mc, mi) = s
-                .member
-                .as_ref()
-                .map_or((u32::MAX, u32::MAX), |m| (m.cost, m.id));
-            let (ec, ei, t, id) =
-                s.equipment
-                    .as_ref()
-                    .map_or((u32::MAX, u32::MAX, false, u64::MAX), |c| {
-                        (
-                            c.equipment.cost,
-                            c.equipment.id,
-                            c.equipment.mlb,
-                            c.instance,
-                        )
-                    });
-            (mc, mi, ec, ei, t, id)
+fn slot_keys(slots: &[Slot]) -> TeamKey {
+    let key = |ce: Option<&Copy>| {
+        ce.map_or((u32::MAX, u32::MAX, false, u64::MAX), |c| {
+            (
+                c.equipment.cost.unwrap_or(u32::MAX),
+                c.equipment.id,
+                c.equipment.mlb,
+                c.instance,
+            )
         })
-        .collect()
+    };
+    (
+        slots
+            .iter()
+            .map(|s| {
+                (
+                    s.member
+                        .as_ref()
+                        .map_or((u32::MAX, u32::MAX), |m| (m.cost, m.id)),
+                    key(s.equipment.as_ref()),
+                )
+            })
+            .collect(),
+        slots.iter().map(|s| key(s.reward.as_ref())).collect(),
+    )
 }
 fn check(input: &SolveInput) -> SolveResult {
     let result = solve(input);
@@ -170,6 +198,9 @@ fn check(input: &SolveInput) -> SolveResult {
         if c.equipment.is_some() {
             s.equipment = c.equipment.clone()
         }
+        if c.reward.is_some() {
+            s.reward = c.reward.clone()
+        }
     }
     let (merit, key) = oracle(input);
     assert_eq!(
@@ -177,6 +208,10 @@ fn check(input: &SolveInput) -> SolveResult {
         result.changes.iter().map(|s| s.after).sum::<u64>()
     );
     assert_eq!(merit.cost, Reverse(result.after_cost));
+    assert_eq!(
+        merit.count,
+        slots.iter().filter(|s| s.member.is_some()).count()
+    );
     assert_eq!(key, slot_keys(&slots));
     result
 }
@@ -202,6 +237,78 @@ fn combined_search_matches_exhaustive_with_partial_teams_and_stable_ties() {
     assert_eq!(a.after_cost, b.after_cost);
     assert_eq!(a.changes[0].before, b.changes[0].before);
 }
+#[test]
+fn owned_grand_formations_match_exhaustive_search() {
+    let mut input = empty();
+    input.grand = Some(GrandClass::Saber);
+    input.slots[0].member = Some(member(1, 3));
+    input.slots[0].reward_open = true;
+    input.slots[1].member = Some(member(2, 0));
+    input.members = vec![member(3, 0), member(4, 4), member(5, 5)];
+    input.members[2].class = "Archer".into();
+    let mut cheap = gear(10, 500, 3);
+    cheap.equipment.reward_eligible = true;
+    let mut high = gear(11, 1000, 12);
+    high.equipment.reward_eligible = true;
+    input.copies = vec![cheap, high];
+    input.cap = 6;
+    let split = check(&input);
+    assert_eq!(
+        split.changes[0].equipment.as_ref().unwrap().equipment.id,
+        10
+    );
+    assert_eq!(split.changes[0].reward.as_ref().unwrap().equipment.id, 11);
+    assert_eq!(split.after_cost, 6);
+    assert_eq!(
+        split.changes.iter().map(|s| s.after).sum::<u64>(),
+        4_048_000
+    );
+
+    input.cap = 3;
+    input.copies[1].equipment.cost = None;
+    let at_cap = check(&input);
+    assert_eq!(at_cap.changes[0].reward.as_ref().unwrap().equipment.id, 11);
+    assert!(at_cap
+        .changes
+        .iter()
+        .all(|change| change.equipment.is_none()));
+    assert_eq!(at_cap.after_cost, 3);
+    assert_eq!(
+        at_cap.changes.iter().map(|s| s.after).sum::<u64>(),
+        3_872_000
+    );
+
+    // Enumerate a finite family that includes two marked own Grand servants,
+    // condition-dependent wearers, equal effects, reserved copies and ties.
+    input.slots[1].reward_open = true;
+    input.slots[2].member = Some(member(1, 0));
+    input.borrowed = vec![Effect {
+        rate: 1500,
+        target_any: vec![1],
+        ..Default::default()
+    }];
+    input.copies.push(gear(12, 1500, 2));
+    input.copies.push(gear(13, 500, 3));
+    input.copies[3].equipment.reward_eligible = true;
+    for existing in [false, true] {
+        input.slots[1].reward = existing.then(|| input.copies[0].clone());
+        for wearer_matters in [false, true] {
+            input.copies[1].equipment.effects[0].wearer_any =
+                if wearer_matters { vec![1] } else { vec![] };
+            for cap in [3, 5, 6, 8, 12, 25] {
+                input.cap = cap;
+                let expected = check(&input);
+                input.members.reverse();
+                input.copies.reverse();
+                let reversed = check(&input);
+                assert_eq!(expected.after_cost, reversed.after_cost);
+                input.copies.reverse();
+                input.members.reverse();
+            }
+        }
+    }
+}
+
 #[test]
 fn matching_wearer_can_use_gear_for_a_different_recipient() {
     let mut input = empty();
@@ -332,24 +439,44 @@ fn benchmark_regional_inventory() {
                     guidance: rank.is_some_and(|r| r >= 15),
                 });
             } else if let Some(ce) = catalog.ces.get(&card.master_id) {
-                if let Some((equipment, _)) = ce.equipment(
+                let (equipment, _) = ce.equipment(
                     Some(&assets.join("ces")),
                     server,
                     card.limit_count == Some(4),
                     false,
-                ) {
-                    if !equipment.effects.is_empty() {
-                        input.copies.push(Copy {
-                            instance,
-                            equipment,
-                        })
-                    }
+                );
+                if !equipment.effects.is_empty() {
+                    input.copies.push(Copy {
+                        instance,
+                        equipment,
+                    });
                 }
             }
         }
         let start = Instant::now();
         let plan = solve(&input);
         println!("{server:?} members={} copies={} cold={cold:?} warm={warm:?} solve={:?} visited={} pruned={}",input.members.len(),input.copies.len(),start.elapsed(),plan.visited,plan.pruned);
+        for seat in [0, 1] {
+            let Some(member) = plan.changes[seat].member.as_ref() else {
+                break;
+            };
+            input.slots[seat].member = Some(member.clone());
+            input.slots[seat].reward_open = true;
+            let start = Instant::now();
+            let grand = solve(&input);
+            assert!(grand.after_cost <= input.cap);
+            println!(
+                "{server:?} owned_grands={} solve={:?} visited={} reward_positions_filled={}",
+                seat + 1,
+                start.elapsed(),
+                grand.visited,
+                grand
+                    .changes
+                    .iter()
+                    .filter(|change| change.reward.is_some())
+                    .count()
+            );
+        }
     }
     let mut large = empty();
     large.members = (1..=480).map(|id| member(id, id % 17)).collect();

@@ -23,6 +23,8 @@ mod tests;
 pub(crate) struct Confirmations {
     forms: BTreeMap<u32, String>,
     tiers: BTreeMap<String, bool>,
+    #[serde(rename = "rewardTiers")]
+    reward_tiers: BTreeMap<String, bool>,
 }
 
 #[derive(Serialize)]
@@ -50,6 +52,7 @@ pub(crate) struct Preview {
     blockers: Vec<String>,
     forms: Vec<FormControl>,
     tiers: Vec<String>,
+    reward_tiers: Vec<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,16 +65,27 @@ struct PreviewSlot {
     mlb: Option<bool>,
     added_member: bool,
     added_ce: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reward: Option<PreviewEquipment>,
     before: u64,
     after: u64,
     note: Option<String>,
     bonuses: Vec<BonusLine>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewEquipment {
+    ce_id: Option<u32>,
+    mlb: Option<bool>,
+    added: bool,
+}
+
 #[derive(Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum PreviewSource {
     Equipment { slot: usize },
+    RewardEquipment { slot: usize, id: u32 },
     Borrowed { ids: Vec<u32> },
     Guidance { slot: usize },
     Frontline,
@@ -148,6 +162,11 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
                 .as_ref()
                 .or(change.equipment.as_ref())
                 .map(|c| &c.equipment),
+            reward: slot
+                .reward
+                .as_ref()
+                .or(change.reward.as_ref())
+                .map(|c| &c.equipment),
         })
         .collect();
     let slots: Vec<_> = project
@@ -180,6 +199,10 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
                         BonusSource::Equipment(slot, effect) => {
                             (PreviewSource::Equipment { slot }, labels_for(effect, slot))
                         }
+                        BonusSource::Reward(slot, id, effect) => (
+                            PreviewSource::RewardEquipment { slot, id },
+                            labels_for(effect, slot),
+                        ),
                         BonusSource::BorrowedEffect(n) => (
                             PreviewSource::Borrowed {
                                 ids: prepared.borrowed_ce_ids[n].clone(),
@@ -249,6 +272,19 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
                 mlb,
                 added_member: c.member.is_some(),
                 added_ce: c.equipment.is_some(),
+                reward: prepared.input.slots[i].reward_open.then(|| {
+                    let copy = prepared.input.slots[i]
+                        .reward
+                        .as_ref()
+                        .or(c.reward.as_ref());
+                    PreviewEquipment {
+                        ce_id: copy.map(|c| c.equipment.id),
+                        mlb: s
+                            .owned_grand_craft_essence_mlb
+                            .or_else(|| copy.filter(|c| c.instance != 0).map(|c| c.equipment.mlb)),
+                        added: c.reward.is_some(),
+                    }
+                }),
                 before: c.before,
                 after,
                 bonuses,
@@ -273,6 +309,7 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
         blockers: blockers.into_iter().collect(),
         forms: prepared.forms,
         tiers: prepared.tiers,
+        reward_tiers: prepared.reward_tiers,
     };
     (view, result)
 }
@@ -410,6 +447,10 @@ impl Pending {
                 s.craft_essence_id = Some(c.equipment.id);
                 s.craft_essence_ids = vec![c.equipment.id];
                 s.owned_craft_essence_mlb = Some(c.equipment.mlb);
+            }
+            if let Some(c) = &change.reward {
+                s.owned_grand_craft_essence_id = Some(c.equipment.id);
+                s.owned_grand_craft_essence_mlb = Some(c.equipment.mlb);
             }
         }
         Ok(())

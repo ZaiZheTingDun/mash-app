@@ -155,6 +155,8 @@ pub(crate) struct PlannerCe {
     pub cost: Option<u32>,
     #[serde(default)]
     regions: HashMap<Server, Option<RegionBonuses>>,
+    #[serde(default)]
+    flag: String,
 }
 
 pub(crate) struct PlannerCatalog {
@@ -288,7 +290,12 @@ fn parse_effects(b: &Bonus, borrowed: bool, known: &mut bool) -> Vec<Effect> {
 
 impl PlannerCe {
     pub fn display_name(&self, server: Server) -> &str {
-        ce_display_name(server, &self.name, self.name_cn.as_deref(), self.name_tw.as_deref())
+        ce_display_name(
+            server,
+            &self.name,
+            self.name_cn.as_deref(),
+            self.name_tw.as_deref(),
+        )
     }
 
     pub fn equipment(
@@ -297,17 +304,18 @@ impl PlannerCe {
         server: Server,
         mlb: bool,
         borrowed: bool,
-    ) -> Option<(Equipment, bool)> {
+    ) -> (Equipment, bool) {
         let Some(mut region) = self.regions.get(&server).cloned().flatten() else {
-            return Some((
+            return (
                 Equipment {
                     id: self.collection_no,
                     mlb,
-                    cost: if borrowed { 0 } else { self.cost? },
+                    cost: if borrowed { Some(0) } else { self.cost },
                     effects: vec![],
+                    reward_eligible: false,
                 },
                 false,
-            ));
+            );
         };
         region.enrich_details(root, self.collection_no, server, &HashMap::new());
         let tier = if mlb && region.bond_bonuses.iter().any(|b| b.limit_break == 4) {
@@ -322,15 +330,20 @@ impl PlannerCe {
             .filter(|b| b.limit_break == tier)
             .flat_map(|b| parse_effects(b, borrowed, &mut known))
             .collect();
-        Some((
+        (
             Equipment {
                 id: self.collection_no,
                 mlb,
-                cost: if borrowed { 0 } else { self.cost? },
+                cost: if borrowed { Some(0) } else { self.cost },
+                // In the existing catalog, mana-exchange CEs with bond bonuses
+                // are reward CEs. A mixed combat/event effect does not qualify.
+                reward_eligible: self.flag == "svtEquipManaExchange"
+                    && !region.bond_bonuses.is_empty()
+                    && region.event_bonuses.is_empty(),
                 effects,
             },
             known,
-        ))
+        )
     }
 }
 
@@ -374,7 +387,7 @@ mod tests {
             (true, false, 500),
             (true, true, 1500),
         ] {
-            let (eq, known) = c.equipment(None, Server::Jp, mlb, support).unwrap();
+            let (eq, known) = c.equipment(None, Server::Jp, mlb, support);
             assert!(known);
             assert_eq!(eq.effects.len(), 1);
             assert_eq!(eq.effects[0].rate, expected);

@@ -17,6 +17,7 @@ export function BondBonusLink({ slot, name, names, equipment, ceName }: Props) {
   function sourceLabel(bonus: BondBonus) {
     switch (bonus.kind) {
       case "equipment": return equipment[bonus.slot].label;
+      case "rewardEquipment": return ceName(bonus.id);
       case "borrowed": return bonus.ids.map(ceName).join(" 或 ");
       case "guidance": return `${names[bonus.slot]} · 梦火的引导`;
       case "frontline": return "从者位于前排";
@@ -43,7 +44,7 @@ export function BondBonusLink({ slot, name, names, equipment, ceName }: Props) {
         {slot.bonuses.map((bonus, i) => <li key={i}>
           <span className="bond-bonus-source">
             <span>{sourceLabel(bonus)}</span>
-            {(bonus.kind === "equipment" || bonus.kind === "borrowed") && bonus.traitLabels?.map((label) =>
+            {(bonus.kind === "equipment" || bonus.kind === "rewardEquipment" || bonus.kind === "borrowed") && bonus.traitLabels?.map((label) =>
               <Badge key={label} size="1" variant="soft">{label}</Badge>
             )}
           </span><strong>{percent.format(bonus.rate / 10_000)}</strong>

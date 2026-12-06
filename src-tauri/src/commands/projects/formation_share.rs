@@ -182,6 +182,7 @@ fn code_from_entry(entry: &ConfigExportEntry) -> Result<String, String> {
     for slot in value["project"]["slots"].as_array_mut().into_iter().flatten() {
         if let Some(fields) = slot.as_object_mut() {
             fields.remove("ownedCraftEssenceMlb");
+            fields.remove("ownedGrandCraftEssenceMlb");
         }
     }
     let code = transport::encode(&value)?;

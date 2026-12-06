@@ -50,7 +50,8 @@ pub(crate) struct Member {
 pub(crate) struct Equipment {
     pub id: u32,
     pub mlb: bool,
-    pub cost: u32,
+    pub cost: Option<u32>,
+    pub reward_eligible: bool,
     pub effects: Vec<Effect>,
 }
 
@@ -58,6 +59,7 @@ pub(crate) struct Equipment {
 pub(crate) struct Seat<'a> {
     pub member: Option<&'a Member>,
     pub equipment: Option<&'a Equipment>,
+    pub reward: Option<&'a Equipment>,
 }
 
 pub(crate) fn matches_traits(traits: &[u32], any: &[u32]) -> bool {
@@ -84,6 +86,7 @@ impl Effect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BonusSource<'a> {
     Equipment(usize, &'a Effect),
+    Reward(usize, u32, &'a Effect),
     BorrowedEffect(usize),
     Guidance(usize),
     Frontline,
@@ -111,26 +114,36 @@ pub(crate) fn member_score<'a>(
             rate += 2500;
             record(BonusSource::Guidance(j), 2500);
         }
-        let effects = if j == support {
-            borrowed
-        } else {
-            seat.equipment.map_or(&[][..], |e| e.effects.as_slice())
-        };
-        for (index, e) in effects.iter().enumerate() {
+        let support_effects = if j == support { borrowed } else { &[] };
+        let effects = support_effects
+            .iter()
+            .enumerate()
+            .map(|(index, effect)| (BonusSource::BorrowedEffect(index), effect))
+            .chain(
+                seat.equipment
+                    .into_iter()
+                    .filter(|_| j != support)
+                    .flat_map(|ce| &ce.effects)
+                    .map(|effect| (BonusSource::Equipment(j, effect), effect)),
+            )
+            .chain(
+                seat.reward
+                    .into_iter()
+                    .filter(|_| j != support)
+                    .flat_map(|ce| {
+                        ce.effects
+                            .iter()
+                            .map(move |effect| (BonusSource::Reward(j, ce.id, effect), effect))
+                    }),
+            );
+        for (source, e) in effects {
             if (!e.self_only || i == j)
                 && e.accepts_target(&member.traits)
                 && (j == support || seat.member.is_some())
                 && e.accepts_wearer(seat.member.map_or(&[], |m| m.traits.as_slice()))
             {
                 rate += u64::from(e.rate);
-                record(
-                    if j == support {
-                        BonusSource::BorrowedEffect(index)
-                    } else {
-                        BonusSource::Equipment(j, e)
-                    },
-                    e.rate,
-                );
+                record(source, e.rate);
             }
         }
     }
@@ -206,18 +219,22 @@ mod tests {
             Seat {
                 member: Some(&a),
                 equipment: Some(&e),
+                ..Default::default()
             },
             Seat {
                 member: Some(&b),
                 equipment: None,
+                ..Default::default()
             },
             Seat {
                 member: Some(&a),
                 equipment: None,
+                ..Default::default()
             },
             Seat {
                 member: Some(&b),
                 equipment: None,
+                ..Default::default()
             },
         ];
         let mut sources = Vec::new();

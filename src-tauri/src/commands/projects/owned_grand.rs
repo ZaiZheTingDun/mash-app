@@ -51,6 +51,9 @@ fn apply_owned_grand_slot_change(
             slot.owned_grand_bond_craft_essence_id = craft_essence_id;
         }
         OwnedGrandSlotChange::GrandCraftEssence { craft_essence_id } => {
+            if slot.owned_grand_craft_essence_id != craft_essence_id || craft_essence_id.is_none() {
+                slot.owned_grand_craft_essence_mlb = None;
+            }
             slot.owned_grand_craft_essence_id = craft_essence_id;
         }
     }
@@ -80,6 +83,7 @@ mod tests {
         ] {
             apply_owned_grand_slot_change(&mut project, &slot_id, 1, change).unwrap();
         }
+        project.slots[0].owned_grand_craft_essence_mlb = Some(true);
         let mut reordered = stale;
         reordered.slots.swap(0, 1);
         let mut project = update_preserving_slot_equipment(&project, reordered);
@@ -89,6 +93,7 @@ mod tests {
         assert_eq!(owned.craft_essence_id, Some(10));
         assert_eq!(owned.owned_grand_bond_craft_essence_id, Some(20));
         assert_eq!(owned.owned_grand_craft_essence_id, Some(30));
+        assert_eq!(owned.owned_grand_craft_essence_mlb, Some(true));
 
         apply_owned_grand_slot_change(
             &mut project,
@@ -112,6 +117,17 @@ mod tests {
             OwnedGrandSlotChange::Mode { enabled: true }
         )
         .is_err());
+
+        apply_owned_grand_slot_change(
+            &mut project,
+            &slot_id,
+            1,
+            OwnedGrandSlotChange::GrandCraftEssence {
+                craft_essence_id: Some(31),
+            },
+        )
+        .unwrap();
+        assert_eq!(project.slots[1].owned_grand_craft_essence_mlb, None);
 
         clear_project_slot_servant(&mut project, &slot_id).unwrap();
         let owned = &project.slots[1];

@@ -25,9 +25,36 @@ pub(super) struct Prepared {
     pub blockers: BTreeSet<String>,
     pub forms: Vec<FormControl>,
     pub tiers: Vec<String>,
+    pub reward_tiers: Vec<String>,
     pub uncertain: BTreeSet<u32>,
     pub cost_known: bool,
     pub cap: Option<u32>,
+}
+
+#[derive(Clone, Copy)]
+struct LockedPosition {
+    index: usize,
+    reward: bool,
+}
+
+impl LockedPosition {
+    fn assign(self, slots: &mut [Slot], copy: Copy) {
+        let slot = &mut slots[self.index];
+        if self.reward {
+            slot.reward = Some(copy);
+        } else {
+            slot.equipment = Some(copy);
+        }
+    }
+
+    fn label(self) -> String {
+        let kind = if self.reward {
+            "报酬提升礼装"
+        } else {
+            "礼装"
+        };
+        format!("第 {} 位{kind}", self.index + 1)
+    }
 }
 
 fn forms_for<'a>(groups: &'a [Vec<u32>], id: u32, key: Option<&str>) -> &'a [u32] {
@@ -145,6 +172,7 @@ impl Materials<'_> {
             blockers: BTreeSet::new(),
             forms: vec![],
             tiers: vec![],
+            reward_tiers: vec![],
             uncertain: BTreeSet::new(),
         };
         if cap.is_none() {
@@ -270,7 +298,7 @@ impl Materials<'_> {
             Some(name) if !name.is_empty() => format!("礼装「{name}」"),
             _ => format!("礼装 #{id}"),
         };
-        let mut locked = BTreeMap::<u32, Vec<usize>>::new();
+        let mut locked = BTreeMap::<u32, Vec<LockedPosition>>::new();
         for (i, s) in project.slots.iter().enumerate() {
             if i == out.input.support {
                 let requirements = if project.support_grand_mode {
@@ -291,7 +319,7 @@ impl Materials<'_> {
                         for &tier in if mlb { &[true][..] } else { &[false, true][..] } {
                             let eq = by_id
                                 .get(id)
-                                .and_then(|ce| ce.equipment(self.ce_root, self.server, tier, true));
+                                .map(|ce| ce.equipment(self.ce_root, self.server, tier, true));
                             if !eq.as_ref().is_some_and(|(_, known)| *known) {
                                 out.warnings
                                     .insert(format!("助战{}有待核实效果", label(*id)));
@@ -308,8 +336,22 @@ impl Materials<'_> {
                         out.borrowed_ce_ids.push(ids.clone());
                     }
                 }
-            } else if let Some(id) = s.craft_essence_id {
-                locked.entry(id).or_default().push(i);
+            } else {
+                if let Some(id) = s.craft_essence_id {
+                    locked.entry(id).or_default().push(LockedPosition {
+                        index: i,
+                        reward: false,
+                    });
+                }
+                if s.owned_grand_mode && s.servant_id.is_some() {
+                    out.input.slots[i].reward_open = true;
+                    if let Some(id) = s.owned_grand_craft_essence_id {
+                        locked.entry(id).or_default().push(LockedPosition {
+                            index: i,
+                            reward: true,
+                        });
+                    }
+                }
             }
         }
         for &id in locked.keys() {
@@ -319,12 +361,14 @@ impl Materials<'_> {
             let positions = locked.get(&id).map_or(&[][..], Vec::as_slice);
             let ce = by_id.get(&id);
             let tiers = [false, true]
-                .map(|tier| ce.and_then(|ce| ce.equipment(self.ce_root, self.server, tier, false)));
+                .map(|tier| ce.map(|ce| ce.equipment(self.ce_root, self.server, tier, false)));
             let price = ce.and_then(|ce| ce.cost);
             if price.is_none() {
-                if positions.is_empty() {
-                    out.warnings
-                        .insert(format!("{}缺少 Cost，更新素材后可重新计算", label(id)));
+                if !positions.iter().any(|position| !position.reward) {
+                    out.warnings.insert(format!(
+                        "{}缺少普通礼装位所需的 Cost，更新素材后可重新计算",
+                        label(id)
+                    ));
                 } else {
                     out.cost_known = false;
                     out.blockers
@@ -348,22 +392,29 @@ impl Materials<'_> {
                     .unwrap_or_else(|| Equipment {
                         id,
                         mlb: tier,
-                        cost: price.unwrap_or(0),
+                        cost: price,
                         ..Default::default()
                     })
             };
-            for &i in positions {
-                let s = &project.slots[i];
-                let tier = s
-                    .owned_craft_essence_mlb
-                    .or_else(|| answers.tiers.get(&s.id).copied());
-                if s.owned_craft_essence_mlb.is_none()
+            for &position in positions {
+                let s = &project.slots[position.index];
+                let (saved, confirmed, controls) = if position.reward {
+                    (
+                        s.owned_grand_craft_essence_mlb,
+                        &answers.reward_tiers,
+                        &mut out.reward_tiers,
+                    )
+                } else {
+                    (s.owned_craft_essence_mlb, &answers.tiers, &mut out.tiers)
+                };
+                let tier = saved.or_else(|| confirmed.get(&s.id).copied());
+                if saved.is_none()
                     && (tier.is_some()
                         || (available.iter().any(|(_, t)| *t == Some(true))
                             && available.iter().any(|(_, t)| *t == Some(false))))
                     && make(false).effects != make(true).effects
                 {
-                    out.tiers.push(s.id.clone());
+                    controls.push(s.id.clone());
                 }
                 if let Some(tier) = tier {
                     let item = available
@@ -372,21 +423,24 @@ impl Materials<'_> {
                         .or_else(|| available.iter().position(|(_, t)| t.is_none()));
                     if item.is_none() {
                         out.blockers.insert(format!(
-                            "第 {} 位礼装档位与库存不符，请重新确认或切换抓包",
-                            i + 1
+                            "{}档位与库存不符，请重新确认或切换抓包",
+                            position.label()
                         ));
                     }
                     let instance = item.map_or(0, |idx| available.remove(idx).0);
-                    out.input.slots[i].equipment = Some(Copy {
-                        instance,
-                        equipment: make(tier),
-                    });
+                    position.assign(
+                        &mut out.input.slots,
+                        Copy {
+                            instance,
+                            equipment: make(tier),
+                        },
+                    );
                 } else {
-                    undecided.push(i);
+                    undecided.push(position);
                 }
             }
             let mut uncertain_reservations = 0;
-            for &i in &undecided {
+            for position in undecided {
                 let ordinary = available.iter().any(|(_, t)| *t == Some(false));
                 let mlb = available.iter().any(|(_, t)| *t == Some(true));
                 let unknown = available.iter().any(|(_, t)| t.is_none());
@@ -397,9 +451,15 @@ impl Materials<'_> {
                     uncertain_reservations += 1;
                     equipment.effects = common_effects(&[make(false).effects, make(true).effects]);
                     out.warnings
-                        .insert(format!("第 {} 位礼装档位待定，仅计已确认收益", i + 1));
-                    if !out.tiers.contains(&project.slots[i].id) {
-                        out.tiers.push(project.slots[i].id.clone())
+                        .insert(format!("{}档位待定，仅计已确认收益", position.label()));
+                    let controls = if position.reward {
+                        &mut out.reward_tiers
+                    } else {
+                        &mut out.tiers
+                    };
+                    let id = &project.slots[position.index].id;
+                    if !controls.contains(id) {
+                        controls.push(id.clone());
                     }
                     0
                 } else if let Some(idx) = available
@@ -410,14 +470,17 @@ impl Materials<'_> {
                 } else {
                     0
                 };
-                out.input.slots[i].equipment = Some(Copy {
-                    instance,
-                    equipment,
-                });
+                position.assign(
+                    &mut out.input.slots,
+                    Copy {
+                        instance,
+                        equipment,
+                    },
+                );
             }
             // Only offer confirmed MLB copies that remain under every assignment of locked tiers.
             let equipment = make(true);
-            if price.is_some() && !equipment.effects.is_empty() {
+            if (price.is_some() || equipment.reward_eligible) && !equipment.effects.is_empty() {
                 out.input.copies.extend(
                     available
                         .iter()

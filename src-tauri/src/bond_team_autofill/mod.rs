@@ -16,6 +16,8 @@ pub(crate) struct Slot {
     pub id: String,
     pub member: Option<Member>,
     pub equipment: Option<Copy>,
+    pub reward_open: bool,
+    pub reward: Option<Copy>,
 }
 
 #[derive(Clone)]
@@ -34,6 +36,7 @@ pub(crate) struct Change {
     pub slot: String,
     pub member: Option<Member>,
     pub equipment: Option<Copy>,
+    pub reward: Option<Copy>,
     pub before: u64,
     pub after: u64,
 }
