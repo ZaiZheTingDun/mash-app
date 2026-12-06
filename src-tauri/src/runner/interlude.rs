@@ -379,7 +379,11 @@ fn unique_target(rows: &[InterludeRow], target: InterludeIdentity) -> Option<&In
 fn is_battle_takeover_entry(screen: Screen) -> bool {
     matches!(
         screen,
-        Screen::SupportSelect | Screen::TeamConfirm | Screen::TeamChange | Screen::Battle
+        Screen::SupportSelect
+            | Screen::TeamConfirm
+            | Screen::TeamChange
+            | Screen::OwnedGrandCePopup
+            | Screen::Battle
     ) || is_battle_result_screen(screen)
 }
 

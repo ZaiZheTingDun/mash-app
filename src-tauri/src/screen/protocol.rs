@@ -34,6 +34,7 @@ pub(super) enum SidecarCommand {
     ReadCraftEssenceMainTarget,
     ReadLevelDigits,
     ReadRegionLuma,
+    RecognizeOwnedGrandCe,
     ReleaseOcr,
     SetDigitRecognitionMode,
     SetSequenceRecognitionMode,

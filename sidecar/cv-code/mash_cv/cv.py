@@ -7774,6 +7774,27 @@ def _main_repl() -> None:
                     _reply(req_id, {"error": err})
                 else:
                     _reply(req_id, verify_team_slots(img, cmd.get("targets", [])))
+            elif action == "recognize_owned_grand_ce":
+                from mash_cv.owned_grand_ce import EMPTY_SLOT_NAMES, recognize_owned_grand_ce
+                img, err = _load_frame(cmd)
+                if img is None:
+                    _reply(req_id, {"error": err})
+                else:
+                    slots = cmd.get("slots")
+                    empty_templates = None
+                    if slots is not None:
+                        empty_templates = []
+                        for name in EMPTY_SLOT_NAMES:
+                            try:
+                                empty_templates.append(_get_template(f"team_grand_ce/{name}"))
+                            except TemplateLoadError:
+                                empty_templates.append(None)
+                    _reply(req_id, recognize_owned_grand_ce(
+                        img, slots,
+                        _get_template("team_grand_ce/title"),
+                        _get_template("shared/button_dialog"),
+                        empty_templates,
+                    ))
             elif action == "verify_support_ce":
                 img, err = _load_frame(cmd)
                 if img is None:

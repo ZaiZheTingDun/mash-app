@@ -86,6 +86,7 @@
       "resources/servers/cn/templates/interlude/*": "resources/servers/cn/templates/interlude/",
       "resources/servers/cn/templates/screen_support/*": "resources/servers/cn/templates/screen_support/",
       "resources/servers/cn/templates/screen_team_confirm/*": "resources/servers/cn/templates/screen_team_confirm/",
+      "resources/servers/cn/templates/team_grand_ce/*": "resources/servers/cn/templates/team_grand_ce/",
       "resources/servers/cn/templates/summon_friends_point/*": "resources/servers/cn/templates/summon_friends_point/",
       "resources/servers/tw/cv.json": "resources/servers/tw/cv.json",
       "resources/servers/tw/templates/*": "resources/servers/tw/templates/",
