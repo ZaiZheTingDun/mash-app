@@ -157,9 +157,19 @@ fn load_mystic_codes_from_dir(root: &Path, server: crate::Server) -> Vec<MysticC
 
 #[tauri::command]
 pub(crate) fn get_mystic_codes(app: crate::ProfileApp) -> Result<Vec<MysticCodeInfo>, String> {
+    let server = *app
+        .state::<std::sync::Mutex<crate::Server>>()
+        .lock()
+        .unwrap();
+    mystic_codes_for_server(&app, server)
+}
+
+pub(crate) fn mystic_codes_for_server(
+    app: &crate::ProfileApp,
+    server: crate::Server,
+) -> Result<Vec<MysticCodeInfo>, String> {
     let root =
-        resolve_mystic_code_assets_dir(&app).ok_or_else(|| "未找到御主礼装资源目录".to_string())?;
-    let server = *app.state::<std::sync::Mutex<crate::Server>>().lock().unwrap();
+        resolve_mystic_code_assets_dir(app).ok_or_else(|| "未找到御主礼装资源目录".to_string())?;
     Ok(load_mystic_codes_from_dir(&root, server))
 }
 
