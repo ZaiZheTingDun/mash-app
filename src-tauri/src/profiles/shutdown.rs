@@ -1,7 +1,7 @@
 use super::shared_resources::ProfileWork;
 use crate::commands::{automation, debug, packet_capture, settings::AdbDeviceSettings};
 use crate::device_operation::DeviceOperationCoordinator;
-use crate::packet_capture::ResponseStore;
+use crate::packet_capture::{ResponseStore, StopIntent};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -91,7 +91,9 @@ fn request(app: crate::ProfileApp) {
                         || (coordinator.is_drained()
                             && responses.interrupted_stop_target().is_some()))
                 {
-                    if let Err(error) = packet_capture::stop_packet_capture(app.clone()).await {
+                    if let Err(error) =
+                        packet_capture::stop_capture(app.clone(), StopIntent::Shutdown).await
+                    {
                         let message = format!("未能确认当前账号的抓包已停止。{error}");
                         let dialog = app.dialog().message(message).title("抓包停止失败").buttons(
                             MessageDialogButtons::OkCancelCustom(

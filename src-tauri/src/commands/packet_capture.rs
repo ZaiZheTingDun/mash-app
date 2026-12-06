@@ -5,7 +5,7 @@ use crate::operation_log;
 use crate::packet_capture::{
     self, CaptureAppList, CaptureClientContext, CaptureConfiguration, CaptureHistoryState,
     CaptureRecord, CaptureStarted, CaptureTargetStore, CertificateInstallation, HistoryStore,
-    ResponseStatus, ResponseStore,
+    ResponseStatus, ResponseStore, StopIntent,
 };
 use crate::profiles::shared_resources::ProfileWork;
 use crate::runner::LogLevel;
@@ -251,6 +251,10 @@ pub(crate) async fn export_packet_capture_response(
 
 #[tauri::command]
 pub(crate) async fn stop_packet_capture(app: crate::ProfileApp) -> Result<(), String> {
+    stop_capture(app, StopIntent::Manual).await
+}
+
+pub(crate) async fn stop_capture(app: crate::ProfileApp, intent: StopIntent) -> Result<(), String> {
     let coordinator = app.state::<DeviceOperationCoordinator>().inner().clone();
     let responses = app.state::<ResponseStore>().inner().clone();
     let adb_path = crate::adb::resolve_adb_path(&app);
@@ -260,6 +264,7 @@ pub(crate) async fn stop_packet_capture(app: crate::ProfileApp) -> Result<(), St
             &adb_path,
             &coordinator,
             &responses,
+            intent,
             &mut |level, message| {
                 operation_log::emit(&log_app, level, message);
             },

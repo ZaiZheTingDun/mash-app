@@ -26,7 +26,7 @@ pub(crate) use capture::{start_capture, CaptureStarted};
 pub(crate) use configuration::{configure, CaptureConfiguration};
 pub(crate) use credentials::{ApiKeyStore, AuthorizationPrompt, AuthorizationStore};
 pub(crate) use history::{AutofillSource, CaptureHistoryState, CaptureRecord, HistoryStore};
-pub(crate) use lifecycle::stop_task;
+pub(crate) use lifecycle::{stop_task, StopIntent};
 pub(crate) use response::{ResponseStatus, ResponseStore};
 pub(crate) use target::{CaptureAppList, CaptureClientContext, CaptureTargetStore};
 #[cfg(test)]

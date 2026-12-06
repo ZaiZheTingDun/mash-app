@@ -3,17 +3,24 @@ use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator};
 use crate::runner::LogLevel;
 use std::path::Path;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StopIntent {
+    Manual,
+    Shutdown,
+}
+
 pub(crate) fn stop_task(
     adb_path: &Path,
     coordinator: &DeviceOperationCoordinator,
     responses: &ResponseStore,
+    intent: StopIntent,
     log: &mut dyn FnMut(LogLevel, &str),
 ) -> Result<(), String> {
     stop_using(
         coordinator,
         responses,
         &mut |serial| super::stop::force_stop_reqable(adb_path, serial),
-        &mut || responses.stop(adb_path),
+        &mut || responses.stop(adb_path, intent),
         log,
     )
 }

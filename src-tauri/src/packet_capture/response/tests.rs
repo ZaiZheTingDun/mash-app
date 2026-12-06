@@ -67,7 +67,9 @@ fn abandoning_a_failed_stop_invalidates_the_watcher_and_drains_its_current_poll(
     drop(start);
     assert!(coordinator.begin_close());
     let poll = store.begin_watch_poll(generation).unwrap();
-    assert!(store.stop_using(|_| Err("设备离线".into())).is_err());
+    assert!(store
+        .stop_authenticated_using(StopIntent::Shutdown, |_, _| Err("设备离线".into()))
+        .is_err());
     assert!(!coordinator.is_drained());
 
     store.reset();
@@ -77,6 +79,51 @@ fn abandoning_a_failed_stop_invalidates_the_watcher_and_drains_its_current_poll(
     assert!(store.has_watch_polls());
     drop(poll);
     assert!(!store.has_watch_polls());
+}
+
+#[test]
+fn returning_after_a_failed_shutdown_stop_allows_the_original_watcher_to_capture() {
+    use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator};
+
+    let coordinator = DeviceOperationCoordinator::default();
+    let start = coordinator
+        .reserve(DeviceOperation::StartPacketCapture)
+        .unwrap();
+    let store = ResponseStore::default();
+    let generation = store.begin_session(
+        Server::Cn,
+        "device".into(),
+        Baseline::default(),
+        None,
+        false,
+        Some(start.begin_capture_session().unwrap()),
+    );
+    drop(start);
+    assert!(coordinator.begin_close());
+    assert_eq!(
+        store.stop_authenticated_using(StopIntent::Shutdown, |_, _| Err("设备离线".into())),
+        Err("设备离线".into())
+    );
+    coordinator.abort_close();
+
+    assert_eq!(store.snapshot().phase, ResponsePhase::Waiting);
+    assert!(coordinator.capture_needs_stop());
+    assert!(store.watch_delay(generation).is_some());
+    let _poll = store.begin_watch_poll(generation).unwrap();
+    let captured = store.poll_authenticated_using(
+        Some(generation),
+        |_, serial, baseline, _| {
+            assert_eq!(serial, "device");
+            Ok(ScanOutcome {
+                response: Some(complete_response()),
+                baseline: baseline.clone(),
+            })
+        },
+        |_, _| Ok(()),
+    );
+    assert_eq!(captured.phase, ResponsePhase::Found);
+    assert!(captured.response.is_some());
+    assert!(coordinator.is_drained());
 }
 
 #[test]
@@ -110,7 +157,7 @@ fn session_key_is_used_for_polling_and_stop_and_is_never_serialized() {
         .unwrap()
         .contains("synthetic-private-key"));
     store
-        .stop_authenticated_using(|_, key| {
+        .stop_authenticated_using(StopIntent::Manual, |_, key| {
             assert_eq!(key, Some("synthetic-private-key"));
             Ok(())
         })
@@ -940,13 +987,10 @@ fn successful_manual_stop_supersedes_an_inflight_poll() {
 }
 
 #[cfg(unix)]
-#[test]
-fn retry_after_automatic_stop_failure_can_recover_without_the_reqable_api() {
-    use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator};
+fn adb_with_force_stop_and_unavailable_api(root: &Path) -> std::path::PathBuf {
     use std::{fs, os::unix::fs::PermissionsExt};
 
-    let root = tempfile::tempdir().unwrap();
-    let adb = root.path().join("adb");
+    let adb = root.join("adb");
     fs::write(
         &adb,
         r#"#!/bin/sh
@@ -962,7 +1006,52 @@ esac
     )
     .unwrap();
     fs::set_permissions(&adb, fs::Permissions::from_mode(0o755)).unwrap();
+    adb
+}
 
+#[cfg(unix)]
+#[test]
+fn shutdown_stop_reports_api_failure_even_when_adb_force_stop_would_succeed() {
+    use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator};
+
+    let root = tempfile::tempdir().unwrap();
+    let adb = adb_with_force_stop_and_unavailable_api(root.path());
+    let coordinator = DeviceOperationCoordinator::default();
+    let start = coordinator
+        .reserve(DeviceOperation::StartPacketCapture)
+        .unwrap();
+    start.bind_device("original-device").unwrap();
+    let store = ResponseStore::default();
+    store.begin_session(
+        Server::Cn,
+        "original-device".into(),
+        Baseline::default(),
+        None,
+        false,
+        Some(start.begin_capture_session().unwrap()),
+    );
+    drop(start);
+    assert!(coordinator.begin_close());
+
+    let result = super::super::stop_task(
+        &adb,
+        &coordinator,
+        &store,
+        StopIntent::Shutdown,
+        &mut |_, _| {},
+    );
+
+    assert!(result.is_err());
+    assert!(coordinator.capture_needs_stop());
+}
+
+#[cfg(unix)]
+#[test]
+fn retry_after_automatic_stop_failure_can_recover_without_the_reqable_api() {
+    use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator};
+
+    let root = tempfile::tempdir().unwrap();
+    let adb = adb_with_force_stop_and_unavailable_api(root.path());
     let coordinator = DeviceOperationCoordinator::default();
     let start = coordinator
         .reserve(DeviceOperation::StartPacketCapture)
@@ -985,7 +1074,14 @@ esac
     assert_eq!(captured.phase, ResponsePhase::Error);
     assert!(coordinator.require_idle().is_err());
 
-    super::super::stop_task(&adb, &coordinator, &store, &mut |_, _| {}).unwrap();
+    super::super::stop_task(
+        &adb,
+        &coordinator,
+        &store,
+        StopIntent::Manual,
+        &mut |_, _| {},
+    )
+    .unwrap();
 
     let recovered = store.snapshot();
     assert_eq!(recovered.phase, ResponsePhase::Idle);
