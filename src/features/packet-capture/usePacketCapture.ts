@@ -275,7 +275,7 @@ export function usePacketCapture(captureSupported: boolean) {
   return {
     workspace, authorization: operation === "start" ? authorization : null, submitApiKey: submitPacketCaptureApiKey, clients, clientOperation, clientError, clientBusy: clientOperation !== null, operation, capturing, copied, exported, selectedId, selected, initialLoading, recordLoading, recordError: detailError,
     canStop: hasCaptureTask || awaitingCaptureStatus || operation === "setup" || operation === "start" || operation === "stop",
-    navigationLocked: initialLoading || operation !== null || hasCaptureTask || awaitingCaptureStatus,
+    navigationLocked: initialLoading || operation !== null || capturing || awaitingCaptureStatus,
     busy: operation !== null,
     error: error || (operation === null ? detailError || readError || captureError : null),
     message: ((operation === "setup" || operation === "start") && progressMessage) || (operation && pendingMessages[operation]) || workspace?.capture.message || result,

@@ -557,16 +557,20 @@ describe("PacketCapturePage", () => {
 
   it("polls while waiting, stops after completion and renders persisted results even if stopping failed", async () => {
     vi.useFakeTimers();
+    const onBack = vi.fn();
     const saved = record("a");
     reads.mockResolvedValueOnce({ ...current, capture: { ...idle, phase: "waiting", message: "等待响应" } });
     showRecords(saved);
     current.capture = { phase: "error", serial: "device", message: "已获取响应；请在设备上手动关闭抓包", warnings: [], retryAfterMs: 1000 };
-    const view = renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+    const view = renderWithTheme(<PacketCapturePage onBack={onBack} />);
     await act(async () => {});
     expect(screen.getByRole("status")).toHaveTextContent("等待响应");
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(screen.getByRole("alert")).toHaveTextContent("手动关闭抓包");
     expect(screen.getByRole("textbox")).toHaveValue(saved.response.body);
+    expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    expect(onBack).toHaveBeenCalledOnce();
     await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
     expect(reads).toHaveBeenCalledTimes(2);
     view.unmount();
@@ -682,7 +686,7 @@ describe("PacketCapturePage stop recovery", () => {
     renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("设备离线");
     expect(screen.getByRole("button", { name: "环境配置" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "返回" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "返回" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "停止" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "开始" })).toBeEnabled());
     expect(screen.getByRole("button", { name: "返回" })).toBeEnabled();

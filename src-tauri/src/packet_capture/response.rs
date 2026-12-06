@@ -1,4 +1,4 @@
-use super::{client, find_root, root_shell, shell_quote, target, AdbCommand};
+use super::{client, find_root, root_shell, shell_quote, target, AdbCommand, StopIntent};
 use crate::Server;
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD},
@@ -260,29 +260,46 @@ impl ResponseStore {
         self.0.lock().unwrap().interrupted_stop_target.clone()
     }
 
-    pub(crate) fn stop(&self, adb_path: &Path) -> Result<(), String> {
-        self.stop_authenticated_using(|serial, key| {
-            super::stop::stop_capture(adb_path, serial, key)
+    pub(crate) fn stop(&self, adb_path: &Path, intent: StopIntent) -> Result<(), String> {
+        self.stop_authenticated_using(intent, |serial, key| {
+            super::stop::stop_capture(adb_path, serial, key).or_else(|api_error| {
+                if intent == StopIntent::Shutdown {
+                    return Err(api_error);
+                }
+                // A manual stop can also finish a session whose control API is gone.
+                super::stop::force_stop_reqable(adb_path, serial).map_err(|adb_error| {
+                    format!("{api_error}；通过 ADB 关闭 Reqable 失败（{adb_error}），请检查设备连接后重试")
+                })
+            })
         })
     }
 
     #[cfg(test)]
     fn stop_using(&self, stop: impl FnOnce(&str) -> Result<(), String>) -> Result<(), String> {
-        self.stop_authenticated_using(|serial, _| stop(serial))
+        self.stop_authenticated_using(StopIntent::Manual, |serial, _| stop(serial))
     }
 
     fn stop_authenticated_using(
         &self,
+        intent: StopIntent,
         stop: impl FnOnce(&str, Option<&str>) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut inner = self.0.lock().unwrap();
-        if let Some(serial) = inner.state.serial.as_ref().filter(|_| {
+        let target = inner.state.serial.as_ref().filter(|_| {
             matches!(
                 inner.state.phase,
                 ResponsePhase::Waiting | ResponsePhase::Error
             )
-        }) {
-            stop(serial, inner.api_key.as_deref())?;
+        });
+        let result = target.map_or(Ok(()), |serial| stop(serial, inner.api_key.as_deref()));
+        if let Err(error) = result {
+            // Returning from the close confirmation must allow the watcher to resume.
+            if intent == StopIntent::Manual {
+                inner.generation = inner.generation.wrapping_add(1);
+                inner.state.phase = ResponsePhase::Error;
+                inner.state.message = format!("停止失败：{error}");
+            }
+            return Err(error);
         }
         inner.generation = inner.generation.wrapping_add(1);
         inner.state.phase = ResponsePhase::Idle;
