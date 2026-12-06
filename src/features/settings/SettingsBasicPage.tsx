@@ -20,7 +20,6 @@ import {
   type MysticCodeGender,
 } from "../../types/appUiSettings";
 import type { RecognitionSettings } from "../../types/recognition";
-import { featureToggles } from "../../featureToggles";
 import { isAppColorTheme, type AppColorTheme } from "../../types/theme";
 import { normalizeRecognitionSettings } from "./recognitionSettingsModel";
 
@@ -281,12 +280,10 @@ export function SettingsBasicPage({
             <DiamondSwitch checked={enableExtraClassFilter} onCheckedChange={(value) => void saveEnableExtraClassFilter(value)}
               disabled={saving} aria-label="额外职阶筛选" />
           </SettingsRow>
-          {featureToggles.autoFriendRequest && (
-            <SettingsRow label="自动申请好友" description="结算页的申请好友按钮处于激活状态时自动申请好友">
-              <DiamondSwitch checked={autoFriendRequest} onCheckedChange={(value) => void saveAutoFriendRequest(value)}
-                disabled={saving} aria-label="自动申请好友" />
-            </SettingsRow>
-          )}
+          <SettingsRow label="自动申请好友" description="结算页的申请好友按钮处于激活状态时自动申请好友">
+            <DiamondSwitch checked={autoFriendRequest} onCheckedChange={(value) => void saveAutoFriendRequest(value)}
+              disabled={saving} aria-label="自动申请好友" />
+          </SettingsRow>
         </section>
         <section className="settings-basic-group" aria-label="牵绊">
           <Heading as="h3" size="3" className="settings-basic-group-title">牵绊</Heading>

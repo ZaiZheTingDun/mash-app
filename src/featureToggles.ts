@@ -9,7 +9,6 @@ interface FeatureToggleEnv {
   VITE_FEATURE_CV_DEBUG?: string;
   VITE_FEATURE_GRAND_CARD_PRIORITY?: string;
   VITE_FEATURE_TURN_ATTACK_MODES?: string;
-  VITE_FEATURE_AUTO_FRIEND_REQUEST?: string;
   VITE_FEATURE_TILTED_STAR_ORBITS_BACKGROUND?: string;
 }
 
@@ -22,7 +21,6 @@ export interface FeatureToggles {
   grandCardPriority: boolean;
   turnAttackModes: boolean;
   settingsDebug: boolean;
-  autoFriendRequest: boolean;
   tiltedStarOrbitsBackground: boolean;
 }
 
@@ -51,7 +49,6 @@ export function createFeatureToggles(env: FeatureToggleEnv, appVersion: string):
     grandCardPriority: envFlag(env.VITE_FEATURE_GRAND_CARD_PRIORITY, env.DEV),
     turnAttackModes: envFlag(env.VITE_FEATURE_TURN_ATTACK_MODES, true),
     settingsDebug: env.DEV || /-beta\.[1-9]\d*$/.test(appVersion),
-    autoFriendRequest: envFlag(env.VITE_FEATURE_AUTO_FRIEND_REQUEST, false),
     tiltedStarOrbitsBackground: envFlag(env.VITE_FEATURE_TILTED_STAR_ORBITS_BACKGROUND, true),
   };
 }
