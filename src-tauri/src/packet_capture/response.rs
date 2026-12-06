@@ -460,12 +460,17 @@ impl ResponseStore {
                 inner.session.clone(),
             )
         };
-        let result = scan(server, &serial, &baseline, key.as_deref());
+        let result = target::login(server)
+            .map_err(ScanError::Fatal)
+            .and_then(|login| {
+                scan(server, &serial, &baseline, key.as_deref())
+                    .map(|outcome| (login.response_label, outcome))
+            });
         let mut inner = self.0.lock().unwrap();
         // A configuration change or a new start supersedes any in-flight poll.
         if inner.generation == generation && inner.state.phase == ResponsePhase::Waiting {
             match result {
-                Ok(outcome) => {
+                Ok((response_label, outcome)) => {
                     inner.baseline = outcome.baseline;
                     inner.state.warnings = inner.baseline.warnings.clone();
                     inner.failures = 0;
@@ -483,15 +488,12 @@ impl ResponseStore {
                         Ok(()) => {
                             inner.session = None;
                             inner.state.phase = ResponsePhase::Found;
-                            inner.state.message = format!(
-                                "已获取{} 响应，抓包已停止",
-                                target::response_label(server)
-                            );
+                            inner.state.message =
+                                format!("已获取{response_label} 响应，抓包已停止");
                         }
                         Err(error) => {
                             inner.state.phase = ResponsePhase::Error;
-                            inner.state.message =
-                                format!("已获取{} 响应；{error}", target::response_label(server));
+                            inner.state.message = format!("已获取{response_label} 响应；{error}");
                         }
                     }
                 }
@@ -549,6 +551,7 @@ fn target_url(server: Server, raw: &str) -> Option<String> {
         return None;
     }
     match server {
+        Server::Tw => return None,
         Server::Jp => {
             if host != "game.fate-go.jp" || url.path() != "/login/top" {
                 return None;
@@ -623,13 +626,12 @@ fn live_tab(client: &client::Client, port: u16) -> Result<String, ScanError> {
 }
 
 fn filter_records(
-    server: Server,
+    selector: &str,
     client: &client::Client,
     port: u16,
     tab_id: Option<&str>,
 ) -> Result<Vec<u8>, client::Error> {
-    let mut body =
-        serde_json::json!({"filters":[{"type":"keyword","pattern":target::selector(server)}]});
+    let mut body = serde_json::json!({"filters":[{"type":"keyword","pattern":selector}]});
     let route = if let Some(tab_id) = tab_id {
         body["tabId"] = tab_id.into();
         "/capture/record/filter"
@@ -697,16 +699,22 @@ pub(super) fn baseline_controlled(
     debug: &mut dyn FnMut(&str),
 ) -> Result<Baseline, String> {
     check()?;
+    let login = target::login(server)?;
     debug("开始查询已有登录记录列表");
     let began = Instant::now();
     let mut baseline = Baseline::default();
-    let bytes = match filter_records(server, client, port, None) {
+    let bytes = match filter_records(login.selector, client, port, None) {
         Err(client::Error::Http(404)) => {
             check()?;
             debug("Reqable 旧记录接口返回 HTTP 404，开始查找实时抓包标签页");
             baseline.live_tab_id = Some(live_tab(client, port).map_err(|error| error.to_string())?);
             check()?;
-            filter_records(server, client, port, baseline.live_tab_id.as_deref())
+            filter_records(
+                login.selector,
+                client,
+                port,
+                baseline.live_tab_id.as_deref(),
+            )
         }
         result => result,
     }
@@ -795,13 +803,14 @@ fn scan_session(
     run: &mut AdbCommand<'_>,
     debug: &mut dyn FnMut(&str),
 ) -> Result<ScanOutcome, ScanError> {
+    let login = target::login(server).map_err(ScanError::Fatal)?;
     let mut baseline = baseline.clone();
     let tab_id = baseline
         .live_tab_id
         .as_ref()
         .map(|_| live_tab(client, port))
         .transpose()?;
-    let bytes = filter_records(server, client, port, tab_id.as_deref())?;
+    let bytes = filter_records(login.selector, client, port, tab_id.as_deref())?;
     // Numeric IDs can be reused across live tabs; baseline UIDs remain unique.
     let same_tab = tab_id == baseline.live_tab_id;
     // Latest completed response wins; incomplete/transient records remain retryable.
@@ -836,7 +845,7 @@ fn scan_session(
             debug(&format!("登录请求返回失败状态，ID={id}，HTTP={code}"));
             baseline.warn(format!(
                 "{} 请求失败（HTTP {code}），正在等待下一次登录",
-                target::response_label(server)
+                login.response_label
             ));
             baseline.uids.insert(record.uid);
             continue;

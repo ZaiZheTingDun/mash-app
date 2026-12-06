@@ -4,6 +4,7 @@ use super::{formation, BattleRunPermission};
 use crate::commands::automation::{start_battle, BattleStart};
 use crate::commands::{catalog, projects};
 use crate::runner::{RunnerHandle, RunnerState};
+use crate::ProfileApp;
 use crate::Server;
 use rmcp::handler::server::tool::schema_for_type;
 use rmcp::model::{
@@ -17,7 +18,6 @@ use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::{atomic::Ordering, Arc, Mutex};
-use crate::ProfileApp;
 
 #[derive(Clone)]
 pub(super) struct McpTools {
@@ -82,7 +82,7 @@ struct CatalogQuery {
     /// Names can be searched in Chinese, Japanese or English where available.
     query: Option<String>,
     id: Option<u32>,
-    /// Selects the display language of servant results.
+    /// Catalog server. Defaults to the active profile's server.
     server: Option<CatalogServer>,
     #[serde(default)]
     offset: usize,
@@ -103,6 +103,7 @@ enum CatalogKind {
 enum CatalogServer {
     Jp,
     Cn,
+    Tw,
 }
 
 impl From<CatalogServer> for Server {
@@ -110,6 +111,7 @@ impl From<CatalogServer> for Server {
         match server {
             CatalogServer::Jp => Self::Jp,
             CatalogServer::Cn => Self::Cn,
+            CatalogServer::Tw => Self::Tw,
         }
     }
 }
@@ -139,10 +141,19 @@ struct RunQuery {
 
 impl McpTools {
     fn search_catalog(&self, args: CatalogQuery) -> Result<Value, String> {
-        let server = args
-            .server
-            .map(Server::from)
-            .unwrap_or_else(|| *self.app.state::<Mutex<Server>>().lock().unwrap());
+        Self::search_catalog_using(
+            args,
+            || *self.app.state::<Mutex<Server>>().lock().unwrap(),
+            |server| catalog::mystic_codes_for_server(&self.app, server),
+        )
+    }
+
+    fn search_catalog_using(
+        args: CatalogQuery,
+        profile_server: impl FnOnce() -> Server,
+        mystic_codes: impl FnOnce(Server) -> Result<Vec<catalog::MysticCodeInfo>, String>,
+    ) -> Result<Value, String> {
+        let server = args.server.map(Server::from).unwrap_or_else(profile_server);
         let query = args
             .query
             .as_deref()
@@ -171,17 +182,19 @@ impl McpTools {
 
         Ok(match args.kind {
             CatalogKind::Servant => {
-                let entries = catalog::selectable_servants_data()?;
+                let entries = catalog::selectable_servants_for_server(server)?;
                 filter_map(&mut entries.iter().filter_map(|entry| {
                     let names = [
                         entry.name_cn.as_str(), entry.name_cn_server.as_deref().unwrap_or_default(),
                         entry.name_jp.as_str(), entry.name_en.as_str(),
+                        entry.name_tw.as_deref().unwrap_or_default(),
                         entry.name_other.as_deref().unwrap_or_default(), entry.variant_key.as_str()
                     ];
                     matches(entry.id, &names).then(|| {
                         let name = match server {
                             Server::Jp => &entry.name_jp,
                             Server::Cn => entry.name_cn_server.as_ref().unwrap_or(&entry.name_cn),
+                            Server::Tw => entry.name_tw.as_ref().unwrap_or(&entry.name_cn),
                         };
                         json!({
                             "id": entry.id, "variantKey": entry.variant_key, "name": name,
@@ -193,7 +206,7 @@ impl McpTools {
                 }))
             }
             CatalogKind::CraftEssence => {
-                let entries = catalog::craft_essences_data()?;
+                let entries = catalog::craft_essences_for_server(server)?;
                 filter_map(&mut entries.iter().filter_map(|entry| {
                     matches(entry.id, &[&entry.name]).then(|| {
                         json!({
@@ -204,7 +217,7 @@ impl McpTools {
                 }))
             }
             CatalogKind::MysticCode => {
-                let entries = catalog::get_mystic_codes(self.app.clone())?;
+                let entries = mystic_codes(server)?;
                 filter_map(&mut entries.iter().filter_map(|entry| {
                     matches(entry.id, &[&entry.name]).then(|| {
                         json!({
@@ -397,6 +410,45 @@ register_tools! {
 mod tests {
     use super::*;
     use crate::runner::BattleRunHandle;
+
+    #[test]
+    fn mystic_code_search_uses_the_same_server_for_loading_and_labelling() {
+        for (profile, requested, server, name) in [
+            (Server::Jp, Some("TW"), "TW", "台服禮裝"),
+            (Server::Tw, Some("JP"), "JP", "日本の礼装"),
+            (Server::Tw, None, "TW", "台服禮裝"),
+        ] {
+            let mut query = json!({ "kind": "mysticCode", "id": 470 });
+            if let Some(requested) = requested {
+                query["server"] = json!(requested);
+            }
+            let result = McpTools::search_catalog_using(
+                serde_json::from_value(query).unwrap(),
+                || profile,
+                |server| {
+                    let name = match server {
+                        Server::Jp => "日本の礼装",
+                        Server::Cn => "国服礼装",
+                        Server::Tw => "台服禮裝",
+                    };
+                    Ok(vec![catalog::MysticCodeInfo {
+                        id: 470,
+                        name: name.into(),
+                        item_male_path: None,
+                        item_female_path: None,
+                        master_figure_male_path: None,
+                        master_figure_female_path: None,
+                        master_face_male_path: None,
+                        master_face_female_path: None,
+                        skills: vec![],
+                    }])
+                },
+            )
+            .unwrap();
+            assert_eq!(result["server"], server);
+            assert_eq!(result["items"][0]["name"], name);
+        }
+    }
 
     #[test]
     fn stale_or_desktop_runs_cannot_be_cancelled_from_mcp() {

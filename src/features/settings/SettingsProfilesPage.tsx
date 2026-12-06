@@ -4,7 +4,7 @@ import { AlertDialog, Box, Button, Dialog, Flex, Heading, IconButton, Select, Te
 import { AddRowTrigger } from "../../components/common/AddRowTrigger";
 import { invoke, listen } from "../../tauri";
 import type { Profile } from "../../types/profile";
-import type { Server } from "../../types/server";
+import { SERVERS, SERVER_LABELS, type Server } from "../../types/server";
 
 type Draft = { kind: "create"; name: string; server: Server }
   | { kind: "rename"; id: string; name: string }
@@ -180,8 +180,9 @@ export function SettingsProfilesPage() {
                 <Select.Root value={draft.server} disabled={saving} onValueChange={(server: Server) => setDraft({ ...draft, server })}>
                   <Select.Trigger aria-label="区服" />
                   <Select.Content>
-                    <Select.Item value="CN">国服</Select.Item>
-                    <Select.Item value="JP">日服</Select.Item>
+                    {SERVERS.map((server) => (
+                      <Select.Item key={server} value={server}>{SERVER_LABELS[server]}</Select.Item>
+                    ))}
                   </Select.Content>
                 </Select.Root>
                 {feedback}

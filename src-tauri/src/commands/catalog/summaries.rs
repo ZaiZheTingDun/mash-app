@@ -10,9 +10,13 @@ use std::sync::Arc;
 #[serde(rename_all = "camelCase")]
 pub(super) struct CraftEssenceSummary {
     pub collection_no: u32,
+    #[serde(rename = "collectionNoTW")]
+    pub collection_no_tw: Option<u32>,
     pub name: String,
     #[serde(rename = "name_cn")]
     pub name_cn: Option<String>,
+    #[serde(rename = "name_tw")]
+    pub name_tw: Option<String>,
     #[serde(rename = "name_link")]
     pub name_link: Option<String>,
     pub rarity: u8,
@@ -22,6 +26,33 @@ pub(super) struct CraftEssenceSummary {
     pub flags: Vec<String>,
     #[serde(default)]
     pub regions: HashMap<Server, Option<RegionBonuses>>,
+}
+
+impl CraftEssenceSummary {
+    pub(super) fn collection_no_for(&self, server: Server) -> u32 {
+        match server {
+            Server::Tw => self.collection_no_tw.unwrap_or(self.collection_no),
+            Server::Jp | Server::Cn => self.collection_no,
+        }
+    }
+
+    pub(super) fn available_in_catalog(&self, server: Server) -> bool {
+        let has_region = |region| self.regions.get(&region).is_some_and(Option::is_some);
+        match server {
+            Server::Tw => has_region(Server::Tw),
+            Server::Jp | Server::Cn => {
+                !has_region(Server::Tw) || has_region(Server::Jp) || has_region(Server::Cn)
+            }
+        }
+    }
+
+    pub(super) fn display_name(&self, server: Server) -> &str {
+        let name = match server {
+            Server::Tw => self.name_tw.as_deref(),
+            Server::Jp | Server::Cn => self.name_cn.as_deref(),
+        };
+        name.map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&self.name)
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -38,6 +69,8 @@ pub(super) struct EventSummary {
     pub jp: Option<EventSchedule>,
     #[serde(rename = "CN")]
     pub cn: Option<EventSchedule>,
+    #[serde(rename = "TW")]
+    pub tw: Option<EventSchedule>,
 }
 
 #[derive(Deserialize)]
@@ -50,7 +83,11 @@ pub(super) struct Item {
     pub name: String,
     #[serde(rename = "nameCN")]
     pub name_cn: Option<String>,
+    #[serde(rename = "nameTW")]
+    pub name_tw: Option<String>,
     pub icon: Option<String>,
+    #[serde(rename = "iconTW")]
+    pub icon_tw: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -130,4 +167,26 @@ pub(super) struct RegionBonuses {
     pub(super) friend_point_bonuses: Vec<Bonus>,
     #[serde(default)]
     pub(super) event_bonuses: Vec<Bonus>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_atlas_id_preserves_each_servers_craft_essence_number() {
+        let ce: CraftEssenceSummary = serde_json::from_value(serde_json::json!({
+            "collectionNo": 102022,
+            "collectionNoTW": 302023,
+            "name": "简中版6周年纪念",
+            "name_tw": "繁中版6週年紀念",
+            "rarity": 4,
+            "regions": {"JP": null, "CN": {}, "TW": {}},
+        }))
+        .unwrap();
+        assert_eq!(ce.collection_no_for(Server::Cn), 102022);
+        assert_eq!(ce.collection_no_for(Server::Tw), 302023);
+        assert_eq!(ce.display_name(Server::Cn), "简中版6周年纪念");
+        assert_eq!(ce.display_name(Server::Tw), "繁中版6週年紀念");
+    }
 }

@@ -6,7 +6,7 @@ import type { CraftEssence } from "./types/craftEssence";
 import type { ExportableConfigs } from "./types/dataManagement";
 import type { Project, ProjectCatalog } from "./types/project";
 import type { Servant } from "./types/servant";
-import type { Server } from "./types/server";
+import { isServer, type Server } from "./types/server";
 import type { Profile } from "./types/profile";
 import type { TouchControlMode } from "./types/deviceControl";
 import type { DeviceResolutionStatus } from "./types/deviceResolution";
@@ -772,7 +772,7 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
     case "get_server":
       return server as T;
     case "set_server":
-      if (args.value === "JP" || args.value === "CN") {
+      if (isServer(args.value)) {
         server = args.value;
       }
       return null as T;

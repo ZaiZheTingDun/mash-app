@@ -11,10 +11,7 @@ pub(super) fn unknown_screen_wait_message(
     unknown_count: u32,
     timeout: u32,
 ) -> String {
-    let server_label = match server {
-        Server::Cn => "国服",
-        Server::Jp => "日服",
-    };
+    let server_label = server.label();
     format!("等待识别画面[{server_label}]... ({unknown_count}/{timeout})")
 }
 

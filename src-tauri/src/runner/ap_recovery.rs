@@ -42,6 +42,7 @@ pub(crate) fn ap_recovery_list_label_probes(
     match server {
         Server::Jp => JP_PROBES,
         Server::Cn => CN_PROBES,
+        Server::Tw => &[(AP_RECOVERY_LIST_LABEL_TEMPLATE, Some(1920.0))],
     }
 }
 

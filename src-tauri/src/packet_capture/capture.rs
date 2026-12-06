@@ -91,6 +91,7 @@ pub(crate) fn start_capture(
     progress: &mut dyn FnMut(&str),
     debug: &mut dyn FnMut(&str),
 ) -> Result<CaptureStarted, String> {
+    target::login(server)?;
     let client = std::cell::RefCell::new(client::Client::new()?);
     let api_key = std::cell::RefCell::new(None);
     let progress = std::cell::RefCell::new(progress);

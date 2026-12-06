@@ -51,6 +51,23 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); });
 
 describe("PacketCapturePage", () => {
+  it("explains that Taiwan capture is unavailable while keeping saved records accessible", async () => {
+    const user = userEvent.setup();
+    showRecords(record("saved"));
+    renderWithTheme(<PacketCapturePage server="TW" onBack={vi.fn()} />);
+
+    expect(await screen.findByText("台服暂不支持抓包")).toBeInTheDocument();
+    expect(await screen.findByText("黄金果实")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "选择客户端" })).not.toBeInTheDocument();
+    for (const name of ["环境配置", "开始"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toBeDisabled();
+      await user.click(button);
+    }
+    expect(invoke).not.toHaveBeenCalledWith("get_packet_capture_apps");
+    expect(actions).not.toHaveBeenCalled();
+  });
+
   it("reports a native browser-open failure with a manual URL and allows retry", async () => {
     const user = userEvent.setup();
     current.capture = { phase: "idle", serial: null, message: "请在 Reqable 设置中开启 API 服务后重试", warnings: [], retryAfterMs: 1000 };

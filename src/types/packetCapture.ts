@@ -1,3 +1,5 @@
+import type { Server } from "./server";
+
 export interface CertificateInstallation {
   serial: string;
   alreadyInstalled: boolean;
@@ -65,7 +67,7 @@ export interface PacketCaptureWorkspace {
 
 export interface CaptureClientContext {
   serial: string;
-  server: "JP" | "CN";
+  server: Server;
   selectedPackage: string | null;
 }
 

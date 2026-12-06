@@ -5,7 +5,8 @@
 
 use super::data::{catalog_json, CatalogCache};
 use super::servants::{
-    preferred_cn_name, push_unique_nonempty, servants_data, string_field, ServantInfo,
+    preferred_cn_name, push_unique_nonempty, servants_data, servants_data_for_server, string_field,
+    ServantInfo,
 };
 use crate::commands::runtime::resolve_servant_assets_dir;
 use crate::server::Server;
@@ -154,13 +155,15 @@ pub(crate) fn servant_id_to_names_index(
 ) -> Result<Arc<HashMap<u32, Vec<String>>>, String> {
     static JP_INDEX: CatalogCache<HashMap<u32, Vec<String>>> = CatalogCache::new();
     static CN_INDEX: CatalogCache<HashMap<u32, Vec<String>>> = CatalogCache::new();
+    static TW_INDEX: CatalogCache<HashMap<u32, Vec<String>>> = CatalogCache::new();
     let index = match server {
         Server::Jp => &JP_INDEX,
         Server::Cn => &CN_INDEX,
+        Server::Tw => &TW_INDEX,
     };
     index.get_or_try_init(|| {
         let mut map: HashMap<u32, Vec<String>> = HashMap::new();
-        for s in servants_data()?.iter() {
+        for s in servants_data_for_server(server)?.iter() {
             let names = map.entry(s.id).or_default();
             match server {
                 Server::Jp => {
@@ -178,6 +181,11 @@ pub(crate) fn servant_id_to_names_index(
                         if let Some(name) = &alias.name_cn {
                             push_unique_nonempty(names, name);
                         }
+                    }
+                }
+                Server::Tw => {
+                    for name in &s.recognition_names_tw {
+                        push_unique_nonempty(names, name);
                     }
                 }
             }
@@ -227,7 +235,7 @@ fn servant_names_overlap(left: &str, right: &str) -> bool {
 /// working for unrelated servants.
 pub(crate) fn servant_name_overlaps_other_id(meta: &ServantMetadata, server: Server) -> bool {
     let target_names = meta.names.clone();
-    let Ok(servants) = servants_data() else {
+    let Ok(servants) = servants_data_for_server(server) else {
         return false;
     };
     for sibling in servants.iter().filter(|servant| servant.id != meta.id) {
@@ -243,7 +251,7 @@ pub(crate) fn servant_name_overlaps_other_id(meta: &ServantMetadata, server: Ser
     false
 }
 
-fn localized_variant_name(servant: &ServantInfo, server: Server) -> String {
+pub(crate) fn localized_variant_name(servant: &ServantInfo, server: Server) -> String {
     match server {
         Server::Jp => servant.name_jp.trim().to_string(),
         Server::Cn => servant
@@ -252,6 +260,7 @@ fn localized_variant_name(servant: &ServantInfo, server: Server) -> String {
             .unwrap_or(&servant.name_cn)
             .trim()
             .to_string(),
+        Server::Tw => servant.name_tw.clone().unwrap_or_default(),
     }
 }
 
@@ -259,6 +268,7 @@ fn localized_variant_names(servant: &ServantInfo, server: Server) -> Vec<String>
     match server {
         Server::Jp => servant.recognition_names_jp.clone(),
         Server::Cn => servant.recognition_names_cn.clone(),
+        Server::Tw => servant.recognition_names_tw.clone(),
     }
 }
 
@@ -266,6 +276,7 @@ fn localized_variant_np_names(servant: &ServantInfo, server: Server) -> Vec<Stri
     match server {
         Server::Jp => servant.recognition_np_names_jp.clone(),
         Server::Cn => servant.recognition_np_names_cn.clone(),
+        Server::Tw => servant.recognition_np_names_tw.clone(),
     }
 }
 
@@ -283,7 +294,7 @@ pub(crate) fn servant_variant_name_candidates(
     variant_key: &str,
     server: Server,
 ) -> Result<ServantVariantCandidates, String> {
-    let servants = servants_data()?;
+    let servants = servants_data_for_server(server)?;
     let target = servants
         .iter()
         .find(|servant| servant.id == id && servant.variant_key == variant_key)
@@ -421,7 +432,7 @@ pub(crate) fn load_servant_metadata(
     id: u32,
     server: Server,
 ) -> Result<ServantMetadata, String> {
-    servants_data()?;
+    servants_data_for_server(server)?;
     if server == Server::Cn {
         np_jp_to_cn_index()?;
     }
@@ -440,10 +451,10 @@ pub(crate) fn load_servant_metadata(
     let servant_dir = assets_dir.join(id.to_string());
     let cn_path = servant_dir.join("servant-cn.json");
     let jp_path = servant_dir.join("servant.json");
-    let path = if server == Server::Cn && cn_path.is_file() {
-        cn_path
-    } else {
-        jp_path
+    let path = match server {
+        Server::Tw => servant_dir.join("servant-tw.json"),
+        Server::Cn if cn_path.is_file() => cn_path,
+        Server::Jp | Server::Cn => jp_path,
     };
     let raw = fs::read_to_string(&path)
         .map_err(|e| format!("无法读取 servant 元数据 ({}): {e}", path.display()))?;
@@ -478,7 +489,7 @@ pub(crate) fn load_servant_metadata(
     }
 
     let (name, np_names) = match server {
-        Server::Jp => (raw_name, raw_np_names),
+        Server::Jp | Server::Tw => (raw_name, raw_np_names),
         Server::Cn if path.ends_with("servant-cn.json") => (raw_name, raw_np_names),
         Server::Cn => {
             let cn_name = localize_servant_name_by_id(id, &raw_name);

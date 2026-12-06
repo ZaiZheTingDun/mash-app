@@ -143,7 +143,8 @@ pub(super) fn validate(
         return Err("请至少提供一面，且每面至少包含一个回合".into());
     }
 
-    let line_up = build_lineup(&draft)?;
+    let server = *app.state::<std::sync::Mutex<crate::Server>>().lock().unwrap();
+    let line_up = build_lineup(&draft, server)?;
     let mut compiler = Compiler {
         app,
         party: DraftParty::new(&line_up),
@@ -182,7 +183,7 @@ pub(super) fn validate(
     })
 }
 
-fn build_lineup(draft: &FormationDraft) -> Result<Project, String> {
+fn build_lineup(draft: &FormationDraft, server: crate::Server) -> Result<Project, String> {
     let mut project =
         projects::new_project(draft.name.trim().to_owned(), false, Default::default());
     let support_slot = draft
@@ -195,7 +196,7 @@ fn build_lineup(draft: &FormationDraft) -> Result<Project, String> {
     let mut occupied = HashSet::from([support_slot]);
 
     let find_variant = |id: u32, variant: Option<&str>| -> Result<String, String> {
-        let entries = catalog::selectable_servants_data()?;
+        let entries = catalog::selectable_servants_for_server(server)?;
         entries
             .iter()
             .find(|entry| entry.id == id && variant.is_none_or(|key| entry.variant_key == key))
@@ -203,7 +204,7 @@ fn build_lineup(draft: &FormationDraft) -> Result<Project, String> {
             .ok_or_else(|| format!("目录中没有对应的从者或形态（{id}，{variant:?}）"))
     };
     let validate_essence = |id: u32| -> Result<(), String> {
-        if catalog::craft_essences_data()?
+        if catalog::craft_essences_for_server(server)?
             .iter()
             .any(|entry| entry.id == id)
         {
@@ -676,7 +677,7 @@ mod tests {
                 "name": "编队", "support": { "slot": slot }, "waves": [[{}]]
             }))
             .unwrap();
-            let project = build_lineup(&draft).unwrap();
+            let project = build_lineup(&draft, crate::Server::Jp).unwrap();
             let party = DraftParty::new(&project);
             let member = party.member_at((slot - 1) as usize).unwrap();
             assert!(member.is_support());

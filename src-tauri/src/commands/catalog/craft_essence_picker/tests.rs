@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::catalog::craft_essences_data;
 use serde_json::json;
 use std::fs;
 use std::sync::{Arc, Barrier};
@@ -985,6 +986,7 @@ fn write_detail(source: &Source, id: u32, server: Server, detail: serde_json::Va
     let path = dir.join(match server {
         Server::Jp => "craft-essence.json",
         Server::Cn => "craft-essence-cn.json",
+        Server::Tw => panic!("this fixture only writes the shared JP/CN details"),
     });
     fs::write(&path, detail.to_string()).unwrap();
     path

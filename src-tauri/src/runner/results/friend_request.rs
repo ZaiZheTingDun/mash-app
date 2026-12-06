@@ -169,13 +169,8 @@ impl Runner {
             && self.config.auto_friend_request
             && self
                 .sidecar()
-                .find_element(
-                    Some(&path),
-                    BATTLE_RESULT_FRIEND_REQUEST_TEMPLATE,
-                    BATTLE_RESULT_FRIEND_REQUEST_REGION,
-                    0.85,
-                )?
-                .is_some();
+                .find_element_by_name(Some(&path), SCREEN, "friend_request")?
+                .found;
         Ok(Observation::Page { request_available })
     }
 }

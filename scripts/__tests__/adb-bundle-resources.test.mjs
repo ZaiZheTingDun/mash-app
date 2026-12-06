@@ -29,7 +29,8 @@ test("common resources preserve their installed paths and exclude ADB", async ()
     assert.equal(destination, source.endsWith("/*") ? source.slice(0, -1) : source);
   }
   for (const source of ["resources/servers/shared/cv.json", "resources/servers/jp/cv.json",
-    "resources/servers/cn/cv.json", "resources/images/*", "resources/scrcpy/scrcpy-server.jar",
+    "resources/servers/cn/cv.json", "resources/servers/tw/cv.json",
+    "resources/servers/tw/templates/battle-result/*", "resources/images/*", "resources/scrcpy/scrcpy-server.jar",
     "resources/assets-manifest.json", "resources/runtime-manifest.json",
     "resources/mash-cv-code/"]) {
     assert.ok(source in common, `Missing shared resource: ${source}`);

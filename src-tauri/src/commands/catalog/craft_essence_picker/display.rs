@@ -2,6 +2,7 @@
 //! are a small manually maintained ID map, never parsed from prose at runtime.
 use super::super::summaries::ItemCatalog;
 use super::{Bonus, RewardBonusValue};
+use crate::server::Server;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -253,7 +254,7 @@ fn item_filename(path: &str) -> Option<&str> {
 }
 
 impl ItemIcons {
-    pub fn from_summary(root: Option<&Path>, catalog: &ItemCatalog) -> Self {
+    pub fn from_summary(root: Option<&Path>, catalog: &ItemCatalog, server: Server) -> Self {
         let mut result = Self {
             root: root.map(Path::to_path_buf),
             ..Default::default()
@@ -262,19 +263,19 @@ impl ItemIcons {
         // appears first. Empty translations fall back to the JP name.
         for translated in [true, false] {
             for item in &catalog.items {
-                let name_cn = item
-                    .name_cn
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
-                if name_cn.is_some() != translated {
+                let (name, icon) = match server {
+                    Server::Tw => (item.name_tw.as_deref(), item.icon_tw.as_deref()),
+                    Server::Jp | Server::Cn => (item.name_cn.as_deref(), item.icon.as_deref()),
+                };
+                let name = name.map(str::trim).filter(|s| !s.is_empty());
+                if name.is_some() != translated {
                     continue;
                 }
-                if let Some(file) = item.icon.as_deref().and_then(item_filename) {
+                if let Some(file) = icon.and_then(item_filename) {
                     result
                         .by_file
                         .entry(file.to_string())
-                        .or_insert_with(|| name_cn.unwrap_or(&item.name).to_string());
+                        .or_insert_with(|| name.unwrap_or(&item.name).to_string());
                 }
             }
         }
@@ -556,7 +557,7 @@ mod tests {
             {"name":"日本語", "nameCN":"材料", "icon":"icons/items/10.png"}
         ]}))
         .unwrap();
-        let icons = ItemIcons::from_summary(Some(&images), &catalog);
+        let icons = ItemIcons::from_summary(Some(&images), &catalog, Server::Cn);
         let b = bonus(
             json!({"type":"dropCount","flat":1,"group":{"icon":"https://static.atlasacademy.io/JP/Items/10.png"}}),
         );

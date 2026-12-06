@@ -177,10 +177,15 @@ impl CaptureTargetStore {
         selected: Option<&str>,
         run: &mut AdbCommand<'_>,
     ) -> Result<CaptureAppList, String> {
+        let official_package = login(server)?.package;
         let devices = run(&["devices", "-l"])?;
         let serial = select_serial(&String::from_utf8_lossy(&devices), selected)?;
         let packages = run(&["-s", &serial, "shell", "pm list packages --user 0"])?;
-        let mut apps = installed_apps(server, &String::from_utf8_lossy(&packages));
+        let mut apps = installed_apps(
+            server,
+            official_package,
+            &String::from_utf8_lossy(&packages),
+        );
         apps.sort_by(|a, b| a.package_name.cmp(&b.package_name));
         apps.dedup_by(|a, b| a.package_name == b.package_name);
         let mut saved = self.inner.lock().unwrap();
@@ -236,7 +241,7 @@ impl CaptureTargetStore {
 #[cfg(test)]
 mod tests;
 
-fn installed_apps(server: Server, output: &str) -> Vec<CaptureApp> {
+fn installed_apps(server: Server, official_package: &str, output: &str) -> Vec<CaptureApp> {
     output
         .lines()
         .filter_map(|line| {
@@ -244,7 +249,7 @@ fn installed_apps(server: Server, output: &str) -> Vec<CaptureApp> {
             if !matches_server(server, package_name) {
                 return None;
             }
-            let name = if package_name == package(server) {
+            let name = if package_name == official_package {
                 format!("{} FGO（官服）", label(server))
             } else {
                 "国服 FGO（渠道服）".into()
@@ -267,7 +272,8 @@ pub(super) fn matches_server(server: Server, name: &str) -> bool {
         return false;
     }
     match server {
-        Server::Jp => name == package(Server::Jp),
+        Server::Jp => name == JP_LOGIN.package,
+        Server::Tw => false,
         Server::Cn => {
             let name = name.to_ascii_lowercase();
             !name.starts_with("com.aniplex.")
@@ -280,30 +286,37 @@ pub(super) fn matches_server(server: Server, name: &str) -> bool {
     }
 }
 
-pub(super) fn package(server: Server) -> &'static str {
+pub(super) struct CaptureLogin {
+    pub(super) package: &'static str,
+    pub(super) selector: &'static str,
+    pub(super) response_label: &'static str,
+}
+
+const JP_LOGIN: CaptureLogin = CaptureLogin {
+    package: "com.aniplex.fategrandorder",
+    selector: "/login/top",
+    response_label: "日服 login/top",
+};
+
+const CN_LOGIN: CaptureLogin = CaptureLogin {
+    package: "com.bilibili.fatego",
+    selector: "_key=toplogin",
+    response_label: "国服 toplogin",
+};
+
+pub(super) fn login(server: Server) -> Result<&'static CaptureLogin, String> {
     match server {
-        Server::Cn => "com.bilibili.fatego",
-        Server::Jp => "com.aniplex.fategrandorder",
+        Server::Cn => Ok(&CN_LOGIN),
+        Server::Jp => Ok(&JP_LOGIN),
+        Server::Tw => Err("台服暂不支持抓包".into()),
     }
+}
+
+#[cfg(test)]
+pub(super) fn package(server: Server) -> &'static str {
+    login(server).unwrap().package
 }
 
 pub(super) fn label(server: Server) -> &'static str {
-    match server {
-        Server::Cn => "国服",
-        Server::Jp => "日服",
-    }
-}
-
-pub(super) fn selector(server: Server) -> &'static str {
-    match server {
-        Server::Cn => "_key=toplogin",
-        Server::Jp => "/login/top",
-    }
-}
-
-pub(super) fn response_label(server: Server) -> &'static str {
-    match server {
-        Server::Cn => "国服 toplogin",
-        Server::Jp => "日服 login/top",
-    }
+    server.label()
 }

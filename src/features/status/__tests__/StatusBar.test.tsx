@@ -273,7 +273,7 @@ describe("StatusBar", () => {
     expect(screen.getByAltText("赤铜果实")).toBeInTheDocument();
   });
 
-  it("dispatches set_server with the chosen value and reverts on backend rejection", async () => {
+  it("displays the confirmed server and keeps it on backend rejection", async () => {
     // The first switch succeeds; the second rejection must not notify pages.
     let setServerCallCount = 0;
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
@@ -301,28 +301,28 @@ describe("StatusBar", () => {
     const serverButton = await screen.findByRole("button", { name: "日服" });
     await waitFor(() => expect(onServerChange).toHaveBeenCalledWith("JP"));
     await user.click(serverButton);
+    await user.click(await screen.findByRole("menuitemradio", { name: "台服" }));
 
     await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("set_server", { value: "CN" });
+      expect(invoke).toHaveBeenCalledWith("set_server", { value: "TW" });
     });
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "国服" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "台服" })).toBeInTheDocument();
     });
-    expect(onServerChange.mock.calls).toEqual([["JP"], ["CN"]]);
+    expect(onServerChange.mock.calls).toEqual([["JP"], ["TW"]]);
 
-    // The second toggle is rejected by the backend — UI must revert.
-    await user.click(screen.getByRole("button", { name: "国服" }));
+    // The backend rejects the second change, so pages keep the confirmed server.
+    await user.click(screen.getByRole("button", { name: "台服" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "日服" }));
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("set_server", { value: "JP" });
     });
-    // After the rejection settles, the button snaps back to the
-    // previous value (CN) so the UI stays consistent with backend state.
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "国服" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "台服" })).toBeInTheDocument();
     });
     expect(errSpy).toHaveBeenCalled();
-    expect(onServerChange.mock.calls).toEqual([["JP"], ["CN"]]);
+    expect(onServerChange.mock.calls).toEqual([["JP"], ["TW"]]);
     errSpy.mockRestore();
   });
 
