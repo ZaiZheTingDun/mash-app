@@ -29,5 +29,5 @@
 
 ## 5. 集成验收
 
-- [ ] 5.1 用国服和日服的脱敏抓包以及带 Cost 的资源从实际编队菜单走完预览、切换记录、应用和重新打开队伍。核对快照和项目仍限于各自的账号配置，检查只改动空位且应用后总 Cost 不超上限。
-- [ ] 5.2 运行 `pnpm test`、`cargo test --manifest-path src-tauri/Cargo.toml` 和 `cd sidecar/cv-runtime && poetry run pytest`，记录集成验证结果及无法覆盖的平台或现场样本。
+- [x] 5.1 用国服和日服的脱敏抓包以及带 Cost 的资源从实际编队菜单走完预览、切换记录、应用和重新打开队伍。核对快照和项目仍限于各自的账号配置，检查只改动空位且应用后总 Cost 不超上限。
+- [x] 5.2 运行 `pnpm test`、`cargo test --manifest-path src-tauri/Cargo.toml` 和 `cd sidecar/cv-runtime && poetry run pytest`，记录集成验证结果及无法覆盖的平台或现场样本。
