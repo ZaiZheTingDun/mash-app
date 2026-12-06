@@ -64,6 +64,23 @@ pub(crate) fn matches_traits(traits: &[u32], any: &[u32]) -> bool {
     any.is_empty() || any.iter().any(|id| traits.contains(id))
 }
 
+impl Effect {
+    pub(super) fn accepts_target(&self, traits: &[u32]) -> bool {
+        matches_traits(traits, &self.target_any)
+            && (self.target_groups.is_empty()
+                || self
+                    .target_groups
+                    .iter()
+                    .any(|g| g.iter().all(|t| traits.contains(t))))
+            && self
+                .target_individuality
+                .is_none_or(|t| traits.contains(&t))
+    }
+    pub(super) fn accepts_wearer(&self, traits: &[u32]) -> bool {
+        matches_traits(traits, &self.wearer_any)
+    }
+}
+
 /// One baseline earning member at neutral position has score 1_000_000.
 /// A borrowed servant only supplies confirmed equipment and the starting-support bonus.
 pub(crate) fn breakdown(seats: &[Seat], support: usize, borrowed: &[Effect]) -> Vec<u64> {
@@ -90,17 +107,9 @@ pub(crate) fn breakdown(seats: &[Seat], support: usize, borrowed: &[Effect]) -> 
                 };
                 for e in effects {
                     if (!e.self_only || i == j)
-                        && matches_traits(&member.traits, &e.target_any)
-                        && (e.target_groups.is_empty()
-                            || e.target_groups
-                                .iter()
-                                .any(|g| g.iter().all(|t| member.traits.contains(t))))
-                        && e.target_individuality
-                            .is_none_or(|t| member.traits.contains(&t))
-                        && matches_traits(
-                            seat.member.map_or(&[], |m| m.traits.as_slice()),
-                            &e.wearer_any,
-                        )
+                        && e.accepts_target(&member.traits)
+                        && (j == support || seat.member.is_some())
+                        && e.accepts_wearer(seat.member.map_or(&[], |m| m.traits.as_slice()))
                     {
                         rate += u64::from(e.rate);
                     }
