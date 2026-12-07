@@ -31,7 +31,9 @@ CI 的 runtime 下载、产物回读、通道和直接下载入口校验统一�
 
 Windows x64 和 macOS Apple Silicon 都通过现有的测试、CV runtime 兼容性检查和更新包签名校验后，流水线创建 `beta/v<version>` 标签和 GitHub 预发行版。首次从预发行版下载安装，后续由 Beta 检查 `releases/beta/latest.json`。Beta 图标在 Mash 原图上叠加 `BETA` 标记，并使用独立的 App 标识和数据目录。首次启动时需要单独下载资源和 CV runtime。
 
-R2 上的 Beta 产物位于 `<R2_PREFIX>/releases/beta/versions/`。新清单写入并回读验证后，流水线保留当前版本和最近两个完整的旧版本，清理其余 Beta 版本目录及残留文件。若清理失败，可重试发布 job，或由下一次成功发布继续清理。GitHub 预发行版及其附件继续保留。
+R2 上的 Beta 产物位于 `<R2_PREFIX>/releases/beta/versions/`。新清单写入并回读验证后，流水线保留当前版本和最近两个完整的旧版本，清理其余 Beta 版本目录及残留文件。若清理失败，可重试发布 job，或由下一次成功发布继续清理。
+
+Beta 发布成功后，流水线按发布时间保留最近三个 GitHub Beta 预发行版，删除更早的 Beta Release 及附件，保留其 Git 标签。GitHub 清理失败会记在发布日志中，下次成功发布时会继续清理。
 
 ## 发布入口
 

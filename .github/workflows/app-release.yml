@@ -359,6 +359,13 @@ jobs:
           R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
           R2_BUCKET: ${{ vars.R2_BUCKET || 'mash' }}
         run: node ../tooling/scripts/shared/app-release.mjs promote ../candidate
+      - name: Retain the three latest GitHub Beta releases
+        if: success() && env.RELEASE_CHANNEL == 'beta'
+        continue-on-error: true
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node ../tooling/scripts/shared/app-release.mjs prune-github-beta
 
   sync:
     if: github.event_name == 'workflow_dispatch'
