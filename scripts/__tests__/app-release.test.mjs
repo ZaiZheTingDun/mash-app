@@ -23,6 +23,8 @@ import {
   validatePlan,
 } from "../shared/app-release.mjs";
 import { digest, platforms } from "../shared/release-artifacts.mjs";
+import { pruneGithubBetaReleases } from "../shared/app-release/github.mjs";
+import { pruneBetaR2Releases } from "../shared/app-release/publish.mjs";
 
 
 function createReleaseFixture(t) {
@@ -644,17 +646,22 @@ test("Beta publication retains the three newest complete R2 versions after the f
   assert.equal(store.objects.get(feed).bytes.toString(), previous);
   assert.ok(!store.calls.some(({ operation }) => operation === "delete-object"));
 
-  const promote = (aws = store.aws) => promoteRelease(receipt, release.candidate, aws, () => {});
+  const promote = () => promoteRelease(receipt, release.candidate, store.aws, () => {});
+  const prune = (aws = store.aws) => pruneBetaR2Releases(receipt.plan, aws);
+  await promote();
+  assert.equal(JSON.parse(store.objects.get(feed).bytes).version, "1.0.0-beta.12");
+  assert.ok(!store.calls.some(({ operation }) => operation === "delete-object"));
+
   const expiredInstaller = `${versions}v1.0.0-beta.8/windows-x86_64/installer.exe`;
-  await assert.rejects(promote((args) => {
+  assert.throws(() => prune((args) => {
     if (args[1] === "delete-object" && args.at(-1) === expiredInstaller) throw new Error("R2 delete interrupted");
     return store.aws(args);
   }), /R2 delete interrupted/);
   assert.equal(JSON.parse(store.objects.get(feed).bytes).version, "1.0.0-beta.12");
   assert.ok(!store.objects.has(`${versions}v1.0.0-beta.8/latest.json`));
 
-  await promote();
-  await promote();
+  prune();
+  prune();
   const changed = store.calls.filter(({ operation }) => ["put-object", "delete-object"].includes(operation));
   assert.ok(changed.every(({ key }) => key === feed || key.startsWith(versions)));
   const published = JSON.parse(store.objects.get(feed).bytes);
@@ -1009,6 +1016,51 @@ test("GitHub draft verification reuses matching assets and never clobbers confli
   const create = calls.find((args) => args[1] === "create" && args[2] === betaTag);
   assert.ok(create.includes("--prerelease"));
   assert.ok(create.includes("--latest=false"));
+});
+
+test("GitHub retention deletes only Beta releases outside the three most recently published", () => {
+  const release = (id, tag, publishedAt, fields) => ({
+    id,
+    tag_name: tag,
+    draft: false,
+    prerelease: true,
+    published_at: publishedAt,
+    ...fields,
+  });
+  const releases = [
+    release(1, "beta/v1.0.0-beta.10", "2026-11-02T00:00:00Z"),
+    release(2, "beta/v1.0.0-beta.8", "2026-11-03T00:00:00Z"),
+    release(3, "beta/v1.0.0-beta.9", "2026-11-04T00:00:00Z"),
+    release(4, "beta/v1.0.0-beta.11", "2026-11-05T00:00:00Z"),
+    release(5, "beta/v1.0.0-beta.7", "2026-11-01T00:00:00Z"),
+    release(6, "beta/v1.0.0-beta.6", "2026-11-01T00:00:00Z", { draft: true }),
+    release(7, "v1.0.0", "2026-11-01T00:00:00Z", { prerelease: false }),
+    release(8, "v1.0.0-rc.1", "2026-11-01T00:00:00Z"),
+    release(9, "beta/v1.0.0-beta.5", "2026-11-01T00:00:00Z", { prerelease: false }),
+    release(10, "beta/vpreview", "2026-11-01T00:00:00Z"),
+  ];
+  const deleted = [];
+  let interrupted = false;
+  const gh = (args) => {
+    if (args.includes("--paginate")) {
+      return releases.filter(({ id }) => !deleted.includes(id)).map((item) => JSON.stringify(item)).join("\n");
+    }
+    const id = Number(args.at(-1).split("/").at(-1));
+    assert.deepEqual(args, ["api", "--method", "DELETE", `repos/{owner}/{repo}/releases/${id}`]);
+    if (id === 5 && !interrupted) {
+      interrupted = true;
+      throw new Error("GitHub delete interrupted");
+    }
+    deleted.push(id);
+    return "";
+  };
+
+  assert.throws(() => pruneGithubBetaReleases(gh), /GitHub delete interrupted/);
+  assert.deepEqual(deleted, [1]);
+  pruneGithubBetaReleases(gh);
+  assert.deepEqual(deleted, [1, 5]);
+  pruneGithubBetaReleases(gh);
+  assert.deepEqual(deleted, [1, 5]);
 });
 
 test("release tags never move; the generated metadata commit can be synchronized once", (t) => {

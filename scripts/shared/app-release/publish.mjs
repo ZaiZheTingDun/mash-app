@@ -227,7 +227,6 @@ export async function promoteRelease(
     );
     if (betaChannel) {
       updateChannel({ manifest, manifestFile, channel: betaChannel, aws, workDirectory });
-      pruneReleases(aws, plan);
       return;
     }
     // Validate every existing pointer before changing the first mutable object.
@@ -255,4 +254,11 @@ export async function promoteRelease(
   } finally {
     fs.rmSync(workDirectory, { recursive: true, force: true });
   }
+}
+
+export function pruneBetaR2Releases(plan, aws = createR2Client()) {
+  if (plan.channel !== "beta") {
+    throw new Error("R2 Beta retention requires a Beta release plan");
+  }
+  pruneReleases(aws, plan);
 }
