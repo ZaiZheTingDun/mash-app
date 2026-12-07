@@ -689,6 +689,7 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       return [] as T;
     case "get_packet_capture_workspace":
       return { capture: { phase: "idle", serial: null, message: "", warnings: [], retryAfterMs: 1000 }, history: { revision: 0, records: [], defaultRecordId: null } } satisfies PacketCaptureWorkspace as T;
+    case "begin_packet_capture_import":
     case "preview_packet_capture_import":
       throw new Error("请在 Mash 桌面端导入登录响应");
     case "select_packet_capture_record":

@@ -149,6 +149,7 @@ pub fn run() {
             commands::packet_capture::delete_packet_capture_record,
             commands::packet_capture::copy_packet_capture_response,
             commands::packet_capture::export_packet_capture_response,
+            commands::packet_capture::import::begin_packet_capture_import,
             commands::packet_capture::import::preview_packet_capture_import,
             commands::packet_capture::import::cancel_packet_capture_import,
             commands::packet_capture::import::confirm_packet_capture_import,

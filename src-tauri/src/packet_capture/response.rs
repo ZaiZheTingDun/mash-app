@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_BODY: usize = 16 * 1024 * 1024;
+pub(super) const MAX_BODY: usize = 16 * 1024 * 1024;
 const MAX_RECORD: usize = 24 * 1024 * 1024;
 // Retain the existing bounded filter payload, rather than an arbitrary record count.
 const MAX_ID_BYTES: usize = 128 * 1024;

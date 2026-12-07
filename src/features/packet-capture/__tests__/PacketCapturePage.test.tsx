@@ -13,6 +13,7 @@ import type { CaptureAppList, CaptureConfiguration, CaptureRecord, PacketCapture
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 
 const actions = vi.fn();
+const importReservations = vi.fn();
 const reads = vi.fn();
 const recordReads = vi.fn();
 const savedRecords = new Map<string, CaptureRecord>();
@@ -38,6 +39,8 @@ beforeEach(() => {
   savedRecords.clear();
   recordReads.mockReset().mockImplementation(async (id: string) => savedRecords.get(id));
   actions.mockReset();
+  let importRequest = 0;
+  importReservations.mockReset().mockImplementation(async () => `request-${++importRequest}`);
   vi.mocked(listen).mockReset().mockResolvedValue(() => {});
   reads.mockReset().mockImplementation(async () => current);
   vi.mocked(invoke).mockReset().mockImplementation((command, args) => {
@@ -45,6 +48,7 @@ beforeEach(() => {
     if (command === "get_packet_capture_authorization") return Promise.resolve(null);
     if (command === "get_packet_capture_workspace") return reads();
     if (command === "select_packet_capture_record") return recordReads((args as { recordId: string }).recordId);
+    if (command === "begin_packet_capture_import") return importReservations();
     return actions(command, args);
   });
 });
@@ -78,7 +82,7 @@ describe("PacketCapturePage", () => {
     expect(preview.queryByRole("button", { name: "重新选择来源" })).not.toBeInTheDocument();
     await user.click(preview.getByRole("button", { name: "确认" }));
     await waitFor(() => expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("imported-response"));
-    expect(actions).toHaveBeenCalledWith("preview_packet_capture_import", { source: "clipboard" });
+    expect(actions).toHaveBeenCalledWith("preview_packet_capture_import", { source: "clipboard", previewId: "request-1" });
     expect(actions).toHaveBeenCalledWith("confirm_packet_capture_import", { previewId: "imported", server: null });
     expect(screen.getByText(/^登录时间/)).toBeInTheDocument();
     expect(actions).not.toHaveBeenCalledWith("start_packet_capture", expect.anything());
@@ -112,7 +116,7 @@ describe("PacketCapturePage", () => {
     expect(recordReads).toHaveBeenCalledExactlyOnceWith("original");
     await user.click(confirm);
     await waitFor(() => expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("new-file-response"));
-    expect(actions).toHaveBeenCalledWith("preview_packet_capture_import", { source: "file" });
+    expect(actions).toHaveBeenCalledWith("preview_packet_capture_import", { source: "file", previewId: "request-2" });
     expect(actions).toHaveBeenCalledWith("confirm_packet_capture_import", { previewId: "unknown-region", server: "CN" });
     expect(screen.getByText(/^导入时间/)).toBeInTheDocument();
   });
@@ -128,9 +132,68 @@ describe("PacketCapturePage", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "从文件导入" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "从文件导入" }));
     await user.click(within(await screen.findByRole("dialog", { name: "导入预览" })).getByRole("button", { name: "取消" }));
-    expect(actions).toHaveBeenCalledWith("cancel_packet_capture_import", { previewId: "cancelled" });
+    expect(actions).toHaveBeenCalledWith("cancel_packet_capture_import", { previewId: "request-2" });
     expect(actions).not.toHaveBeenCalledWith("confirm_packet_capture_import", expect.anything());
     expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("raw%3D+response");
+  });
+
+  it.each(["取消", "Escape"])("can cancel a pending file read with %s and import again immediately", async cancel => {
+    const user = userEvent.setup();
+    let finishCancelledRead!: (preview: unknown) => void;
+    let finishNewRead!: (preview: unknown) => void;
+    let attempts = 0;
+    actions.mockImplementation(async command => {
+      if (command !== "preview_packet_capture_import") return;
+      return new Promise(resolve => {
+        attempts++;
+        if (attempts === 1) finishCancelledRead = resolve;
+        else finishNewRead = resolve;
+      });
+    });
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "从文件导入" }));
+    await waitFor(() => expect(finishCancelledRead).toBeTypeOf("function"));
+    if (cancel === "Escape") await user.keyboard("{Escape}");
+    else await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(actions).toHaveBeenCalledWith("cancel_packet_capture_import", { previewId: "request-1" });
+
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "从文件导入" }));
+    await waitFor(() => expect(finishNewRead).toBeTypeOf("function"));
+    const preview = { server: "CN", loginAt: null, items: [] };
+    await act(async () => finishCancelledRead({ ...preview, id: "request-1", profileName: "已取消" }));
+    expect(screen.queryByText("账号配置 · 已取消")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "从文件导入" })).toBeDisabled();
+    await act(async () => finishNewRead({ ...preview, id: "request-2", profileName: "当前预览" }));
+    expect(await screen.findByText("账号配置 · 当前预览")).toBeInTheDocument();
+    expect(actions).not.toHaveBeenCalledWith("confirm_packet_capture_import", expect.anything());
+  });
+
+  it("discards a cancelled reservation before it opens a file picker", async () => {
+    const user = userEvent.setup();
+    let finishReservation!: (id: string) => void;
+    importReservations.mockImplementationOnce(() => new Promise(resolve => { finishReservation = resolve; }))
+      .mockResolvedValueOnce("next-request");
+    actions.mockImplementation(async command => command === "preview_packet_capture_import" ? {
+      id: "next-request", profileName: "当前预览", server: "CN", loginAt: null, items: [],
+    } : undefined);
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "从文件导入" }));
+    await waitFor(() => expect(finishReservation).toBeTypeOf("function"));
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "从文件导入" }));
+    await act(async () => finishReservation("discarded-request"));
+
+    expect(await screen.findByText("账号配置 · 当前预览")).toBeInTheDocument();
+    expect(actions).toHaveBeenCalledWith("cancel_packet_capture_import", { previewId: "discarded-request" });
+    expect(actions).not.toHaveBeenCalledWith("preview_packet_capture_import", { source: "file", previewId: "discarded-request" });
+    expect(actions).toHaveBeenCalledWith("preview_packet_capture_import", { source: "file", previewId: "next-request" });
   });
 
   it("keeps the import selected when a workspace read returns an older history", async () => {

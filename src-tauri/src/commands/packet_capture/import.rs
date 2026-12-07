@@ -16,16 +16,26 @@ pub(crate) enum CaptureImportSource {
 }
 
 #[tauri::command]
+pub(crate) async fn begin_packet_capture_import(app: ProfileApp) -> Result<Uuid, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = app.state::<ProfileWork>().reserve_io()?;
+        Ok(app.state::<CaptureImports>().begin())
+    })
+    .await
+    .map_err(|_| "准备导入失败，请重试".to_string())?
+}
+
+#[tauri::command]
 pub(crate) async fn preview_packet_capture_import(
     source: CaptureImportSource,
+    preview_id: Uuid,
     app: ProfileApp,
 ) -> Result<Option<CaptureImportPreview>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let imports = app.state::<CaptureImports>();
-        let id = imports.begin();
-        let result = read_preview(source, &app, &imports, id);
+        let result = read_preview(source, &app, &imports, preview_id);
         if !matches!(result, Ok(Some(_))) {
-            imports.cancel(id);
+            imports.cancel(preview_id);
         }
         result
     })
@@ -39,6 +49,7 @@ fn read_preview(
     imports: &CaptureImports,
     id: Uuid,
 ) -> Result<Option<CaptureImportPreview>, String> {
+    imports.ensure_pending(id)?;
     let path = match source {
         CaptureImportSource::Clipboard => None,
         CaptureImportSource::File => {
@@ -52,10 +63,11 @@ fn read_preview(
             Some(file.into_path().map_err(|_| "请选择本地响应文件")?)
         }
     };
+    imports.ensure_pending(id)?;
     let _lease = app.state::<ProfileWork>().reserve_io()?;
     let profile = current_profile(app.clone())?;
     let bytes = match path {
-        Some(path) => std::fs::read(path).map_err(|error| format!("读取响应文件失败：{error}"))?,
+        Some(path) => imports.read_file(id, &path)?,
         None => app
             .clipboard()
             .read_text()

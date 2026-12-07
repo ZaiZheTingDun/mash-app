@@ -3,6 +3,92 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
 use std::fs;
 
+#[test]
+fn cancelled_file_read_stops_before_fetching_another_chunk() {
+    struct CancelOnRead<'a> {
+        imports: &'a CaptureImports,
+        id: Uuid,
+        calls: usize,
+    }
+    impl Read for CancelOnRead<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.calls += 1;
+            self.imports.cancel(self.id);
+            buffer[0] = b'{';
+            Ok(1)
+        }
+    }
+
+    let imports = CaptureImports::default();
+    let id = imports.begin();
+    let mut reader = CancelOnRead {
+        imports: &imports,
+        id,
+        calls: 0,
+    };
+    assert_eq!(
+        read_body(&mut reader, 100, || imports.ensure_pending(id)).unwrap_err(),
+        EXPIRED
+    );
+    assert_eq!(reader.calls, 1);
+    assert!(imports
+        .preview(
+            id,
+            "测试配置".into(),
+            login("100000000001").to_string().into_bytes()
+        )
+        .is_err());
+}
+
+#[test]
+fn file_read_limit_covers_encoding_expansion_and_detects_one_extra_byte() {
+    let json = login("100000000001").to_string();
+    let encoded = STANDARD.encode(json.as_bytes());
+    let escaped = encoded.bytes().fold(String::new(), |mut output, byte| {
+        use std::fmt::Write;
+        write!(&mut output, "%{byte:02X}").unwrap();
+        output
+    });
+    let limit = 12 * json.len().div_ceil(3);
+    assert_eq!(escaped.len(), limit);
+    for raw in [json, encoded, escaped] {
+        let bytes = read_body(raw.as_bytes(), limit, || Ok(())).unwrap();
+        assert_eq!(ImportedBody::parse(bytes).unwrap().body, raw);
+    }
+
+    let mut oversized = io::repeat(b'a').take((limit + 128) as u64);
+    assert_eq!(
+        read_body(&mut oversized, limit, || Ok(())).unwrap_err(),
+        FILE_TOO_LARGE
+    );
+    assert_eq!(oversized.limit(), 127);
+}
+
+#[test]
+fn a_large_file_is_rejected_before_it_is_read() {
+    let imports = CaptureImports::default();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    file.as_file().set_len(MAX_FILE_BYTES as u64 + 1).unwrap();
+    assert_eq!(
+        imports.read_file(imports.begin(), file.path()).unwrap_err(),
+        FILE_TOO_LARGE
+    );
+}
+
+#[test]
+fn rejects_compressed_and_binary_files_during_reading() {
+    for (prefix, error) in [
+        (b"\x1f\x8b".as_slice(), COMPRESSED_BODY),
+        (b"aa\0", INVALID_BODY),
+    ] {
+        let mut reader = prefix.chain(io::repeat(b'a'));
+        assert_eq!(read_body(&mut reader, 100, || Ok(())).unwrap_err(), error);
+        let mut unread = [0];
+        reader.read_exact(&mut unread).unwrap();
+        assert_eq!(unread, [b'a']);
+    }
+}
+
 // Match the login markers, time, and friend-code shapes observed in CN and JP
 // captures, with synthetic account data.
 fn login(friend_code: &str) -> Value {

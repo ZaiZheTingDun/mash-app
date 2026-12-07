@@ -1,17 +1,25 @@
 use super::{
     history::{CaptureHistoryState, HistoryStore},
     inventory,
-    response::decoded_json,
+    response::{decoded_json, MAX_BODY},
 };
 use crate::Server;
 use serde::Serialize;
 use serde_json::Value;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 const INVALID_BODY: &str = "无法读取登录响应，请复制或保存响应体的 JSON 或 Base64 文本后重试";
 const EXPIRED: &str = "导入预览已失效，请重新选择来源";
+const COMPRESSED_BODY: &str = "请选择解压后的登录响应文本";
+const FILE_TOO_LARGE: &str = "响应文件过大，请选择单条登录请求的响应体";
+// Every three response bytes can become four Base64 bytes, and each of those
+// can occupy three bytes after percent encoding. Leave space for a BOM and line ending.
+const MAX_FILE_BYTES: usize = 12 * MAX_BODY.div_ceil(3) + 8;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,12 +55,39 @@ impl CaptureImports {
         id
     }
 
+    pub(crate) fn ensure_pending(&self, id: Uuid) -> Result<(), String> {
+        if self
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|request| request.id == id)
+        {
+            Ok(())
+        } else {
+            Err(EXPIRED.into())
+        }
+    }
+
+    pub(crate) fn read_file(&self, id: Uuid, path: &Path) -> Result<Vec<u8>, String> {
+        self.ensure_pending(id)?;
+        let file = File::open(path).map_err(|error| format!("读取响应文件失败：{error}"))?;
+        if file
+            .metadata()
+            .is_ok_and(|metadata| metadata.len() > MAX_FILE_BYTES as u64)
+        {
+            return Err(FILE_TOO_LARGE.into());
+        }
+        read_body(file, MAX_FILE_BYTES, || self.ensure_pending(id))
+    }
+
     pub(crate) fn preview(
         &self,
         id: Uuid,
         profile_name: String,
         bytes: Vec<u8>,
     ) -> Result<CaptureImportPreview, String> {
+        self.ensure_pending(id)?;
         let body = ImportedBody::parse(bytes)?;
         let preview = CaptureImportPreview {
             id,
@@ -109,6 +144,44 @@ impl CaptureImports {
     }
 }
 
+fn read_body(
+    reader: impl Read,
+    limit: usize,
+    check_pending: impl Fn() -> Result<(), String>,
+) -> Result<Vec<u8>, String> {
+    let mut reader = reader.take(limit as u64 + 1);
+    let mut bytes = Vec::new();
+    let mut chunk = [0; 64 * 1024];
+    loop {
+        check_pending()?;
+        let count = match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(format!("读取响应文件失败：{error}")),
+        };
+        let size = bytes.len() + count;
+        if size > limit {
+            return Err(FILE_TOO_LARGE.into());
+        }
+        if size > bytes.capacity() {
+            let capacity = bytes.capacity().saturating_mul(2).max(size).min(limit);
+            bytes
+                .try_reserve_exact(capacity - bytes.len())
+                .map_err(|_| "读取响应文件所需内存不足")?;
+        }
+        bytes.extend_from_slice(&chunk[..count]);
+        if bytes.starts_with(&[0x1f, 0x8b]) {
+            return Err(COMPRESSED_BODY.into());
+        }
+        if chunk[..count].contains(&0) {
+            return Err(INVALID_BODY.into());
+        }
+    }
+    check_pending()?;
+    Ok(bytes)
+}
+
 #[derive(Debug)]
 pub(super) struct ImportedBody {
     pub body: String,
@@ -120,7 +193,7 @@ pub(super) struct ImportedBody {
 impl ImportedBody {
     pub fn parse(bytes: Vec<u8>) -> Result<Self, String> {
         if bytes.starts_with(&[0x1f, 0x8b]) {
-            return Err("请选择解压后的登录响应文本".into());
+            return Err(COMPRESSED_BODY.into());
         }
         let body = String::from_utf8(bytes).map_err(|_| INVALID_BODY)?;
         if body.trim_start_matches('\u{feff}').trim().is_empty() {

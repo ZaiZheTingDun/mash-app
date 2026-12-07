@@ -1,10 +1,10 @@
 import { ClipboardCopyIcon, FileIcon, UploadIcon } from "@radix-ui/react-icons";
 import { Button, Callout, Dialog, Flex, Select, Text } from "@radix-ui/themes";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CaptureImportPreview, CaptureImportResult, CaptureImportSource } from "../../types/packetCapture";
 import { SERVER_LABELS, type Server } from "../../types/server";
 import { CaptureInventory } from "./CaptureInventory";
-import { cancelPacketCaptureImport, confirmPacketCaptureImport, previewPacketCaptureImport } from "./packetCaptureApi";
+import { beginPacketCaptureImport, cancelPacketCaptureImport, confirmPacketCaptureImport, previewPacketCaptureImport } from "./packetCaptureApi";
 
 function forgetPreview(id: string) {
   void cancelPacketCaptureImport(id).catch(() => undefined);
@@ -21,36 +21,46 @@ export function CaptureImportDialog({ disabled, onImported }: {
   const [error, setError] = useState<string | null>(null);
   const previewId = useRef<string | null>(null);
   const mounted = useRef(false);
+  const readGeneration = useRef(0);
+  const releasePreview = useCallback(() => {
+    readGeneration.current++;
+    if (previewId.current) forgetPreview(previewId.current);
+    previewId.current = null;
+  }, []);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      if (previewId.current) forgetPreview(previewId.current);
+      releasePreview();
     };
-  }, []);
+  }, [releasePreview]);
 
   const reset = () => {
-    if (previewId.current) forgetPreview(previewId.current);
-    previewId.current = null;
+    releasePreview();
     setPreview(null);
     setServer(null);
     setError(null);
+    setPending(null);
   };
 
   const read = async (source: CaptureImportSource) => {
+    const generation = ++readGeneration.current;
+    const isCurrent = () => mounted.current && generation === readGeneration.current;
     setPending("read");
     setError(null);
     try {
-      const result = await previewPacketCaptureImport(source);
-      if (result === null) return;
-      if (!mounted.current) { forgetPreview(result.id); return; }
-      previewId.current = result.id;
+      const id = await beginPacketCaptureImport();
+      if (!isCurrent()) { forgetPreview(id); return; }
+      previewId.current = id;
+      const result = await previewPacketCaptureImport(source, id);
+      if (!isCurrent()) return;
+      if (result === null) previewId.current = null;
       setPreview(result);
     } catch (error) {
-      if (mounted.current) setError(String(error));
+      if (isCurrent()) setError(String(error));
     } finally {
-      if (mounted.current) setPending(null);
+      if (isCurrent()) setPending(null);
     }
   };
 
@@ -73,7 +83,7 @@ export function CaptureImportDialog({ disabled, onImported }: {
   };
 
   return <Dialog.Root open={open} onOpenChange={next => {
-    if (pending) return;
+    if (pending === "save") return;
     if (!next) reset();
     setOpen(next);
   }}>
@@ -97,7 +107,7 @@ export function CaptureImportDialog({ disabled, onImported }: {
       {pending === "read" && <Text as="p" size="2" color="gray" mt="3" role="status">正在读取登录响应…</Text>}
       {error && <Callout.Root role="alert" color="red" size="1" mt="3"><Callout.Text>{error}</Callout.Text></Callout.Root>}
       <Flex gap="2" justify="end" mt="4" wrap="wrap">
-        <Dialog.Close><Button variant="soft" color="gray" disabled={pending !== null}>取消</Button></Dialog.Close>
+        <Dialog.Close><Button variant="soft" color="gray" disabled={pending === "save"}>取消</Button></Dialog.Close>
         {preview && <Button disabled={pending !== null || (!preview.server && !server)} onClick={() => void confirm()}>{pending === "save" ? "正在导入…" : "确认"}</Button>}
       </Flex>
     </Dialog.Content>
