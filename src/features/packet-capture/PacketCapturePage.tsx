@@ -10,6 +10,7 @@ import type { CaptureHistoryEntry } from "../../types/packetCapture";
 import type { Server } from "../../types/server";
 import { CaptureAuthorization } from "./CaptureAuthorization";
 import { CaptureClientPicker } from "./CaptureClientPicker";
+import { CaptureImportDialog } from "./CaptureImportDialog";
 import { CaptureInventory, CaptureInventorySkeleton } from "./CaptureInventory";
 import { usePacketCapture } from "./usePacketCapture";
 import { openExternalUrl } from "../../tauri";
@@ -56,7 +57,7 @@ export function PacketCapturePage({ server, onBack, onNavigationLockChange }: { 
   }, [capture.navigationLocked, onNavigationLockChange]);
   useEffect(() => () => onNavigationLockChange?.(false), [onNavigationLockChange]);
   const authorization = capture.authorization;
-  const history = capture.workspace?.history;
+  const history = capture.history;
   const selected = capture.selected;
   const selectedEntry = history?.records.find(entry => entry.id === capture.selectedId);
   const response = selected?.response;
@@ -73,7 +74,10 @@ export function PacketCapturePage({ server, onBack, onNavigationLockChange }: { 
       <aside className="capture-history" aria-label="抓包历史记录">
         <header className="capture-history-header">
           <div><small>HISTORY</small><h2>历史记录</h2></div>
-          <Button variant="ghost" color="gray" size="1" disabled={capture.busy || !history?.records.length} onClick={() => void capture.remove(null)}><TrashIcon />清空</Button>
+          <Flex className="capture-history-actions" gap="2" align="end">
+            <CaptureImportDialog disabled={capture.busy} onImported={capture.acceptImport} />
+            <Button variant="ghost" color="gray" size="1" disabled={capture.busy || !history?.records.length} onClick={() => void capture.remove(null)}><TrashIcon />清空</Button>
+          </Flex>
         </header>
         <div className="capture-history-scroll">
           {capture.initialLoading && <div className="capture-history-skeleton" role="status" aria-label="正在加载抓包历史">
@@ -90,14 +94,17 @@ export function PacketCapturePage({ server, onBack, onNavigationLockChange }: { 
               <IconButton variant="ghost" color="gray" size="1" aria-label={`删除 ${day} ${timeLabel(entry.capturedAt)}`} disabled={capture.busy} onClick={() => void capture.remove(entry.id)}><TrashIcon /></IconButton>
             </div>)}
           </section>)}
-          {!capture.initialLoading && !history?.records.length && <CaptureEmpty title="暂无历史记录" detail="完成抓包后自动保存" />}
+          {!capture.initialLoading && !history?.records.length && <CaptureEmpty title="暂无历史记录" detail="可手动导入，完成抓包后也会自动保存" />}
         </div>
       </aside>
       <div className="capture-detail">
         <section aria-label="抓包结果" aria-busy={loading}>
           <header className="capture-section-header">
             <SectionHeading rail stacked english="RESPONSE">抓包结果</SectionHeading>
-            {selectedEntry && <time>{dateLabel(selectedEntry.capturedAt)} {timeLabel(selectedEntry.capturedAt)}</time>}
+            {selectedEntry && <time dateTime={new Date(selectedEntry.capturedAt).toISOString()}>
+              {selectedEntry.imported && (selectedEntry.imported.loginAt === null ? "导入时间 · " : "登录时间 · ")}
+              {dateLabel(selectedEntry.capturedAt)} {timeLabel(selectedEntry.capturedAt)}
+            </time>}
           </header>
           <div className="capture-response-row">
             {loading ? <Skeleton className="capture-response-skeleton" height="14px" /> : <input aria-label="抓包原始响应" readOnly value={response?.body ?? ""} placeholder={capture.capturing ? "正在等待游戏响应…" : "等待抓包结果…"} />}
@@ -119,8 +126,8 @@ export function PacketCapturePage({ server, onBack, onNavigationLockChange }: { 
     </div>
     {authorization && <CaptureAuthorization key={authorization.requestId} prompt={authorization} submit={capture.submitApiKey}
       open={authorizationDialogId === authorization.requestId} onOpenChange={open => setAuthorizationDialogId(open ? authorization.requestId : null)} />}
-    {!!capture.workspace?.capture.warnings.length && <Callout.Root color="amber" size="1" aria-label="抓包提醒">
-      <Callout.Text>{capture.workspace.capture.warnings.map(warning => <span key={warning} style={{ display: "block" }}>{warning}</span>)}</Callout.Text>
+    {!!capture.warnings?.length && <Callout.Root color="amber" size="1" aria-label="抓包提醒">
+      <Callout.Text>{capture.warnings.map(warning => <span key={warning} style={{ display: "block" }}>{warning}</span>)}</Callout.Text>
     </Callout.Root>}
     <Flex className="page-footer capture-footer" gap="5">
       <FooterNote className="capture-status" role={capture.error ? "alert" : "status"}>

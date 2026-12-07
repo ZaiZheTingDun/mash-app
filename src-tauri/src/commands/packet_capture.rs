@@ -12,6 +12,7 @@ use crate::runner::LogLevel;
 use std::sync::{Arc, Mutex};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
+pub(crate) mod import;
 mod operation;
 use operation::CaptureOperation;
 

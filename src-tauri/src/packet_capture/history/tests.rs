@@ -15,6 +15,57 @@ fn capture(id: &str, time: u64, raw: &str) -> ResponseState {
 }
 
 #[test]
+fn manual_and_live_records_coexist_and_imported_sources_survive_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("first-profile");
+    let store = HistoryStore::new(root.clone());
+    let other = HistoryStore::new(temp.path().join("second-profile"));
+    let live_id = uuid::Uuid::new_v4().to_string();
+    let raw = "{\"response\":[{\"nid\":\"login\",\"resCode\":\"00\"}],\"cache\":{\"replaced\":{\"userGame\":[{\"costMax\":114}]}}}\r\n";
+    let imported = ImportedBody::parse(raw.as_bytes().to_vec()).unwrap();
+    let id = uuid::Uuid::new_v4();
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            barrier.wait();
+            store.sync(&capture(&live_id, 2, "real-time body")).unwrap();
+        });
+        barrier.wait();
+        store
+            .save_import(id, &imported, crate::Server::Jp, 3)
+            .unwrap();
+    });
+    assert_eq!(store.sync(&Default::default()).unwrap().records.len(), 2);
+    let reopened = HistoryStore::new(root);
+    let sources = reopened.autofill_sources(crate::Server::Jp).unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].id, id.to_string());
+    assert!(reopened
+        .autofill_sources(crate::Server::Cn)
+        .unwrap()
+        .is_empty());
+    assert!(other
+        .autofill_sources(crate::Server::Jp)
+        .unwrap()
+        .is_empty());
+    let record = reopened.record(&id.to_string()).unwrap();
+    assert!(record.entry.imported.as_ref().unwrap().login_at.is_none());
+    assert_eq!(record.entry.captured_at, 3);
+    assert_eq!(
+        reopened
+            .account_inventory(&id.to_string(), crate::Server::Jp)
+            .unwrap()
+            .cost_max,
+        Some(114)
+    );
+    let export = temp.path().join("export.txt");
+    record.export_to(&export).unwrap();
+    assert_eq!(fs::read_to_string(export).unwrap(), raw);
+    assert_eq!(reopened.body(&id.to_string()).unwrap(), raw);
+    assert_eq!(reopened.body(&live_id).unwrap(), "real-time body");
+}
+
+#[test]
 fn persists_raw_responses_orders_selects_and_removes_without_resurrecting_deleted_records() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("history");
@@ -75,6 +126,7 @@ fn migrates_legacy_once_then_returns_index_before_reading_any_payload() {
                 id: id.clone(),
                 captured_at: time,
                 serial: capture.serial,
+                imported: None,
             },
             response: capture.response.unwrap(),
             inventory: Default::default(),
@@ -298,7 +350,7 @@ fn sources_scope_by_store_and_region_and_read_legacy_headers() {
     {
         let id = uuid::Uuid::new_v4().to_string();
         let mut state = capture(&id, i as u64, "unparseable inventory");
-        state.response.as_mut().unwrap().url = url.to_string();
+        state.response.as_mut().unwrap().url = Some(url.to_string());
         store.sync(&state).unwrap();
         ids.push(id);
     }
@@ -327,7 +379,7 @@ fn autofill_reads_inventory_from_a_nested_jp_history_record() {
         "userSvtCollection":[{"svtId":800100,"friendshipRank":7}]
     }}}}]}"#;
     let mut state = capture(&id, 1, raw);
-    state.response.as_mut().unwrap().url = "https://game.fate-go.jp/login/top".into();
+    state.response.as_mut().unwrap().url = Some("https://game.fate-go.jp/login/top".into());
     HistoryStore::new(temp.path().into()).sync(&state).unwrap();
 
     let reopened = HistoryStore::new(temp.path().into());
@@ -356,7 +408,7 @@ fn inventory_is_shared_by_concurrent_reads_and_follows_record_eviction_and_delet
             time,
             r#"{"cache":{"replaced":{"userGame":[{"costMax":113}]}}}"#,
         );
-        state.response.as_mut().unwrap().url = "https://game.fate-go.jp/login/top".into();
+        state.response.as_mut().unwrap().url = Some("https://game.fate-go.jp/login/top".into());
         store.sync(&state).unwrap();
         id
     };

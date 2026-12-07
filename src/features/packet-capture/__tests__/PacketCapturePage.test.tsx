@@ -51,6 +51,111 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); });
 
 describe("PacketCapturePage", () => {
+  it("imports from the clipboard without a device and selects the imported record even when older", async () => {
+    const user = userEvent.setup();
+    const imported = record("imported", Date.UTC(2026, 9, 25, 12), "imported-response");
+    imported.entry.imported = { server: "JP", importedAt: Date.now(), loginAt: imported.entry.capturedAt };
+    actions.mockImplementation(async command => {
+      if (command === "preview_packet_capture_import") return {
+        id: imported.entry.id, profileName: "测试账号", server: "JP", loginAt: imported.entry.capturedAt, items: imported.response.items,
+      };
+      if (command === "confirm_packet_capture_import") {
+        showRecords(record("newer"), imported);
+        return { recordId: imported.entry.id, history: current.history };
+      }
+    });
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+
+    expect(await screen.findByText("暂无历史记录")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "清空" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(within(screen.getByRole("dialog", { name: "手动导入" })).getByRole("button", { name: "从剪贴板导入" }));
+    const preview = within(await screen.findByRole("dialog", { name: "导入预览" }));
+    expect(preview.getByText("账号配置 · 测试账号")).toBeInTheDocument();
+    expect(preview.getByText("服区 · 日服")).toBeInTheDocument();
+    expect(preview.getByText("黄金果实")).toBeInTheDocument();
+    expect(actions).not.toHaveBeenCalledWith("confirm_packet_capture_import", expect.anything());
+    expect(preview.queryByRole("button", { name: "重新选择来源" })).not.toBeInTheDocument();
+    await user.click(preview.getByRole("button", { name: "确认" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("imported-response"));
+    expect(actions).toHaveBeenCalledWith("preview_packet_capture_import", { source: "clipboard" });
+    expect(actions).toHaveBeenCalledWith("confirm_packet_capture_import", { previewId: "imported", server: null });
+    expect(screen.getByText(/^登录时间/)).toBeInTheDocument();
+    expect(actions).not.toHaveBeenCalledWith("start_packet_capture", expect.anything());
+  });
+
+  it("retries file reads and saves, and prompts for the region when the payload is ambiguous", async () => {
+    const user = userEvent.setup();
+    showRecords(record("original"));
+    const preview = { id: "unknown-region", profileName: "测试账号", server: null, loginAt: null, items: [] };
+    actions.mockRejectedValueOnce("无法读取登录响应").mockResolvedValueOnce(preview).mockRejectedValueOnce("保存失败").mockImplementation(async () => {
+      const imported = record("unknown-region", Date.now(), "new-file-response");
+      imported.entry.imported = { server: "CN", importedAt: imported.entry.capturedAt, loginAt: null };
+      showRecords(imported, record("original"));
+      return { recordId: imported.entry.id, history: current.history };
+    });
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+    expect(await screen.findByRole("textbox", { name: "抓包原始响应" })).toHaveValue("raw%3D+response");
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    const file = screen.getByRole("button", { name: "从文件导入" });
+    await user.click(file);
+    expect(await screen.findByText("无法读取登录响应")).toBeInTheDocument();
+    await user.click(file);
+    const dialog = within(await screen.findByRole("dialog", { name: "导入预览" }));
+    const confirm = dialog.getByRole("button", { name: "确认" });
+    expect(confirm).toBeDisabled();
+    fireEvent.keyDown(dialog.getByRole("combobox", { name: "选择服区" }), { key: "Enter" });
+    await user.click(await screen.findByRole("option", { name: "国服" }));
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    expect(await screen.findByText("保存失败")).toBeInTheDocument();
+    expect(recordReads).toHaveBeenCalledExactlyOnceWith("original");
+    await user.click(confirm);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("new-file-response"));
+    expect(actions).toHaveBeenCalledWith("preview_packet_capture_import", { source: "file" });
+    expect(actions).toHaveBeenCalledWith("confirm_packet_capture_import", { previewId: "unknown-region", server: "CN" });
+    expect(screen.getByText(/^导入时间/)).toBeInTheDocument();
+  });
+
+  it("preserves selection when cancelling the picker or discarding a preview", async () => {
+    const user = userEvent.setup();
+    showRecords(record("original"));
+    actions.mockResolvedValue(undefined).mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "cancelled", profileName: "测试账号", server: "CN", loginAt: null, items: [] });
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+    expect(await screen.findByRole("textbox", { name: "抓包原始响应" })).toHaveValue("raw%3D+response");
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "从文件导入" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "从文件导入" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "从文件导入" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "导入预览" })).getByRole("button", { name: "取消" }));
+    expect(actions).toHaveBeenCalledWith("cancel_packet_capture_import", { previewId: "cancelled" });
+    expect(actions).not.toHaveBeenCalledWith("confirm_packet_capture_import", expect.anything());
+    expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("raw%3D+response");
+  });
+
+  it("keeps the import selected when a workspace read returns an older history", async () => {
+    const user = userEvent.setup();
+    const olderWorkspace = current;
+    let finishRead!: (workspace: PacketCaptureWorkspace) => void;
+    reads.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
+    const imported = record("imported", Date.now(), "imported-while-loading");
+    actions.mockResolvedValueOnce({ id: "imported", profileName: "测试账号", server: "CN", loginAt: null, items: [] })
+      .mockImplementationOnce(async () => {
+        current = { ...current };
+        showRecords(imported);
+        return { recordId: imported.entry.id, history: current.history };
+      });
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "从剪贴板导入" }));
+    await user.click(await screen.findByRole("button", { name: "确认" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("imported-while-loading"));
+    await act(async () => finishRead(olderWorkspace));
+    expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("imported-while-loading");
+    expect(within(screen.getByLabelText("抓包历史记录")).getByRole("button", { name: /^查看/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("explains that Taiwan capture is unavailable while keeping saved records accessible", async () => {
     const user = userEvent.setup();
     showRecords(record("saved"));
