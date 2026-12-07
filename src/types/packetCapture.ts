@@ -57,6 +57,7 @@ export interface CaptureRecord {
 }
 
 export interface CaptureHistoryState {
+  revision: number;
   records: CaptureHistoryEntry[];
   defaultRecordId: string | null;
 }

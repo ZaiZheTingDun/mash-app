@@ -29,12 +29,12 @@ function record(id: string, capturedAt = Date.UTC(2026, 9, 26, 12), body = "raw%
 }
 function showRecords(...records: CaptureRecord[]) {
   for (const record of records) savedRecords.set(record.entry.id, record);
-  current.history = { records: records.map(r => r.entry), defaultRecordId: records[0]?.entry.id ?? null };
+  current.history = { revision: current.history.revision + 1, records: records.map(r => r.entry), defaultRecordId: records[0]?.entry.id ?? null };
 }
 beforeEach(() => {
   exerciseClientRequests = false;
   vi.mocked(openUrl).mockReset().mockResolvedValue(undefined);
-  current = { capture: idle, history: { records: [], defaultRecordId: null } };
+  current = { capture: idle, history: { revision: 0, records: [], defaultRecordId: null } };
   savedRecords.clear();
   recordReads.mockReset().mockImplementation(async (id: string) => savedRecords.get(id));
   actions.mockReset();
@@ -154,6 +154,44 @@ describe("PacketCapturePage", () => {
     await act(async () => finishRead(olderWorkspace));
     expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("imported-while-loading");
     expect(within(screen.getByLabelText("抓包历史记录")).getByRole("button", { name: /^查看/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it.each([false, true])("keeps the completed capture when the import confirmation arrives late (import deleted: %s)", async deleted => {
+    const user = userEvent.setup();
+    const imported = record("imported", 1000, "manual-response");
+    const live = record("live", 2000, "live-response");
+    let finishPoll!: (workspace: PacketCaptureWorkspace) => void;
+    let finishImport!: (result: { recordId: string; history: PacketCaptureWorkspace["history"] }) => void;
+    reads.mockResolvedValueOnce({ ...current, capture: { ...idle, phase: "waiting", retryAfterMs: 1 } })
+      .mockImplementationOnce(() => new Promise(resolve => { finishPoll = resolve; }));
+    actions.mockImplementation(async command => {
+      if (command === "preview_packet_capture_import") return {
+        id: imported.entry.id, profileName: "测试账号", server: "CN", loginAt: null, items: [],
+      };
+      if (command === "confirm_packet_capture_import") return new Promise(resolve => { finishImport = resolve; });
+      if (command === "export_packet_capture_response") return "/tmp/live.txt";
+    });
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+
+    await screen.findByRole("button", { name: "停止" });
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "从文件导入" }));
+    await user.click(await screen.findByRole("button", { name: "确认" }));
+    await waitFor(() => expect(finishPoll).toBeTypeOf("function"));
+    showRecords(imported);
+    const oldHistory = { ...current.history, revision: 1 };
+    showRecords(...(deleted ? [live] : [live, imported]));
+    await act(async () => finishPoll({ capture: { ...idle, phase: "found", message: "抓包已停止" }, history: { ...current.history, revision: 2 } }));
+    await act(async () => finishImport({ recordId: imported.entry.id, history: oldHistory }));
+
+    expect(await screen.findByText("抓包已停止")).toBeInTheDocument();
+    const historyRows = within(screen.getByLabelText("抓包历史记录")).getAllByRole("button", { name: /^查看/ });
+    expect(historyRows).toHaveLength(deleted ? 1 : 2);
+    expect(historyRows[deleted ? 0 : 1]).toHaveAttribute("aria-pressed", "true");
+    await user.click(historyRows[0]);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("live-response"));
+    await user.click(screen.getByRole("button", { name: "导出抓包结果" }));
+    expect(actions).toHaveBeenCalledWith("export_packet_capture_response", { recordId: "live" });
   });
 
   it("explains that Taiwan capture is unavailable while keeping saved records accessible", async () => {
@@ -359,7 +397,7 @@ describe("PacketCapturePage", () => {
     let finishOld!: (value: CaptureRecord) => void;
     recordReads.mockImplementation((id: string) => id === "a" ? Promise.resolve(latest) : new Promise(resolve => { finishOld = resolve; }));
     actions.mockImplementation(async () => {
-      current.history = { records: [latest.entry], defaultRecordId: "a" };
+      current.history = { revision: current.history.revision + 1, records: [latest.entry], defaultRecordId: "a" };
       return current.history;
     });
     renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
@@ -610,7 +648,8 @@ describe("PacketCapturePage", () => {
     showRecords(latest, older);
     actions.mockImplementation(async (command: string, args?: { recordId: string | null }) => {
       if (command === "delete_packet_capture_record") {
-        current.history = args?.recordId === null ? { records: [], defaultRecordId: null } : { records: [latest.entry], defaultRecordId: latest.entry.id };
+        const revision = current.history.revision + 1;
+        current.history = args?.recordId === null ? { revision, records: [], defaultRecordId: null } : { revision, records: [latest.entry], defaultRecordId: latest.entry.id };
       }
       return current.history;
     });

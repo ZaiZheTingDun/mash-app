@@ -41,18 +41,20 @@ export function usePacketCapture(captureSupported: boolean) {
   const resumePollingOnly = useRef(false);
   const waitingForCapture = useRef(false);
   const historyIndex = useRef<CaptureHistoryState | null>(null);
-  const historyRevision = useRef(0);
   const desiredRecordId = useRef<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailRetry, setDetailRetry] = useState(0);
   const [detail, setDetail] = useState<{ id: string | null; record: CaptureRecord | null; error: string | null }>({ id: null, record: null, error: null });
 
-  const applyHistory = useCallback((history: CaptureHistoryState, preferredId?: string) => {
+  const applyHistory = useCallback((snapshot: CaptureHistoryState, preferredId?: string) => {
     const previous = historyIndex.current;
+    // IPC completion order can differ from the backend's history write order.
+    const history = previous && previous.revision >= snapshot.revision ? previous : snapshot;
+    const preferred = history.records.find(entry => entry.id === preferredId)?.id;
     const latest = history.records[0]?.id;
     const newCapture = latest && previous && !previous.records.some(entry => entry.id === latest);
-    if (preferredId || !previous || newCapture || !history.records.some(entry => entry.id === desiredRecordId.current)) {
-      desiredRecordId.current = preferredId ?? history.defaultRecordId;
+    if (preferred || !previous || newCapture || !history.records.some(entry => entry.id === desiredRecordId.current)) {
+      desiredRecordId.current = preferred ?? history.defaultRecordId;
       setSelectedId(desiredRecordId.current);
       setCopied(false);
       setExported(false);
@@ -111,11 +113,9 @@ export function usePacketCapture(captureSupported: boolean) {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
-      const revision = historyRevision.current;
       try {
         const next = await getPacketCaptureWorkspace();
         if (cancelled) return;
-        if (revision !== historyRevision.current) { void refresh(); return; }
         waitingForCapture.current = next.capture.phase === "waiting";
         applyHistory(next.history);
         setCaptureStatus(next.capture);
@@ -124,7 +124,6 @@ export function usePacketCapture(captureSupported: boolean) {
         if (next.capture.phase === "waiting") timer = setTimeout(() => void refresh(), next.capture.retryAfterMs);
       } catch (error) {
         if (cancelled) return;
-        if (revision !== historyRevision.current) { void refresh(); return; }
         setReadError(String(error));
         // Retry transient reads without abandoning an active capture.
         timer = setTimeout(() => void refresh(), 2000);
@@ -312,7 +311,6 @@ export function usePacketCapture(captureSupported: boolean) {
       if (id === selectedId && detailError) setDetailRetry(value => value + 1);
     },
     acceptImport: ({ history, recordId }: CaptureImportResult) => {
-      historyRevision.current++;
       applyHistory(history, recordId);
       setError(null);
     },

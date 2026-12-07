@@ -15,6 +15,24 @@ fn capture(id: &str, time: u64, raw: &str) -> ResponseState {
 }
 
 #[test]
+fn history_revision_tracks_commits_across_import_live_capture_and_delete() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = HistoryStore::new(temp.path().into());
+    let imported = ImportedBody::parse(br#"{"response":[{"nid":"login","resCode":"00"}]}"#.to_vec()).unwrap();
+    let import_id = uuid::Uuid::new_v4();
+    let live_id = uuid::Uuid::new_v4().to_string();
+    let live = capture(&live_id, 2, "login");
+    assert_eq!(store.sync(&Default::default()).unwrap().revision, 0);
+    assert_eq!(store.save_import(import_id, &imported, crate::Server::Cn, 1).unwrap().revision, 1);
+    assert_eq!(store.sync(&live).unwrap().revision, 2);
+    assert_eq!(store.sync(&live).unwrap().revision, 2);
+    assert_eq!(store.delete(Some(&live_id)).unwrap().revision, 3);
+    assert_eq!(store.sync(&live).unwrap().revision, 3);
+    assert_eq!(store.delete(None).unwrap().revision, 4);
+    assert_eq!(store.delete(None).unwrap().revision, 4);
+}
+
+#[test]
 fn manual_and_live_records_coexist_and_imported_sources_survive_restart() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("first-profile");

@@ -74,6 +74,7 @@ impl CaptureRecord {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CaptureHistoryState {
+    revision: u64,
     records: Vec<CaptureHistoryEntry>,
     default_record_id: Option<String>,
 }
@@ -105,6 +106,7 @@ impl Default for HistoryIndex {
 struct Inner {
     loaded: bool,
     index: HistoryIndex,
+    revision: u64,
     // Includes records deleted during this session: polling must not resurrect them.
     seen: HashSet<String>,
     cache: RecordCache,
@@ -310,6 +312,7 @@ impl HistoryStore {
 
     fn view(&self, inner: &Inner) -> CaptureHistoryState {
         CaptureHistoryState {
+            revision: inner.revision,
             records: inner.index.records.clone(),
             default_record_id: inner.index.records.first().map(|entry| entry.id.clone()),
         }
@@ -390,6 +393,7 @@ impl HistoryStore {
             return Err(error);
         }
         inner.index = index;
+        inner.revision += 1;
         inner.seen.insert(record.entry.id.clone());
         inner.cache.insert(Arc::new(record));
         Ok(())
@@ -416,6 +420,7 @@ impl HistoryStore {
             index.pending_deletions = ids.clone();
             self.save_index(&index)?;
             inner.index = index;
+            inner.revision += 1;
             for id in &ids {
                 inner.cache.remove(id);
             }
