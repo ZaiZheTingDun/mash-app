@@ -17,7 +17,7 @@
   },
   "include": [
     "scripts/shared/runtime-release.ts",
-    "scripts/shared/app-release/beta-retention.ts",
+    "scripts/shared/app-release/retention.ts",
     "scripts/__tests__/runtime-release.test.ts"
   ]
 }

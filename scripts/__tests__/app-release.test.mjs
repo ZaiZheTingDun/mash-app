@@ -709,6 +709,86 @@ test("uploads verify runtime and immutable artifact bytes through R2 without pub
   );
 });
 
+test("stable promotion retains ten R2 versions across updater files and direct installers", async t => {
+  const release = createReleaseFixture(t);
+  const receipt = release.assembled(release.plan({ prefix: "custom/mash" }));
+  const { prefix } = receipt.plan;
+  const store = fakeStore();
+  const versionPrefix = `${prefix}/releases/versions/`;
+  const installerPrefix = `${prefix}/downloads/versions/`;
+  const versions = Array.from({ length: 11 }, (_, i) => `1.0.${i + 1}`);
+  const history = new Map(versions.map(version => {
+    const keys = [
+      `${installerPrefix}Mash_${version}_aarch64.dmg`,
+      `${installerPrefix}Mash_${version}_x64-setup.exe`,
+    ];
+    // Historical standalone installer uploads can lack an updater manifest.
+    if (version !== "1.0.7") keys.push(
+      `${versionPrefix}v${version}/latest.json`,
+      `${versionPrefix}v${version}/release.json`,
+      `${versionPrefix}v${version}/darwin-aarch64/Mash.app.tar.gz`,
+      `${versionPrefix}v${version}/darwin-aarch64/Mash.app.tar.gz.sig`,
+    );
+    for (const key of keys) store.seed(key, "historical file");
+    return [version, keys];
+  }));
+  const expiredArmInstaller = `${installerPrefix}Mash_1.0.2_arm64-setup.exe`;
+  const abandoned = `${versionPrefix}v1.0.12/windows-x86_64/partial.exe`;
+  store.seed(expiredArmInstaller, "old Arm installer");
+  store.seed(abandoned, "unpublished file");
+  const protectedKeys = [
+    `${prefix}/releases/beta/versions/v1.0.1-beta.1/latest.json`,
+    `${prefix}/runtime/mash-cv/runtime/old.zip`,
+    `${prefix}/downloads/latest/Mash_x64.dmg`,
+    `${installerPrefix}Other_1.0.1_x64-setup.exe`,
+    `${installerPrefix}Mash_1.0.1-beta.1_aarch64.dmg`,
+    `${versionPrefix}v1.2.0/release.json`,
+    `mash/releases/versions/v1.0.1/latest.json`,
+  ];
+  for (const key of protectedKeys) store.seed(key, "protected file");
+  for (const [platform, runtime] of Object.entries(receipt.plan.runtimes)) {
+    store.seed(new URL(runtime.runtimeUrl).pathname.slice(1), `runtime ${platform}`);
+  }
+  await uploadRelease(receipt, release.candidate, store.aws);
+  const promote = (aws = store.aws) => promoteRelease(receipt, release.candidate, aws, () => {});
+  await assert.rejects(promote(args => {
+    if (args[1] === "get-object" && args.includes(`${prefix}/downloads/latest/Mash_aarch64.dmg`)) {
+      throw new Error("installer verification failed");
+    }
+    return store.aws(args);
+  }), /installer verification failed/);
+  assert.ok(!store.calls.some(({ operation }) => operation === "delete-object"));
+
+  const warn = t.mock.method(console, "warn", () => {});
+  await promote(args => {
+    if (args[1] === "delete-object" && args.includes(expiredArmInstaller)) throw new Error("delete interrupted");
+    return store.aws(args);
+  });
+  assert.ok(warn.mock.calls.length > 0);
+  assert.match(warn.mock.calls[0].arguments[0], /Stable R2 retention did not finish/);
+  assert.ok(store.objects.has(expiredArmInstaller));
+  assert.ok(!store.objects.has(`${versionPrefix}v1.0.2/latest.json`));
+  await promote();
+
+  for (const [version, keys] of history) {
+    for (const key of keys) assert.equal(store.objects.has(key), versions.slice(-9).includes(version), key);
+  }
+  for (const key of [expiredArmInstaller, abandoned]) assert.ok(!store.objects.has(key), key);
+  for (const key of protectedKeys) assert.equal(store.objects.get(key).bytes.toString(), "protected file", key);
+  const current = receipt.plan.appVersion;
+  for (const path of ["releases/stable/latest.json", "releases/windows-stable/latest.json", `releases/versions/v${current}/latest.json`]) {
+    const manifest = JSON.parse(store.objects.get(`${prefix}/${path}`).bytes);
+    assert.equal(manifest.version, current);
+    for (const { url } of Object.values(manifest.platforms)) {
+      assert.ok(store.objects.has(decodeURIComponent(new URL(url).pathname.slice(1))));
+    }
+  }
+  for (const name of ["aarch64.dmg", "x64-setup.exe"]) {
+    assert.ok(store.objects.has(`${installerPrefix}Mash_${current}_${name}`));
+    assert.ok(store.objects.has(`${prefix}/downloads/latest/Mash_${name}`));
+  }
+});
+
 test("both channels are validated before writes, and successful promotion can resume", async (t) => {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Promotion must use the R2 API"));
   const release = createReleaseFixture(t);

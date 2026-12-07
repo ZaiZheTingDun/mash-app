@@ -25,6 +25,8 @@ CV 识别代码随 App 内置；只有 Python 解释器、原生依赖和 OCR �
 
 CI 的 runtime 下载、产物回读、通道和直接下载入口校验统一走 R2 API，不把 runner 对公开 CDN 的访问结果作为发布门槛。App 清单与安装包下载地址继续使用公开 CDN；API 校验确认存储内容一致，不证明每个用户的 CDN 访问结果。
 
+正式版发布完成并回读验证更新通道及最新安装包后，流水线在 R2 保留当前版本和最近九个旧版本，按版本号同时清理 `releases/versions/` 下的更新产物和 `downloads/versions/` 下的版本化安装包。更高版本的待发布产物留给对应发布处理。GitHub Release 仍可下载历史安装包。若清理中断，流水线记录警告，下次正式发布会继续清理。
+
 ### Beta 自动发布
 
 合并到 `main` 后，[App release](../.github/workflows/app-release.yml) 会按对应的提交排队构建 Mash Beta。如果推送只改动了 `docs/` 下的文件或 `.md`、`.mdx` 文档，流水线会跳过 Beta 构建和发布。版本号在该提交的 App 版本后直接加上 `-beta.<GitHub Actions 运行编号>`，例如 `0.33.0-beta.148`。无需准备 Beta 更新说明或合并版本同步 PR。
