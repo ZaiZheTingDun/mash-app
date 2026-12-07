@@ -302,10 +302,14 @@ impl Materials<'_> {
         for (i, s) in project.slots.iter().enumerate() {
             if i == out.input.support {
                 let requirements = if project.support_grand_mode {
-                    project
-                        .support_grand_craft_essence_id_lists
-                        .iter()
-                        .zip(project.support_grand_craft_essence_mlb_required)
+                    GRAND_AUTOFILL_CE_SLOTS
+                        .into_iter()
+                        .map(|index| {
+                            (
+                                &project.support_grand_craft_essence_id_lists[index],
+                                project.support_grand_craft_essence_mlb_required[index],
+                            )
+                        })
                         .collect::<Vec<_>>()
                 } else {
                     vec![(&s.craft_essence_ids, s.craft_essence_mlb_required)]

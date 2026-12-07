@@ -99,13 +99,13 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
     : null;
   function supportEquipment(slotId: string) {
     const slot = project.slots.find((s) => s.id === slotId);
-    const groups = supportGrandGroups?.slice(0, 2)
-      ?? [slot?.craftEssenceIds ?? (slot?.craftEssenceId == null ? [] : [slot.craftEssenceId])];
-    const firstGroup = groups.findIndex((ids) => ids.length > 0);
-    const mlb = project.supportGrandMode
-      ? project.supportGrandCraftEssenceMlbRequired?.[firstGroup] ?? true
+    const ids = supportGrandGroups
+      ? supportGrandGroups[0] ?? []
+      : slot?.craftEssenceIds ?? (slot?.craftEssenceId == null ? [] : [slot.craftEssenceId]);
+    const mlb = supportGrandGroups
+      ? project.supportGrandCraftEssenceMlbRequired?.[0] ?? true
       : slot?.craftEssenceMlbRequired ?? true;
-    return { ids: groups.flat(), mlb, label: groups.filter((ids) => ids.length).map((ids) => ids.map(ceName).join(" 或 ")).join(" / ") || "未指定礼装" };
+    return { ids, mlb, label: ids.map(ceName).join(" 或 ") || "未指定礼装" };
   }
   const members = preview?.slots.map((slot) => lookup(slot.servantId, slot.variant)) ?? [];
   const names = preview?.slots.map((slot, i) => name(members[i], slot.servantId)) ?? [];

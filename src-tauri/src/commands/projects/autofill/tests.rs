@@ -113,13 +113,89 @@ fn owned_grand_autofill_applies_and_reloads_both_equipment_positions() {
 }
 
 #[test]
+fn owned_grand_reward_only_preview_can_be_applied_at_the_cost_cap() {
+    let (mut inventory, mut catalog, mut project, forms) = fixture(Some(3));
+    inventory.cards.remove(&1001);
+    project.slots[0].servant_id = Some(2);
+    project.slots[0].owned_grand_mode = true;
+    project.slots[0].owned_grand_bond_craft_essence_id = Some(400);
+
+    let reward = json!({
+        "id": 9311310, "collectionNo": 2512, "cost":9, "flag":"svtEquipCampaign",
+        "regions":{"JP":{"bondBonuses":[
+            {"functionId":5136,"limitBreak":0,"values":[{"percent":2}]}
+        ]}}
+    });
+    catalog
+        .ces
+        .insert(9311310, serde_json::from_value(reward).unwrap());
+    let card = inventory.cards.entry(1005).or_default();
+    card.master_id = 9311310;
+    card.limit_count = Some(4);
+    let materials = Materials {
+        inventory: &inventory,
+        catalog: &catalog,
+        forms: &forms,
+        ce_root: None,
+        server: Server::Jp,
+        now: 0,
+    };
+    let (preview, plan) = present(
+        &project,
+        materials.prepare(&project, &Confirmations::default()),
+    );
+    assert_eq!(preview.before_cost, Some(3));
+    assert_eq!(preview.after_cost, Some(3));
+    assert!(preview.after > preview.before);
+    assert!(plan
+        .changes
+        .iter()
+        .all(|change| change.member.is_none() && change.equipment.is_none()));
+    assert_eq!(plan.changes[0].reward.as_ref().unwrap().equipment.id, 2512);
+
+    let mut pending = Pending {
+        token: "reward-only".into(),
+        capture: "capture".into(),
+        server: Server::Jp,
+        generation: 1,
+        asset_revision: None,
+        formation: formation(&project),
+        plan: None,
+    };
+    let published = publish_preview(preview, plan, |plan| {
+        pending.plan = Some(plan);
+        Ok(pending.token.clone())
+    })
+    .unwrap();
+    assert_eq!(
+        published.preview_id.as_deref(),
+        Some(pending.token.as_str())
+    );
+
+    // Saving a different bond CE while the preview is open should not change
+    // the plan or replace the newly selected bond CE when applying.
+    project.slots[0].owned_grand_bond_craft_essence_id = Some(401);
+    project.support_grand_craft_essence_id_lists[1] = vec![286];
+    project.support_grand_bond_ce_mode = SupportGrandBondCeMode::BondNp;
+    pending.apply(&mut project, Server::Jp, 1).unwrap();
+    assert_eq!(project.slots[0].craft_essence_id, None);
+    assert_eq!(project.slots[0].owned_grand_craft_essence_id, Some(2512));
+    assert_eq!(project.slots[0].owned_grand_craft_essence_mlb, Some(true));
+    assert_eq!(
+        project.slots[0].owned_grand_bond_craft_essence_id,
+        Some(401)
+    );
+    assert_eq!(project.support_grand_craft_essence_id_lists[1], vec![286]);
+}
+
+#[test]
 fn grand_support_reward_group_uses_its_own_tiers_without_using_owned_copies() {
     let (inventory, mut catalog, mut project, forms) = fixture(Some(5));
     project.slots[0].servant_id = Some(2);
     project.support_servant_id = Some(2);
     project.support_grand_mode = true;
     project.support_grand_craft_essence_id_lists[2] = vec![910];
-    for (id, rates) in [(910_u64, [3, 15]), (2052, [4, 20])] {
+    for (id, rates) in [(286_u64, [8, 40]), (910, [3, 15]), (2052, [4, 20])] {
         let row = json!({"id": id, "collectionNo": id, "cost": 12, "regions": {"CN": {
             "bondBonuses": [
                 {"functionId":90,"limitBreak":0,"values":[{"percent":1}],"supportValues":[{"percent":rates[0]}]},
@@ -150,6 +226,8 @@ fn grand_support_reward_group_uses_its_own_tiers_without_using_owned_copies() {
         preview.slots[0].after
     };
     let full = view(&project, vec![910], 1500);
+    project.support_grand_craft_essence_id_lists[1] = vec![286];
+    assert_eq!(full, view(&project, vec![910], 1500));
     project.support_grand_craft_essence_id_lists[2].push(2052);
     assert_eq!(full, view(&project, vec![910, 2052], 1500));
     project.support_grand_craft_essence_mlb_required[2] = false;

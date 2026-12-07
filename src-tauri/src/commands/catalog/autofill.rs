@@ -330,14 +330,17 @@ impl PlannerCe {
             .filter(|b| b.limit_break == tier)
             .flat_map(|b| parse_effects(b, borrowed, &mut known))
             .collect();
+        // The compact catalog omits regular combat skills. Use the reviewed
+        // reward-only families until the catalog can describe slot eligibility.
+        // These ranges are 英霊逢魔 and 英霊極点, respectively.
+        let reward_only = self.flag == "svtEquipManaExchange"
+            || matches!(self.collection_no, 1973..=1979 | 2512..=2532);
         (
             Equipment {
                 id: self.collection_no,
                 mlb,
                 cost: if borrowed { Some(0) } else { self.cost },
-                // In the existing catalog, mana-exchange CEs with bond bonuses
-                // are reward CEs. A mixed combat/event effect does not qualify.
-                reward_eligible: self.flag == "svtEquipManaExchange"
+                reward_eligible: reward_only
                     && !region.bond_bonuses.is_empty()
                     && region.event_bonuses.is_empty(),
                 effects,
@@ -392,6 +395,34 @@ mod tests {
             assert_eq!(eq.effects.len(), 1);
             assert_eq!(eq.effects[0].rate, expected);
         }
+    }
+
+    #[test]
+    fn verified_campaign_rewards_can_use_grand_reward_slot() {
+        let reward: PlannerCe = serde_json::from_value(json!({
+            "id": 9308100, "collectionNo": 1973, "flag": "svtEquipCampaign", "cost": 9,
+            "regions": {"CN": {"bondBonuses": [
+                {"functionId":90,"limitBreak":0,"values":[{"percent":10}]}
+            ]}}
+        }))
+        .unwrap();
+        let (equipment, _) = reward.equipment(None, Server::Cn, true, false);
+        assert!(equipment.reward_eligible);
+        assert_eq!(equipment.effects[0].rate, 1000);
+        assert!(
+            !reward
+                .equipment(None, Server::Jp, true, false)
+                .0
+                .reward_eligible
+        );
+
+        let unverified = PlannerCe {
+            collection_no: 1980,
+            ..reward
+        };
+        let (equipment, _) = unverified.equipment(None, Server::Cn, true, false);
+        assert!(!equipment.reward_eligible);
+        assert_eq!(equipment.effects[0].rate, 1000);
     }
 }
 

@@ -463,7 +463,12 @@ describe("ProjectBar", () => {
 
   it("opens autofill under settings, changes records, confirms Mash Cost and applies only on request", async () => {
     const user = userEvent.setup();
-    const saved = makeProject("p1", "项目甲");
+    const saved: Project = {
+      ...makeProject("p1", "项目甲"),
+      supportGrandMode: true,
+      supportGrandCraftEssenceIdLists: [[], [286], [2052]],
+      supportGrandCraftEssenceMlbRequired: [false, false, true],
+    };
     const applied = vi.fn();
     const slots = saved.slots.map((s, i) => ({
       id: s.id, support: s.type === "support", servantId: i === 0 ? 2 : i === 2 || i === 3 ? 1 : null, variant: i === 3 ? "1:1" : null,
@@ -490,7 +495,20 @@ describe("ProjectBar", () => {
       if (cmd === "apply_team_autofill") return saved;
       return null;
     });
-    renderProjectBar({ autofill: { server: "CN", assetRevision: 0, servants: [], craftEssences: [{ id: 330, name: "迦勒底午餐时光", rarity: 5, category: "manaExchange" }, { id: 910, name: "迦勒底午茶时光", rarity: 5, category: "manaExchange" }, { id: 2052, name: "检查报告", rarity: 5, category: "manaExchange" }], openCapture: vi.fn(), applied } });
+    renderProjectBar({
+      projects: [saved],
+      autofill: {
+        server: "CN", assetRevision: 0, servants: [],
+        craftEssences: [
+          { id: 330, name: "迦勒底午餐时光", rarity: 5, category: "manaExchange" },
+          { id: 910, name: "迦勒底午茶时光", rarity: 5, category: "manaExchange" },
+          { id: 2052, name: "检查报告", rarity: 5, category: "manaExchange" },
+          { id: 286, name: "高卢战记", rarity: 4, category: "bond" },
+        ],
+        openCapture: vi.fn(),
+        applied,
+      },
+    });
     await user.click(screen.getByRole("button", { name: "队伍操作" }));
     const settings = await screen.findByRole("menuitem", { name: "队伍设置" });
     expect(settings.nextElementSibling).toHaveTextContent("自动补全");
@@ -529,6 +547,11 @@ describe("ProjectBar", () => {
     expect(within(rows[1]).queryByRole("img", { name: "满破" })).toBeNull();
     expect(within(rows[2]).getByLabelText("助战")).toBeVisible();
     expect(within(rows[2]).getByText("—")).toBeVisible();
+    const [supportNormal, supportReward] = within(rows[2]).getAllByRole("cell");
+    expect(within(supportNormal).getByText("未指定礼装")).toBeVisible();
+    expect(within(supportReward).getByText("检查报告")).toBeVisible();
+    expect(within(supportReward).getByRole("img", { name: "要求满破" })).toBeVisible();
+    expect(within(rows[2]).queryByText("高卢战记")).toBeNull();
     expect(within(rows[5]).getByText("无礼装")).toBeVisible();
     await act(async () => { finish({ ...preview, previewId: "stale" }); });
     const costButton = within(rows[3]).getByRole("button", { name: "更改 Cost" });
