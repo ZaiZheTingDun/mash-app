@@ -39,6 +39,8 @@ pub struct ProjectSlot {
     pub owned_grand_bond_craft_essence_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owned_grand_craft_essence_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owned_grand_craft_essence_mlb: Option<bool>,
     /// Ordered allow-list used by ordinary support selection. Legacy
     /// projects only carry `craft_essence_id`; normalization migrates that
     /// value into this list. The UI and runner cap it at ten unique ids.
@@ -55,6 +57,7 @@ impl ProjectSlot {
         self.owned_grand_mode = false;
         self.owned_grand_bond_craft_essence_id = None;
         self.owned_grand_craft_essence_id = None;
+        self.owned_grand_craft_essence_mlb = None;
     }
 }
 
@@ -75,6 +78,7 @@ pub(crate) fn default_project_slots() -> Vec<ProjectSlot> {
         owned_grand_mode: false,
         owned_grand_bond_craft_essence_id: None,
         owned_grand_craft_essence_id: None,
+        owned_grand_craft_essence_mlb: None,
         craft_essence_ids: Vec::new(),
         craft_essence_multi_select: false,
         craft_essence_mlb_required: true,

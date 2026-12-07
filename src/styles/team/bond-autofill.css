@@ -31,12 +31,13 @@
 }
 .bond-team {
   --bond-thumb-size: 40px;
+  --bond-slot-number-width: 30px;
   width: 100%;
   border-spacing: 0;
   table-layout: fixed;
   font-variant-numeric: tabular-nums;
 }
-.bond-number-col { width: 30px; }
+.bond-member-col { width: 34%; }
 .bond-rate-col { width: 92px; }
 .bond-team thead th {
   padding: 0 0 var(--space-1);
@@ -46,15 +47,18 @@
   color: var(--mash-color-text-secondary);
 }
 .bond-team th:last-child, .bond-rate { text-align: end; }
-.bond-team tbody th {
+.bond-team thead th:first-child { padding-inline-start: var(--bond-slot-number-width); }
+.bond-slot-number {
   color: var(--mash-color-text-secondary);
   font-size: var(--font-size-2);
   font-weight: 500;
   text-align: start;
 }
-.bond-team td { padding: 7px 0; }
+.bond-team tbody :is(th, td) { padding: 7px 0; }
+.bond-team tbody th { text-align: start; }
 .bond-team tbody tr + tr > * { border-top: 1px solid var(--mash-color-border-subtle); }
 .bond-item { display: flex; align-items: center; gap: var(--space-3); padding-right: var(--space-3); }
+.bond-member { display: grid; grid-template-columns: var(--bond-slot-number-width) minmax(0, 1fr); align-items: center; }
 .bond-member-label { min-width: 0; display: flex; align-items: center; gap: var(--space-2); }
 .bond-member-label > button { flex: none; }
 .bond-item-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--font-size-2); font-weight: 500; }
@@ -123,11 +127,14 @@
 .bond-footer { padding-block: var(--space-3); border-top: 1px solid var(--mash-color-border-default); }
 @media (max-width: 520px) {
   .bond-header, .bond-body, .bond-footer { padding-inline: var(--space-3); }
-  .bond-team { --bond-thumb-size: 30px; }
+  .bond-team { --bond-thumb-size: 30px; --bond-slot-number-width: 18px; }
   .bond-item { gap: var(--space-1); padding-right: var(--space-1); }
   .bond-item-name, .bond-rate { font-size: var(--font-size-1); }
-  .bond-member-label { flex-wrap: wrap; gap: var(--space-1); }
-  .bond-number-col { width: 18px; }
+  .bond-member .bond-item { display: grid; grid-template-columns: var(--bond-thumb-size) minmax(0, 1fr); }
+  .bond-member-label { display: contents; }
+  .bond-member-label > :is(button, .rt-Text) { grid-column: 1 / -1; justify-self: start; max-width: 100%; }
+  .bond-member-label > button { padding-inline: var(--space-1); font-size: var(--font-size-1); white-space: normal; }
+  .bond-member-col { width: auto; }
   .bond-rate-col { width: 66px; }
   .bond-mlb { width: 11px; height: 11px; }
   .bond-metrics strong { font-size: var(--font-size-3); }

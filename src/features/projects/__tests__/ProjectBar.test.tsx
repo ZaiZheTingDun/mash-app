@@ -463,16 +463,22 @@ describe("ProjectBar", () => {
 
   it("opens autofill under settings, changes records, confirms Mash Cost and applies only on request", async () => {
     const user = userEvent.setup();
-    const saved = makeProject("p1", "项目甲");
+    const saved: Project = {
+      ...makeProject("p1", "项目甲"),
+      supportGrandMode: true,
+      supportGrandCraftEssenceIdLists: [[], [286], [2052]],
+      supportGrandCraftEssenceMlbRequired: [false, false, true],
+    };
     const applied = vi.fn();
     const slots = saved.slots.map((s, i) => ({
       id: s.id, support: s.type === "support", servantId: i === 0 ? 2 : i === 2 || i === 3 ? 1 : null, variant: i === 3 ? "1:1" : null,
-      ceId: i < 2 ? 330 : null, mlb: i < 2 ? i === 0 : null, addedMember: i === 3, addedCe: i === 0,
-      before: 0, after: i === 0 ? 1612000 : 0, note: null,
-      bonuses: i === 0 ? [{ kind: "equipment", slot: 0, rate: 1000 }, { kind: "borrowed", ids: [2052], rate: 2000, traitLabels: ["秩序", "善"] }, { kind: "frontline", rate: 2000 }, { kind: "startingSupport", rate: 400 }] : [],
+      ceId: i < 2 ? 330 : null, mlb: i < 2 ? i === 0 : null, addedMember: i === 3, addedCe: false,
+      reward: i === 0 ? { ceId: 910, mlb: true, added: true } : undefined,
+      before: 0, after: i === 0 ? 1674000 : 0, note: null,
+      bonuses: i === 0 ? [{ kind: "equipment", slot: 0, rate: 1000 }, { kind: "rewardEquipment", slot: 0, id: 910, rate: 500 }, { kind: "borrowed", ids: [2052], rate: 2000, traitLabels: ["秩序", "善"] }, { kind: "frontline", rate: 2000 }, { kind: "startingSupport", rate: 400 }] : [],
     }));
-    const preview = { previewId: "new", before: 0, after: 1612000, beforeCost: 0, afterCost: 12, cap: 112,
-      slots, blockers: [], warnings: ["库存提示样例"], tiers: [], forms: [] };
+    const preview = { previewId: "new", before: 0, after: 1674000, beforeCost: 0, afterCost: 12, cap: 112,
+      slots, blockers: [], warnings: ["库存提示样例"], tiers: [], rewardTiers: [], forms: [] };
     let finish!: (value: typeof preview) => void;
     const slow = new Promise<typeof preview>((resolve) => { finish = resolve; });
     vi.mocked(invoke).mockImplementation(async (cmd, args) => {
@@ -489,7 +495,20 @@ describe("ProjectBar", () => {
       if (cmd === "apply_team_autofill") return saved;
       return null;
     });
-    renderProjectBar({ autofill: { server: "CN", assetRevision: 0, servants: [], craftEssences: [{ id: 330, name: "迦勒底午餐时光", rarity: 5, category: "manaExchange" }, { id: 2052, name: "检查报告", rarity: 5, category: "manaExchange" }], openCapture: vi.fn(), applied } });
+    renderProjectBar({
+      projects: [saved],
+      autofill: {
+        server: "CN", assetRevision: 0, servants: [],
+        craftEssences: [
+          { id: 330, name: "迦勒底午餐时光", rarity: 5, category: "manaExchange" },
+          { id: 910, name: "迦勒底午茶时光", rarity: 5, category: "manaExchange" },
+          { id: 2052, name: "检查报告", rarity: 5, category: "manaExchange" },
+          { id: 286, name: "高卢战记", rarity: 4, category: "bond" },
+        ],
+        openCapture: vi.fn(),
+        applied,
+      },
+    });
     await user.click(screen.getByRole("button", { name: "队伍操作" }));
     const settings = await screen.findByRole("menuitem", { name: "队伍设置" });
     expect(settings.nextElementSibling).toHaveTextContent("自动补全");
@@ -497,11 +516,15 @@ describe("ProjectBar", () => {
     expect(await screen.findByRole("combobox", { name: "游戏数据" })).toHaveValue("latest");
     await user.selectOptions(screen.getByRole("combobox", { name: "游戏数据" }), "older");
     const grid = await screen.findByLabelText("补全预览");
+    expect(within(grid).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+      "从者", "普通礼装", "报酬提升礼装", "牵绊加成",
+    ]);
     const rows = within(grid).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(6);
-    await user.click(within(rows[0]).getByRole("button", { name: /牵绊加成 \+61.2%/ }));
+    await user.click(within(rows[0]).getByRole("button", { name: /牵绊加成 \+67.4%/ }));
     const bonusDialog = screen.getByRole("dialog", { name: "从者 #2的牵绊加成" });
     expect(within(bonusDialog).getByText("迦勒底午餐时光").closest("li")).toHaveTextContent(/^迦勒底午餐时光\+10%$/);
+    expect(within(bonusDialog).getByText("迦勒底午茶时光").closest("li")).toHaveTextContent(/^迦勒底午茶时光\+5%$/);
     const conditional = within(bonusDialog).getByText("检查报告").closest("li")!;
     expect(within(conditional).getByText("秩序")).toBeVisible();
     expect(within(conditional).getByText("善")).toBeVisible();
@@ -512,13 +535,23 @@ describe("ProjectBar", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByText("库存提示样例")).toBeNull();
     expect(screen.queryByText("收益明细")).toBeNull();
-    const [existingMember, addedCe] = within(rows[0]).getAllByRole("cell");
+    const existingMember = within(rows[0]).getByRole("rowheader");
+    const [normal, reward] = within(rows[0]).getAllByRole("cell");
     expect(within(existingMember).queryByText("新")).toBeNull();
-    expect(within(addedCe).getByText("新")).toBeVisible();
-    expect(within(addedCe).getByRole("img", { name: "满破" })).toBeVisible();
+    expect(within(normal).getByText("迦勒底午餐时光")).toBeVisible();
+    expect(within(normal).queryByText("新")).toBeNull();
+    expect(within(reward).getByText("迦勒底午茶时光")).toBeVisible();
+    expect(within(reward).getByText("新")).toBeVisible();
+    expect(within(reward).getByRole("img", { name: "满破" })).toBeVisible();
+    expect(within(rows[1]).getAllByRole("cell")[1]).toBeEmptyDOMElement();
     expect(within(rows[1]).queryByRole("img", { name: "满破" })).toBeNull();
     expect(within(rows[2]).getByLabelText("助战")).toBeVisible();
     expect(within(rows[2]).getByText("—")).toBeVisible();
+    const [supportNormal, supportReward] = within(rows[2]).getAllByRole("cell");
+    expect(within(supportNormal).getByText("未指定礼装")).toBeVisible();
+    expect(within(supportReward).getByText("检查报告")).toBeVisible();
+    expect(within(supportReward).getByRole("img", { name: "要求满破" })).toBeVisible();
+    expect(within(rows[2]).queryByText("高卢战记")).toBeNull();
     expect(within(rows[5]).getByText("无礼装")).toBeVisible();
     await act(async () => { finish({ ...preview, previewId: "stale" }); });
     const costButton = within(rows[3]).getByRole("button", { name: "更改 Cost" });
@@ -531,11 +564,11 @@ describe("ProjectBar", () => {
     expect(screen.getByText("0 → 12")).toBeVisible();
     await user.click(costButton);
     await user.click(screen.getByRole("button", { name: "更改并重新计算" }));
-    expect(invoke).toHaveBeenCalledWith("preview_team_autofill", { projectId: "p1", captureId: "older", confirmations: { forms: { 1: "1:3" }, tiers: {} } });
+    expect(invoke).toHaveBeenCalledWith("preview_team_autofill", { projectId: "p1", captureId: "older", confirmations: { forms: { 1: "1:3" }, tiers: {}, rewardTiers: {} } });
     expect(await screen.findByText("0 → 28")).toBeInTheDocument();
     expect(screen.getByText("圣骑士 · 16 Cost")).toBeVisible();
     expect(applied).not.toHaveBeenCalled();
-    expect(screen.getByText("0 → 1.612")).toBeInTheDocument();
+    expect(screen.getByText("0 → 1.674")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(applied).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "队伍操作" }));

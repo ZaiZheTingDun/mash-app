@@ -29,6 +29,7 @@ export interface ProjectSlot {
   ownedGrandMode?: boolean;
   ownedGrandBondCraftEssenceId?: number | null;
   ownedGrandCraftEssenceId?: number | null;
+  ownedGrandCraftEssenceMlb?: boolean | null;
 }
 
 export type OwnedGrandSlotChange =

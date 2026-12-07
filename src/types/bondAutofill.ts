@@ -1,5 +1,6 @@
 export type BondBonus = { rate: number } & (
   | { kind: "equipment"; slot: number; traitLabels?: string[] }
+  | { kind: "rewardEquipment"; slot: number; id: number; traitLabels?: string[] }
   | { kind: "guidance"; slot: number }
   | { kind: "borrowed"; ids: number[]; traitLabels?: string[] }
   | { kind: "frontline" | "startingSupport" }
@@ -14,6 +15,7 @@ export interface AutofillSlot {
   mlb: boolean | null;
   addedMember: boolean;
   addedCe: boolean;
+  reward?: { ceId: number | null; mlb: boolean | null; added: boolean };
   before: number;
   after: number;
   note: string | null;
@@ -32,4 +34,5 @@ export interface AutofillPreview {
   blockers: string[];
   forms: { member: number; options: { variant: string; cost: number }[] }[];
   tiers: string[];
+  rewardTiers: string[];
 }

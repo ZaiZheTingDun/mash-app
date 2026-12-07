@@ -26,7 +26,11 @@ interface Props extends AutofillContext {
 }
 
 const score = (value: number) => (value / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 4 });
-const initialAnswers = () => ({ forms: {} as Record<number, string>, tiers: {} as Record<string, boolean> });
+const initialAnswers = () => ({
+  forms: {} as Record<number, string>,
+  tiers: {} as Record<string, boolean>,
+  rewardTiers: {} as Record<string, boolean>,
+});
 
 export function BondAutofillDialog({ project, server, assetRevision, servants, craftEssences, openCapture, applied, close, beforeRead }: Props) {
   const [sources, setSources] = useState<AutofillSource[]>([]);
@@ -90,16 +94,18 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
     servants.find((s) => s.id === id && s.variantKey === variant) ?? servants.find((s) => s.id === id) ?? null;
   const name = (s: Servant | null, id: number | null) => s?.name_cn || s?.name_jp || (id == null ? "空位" : `从者 #${id}`);
   const ceName = (id: number) => craftEssences.find((ce) => ce.id === id)?.name ?? `礼装 #${id}`;
+  const supportGrandGroups = project.supportGrandMode
+    ? project.supportGrandCraftEssenceIdLists ?? project.supportGrandCraftEssenceIds?.map((id) => id == null ? [] : [id]) ?? []
+    : null;
   function supportEquipment(slotId: string) {
     const slot = project.slots.find((s) => s.id === slotId);
-    const groups = project.supportGrandMode
-      ? project.supportGrandCraftEssenceIdLists ?? project.supportGrandCraftEssenceIds?.map((id) => id == null ? [] : [id]) ?? []
-      : [slot?.craftEssenceIds ?? (slot?.craftEssenceId == null ? [] : [slot.craftEssenceId])];
-    const firstGroup = groups.findIndex((ids) => ids.length > 0);
-    const mlb = project.supportGrandMode
-      ? project.supportGrandCraftEssenceMlbRequired?.[firstGroup] ?? true
+    const ids = supportGrandGroups
+      ? supportGrandGroups[0] ?? []
+      : slot?.craftEssenceIds ?? (slot?.craftEssenceId == null ? [] : [slot.craftEssenceId]);
+    const mlb = supportGrandGroups
+      ? project.supportGrandCraftEssenceMlbRequired?.[0] ?? true
       : slot?.craftEssenceMlbRequired ?? true;
-    return { ids: groups.flat(), mlb, label: groups.filter((ids) => ids.length).map((ids) => ids.map(ceName).join(" 或 ")).join(" / ") || "未指定礼装" };
+    return { ids, mlb, label: ids.map(ceName).join(" 或 ") || "未指定礼装" };
   }
   const members = preview?.slots.map((slot) => lookup(slot.servantId, slot.variant)) ?? [];
   const names = preview?.slots.map((slot, i) => name(members[i], slot.servantId)) ?? [];
@@ -108,6 +114,19 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
     label: slot.ceId == null ? "无礼装" : ceName(slot.ceId),
     mlb: slot.mlb === true,
   }) ?? [];
+  const rewards = preview?.slots.map((slot) => {
+    if (slot.support && supportGrandGroups) {
+      const ids = supportGrandGroups[2] ?? [];
+      return { ids, label: ids.map(ceName).join(" 或 ") || "未指定礼装", mlb: project.supportGrandCraftEssenceMlbRequired?.[2] ?? true };
+    }
+    if (!slot.reward) return null;
+    const { ceId, mlb, added } = slot.reward;
+    return { ids: ceId == null ? [] : [ceId], label: ceId == null ? "无礼装" : ceName(ceId), mlb: mlb === true, added };
+  }) ?? [];
+  const tierFields = preview ? [
+    { key: "tiers", ids: preview.tiers, name: "已有礼装档位" },
+    { key: "rewardTiers", ids: preview.rewardTiers ?? [], name: "已有报酬提升礼装档位" },
+  ] as const : [];
   const busy = loadingSources || computing || applying;
 
   return <Dialog.Root open onOpenChange={(open) => { if (!open && !applying) close(); }}>
@@ -129,7 +148,7 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
       </Flex>}
       {error && <Callout.Root color="red" my="2"><Callout.Text role="alert">{error}</Callout.Text></Callout.Root>}
       {preview && <>
-        <BondFormationPreview key={assetRevision} slots={preview.slots} members={members} names={names} equipment={equipment} ceName={ceName}
+        <BondFormationPreview key={assetRevision} slots={preview.slots} members={members} names={names} equipment={equipment} rewards={rewards} ceName={ceName}
           applying={applying} onConfirmMashPaladin={() => {
             setPreview(null);
             setAnswers((prev) => ({ ...prev, forms: { ...prev.forms, 1: "1:3" } }));
@@ -147,13 +166,13 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
             {options.map((o) => <option key={o.variant} value={o.variant}>{name(lookup(member, o.variant), member)} · Cost {o.cost}</option>)}
           </select>
         </label>)}
-        {preview.tiers.map((id) => <label key={id} className="bond-field">第 {preview.slots.findIndex((s) => s.id === id) + 1} 位已有礼装档位
-          <select value={String(answers.tiers[id] ?? "")} onChange={(e) => {
-            const tiers = { ...answers.tiers };
+        {tierFields.flatMap(({ key, ids, name }) => ids.map((id) => <label key={`${key}:${id}`} className="bond-field">第 {preview.slots.findIndex((s) => s.id === id) + 1} 位{name}
+          <select value={String(answers[key][id] ?? "")} onChange={(e) => {
+            const tiers = { ...answers[key] };
             if (e.target.value === "") delete tiers[id]; else tiers[id] = e.target.value === "true";
-            setAnswers({ ...answers, tiers });
+            setAnswers({ ...answers, [key]: tiers });
           }}><option value="">待确认</option><option value="false">普通</option><option value="true">满破</option></select>
-        </label>)}
+        </label>))}
         {preview.blockers.map((s) => <Callout.Root key={s} size="1" color="amber"><Callout.Text>{s}</Callout.Text></Callout.Root>)}
       </>}
       </div>

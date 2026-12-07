@@ -18,11 +18,15 @@ use input::{Materials, Prepared};
 #[cfg(test)]
 mod tests;
 
+const GRAND_AUTOFILL_CE_SLOTS: [usize; 2] = [0, 2];
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct Confirmations {
     forms: BTreeMap<u32, String>,
     tiers: BTreeMap<String, bool>,
+    #[serde(rename = "rewardTiers")]
+    reward_tiers: BTreeMap<String, bool>,
 }
 
 #[derive(Serialize)]
@@ -50,6 +54,7 @@ pub(crate) struct Preview {
     blockers: Vec<String>,
     forms: Vec<FormControl>,
     tiers: Vec<String>,
+    reward_tiers: Vec<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,16 +67,27 @@ struct PreviewSlot {
     mlb: Option<bool>,
     added_member: bool,
     added_ce: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reward: Option<PreviewEquipment>,
     before: u64,
     after: u64,
     note: Option<String>,
     bonuses: Vec<BonusLine>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewEquipment {
+    ce_id: Option<u32>,
+    mlb: Option<bool>,
+    added: bool,
+}
+
 #[derive(Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum PreviewSource {
     Equipment { slot: usize },
+    RewardEquipment { slot: usize, id: u32 },
     Borrowed { ids: Vec<u32> },
     Guidance { slot: usize },
     Frontline,
@@ -148,6 +164,11 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
                 .as_ref()
                 .or(change.equipment.as_ref())
                 .map(|c| &c.equipment),
+            reward: slot
+                .reward
+                .as_ref()
+                .or(change.reward.as_ref())
+                .map(|c| &c.equipment),
         })
         .collect();
     let slots: Vec<_> = project
@@ -180,6 +201,10 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
                         BonusSource::Equipment(slot, effect) => {
                             (PreviewSource::Equipment { slot }, labels_for(effect, slot))
                         }
+                        BonusSource::Reward(slot, id, effect) => (
+                            PreviewSource::RewardEquipment { slot, id },
+                            labels_for(effect, slot),
+                        ),
                         BonusSource::BorrowedEffect(n) => (
                             PreviewSource::Borrowed {
                                 ids: prepared.borrowed_ce_ids[n].clone(),
@@ -249,6 +274,19 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
                 mlb,
                 added_member: c.member.is_some(),
                 added_ce: c.equipment.is_some(),
+                reward: prepared.input.slots[i].reward_open.then(|| {
+                    let copy = prepared.input.slots[i]
+                        .reward
+                        .as_ref()
+                        .or(c.reward.as_ref());
+                    PreviewEquipment {
+                        ce_id: copy.map(|c| c.equipment.id),
+                        mlb: s
+                            .owned_grand_craft_essence_mlb
+                            .or_else(|| copy.filter(|c| c.instance != 0).map(|c| c.equipment.mlb)),
+                        added: c.reward.is_some(),
+                    }
+                }),
                 before: c.before,
                 after,
                 bonuses,
@@ -273,6 +311,7 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
         blockers: blockers.into_iter().collect(),
         forms: prepared.forms,
         tiers: prepared.tiers,
+        reward_tiers: prepared.reward_tiers,
     };
     (view, result)
 }
@@ -288,19 +327,42 @@ pub(super) struct Pending {
 }
 
 fn formation(p: &Project) -> serde_json::Value {
+    let slots: Vec<_> = p
+        .slots
+        .iter()
+        .cloned()
+        .map(|mut slot| {
+            slot.owned_grand_bond_craft_essence_id = None;
+            slot
+        })
+        .collect();
     serde_json::json!([
-        p.slots,
+        slots,
         p.advanced_mode,
         p.grand_class,
         p.support_servant_id,
         p.support_servant_variant_key,
         p.support_grand_mode,
-        p.support_grand_craft_essence_id_lists,
-        p.support_grand_craft_essence_mlb_required,
-        p.support_grand_bond_ce_mode
+        GRAND_AUTOFILL_CE_SLOTS.map(|index| &p.support_grand_craft_essence_id_lists[index]),
+        GRAND_AUTOFILL_CE_SLOTS.map(|index| p.support_grand_craft_essence_mlb_required[index]),
     ])
 }
 const STALE: &str = "预览依据已变化，请重新计算";
+
+fn publish_preview(
+    mut preview: Preview,
+    plan: SolveResult,
+    store_plan: impl FnOnce(SolveResult) -> Result<String, String>,
+) -> Result<Preview, String> {
+    if preview.blockers.is_empty()
+        && plan.changes.iter().any(|change| {
+            change.member.is_some() || change.equipment.is_some() || change.reward.is_some()
+        })
+    {
+        preview.preview_id = Some(store_plan(plan)?);
+    }
+    Ok(preview)
+}
 
 #[tauri::command]
 pub(crate) async fn preview_team_autofill(
@@ -361,13 +423,8 @@ pub(crate) async fn preview_team_autofill(
                 .warnings
                 .insert("缺少服区形态目录，可更新素材后重算".into());
         }
-        let (mut preview, plan) = present(&project, prepared);
-        if preview.blockers.is_empty()
-            && plan
-                .changes
-                .iter()
-                .any(|c| c.member.is_some() || c.equipment.is_some())
-        {
+        let (preview, plan) = present(&project, prepared);
+        publish_preview(preview, plan, |plan| {
             if catalog_generation() != generation
                 || asset_change_revision(&app_data_dir(&app)) != asset_revision
             {
@@ -379,9 +436,8 @@ pub(crate) async fn preview_team_autofill(
                 .filter(|p| p.token == token)
                 .ok_or(STALE)?;
             pending.plan = Some(plan);
-            preview.preview_id = Some(token);
-        }
-        Ok(preview)
+            Ok(token)
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -410,6 +466,10 @@ impl Pending {
                 s.craft_essence_id = Some(c.equipment.id);
                 s.craft_essence_ids = vec![c.equipment.id];
                 s.owned_craft_essence_mlb = Some(c.equipment.mlb);
+            }
+            if let Some(c) = &change.reward {
+                s.owned_grand_craft_essence_id = Some(c.equipment.id);
+                s.owned_grand_craft_essence_mlb = Some(c.equipment.mlb);
             }
         }
         Ok(())

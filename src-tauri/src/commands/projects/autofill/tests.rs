@@ -27,6 +27,213 @@ fn fixture(
         BTreeMap::from([(1, vec![vec![1], vec![800140], vec![800190]])]),
     )
 }
+
+#[test]
+fn owned_grand_autofill_applies_and_reloads_both_equipment_positions() {
+    let (mut inventory, mut catalog, mut project, forms) = fixture(Some(5));
+    project.slots[0].servant_id = Some(2);
+    project.slots[0].owned_grand_mode = true;
+    project.slots[0].owned_grand_bond_craft_essence_id = Some(400);
+    let reward = json!({
+        "id": 330, "collectionNo": 330, "flag": "svtEquipManaExchange",
+        "regions": {"CN": {"bondBonuses": [
+            {"functionId":90,"limitBreak":4,"values":[{"percent":10}]}
+        ]}}
+    });
+    catalog
+        .ces
+        .insert(330, serde_json::from_value(reward).unwrap());
+    let copy = inventory.cards.entry(1005).or_default();
+    copy.master_id = 330;
+    copy.limit_count = Some(4);
+    let materials = Materials {
+        inventory: &inventory,
+        catalog: &catalog,
+        forms: &forms,
+        ce_root: None,
+        server: Server::Cn,
+        now: 0,
+    };
+    let view = |project: &Project| {
+        present(
+            project,
+            materials.prepare(project, &Confirmations::default()),
+        )
+    };
+    let (preview, plan) = view(&project);
+    assert_eq!(preview.before_cost, Some(3));
+    assert_eq!(preview.after_cost, Some(5));
+    assert!(preview.blockers.is_empty());
+    assert_eq!(preview.slots[0].ce_id, Some(17));
+    assert!(preview.slots[0].added_ce);
+    let reward = preview.slots[0].reward.as_ref().unwrap();
+    assert_eq!(reward.ce_id, Some(330));
+    assert_eq!(reward.mlb, Some(true));
+    assert!(reward.added);
+    assert!(preview.slots[0].bonuses.iter().any(|b| {
+        b.source == (PreviewSource::RewardEquipment { slot: 0, id: 330 }) && b.rate == 1000
+    }));
+    let pending = Pending {
+        token: "owned-grand".into(),
+        capture: "capture".into(),
+        server: Server::Cn,
+        generation: 1,
+        asset_revision: None,
+        formation: formation(&project),
+        plan: Some(plan),
+    };
+    let mut edited = project.clone();
+    edited.slots[0].owned_grand_mode = false;
+    assert!(pending.apply(&mut edited, Server::Cn, 1).is_err());
+    edited.slots[0].owned_grand_mode = true;
+    edited.slots[0].owned_grand_craft_essence_id = Some(988);
+    assert!(pending.apply(&mut edited, Server::Cn, 1).is_err());
+    pending.apply(&mut project, Server::Cn, 1).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("projects.json");
+    super::super::write_projects_to_path(&path, &[project]).unwrap();
+    let mut saved = super::super::read_projects_from_path(&path)
+        .unwrap()
+        .remove(0);
+    assert_eq!(saved.slots[0].craft_essence_id, Some(17));
+    assert_eq!(saved.slots[0].owned_grand_craft_essence_id, Some(330));
+    assert_eq!(saved.slots[0].owned_grand_craft_essence_mlb, Some(true));
+    assert_eq!(saved.slots[0].owned_grand_bond_craft_essence_id, Some(400));
+    let (locked, next) = view(&saved);
+    assert_eq!(locked.before_cost, Some(5));
+    assert_eq!(locked.after, preview.after);
+    assert!(next.changes.iter().all(|change| change.reward.is_none()));
+    assert!(locked.blockers.is_empty());
+    saved.slots[0].owned_grand_mode = false;
+    let (closed, _) = view(&saved);
+    assert!(closed.slots[0].reward.is_none());
+    assert!(closed.before < locked.before);
+    assert_eq!(closed.before_cost, locked.before_cost);
+    assert_eq!(saved.slots[0].owned_grand_craft_essence_id, Some(330));
+}
+
+#[test]
+fn owned_grand_reward_only_preview_can_be_applied_at_the_cost_cap() {
+    let (mut inventory, mut catalog, mut project, forms) = fixture(Some(3));
+    inventory.cards.remove(&1001);
+    project.slots[0].servant_id = Some(2);
+    project.slots[0].owned_grand_mode = true;
+    project.slots[0].owned_grand_bond_craft_essence_id = Some(400);
+
+    let reward = json!({
+        "id": 9311310, "collectionNo": 2512, "cost":9, "flag":"svtEquipCampaign",
+        "regions":{"JP":{"bondBonuses":[
+            {"functionId":5136,"limitBreak":0,"values":[{"percent":2}]}
+        ]}}
+    });
+    catalog
+        .ces
+        .insert(9311310, serde_json::from_value(reward).unwrap());
+    let card = inventory.cards.entry(1005).or_default();
+    card.master_id = 9311310;
+    card.limit_count = Some(4);
+    let materials = Materials {
+        inventory: &inventory,
+        catalog: &catalog,
+        forms: &forms,
+        ce_root: None,
+        server: Server::Jp,
+        now: 0,
+    };
+    let (preview, plan) = present(
+        &project,
+        materials.prepare(&project, &Confirmations::default()),
+    );
+    assert_eq!(preview.before_cost, Some(3));
+    assert_eq!(preview.after_cost, Some(3));
+    assert!(preview.after > preview.before);
+    assert!(plan
+        .changes
+        .iter()
+        .all(|change| change.member.is_none() && change.equipment.is_none()));
+    assert_eq!(plan.changes[0].reward.as_ref().unwrap().equipment.id, 2512);
+
+    let mut pending = Pending {
+        token: "reward-only".into(),
+        capture: "capture".into(),
+        server: Server::Jp,
+        generation: 1,
+        asset_revision: None,
+        formation: formation(&project),
+        plan: None,
+    };
+    let published = publish_preview(preview, plan, |plan| {
+        pending.plan = Some(plan);
+        Ok(pending.token.clone())
+    })
+    .unwrap();
+    assert_eq!(
+        published.preview_id.as_deref(),
+        Some(pending.token.as_str())
+    );
+
+    // Saving a different bond CE while the preview is open should not change
+    // the plan or replace the newly selected bond CE when applying.
+    project.slots[0].owned_grand_bond_craft_essence_id = Some(401);
+    project.support_grand_craft_essence_id_lists[1] = vec![286];
+    project.support_grand_bond_ce_mode = SupportGrandBondCeMode::BondNp;
+    pending.apply(&mut project, Server::Jp, 1).unwrap();
+    assert_eq!(project.slots[0].craft_essence_id, None);
+    assert_eq!(project.slots[0].owned_grand_craft_essence_id, Some(2512));
+    assert_eq!(project.slots[0].owned_grand_craft_essence_mlb, Some(true));
+    assert_eq!(
+        project.slots[0].owned_grand_bond_craft_essence_id,
+        Some(401)
+    );
+    assert_eq!(project.support_grand_craft_essence_id_lists[1], vec![286]);
+}
+
+#[test]
+fn grand_support_reward_group_uses_its_own_tiers_without_using_owned_copies() {
+    let (inventory, mut catalog, mut project, forms) = fixture(Some(5));
+    project.slots[0].servant_id = Some(2);
+    project.support_servant_id = Some(2);
+    project.support_grand_mode = true;
+    project.support_grand_craft_essence_id_lists[2] = vec![910];
+    for (id, rates) in [(286_u64, [8, 40]), (910, [3, 15]), (2052, [4, 20])] {
+        let row = json!({"id": id, "collectionNo": id, "cost": 12, "regions": {"CN": {
+            "bondBonuses": [
+                {"functionId":90,"limitBreak":0,"values":[{"percent":1}],"supportValues":[{"percent":rates[0]}]},
+                {"functionId":90,"limitBreak":4,"values":[{"percent":5}],"supportValues":[{"percent":rates[1]}]}
+            ]
+        }}});
+        catalog.ces.insert(id, serde_json::from_value(row).unwrap());
+    }
+    let adapter = Materials {
+        inventory: &inventory,
+        catalog: &catalog,
+        forms: &forms,
+        ce_root: None,
+        server: Server::Cn,
+        now: 0,
+    };
+    let view = |project: &Project, ids: Vec<u32>, rate| {
+        let prepared = adapter.prepare(project, &Confirmations::default());
+        assert_eq!(prepared.input.copies.len(), 1);
+        assert_eq!(prepared.input.copies[0].equipment.id, 17);
+        let (preview, _) = present(project, prepared);
+        assert_eq!(preview.before_cost, Some(3));
+        assert_eq!(preview.after_cost, Some(5));
+        assert!(preview.blockers.is_empty());
+        assert!(preview.slots[0].bonuses.iter().any(|b| {
+            b.source == (PreviewSource::Borrowed { ids: ids.clone() }) && b.rate == rate
+        }));
+        preview.slots[0].after
+    };
+    let full = view(&project, vec![910], 1500);
+    project.support_grand_craft_essence_id_lists[1] = vec![286];
+    assert_eq!(full, view(&project, vec![910], 1500));
+    project.support_grand_craft_essence_id_lists[2].push(2052);
+    assert_eq!(full, view(&project, vec![910, 2052], 1500));
+    project.support_grand_craft_essence_mlb_required[2] = false;
+    let confirmed_min = view(&project, vec![910, 2052], 300);
+    assert_eq!(full - confirmed_min, 1200 * 124);
+}
 #[test]
 fn preview_and_application_keep_stable_slots_and_bind_to_the_inputs() {
     let (inv, catalog, mut p, forms) = fixture(Some(7));
@@ -349,7 +556,8 @@ fn owned_tier_follows_slot_identity_until_equipment_is_changed() {
         next.slots[3].craft_essence_id = id;
         next.slots[3].craft_essence_ids = id.into_iter().collect();
         assert_eq!(
-            super::super::update_preserving_slot_equipment(&moved, next).slots[3].owned_craft_essence_mlb,
+            super::super::update_preserving_slot_equipment(&moved, next).slots[3]
+                .owned_craft_essence_mlb,
             None
         );
     }

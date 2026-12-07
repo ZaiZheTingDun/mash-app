@@ -267,6 +267,7 @@ fn update_preserving_slot_equipment(previous: &Project, project: Project) -> Pro
             slot.owned_grand_mode = old.owned_grand_mode;
             slot.owned_grand_bond_craft_essence_id = old.owned_grand_bond_craft_essence_id;
             slot.owned_grand_craft_essence_id = old.owned_grand_craft_essence_id;
+            slot.owned_grand_craft_essence_mlb = old.owned_grand_craft_essence_mlb;
         } else {
             slot.clear_owned_grand();
         }
