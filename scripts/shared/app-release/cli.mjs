@@ -9,7 +9,7 @@ import {
   assemble,
   syncMetadata,
 } from "./candidate.mjs";
-import { uploadRelease, promoteRelease } from "./publish.mjs";
+import { uploadRelease, promoteRelease, pruneBetaR2Releases } from "./publish.mjs";
 import { publishTags, publishGithub, pruneGithubBetaReleases } from "./github.mjs";
 
 function writeGithubOutputs(values) {
@@ -93,6 +93,9 @@ export async function runReleaseCommand(commandLineArgs) {
       break;
     case "promote":
       await promoteRelease(readCandidate(args[0]), args[0]);
+      break;
+    case "prune-r2-beta":
+      pruneBetaR2Releases(readCandidate(args[0]).plan);
       break;
     case "prune-github-beta":
       pruneGithubBetaReleases();

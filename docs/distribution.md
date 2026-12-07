@@ -33,7 +33,7 @@ Windows x64 和 macOS Apple Silicon 都通过现有的测试、CV runtime 兼容
 
 R2 上的 Beta 产物位于 `<R2_PREFIX>/releases/beta/versions/`。新清单写入并回读验证后，流水线保留当前版本和最近两个完整的旧版本，清理其余 Beta 版本目录及残留文件。若清理失败，可重试发布 job，或由下一次成功发布继续清理。
 
-Beta 发布成功后，流水线按发布时间保留最近三个 GitHub Beta 预发行版，删除更早的 Beta Release 及附件，保留其 Git 标签。GitHub 清理失败会记在发布日志中，下次成功发布时会继续清理。
+Beta 更新清单写入并回读验证后，`Clean up GitHub Beta releases` job 按发布时间保留最近三个 GitHub Beta 预发行版，删除更早的 Beta Release 及附件，保留 Git 标签。R2 清理失败时仍会运行这个 job。在 GitHub Actions 中可单独重跑它，每次都会重新读取当前 Release 列表。
 
 ## 发布入口
 
