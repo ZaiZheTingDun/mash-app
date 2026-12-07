@@ -38,6 +38,7 @@ export interface CaptureHistoryEntry {
   id: string;
   capturedAt: number;
   serial: string | null;
+  imported?: { server: Server; importedAt: number; loginAt: number | null };
 }
 
 export interface CaptureRecord {
@@ -45,9 +46,9 @@ export interface CaptureRecord {
   response: {
     captureId: string;
     capturedAt: number;
-    recordId: number;
-    url: string;
-    statusCode: number;
+    recordId?: number;
+    url?: string;
+    statusCode?: number;
     byteLength: number;
     format: string;
     body: string;
@@ -56,8 +57,24 @@ export interface CaptureRecord {
 }
 
 export interface CaptureHistoryState {
+  revision: number;
   records: CaptureHistoryEntry[];
   defaultRecordId: string | null;
+}
+
+export type CaptureImportSource = "clipboard" | "file";
+
+export interface CaptureImportPreview {
+  id: string;
+  profileName: string;
+  server: Server | null;
+  loginAt: number | null;
+  items: CapturedItem[];
+}
+
+export interface CaptureImportResult {
+  recordId: string;
+  history: CaptureHistoryState;
 }
 
 export interface PacketCaptureWorkspace {

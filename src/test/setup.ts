@@ -332,7 +332,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       case "should_check_updates_today":
         return false;
       case "get_packet_capture_workspace":
-        return { capture: { phase: "idle", serial: null, message: "" }, history: { records: [], defaultRecordId: null } };
+        return { capture: { phase: "idle", serial: null, message: "" }, history: { revision: 0, records: [], defaultRecordId: null } };
       case "mark_update_checked_today":
         return null;
       // Default to "no portrait on disk" so component tests render

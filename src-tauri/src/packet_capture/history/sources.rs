@@ -16,7 +16,7 @@ pub(super) fn login_server(url: &str) -> Option<Server> {
 }
 
 pub(super) fn index_server(index: &mut HistoryIndex, record: &CaptureRecord) {
-    if let Some(server) = login_server(&record.response.url) {
+    if let Some(server) = record.server() {
         index.servers.insert(record.entry.id.clone(), server);
     }
 }
@@ -38,15 +38,24 @@ fn legacy_server(path: &Path) -> Option<Server> {
     }
     #[derive(Deserialize)]
     struct Header {
+        entry: Entry,
         response: Source,
     }
     #[derive(Deserialize)]
+    struct Entry {
+        imported: Option<ImportMetadata>,
+    }
+    #[derive(Deserialize)]
     struct Source {
-        url: String,
+        url: Option<String>,
     }
     let file = fs::File::open(path).ok()?;
     let header: Header = serde_json::from_reader(BufReader::new(file)).ok()?;
-    login_server(&header.response.url)
+    header
+        .entry
+        .imported
+        .map(|imported| imported.server)
+        .or_else(|| login_server(header.response.url.as_deref()?))
 }
 
 impl HistoryStore {

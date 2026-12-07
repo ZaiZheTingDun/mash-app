@@ -13,6 +13,7 @@ import type { CaptureAppList, CaptureConfiguration, CaptureRecord, PacketCapture
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 
 const actions = vi.fn();
+const importReservations = vi.fn();
 const reads = vi.fn();
 const recordReads = vi.fn();
 const savedRecords = new Map<string, CaptureRecord>();
@@ -29,15 +30,17 @@ function record(id: string, capturedAt = Date.UTC(2026, 9, 26, 12), body = "raw%
 }
 function showRecords(...records: CaptureRecord[]) {
   for (const record of records) savedRecords.set(record.entry.id, record);
-  current.history = { records: records.map(r => r.entry), defaultRecordId: records[0]?.entry.id ?? null };
+  current.history = { revision: current.history.revision + 1, records: records.map(r => r.entry), defaultRecordId: records[0]?.entry.id ?? null };
 }
 beforeEach(() => {
   exerciseClientRequests = false;
   vi.mocked(openUrl).mockReset().mockResolvedValue(undefined);
-  current = { capture: idle, history: { records: [], defaultRecordId: null } };
+  current = { capture: idle, history: { revision: 0, records: [], defaultRecordId: null } };
   savedRecords.clear();
   recordReads.mockReset().mockImplementation(async (id: string) => savedRecords.get(id));
   actions.mockReset();
+  let importRequest = 0;
+  importReservations.mockReset().mockImplementation(async () => `request-${++importRequest}`);
   vi.mocked(listen).mockReset().mockResolvedValue(() => {});
   reads.mockReset().mockImplementation(async () => current);
   vi.mocked(invoke).mockReset().mockImplementation((command, args) => {
@@ -45,12 +48,215 @@ beforeEach(() => {
     if (command === "get_packet_capture_authorization") return Promise.resolve(null);
     if (command === "get_packet_capture_workspace") return reads();
     if (command === "select_packet_capture_record") return recordReads((args as { recordId: string }).recordId);
+    if (command === "begin_packet_capture_import") return importReservations();
     return actions(command, args);
   });
 });
 afterEach(() => { vi.useRealTimers(); });
 
 describe("PacketCapturePage", () => {
+  it("imports from the clipboard without a device and selects the imported record even when older", async () => {
+    const user = userEvent.setup();
+    const imported = record("imported", Date.UTC(2026, 9, 25, 12), "imported-response");
+    imported.entry.imported = { server: "JP", importedAt: Date.now(), loginAt: imported.entry.capturedAt };
+    actions.mockImplementation(async command => {
+      if (command === "preview_packet_capture_import") return {
+        id: imported.entry.id, profileName: "测试账号", server: "JP", loginAt: imported.entry.capturedAt, items: imported.response.items,
+      };
+      if (command === "confirm_packet_capture_import") {
+        showRecords(record("newer"), imported);
+        return { recordId: imported.entry.id, history: current.history };
+      }
+    });
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+
+    expect(await screen.findByText("暂无历史记录")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "清空" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(within(screen.getByRole("dialog", { name: "手动导入" })).getByRole("button", { name: "从剪贴板导入" }));
+    const preview = within(await screen.findByRole("dialog", { name: "导入预览" }));
+    expect(preview.getByText("账号配置 · 测试账号")).toBeInTheDocument();
+    expect(preview.getByText("服区 · 日服")).toBeInTheDocument();
+    expect(preview.getByText("黄金果实")).toBeInTheDocument();
+    expect(actions).not.toHaveBeenCalledWith("confirm_packet_capture_import", expect.anything());
+    expect(preview.queryByRole("button", { name: "重新选择来源" })).not.toBeInTheDocument();
+    await user.click(preview.getByRole("button", { name: "确认" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("imported-response"));
+    expect(actions).toHaveBeenCalledWith("preview_packet_capture_import", { source: "clipboard", previewId: "request-1" });
+    expect(actions).toHaveBeenCalledWith("confirm_packet_capture_import", { previewId: "imported", server: null });
+    expect(screen.getByText(/^登录时间/)).toBeInTheDocument();
+    expect(actions).not.toHaveBeenCalledWith("start_packet_capture", expect.anything());
+  });
+
+  it("retries file reads and saves, and prompts for the region when the payload is ambiguous", async () => {
+    const user = userEvent.setup();
+    showRecords(record("original"));
+    const preview = { id: "unknown-region", profileName: "测试账号", server: null, loginAt: null, items: [] };
+    actions.mockRejectedValueOnce("无法读取登录响应").mockResolvedValueOnce(preview).mockRejectedValueOnce("保存失败").mockImplementation(async () => {
+      const imported = record("unknown-region", Date.now(), "new-file-response");
+      imported.entry.imported = { server: "CN", importedAt: imported.entry.capturedAt, loginAt: null };
+      showRecords(imported, record("original"));
+      return { recordId: imported.entry.id, history: current.history };
+    });
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+    expect(await screen.findByRole("textbox", { name: "抓包原始响应" })).toHaveValue("raw%3D+response");
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    const file = screen.getByRole("button", { name: "从文件导入" });
+    await user.click(file);
+    expect(await screen.findByText("无法读取登录响应")).toBeInTheDocument();
+    await user.click(file);
+    const dialog = within(await screen.findByRole("dialog", { name: "导入预览" }));
+    const confirm = dialog.getByRole("button", { name: "确认" });
+    expect(confirm).toBeDisabled();
+    fireEvent.keyDown(dialog.getByRole("combobox", { name: "选择服区" }), { key: "Enter" });
+    await user.click(await screen.findByRole("option", { name: "国服" }));
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    expect(await screen.findByText("保存失败")).toBeInTheDocument();
+    expect(recordReads).toHaveBeenCalledExactlyOnceWith("original");
+    await user.click(confirm);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("new-file-response"));
+    expect(actions).toHaveBeenCalledWith("preview_packet_capture_import", { source: "file", previewId: "request-2" });
+    expect(actions).toHaveBeenCalledWith("confirm_packet_capture_import", { previewId: "unknown-region", server: "CN" });
+    expect(screen.getByText(/^导入时间/)).toBeInTheDocument();
+  });
+
+  it("preserves selection when cancelling the picker or discarding a preview", async () => {
+    const user = userEvent.setup();
+    showRecords(record("original"));
+    actions.mockResolvedValue(undefined).mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "cancelled", profileName: "测试账号", server: "CN", loginAt: null, items: [] });
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+    expect(await screen.findByRole("textbox", { name: "抓包原始响应" })).toHaveValue("raw%3D+response");
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "从文件导入" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "从文件导入" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "从文件导入" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "导入预览" })).getByRole("button", { name: "取消" }));
+    expect(actions).toHaveBeenCalledWith("cancel_packet_capture_import", { previewId: "request-2" });
+    expect(actions).not.toHaveBeenCalledWith("confirm_packet_capture_import", expect.anything());
+    expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("raw%3D+response");
+  });
+
+  it.each(["取消", "Escape"])("can cancel a pending file read with %s and import again immediately", async cancel => {
+    const user = userEvent.setup();
+    let finishCancelledRead!: (preview: unknown) => void;
+    let finishNewRead!: (preview: unknown) => void;
+    let attempts = 0;
+    actions.mockImplementation(async command => {
+      if (command !== "preview_packet_capture_import") return;
+      return new Promise(resolve => {
+        attempts++;
+        if (attempts === 1) finishCancelledRead = resolve;
+        else finishNewRead = resolve;
+      });
+    });
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "从文件导入" }));
+    await waitFor(() => expect(finishCancelledRead).toBeTypeOf("function"));
+    if (cancel === "Escape") await user.keyboard("{Escape}");
+    else await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(actions).toHaveBeenCalledWith("cancel_packet_capture_import", { previewId: "request-1" });
+
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "从文件导入" }));
+    await waitFor(() => expect(finishNewRead).toBeTypeOf("function"));
+    const preview = { server: "CN", loginAt: null, items: [] };
+    await act(async () => finishCancelledRead({ ...preview, id: "request-1", profileName: "已取消" }));
+    expect(screen.queryByText("账号配置 · 已取消")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "从文件导入" })).toBeDisabled();
+    await act(async () => finishNewRead({ ...preview, id: "request-2", profileName: "当前预览" }));
+    expect(await screen.findByText("账号配置 · 当前预览")).toBeInTheDocument();
+    expect(actions).not.toHaveBeenCalledWith("confirm_packet_capture_import", expect.anything());
+  });
+
+  it("discards a cancelled reservation before it opens a file picker", async () => {
+    const user = userEvent.setup();
+    let finishReservation!: (id: string) => void;
+    importReservations.mockImplementationOnce(() => new Promise(resolve => { finishReservation = resolve; }))
+      .mockResolvedValueOnce("next-request");
+    actions.mockImplementation(async command => command === "preview_packet_capture_import" ? {
+      id: "next-request", profileName: "当前预览", server: "CN", loginAt: null, items: [],
+    } : undefined);
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "从文件导入" }));
+    await waitFor(() => expect(finishReservation).toBeTypeOf("function"));
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "从文件导入" }));
+    await act(async () => finishReservation("discarded-request"));
+
+    expect(await screen.findByText("账号配置 · 当前预览")).toBeInTheDocument();
+    expect(actions).toHaveBeenCalledWith("cancel_packet_capture_import", { previewId: "discarded-request" });
+    expect(actions).not.toHaveBeenCalledWith("preview_packet_capture_import", { source: "file", previewId: "discarded-request" });
+    expect(actions).toHaveBeenCalledWith("preview_packet_capture_import", { source: "file", previewId: "next-request" });
+  });
+
+  it("keeps the import selected when a workspace read returns an older history", async () => {
+    const user = userEvent.setup();
+    const olderWorkspace = current;
+    let finishRead!: (workspace: PacketCaptureWorkspace) => void;
+    reads.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
+    const imported = record("imported", Date.now(), "imported-while-loading");
+    actions.mockResolvedValueOnce({ id: "imported", profileName: "测试账号", server: "CN", loginAt: null, items: [] })
+      .mockImplementationOnce(async () => {
+        current = { ...current };
+        showRecords(imported);
+        return { recordId: imported.entry.id, history: current.history };
+      });
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "从剪贴板导入" }));
+    await user.click(await screen.findByRole("button", { name: "确认" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("imported-while-loading"));
+    await act(async () => finishRead(olderWorkspace));
+    expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("imported-while-loading");
+    expect(within(screen.getByLabelText("抓包历史记录")).getByRole("button", { name: /^查看/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it.each([false, true])("keeps the completed capture when the import confirmation arrives late (import deleted: %s)", async deleted => {
+    const user = userEvent.setup();
+    const imported = record("imported", 1000, "manual-response");
+    const live = record("live", 2000, "live-response");
+    let finishPoll!: (workspace: PacketCaptureWorkspace) => void;
+    let finishImport!: (result: { recordId: string; history: PacketCaptureWorkspace["history"] }) => void;
+    reads.mockResolvedValueOnce({ ...current, capture: { ...idle, phase: "waiting", retryAfterMs: 1 } })
+      .mockImplementationOnce(() => new Promise(resolve => { finishPoll = resolve; }));
+    actions.mockImplementation(async command => {
+      if (command === "preview_packet_capture_import") return {
+        id: imported.entry.id, profileName: "测试账号", server: "CN", loginAt: null, items: [],
+      };
+      if (command === "confirm_packet_capture_import") return new Promise(resolve => { finishImport = resolve; });
+      if (command === "export_packet_capture_response") return "/tmp/live.txt";
+    });
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+
+    await screen.findByRole("button", { name: "停止" });
+    await user.click(screen.getByRole("button", { name: "导入" }));
+    await user.click(screen.getByRole("button", { name: "从文件导入" }));
+    await user.click(await screen.findByRole("button", { name: "确认" }));
+    await waitFor(() => expect(finishPoll).toBeTypeOf("function"));
+    showRecords(imported);
+    const oldHistory = { ...current.history, revision: 1 };
+    showRecords(...(deleted ? [live] : [live, imported]));
+    await act(async () => finishPoll({ capture: { ...idle, phase: "found", message: "抓包已停止" }, history: { ...current.history, revision: 2 } }));
+    await act(async () => finishImport({ recordId: imported.entry.id, history: oldHistory }));
+
+    expect(await screen.findByText("抓包已停止")).toBeInTheDocument();
+    const historyRows = within(screen.getByLabelText("抓包历史记录")).getAllByRole("button", { name: /^查看/ });
+    expect(historyRows).toHaveLength(deleted ? 1 : 2);
+    expect(historyRows[deleted ? 0 : 1]).toHaveAttribute("aria-pressed", "true");
+    await user.click(historyRows[0]);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("live-response"));
+    await user.click(screen.getByRole("button", { name: "导出抓包结果" }));
+    expect(actions).toHaveBeenCalledWith("export_packet_capture_response", { recordId: "live" });
+  });
+
   it("explains that Taiwan capture is unavailable while keeping saved records accessible", async () => {
     const user = userEvent.setup();
     showRecords(record("saved"));
@@ -254,7 +460,7 @@ describe("PacketCapturePage", () => {
     let finishOld!: (value: CaptureRecord) => void;
     recordReads.mockImplementation((id: string) => id === "a" ? Promise.resolve(latest) : new Promise(resolve => { finishOld = resolve; }));
     actions.mockImplementation(async () => {
-      current.history = { records: [latest.entry], defaultRecordId: "a" };
+      current.history = { revision: current.history.revision + 1, records: [latest.entry], defaultRecordId: "a" };
       return current.history;
     });
     renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
@@ -505,7 +711,8 @@ describe("PacketCapturePage", () => {
     showRecords(latest, older);
     actions.mockImplementation(async (command: string, args?: { recordId: string | null }) => {
       if (command === "delete_packet_capture_record") {
-        current.history = args?.recordId === null ? { records: [], defaultRecordId: null } : { records: [latest.entry], defaultRecordId: latest.entry.id };
+        const revision = current.history.revision + 1;
+        current.history = args?.recordId === null ? { revision, records: [], defaultRecordId: null } : { revision, records: [latest.entry], defaultRecordId: latest.entry.id };
       }
       return current.history;
     });

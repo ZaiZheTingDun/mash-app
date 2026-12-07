@@ -46,11 +46,12 @@ fn collect(value: &Value, items: &mut HashMap<u64, u64>, depth: usize) {
 }
 
 pub(super) fn preview(raw: &str) -> Vec<CapturedItem> {
-    let Some(json) = super::response::decoded_json(raw) else {
-        return Vec::new();
-    };
+    super::response::decoded_json(raw).map_or_else(Vec::new, |json| preview_json(&json))
+}
+
+pub(super) fn preview_json(json: &Value) -> Vec<CapturedItem> {
     let mut items = HashMap::new();
-    collect(&json, &mut items, 0);
+    collect(json, &mut items, 0);
     // Atlas item IDs shared by JP and CN. Only show quantities actually present in this snapshot.
     [
         (1, "QP"),

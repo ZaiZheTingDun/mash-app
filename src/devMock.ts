@@ -688,11 +688,14 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
     case "list_team_autofill_sources":
       return [] as T;
     case "get_packet_capture_workspace":
-      return { capture: { phase: "idle", serial: null, message: "", warnings: [], retryAfterMs: 1000 }, history: { records: [], defaultRecordId: null } } satisfies PacketCaptureWorkspace as T;
+      return { capture: { phase: "idle", serial: null, message: "", warnings: [], retryAfterMs: 1000 }, history: { revision: 0, records: [], defaultRecordId: null } } satisfies PacketCaptureWorkspace as T;
+    case "begin_packet_capture_import":
+    case "preview_packet_capture_import":
+      throw new Error("请在 Mash 桌面端导入登录响应");
     case "select_packet_capture_record":
       throw new Error("抓包记录不存在");
     case "delete_packet_capture_record":
-      return { records: [], defaultRecordId: null } satisfies CaptureHistoryState as T;
+      return { revision: 0, records: [], defaultRecordId: null } satisfies CaptureHistoryState as T;
     case "copy_packet_capture_response":
       throw new Error("暂无可复制的抓包结果");
     case "get_device_resolution":

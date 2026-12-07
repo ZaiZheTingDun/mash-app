@@ -5,7 +5,9 @@ use crate::device_operation::DeviceOperationCoordinator;
 use crate::enhancement_runner::EnhancementRunnerHandle;
 use crate::friend_point_summon_runner::FriendPointSummonRunnerHandle;
 use crate::mcp::McpServerState;
-use crate::packet_capture::{AuthorizationStore, CaptureTargetStore, HistoryStore, ResponseStore};
+use crate::packet_capture::{
+    AuthorizationStore, CaptureImports, CaptureTargetStore, HistoryStore, ResponseStore,
+};
 use crate::recognition_diagnostics::{DiagnosticLogs, DiagnosticStore};
 use crate::runner::RunnerHandle;
 use crate::{
@@ -56,6 +58,7 @@ profile_values! {
     capture_authorization: AuthorizationStore,
     capture_target: CaptureTargetStore,
     capture_history: Arc<HistoryStore>,
+    capture_import: CaptureImports,
     diagnostic_logs: DiagnosticLogs,
     diagnostics: DiagnosticStore,
     projects: projects::ProjectStoreLock,
@@ -114,6 +117,7 @@ impl ProfileRuntime {
                 root.join("packet-capture/clients.json"),
             )),
             capture_history: Arc::new(Arc::new(HistoryStore::new(root.join("packet-capture")))),
+            capture_import: Arc::default(),
             diagnostic_logs: Arc::default(),
             diagnostics: Arc::default(),
             projects: Arc::new(projects::ProjectStoreLock::new(work.clone())),

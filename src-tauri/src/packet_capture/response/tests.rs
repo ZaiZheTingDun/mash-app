@@ -265,7 +265,7 @@ fn jp_response_session_keeps_its_server_through_polling_and_automatic_stop() {
             |server, _, _, _| {
                 assert_eq!(server, Server::Jp);
                 let mut response = complete_response();
-                response.url = target_url(server, JP_URL).unwrap();
+                response.url = target_url(server, JP_URL);
                 Ok(ScanOutcome {
                     response: Some(response),
                     baseline: Baseline::default(),
@@ -515,9 +515,9 @@ fn complete_response() -> LoginResponse {
         capture_id: uuid::Uuid::new_v4().to_string(),
         captured_at: 1,
         items: vec![],
-        record_id: 42,
-        url: target_url(Server::Cn, URL).unwrap(),
-        status_code: 200,
+        record_id: Some(42),
+        url: target_url(Server::Cn, URL),
+        status_code: Some(200),
         byte_length: 12,
         format: "JSON".into(),
         body: "{\"cache\":{}}".into(),
@@ -734,7 +734,7 @@ fn capture_recovers_from_removed_live_routes_and_only_reads_new_records_from_liv
     })
     .unwrap()
     .unwrap();
-    assert_eq!(response.record_id, 2);
+    assert_eq!(response.record_id, Some(2));
     assert_eq!(response.body, "new");
     assert_eq!(
         worker.join().unwrap(),
@@ -803,7 +803,10 @@ fn jp_polling_excludes_old_and_cn_responses_and_preserves_raw_json_and_preview()
         .unwrap()
         .unwrap();
     worker.join().unwrap();
-    assert_eq!(response.url, "https://game.fate-go.jp/login/top");
+    assert_eq!(
+        response.url.as_deref(),
+        Some("https://game.fate-go.jp/login/top")
+    );
     assert_eq!(response.body, raw);
     assert_eq!(response.items[0].quantity, 1234);
     assert_eq!(response.items[0].name, "QP");
@@ -850,10 +853,10 @@ fn polling_ignores_baseline_uids_but_accepts_reused_numeric_ids_and_pending_resp
         .unwrap()
         .unwrap();
     worker.join().unwrap();
-    assert_eq!(response.record_id, 1);
+    assert_eq!(response.record_id, Some(1));
     assert_eq!(response.format, "原始响应");
     assert_eq!(response.body, r#"{"cache":{}}"#);
-    assert!(!response.url.contains("private"));
+    assert!(!response.url.as_deref().unwrap().contains("private"));
 }
 
 #[test]
@@ -885,7 +888,7 @@ fn display_toplogin_on_authorized_device() {
         if let Some(response) = state.response {
             // Only structural metadata enters test output. The account body
             // is available solely through the local UI command in production.
-            assert_eq!(response.status_code, 200);
+            assert_eq!(response.status_code, Some(200));
             assert!(!response.body.is_empty());
             assert_eq!(state.phase, ResponsePhase::Found);
             assert!(state.message.contains("抓包已停止"));
@@ -918,7 +921,7 @@ fn read_toplogin_cache_on_authorized_device() {
     assert_eq!(state.phase, ResponsePhase::Found, "{}", state.message);
     assert!(state.message.contains("抓包已停止"));
     let response = state.response.expect("an existing toplogin response");
-    assert_eq!(response.status_code, 200);
+    assert_eq!(response.status_code, Some(200));
     assert!(!response.body.is_empty());
     let dto = serde_json::to_value(&response).unwrap();
     assert_eq!(dto["body"].as_str(), Some(response.body.as_str()));

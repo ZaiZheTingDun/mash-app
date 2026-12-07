@@ -1,7 +1,7 @@
 use super::{client, find_root, root_shell, shell_quote, target, AdbCommand, StopIntent};
 use crate::Server;
 use base64::{
-    engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD},
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD},
     Engine,
 };
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_BODY: usize = 16 * 1024 * 1024;
+pub(super) const MAX_BODY: usize = 16 * 1024 * 1024;
 const MAX_RECORD: usize = 24 * 1024 * 1024;
 // Retain the existing bounded filter payload, rather than an arbitrary record count.
 const MAX_ID_BYTES: usize = 128 * 1024;
@@ -139,11 +139,14 @@ impl ResponseState {
 pub(super) struct LoginResponse {
     pub(super) capture_id: String,
     pub(super) captured_at: u64,
-    record_id: u64,
-    pub(super) url: String,
-    status_code: u16,
-    byte_length: usize,
-    format: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) record_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) status_code: Option<u16>,
+    pub(super) byte_length: usize,
+    pub(super) format: String,
     pub(super) body: String,
     pub(super) items: Vec<super::inventory::CapturedItem>,
 }
@@ -152,7 +155,7 @@ impl LoginResponse {
     /// Heap allocations retained by a history record, in addition to the struct itself.
     pub(super) fn allocated_bytes(&self) -> usize {
         self.capture_id.capacity()
-            + self.url.capacity()
+            + self.url.as_ref().map_or(0, String::capacity)
             + self.format.capacity()
             + self.body.capacity()
             + self.items.capacity() * std::mem::size_of::<super::inventory::CapturedItem>()
@@ -905,9 +908,9 @@ fn scan_session(
             response: Some(LoginResponse {
                 capture_id: uuid::Uuid::new_v4().to_string(),
                 captured_at,
-                record_id: id,
-                url,
-                status_code: code,
+                record_id: Some(id),
+                url: Some(url),
+                status_code: Some(code),
                 byte_length,
                 format: raw_format,
                 body: raw_body,
@@ -1041,12 +1044,14 @@ fn raw_body(mut bytes: Vec<u8>) -> Result<(String, String), ScanError> {
 
 // Decoding is exclusively for the inventory projection, never for display/copy.
 pub(super) fn decoded_json(text: &str) -> Option<serde_json::Value> {
+    let text = text.trim_start_matches('\u{feff}').trim();
     serde_json::from_str(text).ok().or_else(|| {
         let value = percent_decode(text)?;
         let bytes = URL_SAFE
             .decode(&value)
             .or_else(|_| URL_SAFE_NO_PAD.decode(&value))
             .or_else(|_| STANDARD.decode(&value))
+            .or_else(|_| STANDARD_NO_PAD.decode(&value))
             .ok()?;
         if bytes.len() > MAX_BODY {
             return None;
