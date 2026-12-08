@@ -27,32 +27,140 @@ jobs:
     timeout-minutes: 10
     # Missing results, manual CI and merge groups use the full set of checks.
     outputs:
-      frontend: ${{ steps.select.outcome != 'success' || steps.select.outputs.frontend != 'false' }}
-      rust: ${{ steps.select.outcome != 'success' || steps.select.outputs.rust != 'false' }}
-      cv: ${{ steps.select.outcome != 'success' || steps.select.outputs.cv != 'false' }}
-      cv_build: ${{ steps.select.outcome != 'success' || steps.select.outputs.cv_build != 'false' }}
-      scripts: ${{ steps.select.outcome != 'success' || steps.select.outputs.scripts != 'false' }}
-      workflows: ${{ steps.select.outcome != 'success' || steps.select.outputs.workflows != 'false' }}
-      beta: ${{ steps.select.outcome != 'success' || steps.select.outputs.beta != 'false' }}
+      frontend: ${{ steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false' || steps.select.outputs.frontend != 'false' }}
+      rust: ${{ steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false' || steps.select.outputs.rust != 'false' }}
+      cv: ${{ steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false' || steps.select.outputs.cv != 'false' }}
+      cv_build: ${{ steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false' || steps.select.outputs.cv_build != 'false' }}
+      scripts: ${{ steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false' || steps.select.outputs.scripts != 'false' }}
+      workflows: ${{ steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false' || steps.select.outputs.workflows != 'false' }}
+      beta: ${{ steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false' || steps.select.outputs.beta != 'false' }}
     steps:
       - uses: actions/checkout@v4
         id: checkout
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         continue-on-error: true
         with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event.after }}
           fetch-depth: 0
-          sparse-checkout: scripts/shared/ci-changes.mjs
+          sparse-checkout: .github/workflows/changes.yml
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: Select checks from the complete Git diff
-        id: select
+      - name: Resolve the exact comparison range
+        id: range
         if: steps.checkout.outcome == 'success'
         continue-on-error: true
+        shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
           AFTER_SHA: ${{ github.event_name == 'push' && github.event.after || github.event.pull_request.head.sha }}
-        run: node scripts/shared/ci-changes.mjs
+        run: |
+          sha_pattern='^[0-9a-f]{40}$'
+          [[ "$BEFORE_SHA" =~ $sha_pattern && "$AFTER_SHA" =~ $sha_pattern ]]
+          git cat-file -e "${BEFORE_SHA}^{commit}"
+          test "$(git rev-parse HEAD)" = "$AFTER_SHA"
+          base="$BEFORE_SHA"
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            test "$(git rev-parse --is-shallow-repository)" = false
+            base=$(git merge-base --all "$BEFORE_SHA" "$AFTER_SHA")
+          fi
+          [[ "$base" =~ $sha_pattern ]]
+          printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"
+      - name: Select checks from the complete Git diff
+        id: select
+        if: steps.range.outcome == 'success'
+        continue-on-error: true
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+        with:
+          # With an empty token, PRs compare the supplied merge base to the checked-out head.
+          token: ''
+          base: ${{ steps.range.outputs.base }}
+          ref: ${{ github.event.after }}
+          predicate-quantifier: some-with-excludes
+          filters: |
+            beta:
+              - '**'
+              - &docs
+                - '!{docs,openspec}/**/*'
+                - '!*.{md,mdx}'
+                - '!{src,src-tauri,sidecar/cv-code,sidecar/cv-runtime}/AGENTS.md'
+                - '!{src-tauri/resources,sidecar/cv-code,sidecar/cv-runtime}/README.md'
+              - &post_publish_excludes
+                - '!scripts/shared/app-release/post-publish/**/*'
+                - '!.github/actions/app-release-post-publish/**/*'
+                - '!scripts/__tests__/app-release-post-publish.test.mjs'
+            frontend:
+              - 'src/**/*'
+              - 'public/**/*'
+              - 'index.html'
+              - '{vite,vitest,eslint}.config.*'
+              - 'tsconfig*.json'
+              - &node_config
+                - 'package.json'
+                - 'pnpm-lock.yaml'
+                - 'pnpm-workspace.yaml'
+                - '.npmrc'
+              - &tauri_interfaces
+                - 'src-tauri/src/{commands,screen}/**/*'
+                - 'src-tauri/src/{screen,lib}.rs'
+              - '.github/workflows/frontend.yml'
+              - *docs
+            rust:
+              - 'src-tauri/**/*'
+              - 'src/types/**/*'
+              - 'scripts/windows/prepare-windows-adb.ps1'
+              - '.github/workflows/rust.yml'
+              - *docs
+            cv_build: &cv_build
+              - 'sidecar/cv-runtime/**/*'
+              - 'scripts/macos/build-cv.sh'
+              - 'scripts/windows/{build-cv,common,prepare-windows-adb}.ps1'
+              - '.github/workflows/cv.yml'
+              - *docs
+            cv:
+              - *cv_build
+              - *tauri_interfaces
+              - 'sidecar/cv-code/**/*'
+              - 'src/types/**/*'
+              - 'src-tauri/build{,_support}.rs'
+              - 'src-tauri/resources/{scrcpy,servers}/**/*'
+              - 'src-tauri/resources/runtime-manifest.json'
+            scripts:
+              - 'scripts/**/*'
+              - 'src-tauri/**/*'
+              - '.codex/skills/**/*'
+              - 'tsconfig.scripts.json'
+              - '.github/workflows/rust.yml'
+              - *node_config
+              - &post_publish
+                - 'scripts/shared/app-release/post-publish/**/*'
+                - '.github/actions/app-release-post-publish/**/*'
+                - 'scripts/__tests__/app-release-post-publish.test.mjs'
+              - *docs
+            workflows:
+              - *post_publish
+              - '.github/workflows/{frontend,rust,cv}.yml'
+            # Unlisted paths and changes to this selector itself run all checks.
+            unknown:
+              - '**'
+              - *docs
+              - *post_publish_excludes
+              - '!{src,public,src-tauri,sidecar/cv-code,sidecar/cv-runtime,scripts,.codex/skills}/**/*'
+              - '!{index.html,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,.npmrc}'
+              - '!{vite,vitest,eslint}.config.*'
+              - '!tsconfig*.json'
+              - '!.github/workflows/{frontend,rust,cv}.yml'
       - name: Report comparison fallback
-        if: steps.checkout.outcome == 'failure' || steps.select.outcome == 'failure'
+        if: steps.checkout.outcome == 'failure' || steps.range.outcome == 'failure' || steps.select.outcome == 'failure'
         run: echo '::warning::Change selection was unavailable. Running all checks.'
+      - name: Report why the Beta build is skipped
+        if: github.event_name == 'push' && steps.select.outcome == 'success' && steps.select.outputs.unknown == 'false' && steps.select.outputs.beta == 'false'
+        env:
+          RELEASE_CHECKS: ${{ steps.select.outputs.scripts }}
+        run: |
+          if [ "$RELEASE_CHECKS" = true ]; then
+            reason='only release checks are needed'
+          else
+            reason='only documentation changed or the diff is empty'
+          fi
+          printf 'Beta build skipped because %s.\n' "$reason" >> "$GITHUB_STEP_SUMMARY"

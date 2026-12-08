@@ -29,7 +29,7 @@ CI 的 runtime 下载、产物回读、通道和直接下载入口校验统一�
 
 ### Beta 自动发布
 
-合并到 `main` 后，[App release](../.github/workflows/app-release.yml) 会按对应的提交排队构建 Mash Beta。PR 和 `main` 推送共用一套[路径规则](../scripts/shared/ci-changes.mjs)。
+合并到 `main` 后，[App release](../.github/workflows/app-release.yml) 会按对应的提交排队构建 Mash Beta。PR 和 `main` 推送共用一套[路径规则](../.github/workflows/changes.yml)。
 
 | 改动范围 | CI 检查 | `main` Beta |
 | --- | --- | --- |

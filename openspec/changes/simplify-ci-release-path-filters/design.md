@@ -25,7 +25,7 @@
 
 ### 用一份无内容比对的路径表选择 job
 
-保留现有 PR、`main` 推送、手动与 `merge_group` 入口。用共用的 `changes` job 获取事件的完整 Git 路径列表，并输出各检查与 Beta 的选择结果。PR 以 base 与 head 的合并基点为起点。`main` 推送比较事件的 `before` 与 `after`，包括该次推送的全部净变化。Git diff 将重命名视作删除和新增，使两端都参与选择。比较或读取失败时记录原因，按全部运行处理。
+保留现有 PR、`main` 推送、手动与 `merge_group` 入口。共用的 `changes.yml` 先确认完整 Git 比较范围，再用项目已经固定版本的 `dorny/paths-filter` 读取本地 Git 变更。各路径规则直接写在同一个 workflow 的 `filters` 中，并输出各检查与 Beta 的选择结果。PR 以 base 与 head 的合并基点为起点。`main` 推送比较事件的 `before` 与 `after`，包括该次推送的全部净变化。Git diff 将重命名视作删除和新增，使两端都参与选择。比较或读取失败时记录原因，按全部运行处理。
 
 | 路径范围 | 检查选择 | `main` Beta |
 | --- | --- | --- |
