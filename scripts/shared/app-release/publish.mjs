@@ -7,7 +7,6 @@ import {
   readJson, writeJson, objectKeyFromUrl, createR2Client, releaseVersionsPrefix, channelKey,
 } from "./common.mjs";
 import { verifySignature, validateFile } from "./candidate.mjs";
-import { pruneReleases } from "./retention.ts";
 
 function versionPrefix(plan) {
   return `${releaseVersionsPrefix(plan)}v${plan.appVersion}/`;
@@ -246,6 +245,7 @@ export async function promoteRelease(
       updateInstaller(plan, download, aws, workDirectory);
     }
     try {
+      const { pruneReleases } = await import("./post-publish/retention.ts");
       pruneReleases(aws, plan);
     } catch (error) {
       console.warn("::warning::Stable R2 retention did not finish. The next stable release will retry cleanup.");
@@ -254,11 +254,4 @@ export async function promoteRelease(
   } finally {
     fs.rmSync(workDirectory, { recursive: true, force: true });
   }
-}
-
-export function pruneBetaR2Releases(plan, aws = createR2Client()) {
-  if (plan.channel !== "beta") {
-    throw new Error("R2 Beta retention requires a Beta release plan");
-  }
-  pruneReleases(aws, plan);
 }

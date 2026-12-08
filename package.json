@@ -12,7 +12,7 @@
     "templates:diff": "node scripts/shared/diff-server-templates.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check:scripts": "tsc -p tsconfig.scripts.json && eslint scripts/shared/runtime-release.ts scripts/shared/runtime-release scripts/shared/app-release/retention.ts scripts/__tests__/runtime-release.test.ts",
+    "check:scripts": "tsc -p tsconfig.scripts.json && eslint scripts/shared/runtime-release.ts scripts/shared/runtime-release scripts/shared/app-release/post-publish/retention.ts scripts/__tests__/runtime-release.test.ts",
     "test:scripts": "node --experimental-strip-types --test scripts/__tests__/*.test.mjs scripts/__tests__/*.test.ts",
     "build:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/build-windows.ps1",
     "release:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/release.ps1"

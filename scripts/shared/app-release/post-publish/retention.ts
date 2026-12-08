@@ -1,6 +1,6 @@
-import { betaVersionPattern } from "../release-state.mjs";
-import { compareVersions } from "../updater-manifest.mjs";
-import { releaseVersionsPrefix } from "./common.mjs";
+import { betaVersionPattern } from "../../release-state.mjs";
+import { compareVersions } from "../../updater-manifest.mjs";
+import { createR2Client, releaseVersionsPrefix } from "../common.mjs";
 
 type R2Client = (args: string[]) => string;
 type ListedObjects = { Contents?: { Key: string }[] };
@@ -51,4 +51,11 @@ export function pruneReleases(aws: R2Client, plan: ReleasePlan) {
   for (const { key } of [...manifests, ...artifacts]) {
     aws(["s3api", "delete-object", "--key", key]);
   }
+}
+
+export function pruneBetaR2Releases(plan: ReleasePlan, aws: R2Client = createR2Client()) {
+  if (plan.channel !== "beta") {
+    throw new Error("R2 Beta retention requires a Beta release plan");
+  }
+  pruneReleases(aws, plan);
 }

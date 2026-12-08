@@ -16,63 +16,12 @@ concurrency:
 
 jobs:
   changes:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      frontend: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || steps.filter.outputs.frontend == 'true' || steps.filter.outputs.unknown == 'true' }}
-    steps:
-      - uses: actions/checkout@v4
-        if: github.event_name == 'push'
-        with:
-          fetch-depth: 0
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
-        id: filter
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
-        with:
-          # Same-branch pushes compare the event's before/after commits; PRs use the files API.
-          base: ${{ github.event_name == 'push' && github.ref_name || '' }}
-          predicate-quantifier: some-with-excludes
-          filters: |
-            frontend:
-              - 'src/**'
-              - 'public/**'
-              - 'index.html'
-              - '{vite,vitest,eslint}.config.*'
-              - 'tsconfig*.json'
-              - 'package.json'
-              - 'pnpm-lock.yaml'
-              - 'pnpm-workspace.yaml'
-              - '.npmrc'
-              - 'src-tauri/src/commands/**'
-              - 'src-tauri/src/lib.rs'
-              - 'src/types/**'
-              - 'src-tauri/src/screen.rs'
-              - 'src-tauri/src/screen/**'
-              - '.github/workflows/frontend.yml'
-              - '!**/*.md'
-              - '!**/{LICENSE,NOTICE}{,.*}'
-            unknown:
-              - '**'
-              - '!src/**'
-              - '!public/**'
-              - '!src-tauri/**'
-              - '!sidecar/{cv-code,cv-runtime}/**'
-              - '!scripts/**'
-              - '!docs/**'
-              - '!**/*.md'
-              - '!**/{LICENSE,NOTICE}{,.*}'
-              - '!{index.html,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,.npmrc}'
-              - '!{vite,vitest,eslint}.config.*'
-              - '!tsconfig*.json'
-              - '!.codex/skills/**'
-              - '!.github/workflows/{frontend,rust,cv}.yml'
+    uses: ./.github/workflows/changes.yml
 
   test:
     name: Frontend checks
     needs: changes
-    if: needs.changes.outputs.frontend == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -110,10 +59,8 @@ jobs:
       - name: Check selected jobs
         shell: bash
         env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
           TEST_RESULT: ${{ needs.test.result }}
-          TEST_EXPECTED: ${{ needs.changes.outputs.frontend == 'true' && 'success' || 'skipped' }}
+          TEST_EXPECTED: ${{ needs.changes.outputs.frontend != 'false' && 'success' || 'skipped' }}
         run: |
           set -x
-          test "$CHANGES_RESULT" = success
           test "$TEST_RESULT" = "$TEST_EXPECTED"

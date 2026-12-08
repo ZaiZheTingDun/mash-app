@@ -1,0 +1,58 @@
+name: Select CI checks
+
+on:
+  workflow_call:
+    outputs:
+      frontend:
+        value: ${{ jobs.compare.outputs.frontend }}
+      rust:
+        value: ${{ jobs.compare.outputs.rust }}
+      cv:
+        value: ${{ jobs.compare.outputs.cv }}
+      cv_build:
+        value: ${{ jobs.compare.outputs.cv_build }}
+      scripts:
+        value: ${{ jobs.compare.outputs.scripts }}
+      workflows:
+        value: ${{ jobs.compare.outputs.workflows }}
+      beta:
+        value: ${{ jobs.compare.outputs.beta }}
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Missing results, manual CI and merge groups use the full set of checks.
+    outputs:
+      frontend: ${{ steps.select.outcome != 'success' || steps.select.outputs.frontend != 'false' }}
+      rust: ${{ steps.select.outcome != 'success' || steps.select.outputs.rust != 'false' }}
+      cv: ${{ steps.select.outcome != 'success' || steps.select.outputs.cv != 'false' }}
+      cv_build: ${{ steps.select.outcome != 'success' || steps.select.outputs.cv_build != 'false' }}
+      scripts: ${{ steps.select.outcome != 'success' || steps.select.outputs.scripts != 'false' }}
+      workflows: ${{ steps.select.outcome != 'success' || steps.select.outputs.workflows != 'false' }}
+      beta: ${{ steps.select.outcome != 'success' || steps.select.outputs.beta != 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        continue-on-error: true
+        with:
+          fetch-depth: 0
+          sparse-checkout: scripts/shared/ci-changes.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Select checks from the complete Git diff
+        id: select
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
+          AFTER_SHA: ${{ github.event_name == 'push' && github.event.after || github.event.pull_request.head.sha }}
+        run: node scripts/shared/ci-changes.mjs
+      - name: Report comparison fallback
+        if: steps.checkout.outcome == 'failure' || steps.select.outcome == 'failure'
+        run: echo '::warning::Change selection was unavailable. Running all checks.'
