@@ -114,6 +114,12 @@ jobs:
               - 'src-tauri/resources/servers/**/*'
             scripts:
               - '{scripts,.codex}/**/*'
+              - 'src-tauri/tauri{,.*}.conf.json'
+              - 'src-tauri/.taurignore'
+              - 'src-tauri/windows/{installer-hooks.nsh,stop-adb.ps1}'
+              - 'src-tauri/resources/adb/**/*'
+              - 'src-tauri/resources/runtime-manifest.json'
+              - 'src-tauri/icons/**/*'
               - 'tsconfig.scripts.json'
               - '.github/workflows/rust.yml'
               - &post_publish

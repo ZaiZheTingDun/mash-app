@@ -34,6 +34,7 @@
 | `src/`、`public/`、根目录 `index.html`、Vite、Vitest、ESLint 和一般 TypeScript 配置 | 前端 | 构建 |
 | `package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`.npmrc`、`tsconfig.scripts.json` | 前端和发布脚本 | 构建 |
 | `src-tauri/` 的一般改动 | Rust | 构建 |
+| Tauri 安装包配置、`.taurignore`、Windows 安装钩子与 ADB 清理脚本、内置 ADB 资源、runtime 清单和应用图标 | Rust 和发布脚本 | 构建 |
 | `src-tauri/resources/servers/` | Rust 和 CV 源码测试 | 构建 |
 | `sidecar/cv-code/` | CV 源码测试 | 构建 |
 | `sidecar/cv-runtime/` | CV 源码测试和 CV runtime 打包 | 构建 |
