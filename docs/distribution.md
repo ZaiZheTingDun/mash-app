@@ -29,7 +29,19 @@ CI 的 runtime 下载、产物回读、通道和直接下载入口校验统一�
 
 ### Beta 自动发布
 
-合并到 `main` 后，[App release](../.github/workflows/app-release.yml) 会按对应的提交排队构建 Mash Beta。如果推送只改动了 `docs/` 下的文件或 `.md`、`.mdx` 文档，流水线会跳过 Beta 构建和发布。版本号在该提交的 App 版本后直接加上 `-beta.<GitHub Actions 运行编号>`，例如 `0.33.0-beta.148`。无需准备 Beta 更新说明或合并版本同步 PR。
+合并到 `main` 后，[App release](../.github/workflows/app-release.yml) 会按对应的提交排队构建 Mash Beta。PR 和 `main` 推送共用一套[路径规则](../.github/workflows/changes.yml)。
+
+| 改动范围 | CI 检查 | `main` Beta |
+| --- | --- | --- |
+| `docs/`、`openspec/` 或任意目录中的 `.md` 文件 | 结果检查 | 跳过 |
+| 仅改发布后处理，可同时改文档 | 发布脚本和工作流检查 | 跳过 |
+| 应用源码、安装包内容、签名、打包或运行时 | 受影响的检查 | 构建 |
+| `frontend.yml`、`rust.yml`、`cv.yml` | 各自定义的检查及工作流检查 | 构建 |
+| 其他工作流文件、未归类的根目录配置或其他未知路径、无法完整比较 | 全部 | 构建 |
+
+应用源码按所属目录触发检查。`src/` 和 `public/` 对应前端，`src-tauri/` 对应 Rust，`sidecar/cv-code/` 对应 CV 源码测试，`sidecar/cv-runtime/` 还会触发 CV runtime 打包。`scripts/` 的一般改动运行发布脚本检查。一个 PR 或推送包含多类变更时，运行各类要求的检查。保留规则及独立清理脚本位于 `scripts/shared/app-release/post-publish/`，清理动作为 `.github/actions/app-release-post-publish/`，对应的独立测试位于 `scripts/__tests__/app-release-post-publish/`。新增签名、打包或候选生成逻辑应放在现有构建相关路径。
+
+Beta 版本号在该提交的 App 版本后直接加上 `-beta.<GitHub Actions 运行编号>`，例如 `0.33.0-beta.148`。无需准备 Beta 更新说明或合并版本同步 PR。
 
 Windows x64 和 macOS Apple Silicon 都通过现有的测试、CV runtime 兼容性检查和更新包签名校验后，流水线创建 `beta/v<version>` 标签和 GitHub 预发行版。首次从预发行版下载安装，后续由 Beta 检查 `releases/beta/latest.json`。Beta 图标在 Mash 原图上叠加 `BETA` 标记，并使用独立的 App 标识和数据目录。首次启动时需要单独下载资源和 CV runtime。
 

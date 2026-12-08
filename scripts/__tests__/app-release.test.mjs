@@ -23,8 +23,7 @@ import {
   validatePlan,
 } from "../shared/app-release.mjs";
 import { digest, platforms } from "../shared/release-artifacts.mjs";
-import { pruneGithubBetaReleases } from "../shared/app-release/github.mjs";
-import { pruneBetaR2Releases } from "../shared/app-release/publish.mjs";
+import { pruneBetaR2Releases } from "../shared/app-release/post-publish/retention.ts";
 
 
 function createReleaseFixture(t) {
@@ -308,54 +307,6 @@ test("stable release planning emits pinned job outputs and fails immediately for
   assert.match(blocked.stderr, /Release plan is blocked:.*CHANGELOG.md/);
   assert.equal(JSON.parse(fs.readFileSync(planFile, "utf8")).ready, false);
   assert.match(fs.readFileSync(summaryFile, "utf8"), /BLOCKED/);
-});
-
-test("Beta skips documentation-only pushes and keeps mixed or unverified pushes eligible", {
-  skip: process.platform === "win32",
-}, t => {
-  const release = createReleaseFixture(t);
-  const workflow = fs.readFileSync(new URL("../../.github/workflows/app-release.yml", import.meta.url), "utf8");
-  const step = workflow.split("        id: beta_changes\n")[1].split("\n      - ")[0];
-  const command = step.split("        run: |\n")[1];
-  const output = path.join(release.directory, "github-output");
-  const summaryFile = path.join(release.directory, "github-summary");
-  const checkPush = before => {
-    fs.writeFileSync(output, "");
-    const result = spawnSync("/bin/bash", ["-e", "-c", command], {
-      env: {
-        ...process.env,
-        BEFORE_SHA: before,
-        AFTER_SHA: release.git("rev-parse", "HEAD"),
-        GITHUB_OUTPUT: output,
-        GITHUB_STEP_SUMMARY: summaryFile,
-      },
-      encoding: "utf8",
-    });
-    assert.ifError(result.error);
-    assert.equal(result.status, 0, result.stderr);
-    return { output: fs.readFileSync(output, "utf8"), stdout: result.stdout };
-  };
-
-  const before = release.git("rev-parse", "HEAD");
-  release.write("CHANGELOG.md", "Updated notes\n");
-  release.write("src/AGENTS.md", "Updated instructions\n");
-  release.write("docs/diagram.png", "documentation image");
-  release.write("README.mdx", "New guide\n");
-  release.commit();
-  assert.equal(checkPush(before).output, "docs_only=true\n");
-
-  release.write("src/feature.ts", "export const feature = true;\n");
-  release.commit();
-  assert.equal(checkPush(before).output, "");
-
-  const beforeMove = release.git("rev-parse", "HEAD");
-  fs.renameSync("src/feature.ts", "docs/example.ts");
-  release.commit();
-  assert.equal(checkPush(beforeMove).output, "");
-
-  const unverified = checkPush("0".repeat(40));
-  assert.equal(unverified.output, "");
-  assert.match(unverified.stdout, /::warning::Could not compare the push commits/);
 });
 
 test("a Beta run uses its source and build number, with a separate app identity and update feed", (t) => {
@@ -1016,51 +967,6 @@ test("GitHub draft verification reuses matching assets and never clobbers confli
   const create = calls.find((args) => args[1] === "create" && args[2] === betaTag);
   assert.ok(create.includes("--prerelease"));
   assert.ok(create.includes("--latest=false"));
-});
-
-test("GitHub retention deletes only Beta releases outside the three most recently published", () => {
-  const release = (id, tag, publishedAt, fields) => ({
-    id,
-    tag_name: tag,
-    draft: false,
-    prerelease: true,
-    published_at: publishedAt,
-    ...fields,
-  });
-  const releases = [
-    release(1, "beta/v1.0.0-beta.10", "2026-11-02T00:00:00Z"),
-    release(2, "beta/v1.0.0-beta.8", "2026-11-03T00:00:00Z"),
-    release(3, "beta/v1.0.0-beta.9", "2026-11-04T00:00:00Z"),
-    release(4, "beta/v1.0.0-beta.11", "2026-11-05T00:00:00Z"),
-    release(5, "beta/v1.0.0-beta.7", "2026-11-01T00:00:00Z"),
-    release(6, "beta/v1.0.0-beta.6", "2026-11-01T00:00:00Z", { draft: true }),
-    release(7, "v1.0.0", "2026-11-01T00:00:00Z", { prerelease: false }),
-    release(8, "v1.0.0-rc.1", "2026-11-01T00:00:00Z"),
-    release(9, "beta/v1.0.0-beta.5", "2026-11-01T00:00:00Z", { prerelease: false }),
-    release(10, "beta/vpreview", "2026-11-01T00:00:00Z"),
-  ];
-  const deleted = [];
-  let interrupted = false;
-  const gh = (args) => {
-    if (args.includes("--paginate")) {
-      return releases.filter(({ id }) => !deleted.includes(id)).map((item) => JSON.stringify(item)).join("\n");
-    }
-    const id = Number(args.at(-1).split("/").at(-1));
-    assert.deepEqual(args, ["api", "--method", "DELETE", `repos/{owner}/{repo}/releases/${id}`]);
-    if (id === 5 && !interrupted) {
-      interrupted = true;
-      throw new Error("GitHub delete interrupted");
-    }
-    deleted.push(id);
-    return "";
-  };
-
-  assert.throws(() => pruneGithubBetaReleases(gh), /GitHub delete interrupted/);
-  assert.deepEqual(deleted, [1]);
-  pruneGithubBetaReleases(gh);
-  assert.deepEqual(deleted, [1, 5]);
-  pruneGithubBetaReleases(gh);
-  assert.deepEqual(deleted, [1, 5]);
 });
 
 test("release tags never move; the generated metadata commit can be synchronized once", (t) => {
