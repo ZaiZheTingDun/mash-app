@@ -27,13 +27,13 @@ jobs:
     timeout-minutes: 10
     # Missing results, manual CI and merge groups use the full set of checks.
     outputs:
-      frontend: ${{ steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false' || steps.select.outputs.frontend != 'false' }}
-      rust: ${{ steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false' || steps.select.outputs.rust != 'false' }}
-      cv: ${{ steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false' || steps.select.outputs.cv != 'false' }}
-      cv_build: ${{ steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false' || steps.select.outputs.cv_build != 'false' }}
-      scripts: ${{ steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false' || steps.select.outputs.scripts != 'false' }}
-      workflows: ${{ steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false' || steps.select.outputs.workflows != 'false' }}
-      beta: ${{ steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false' || steps.select.outputs.beta != 'false' }}
+      frontend: ${{ steps.fallback.outputs.run_all != 'false' || steps.select.outputs.frontend != 'false' }}
+      rust: ${{ steps.fallback.outputs.run_all != 'false' || steps.select.outputs.rust != 'false' }}
+      cv: ${{ steps.fallback.outputs.run_all != 'false' || steps.select.outputs.cv != 'false' }}
+      cv_build: ${{ steps.fallback.outputs.run_all != 'false' || steps.select.outputs.cv_build != 'false' }}
+      scripts: ${{ steps.fallback.outputs.run_all != 'false' || steps.select.outputs.scripts != 'false' }}
+      workflows: ${{ steps.fallback.outputs.run_all != 'false' || steps.select.outputs.workflows != 'false' }}
+      beta: ${{ steps.fallback.outputs.run_all != 'false' || steps.select.outputs.beta != 'false' }}
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -82,16 +82,12 @@ jobs:
               - '**'
               - &docs
                 - '!{docs,openspec}/**/*'
-                - '!*.{md,mdx}'
-                - '!{src,src-tauri,sidecar/cv-code,sidecar/cv-runtime}/AGENTS.md'
-                - '!{src-tauri/resources,sidecar/cv-code,sidecar/cv-runtime}/README.md'
-              - &post_publish_excludes
-                - '!scripts/shared/app-release/post-publish/**/*'
-                - '!.github/actions/app-release-post-publish/**/*'
-                - '!scripts/__tests__/app-release-post-publish.test.mjs'
+                - '!**/*.md'
+              - '!scripts/shared/app-release/post-publish/**/*'
+              - '!scripts/__tests__/app-release-post-publish/**/*'
+              - '!.github/actions/app-release-post-publish/**/*'
             frontend:
-              - 'src/**/*'
-              - 'public/**/*'
+              - '{src,public}/**/*'
               - 'index.html'
               - '{vite,vitest,eslint}.config.*'
               - 'tsconfig*.json'
@@ -100,15 +96,10 @@ jobs:
                 - 'pnpm-lock.yaml'
                 - 'pnpm-workspace.yaml'
                 - '.npmrc'
-              - &tauri_interfaces
-                - 'src-tauri/src/{commands,screen}/**/*'
-                - 'src-tauri/src/{screen,lib}.rs'
               - '.github/workflows/frontend.yml'
               - *docs
             rust:
               - 'src-tauri/**/*'
-              - 'src/types/**/*'
-              - 'scripts/windows/prepare-windows-adb.ps1'
               - '.github/workflows/rust.yml'
               - *docs
             cv_build: &cv_build
@@ -119,42 +110,42 @@ jobs:
               - *docs
             cv:
               - *cv_build
-              - *tauri_interfaces
               - 'sidecar/cv-code/**/*'
-              - 'src/types/**/*'
-              - 'src-tauri/build{,_support}.rs'
-              - 'src-tauri/resources/{scrcpy,servers}/**/*'
-              - 'src-tauri/resources/runtime-manifest.json'
+              - 'src-tauri/resources/servers/**/*'
             scripts:
-              - 'scripts/**/*'
-              - 'src-tauri/**/*'
-              - '.codex/skills/**/*'
+              - '{scripts,.codex}/**/*'
               - 'tsconfig.scripts.json'
               - '.github/workflows/rust.yml'
-              - *node_config
               - &post_publish
                 - 'scripts/shared/app-release/post-publish/**/*'
+                - 'scripts/__tests__/app-release-post-publish/**/*'
                 - '.github/actions/app-release-post-publish/**/*'
-                - 'scripts/__tests__/app-release-post-publish.test.mjs'
               - *docs
+              - *node_config
             workflows:
               - *post_publish
               - '.github/workflows/{frontend,rust,cv}.yml'
-            # Unlisted paths and changes to this selector itself run all checks.
+              - *docs
+            # Unclassified root files and workflow definitions run all checks.
             unknown:
               - '**'
               - *docs
-              - *post_publish_excludes
-              - '!{src,public,src-tauri,sidecar/cv-code,sidecar/cv-runtime,scripts,.codex/skills}/**/*'
+              - '!{src,public,src-tauri,sidecar/cv-code,sidecar/cv-runtime,scripts,.codex,.github/actions/app-release-post-publish}/**/*'
               - '!{index.html,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,.npmrc}'
               - '!{vite,vitest,eslint}.config.*'
               - '!tsconfig*.json'
               - '!.github/workflows/{frontend,rust,cv}.yml'
+      - name: Decide whether to run all checks
+        id: fallback
+        continue-on-error: true
+        env:
+          RUN_ALL: ${{ (steps.select.outcome != 'success' || steps.select.outputs.unknown != 'false') && 'true' || 'false' }}
+        run: printf 'run_all=%s\n' "$RUN_ALL" >> "$GITHUB_OUTPUT"
       - name: Report comparison fallback
         if: steps.checkout.outcome == 'failure' || steps.range.outcome == 'failure' || steps.select.outcome == 'failure'
         run: echo '::warning::Change selection was unavailable. Running all checks.'
       - name: Report why the Beta build is skipped
-        if: github.event_name == 'push' && steps.select.outcome == 'success' && steps.select.outputs.unknown == 'false' && steps.select.outputs.beta == 'false'
+        if: github.event_name == 'push' && steps.fallback.outputs.run_all == 'false' && steps.select.outputs.beta == 'false'
         env:
           RELEASE_CHECKS: ${{ steps.select.outputs.scripts }}
         run: |

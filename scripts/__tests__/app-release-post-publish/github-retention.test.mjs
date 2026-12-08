@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pruneGithubBetaReleases } from "../shared/app-release/post-publish/github.mjs";
+import { pruneGithubBetaReleases } from "../../shared/app-release/post-publish/github.mjs";
 
 test("GitHub retention deletes only Beta releases outside the three most recently published", () => {
   const release = (id, tag, publishedAt, fields) => ({

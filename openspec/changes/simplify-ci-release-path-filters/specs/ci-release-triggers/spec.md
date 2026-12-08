@@ -12,7 +12,7 @@ CI SHALL 根据完整变更的文件路径选择前端、Rust、CV、CV runtime 
 
 #### Scenario: 纯文档变更
 
-- **WHEN** PR 或 `main` 推送只修改专用文档目录或明确识别的文档文件
+- **WHEN** PR 或 `main` 推送只修改 `docs/`、`openspec/` 或任意目录中的 `.md` 文件
 - **THEN** 跳过重型测试、发布脚本检查和 Beta 构建
 - **AND** PR 的现有结果检查正常结束
 
@@ -26,7 +26,7 @@ CI SHALL 根据完整变更的文件路径选择前端、Rust、CV、CV runtime 
 
 - **WHEN** PR 或 `main` 推送修改应用源码、安装包内容、签名、打包、运行时、发布前验证或包含构建职责的发布工作流文件
 - **THEN** 运行受影响的检查，且 `main` 推送中的变更触发 Beta 构建
-- **AND** 用于打包的 Markdown 等资源视作构建输入
+- **AND** 前端和 Rust 源码按所属目录分别触发各自的检查
 
 #### Scenario: 混合变更和多提交推送
 

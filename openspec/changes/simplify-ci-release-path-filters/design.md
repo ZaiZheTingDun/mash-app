@@ -29,13 +29,18 @@
 
 | 路径范围 | 检查选择 | `main` Beta |
 | --- | --- | --- |
-| `docs/**` 与明确识别的文档文件 | 现有结果检查 | 跳过 |
+| `docs/**`、`openspec/**` 和任意目录中的 `.md` 文件 | 现有结果检查 | 跳过 |
 | 专用发布后处理脚本、动作及对应测试 | 发布脚本和工作流 | 跳过 |
-| `src/`、`public/`、`src-tauri/`、`sidecar/` 及各层配置 | 复用各层现有路径对应的检查及跨层依赖 | 构建 |
-| 打包脚本、签名及正式或 Beta 发布编排 | 相应发布检查及受影响的应用检查。`app-release.yml` 变更保守运行全部相关检查 | 构建 |
+| `src/`、`public/` | 前端 | 构建 |
+| `src-tauri/` | Rust | 构建 |
+| `sidecar/cv-code/` | CV 源码测试 | 构建 |
+| `sidecar/cv-runtime/` | CV 源码测试和 CV runtime 打包 | 构建 |
+| `scripts/` 的一般改动 | 发布脚本检查 | 构建 |
+| `.github/workflows/{frontend,rust,cv}.yml` | 各自定义的检查及工作流检查 | 构建 |
+| 其他工作流文件、未归类的根目录配置 | 全部 | 构建 |
 | 未知路径、路径表变更、无法完整比较 | 全部 | 构建 |
 
-按文件取并集，构建输入目录内的 Markdown、图片等资源仍按构建输入处理。保留现有结果检查名称和语义，由 job 条件跳过重型检查。工作流级路径过滤会让被跳过的必需检查停留在 Pending。内容级分析可以识别旧布局中混合文件里的清理变更，但要求长期维护 YAML 和 JavaScript 的细粒度规则。专用路径使例外范围可以直接审查。 [GitHub Actions 工作流语法](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
+按目录归类，混合改动取各目录对应检查的并集。位于 `scripts/` 的 ADB 和 CV 构建脚本按脚本目录处理，各平台构建仍通过原入口调用它们。`.md` 文件在所有目录中都跳过。保留现有结果检查名称和语义，由 job 条件跳过重型检查。工作流级路径过滤会让被跳过的必需检查停留在 Pending。内容级分析可以识别旧布局中混合文件里的清理变更，但要求长期维护 YAML 和 JavaScript 的细粒度规则。专用路径使例外范围可以直接审查。 [GitHub Actions 工作流语法](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
 
 ## Risks / Trade-offs
 

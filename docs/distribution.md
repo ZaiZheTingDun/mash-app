@@ -33,12 +33,13 @@ CI 的 runtime 下载、产物回读、通道和直接下载入口校验统一�
 
 | 改动范围 | CI 检查 | `main` Beta |
 | --- | --- | --- |
-| `docs/`、`openspec/` 或其他明确识别的文档 | 结果检查 | 跳过 |
+| `docs/`、`openspec/` 或任意目录中的 `.md` 文件 | 结果检查 | 跳过 |
 | 仅改发布后处理，可同时改文档 | 发布脚本和工作流检查 | 跳过 |
 | 应用源码、安装包内容、签名、打包或运行时 | 受影响的检查 | 构建 |
-| `app-release.yml`、路径规则本身、未知路径或无法完整比较 | 全部 | 构建 |
+| `frontend.yml`、`rust.yml`、`cv.yml` | 各自定义的检查及工作流检查 | 构建 |
+| 其他工作流文件、未归类的根目录配置或其他未知路径、无法完整比较 | 全部 | 构建 |
 
-一个 PR 或推送包含多类变更时，运行各类要求的检查。构建目录里的 Markdown 等打包资源也参与构建判断。保留规则及独立清理脚本位于 `scripts/shared/app-release/post-publish/`，清理动作为 `.github/actions/app-release-post-publish/`，对应的独立测试是 `scripts/__tests__/app-release-post-publish.test.mjs`。新增签名、打包或候选生成逻辑应放在现有构建相关路径。
+应用源码按所属目录触发检查。`src/` 和 `public/` 对应前端，`src-tauri/` 对应 Rust，`sidecar/cv-code/` 对应 CV 源码测试，`sidecar/cv-runtime/` 还会触发 CV runtime 打包。`scripts/` 的一般改动运行发布脚本检查。一个 PR 或推送包含多类变更时，运行各类要求的检查。保留规则及独立清理脚本位于 `scripts/shared/app-release/post-publish/`，清理动作为 `.github/actions/app-release-post-publish/`，对应的独立测试位于 `scripts/__tests__/app-release-post-publish/`。新增签名、打包或候选生成逻辑应放在现有构建相关路径。
 
 Beta 版本号在该提交的 App 版本后直接加上 `-beta.<GitHub Actions 运行编号>`，例如 `0.33.0-beta.148`。无需准备 Beta 更新说明或合并版本同步 PR。
 
