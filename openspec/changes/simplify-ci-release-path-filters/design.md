@@ -25,22 +25,24 @@
 
 ### 用一份无内容比对的路径表选择 job
 
-保留现有 PR、`main` 推送、手动与 `merge_group` 入口。共用的 `changes.yml` 先确认完整 Git 比较范围，再用项目已经固定版本的 `dorny/paths-filter` 读取本地 Git 变更。各路径规则直接写在同一个 workflow 的 `filters` 中，并输出各检查与 Beta 的选择结果。PR 以 base 与 head 的合并基点为起点。`main` 推送比较事件的 `before` 与 `after`，包括该次推送的全部净变化。Git diff 将重命名视作删除和新增，使两端都参与选择。比较或读取失败时记录原因，按全部运行处理。
+保留现有 PR、`main` 推送、手动与 `merge_group` 入口。共用的 `changes.yml` 先确认完整 Git 比较范围，再用项目已经固定版本的 `dorny/paths-filter` 读取本地 Git 变更。各路径规则直接写在同一个 workflow 的 `filters` 中，并输出各检查与 Beta 的选择结果。PR 以 base 与 head 的合并基点为起点。`main` 推送比较事件的 `before` 与 `after`，包括该次推送的全部净变化。Git diff 将重命名视作删除和新增，使两端都参与选择。已归类的路径从 `unknown` 中排除。命中未知路径、比较失败或结果缺失时，使用共用的 `run_all` 运行全部检查。比较失败时记录原因。
 
 | 路径范围 | 检查选择 | `main` Beta |
 | --- | --- | --- |
 | `docs/**`、`openspec/**` 和任意目录中的 `.md` 文件 | 现有结果检查 | 跳过 |
-| 专用发布后处理脚本、动作及对应测试 | 发布脚本和工作流 | 跳过 |
-| `src/`、`public/` | 前端 | 构建 |
-| `src-tauri/` | Rust | 构建 |
+| `scripts/shared/app-release/post-publish/`、`scripts/__tests__/app-release-post-publish/`、`.github/actions/app-release-post-publish/` | 发布脚本和工作流 | 跳过 |
+| `src/`、`public/`、根目录 `index.html`、Vite、Vitest、ESLint 和一般 TypeScript 配置 | 前端 | 构建 |
+| `package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`.npmrc`、`tsconfig.scripts.json` | 前端和发布脚本 | 构建 |
+| `src-tauri/` 的一般改动 | Rust | 构建 |
+| `src-tauri/resources/servers/` | Rust 和 CV 源码测试 | 构建 |
 | `sidecar/cv-code/` | CV 源码测试 | 构建 |
 | `sidecar/cv-runtime/` | CV 源码测试和 CV runtime 打包 | 构建 |
-| `scripts/` 的一般改动 | 发布脚本检查 | 构建 |
-| `.github/workflows/{frontend,rust,cv}.yml` | 各自定义的检查及工作流检查 | 构建 |
-| 其他工作流文件、未归类的根目录配置 | 全部 | 构建 |
-| 未知路径、路径表变更、无法完整比较 | 全部 | 构建 |
+| macOS 和 Windows 的 CV 构建脚本、`scripts/windows/common.ps1`、`scripts/windows/prepare-windows-adb.ps1` | 发布脚本、CV 源码测试和 CV runtime 打包 | 构建 |
+| `scripts/` 的一般改动、`.codex/` | 发布脚本 | 构建 |
+| `frontend.yml`、`rust.yml`、`cv.yml` | 各自定义的检查及工作流检查 | 构建 |
+| 其他工作流文件、未归类的路径或无法完整比较 | 全部 | 构建 |
 
-按目录归类，混合改动取各目录对应检查的并集。位于 `scripts/` 的 ADB 和 CV 构建脚本按脚本目录处理，各平台构建仍通过原入口调用它们。`.md` 文件在所有目录中都跳过。保留现有结果检查名称和语义，由 job 条件跳过重型检查。工作流级路径过滤会让被跳过的必需检查停留在 Pending。内容级分析可以识别旧布局中混合文件里的清理变更，但要求长期维护 YAML 和 JavaScript 的细粒度规则。专用路径使例外范围可以直接审查。 [GitHub Actions 工作流语法](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
+混合改动取各路径组对应检查的并集。CV 源码测试直接读取服务器模板和识别配置，因此这些资源同时触发 Rust 和 CV。前端类型归前端检查。保留现有结果检查名称和语义，由 job 条件跳过重型检查。工作流级路径过滤会让被跳过的必需检查停留在 Pending。专用路径使发布后处理的跳过范围可以直接审查。 [GitHub Actions 工作流语法](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
 
 ## Risks / Trade-offs
 

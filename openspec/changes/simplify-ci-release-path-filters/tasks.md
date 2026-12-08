@@ -19,5 +19,5 @@
 ## Verification
 
 - 在 macOS 上使用 Node 22.22.2 通过 `pnpm check:scripts` 和 `pnpm test:scripts`。89 项通过，7 项 Windows 或 PowerShell 用例跳过。通过的用例包含 3 项 Git 比较范围测试。
-- 用固定版本的 `dorny/paths-filter` 回放 30 类 PR 与 `main` 推送路径，覆盖各源码目录和对应工作流独立触发、ADB 和 CV 构建脚本只运行发布脚本检查、未归类的根目录配置触发全部检查，以及全局 `.md` 排除，并验证分叉 PR、多提交推送、重命名和比较失败。核对正式版手动入口、Beta 两个平台的矩阵与签名复验。用模拟 AWS/GitHub CLI 通过清理动作失败及重跑验证。
-- 本地 `actionlint` 通过，忽略 v1.7.12 对 `concurrency.queue` 的已知误报。GitHub Actions 上的新规则、Windows 平台用例及实际签名构建和发布尚未运行。
+- 用固定版本的 `dorny/paths-filter` 回放 42 类 PR 与 `main` 推送路径，覆盖前端和 Rust 目录、服务器资源同时触发 Rust 和 CV、ADB 和 CV 构建脚本触发脚本检查及 CV runtime 打包、已归类的根目录配置和 `.codex/`、全局 `.md` 排除及未知路径回退。另验证分叉 PR、多提交推送、重命名和比较失败。核对正式版手动入口、Beta 两个平台的矩阵与签名复验。用模拟 AWS/GitHub CLI 验证清理动作失败及重跑。
+- 本地 `actionlint` 通过，忽略 v1.7.12 对 `concurrency.queue` 的已知误报。在 GitHub Actions 上已确认实现提交 `767074c1` 触发三套 PR workflow，前端检查通过。实际签名构建和发布未在此次 PR 验证中执行。

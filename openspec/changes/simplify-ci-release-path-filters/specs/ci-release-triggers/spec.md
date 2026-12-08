@@ -28,6 +28,23 @@ CI SHALL 根据完整变更的文件路径选择前端、Rust、CV、CV runtime 
 - **THEN** 运行受影响的检查，且 `main` 推送中的变更触发 Beta 构建
 - **AND** 前端和 Rust 源码按所属目录分别触发各自的检查
 
+#### Scenario: CV 识别资源和 runtime 构建输入
+
+- **WHEN** PR 或 `main` 推送修改 `src-tauri/resources/servers/` 下的模板或识别配置
+- **THEN** 运行 Rust 和 CV 源码测试，且 `main` 推送触发 Beta 构建
+- **AND** 只改这些资源时跳过 Windows CV runtime 打包
+
+#### Scenario: CV 构建脚本和 Windows ADB 准备脚本
+
+- **WHEN** PR 或 `main` 推送修改 `scripts/macos/build-cv.sh` 或 `scripts/windows/` 下的 `build-cv.ps1`、`common.ps1`、`prepare-windows-adb.ps1`
+- **THEN** 运行发布脚本检查、CV 源码测试和 Windows CV runtime 打包
+- **AND** `main` 推送触发 Beta 构建
+
+#### Scenario: 已归类的根目录配置或 Codex 文件
+
+- **WHEN** PR 或 `main` 推送只修改 Node 或 pnpm 配置、`tsconfig.scripts.json`、其他已归类的前端配置或 `.codex/` 下的文件
+- **THEN** 按路径规则运行前端检查、发布脚本检查或两者，且 `main` 推送触发 Beta 构建
+
 #### Scenario: 混合变更和多提交推送
 
 - **WHEN** 一个 PR 或 `main` 推送同时包含发布后处理与构建相关变更
