@@ -223,11 +223,7 @@ pub(crate) const AP_RECOVERY_ITEMS_REGION: NormRect = NormRect {
     w: 0.095,
     h: 0.659,
 };
-// Grab the centerline of the scrollbar where the thumb overlaps at both
-// extremes. Drag farther than its full travel so a partially scrolled
-// list also reaches the bottom.
-pub(crate) const AP_RECOVERY_SCROLL_FROM: Point = Point::new(0.793, 0.470);
-pub(crate) const AP_RECOVERY_SCROLL_TO: Point = Point::new(0.793, 0.750);
+pub(crate) const AP_RECOVERY_SCROLLBAR_BOTTOM: Point = Point::new(1520.0 / 1920.0, 820.0 / 1080.0);
 // Center of the right-hand confirmation button, grouped by dialog height.
 pub(crate) const AP_RECOVERY_CONFIRM_UPPER: Point = Point::new(0.66, 0.78);
 pub(crate) const AP_RECOVERY_CONFIRM_LOWER: Point = Point::new(0.66, 0.81);
