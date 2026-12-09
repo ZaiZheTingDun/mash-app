@@ -6707,25 +6707,65 @@ fn support_level_filter_reports_first_mismatch_per_panel() {
     );
 }
 
-#[test]
-fn ap_recovery_drag_grabs_the_thumb_and_covers_its_full_travel() {
-    // Measured on the CN top-of-list and CN/JP bottom-of-list screenshots.
-    // The overlap is where the thumb can be grabbed from any scroll position.
-    let thumb_overlap_x = 0.785..=0.800;
-    let thumb_overlap_y = 0.380..=0.560;
-    let thumb_travel = 0.225;
-    let jitter_x = 6.0 / 1920.0;
-    let jitter_y = 6.0 / 1080.0;
-    let from = AP_RECOVERY_SCROLL_FROM;
-    let to = AP_RECOVERY_SCROLL_TO;
+#[derive(Debug, PartialEq, Eq)]
+enum ApRecoverySearchStep {
+    Scan(ApRecoveryItem),
+    TapScrollbar(u32, u32),
+}
 
-    for point in [from, to] {
-        assert!(thumb_overlap_x.contains(&(point.x - jitter_x)));
-        assert!(thumb_overlap_x.contains(&(point.x + jitter_x)));
+fn trace_ap_recovery_search(
+    available: &[ApRecoveryItem],
+    matching_item: Option<ApRecoveryItem>,
+    screen_size: (u32, u32),
+) -> (ApRecoverySearchOutcome, Vec<ApRecoverySearchStep>) {
+    let mut steps = Vec::new();
+    let outcome = search_ap_recovery_pages(
+        &mut steps,
+        available,
+        |steps, items| {
+            Ok(items.into_iter().any(|item| {
+                steps.push(ApRecoverySearchStep::Scan(item.item));
+                Some(item.item) == matching_item
+            }))
+        },
+        |steps, point| {
+            let (x, y) = point.to_physical(screen_size.0, screen_size.1);
+            steps.push(ApRecoverySearchStep::TapScrollbar(x, y));
+            true
+        },
+    )
+    .unwrap();
+    (outcome, steps)
+}
+
+#[test]
+fn ap_recovery_taps_the_scaled_scrollbar_once_before_checking_the_bottom() {
+    use ApRecoveryItem::{Bronze, Gold};
+    use ApRecoverySearchStep::{Scan, TapScrollbar};
+
+    for (screen_size, (x, y)) in [
+        ((1920, 1080), (1520, 820)),
+        ((2560, 1440), (2026, 1093)),
+        ((1280, 720), (1013, 546)),
+    ] {
+        let (outcome, steps) = trace_ap_recovery_search(&[Gold, Bronze], Some(Bronze), screen_size);
+        assert_eq!(outcome, ApRecoverySearchOutcome::Handled);
+        assert_eq!(steps, [Scan(Gold), TapScrollbar(x, y), Scan(Bronze)]);
     }
-    assert!(thumb_overlap_y.contains(&(from.y - jitter_y)));
-    assert!(thumb_overlap_y.contains(&(from.y + jitter_y)));
-    assert!(to.y - from.y - 2.0 * jitter_y >= thumb_travel);
+}
+
+#[test]
+fn ap_recovery_skips_the_scrollbar_if_the_top_matches_or_the_bottom_has_no_candidates() {
+    use ApRecoveryItem::{Bronze, Gold};
+    use ApRecoverySearchStep::Scan;
+
+    let (outcome, steps) = trace_ap_recovery_search(&[Gold, Bronze], Some(Gold), (1920, 1080));
+    assert_eq!(outcome, ApRecoverySearchOutcome::Handled);
+    assert_eq!(steps, [Scan(Gold)]);
+
+    let (outcome, steps) = trace_ap_recovery_search(&[Gold], None, (1920, 1080));
+    assert_eq!(outcome, ApRecoverySearchOutcome::NoBottomCandidates);
+    assert_eq!(steps, [Scan(Gold)]);
 }
 
 #[test]
