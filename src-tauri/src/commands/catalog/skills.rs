@@ -413,7 +413,7 @@ pub(crate) fn get_skill_icon_paths(
         return Ok(empty());
     };
 
-    let icons_dir = app_assets_dir(&app).join("icons");
+    let icons_dir = app_assets_dir(&app)?.join("icons");
     Ok(skill_ids.map(|maybe_id| {
         let path = maybe_id
             .and_then(|id| maps.icon_map.get(&id))
@@ -445,7 +445,7 @@ pub(crate) fn get_servant_skill_targeting(
                 .parent()
                 .map(|assets_dir| assets_dir.join("skills"))
         })
-        .unwrap_or_else(|| app_assets_dir(&app).join("skills"));
+        .map_or_else(|| app_assets_dir(&app).map(|path| path.join("skills")), Ok)?;
 
     Ok(skill_ids
         .iter()

@@ -221,7 +221,7 @@ pub(crate) fn download_and_install_asset_bundles_inner(
     cancel: Arc<ResourceDownloadCancelState>,
 ) -> Result<AssetDownloadInstallResult, String> {
     let app_manifest = assets_app_manifest(&app)?;
-    let assets_root = app_assets_dir(&app);
+    let assets_root = app_assets_dir(&app)?;
     cleanup_replaced_asset_trees(&assets_root);
     let local_status = asset_bundle_status_from_root(&assets_root, &app_manifest);
     let (_latest, remote, latest_base_url, _manifest_url) =

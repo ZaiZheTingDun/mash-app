@@ -150,6 +150,13 @@ impl Profiles {
         Ok(ProfileDataRoot(root))
     }
 
+    pub(crate) fn storage_roots(&self) -> Result<Vec<(Uuid, PathBuf)>, String> {
+        let list = self.read()?;
+        Ok(list.profiles.into_iter()
+            .map(|profile| (profile.id, self.data_path(profile.id, list.legacy_profile_id)))
+            .collect())
+    }
+
     fn data_path(&self, id: Uuid, legacy_profile_id: Option<Uuid>) -> PathBuf {
         let shared = self
             .path

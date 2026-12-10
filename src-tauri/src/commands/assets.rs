@@ -181,6 +181,16 @@ pub(crate) fn refresh_asset_protocol_scope(app: &tauri::AppHandle) -> Result<(),
             .allow_directory(dir, true)
             .map_err(|e| e.to_string())?;
     }
+    if let Ok(root) = app_assets_dir(app) {
+        for name in ["skills", "icons", "events"] {
+            let directory = root.join(name);
+            if directory.is_dir() {
+                asset_scope
+                    .allow_directory(directory, true)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+    }
     Ok(())
 }
 

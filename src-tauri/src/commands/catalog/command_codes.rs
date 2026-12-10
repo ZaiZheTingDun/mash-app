@@ -59,7 +59,7 @@ pub(crate) fn get_command_codes(
     server: crate::ProfileState<Mutex<Server>>,
 ) -> Result<CommandCodeCatalog, String> {
     let server = *server.lock().unwrap();
-    Ok(load_command_codes(&app_assets_dir(&app), server))
+    Ok(load_command_codes(&app_assets_dir(&app)?, server))
 }
 
 pub(crate) fn command_code_templates(

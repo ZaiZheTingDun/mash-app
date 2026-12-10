@@ -83,6 +83,9 @@ impl ProfileRuntime {
         shared_root: &Path,
     ) -> Result<Self, String> {
         let work = Arc::new(ProfileWork::default());
+        let history_location = crate::storage_management::CaptureLocation::new(
+            shared_root.to_path_buf(), root.clone(), profile.id,
+        );
         let values = ProfileValues {
             server: Arc::new(Mutex::new(crate::load_server_setting_from_root(
                 &root,
@@ -116,7 +119,7 @@ impl ProfileRuntime {
             capture_target: Arc::new(CaptureTargetStore::new(
                 root.join("packet-capture/clients.json"),
             )),
-            capture_history: Arc::new(Arc::new(HistoryStore::new(root.join("packet-capture")))),
+            capture_history: Arc::new(Arc::new(HistoryStore::for_profile(history_location))),
             capture_import: Arc::default(),
             diagnostic_logs: Arc::default(),
             diagnostics: Arc::default(),

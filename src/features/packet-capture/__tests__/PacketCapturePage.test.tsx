@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { SettingsStoragePage } from "../../settings/SettingsStoragePage";
 import { Theme } from "@radix-ui/themes";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -1218,4 +1220,55 @@ it("shows an automatic game launch failure in the waiting message", async () => 
   expect(await screen.findByRole("status")).toHaveTextContent(message);
   expect(screen.queryByLabelText("抓包提醒")).not.toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+it("cleans selected migration backups and keeps capture history and its selected response", async () => {
+  const user = userEvent.setup();
+  showRecords(record("old", Date.UTC(2026, 9, 26, 12), "old-capture-body"));
+  let cleanupDone = false;
+  actions.mockImplementation(async (command) => {
+    if (command === "get_storage_directories") return {
+      assets: { path: "/app/assets", usedBytes: 42, unavailable: null },
+      captures: { path: "/app/packet-capture", usedBytes: 42, unavailable: null },
+    };
+    if (command === "list_storage_cleanup") return {
+      groups: cleanupDone ? [] : [{ category: "captureBackups", recommended: false }],
+      legacyDirectories: [],
+    };
+    if (command === "preview_storage_cleanup") return { files: 1, bytes: 1024, fingerprint: "capture-backup" };
+    if (command === "clean_storage") {
+      cleanupDone = true;
+      return { files: 1, bytes: 1024, warnings: [] };
+    }
+  });
+
+  function Workspace() {
+    const [settings, setSettings] = useState(false);
+    return <>
+      <button onClick={() => setSettings(!settings)}>{settings ? "关闭设置" : "打开设置"}</button>
+      {settings && <SettingsStoragePage />}
+      <div style={{ display: settings ? "none" : "contents" }}>
+        <PacketCapturePage onBack={() => {}} />
+      </div>
+    </>;
+  }
+  renderWithTheme(<Workspace />);
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("old-capture-body"));
+  await user.click(screen.getByRole("button", { name: "打开设置" }));
+  const backup = await screen.findByRole("checkbox", { name: "迁移前的抓包副本" });
+  expect(backup).not.toBeChecked();
+  expect(screen.queryByRole("checkbox", { name: "当前账号的抓包记录" })).not.toBeInTheDocument();
+  const clean = screen.getByRole("button", { name: "清理所选数据" });
+  expect(clean).toBeDisabled();
+  await user.click(backup);
+  expect(await screen.findByText("已选 1 个文件，预计释放 1 KiB")).toBeInTheDocument();
+  await user.click(clean);
+  await user.click(screen.getByRole("button", { name: "确认清理" }));
+  await screen.findByText(/已清理 1 个文件/);
+  expect(await screen.findByText("当前没有可批量清理的数据。")).toBeInTheDocument();
+  expect(actions).toHaveBeenCalledWith("clean_storage", {
+    selections: [{ category: "captureBackups", fingerprint: "capture-backup" }],
+  });
+  await user.click(screen.getByRole("button", { name: "关闭设置" }));
+  expect(within(screen.getByLabelText("抓包历史记录")).getByRole("button", { name: /^查看/ })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("textbox", { name: "抓包原始响应" })).toHaveValue("old-capture-body");
 });

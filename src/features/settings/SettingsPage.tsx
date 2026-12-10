@@ -14,6 +14,7 @@ import { SettingsResourcesPage } from "./SettingsResourcesPage";
 import { SettingsSelfCheckPage } from "./SettingsSelfCheckPage";
 import { SettingsDebugPage } from "./SettingsDebugPage";
 import { SettingsMcpPage } from "./SettingsMcpPage";
+import { SettingsStoragePage } from "./SettingsStoragePage";
 import { SettingsProfilesPage } from "./SettingsProfilesPage";
 
 export type SettingsSection =
@@ -21,6 +22,7 @@ export type SettingsSection =
   | "advanced"
   | "selfCheck"
   | "resources"
+  | "storage"
   | "dataManagement"
   | "profiles"
   | "recognition"
@@ -120,6 +122,12 @@ const navItems: Array<{
     render: (_active, props) => (
       <SettingsResourcesPage onExitBlockedChange={props.onResourcesExitBlockedChange} />
     ),
+  },
+  {
+    group: "application",
+    section: "storage",
+    label: "存储管理",
+    render: () => <SettingsStoragePage />,
   },
   {
     group: "application",

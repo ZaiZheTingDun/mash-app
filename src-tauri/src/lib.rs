@@ -20,6 +20,7 @@ mod runner;
 mod screen;
 mod server;
 mod storage;
+mod storage_management;
 #[cfg(any(dev, test))]
 mod telemetry;
 mod touch;
@@ -98,7 +99,7 @@ pub fn run() {
             app.manage(profiles);
             app.manage(migration);
             app.manage(profiles::windows::ProfileWindows::default());
-            commands::catalog::initialize_catalogs(paths::app_assets_dir(app.handle()));
+            commands::catalog::initialize_catalogs(data_root.clone());
             platform::configure_app_menu(app)?;
             refresh_asset_protocol_scope(app.handle())?;
             if let Err(error) = profiles::windows::open_requested(app.handle(), requested_profile) {
@@ -115,6 +116,12 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            storage_management::get_storage_directories,
+            storage_management::move_storage_directory,
+            storage_management::cleanup::list_storage_cleanup,
+            storage_management::cleanup::preview_storage_cleanup,
+            storage_management::cleanup::clean_storage,
+            storage_management::cleanup::clean_legacy_storage,
             profiles::list_profiles,
             profiles::create_profile,
             profiles::rename_profile,
