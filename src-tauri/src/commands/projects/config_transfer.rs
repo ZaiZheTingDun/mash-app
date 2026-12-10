@@ -418,6 +418,52 @@ pub(crate) fn parse_config_import_from_bytes(
 
 #[cfg(test)]
 #[test]
+fn command_code_rules_survive_config_package_round_trip() {
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let strategy = json!({"customRules": [{"id":"r","slots":[
+        {"kind":"command","color":"buster","commandCodeId":8400120},
+        {"kind":"command","color":"buster","commandCodeId":8400140},
+        {"kind":"command","color":"arts"}
+    ]}]});
+    let project = json!({"id":"team","name":"队伍","slots":[], "grandCardStrategy":strategy});
+    fs::write(root.join("projects.json"), json!([project]).to_string()).unwrap();
+    let normal = json!({"id":"s","turns":[{"id":"t","attackMode":"advanced","advancedCardStrategy":strategy, "attackPriority":[{"id":"base","card":"servant_1_buster","commandCodeId":8400120}]}]});
+    let grand = json!({"id":"g","turns":[{"id":"t","grandCardStrategy":strategy}]});
+    write_battle_scenes_to_root(root, "team", &[serde_json::from_value(normal).unwrap()]).unwrap();
+    write_advanced_battle_scenes_to_root(root, "team", &[serde_json::from_value(grand).unwrap()])
+        .unwrap();
+    let package = export_package_for_project_ids(root, &["team".into()]).unwrap();
+    let zip = root.join("config.zip");
+    write_config_package_zip(&package, &zip).unwrap();
+    let imported =
+        parse_config_import_from_bytes(&read_config_package_bytes(&zip).unwrap(), &[]).unwrap();
+    let entry = &imported.valid[0].entry;
+    assert_eq!(entry.battle_scenes[0].turns[0].attack_priority[0].command_code_id, Some(8400120));
+    for rules in [
+        &entry.project.grand_card_strategy.custom_rules,
+        &entry.battle_scenes[0].turns[0]
+            .advanced_card_strategy
+            .custom_rules,
+        &entry.advanced_battle_scenes[0].turns[0]
+            .grand_card_strategy
+            .as_ref()
+            .unwrap()
+            .custom_rules,
+    ] {
+        let ids: Vec<_> = rules[0]
+            .slots
+            .iter()
+            .map(|slot| slot.command_code_id)
+            .collect();
+        assert_eq!(ids, [Some(8400120), Some(8400140), None]);
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn owned_grand_slots_round_trip_through_saved_projects_and_config_packages() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -437,8 +483,8 @@ fn owned_grand_slots_round_trip_through_saved_projects_and_config_packages() {
     let package = export_package_for_project_ids(root, &["team".into()]).unwrap();
     let zip = root.join("config.zip");
     write_config_package_zip(&package, &zip).unwrap();
-    let imported = parse_config_import_from_bytes(&read_config_package_bytes(&zip).unwrap(), &[])
-        .unwrap();
+    let imported =
+        parse_config_import_from_bytes(&read_config_package_bytes(&zip).unwrap(), &[]).unwrap();
     let slot = &imported.valid[0].entry.project.slots[0];
     assert!(slot.owned_grand_mode);
     assert_eq!(slot.craft_essence_id, Some(10));
@@ -602,5 +648,9 @@ pub(crate) fn import_configurations(
     import_keys: Vec<String>,
 ) -> Result<ConfigImportResult, String> {
     let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-    import_configurations_from_path(&profile_data_dir(&app), &PathBuf::from(file_path), &import_keys)
+    import_configurations_from_path(
+        &profile_data_dir(&app),
+        &PathBuf::from(file_path),
+        &import_keys,
+    )
 }

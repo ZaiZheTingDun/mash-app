@@ -116,6 +116,7 @@ let supportCeFullGateThreshold = 0.6;
 let supportMlbIconThreshold = 0.7;
 let supportBondIconThreshold = 0.7;
 let touchControlMode: TouchControlMode = "scrcpy";
+let commandCodeMode: "strict" | "prefer" = "strict";
 let noblePhantasmDetectionMode: "card" | "gauge" | "gaugeBeforeAttack" = "card";
 let stopOnBondLevelUp = false;
 let stopOnBondMaxLevel = false;
@@ -258,6 +259,7 @@ function reorderCatalogIds(currentIds: string[], orderedIds: string[], label: st
 
 function recognitionSettings() {
   return {
+    commandCodeMode,
     noblePhantasmDetectionMode,
     supportCeThreshold,
     supportCeFullGateThreshold,
@@ -798,6 +800,11 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
     }
     case "open_profile":
       throw new Error("请在 Mash 桌面版打开账号窗口");
+    case "get_command_codes":
+      return { status: "ready", entries: [
+        { id: 8400010, iconPath: new URL("./assets/preview/command-codes/8400010.webp", import.meta.url).href, collectionNo: 1, name: server === "JP" ? "コード：モータル" : "纹章：人类" },
+        { id: 8400020, iconPath: new URL("./assets/preview/command-codes/8400020.webp", import.meta.url).href, collectionNo: 2, name: server === "JP" ? "コード：ブルート" : "纹章：野兽" },
+      ] } as T;
     case "get_server":
       return server as T;
     case "set_server":
@@ -809,6 +816,9 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       return recognitionSettings() as T;
     case "get_debug_settings":
       return debugSettings() as T;
+    case "set_command_code_mode":
+      commandCodeMode = args.value === "prefer" ? "prefer" : "strict";
+      return recognitionSettings() as T;
     case "set_noble_phantasm_detection_mode":
       if (
         args.value === "card" ||

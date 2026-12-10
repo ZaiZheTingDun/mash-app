@@ -230,6 +230,8 @@ impl Default for GrandCardStrategy {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct GrandCardRuleSlotConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_code_id: Option<u32>,
     #[serde(default)]
     pub member_id: Option<String>,
     #[serde(default)]

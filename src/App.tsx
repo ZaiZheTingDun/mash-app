@@ -1,3 +1,4 @@
+import { CommandCodeCatalogRevision } from "./features/battle/commandCodeCatalogRevision";
 import { TeamVerificationDialog } from "./features/battle/TeamVerificationDialog";
 import { PageHeader } from "./components/common/PageHeader";
 import { ObservatoryBackground } from "./components/common/ObservatoryBackground";
@@ -1312,6 +1313,7 @@ function App({
                 </Flex>
               ) : view === "command" ? (
                 <>
+                  <CommandCodeCatalogRevision.Provider value={`${server}/${assetsRefreshKey}`}>
                   <CommandEditor
                     skillEditorLayout={skillEditorLayout}
                     homeMasterCode={mysticCodes.find(code => code.id === homeMasterFigureId) ?? null}
@@ -1339,6 +1341,7 @@ function App({
                       return handleUpdateProject({ ...activeProject, grandServants });
                     }}
                   />
+                  </CommandCodeCatalogRevision.Provider>
                   <Flex justify="between" align="center" className="page-footer">
                     <MysticCodeSelector expanded disabled={commandBusy} codes={mysticCodes} selectedId={activeProject?.mysticCodeId ?? null} gender={mysticCodeGender} onSelect={id => {
                       if (!activeProject) return;

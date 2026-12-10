@@ -1,6 +1,9 @@
 export type NoblePhantasmDetectionMode = "card" | "gauge" | "gaugeBeforeAttack";
 
+export type CommandCodeMode = "strict" | "prefer";
+
 export interface RecognitionSettings {
+  commandCodeMode: CommandCodeMode;
   autoFriendRequest: boolean;
   noblePhantasmDetectionMode: NoblePhantasmDetectionMode;
   supportCeThreshold: number;

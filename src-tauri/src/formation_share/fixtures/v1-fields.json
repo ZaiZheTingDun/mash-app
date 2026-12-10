@@ -71,6 +71,7 @@
   "grandServant": "gr",
   "kind": "kd",
   "color": "co",
+  "commandCodeId": "cci",
   "npCard": "np",
   "priority": "pr",
   "role": "ro",

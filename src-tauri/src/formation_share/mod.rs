@@ -19,7 +19,8 @@ const CONTAINER_VERSION: u8 = 1;
 const GZIP: u8 = 1;
 const SCHEMA_VERSION: u8 = 1;
 const OWNED_GRAND_FEATURE: u8 = 6;
-const SUPPORTED_FEATURES: &[u8] = &[1, 2, 3, 4, OWNED_GRAND_FEATURE];
+const COMMAND_CODE_FEATURE: u8 = 7;
+const SUPPORTED_FEATURES: &[u8] = &[1, 2, 3, 4, OWNED_GRAND_FEATURE, COMMAND_CODE_FEATURE];
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

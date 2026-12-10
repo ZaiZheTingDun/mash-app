@@ -149,3 +149,29 @@ describe("GrandCardStrategyPanel", () => {
     expect(onChange.mock.calls[0][0].customRules[0].slots[0]).toMatchObject({ grandServant: true, kind: "np" });
   });
 });
+
+it("saves the chosen command code with the color and clears it on a switch to NP", async () => {
+  vi.mocked(invoke).mockImplementation(async command => command === "get_command_codes"
+    ? { status: "ready", entries: [{ id: 101, collectionNo: 1, name: "纹章一" }] } : []);
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  renderWithTheme(<Harness onChange={onChange} />);
+  const edit = async () => {
+    await user.click(screen.getByRole("button", { name: /第 1 张，/ }));
+    await user.click(screen.getByRole("button", { name: "从者 1" }));
+  };
+  await edit();
+  await user.click(screen.getByRole("button", { name: "指令卡" }));
+  await user.click(within(screen.getByRole("region", { name: "设置策略" })).getByRole("button", { name: "选择纹章" }));
+  await user.click(await screen.findByRole("button", { name: /No.1.*纹章一/ }));
+  await user.click(screen.getByRole("button", { name: "红卡" }));
+  expect(onChange.mock.lastCall?.[0].customRules[0].slots[0].commandCodeId).toBe(101);
+  await user.click(await screen.findByRole("button", { name: "更换纹章，纹章一" }));
+  await user.click(screen.getByRole("button", { name: "不限纹章" }));
+  expect(onChange.mock.lastCall?.[0].customRules[0].slots[0].commandCodeId).toBeUndefined();
+  await user.click(screen.getAllByRole("button", { name: "选择纹章" })[0]);
+  await user.click(await screen.findByRole("button", { name: /No.1.*纹章一/ }));
+  await edit();
+  await user.click(screen.getByRole("button", { name: "宝具" }));
+  expect(onChange.mock.lastCall?.[0].customRules[0].slots[0].commandCodeId).toBeUndefined();
+});

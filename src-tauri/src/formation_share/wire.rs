@@ -83,6 +83,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("grandServant", "gr"),
     ("kind", "kd"),
     ("color", "co"),
+    ("commandCodeId", "cci"),
     ("npCard", "np"),
     ("priority", "pr"),
     ("role", "ro"),
@@ -208,9 +209,10 @@ pub(super) fn required_features(entry: &Value) -> Vec<u8> {
             .get(key)
             .is_some_and(|value| !value.is_null() && Some(value) != defaults.get(key));
     }
-    fn walk(value: &Value, flags: &mut [bool; 4]) {
+    fn walk(value: &Value, flags: &mut [bool; 4], command_codes: &mut bool) {
         match value {
             Value::Object(object) => {
+                *command_codes |= object.get("commandCodeId").is_some_and(|id| !id.is_null());
                 flags[2] |= object.get("skillSelection").is_some_and(|v| !v.is_null());
                 flags[1] |= object.get("grandServant") == Some(&Value::Bool(true));
                 flags[1] |= object
@@ -227,18 +229,19 @@ pub(super) fn required_features(entry: &Value) -> Vec<u8> {
                     .get("criticalStrategy")
                     .is_some_and(|v| v != &turn_defaults()["criticalStrategy"]);
                 for value in object.values() {
-                    walk(value, flags);
+                    walk(value, flags, command_codes);
                 }
             }
             Value::Array(values) => {
                 for value in values {
-                    walk(value, flags);
+                    walk(value, flags, command_codes);
                 }
             }
             _ => {}
         }
     }
-    walk(entry, &mut flags);
+    let mut command_codes = false;
+    walk(entry, &mut flags, &mut command_codes);
     let mut features: Vec<u8> = flags
         .iter()
         .enumerate()
@@ -253,6 +256,7 @@ pub(super) fn required_features(entry: &Value) -> Vec<u8> {
     }) {
         features.push(OWNED_GRAND_FEATURE);
     }
+    if command_codes { features.push(super::COMMAND_CODE_FEATURE); }
     features
 }
 

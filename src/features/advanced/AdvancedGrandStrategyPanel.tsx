@@ -1,3 +1,4 @@
+import { CommandCodeSelect } from "../battle/CommandCodeSelect";
 import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Dialog, Flex, Button } from "@radix-ui/themes";
 import {
@@ -173,6 +174,7 @@ function SortableGrandRuleRow({
   onDelete,
   editingSlotIndex,
   onEditSlot,
+  onChangeCode,
 }: {
   rule: GrandCardRuleConfig;
   index: number;
@@ -181,6 +183,7 @@ function SortableGrandRuleRow({
   onDelete: () => void;
   editingSlotIndex: number | null;
   onEditSlot: (slotIndex: number) => void;
+  onChangeCode: (index: number, id: number | null) => void;
 }) {
   const {
     attributes,
@@ -218,8 +221,8 @@ function SortableGrandRuleRow({
       </button>
       <div className="grand-rule-cards" aria-label={rule.name || `规则 ${index + 1}`}>
         {rule.slots.map((slot, slotIndex) => (
+          <div className="command-rule-slot-with-code" key={slotIndex}>
           <GrandRuleCardButton
-            key={slotIndex}
             slot={slot}
             slotIndex={slotIndex}
             partyMembers={partyMembers}
@@ -227,6 +230,9 @@ function SortableGrandRuleRow({
             isEditing={editingSlotIndex === slotIndex}
             onClick={() => onEditSlot(slotIndex)}
           />
+          {slot.kind !== "np" && editingSlotIndex !== slotIndex && <CommandCodeSelect compact value={slot.commandCodeId}
+            onChange={id => onChangeCode(slotIndex, id)} />}
+          </div>
         ))}
       </div>
       <div className="grand-rule-row-spacer" aria-hidden />
@@ -366,9 +372,10 @@ export function GrandCardStrategyPanel({
           if (kind === "np") saveSlot({ kind });
           else { updateEditingSlot({ kind }); setEditorStep("color"); }
         }} />}
-      {editorStep === "color" && <AttackCardOptionButtons label="指令卡颜色" className="command-rule-colors"
+      {editorStep === "color" && <div className="command-card-colors-and-code"><AttackCardOptionButtons label="指令卡颜色" className="command-rule-colors"
           options={RULE_COLOR_OPTIONS.map(color => ({ value: color, label: RULE_COLOR_DIALOG_LABELS[color], iconIndex: ({ any: 4, buster: 1, arts: 2, quick: 3 })[color] }))}
-          onSelect={color => saveSlot({ color })} />}
+          onSelect={color => saveSlot({ color })} />
+        <CommandCodeSelect value={editingCard.commandCodeId} onChange={commandCodeId => updateEditingSlot({ commandCodeId })} /></div>}
     </div>
   </div>;
   const inlineEditor = editingCard && <section ref={inlineRef} className="command-rule-inline-editor" aria-label="设置策略">{editorFields}</section>;
@@ -386,6 +393,9 @@ export function GrandCardStrategyPanel({
                 faces={faces}
                 editingSlotIndex={editingSlot?.ruleId === rule.id ? editingSlot.slotIndex : null}
                 onDelete={() => { if (editingSlot?.ruleId === rule.id) closeEditor(); updateRules(customRules.filter((item) => item.id !== rule.id)); }}
+                onChangeCode={(index, commandCodeId) => updateRule(rule.id, current => ({
+                  ...current, slots: current.slots.map((slot, pos) => pos === index ? { ...slot, commandCodeId } : slot),
+                }))}
                 onEditSlot={slotIndex => editSlot(rule, slotIndex)}
               />{embedded && editingSlot?.ruleId === rule.id && inlineEditor}</Fragment>
             ))}

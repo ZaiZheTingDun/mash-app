@@ -95,7 +95,7 @@ def match_command_codes(
     for code_id in config["ids"]:
         try:
             templates.extend(_load_icon_templates(directory, code_id, revision))
-        except GalleryUnavailable:
+        except (GalleryUnavailable, cv2.error, OSError, ValueError):
             continue
         loaded_ids.append(code_id)
     if not templates:

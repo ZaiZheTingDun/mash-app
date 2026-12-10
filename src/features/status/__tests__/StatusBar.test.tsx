@@ -726,6 +726,29 @@ describe("StatusBar", () => {
     expect(container.querySelectorAll(".operation-log-face")).toHaveLength(4);
   });
 
+  it("shows the requested code next to the suit and distinguishes a strict skip from a submitted pick", () => {
+    const card = { step: 1, total: 3, fromPriority: "servant_1_buster", kind: "card" as const, slot: 1, suit: "b" };
+    const frontServantIds: [null, null, null] = [null, null, null];
+    const entries = (["matched", "colorFallback", "strictSkip"] as const).map((outcome, i) => ({
+      time: "12:00:00", level: "info" as const,
+      message: outcome === "strictSkip" ? "第 1 手：纹章 #103 未命中，严格模式跳过" : "选择指令卡",
+      attack: { frontServantIds, selectedPick: outcome === "strictSkip" ? null : card,
+        commandCode: { id: 101 + i, name: i === 1 ? "火箭拳" : "万圣节帽", iconPath: `/icons/${101 + i}.png`, suit: "b", outcome } },
+    }));
+    renderWithTheme(<StatusBar operationLogOpen operationLogs={entries} />);
+    for (const { attack } of entries) {
+      const code = attack.commandCode;
+      const image = screen.getAllByRole("img", { name: code.name }).find(icon => icon.parentElement?.dataset.outcome === code.outcome)!;
+      expect(image.parentElement).toHaveAttribute("title", code.name);
+      expect(image).toHaveAttribute("src", expect.stringContaining(code.iconPath));
+      expect(image.parentElement).toHaveAttribute("data-outcome", code.outcome);
+      expect(image.parentElement?.previousElementSibling).toHaveClass("operation-log-suit-dot--b");
+    }
+    expect(screen.getByText("按颜色补选")).toBeVisible();
+    expect(screen.getByText(/严格模式跳过/)).toBeVisible();
+    expect(screen.getAllByText("指令卡二")).toHaveLength(2);
+  });
+
   it("opens a popover from the left status bar group and exposes settings inside it", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";

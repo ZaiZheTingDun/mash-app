@@ -16,6 +16,8 @@ pub(crate) struct CommandCodeEntry {
     pub(crate) id: u32,
     pub(crate) collection_no: u32,
     pub(crate) name: String,
+    #[serde(skip_deserializing)]
+    pub(crate) icon_path: std::path::PathBuf,
 }
 
 #[derive(Debug, Serialize)]
@@ -36,7 +38,14 @@ pub(crate) fn load_command_codes(assets: &Path, server: Server) -> CommandCodeCa
         .join(format!("command-codes-{}.json", server.dir_token()));
     let failure = match fs::read(&path) {
         Ok(bytes) => match serde_json::from_slice::<Vec<CommandCodeEntry>>(&bytes) {
-            Ok(entries) if !entries.is_empty() => return CommandCodeCatalog::Ready { entries },
+            Ok(mut entries) if !entries.is_empty() => {
+                entries.sort_by_key(|entry| entry.collection_no);
+                let icons = assets.join("icons/command-codes").join(server.dir_token());
+                for entry in &mut entries {
+                    entry.icon_path = icons.join(format!("{}.png", entry.id));
+                }
+                return CommandCodeCatalog::Ready { entries };
+            }
             Ok(_) => "目录为空".to_string(),
             Err(error) => error.to_string(),
         },
@@ -118,11 +127,29 @@ mod tests {
                 panic!("expected command-code catalog for {server:?}");
             };
             assert_eq!(entries[0].name, name);
+            assert_eq!(entries[0].icon_path, root.join("icons/command-codes").join(server.dir_token()).join("8400120.png"));
             assert!(command_code_templates(root, server, vec![]).is_none());
             let request = command_code_templates(root, server, vec![8400120, 8400120]).unwrap();
             assert!(request.directory.ends_with(server.dir_token()));
             assert_eq!(request.ids, [8400120]);
         }
+    }
+
+    #[test]
+    fn catalog_lists_codes_by_displayed_collection_number() {
+        let temp = tempfile::tempdir().unwrap();
+        let catalogs = temp.path().join("catalogs");
+        fs::create_dir(&catalogs).unwrap();
+        let rows = [212, 210, 211, 209].into_iter().enumerate().map(|(i, number)| {
+            serde_json::json!({"id": 8402120 + i * 10, "collectionNo": number, "name": "纹章"})
+        }).collect::<Vec<_>>();
+        fs::write(catalogs.join("command-codes-cn.json"), serde_json::to_vec(&rows).unwrap()).unwrap();
+
+        let CommandCodeCatalog::Ready { entries } = load_command_codes(temp.path(), Server::Cn) else {
+            panic!("expected ready catalog");
+        };
+        let numbers: Vec<_> = entries.iter().map(|entry| entry.collection_no).collect();
+        assert_eq!(numbers, [209, 210, 211, 212]);
     }
 
     #[test]

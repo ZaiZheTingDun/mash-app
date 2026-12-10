@@ -731,6 +731,7 @@ fn normalize_project_migrates_grand_rule_servant_id_to_first_matching_slot() {
         name: "旧规则".into(),
         slots: vec![
             GrandCardRuleSlotConfig {
+                command_code_id: None,
                 member_id: None,
                 slot_index: None,
                 servant_id: Some(10),
@@ -740,6 +741,7 @@ fn normalize_project_migrates_grand_rule_servant_id_to_first_matching_slot() {
                 color: "any".into(),
             },
             GrandCardRuleSlotConfig {
+                command_code_id: None,
                 member_id: None,
                 slot_index: None,
                 servant_id: Some(10),
@@ -749,6 +751,7 @@ fn normalize_project_migrates_grand_rule_servant_id_to_first_matching_slot() {
                 color: "buster".into(),
             },
             GrandCardRuleSlotConfig {
+                command_code_id: None,
                 member_id: None,
                 slot_index: None,
                 servant_id: None,
@@ -1625,6 +1628,7 @@ fn battle_result_loot_screenshot_path_uses_debug_directory_and_sortable_name() {
 #[test]
 fn effective_recognition_settings_inherit_global_without_project_override() {
     let global = RecognitionSettings {
+        command_code_mode: Default::default(),
         noble_phantasm_detection_mode: commands::settings::NoblePhantasmDetectionMode::Card,
         support_ce_threshold: 0.61,
         support_ce_full_gate_threshold: 0.41,
@@ -1664,6 +1668,7 @@ fn effective_recognition_settings_inherit_global_without_project_override() {
 #[test]
 fn effective_recognition_settings_use_project_override() {
     let global = RecognitionSettings {
+        command_code_mode: Default::default(),
         noble_phantasm_detection_mode: commands::settings::NoblePhantasmDetectionMode::Gauge,
         support_ce_threshold: 0.61,
         support_ce_full_gate_threshold: 0.41,

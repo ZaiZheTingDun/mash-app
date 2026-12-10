@@ -1,5 +1,7 @@
 """Regression tests for optional, per-slot command code recognition."""
 
+import io
+import json
 from pathlib import Path
 
 import cv2
@@ -159,3 +161,44 @@ def test_missing_gallery_recovers_and_same_version_refresh_reloads(tmp_path):
     no_gallery = cv._find_command_cards(frame, regions, [], None, include_critical_chance=False)
     assert "loadedCommandCodeIds" not in no_gallery
     assert all("commandCode" not in row for row in no_gallery["cards"])
+
+
+def test_optional_match_error_preserves_base_cards(monkeypatch, tmp_path):
+    def fail(*args):
+        raise cv2.error("unreadable template")
+
+    monkeypatch.setattr(cv, "match_command_codes", fail)
+    frame = cv2.imread(str(SCREENSHOTS / "battle_command_morgan.png"))
+    args = (frame, list(cv.DEFAULT_COMMAND_CARD_SLOTS), [], None)
+    base = cv._find_command_cards(*args, include_critical_chance=False)
+    read = cv._find_command_cards(*args, include_critical_chance=False,
+                                  command_codes=gallery(tmp_path))
+    assert read["cards"] == base["cards"]
+    assert "unreadable template" in read["commandCodeError"]
+    assert not read.get("loadedCommandCodeIds")
+
+
+def test_repl_rereads_command_code_slots_on_the_next_attack(tmp_path, monkeypatch, capsys):
+    first, second = make_icon(1), make_icon(2)
+    write_icon(tmp_path / "8400120.png", first)
+    write_icon(tmp_path / "8400140.png", second)
+    base = cv2.resize(cv2.imread(str(SCREENSHOTS / "battle_command_morgan.png")), (960, 540))
+    requests = []
+    for request_id, (slot, icon) in enumerate([(3, first), (4, second)], start=1):
+        frame = base.copy()
+        place_icon(frame, slot, icon)
+        path = tmp_path / f"attack-{request_id}.png"
+        write_icon(path, frame)
+        requests.append({
+            "cmd": "find_command_cards", "id": request_id, "imagePath": str(path),
+            "commandCodes": gallery(tmp_path), "includeCriticalChance": False,
+        })
+
+    monkeypatch.setattr(cv.sys, "stdin", io.StringIO("\n".join(map(json.dumps, requests))))
+    cv._main_repl()
+    responses = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [reply["id"] for reply in responses] == [1, 2]
+    assert [
+        {card["slot"]: card["commandCode"]["id"] for card in reply["cards"] if "commandCode" in card}
+        for reply in responses
+    ] == [{3: 8400120}, {4: 8400140}]

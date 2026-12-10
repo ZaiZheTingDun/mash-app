@@ -40,6 +40,7 @@ pub(crate) enum RuleCandidatePriority {
 
 #[derive(Clone, Copy)]
 pub(crate) struct RuleSlot {
+    pub(crate) command_code_id: Option<u32>,
     pub(crate) owner: RuleOwner,
     pub(crate) kind: RuleKind,
     pub(crate) color: RuleColor,
@@ -66,11 +67,12 @@ pub(crate) struct GrandCardRule {
 
 pub(crate) struct GrandRuleMatch {
     pub(crate) ordered: Vec<AdvancedPickCandidate>,
-    score: i64,
+    score: (usize, i64),
 }
 
 pub(crate) fn any_slot() -> RuleSlot {
     RuleSlot {
+        command_code_id: None,
         owner: RuleOwner::Any,
         kind: RuleKind::Any,
         color: RuleColor::Any,
@@ -83,6 +85,7 @@ pub(crate) fn any_slot() -> RuleSlot {
 
 pub(crate) fn slot(owner: RuleOwner, kind: RuleKind, color: RuleColor) -> RuleSlot {
     RuleSlot {
+        command_code_id: None,
         owner,
         kind,
         color,
@@ -95,6 +98,7 @@ pub(crate) fn slot(owner: RuleOwner, kind: RuleKind, color: RuleColor) -> RuleSl
 
 pub(crate) fn prioritized_any_slot(kind: RuleKind, color: RuleColor) -> RuleSlot {
     RuleSlot {
+        command_code_id: None,
         owner: RuleOwner::Any,
         kind,
         color,
@@ -209,7 +213,9 @@ pub(crate) fn custom_rule_config_to_rule(config: &GrandCardRuleConfig) -> Option
             } else {
                 RuleOwner::Any
             };
-            let rule_slot = slot(owner, kind, color);
+            let mut rule_slot = slot(owner, kind, color);
+            rule_slot.command_code_id =
+                slot_config.command_code_id.filter(|_| kind != RuleKind::Np);
             Some(if slot_config.grand_servant {
                 with_owner_priority(rule_slot, RuleOwnerPriority::MainDeputyOther)
             } else {
@@ -228,14 +234,6 @@ pub(crate) fn custom_rule_config_to_rule(config: &GrandCardRuleConfig) -> Option
     };
     rule.target_role = custom_rule_target_role(&rule);
     Some(rule)
-}
-
-pub(crate) fn custom_grand_card_rules(strategy: &GrandCardStrategy) -> Vec<GrandCardRule> {
-    strategy
-        .custom_rules
-        .iter()
-        .filter_map(custom_rule_config_to_rule)
-        .collect()
 }
 
 pub(crate) fn owner_matches(
@@ -549,7 +547,16 @@ pub(crate) fn match_grand_rule(
         {
             continue;
         }
-        let score = score_rule_match(&ordered, rule, grand_servants);
+        // A code-bearing slot always requires a command card, including a color fallback.
+        if ordered.iter().zip(&rule.slots).any(|(candidate, slot)| {
+            slot.command_code_id.is_some() && candidate.is_np
+        }) {
+            continue;
+        }
+        let exact = ordered.iter().zip(&rule.slots).filter(|(candidate, slot)| {
+            slot.command_code_id.is_some() && candidate.command_code_id == slot.command_code_id
+        }).count();
+        let score = (exact, score_rule_match(&ordered, rule, grand_servants));
         let candidate_match = GrandRuleMatch {
             ordered: ordered
                 .iter()
@@ -709,11 +716,19 @@ pub(crate) fn choose_grand_auto_picks(
     grand_servants: &[GrandServantRuntimeConfig],
     strategy: &GrandCardStrategy,
     grand_class: GrandClass,
+    code_mode: CommandCodeMode,
+    on_skip: &mut dyn FnMut(SkippedCode),
 ) -> Vec<Pick> {
     let custom = choose_with_grand_rules(
         candidates,
         grand_servants,
-        custom_grand_card_rules(strategy),
+        strategy.custom_rules.iter().enumerate().filter_map(|(i, config)| {
+            let rule = custom_rule_config_to_rule(config)?;
+            let name = if config.name.is_empty() { format!("规则 {}", i + 1) } else { config.name.clone() };
+            Some((name, rule))
+        }),
+        code_mode,
+        on_skip,
     );
     if !custom.is_empty() {
         return custom;
@@ -724,15 +739,19 @@ pub(crate) fn choose_grand_auto_picks(
 pub(crate) fn choose_with_grand_rules(
     candidates: &[AdvancedPickCandidate],
     grand_servants: &[GrandServantRuntimeConfig],
-    rules: Vec<GrandCardRule>,
+    rules: impl IntoIterator<Item = (String, GrandCardRule)>,
+    code_mode: CommandCodeMode,
+    on_skip: &mut dyn FnMut(SkippedCode),
 ) -> Vec<Pick> {
-    for rule in rules {
+    for (name, rule) in rules {
         let mut best: Option<GrandRuleMatch> = None;
         for i in 0..candidates.len() {
             for j in (i + 1)..candidates.len() {
                 for k in (j + 1)..candidates.len() {
                     let combo = vec![&candidates[i], &candidates[j], &candidates[k]];
-                    let Some(rule_match) = match_grand_rule(&combo, &rule, grand_servants) else {
+                    let Some(rule_match) =
+                        match_grand_rule(&combo, &rule, grand_servants)
+                    else {
                         continue;
                     };
                     if best
@@ -745,10 +764,32 @@ pub(crate) fn choose_with_grand_rules(
             }
         }
         if let Some(best) = best {
+            if code_mode == CommandCodeMode::Strict {
+                let mut skipped = false;
+                for (i, (candidate, slot)) in best.ordered.iter().zip(&rule.slots).enumerate() {
+                    if let Some(id) = slot.command_code_id.filter(|id| Some(*id) != candidate.command_code_id) {
+                        on_skip(SkippedCode { id, suit: candidate.color.clone(), source: format!("{name} 第 {} 手", i + 1) });
+                        skipped = true;
+                    }
+                }
+                if skipped { continue; }
+            }
             return best
                 .ordered
                 .into_iter()
-                .map(|candidate| candidate.pick)
+                .zip(&rule.slots)
+                .map(|(candidate, slot)| {
+                    let mut pick = candidate.pick;
+                    if let (Pick::Card { code_match, .. }, Some(id)) = (&mut pick, slot.command_code_id) {
+                        let outcome = if candidate.command_code_id == Some(id) {
+                            CommandCodeOutcome::Matched
+                        } else {
+                            CommandCodeOutcome::ColorFallback
+                        };
+                        *code_match = Some((id, outcome));
+                    }
+                    pick
+                })
                 .collect();
         }
     }

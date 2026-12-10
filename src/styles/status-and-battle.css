@@ -985,3 +985,20 @@
   border-radius: var(--radius-2);
   background: var(--gray-3);
 }
+
+.operation-log-command-code {
+  display: inline-flex;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.operation-log-command-code img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+.operation-log-command-code[data-outcome="colorFallback"],
+.operation-log-command-code[data-outcome="strictSkip"] {
+  filter: grayscale(1);
+  color: var(--gray-11);
+  opacity: .7;
+}

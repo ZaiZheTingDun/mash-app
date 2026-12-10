@@ -42,6 +42,8 @@ impl Runner {
                         &self.config.grand_card_strategy,
                         self.config.grand_class,
                         self.config.prefer_higher_critical_chance,
+                        self.config.command_code_mode,
+                        &mut |skip| self.emit_skipped_code(skip),
                     )
                 );
                 self.tap_picks("Attack", &picks, &cards, &party_ids)?;
@@ -241,6 +243,8 @@ impl Runner {
                                 card_strategy,
                                 self.config.grand_class,
                                 self.config.prefer_higher_critical_chance,
+                                self.config.command_code_mode,
+                                &mut |skip| self.emit_skipped_code(skip),
                             )
                         );
                         self.tap_picks("Attack", &picks, &next_cards, &startup_party_ids)?;
@@ -260,6 +264,8 @@ impl Runner {
                             card_strategy,
                             self.config.grand_class,
                             self.config.prefer_higher_critical_chance,
+                            self.config.command_code_mode,
+                            &mut |skip| self.emit_skipped_code(skip),
                         )
                     );
                     self.tap_picks("Attack", &picks, &cards, &startup_party_ids)?;
@@ -332,6 +338,8 @@ impl Runner {
                                 card_strategy,
                                 self.config.grand_class,
                                 self.config.prefer_higher_critical_chance,
+                                self.config.command_code_mode,
+                                &mut |skip| self.emit_skipped_code(skip),
                             )
                         );
                         self.tap_picks("Attack", &picks, &next_cards, &control_party_ids)?;
@@ -352,6 +360,8 @@ impl Runner {
                             card_strategy,
                             self.config.grand_class,
                             self.config.prefer_higher_critical_chance,
+                            self.config.command_code_mode,
+                            &mut |skip| self.emit_skipped_code(skip),
                         )
                     );
                     self.tap_picks("Attack", &picks, &cards, &party_ids)?;
@@ -449,6 +459,8 @@ impl Runner {
                             card_strategy,
                             self.config.grand_class,
                             self.config.prefer_higher_critical_chance,
+                            self.config.command_code_mode,
+                            &mut |skip| self.emit_skipped_code(skip),
                         )
                     );
                     self.tap_picks("Attack", &picks, &next_cards, &startup_party_ids)?;
@@ -468,6 +480,8 @@ impl Runner {
                         card_strategy,
                         self.config.grand_class,
                         self.config.prefer_higher_critical_chance,
+                        self.config.command_code_mode,
+                        &mut |skip| self.emit_skipped_code(skip),
                     )
                 );
                 self.tap_picks("Attack", &picks, &cards, &startup_party_ids)?;
@@ -571,6 +585,8 @@ impl Runner {
                             card_strategy,
                             self.config.grand_class,
                             self.config.prefer_higher_critical_chance,
+                            self.config.command_code_mode,
+                            &mut |skip| self.emit_skipped_code(skip),
                         )
                     );
                     self.tap_picks("Attack", &picks, &next_cards, &control_party_ids)?;
@@ -590,6 +606,8 @@ impl Runner {
                         card_strategy,
                         self.config.grand_class,
                         self.config.prefer_higher_critical_chance,
+                        self.config.command_code_mode,
+                        &mut |skip| self.emit_skipped_code(skip),
                     )
                 );
                 self.tap_picks("Attack", &picks, &cards, &control_party_ids)?;
@@ -618,6 +636,8 @@ impl Runner {
                     card_strategy,
                     self.config.grand_class,
                     self.config.prefer_higher_critical_chance,
+                    self.config.command_code_mode,
+                    &mut |skip| self.emit_skipped_code(skip),
                 )
             );
             self.tap_picks("Attack", &picks, &cards, &active_party_ids)?;

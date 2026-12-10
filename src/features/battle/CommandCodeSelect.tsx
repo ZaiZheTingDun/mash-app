@@ -1,0 +1,92 @@
+import { useContext, useEffect, useState } from "react";
+import { Button, Dialog, Flex, TextField } from "@radix-ui/themes";
+import { MagnifyingGlassIcon } from "@radix-ui/react-icons";
+import { convertFileSrc, invoke } from "../../tauri";
+import type { CommandCodeCatalog, CommandCodeCatalogEntry } from "../debug/debugTypes";
+import { CommandCodeCatalogRevision } from "./commandCodeCatalogRevision";
+
+function CodeIcon({ entry, revision }: { entry?: CommandCodeCatalogEntry; revision: string }) {
+  const iconUrl = entry?.iconPath ? convertFileSrc(entry.iconPath) : null;
+  const src = iconUrl && revision && !iconUrl.startsWith("data:")
+    ? iconUrl + "?v=" + encodeURIComponent(revision) : iconUrl;
+  const [failed, setFailed] = useState<string>();
+  return src && failed !== src
+    ? <img className="command-code-icon" alt="" src={src} loading="lazy" onError={() => setFailed(src)} />
+    : <svg className="command-code-seal" width="18" height="18" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M11 20H5.5A1.5 1.5 0 0 1 4 18.5v-15A1.5 1.5 0 0 1 5.5 2h10A1.5 1.5 0 0 1 17 3.5V8M7.5 6h5" />
+        <path d="m16 10 5 5.5-5 5.5-5-5.5Z" />
+        <path fill="currentColor" stroke="none" d="m16 13 1.9 2.5L16 18l-1.9-2.5Z" />
+      </svg>;
+}
+
+export function CommandCodeSelect({ value, onChange, compact = false }: {
+  value?: number | null;
+  onChange: (id: number | null) => void;
+  compact?: boolean;
+}) {
+  const revision = useContext(CommandCodeCatalogRevision);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [result, setResult] = useState<{ revision: string; catalog: CommandCodeCatalog }>();
+  const [retry, setRetry] = useState(0);
+  const load = open || value != null;
+  useEffect(() => {
+    if (!load) return;
+    let active = true;
+    const update = (catalog: CommandCodeCatalog) => {
+      if (active) setResult({ revision, catalog });
+    };
+    void invoke<CommandCodeCatalog>("get_command_codes")
+      .then(catalog => update(catalog ?? { status: "ipcError" }))
+      .catch(() => update({ status: "ipcError" }));
+    return () => { active = false; };
+  }, [revision, load, retry]);
+  const catalog = result?.revision === revision ? result.catalog : undefined;
+  const entries = catalog?.status === "ready" ? catalog.entries : [];
+  const selected = entries.find(entry => entry.id === value);
+  const label = selected?.name ?? (value != null ? `#${value}` : "选择纹章");
+  const search = query.trim().normalize("NFKC").toLowerCase();
+  const matches = entries.filter(entry => entry.name.normalize("NFKC").toLowerCase().includes(search)
+    || String(entry.collectionNo).padStart(3, "0").includes(search) || String(entry.id).includes(search));
+  const choose = (id: number | null) => {
+    onChange(id);
+    setOpen(false);
+  };
+  const handleOpenChange = (next: boolean) => {
+    if (next && catalog && catalog.status !== "ready") {
+      setResult(undefined);
+      setRetry(attempt => attempt + 1);
+    }
+    setOpen(next);
+    setQuery("");
+  };
+  return <Dialog.Root open={open} onOpenChange={handleOpenChange}>;
+    <Dialog.Trigger>
+      <button type="button" className={`command-code-trigger${compact ? " compact" : ""}`}
+        title={label} aria-label={value == null ? "选择纹章" : `更换纹章，${label}`}
+        onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+        <CodeIcon entry={selected} revision={revision} /><span>{compact && value == null ? "纹章" : label}</span>
+      </button>
+    </Dialog.Trigger>
+    <Dialog.Content maxWidth="580px" aria-describedby={undefined} onPointerDown={event => event.stopPropagation()}
+      onEscapeKeyDown={event => { event.preventDefault(); event.stopPropagation(); setOpen(false); }}
+      onKeyDown={event => event.stopPropagation()}>
+      <Dialog.Title>选择纹章</Dialog.Title>
+      <TextField.Root aria-label="搜索纹章" placeholder="按编号或名称搜索" value={query} onChange={event => setQuery(event.target.value)}>
+        <TextField.Slot><MagnifyingGlassIcon /></TextField.Slot>
+      </TextField.Root>
+      <div className="command-code-results">
+        {matches.map(entry => <button key={entry.id} type="button" aria-pressed={entry.id === value}
+          className="command-code-option" onClick={() => choose(entry.id)}>
+          <CodeIcon entry={entry} revision={revision} /><span><small>No.{entry.collectionNo}</small>{entry.name}</span>
+        </button>)}
+        {!matches.length && <p role="status">{!catalog ? "正在加载纹章…" : catalog.status !== "ready" ? "纹章目录不可用" : "没有匹配的纹章"}</p>}
+      </div>
+      <Flex justify="between" mt="3">
+        <Button type="button" variant="soft" color="gray" onClick={() => choose(null)}>不限纹章</Button>
+        <Dialog.Close><Button type="button" variant="soft">关闭</Button></Dialog.Close>
+      </Flex>
+    </Dialog.Content>
+  </Dialog.Root>;
+}

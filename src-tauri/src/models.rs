@@ -95,6 +95,12 @@ pub struct OrderChangeSelection {
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct AttackCard {
+    #[serde(
+        rename = "commandCodeId",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub command_code_id: Option<u32>,
     pub id: String,
     pub card: Option<String>,
     #[serde(rename = "memberId", default)]

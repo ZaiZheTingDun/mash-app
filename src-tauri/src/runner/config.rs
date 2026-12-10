@@ -225,6 +225,8 @@ pub struct RunConfig {
     /// Runtime threshold for optional support Grand bond icon verification.
     #[serde(default = "default_support_icon_threshold")]
     pub support_bond_icon_threshold: f64,
+    #[serde(default)]
+    pub command_code_mode: crate::commands::settings::CommandCodeMode,
     /// NP readiness detector selected from global recognition settings.
     /// Defaults to the legacy upper NP-card detector so existing users keep
     /// the same battle behavior unless they explicitly opt into the gauge path.
@@ -435,6 +437,7 @@ impl RunConfig {
             support_ce_full_gate_threshold: default_support_ce_full_gate_threshold(),
             support_mlb_icon_threshold: default_support_icon_threshold(),
             support_bond_icon_threshold: default_support_icon_threshold(),
+            command_code_mode: Default::default(),
             noble_phantasm_detection_mode: Default::default(),
             stop_on_bond_level_up: false,
             stop_on_bond_max_level: false,
@@ -654,6 +657,8 @@ pub enum ActionLogMeta {
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AttackLogMeta {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command_code: Option<CommandCodeLog>,
     pub front_servant_ids: [Option<u32>; 3],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub candidate_servant_ids: Option<Vec<u32>>,
@@ -663,6 +668,25 @@ pub struct AttackLogMeta {
     pub ready_np_slots: Option<Vec<u32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_pick: Option<AttackLogSelectedPick>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CommandCodeOutcome {
+    Matched,
+    ColorFallback,
+    StrictSkip,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandCodeLog {
+    pub id: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub outcome: CommandCodeOutcome,
+    pub icon_path: Option<std::path::PathBuf>,
+    pub suit: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
