@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { AlertDialog, Button, Checkbox, Flex, Heading, Text } from "@radix-ui/themes";
+import { ReloadIcon, TrashIcon } from "@radix-ui/react-icons";
 import { invoke } from "../../tauri";
 import { FooterNote } from "../../components/common/FooterNote";
+import { SettingsResourceAction } from "./SettingsResourceRow";
 import { SettingsRow } from "./SettingsRow";
 import { formatStorageBytes } from "./formatStorageBytes";
 import type { CleanupCategory, CleanupEstimate, CleanupResult, CleanupScope, CleanupTargets } from "../../types/storageManagement";
@@ -151,12 +153,14 @@ export function StorageCleanupPanel({ busy, setBusy, revision, onStorageChanged 
             {result && <FooterNote role="status">已清理 {result.files} 个文件，共 {formatStorageBytes(result.bytes)}。</FooterNote>}
           </Flex>
           <Flex gap="2" ml="auto">
-            <Button type="button" size="2" variant="soft" color="gray"
-              disabled={busy} onClick={() => setScanRevision((value) => value + 1)}>重新扫描</Button>
+            <SettingsResourceAction disabled={busy} onClick={() => setScanRevision((value) => value + 1)}>
+              <ReloadIcon aria-hidden />重新扫描
+            </SettingsResourceAction>
             <AlertDialog.Root>
               <AlertDialog.Trigger>
-                <Button type="button" size="2" color="red" variant="soft"
-                  disabled={busy || selections.length === 0}>清理所选数据</Button>
+                <SettingsResourceAction color="red" disabled={busy || selections.length === 0}>
+                  <TrashIcon aria-hidden />清理所选数据
+                </SettingsResourceAction>
               </AlertDialog.Trigger>
               <AlertDialog.Content maxWidth="430px">
                 <AlertDialog.Title>清理所选数据</AlertDialog.Title>
@@ -188,7 +192,9 @@ export function StorageCleanupPanel({ busy, setBusy, revision, onStorageChanged 
                 <Text size="1" color="gray">{estimate ? `可清理 ${formatStorageBytes(estimate.bytes)}` : missingSize(estimate)}</Text>
                 <AlertDialog.Root>
                   <AlertDialog.Trigger>
-                    <Button type="button" size="2" variant="soft" color="red" disabled={busy || estimate?.files === 0}>清理</Button>
+                    <SettingsResourceAction color="red" disabled={busy || estimate?.files === 0}>
+                      <TrashIcon aria-hidden />清理
+                    </SettingsResourceAction>
                   </AlertDialog.Trigger>
                   <AlertDialog.Content maxWidth="430px">
                     <AlertDialog.Title>清理旧版数据目录</AlertDialog.Title>

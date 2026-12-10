@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import { forwardRef, type ComponentProps, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { Button, Flex, Text } from "@radix-ui/themes";
 import { SettingsRow } from "./SettingsRow";
 
@@ -42,15 +42,18 @@ export function SettingsResourceRow({
   );
 }
 
-export function SettingsResourceAction(props: ComponentProps<typeof Button>) {
-  return (
-    <Button
-      type="button"
-      size="1"
-      variant="ghost"
-      color="blue"
-      className="settings-resource-action"
-      {...props}
-    />
-  );
-}
+export const SettingsResourceAction = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<typeof Button>>(
+  function SettingsResourceAction(props, ref) {
+    return (
+      <Button
+        ref={ref}
+        type="button"
+        size="1"
+        variant="ghost"
+        color="blue"
+        className="settings-resource-action"
+        {...props}
+      />
+    );
+  },
+);

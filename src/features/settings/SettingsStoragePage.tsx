@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Button, Flex, Heading, Text } from "@radix-ui/themes";
+import { Flex, Heading, Text } from "@radix-ui/themes";
+import { Pencil1Icon, ReloadIcon } from "@radix-ui/react-icons";
 import { invoke, listen } from "../../tauri";
 import { FooterNote } from "../../components/common/FooterNote";
+import { SettingsResourceAction } from "./SettingsResourceRow";
 import { SettingsRow } from "./SettingsRow";
 import { StorageCleanupPanel } from "./StorageCleanupPanel";
 import { formatStorageBytes } from "./formatStorageBytes";
@@ -106,15 +108,22 @@ export function SettingsStoragePage() {
                   help={directory?.unavailable && <Text role="alert" size="1" color="red">{directory.unavailable}</Text>}
                 >
                   <Text size="1" color="gray">当前占用 {usage}</Text>
-                  <Button type="button" size="2" variant="soft"
+                  <SettingsResourceAction
                     disabled={busy || !directory || !!directory.unavailable}
-                    onClick={() => void move(kind)}>更改位置</Button>
+                    onClick={() => void move(kind)}
+                  >
+                    <Pencil1Icon aria-hidden />更改位置
+                  </SettingsResourceAction>
                 </SettingsRow>
               </div>
             );
           })}
           {(error || storage?.assets.unavailable || storage?.captures.unavailable) && (
-            <Flex><Button type="button" size="2" variant="soft" disabled={busy} onClick={refresh}>重新检查目录</Button></Flex>
+            <Flex>
+              <SettingsResourceAction disabled={busy} onClick={refresh}>
+                <ReloadIcon aria-hidden />重新检查目录
+              </SettingsResourceAction>
+            </Flex>
           )}
           {progress ? (
             <Flex direction="column" gap="1" className="settings-resource-progress">
