@@ -31,6 +31,7 @@ function envFlag(value: string | undefined, fallback: boolean): boolean {
 }
 
 export function createFeatureToggles(env: FeatureToggleEnv, appVersion: string): FeatureToggles {
+  const debugAvailableByDefault = env.DEV || /-beta\.[1-9]\d*$/.test(appVersion);
   return {
     servantEnhancement: envFlag(
       env.VITE_FEATURE_SERVANT_ENHANCEMENT,
@@ -45,10 +46,10 @@ export function createFeatureToggles(env: FeatureToggleEnv, appVersion: string):
       true
     ),
     rankUpQuest: envFlag(env.VITE_FEATURE_RANK_UP_QUEST, true),
-    cvDebug: envFlag(env.VITE_FEATURE_CV_DEBUG, env.DEV),
+    cvDebug: envFlag(env.VITE_FEATURE_CV_DEBUG, debugAvailableByDefault),
     grandCardPriority: envFlag(env.VITE_FEATURE_GRAND_CARD_PRIORITY, env.DEV),
     turnAttackModes: envFlag(env.VITE_FEATURE_TURN_ATTACK_MODES, true),
-    settingsDebug: env.DEV || /-beta\.[1-9]\d*$/.test(appVersion),
+    settingsDebug: debugAvailableByDefault,
     tiltedStarOrbitsBackground: envFlag(env.VITE_FEATURE_TILTED_STAR_ORBITS_BACKGROUND, true),
   };
 }
