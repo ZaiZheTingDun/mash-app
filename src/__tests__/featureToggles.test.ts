@@ -41,17 +41,28 @@ describe("feature toggles", () => {
     });
   });
 
-  it("enables the application debug settings for a Beta release", () => {
+  it("enables CV debug and application debug settings for a Beta release", () => {
     expect(createFeatureToggles({ DEV: false }, "0.33.0-beta.148")).toEqual({
       ...createFeatureToggles({ DEV: false }),
+      cvDebug: true,
       settingsDebug: true,
     });
   });
 
+  it("honors an explicit CV debug opt-out in a Beta release", () => {
+    expect(createFeatureToggles({
+      DEV: false,
+      VITE_FEATURE_CV_DEBUG: "false",
+    }, "0.33.0-beta.148")).toMatchObject({ cvDebug: false, settingsDebug: true });
+  });
+
   it.each(["0.33.0-rc.1", "0.33.0-beta.0", "0.33.0-beta.1.preview"])(
-    "keeps application debug settings hidden in a release with version %s",
+    "keeps CV debug and application debug settings hidden in a release with version %s",
     (version) => {
-      expect(createFeatureToggles({ DEV: false }, version).settingsDebug).toBe(false);
+      expect(createFeatureToggles({ DEV: false }, version)).toMatchObject({
+        cvDebug: false,
+        settingsDebug: false,
+      });
     },
   );
 
