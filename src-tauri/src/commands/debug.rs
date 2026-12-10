@@ -424,7 +424,7 @@ pub fn debug_find_command_cards(
         }
     }
     let templates = crate::commands::catalog::command_code_templates(
-        &crate::paths::app_assets_dir(&app),
+        &crate::paths::app_assets_dir(&app)?,
         server,
         conditions
             .iter()

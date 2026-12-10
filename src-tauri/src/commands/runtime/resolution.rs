@@ -161,7 +161,7 @@ pub(crate) fn resolve_resource_image_path(
 
 /// Resolve the servant metadata JSON as a real file for the Python sidecar.
 pub(crate) fn resolve_servants_json_path(app: &tauri::AppHandle) -> Option<PathBuf> {
-    installed_servants_json_path(&app_assets_dir(app))
+    installed_servants_json_path(&app_assets_dir(app).ok()?)
 }
 
 fn installed_servants_json_path(assets_root: &Path) -> Option<PathBuf> {
@@ -215,7 +215,7 @@ pub(crate) fn resolve_scrcpy_jar(app: &tauri::AppHandle) -> Option<PathBuf> {
 /// Returns ``None`` if neither exists; callers should treat that as
 /// "no per-servant identification available" rather than an error.
 pub(crate) fn resolve_servant_assets_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
-    let imported = app_assets_dir(app).join("servants");
+    let imported = app_assets_dir(app).ok()?.join("servants");
     if imported.is_dir() {
         return Some(imported);
     }
@@ -241,7 +241,7 @@ pub(crate) fn resolve_servant_assets_dir(app: &tauri::AppHandle) -> Option<PathB
 /// tree. Returns `None` when neither path exists; callers fall back to
 /// the legacy behaviour (pick the first OCR match) in that case.
 pub(crate) fn resolve_ce_assets_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
-    let imported = app_assets_dir(app).join("ces");
+    let imported = app_assets_dir(app).ok()?.join("ces");
     if imported.is_dir() {
         return Some(imported);
     }
@@ -262,7 +262,7 @@ pub(crate) fn resolve_ce_assets_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
 
 /// Item metadata comes from catalog summaries; only images use asset paths.
 pub(crate) fn resolve_item_icons_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
-    let imported = app_assets_dir(app).join("icons/items");
+    let imported = app_assets_dir(app).ok()?.join("icons/items");
     if imported.is_dir() {
         return Some(imported);
     }
@@ -277,7 +277,7 @@ pub(crate) fn resolve_item_icons_dir(app: &tauri::AppHandle) -> Option<PathBuf> 
 }
 
 pub(crate) fn resolve_mystic_code_assets_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
-    let imported = app_assets_dir(app).join("mystic-codes");
+    let imported = app_assets_dir(app).ok()?.join("mystic-codes");
     if imported.is_dir() {
         return Some(imported);
     }

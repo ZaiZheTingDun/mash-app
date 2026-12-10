@@ -290,6 +290,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         .state::<DeviceOperationCoordinator>()
         .reserve(DeviceOperation::Automation(AutomationKind::Battle))?;
 
+    let asset_reader = crate::storage_management::retain_assets_for_battle(app)?;
     let started_by_mcp = matches!(start, BattleStart::Mcp { .. });
     let (mut config, project, scenes, advanced_scenes) = match start {
         BattleStart::Desktop(mut config) => {
@@ -407,6 +408,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     }
     let debug_sidecar = app.state::<debug::DebugSidecar>().0.clone();
     std::thread::spawn(move || {
+        let _asset_reader = asset_reader;
         let automation_lease = automation_lease;
         let _run_finish_guard = BattleRunFinishGuard {
             recorder: run_recorder.clone(),

@@ -130,10 +130,8 @@ pub(crate) fn migrate_legacy_app_data(current: &Path) -> Result<StartupMigration
     })
 }
 
-pub(crate) fn app_assets_dir(app: &tauri::AppHandle) -> PathBuf {
-    let dir = app_data_dir(app).join("assets");
-    fs::create_dir_all(&dir).ok();
-    dir
+pub(crate) fn app_assets_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    crate::storage_management::checked_assets_path(&app_data_dir(app))
 }
 
 pub(crate) fn projects_file_path(app: &crate::ProfileApp) -> PathBuf {

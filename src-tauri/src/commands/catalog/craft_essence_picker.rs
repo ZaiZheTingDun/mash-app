@@ -435,7 +435,7 @@ fn source(app: &crate::ProfileApp) -> Source {
         icons: resolve_item_icons_dir(app),
         #[cfg(test)]
         summaries: None,
-        version: read_asset_version(&app_assets_dir(app)).map(|record| record.version),
+        version: app_assets_dir(app).ok().and_then(|path| read_asset_version(&path)).map(|record| record.version),
     }
 }
 

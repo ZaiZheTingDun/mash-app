@@ -60,6 +60,7 @@ fn legacy_server(path: &Path) -> Option<Server> {
 
 impl HistoryStore {
     pub(crate) fn autofill_sources(&self, server: Server) -> Result<Vec<AutofillSource>, String> {
+        let _location = self.reserve_location()?;
         let (records, known) = {
             let mut inner = self.inner.lock().unwrap();
             self.load(&mut inner)?;
@@ -68,7 +69,8 @@ impl HistoryStore {
         let mut discovered = Vec::new();
         for entry in &records {
             if !known.contains_key(&entry.id) {
-                if let Some(region) = legacy_server(&self.path(&entry.id)?) {
+                let root = self.root.read().unwrap();
+                if let Some(region) = legacy_server(&record_path(&root.path, &entry.id)?) {
                     discovered.push((entry.id.clone(), region));
                 }
             }

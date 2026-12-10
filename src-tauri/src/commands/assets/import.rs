@@ -378,9 +378,9 @@ pub(crate) async fn import_asset_bundle(
     if zip_paths.iter().any(|path| !path.is_file()) {
         return Err("选择的压缩包不存在".to_string());
     }
-    let assets_root = app_assets_dir(&app);
     let manifest = assets_app_manifest(&app)?.manual_import;
     let lease = ProfileWork::reserve(&app, Resource::Assets)?;
+    let assets_root = app_assets_dir(&app)?;
     let cancel_state = cancel_state.inner().clone();
     cancel_state.assets.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {

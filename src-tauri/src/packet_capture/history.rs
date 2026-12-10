@@ -113,41 +113,87 @@ struct Inner {
 }
 
 pub(crate) struct HistoryStore {
-    root: PathBuf,
+    root: std::sync::RwLock<HistoryLocation>,
+    location: Option<crate::storage_management::CaptureLocation>,
     inner: Mutex<Inner>,
 }
 
+struct HistoryLocation {
+    path: PathBuf,
+    marker: Option<(PathBuf, String)>,
+}
+
 impl HistoryStore {
-    pub(crate) fn new(root: PathBuf) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(path: PathBuf) -> Self {
         Self {
-            root,
+            root: std::sync::RwLock::new(HistoryLocation { path, marker: None }),
+            location: None,
             inner: Mutex::default(),
         }
     }
 
+    pub(crate) fn for_profile(location: crate::storage_management::CaptureLocation) -> Self {
+        Self {
+            root: std::sync::RwLock::new(HistoryLocation { path: PathBuf::new(), marker: None }),
+            location: Some(location),
+            inner: Mutex::default(),
+        }
+    }
+
+    // A shared lease spans one history operation. Migration takes an exclusive
+    // lease and copies all histories before publishing the replacement root.
+    fn reserve_location(&self) -> Result<Option<fs::File>, String> {
+        let Some(location) = &self.location else { return Ok(None) };
+        let lease = location.reserve()?;
+        let (path, marker) = location.read()?;
+        let current = self.root.read().unwrap();
+        if current.path != path || current.marker != marker {
+            drop(current);
+            *self.root.write().unwrap() = HistoryLocation { path, marker };
+        }
+        Ok(Some(lease))
+    }
+
+    fn ensure_available(&self) -> Result<(), String> {
+        let location = self.root.read().unwrap();
+        if let Some((root, owner)) = &location.marker {
+            crate::storage_management::ensure_managed_directory(root, owner)?;
+        }
+        Ok(())
+    }
+
+    fn root_path(&self) -> PathBuf {
+        self.root.read().unwrap().path.clone()
+    }
+
     fn path(&self, id: &str) -> Result<PathBuf, String> {
-        let id = uuid::Uuid::parse_str(id).map_err(|_| "抓包记录标识无效")?;
-        Ok(self.root.join(format!("{id}.json")))
+        record_path(&self.root_path(), id)
     }
 
     fn save_index(&self, index: &HistoryIndex) -> Result<(), String> {
-        write_json_atomic(&self.root.join("index.json"), index, "抓包历史索引")
+        write_json_atomic(&self.root_path().join("index.json"), index, "抓包历史索引")
     }
 
     fn load(&self, inner: &mut Inner) -> Result<(), String> {
+        self.ensure_available()?;
         if !inner.loaded {
-            let mut index: HistoryIndex = match fs::File::open(self.root.join("index.json")) {
-                Ok(file) => serde_json::from_reader(BufReader::new(file))
-                    .map_err(|error| format!("抓包历史索引格式错误：{error}"))?,
+            let (mut index, migrate) = match fs::File::open(self.root_path().join("index.json")) {
+                Ok(file) => (
+                    serde_json::from_reader(BufReader::new(file))
+                        .map_err(|error| format!("抓包历史索引格式错误：{error}"))?,
+                    false,
+                ),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    let index = self.migrate_legacy()?;
-                    self.save_index(&index)?;
-                    index
+                    (self.migrate_legacy()?, true)
                 }
                 Err(error) => return Err(format!("读取抓包历史索引失败：{error}")),
             };
             self.validate_index(&index)?;
             sort_entries(&mut index.records);
+            if migrate {
+                self.save_index(&index)?;
+            }
             inner.seen = index.records.iter().map(|entry| entry.id.clone()).collect();
             inner.seen.extend(index.pending_deletions.iter().cloned());
             inner.index = index;
@@ -178,7 +224,7 @@ impl HistoryStore {
     /// Only older installations without an index need to parse every payload once.
     /// Do not overwrite or remove their files if any record cannot be read.
     fn migrate_legacy(&self) -> Result<HistoryIndex, String> {
-        let entries = match fs::read_dir(&self.root) {
+        let entries = match fs::read_dir(self.root_path()) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Ok(HistoryIndex::default())
@@ -236,6 +282,7 @@ impl HistoryStore {
         id: &str,
         read: impl FnOnce(&Path) -> Result<CaptureRecord, String>,
     ) -> Result<Arc<CaptureRecord>, String> {
+        let _location = self.reserve_location()?;
         let entry = {
             let mut inner = self.inner.lock().unwrap();
             self.load(&mut inner)?;
@@ -253,7 +300,10 @@ impl HistoryStore {
         };
         // Slow file I/O and parsing must not hold the index lock: users can
         // switch to another record or delete this one while it is being decoded.
-        let record = Arc::new(read(&self.path(id)?)?);
+        let record = {
+            let root = self.root.read().unwrap();
+            Arc::new(read(&record_path(&root.path, id)?)?)
+        };
         if record.entry != entry {
             return Err("抓包记录与索引不一致".into());
         }
@@ -303,7 +353,9 @@ impl HistoryStore {
     pub(crate) fn with_autofill_record<T>(
         &self, id: &str, write: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
+        let _location = self.reserve_location()?;
         let inner = self.inner.lock().map_err(|e| e.to_string())?;
+        self.ensure_available()?;
         if !inner.index.records.iter().any(|e| e.id == id) {
             return Err("抓包已删除，请切换记录并重新计算".into());
         }
@@ -319,6 +371,7 @@ impl HistoryStore {
     }
 
     pub(crate) fn sync(&self, capture: &ResponseState) -> Result<CaptureHistoryState, String> {
+        let _location = self.reserve_location()?;
         let mut inner = self.inner.lock().unwrap();
         self.load(&mut inner)?;
         if let Some(response) = &capture.response {
@@ -346,6 +399,7 @@ impl HistoryStore {
         server: crate::Server,
         imported_at: u64,
     ) -> Result<CaptureHistoryState, String> {
+        let _location = self.reserve_location()?;
         let mut inner = self.inner.lock().unwrap();
         self.load(&mut inner)?;
         let id = id.to_string();
@@ -400,6 +454,7 @@ impl HistoryStore {
     }
 
     pub(crate) fn delete(&self, id: Option<&str>) -> Result<CaptureHistoryState, String> {
+        let _location = self.reserve_location()?;
         let mut inner = self.inner.lock().unwrap();
         self.load(&mut inner)?;
         let ids: Vec<_> = inner
@@ -440,6 +495,11 @@ fn sort_entries(records: &mut [CaptureHistoryEntry]) {
             .cmp(&a.captured_at)
             .then_with(|| b.id.cmp(&a.id))
     });
+}
+
+fn record_path(root: &Path, id: &str) -> Result<PathBuf, String> {
+    let id = uuid::Uuid::parse_str(id).map_err(|_| "抓包记录标识无效")?;
+    Ok(root.join(format!("{id}.json")))
 }
 
 fn read_record(path: &Path) -> Result<CaptureRecord, String> {

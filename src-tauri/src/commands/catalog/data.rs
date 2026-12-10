@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-static ASSETS_ROOT: OnceLock<PathBuf> = OnceLock::new();
+static APP_DATA_ROOT: OnceLock<PathBuf> = OnceLock::new();
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn initialize_catalogs(assets_root: PathBuf) {
-    let _ = ASSETS_ROOT.set(assets_root);
+pub(crate) fn initialize_catalogs(app_data_root: PathBuf) {
+    let _ = APP_DATA_ROOT.set(app_data_root);
     invalidate_catalogs();
 }
 
@@ -62,8 +62,8 @@ pub(super) fn catalog_json<T: DeserializeOwned>(name: &str) -> Result<T, String>
 }
 
 fn catalogs_root() -> Result<PathBuf, String> {
-    if let Some(root) = ASSETS_ROOT.get() {
-        return Ok(root.join("catalogs"));
+    if let Some(root) = APP_DATA_ROOT.get() {
+        return Ok(crate::storage_management::checked_assets_path(root)?.join("catalogs"));
     }
     // Offline unit tests read explicit snapshots; production requires installed assets.
     #[cfg(test)]

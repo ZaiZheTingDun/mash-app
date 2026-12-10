@@ -139,7 +139,7 @@ pub(crate) fn scan_self_check_asset_group(dir: &Path) -> SelfCheckAssetGroup {
 pub(crate) fn self_check_status_for_app(app: &tauri::AppHandle) -> Result<SelfCheckStatus, String> {
     let runtime = runtime_status_for_app(app)?;
     let assets = asset_bundle_status_for_app(app)?;
-    let assets_root = app_assets_dir(app);
+    let assets_root = app_assets_dir(app)?;
     Ok(SelfCheckStatus {
         app_version: app.package_info().version.to_string(),
         cv_runtime_version: runtime
@@ -168,7 +168,7 @@ pub(crate) fn asset_bundle_status_for_app(
     app: &tauri::AppHandle,
 ) -> Result<AssetBundleStatus, String> {
     let app_manifest = assets_app_manifest(app)?;
-    let assets_root = app_assets_dir(app);
+    let assets_root = app_assets_dir(app)?;
     Ok(asset_bundle_status_from_root(&assets_root, &app_manifest))
 }
 
