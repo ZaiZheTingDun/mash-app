@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Pencil1Icon, TrashIcon } from "@radix-ui/react-icons";
-import { AlertDialog, Box, Button, Dialog, Flex, Heading, IconButton, Select, Text, TextField } from "@radix-ui/themes";
+import { AlertDialog, Box, Button, Dialog, Flex, Heading, IconButton, Text, TextField } from "@radix-ui/themes";
+import { FooterNote } from "../../components/common/FooterNote";
+import { SettingsResourceAction } from "./SettingsResourceRow";
+import { MashSelect } from "../../components/common/MashSelect";
 import { AddRowTrigger } from "../../components/common/AddRowTrigger";
 import { invoke, listen } from "../../tauri";
 import type { Profile } from "../../types/profile";
@@ -120,8 +123,8 @@ export function SettingsProfilesPage() {
                   <form onSubmit={submit}>
                     <Box flexGrow="1" minWidth="0">{nameField}</Box>
                     <Flex gap="3" flexShrink="0">
-                      <Button type="submit" size="1" variant="ghost" className="settings-data-action" disabled={saving}>保存</Button>
-                      <Button type="button" size="1" variant="ghost" className="settings-data-action" disabled={saving} onClick={() => edit(null)}>取消</Button>
+                      <SettingsResourceAction type="submit" disabled={saving}>保存</SettingsResourceAction>
+                      <SettingsResourceAction disabled={saving} onClick={() => edit(null)}>取消</SettingsResourceAction>
                     </Flex>
                   </form>
                 </Flex>
@@ -177,14 +180,11 @@ export function SettingsProfilesPage() {
             <form onSubmit={submit}>
               <Flex direction="column" gap="3">
                 {nameField}
-                <Select.Root value={draft.server} disabled={saving} onValueChange={(server: Server) => setDraft({ ...draft, server })}>
-                  <Select.Trigger aria-label="区服" />
-                  <Select.Content>
-                    {SERVERS.map((server) => (
-                      <Select.Item key={server} value={server}>{SERVER_LABELS[server]}</Select.Item>
-                    ))}
-                  </Select.Content>
-                </Select.Root>
+                <MashSelect label="区服" value={draft.server} disabled={saving} onValueChange={(server: Server) => setDraft({ ...draft, server })}>
+                  {SERVERS.map((server) => (
+                    <MashSelect.Item key={server} value={server}>{SERVER_LABELS[server]}</MashSelect.Item>
+                  ))}
+                </MashSelect>
                 {feedback}
                 <Flex gap="2" justify="end">
                   <Dialog.Close>
@@ -227,7 +227,7 @@ export function SettingsProfilesPage() {
           </AlertDialog.Content>
         )}
       </AlertDialog.Root>
-      {(!draft || draft.kind === "rename") && feedback}
+      {(!draft || draft.kind === "rename") && error && <FooterNote role="alert">{error}</FooterNote>}
     </Flex>
   );
 }

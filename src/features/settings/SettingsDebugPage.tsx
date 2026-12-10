@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Flex, Select, Switch, Text } from "@radix-ui/themes";
+import { Flex, Text } from "@radix-ui/themes";
+import { DiamondSwitch } from "../../components/common/DiamondSwitch";
+import { MashSelect } from "../../components/common/MashSelect";
 import { FooterNote } from "../../components/common/FooterNote";
 import { invoke } from "../../tauri";
 import type { DebugSettings, ImageRecognitionDebugMode } from "../../types/debug";
@@ -202,20 +204,17 @@ export function SettingsDebugPage({ active }: { active: boolean }) {
             </Text>
           </Flex>
 
-          <Select.Root
+          <MashSelect label="图像识别调试"
             value={settings.imageRecognitionDebugMode}
             onValueChange={(value) =>
               void saveImageRecognitionDebugMode(value as ImageRecognitionDebugMode)
             }
             disabled={loading || saving}
           >
-            <Select.Trigger aria-label="图像识别调试" className="recognition-mode-select" />
-            <Select.Content>
-              <Select.Item value="enabled">打开</Select.Item>
-              <Select.Item value="shadow">影子模式</Select.Item>
-              <Select.Item value="disabled">关闭</Select.Item>
-            </Select.Content>
-          </Select.Root>
+            <MashSelect.Item value="enabled">打开</MashSelect.Item>
+            <MashSelect.Item value="shadow">影子模式</MashSelect.Item>
+            <MashSelect.Item value="disabled">关闭</MashSelect.Item>
+          </MashSelect>
         </Flex>
 
         <Flex align="start" justify="between" gap="4" wrap="wrap" className="basic-setting-row">
@@ -225,20 +224,17 @@ export function SettingsDebugPage({ active }: { active: boolean }) {
               打开后用 CNN-CTC 读取战斗场次和点击攻击前的宝具条；影子模式记录新旧结果，不一致时停止自动化。
             </Text>
           </Flex>
-          <Select.Root
+          <MashSelect label="完整数字识别调试"
             value={settings.sequenceRecognitionDebugMode}
             onValueChange={(value) =>
               void saveSequenceRecognitionDebugMode(value as ImageRecognitionDebugMode)
             }
             disabled={loading || saving}
           >
-            <Select.Trigger aria-label="完整数字识别调试" className="recognition-mode-select" />
-            <Select.Content>
-              <Select.Item value="enabled">打开</Select.Item>
-              <Select.Item value="shadow">影子模式</Select.Item>
-              <Select.Item value="disabled">关闭</Select.Item>
-            </Select.Content>
-          </Select.Root>
+            <MashSelect.Item value="enabled">打开</MashSelect.Item>
+            <MashSelect.Item value="shadow">影子模式</MashSelect.Item>
+            <MashSelect.Item value="disabled">关闭</MashSelect.Item>
+          </MashSelect>
         </Flex>
 
         <Flex align="start" justify="between" gap="4" wrap="wrap" className="basic-setting-row">
@@ -251,7 +247,7 @@ export function SettingsDebugPage({ active }: { active: boolean }) {
             </Text>
           </Flex>
 
-          <Switch
+          <DiamondSwitch
             checked={settings.autoCaptureBattleBeforeAttack}
             onCheckedChange={(value) => void saveAutoCaptureBattleBeforeAttack(value)}
             disabled={loading || saving}
@@ -269,7 +265,7 @@ export function SettingsDebugPage({ active }: { active: boolean }) {
             </Text>
           </Flex>
 
-          <Switch
+          <DiamondSwitch
             checked={settings.autoCaptureBattleResultLoot}
             onCheckedChange={(value) => void saveAutoCaptureBattleResultLoot(value)}
             disabled={loading || saving}
@@ -287,7 +283,7 @@ export function SettingsDebugPage({ active }: { active: boolean }) {
             </Text>
           </Flex>
 
-          <Switch
+          <DiamondSwitch
             checked={settings.autoCaptureSkillUseProbe}
             onCheckedChange={(value) => void saveAutoCaptureSkillUseProbe(value)}
             disabled={loading || saving}
@@ -305,7 +301,7 @@ export function SettingsDebugPage({ active }: { active: boolean }) {
             </Text>
           </Flex>
 
-          <Switch
+          <DiamondSwitch
             checked={settings.autoCaptureUnrecognizedCriticalChance}
             onCheckedChange={(value) => void saveAutoCaptureUnrecognizedCriticalChance(value)}
             disabled={loading || saving}
@@ -323,7 +319,7 @@ export function SettingsDebugPage({ active }: { active: boolean }) {
             </Text>
           </Flex>
 
-          <Switch
+          <DiamondSwitch
             checked={settings.simulateStuckAttackSelection}
             onCheckedChange={(value) => void saveSimulateStuckAttackSelection(value)}
             disabled={loading || saving}
@@ -333,19 +329,13 @@ export function SettingsDebugPage({ active }: { active: boolean }) {
 
         <Flex align="center" gap="2">
           {(loading || saving) && (
-            <Text size="1" color="gray">
-              {saving ? "保存中…" : "加载中…"}
-            </Text>
+            <FooterNote role="status">{saving ? "保存中…" : "加载中…"}</FooterNote>
           )}
           {savedMessage && !loading && !saving && (
-            <Text size="1" color="green">
-              {savedMessage}
-            </Text>
+            <FooterNote role="status">{savedMessage}</FooterNote>
           )}
           {error && !loading && !saving && (
-            <Text size="1" color="red">
-              {error}
-            </Text>
+            <FooterNote role="alert">{error}</FooterNote>
           )}
         </Flex>
       </Flex>

@@ -2,7 +2,10 @@
 
 ## UI Rules
 
-- Prefer Radix Themes components and props for common UI: `Button`, `IconButton`, `Card`, `Dialog`, `Select`, `DropdownMenu`, `Tabs`, `TextField`, `Checkbox`, `Switch`, and layout primitives. Add custom CSS only when Radix cannot express the required shape or spacing.
+- Use [MashSelect and MashSelect.Item](components/common/MashSelect.tsx) by default for single-value dropdowns. Supply a descriptive label and pass selection state and change handlers through to the component. Use `DropdownMenu` for menus of actions.
+- Choose the Mash button for the action. Default to [SettingsResourceAction](features/settings/SettingsResourceRow.tsx) for compact setting-row actions, [AddRowTrigger](components/common/AddRowTrigger.tsx) for adding a row, and [TaskActionButton](components/common/TaskActionButton.tsx) or [TaskSecondaryActionButton](components/common/TaskSecondaryActionButton.tsx) for task controls. Use Radix `Button` or `IconButton` for other actions, preserving form submission, dialog behavior, and accessible names.
+- Use [DiamondSwitch](components/common/DiamondSwitch.tsx) by default for an on/off setting. Use [FooterNote](components/common/FooterNote.tsx) for messages at the bottom of a page or section. Its default role is `note` for guidance. Use `status` for progress or success and `alert` for errors. Keep field-specific feedback with its control.
+- Prefer Radix Themes components and props for other common UI, including `Card`, `Dialog`, `Tabs`, `TextField`, `Checkbox`, and layout primitives. Add custom CSS only when Radix cannot express the required shape or spacing.
 - For selectable option cards, reuse `OptionCardRadioGroup` instead of hand-rolling a `RadioGroup` plus clickable card shell. `onSelect` is only for related state initialization; the component must still commit the selected `value` through `onValueChange`.
 - For battle-page section titles, reuse `SectionHeading` instead of duplicating the `.battle-section-heading` wrapper.
 - Use Radix theme tokens in `src/styles/` (`var(--gray-*)`, `var(--blue-*)`, `var(--radius-*)`) instead of hard-coded colors. Any custom color should support both light and dark mode through CSS variables. Large feature styles should be split under a feature subdirectory with an `index.css` aggregator.

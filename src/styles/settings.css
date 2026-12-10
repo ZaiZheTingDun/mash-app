@@ -450,10 +450,11 @@
   min-height: 32px;
 }
 
-.settings-basic .recognition-mode-select {
+:is(.mash-select.rt-SelectTrigger, .settings-basic .recognition-mode-select) {
   box-sizing: border-box;
   width: 210px;
-  flex-basis: 210px;
+  flex-basis: auto;
+  max-width: 100%;
   height: 32px;
   padding: 0 0 8px;
   border: 0;
@@ -465,7 +466,7 @@
   color: var(--gray-12);
 }
 
-.settings-basic .recognition-mode-select::after {
+:is(.mash-select.rt-SelectTrigger, .settings-basic .recognition-mode-select)::after {
   content: "";
   position: absolute;
   right: -2px;
@@ -477,11 +478,11 @@
   background: var(--settings-page-bg, var(--gray-1));
 }
 
-.settings-basic .recognition-mode-select .rt-SelectIcon {
+:is(.mash-select.rt-SelectTrigger, .settings-basic .recognition-mode-select) .rt-SelectIcon {
   color: var(--blue-9);
 }
 
-.settings-basic .recognition-mode-select:focus-visible {
+:is(.mash-select.rt-SelectTrigger, .settings-basic .recognition-mode-select):focus-visible {
   outline: 2px solid var(--blue-8);
   outline-offset: 3px;
 }
@@ -502,27 +503,6 @@
 .settings-select-menu .rt-SelectItem[data-highlighted] {
   background: var(--blue-a3);
   color: var(--blue-11);
-}
-
-.settings-basic .settings-folder-action,
-.settings-basic .settings-reset-action,
-.settings-basic .settings-data-action {
-  margin: 0;
-  padding: 0;
-  color: var(--blue-11);
-  font-size: 10px;
-  white-space: nowrap;
-}
-
-.settings-basic .settings-reset-action,
-.settings-basic .settings-data-action {
-  box-shadow: none;
-  background: transparent;
-}
-
-.settings-basic .settings-reset-action:disabled,
-.settings-basic .settings-data-action:disabled {
-  color: var(--gray-8);
 }
 
 .settings-basic .settings-storage-cleanup-categories .basic-setting-row {
@@ -618,10 +598,10 @@
     gap: 16px;
   }
 
-  .settings-basic .recognition-mode-select {
+  :is(.mash-select.rt-SelectTrigger, .settings-basic .recognition-mode-select) {
     box-sizing: border-box;
     width: 180px;
-    flex-basis: 180px;
+    flex-basis: auto;
   }
 
   .settings-basic .basic-setting-control {
@@ -659,7 +639,7 @@
     justify-content: flex-start;
   }
 
-  .settings-basic .recognition-mode-select {
+  :is(.mash-select.rt-SelectTrigger, .settings-basic .recognition-mode-select) {
     box-sizing: border-box;
     width: 100%;
     flex-basis: auto;
