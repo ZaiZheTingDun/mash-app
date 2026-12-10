@@ -39,10 +39,16 @@ interface CleanupScan {
   error?: string;
 }
 
+interface CleanupConfirmation {
+  selections: { category: CleanupCategory; fingerprint?: string }[];
+  totals: { files: number; bytes: number } | null;
+}
+
 export function StorageCleanupPanel({ busy, setBusy, revision, onStorageChanged }: StorageCleanupPanelProps) {
   const [scanRevision, setScanRevision] = useState(0);
   const [scan, setScan] = useState<CleanupScan | null>(null);
   const [selected, setSelected] = useState<CleanupCategory[]>([]);
+  const [confirmation, setConfirmation] = useState<CleanupConfirmation | null>(null);
   const [result, setResult] = useState<CleanupResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const scanKey = `${revision}:${scanRevision}`;
@@ -101,12 +107,17 @@ export function StorageCleanupPanel({ busy, setBusy, revision, onStorageChanged 
     }
   }
 
-  async function clean() {
-    const next = await invoke<CleanupResult>("clean_storage", {
+  function openConfirmation(open: boolean) {
+    setConfirmation(open ? {
       selections: selections.map(({ category, estimate }) => (
         estimate ? { category, fingerprint: estimate.fingerprint } : { category }
       )),
-    });
+      totals,
+    } : null);
+  }
+
+  async function clean(confirmed: CleanupConfirmation) {
+    const next = await invoke<CleanupResult>("clean_storage", { selections: confirmed.selections });
     setResult(next);
     onStorageChanged();
   }
@@ -156,7 +167,7 @@ export function StorageCleanupPanel({ busy, setBusy, revision, onStorageChanged 
             <SettingsResourceAction disabled={busy} onClick={() => setScanRevision((value) => value + 1)}>
               <ReloadIcon aria-hidden />重新扫描
             </SettingsResourceAction>
-            <AlertDialog.Root>
+            <AlertDialog.Root open={confirmation !== null} onOpenChange={openConfirmation}>
               <AlertDialog.Trigger>
                 <SettingsResourceAction color="red" disabled={busy || selections.length === 0}>
                   <TrashIcon aria-hidden />清理所选数据
@@ -165,14 +176,17 @@ export function StorageCleanupPanel({ busy, setBusy, revision, onStorageChanged 
               <AlertDialog.Content maxWidth="430px">
                 <AlertDialog.Title>清理所选数据</AlertDialog.Title>
                 <AlertDialog.Description size="2">
-                  {totals ? `将删除 ${totals.files} 个文件，预计释放 ${formatStorageBytes(totals.bytes)}。`
+                  {confirmation?.totals
+                    ? `将删除 ${confirmation.totals.files} 个文件，预计释放 ${formatStorageBytes(confirmation.totals.bytes)}。`
                     : "将清理所选类别中符合条件的文件。"}
                   删除后无法从 Mash 恢复。
                 </AlertDialog.Description>
                 <Flex justify="end" gap="2" mt="4">
                   <AlertDialog.Cancel><Button variant="soft" color="gray">取消</Button></AlertDialog.Cancel>
                   <AlertDialog.Action>
-                    <Button color="red" disabled={busy || selections.length === 0} onClick={() => void run(clean)}>确认清理</Button>
+                    <Button color="red" disabled={busy || !confirmation} onClick={() => {
+                      if (confirmation) void run(() => clean(confirmation));
+                    }}>确认清理</Button>
                   </AlertDialog.Action>
                 </Flex>
               </AlertDialog.Content>

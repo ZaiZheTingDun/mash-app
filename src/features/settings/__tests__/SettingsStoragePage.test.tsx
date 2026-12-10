@@ -159,6 +159,49 @@ describe("storage management", () => {
     expect(cleanup.queryByRole("checkbox", { name: "历史调试截图" })).not.toBeInTheDocument();
   });
 
+  it("uses the categories and fingerprint already confirmed when another account triggers a rescan", async () => {
+    let broadcast!: (event: Event<unknown>) => void;
+    let scans = 0;
+    vi.mocked(listen).mockImplementation(async (event, handler) => {
+      if (event === "storage-directories-changed") broadcast = handler;
+      return () => {};
+    });
+    vi.mocked(invoke).mockClear().mockImplementation(async (command, args) => {
+      if (command === "get_storage_directories") return original;
+      if (command === "list_storage_cleanup") {
+        scans++;
+        return { ...empty, groups: [ordinary, photos] };
+      }
+      if (command === "preview_storage_cleanup") {
+        const { target } = args as { target: CleanupScope };
+        return target.kind === "category" && target.category === "screenshots"
+          ? { ...photos, fingerprint: scans === 1 ? "photos" : "different-photos" }
+          : ordinary;
+      }
+      if (command === "clean_storage") return { files: 3, bytes: 4096, warnings: [] };
+      throw new Error(command);
+    });
+
+    renderWithTheme(<SettingsStoragePage />);
+    const cleanup = within(screen.getByRole("region", { name: "清理数据" }));
+    expect(await cleanup.findByText("3 个文件 · 4 KiB")).toBeInTheDocument();
+    fireEvent.click(cleanup.getByRole("checkbox", { name: "旧版 CV 运行库" }));
+    fireEvent.click(cleanup.getByRole("checkbox", { name: "历史调试截图" }));
+    fireEvent.click(cleanup.getByRole("button", { name: "清理所选数据" }));
+    const dialog = within(screen.getByRole("alertdialog", { name: "清理所选数据" }));
+    expect(dialog.getByText(/将删除 3 个文件/)).toBeInTheDocument();
+
+    act(() => broadcast({ event: "storage-directories-changed", id: 1, payload: undefined }));
+    expect(await cleanup.findByText("已选 2 个文件，预计释放 2 KiB")).toBeInTheDocument();
+    expect(dialog.getByText(/将删除 3 个文件/)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: "确认清理" }));
+
+    expect(await cleanup.findByText("已清理 3 个文件，共 4 KiB。")).toBeInTheDocument();
+    expect(invoke).toHaveBeenCalledWith("clean_storage", {
+      selections: [{ category: "screenshots", fingerprint: "photos" }],
+    });
+  });
+
   it.each(["pending", "failed"])("can clean a category while its size is %s", async (estimateState) => {
     let cleaned = false;
     vi.mocked(invoke).mockClear().mockImplementation(async (command, args) => {
