@@ -17,6 +17,7 @@ from mash_cv.sequence_classifier import (
     SequencePrediction,
 )
 
+from . import STREAM_TEST_SIZES
 
 SCREENSHOTS = Path(__file__).parent / "test_data" / "screenshots"
 
@@ -278,3 +279,71 @@ def test_sequence_np_does_not_run_on_attack_card_read(monkeypatch, np_templates)
         image, list(mash_cv.DEFAULT_NP_GAUGE_DIGIT_REGIONS)
     )
     assert len(result["slots"]) == 3
+
+
+@pytest.mark.parametrize("size", STREAM_TEST_SIZES)
+@pytest.mark.parametrize(("filename", "expected"), [
+    ("jp_np_20_80_140_896.png", ["20", "80", "140"]),
+    ("jp_np_0_10_120_896.png", ["0", "10", "120"]),
+    ("jp_np_20_200_40_720.png", ["20", "200", "40"]),
+    ("jp_np_20_80_140_904.png", ["20", "80", "140"]),
+    ("battle_np_gauge_cn_120_60_90.jpg", [None, "60", "90"]),
+])
+def test_np_gauge_stream_sizes(np_templates, filename, expected, size):
+    # JP decoded crops and a CN diagnostic JPEG. The JPEG's first slot
+    # already needs the independent hundreds fallback at native 1080p.
+    directory = SCREENSHOTS if filename.endswith(".jpg") else SCREENSHOTS.parent / "stream"
+    image = cv2.imread(str(directory / filename))
+    frame = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    slots = mash_cv._find_noble_phantasms(
+        frame, list(mash_cv.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
+    )["slots"]
+    assert [s["gaugeSequenceValue"] if s["gaugeSequenceAccepted"] else None for s in slots] == expected
+    assert [s["gaugeHundredsVisible"] for s in slots] == [
+        value is None or int(value) >= 100 for value in expected
+    ]
+
+
+@pytest.mark.parametrize("size", STREAM_TEST_SIZES)
+def test_np_gauge_digits_align_with_full_frame_reference(size):
+    image = cv2.imread(str(SCREENSHOTS.parent / "stream/jp_np_20_80_140_896.png"))
+    frame = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    reference = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_CUBIC)
+    for region in BATTLE_SEQUENCE_REGIONS["np_gauge"]:
+        digits = mash_cv._crop_aligned_reference_region(frame, region)
+        x, y = round(region["x"] * 1920), round(region["y"] * 1080)
+        right = round((region["x"] + region["w"]) * 1920)
+        bottom = round((region["y"] + region["h"]) * 1080)
+        assert digits.shape == reference[y:bottom, x:right].shape
+        # Fractional resampling may change intensities, but not the nearest pixel.
+        search = reference[y - 1:bottom + 1, x - 1:right + 1]
+        scores = cv2.matchTemplate(search, digits, cv2.TM_SQDIFF)
+        assert cv2.minMaxLoc(scores)[2] == (1, 1)
+
+
+def test_native_720p_eighty_preserves_tens(np_templates):
+    image = cv2.imread(str(SCREENSHOTS.parent / "stream/jp_np_20_80_40_720.png"))
+    slots = mash_cv._find_noble_phantasms(
+        image, list(mash_cv.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
+    )["slots"]
+    assert [slot["gaugeSequenceValue"] for slot in slots] == ["20", "80", "40"]
+    assert all(slot["gaugeSequenceAccepted"] for slot in slots), [
+        (slot["gaugeSequenceValue"], slot["gaugeSequenceConfidence"]) for slot in slots
+    ]
+
+
+@pytest.mark.parametrize(("first", "retry", "expected"), [
+    ("80", SequencePrediction("80", 0.66, True), True),
+    ("80", SequencePrediction("80", 0.64, False), False),
+    ("80", SequencePrediction("60", 0.99, True), False),
+    ("80", SequencePrediction("180", 0.99, True), False),
+    ("180", SequencePrediction("180", 0.99, True), False),
+    ("0", SequencePrediction("0", 0.99, True), False),
+])
+def test_low_resolution_np_requires_confident_agreement_on_retry(monkeypatch, first, retry, expected):
+    image = cv2.imread(str(SCREENSHOTS.parent / "stream/jp_np_20_80_40_720.png"))
+    rejected = SequencePrediction(first, 0.649, False)
+    readings = iter([rejected, retry])
+    monkeypatch.setattr(get_sequence_classifier(), "predict", lambda _crop: next(readings))
+    result = mash_cv._predict_np_gauge_sequence(image, BATTLE_SEQUENCE_REGIONS["np_gauge"][1])
+    assert result == (retry if expected else rejected)

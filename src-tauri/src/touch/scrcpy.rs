@@ -147,6 +147,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn encoder_rounding_projects_taps_and_swipes_into_the_current_video() {
+        let screen = (1600, 900);
+        let center = (800, 450);
+        let tap = gesture_events(center, center, screen, (1600, 896), 0, 40).unwrap();
+        assert!(tap.iter().all(|e| (e.x, e.y) == (800, 448)));
+        for video in [(1280, 720), (1920, 1080), (1600, 904)] {
+            let swipe = gesture_events(center, (400, 225), screen, video, 200, 0).unwrap();
+            let start = &swipe[0];
+            let end = swipe.last().unwrap();
+            assert_eq!((start.x, start.y), (video.0 / 2, video.1 / 2));
+            assert_eq!((end.x, end.y), (video.0 / 4, video.1 / 4));
+        }
+    }
+
+    #[test]
     fn swipe_scales_to_video_and_holds_before_releasing() {
         let events = gesture_events(
             (200, 800),

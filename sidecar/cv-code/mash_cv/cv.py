@@ -181,6 +181,8 @@ def _set_sequence_recognition_mode(mode: str) -> dict:
     return {"ok": True, "mode": normalized}
 
 DEFAULT_REGION = {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+DIGIT_REFERENCE_WIDTH = 1920
+DIGIT_REFERENCE_HEIGHT = 1080
 
 RANK_UP_QUEST_ROW_TEMPLATE = "rank-up-quest/text_rank_up_quest_anchor"
 RANK_UP_QUEST_COST_TEMPLATE = "rank-up-quest/text_cost"
@@ -2374,6 +2376,12 @@ def _classify_digit_glyph(glyph: np.ndarray, refs: list[tuple[int, np.ndarray]])
     return best_digit, best_score
 
 
+def _needs_low_resolution_compensation(frame_shape: tuple[int, int]) -> bool:
+    """Rust checks stream eligibility. Here we only select the CV calibration."""
+    height, width = frame_shape
+    return 720 <= height < DIGIT_REFERENCE_HEIGHT and width >= 1280
+
+
 def _read_level_digits(
     img: np.ndarray,
     region: dict,
@@ -2438,6 +2446,17 @@ def _read_level_digits(
     if roi.size == 0:
         return _wrap(False, fail="empty_region")
 
+    if _needs_low_resolution_compensation(img.shape[:2]):
+        # Component limits and digit masks were calibrated on 1080p glyphs.
+        # Keep the original normalized origin and extent for diagnostics.
+        size = (
+            max(1, round(rw * DIGIT_REFERENCE_WIDTH / w)),
+            max(1, round(rh * DIGIT_REFERENCE_HEIGHT / h)),
+        )
+        roi = cv2.resize(roi, size, interpolation=cv2.INTER_CUBIC)
+    crop_h, crop_w = roi.shape[:2]
+    source_per_x, source_per_y = rw / crop_w, rh / crop_h
+
     gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
     mask = cv2.inRange(gray, int(bright_threshold), 255)
     count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(mask, 8)
@@ -2447,19 +2466,20 @@ def _read_level_digits(
         x, y, cw, ch, area = [int(v) for v in stats[idx]]
         if area < LEVEL_DIGIT_MIN_COMPONENT_AREA:
             continue
-        if cw < 8 or cw > max(48, int(rw * 0.25)):
+        if cw < 8 or cw > max(48, int(crop_w * 0.25)):
             continue
-        if ch < 24 or ch > max(72, int(rh * 0.9)):
+        if ch < 24 or ch > max(72, int(crop_h * 0.9)):
             continue
         # Slash fragments are much thinner and score poorly against all digit
         # refs; keep them in diagnostics but not in the digit stream.
         glyph = mask[y : y + ch, x : x + cw]
         digit, score = _classify_digit_glyph(glyph, refs)
+        digit_region = _norm_rect_from_px(
+            rx + x * source_per_x, ry + y * source_per_y,
+            cw * source_per_x, ch * source_per_y, w, h,
+        )
         comp = {
-            "x": (rx + x) / w,
-            "y": (ry + y) / h,
-            "w": cw / w,
-            "h": ch / h,
+            **digit_region,
             "area": area,
             "digit": digit,
             "score": float(score),
@@ -2475,12 +2495,7 @@ def _read_level_digits(
                 "y": y,
                 "w": cw,
                 "h": ch,
-                "region": {
-                    "x": (rx + x) / w,
-                    "y": (ry + y) / h,
-                    "w": cw / w,
-                    "h": ch / h,
-                },
+                "region": digit_region,
             }
         )
 
@@ -4358,6 +4373,49 @@ def _predict_sequence_in_region(img: np.ndarray, region: dict) -> SequencePredic
     return get_sequence_classifier().predict(img[y:bottom, x:right])
 
 
+_CUBIC_RADIUS = 2
+_ORIGIN_SEARCH_PIXELS = 16
+
+
+def _aligned_crop_origin(start: int, scale: float) -> int:
+    # Keep cubic interpolation neighbors and minimize the output pixel offset.
+    last = max(0, int(start / scale) - _CUBIC_RADIUS)
+    origins = range(last, max(-1, last - _ORIGIN_SEARCH_PIXELS), -1)
+    return min(origins, key=lambda x: abs(x * scale - round(x * scale)))
+
+
+def _crop_aligned_reference_region(img: np.ndarray, region: dict) -> np.ndarray:
+    """Approximate resizing the full frame to 1080p before cropping the digits."""
+    height, width = img.shape[:2]
+    sx, sy = DIGIT_REFERENCE_WIDTH / width, DIGIT_REFERENCE_HEIGHT / height
+    x = round(region["x"] * DIGIT_REFERENCE_WIDTH)
+    y = round(region["y"] * DIGIT_REFERENCE_HEIGHT)
+    right = round((region["x"] + region["w"]) * DIGIT_REFERENCE_WIDTH)
+    bottom = round((region["y"] + region["h"]) * DIGIT_REFERENCE_HEIGHT)
+    left, top = _aligned_crop_origin(x, sx), _aligned_crop_origin(y, sy)
+    # Include the full cubic kernel beyond the rounded bottom/right edges.
+    padding = 2 * _CUBIC_RADIUS
+    patch = img[top:int(bottom / sy) + padding, left:int(right / sx) + padding]
+    scaled = cv2.resize(patch, None, fx=sx, fy=sy, interpolation=cv2.INTER_CUBIC)
+    dx, dy = round(left * sx), round(top * sy)
+    return scaled[y - dy:bottom - dy, x - dx:right - dx]
+
+
+def _predict_np_gauge_sequence(img: np.ndarray, region: dict) -> SequencePrediction:
+    if not _needs_low_resolution_compensation(img.shape[:2]):
+        return _predict_sequence_in_region(img, region)
+    digits = _crop_aligned_reference_region(img, region)
+    classifier = get_sequence_classifier()
+    prediction = classifier.predict(digits)
+    # A two-digit reading can straddle the confidence threshold across platforms.
+    # A tighter left margin may confirm it, but must never change its value.
+    if not prediction.accepted and len(prediction.value) == 2:
+        retry = classifier.predict(digits[:, 1:])
+        if retry.accepted and retry.value == prediction.value:
+            return retry
+    return prediction
+
+
 def _model_digit_label(prediction: DigitPrediction) -> str:
     return str(prediction.digit) if prediction.digit is not None else "未识别"
 
@@ -4569,7 +4627,7 @@ def _find_noble_phantasms(
         gauge_count = min(len(measurements), len(gauge_regions))
         try:
             gauge_sequences = [
-                _predict_sequence_in_region(img, region)
+                _predict_np_gauge_sequence(img, region)
                 for region in BATTLE_SEQUENCE_REGIONS["np_gauge"][:gauge_count]
             ]
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
@@ -5876,13 +5934,15 @@ def _pick_score_anchor_for_row(
 
 
 def _pick_confirm_button_anchor_for_row(
-    anchors: list[dict], row_region: dict
+    anchors: list[dict], row_region: dict, frame_shape: tuple[int, int]
 ) -> Optional[dict]:
     if not anchors:
         return None
     expected_y = float(row_region["y"]) - SUPPORT_CONFIRM_BUTTON_TO_ROW_TOP_DY
     best: Optional[dict] = None
     best_dist = SUPPORT_CONFIRM_BUTTON_ROW_MATCH_TOLERANCE
+    if _needs_low_resolution_compensation(frame_shape):
+        best_dist += 0.5 / frame_shape[0]  # Button origin rounds to a whole pixel.
     for anchor in anchors:
         dist = abs(float(anchor["y"]) - expected_y)
         if dist <= best_dist:
@@ -6340,7 +6400,7 @@ def _support_find_skill_slots(img: np.ndarray, row_region: dict) -> list[dict]:
     coordinates.
     """
     anchors = _support_find_confirm_button_anchors(img)
-    row_anchor = _pick_confirm_button_anchor_for_row(anchors, row_region)
+    row_anchor = _pick_confirm_button_anchor_for_row(anchors, row_region, img.shape[:2])
     if row_anchor is None:
         return []
     anchor = _support_score_anchor_from_row_anchor(row_anchor)
@@ -6353,17 +6413,14 @@ def _support_attach_score_anchors(
     rows: list[dict],
     anchors: Optional[list[dict]] = None,
 ) -> None:
-    # Public row anchors are deliberately stricter than the internal skill
-    # anchors: a row is considered complete for Grand-support CE matching
-    # only when its "助战编队确认" button is visible. Skill OCR can still
-    # fall back to the larger right-side panel via `_support_find_row_anchors`.
+    # Both public row anchors and skill slots require a visible confirm button.
     if anchors is None:
         anchors = _support_find_confirm_button_anchors(img)
     if not anchors:
         return
     for row in rows:
         row_region = row.get("rowRegion") or {}
-        anchor = _pick_confirm_button_anchor_for_row(anchors, row_region)
+        anchor = _pick_confirm_button_anchor_for_row(anchors, row_region, img.shape[:2])
         if anchor is not None:
             row["scoreAnchor"] = anchor
 
@@ -6543,19 +6600,15 @@ def _read_support_skill_level_info_from_icon(icon: np.ndarray) -> dict:
     return {"level": None, "score": float(best_score), "source": "template"}
 
 
-def _read_support_skill_level_from_icon(icon: np.ndarray) -> Optional[int]:
-    value = _read_support_skill_level_info_from_icon(icon).get("level")
-    return int(value) if value is not None else None
-
-
-def _support_read_skill_level(img: np.ndarray, slot_region: dict) -> Optional[int]:
-    icon = _support_crop(img, slot_region)
-    return _read_support_skill_level_from_icon(icon)
-
-
 def _support_read_skill_level_info(img: np.ndarray, slot_region: dict) -> dict:
     icon = _support_crop(img, slot_region)
     info = _read_support_skill_level_info_from_icon(icon)
+    if _needs_low_resolution_compensation(img.shape[:2]) and icon.size and info["level"] in (None, 1):
+        enlarged = cv2.resize(icon, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        retry = _read_support_skill_level_info_from_icon(enlarged)
+        # Both ten matchers require independent evidence for the trailing zero.
+        if retry["level"] == 10 or (info["level"] is None and retry["level"] is not None):
+            info = {**retry, "source": retry["source"] + "_2x"}
     return {
         "level": info["level"],
         "score": info["score"],
@@ -7369,26 +7422,30 @@ def _get_frame(cmd: dict) -> dict:
     wait = float(cmd.get("waitSeconds", 10.0))
     image_format = str(cmd.get("format", "jpeg")).lower()
     if image_format == "png":
-        encoded = stream.get_latest_png(wait=wait)
+        extension, params = ".png", []
         encoded_field = "pngB64"
     elif image_format in ("jpeg", "jpg"):
         quality = int(cmd.get("quality", 85))
-        encoded = stream.get_latest_jpeg(quality=quality, wait=wait)
+        extension, params = ".jpg", [cv2.IMWRITE_JPEG_QUALITY, quality]
         encoded_field = "jpegB64"
     else:
         return {"ok": False, "error": f"unsupported frame format: {image_format}"}
-    if encoded is None:
+    frame = stream.wait_for_frame(timeout=wait) if wait > 0 else stream.get_latest_bgr()
+    if frame is None:
         if not stream.is_decoder_alive():
             return {
                 "ok": False,
                 "error": "scrcpy decoder thread stopped (stream is dead)",
             }
         return {"ok": False, "error": "no frame available yet"}
+    ok, encoded = cv2.imencode(extension, frame, params)
+    if not ok:
+        return {"ok": False, "error": "frame encoding failed"}
     return {
         "ok": True,
         encoded_field: base64.b64encode(encoded).decode("ascii"),
-        "width": stream.width,
-        "height": stream.height,
+        "width": frame.shape[1],
+        "height": frame.shape[0],
     }
 
 

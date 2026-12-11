@@ -138,9 +138,8 @@ pub(super) fn ensure_debug_stream(
     // is live. We follow up with a zero-wait ``get_frame`` to make sure the
     // sidecar agrees (catches the case where the decoder thread died after
     // a successful ``start_stream`` returned).
-    if let Some((w, h)) = client.stream_size() {
-        if client.stream_matches_device(adb_dev.serial(), adb_dev.display_id())
-            && crate::stream_meets_minimum_resolution(w, h)
+    if client.stream_size().is_some() {
+        if client.can_reuse_stream(adb_dev.serial(), adb_dev.display_id())
             && client.get_frame_jpeg(0.0).is_ok()
         {
             return Ok(());

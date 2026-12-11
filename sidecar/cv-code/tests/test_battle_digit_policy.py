@@ -93,3 +93,13 @@ def test_np_shadow_accepts_matching_hundreds_when_full_number_is_unknown():
     comparison = compare_np_sequence(["1", "4", "未识别"], True, candidate)
     assert comparison.single_value is None
     assert comparison.mismatch_kind is None
+
+
+@pytest.mark.parametrize(("readings", "ready"), [
+    (("20", "80", "140"), [False, False, True]),
+    (("20", "200", "40"), [False, True, False]),
+    (("120", "60", "90"), [True, False, False]),
+])
+def test_pre_attack_gauge_readiness_by_slot(readings, ready):
+    candidates = [decode_np_gauge(SequencePrediction(value, 0.9, True)) for value in readings]
+    assert [candidate.hundreds_visible for candidate in candidates] == ready

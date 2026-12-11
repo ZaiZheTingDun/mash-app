@@ -66,7 +66,7 @@ def gallery(directory, revision="first"):
         ("jp", "battle_command.png", (2, 3)),
     ],
 )
-@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
+@pytest.mark.parametrize("size", [(1280, 720), (1600, 896), (1920, 1080), (2560, 1440)])
 def test_matches_each_card_independently(tmp_path, region, filename, slots, size):
     directory = tmp_path / region
     first = make_icon(1)

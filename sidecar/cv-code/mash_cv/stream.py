@@ -24,7 +24,6 @@ import uuid
 from collections import deque
 from typing import Optional
 
-import cv2
 import numpy as np
 
 # Import PyAV when the stream module is loaded by _start_stream. That happens
@@ -126,6 +125,7 @@ class ScrcpyStream:
         self._frame_changed = threading.Condition(self._latest_lock)
         self._stream_id = uuid.uuid4().hex
         self._frame_id = 0
+        self._first_frame_size: Optional[tuple[int, int]] = None
         self._decoded_at_ms = None
         self._color_metadata_fallback_logged = False
         self.startup_stage = "adb_connection"
@@ -269,6 +269,8 @@ class ScrcpyStream:
 
     def _publish_frame(self, bgr: np.ndarray) -> None:
         with self._frame_changed:
+            if self._first_frame_size is None:
+                self._first_frame_size = (bgr.shape[1], bgr.shape[0])
             self._latest_frame = bgr
             self._frame_id += 1
             self._decoded_at_ms = int(time.time() * 1000)
@@ -315,8 +317,10 @@ class ScrcpyStream:
             time.sleep(0.05)
         return self.get_latest_bgr()
 
-    def wait_for_first_frame(self, timeout: float) -> bool:
-        return self.wait_for_frame(min(timeout, self._startup_remaining()), check_server=True) is not None
+    def wait_for_first_frame(self, timeout: float) -> Optional[tuple[int, int]]:
+        if self.wait_for_frame(min(timeout, self._startup_remaining()), check_server=True) is None:
+            return None
+        return self._first_frame_size
 
     def startup_evidence(self) -> dict:
         proc = self._server_proc
@@ -348,28 +352,6 @@ class ScrcpyStream:
             "serverExitCode": exit_code,
             "serverLog": server_log,
         }
-
-    def get_latest_jpeg(
-        self, quality: int = 85, wait: float = 0.0
-    ) -> Optional[bytes]:
-        if wait > 0:
-            frame = self.wait_for_frame(timeout=wait)
-        else:
-            frame = self.get_latest_bgr()
-        if frame is None:
-            return None
-        ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
-        return buf.tobytes() if ok else None
-
-    def get_latest_png(self, wait: float = 0.0) -> Optional[bytes]:
-        if wait > 0:
-            frame = self.wait_for_frame(timeout=wait)
-        else:
-            frame = self.get_latest_bgr()
-        if frame is None:
-            return None
-        ok, buf = cv2.imencode(".png", frame)
-        return buf.tobytes() if ok else None
 
     def is_running(self) -> bool:
         """A cached frame can outlive either side of the video connection."""

@@ -28,7 +28,7 @@ def taiwan_templates(monkeypatch):
     cv._load_config(str(RESOURCES / "tw/cv.json"), merge=True)
 
 
-@pytest.mark.parametrize("width", [1920, 2560])
+@pytest.mark.parametrize("width", [1280, 1600, 1920, 2560])
 @pytest.mark.parametrize(("frame", "screen"), [
     ("support", "SupportSelect"),
     ("team2", "TeamConfirm"),
@@ -51,7 +51,7 @@ def test_taiwan_screen_routing(frame, screen, width):
     assert cv._detect_screen(image)["screen"] == screen
 
 
-@pytest.mark.parametrize("width", [1920, 2560])
+@pytest.mark.parametrize("width", [1280, 1600, 1920, 2560])
 def test_taiwan_friend_request_action_finds_the_apply_button(width):
     image = cv2.imread(str(FRAMES / "settlement5.jpg"))
     assert image is not None

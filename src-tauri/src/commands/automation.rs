@@ -656,6 +656,11 @@ mod tests {
 
     #[test]
     fn input_size_for_taps_swaps_adb_size_to_match_stream_orientation() {
+        let (w, h) = input_size_for_taps(Some((900, 1600)), (1600, 896));
+        assert_eq!(
+            crate::screen::Point::new(0.5, 0.5).to_physical(w, h),
+            (800, 450)
+        );
         assert_eq!(
             input_size_for_taps(Some((1080, 1920)), (1920, 1080)),
             (1920, 1080)

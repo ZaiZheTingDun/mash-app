@@ -929,6 +929,13 @@ fn auto_config_color_requires_a_clear_off_or_on_saturation() {
 
 #[test]
 fn enhancement_button_requires_shape_before_using_luma_state() {
+    // Recorded 1600x900 ready states fall just below the direct template gate.
+    for (score, luma) in [(0.96789, 167.48), (0.96852, 165.68)] {
+        assert_eq!(
+            classify_enhancement_button(score, luma),
+            EnhancementReadyState::Ready
+        );
+    }
     assert_eq!(
         classify_enhancement_button(0.585, 88.0),
         EnhancementReadyState::Absent
