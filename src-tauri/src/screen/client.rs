@@ -483,12 +483,11 @@ impl SidecarClient {
         Ok((w, h))
     }
 
-    pub(crate) fn stream_matches_device(
-        &self,
-        device_serial: Option<&str>,
-        display_id: u32,
-    ) -> bool {
-        self.matching_stream(device_serial, display_id).is_some()
+    pub(crate) fn can_reuse_stream(&self, device_serial: Option<&str>, display_id: u32) -> bool {
+        self.matching_stream(device_serial, display_id)
+            .is_some_and(|session| {
+                crate::stream_meets_minimum_resolution(session.size.0, session.size.1)
+            })
     }
 
     fn matching_stream(
@@ -730,7 +729,7 @@ mod tests {
         let client = client_without_process();
         assert_eq!(client.stream_size(), None);
         assert!(client.matching_stream(Some("device"), 0).is_none());
-        assert!(!client.stream_matches_device(None, 0));
+        assert!(!client.can_reuse_stream(None, 0));
     }
 
     #[test]
@@ -748,13 +747,47 @@ mod tests {
             .unwrap()
             .control
             .is_none());
-        assert!(client.stream_matches_device(Some("emulator-5554"), 2));
-        assert!(!client.stream_matches_device(Some("emulator-5554"), 0));
-        assert!(!client.stream_matches_device(Some("emulator-5556"), 2));
-        assert!(!client.stream_matches_device(None, 2));
+        assert!(client.can_reuse_stream(Some("emulator-5554"), 2));
+        assert!(!client.can_reuse_stream(Some("emulator-5554"), 0));
+        assert!(!client.can_reuse_stream(Some("emulator-5556"), 2));
+        assert!(!client.can_reuse_stream(None, 2));
         client.stream.as_mut().unwrap().device = None;
-        assert!(!client.stream_matches_device(Some("emulator-5554"), 2));
-        assert!(!client.stream_matches_device(None, 2));
+        assert!(!client.can_reuse_stream(Some("emulator-5554"), 2));
+        assert!(!client.can_reuse_stream(None, 2));
+    }
+
+    #[test]
+    fn separate_profile_clients_reuse_only_their_own_supported_stream() {
+        let mut first = client_without_process();
+        let mut second = client_without_process();
+        for (client, serial, size) in [
+            (&mut first, "first", (1280, 720)),
+            (&mut second, "second", (1920, 1080)),
+        ] {
+            client.stream = Some(StreamSession {
+                size,
+                device: Some((serial.into(), 0)),
+                control_mode: TouchControlMode::Scrcpy,
+                control: None,
+            });
+            client.recognition_context["stream"] =
+                serde_json::json!({"width":size.0, "height":size.1});
+            assert!(client.can_reuse_stream(Some(serial), 0));
+        }
+        assert!(!first.can_reuse_stream(Some("second"), 0));
+        assert!(!second.can_reuse_stream(Some("first"), 0));
+        for (size, accepted) in [
+            ((960, 540), false),
+            ((1600, 905), false),
+            ((1366, 768), true),
+            ((1600, 896), true),
+            ((1600, 904), true),
+        ] {
+            first.stream.as_mut().unwrap().size = size;
+            assert_eq!(first.can_reuse_stream(Some("first"), 0), accepted);
+            assert_eq!(second.stream_size(), Some((1920, 1080)));
+            assert_eq!(second.recognition_context["stream"]["height"], 1080);
+        }
     }
 
     #[test]
@@ -775,7 +808,7 @@ mod tests {
         assert!(client.stop_stream().is_err());
 
         assert_eq!(client.stream_size(), Some((1920, 1080)));
-        assert!(client.stream_matches_device(Some("device"), 2));
+        assert!(client.can_reuse_stream(Some("device"), 2));
         assert!(client
             .matching_stream(Some("device"), 2)
             .unwrap()
@@ -792,11 +825,11 @@ mod tests {
             control_mode: TouchControlMode::Scrcpy,
             control: None,
         });
-        assert!(client.stream_matches_device(Some("device"), 0));
+        assert!(client.can_reuse_stream(Some("device"), 0));
         client.touch_settings.lock().unwrap().mode = TouchControlMode::Adb;
-        assert!(!client.stream_matches_device(Some("device"), 0));
+        assert!(!client.can_reuse_stream(Some("device"), 0));
         client.stream.as_mut().unwrap().control_mode = TouchControlMode::Adb;
-        assert!(client.stream_matches_device(Some("device"), 0));
+        assert!(client.can_reuse_stream(Some("device"), 0));
     }
 
     #[test]

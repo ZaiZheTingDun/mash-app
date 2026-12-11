@@ -7,6 +7,8 @@ import sys
 import time
 from collections.abc import Callable
 
+import cv2
+
 from mash_cv import stream
 
 
@@ -146,7 +148,7 @@ def _log_device_diagnostics(
         "mashVersion": mash_version,
         "scrcpyVersion": stream.SCRCPY_VERSION,
         "pythonVersion": sys.version.split()[0],
-        "opencvVersion": stream.cv2.__version__,
+        "opencvVersion": cv2.__version__,
         "pyavVersion": stream.av.__version__,
         "ffmpegLibraries": stream.av.library_versions,
         "serial": serial,
@@ -261,9 +263,12 @@ def start_with_retry(
         first_frame_ready = False
         frame_wait_started = None
         try:
-            width, height = candidate.start()
+            candidate.start()
             frame_wait_started = time.monotonic()
-            first_frame_ready = candidate.wait_for_first_frame(warmup)
+            size = candidate.wait_for_first_frame(warmup)
+            if size is not None:
+                width, height = size
+                first_frame_ready = True
         except Exception as exc:  # noqa: BLE001
             error = exc
         frame_wait_finished = time.monotonic()

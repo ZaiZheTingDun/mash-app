@@ -1807,7 +1807,8 @@ class TestFindElement:
             ),
         ),
     )
-    def test_ap_recovery_dialog_button_matches_each_item_layout(self, screenshot, region):
+    @pytest.mark.parametrize("size", [None, (1280, 720), (1600, 896)])
+    def test_ap_recovery_dialog_button_matches_each_item_layout(self, size, screenshot, region):
         repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
         template_dir = os.path.join(
             repo_root,
@@ -1826,6 +1827,8 @@ class TestFindElement:
         assert mash_cv._load_templates(template_dir, key_prefix="shared")["ok"] is True
         img = cv2.imread(image_path)
         assert img is not None
+        if size:
+            img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
         result = mash_cv._find_element(
             img,
@@ -1872,7 +1875,7 @@ class TestReadRegionLuma:
         assert used_result["meanLuma"] < 210.0
 
 
-@pytest.mark.parametrize("width", (1280, 1920, 2560))
+@pytest.mark.parametrize("width", (1280, 1600, 1920, 2560))
 def test_order_change_selection_probe_uses_glow_points_without_templates(width):
     fixture = (
         Path(__file__).resolve().parent
@@ -1895,7 +1898,7 @@ def test_order_change_selection_probe_uses_glow_points_without_templates(width):
         assert result["brightCount"] == (1 if selected else 0)
 
 
-@pytest.mark.parametrize("width", (1280, 1920, 2560))
+@pytest.mark.parametrize("width", (1280, 1600, 1920, 2560))
 def test_order_change_selection_probe_supports_cn_marker_layout(width):
     fixture = (
         Path(__file__).resolve().parent
@@ -1918,7 +1921,7 @@ def test_order_change_selection_probe_supports_cn_marker_layout(width):
         assert result["brightCount"] == (1 if selected else 0)
 
 
-@pytest.mark.parametrize("width", (1280, 1920, 2560))
+@pytest.mark.parametrize("width", (1280, 1600, 1920, 2560))
 def test_order_change_selection_probe_matches_current_jp_capture(width):
     fixture = (
         Path(__file__).resolve().parent
@@ -1951,7 +1954,8 @@ class TestProbeSkillUseDialog:
                 {"x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5},
             )
 
-    def test_cn_skill_use_screenshots_return_confirm_luma_on_same_probe(self):
+    @pytest.mark.parametrize("size", [None, (1280, 720), (1600, 896)])
+    def test_cn_skill_use_screenshots_return_confirm_luma_on_same_probe(self, size):
         repo_root = Path(__file__).resolve().parents[3]
         template_dir = repo_root / "src-tauri" / "resources" / "servers" / "cn" / "templates"
         screenshots_dir = Path(__file__).resolve().parent / "test_data" / "screenshots"
@@ -1964,6 +1968,9 @@ class TestProbeSkillUseDialog:
 
         use_img = cv2.imread(str(use_path))
         used_img = cv2.imread(str(used_path))
+        if size:
+            use_img = cv2.resize(use_img, size, interpolation=cv2.INTER_AREA)
+            used_img = cv2.resize(used_img, size, interpolation=cv2.INTER_AREA)
         use_result = mash_cv._probe_skill_use_dialog(
             use_img, "battle/dialog_skill_use", dialog_region, 0.8, confirm_region
         )
@@ -2130,7 +2137,8 @@ class TestFindElementByName:
         )
         assert hidden_result["found"] is False
 
-    def test_cn_attack_button_detects_real_captures(self):
+    @pytest.mark.parametrize("size", [(1280, 720), (1600, 904), (1920, 1080)])
+    def test_cn_attack_button_detects_real_captures(self, size):
         repo_root = os.path.normpath(
             os.path.join(os.path.dirname(__file__), "..", "..", "..")
         )
@@ -2182,7 +2190,7 @@ class TestFindElementByName:
             assert result["found"] is True, screenshot
             assert result["score"] >= 0.75, screenshot
 
-            scaled = cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA)
+            scaled = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
             scaled_result = mash_cv._find_element_by_name(
                 scaled,
                 "Battle",
@@ -2565,7 +2573,10 @@ LEVEL_DIGIT_REGION = {"x": 0.345, "y": 0.626, "w": 0.12, "h": 0.075}
 
 
 class TestReadLevelDigits:
-    def test_servant_enhancement_selected_reads_ninety_of_ninety(self):
+    @pytest.mark.parametrize("size", [
+        None, (1280, 720), (1366, 768), (1600, 896), (1600, 900), (1600, 904), (1920, 1080),
+    ])
+    def test_servant_enhancement_selected_reads_ninety_of_ninety(self, size):
         result = mash_cv._load_templates(_PROD_TEMPLATES_DIR)
         assert result["ok"] is True
         for digit in range(10):
@@ -2575,6 +2586,8 @@ class TestReadLevelDigits:
             os.path.join(_TEST_SCREENSHOTS_DIR, "servant_enhancement_level_90.png")
         )
         assert img is not None, "servant_enhancement_level_90.png fixture missing"
+        if size:
+            img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
         result = mash_cv._read_level_digits(img, LEVEL_DIGIT_REGION, debug=True)
         assert result["found"] is True, result
@@ -2582,6 +2595,10 @@ class TestReadLevelDigits:
         assert result["max"] == 90
         assert result["text"] == "90/90"
         assert [d["value"] for d in result["diagnostics"]["digits"]] == [9, 0, 9, 0]
+        for digit in result["diagnostics"]["digits"]:
+            region = digit["region"]
+            assert 0.345 <= region["x"] < 0.465
+            assert 0.626 <= region["y"] < 0.701
 
     def test_missing_digit_templates_raise_loading_error(self):
         img = _make_bgr_image(400, 200, bgr=(255, 255, 255))
@@ -2598,12 +2615,15 @@ class TestFindEnhancementServantGrid:
         assert result["ok"] is True
         assert "text_servant_avatar_bottom_line" in mash_cv.templates
 
-    def test_servant_select_partial_grid_infers_reference_col_two(self):
+    @pytest.mark.parametrize("size", [None, (1280, 720), (1600, 896)])
+    def test_servant_select_partial_grid_infers_reference_col_two(self, size):
         self._load()
         img = cv2.imread(
             os.path.join(_TEST_SCREENSHOTS_DIR, "servant_select_partial_grid.png")
         )
         assert img is not None
+        if size:
+            img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
         result = mash_cv._find_enhancement_servant_grid(img, {"faceTemplatePaths": []})
 
@@ -2915,10 +2935,13 @@ class TestFindCommandCards:
             assert "faceRegion" in c
             assert "servantId" not in c
 
-    def test_detects_five_cards_in_battle_command(self):
+    @pytest.mark.parametrize("size", [None, (1280, 720), (1600, 896)])
+    def test_detects_five_cards_in_battle_command(self, size):
         self._load()
         img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command.png"))
         assert img is not None
+        if size:
+            img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
         result = mash_cv._find_command_cards(
             img, list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS), [], None
@@ -3220,7 +3243,8 @@ class TestFindCommandCards:
         not os.path.isdir(_PROD_CN_TEMPLATES_DIR),
         reason="production CN templates dir not available",
     )
-    def test_reads_cn_command_card_mixed_crit_chances(self):
+    @pytest.mark.parametrize("size", [None, (1280, 720), (1600, 896)])
+    def test_reads_cn_command_card_mixed_crit_chances(self, size):
         self._load()
         result = mash_cv._load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
         assert result["ok"] is True
@@ -3228,6 +3252,8 @@ class TestFindCommandCards:
             os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_mixed_crit.png")
         )
         assert img is not None, "battle_command_cn_mixed_crit.png fixture missing"
+        if size:
+            img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
         result = mash_cv._find_command_cards(
             img,
@@ -3235,13 +3261,16 @@ class TestFindCommandCards:
             [315, 211, 284],
             _PROD_SERVANTS_DIR,
         )
+        assert [c.get("suit") for c in result["cards"]] == ["b", "b", "a", "a", "b"]
+        assert [c.get("isSupport") for c in result["cards"]] == [True, False, False, False, False]
         assert [c.get("critChance") for c in result["cards"]] == [30, 10, 20, 10, 40]
 
     @pytest.mark.skipif(
         not os.path.isdir(_PROD_CN_TEMPLATES_DIR),
         reason="production CN templates dir not available",
     )
-    def test_reads_cn_command_card_100_crit_chance(self):
+    @pytest.mark.parametrize("size", [None, (1280, 720), (1600, 904)])
+    def test_reads_cn_command_card_100_crit_chance(self, size):
         self._load()
         result = mash_cv._load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
         assert result["ok"] is True
@@ -3249,6 +3278,8 @@ class TestFindCommandCards:
             os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_100_crit.jpg")
         )
         assert img is not None, "battle_command_cn_100_crit.jpg fixture missing"
+        if size:
+            img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
         result = mash_cv._find_command_cards(
             img,
@@ -4342,13 +4373,16 @@ def test_support_skill_details_do_not_treat_six_as_ten():
         cv._set_server("JP")
 
 
-def test_support_skill_details_read_wide_slot_ten():
+@pytest.mark.parametrize("size", [None, (1920, 1080), (1280, 720)])
+def test_support_skill_details_read_wide_slot_ten(size):
     import mash_cv.cv as cv
 
     cv._set_server("CN")
     _load_cn_support_templates()
     img = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "error_6_10_1.png"))
     assert img is not None
+    if size is not None:
+        img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
     try:
         result = cv._find_supports(
@@ -4397,13 +4431,16 @@ def test_support_skill_details_use_full_row_for_name_only_fallback():
         cv._set_server("JP")
 
 
-def test_support_skill_details_classifies_short_owned_panel():
+@pytest.mark.parametrize("size", [None, (1920, 1080), (1280, 720)])
+def test_support_skill_details_classifies_short_owned_panel(size):
     import mash_cv.cv as cv
 
     cv._set_server("CN")
     _load_cn_support_templates()
     img = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "error_2_no_skill.png"))
     assert img is not None
+    if size is not None:
+        img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
     try:
         result = cv._find_supports(
@@ -4461,7 +4498,8 @@ def test_support_skill_details_owned_three_skills_from_score_anchor():
         cv._set_server("JP")
 
 
-def test_support_skill_details_append_five_skills_from_score_anchor():
+@pytest.mark.parametrize("size", [None, (1920, 1080), (1280, 720)])
+def test_support_skill_details_append_five_skills_from_score_anchor(size):
     """Pins the append-panel branch against the debug_2 fixture.
 
     Iori's append row shows five icons of [1, 10, 10, 10, 10]. The
@@ -4476,6 +4514,8 @@ def test_support_skill_details_append_five_skills_from_score_anchor():
     _load_cn_support_templates()
     img = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "debug_2_append_5_skill.png"))
     assert img is not None
+    if size is not None:
+        img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
     try:
         result = cv._find_supports(
@@ -6864,7 +6904,7 @@ def test_craft_essence_target_list_with_existing_target_is_not_material_list():
         ),
     ),
 )
-@pytest.mark.parametrize("width", (1920, 2560))
+@pytest.mark.parametrize("width", (1280, 1600, 1920, 2560))
 def test_craft_essence_enhancement_templates_respect_reference_width(
     fixture, element, width
 ):
@@ -6878,7 +6918,14 @@ def test_craft_essence_enhancement_templates_respect_reference_width(
         img, "CraftEssenceEnhancement", element
     )
 
-    assert result["found"], (fixture, element, width, result)
+    if width < 1920 and element == "button_enhancement_ready" and not result["found"]:
+        # The runner also accepts button shape + luminance (see
+        # classify_enhancement_button). Keep the direct 1080p baseline strict.
+        region = {"x": 0.8, "y": 0.87, "w": 0.19, "h": 0.12}
+        assert result["score"] >= 0.90
+        assert mash_cv._read_region_luma(img, region)["meanLuma"] >= 145
+    else:
+        assert result["found"], (fixture, element, width, result)
 
 
 @pytest.mark.parametrize("width", (1920, 2560))
@@ -7767,3 +7814,48 @@ def test_bond_servant_match_prefers_exact_variant_over_perfect_substring(monkeyp
     result = cv._best_servant_match("贞德·Alter·Santa·Lily", "nameCN")
     assert result["id"] == 2
     assert result["score"] == 1.0
+
+
+def test_jp_orion_skill_levels_on_decoded_720p_row():
+    from mash_cv import cv
+
+    cv._set_server("JP")
+    cv._load_templates(_PROD_TEMPLATES_DIR)
+    image = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "../stream/jp_orion_720.png"))
+    row = {"y": 413 / 720 + cv.SUPPORT_CONFIRM_BUTTON_TO_ROW_TOP_DY}
+    panel, owned, append, details = cv._support_extract_skill_details_with_diagnostics(image, row)
+    assert (panel, owned, append) == ("owned", [10, 10, 10], [])
+    assert all(detail["source"] and detail["score"] > 0 for detail in details)
+    image[510:580, 800:985] = 0
+    assert cv._support_extract_skill_details(image, row)[1] == [None] * 3
+
+
+def test_support_confirm_button_rounding_does_not_pair_neighbor_or_clipped_row():
+    from mash_cv import cv
+
+    row = {"y": 0.5 + cv.SUPPORT_CONFIRM_BUTTON_TO_ROW_TOP_DY}
+    nearby = {"y": 0.5 + cv.SUPPORT_CONFIRM_BUTTON_ROW_MATCH_TOLERANCE + 0.4 / 720}
+    neighbor = {"y": 0.78}
+    pick = cv._pick_confirm_button_anchor_for_row
+    assert pick([neighbor, nearby], row, 720) == nearby
+    assert pick([nearby], row, 1080) is None
+    assert pick([neighbor], row, 720) is None
+    assert pick([nearby], {"y": 0.98}, 720) is None
+    assert pick([], row, 720) is None
+
+
+@pytest.mark.parametrize(("filename", "attack", "target"), [
+    ("jp_attack_obscured_896.png", False, False),
+    ("jp_attack_clear_904.png", True, False),
+    ("jp_skill_target_896.png", False, True),
+])
+def test_jp_actionable_battle_hud_respects_overlays(filename, attack, target):
+    from mash_cv import cv
+
+    shared = Path(_REPO_ROOT) / "src-tauri/resources/servers/shared"
+    cv._load_templates(str(shared / "templates"), key_prefix="shared")
+    cv._load_config(str(shared / "cv.json"))
+    img = cv2.imread(str(Path(_TEST_SCREENSHOTS_DIR).parent / "stream" / filename))
+    assert cv._find_element_by_name(img, "Battle", "battle_action_menu")["found"]
+    assert cv._find_element_by_name(img, "Battle", "attack_button")["found"] is attack
+    assert cv._find_element_by_name(img, "Battle", "skill_target_close_button")["found"] is target

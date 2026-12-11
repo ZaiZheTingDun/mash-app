@@ -196,12 +196,13 @@ def test_repl_touch_success_preserves_request_id(monkeypatch, capsys):
     stream = ScrcpyStream("unused", control=True)
     sock = RecordingSocket()
     stream._control = ScrcpyControl(sock)
-    stream._publish_frame(np.zeros((1080, 1920, 3), dtype=np.uint8))
+    stream.width, stream.height = 1600, 900
+    stream._publish_frame(np.zeros((896, 1600, 3), dtype=np.uint8))
     monkeypatch.setattr(stream, "is_decoder_alive", lambda: True)
     command = {
         "cmd": "scrcpy_touch", "id": 41,
         "streamId": stream.control_info()["streamId"],
-        "width": 1920, "height": 1080, "events": gesture(),
+        "width": 1600, "height": 896, "events": gesture(),
     }
     monkeypatch.setattr(scrcpy_control.time, "sleep", lambda _: None)
     monkeypatch.setattr(cv, "stream", stream)

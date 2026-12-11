@@ -327,11 +327,46 @@ fn assert_close(actual: f64, expected: f64) {
 // --- input coordinate sizing --------------------------------------
 
 #[test]
-fn stream_minimum_resolution_requires_1080p_landscape_or_better() {
-    assert!(stream_meets_minimum_resolution(1920, 1080));
-    assert!(stream_meets_minimum_resolution(2560, 1440));
-    assert!(!stream_meets_minimum_resolution(1280, 720));
-    assert!(!stream_meets_minimum_resolution(1600, 900));
+fn stream_resolution_includes_aligned_and_intermediate_sizes_in_either_orientation() {
+    for (w, h) in [
+        (1280, 720),
+        (1366, 768),
+        (1536, 864),
+        (1600, 896),
+        (1600, 900),
+        (1600, 904),
+        (1792, 1008),
+        (1920, 1080),
+        (1920, 1200),
+        (2560, 1440),
+    ] {
+        assert!(stream_meets_minimum_resolution(w, h), "{w}x{h}");
+        assert!(stream_meets_minimum_resolution(h, w), "{h}x{w}");
+    }
+    for (w, h) in [
+        (0, 0),
+        (960, 540),
+        (1279, 720),
+        (1280, 716),
+        (1600, 895),
+        (1600, 905),
+        (1920, 864),
+        (u32::MAX, 720),
+    ] {
+        assert!(!stream_meets_minimum_resolution(w, h), "{w}x{h}");
+        assert!(!stream_meets_minimum_resolution(h, w), "{h}x{w}");
+    }
+}
+
+#[test]
+fn stream_resolution_error_identifies_the_actual_problem() {
+    let small = stream_resolution_error(720, 1279);
+    assert!(small.contains("720×1279") && small.contains("最低支持尺寸 1280×720"));
+    let wide = stream_resolution_error(1920, 864);
+    assert!(wide.contains("1920×864") && wide.contains("16:9") && wide.contains("4 像素"));
+    for reason in [small, wide] {
+        assert!(reason.contains("1600×900") && reason.contains("重试"));
+    }
 }
 
 // --- app data identifier migration --------------------------------

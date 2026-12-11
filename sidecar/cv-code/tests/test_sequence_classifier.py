@@ -278,3 +278,38 @@ def test_sequence_np_does_not_run_on_attack_card_read(monkeypatch, np_templates)
         image, list(mash_cv.DEFAULT_NP_GAUGE_DIGIT_REGIONS)
     )
     assert len(result["slots"]) == 3
+
+
+@pytest.mark.parametrize("size", [
+    (1280, 720), (1360, 768), (1366, 768), (1536, 864), (1600, 896),
+    (1600, 900), (1600, 904), (1792, 1008), (1920, 1080),
+])
+@pytest.mark.parametrize(("filename", "expected"), [
+    ("jp_np_20_80_140_896.png", ["20", "80", "140"]),
+    ("jp_np_0_10_120_896.png", ["0", "10", "120"]),
+    ("jp_np_20_200_40_720.png", ["20", "200", "40"]),
+    ("jp_np_20_80_140_904.png", ["20", "80", "140"]),
+    ("battle_np_gauge_cn_120_60_90.jpg", [None, "60", "90"]),
+])
+def test_np_gauge_stream_sizes(np_templates, filename, expected, size):
+    # JP decoded crops and a CN diagnostic JPEG. The JPEG's first slot
+    # already needs the independent hundreds fallback at native 1080p.
+    directory = SCREENSHOTS if filename.endswith(".jpg") else SCREENSHOTS.parent / "stream"
+    image = cv2.imread(str(directory / filename))
+    frame = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    slots = mash_cv._find_noble_phantasms(
+        frame, list(mash_cv.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
+    )["slots"]
+    assert [s["gaugeSequenceValue"] if s["gaugeSequenceAccepted"] else None for s in slots] == expected
+    assert [s["gaugeHundredsVisible"] for s in slots] == [
+        value is None or int(value) >= 100 for value in expected
+    ]
+
+
+def test_native_720p_eighty_preserves_tens(np_templates):
+    image = cv2.imread(str(SCREENSHOTS.parent / "stream/jp_np_20_80_40_720.png"))
+    slots = mash_cv._find_noble_phantasms(
+        image, list(mash_cv.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
+    )["slots"]
+    assert [slot["gaugeSequenceValue"] for slot in slots] == ["20", "80", "40"]
+    assert all(slot["gaugeSequenceAccepted"] for slot in slots)

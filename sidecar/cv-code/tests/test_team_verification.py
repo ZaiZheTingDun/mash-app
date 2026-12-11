@@ -39,7 +39,7 @@ def recorded(tmp_path):
     return img, paths, ce_path
 
 
-@pytest.mark.parametrize("size", [(2560, 1440), (1920, 1080)])
+@pytest.mark.parametrize("size", [(1280, 720), (1600, 904), (2560, 1440), (1920, 1080)])
 def test_recorded_artwork_and_wrong_positions_at_both_resolutions(recorded, size):
     img, paths, ce = recorded
     img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
@@ -99,7 +99,7 @@ def test_repl_correlates_requests_and_reports_missing_frame(recorded):
     assert next(item for item in responses if item.get("id") == 92).get("error")
 
 
-@pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440)])
+@pytest.mark.parametrize("size", [(1280, 720), (1600, 896), (1920, 1080), (2560, 1440)])
 def test_reported_cn_olga_frame_matches_installed_portrait(size):
     """Actual reported frame plus the installed template, not a self-crop.
 
@@ -149,7 +149,7 @@ def test_slot_positions_include_the_wider_front_back_separator(width, expected):
     assert [_slot_x(slot, width) for slot in range(6)] == expected
 
 
-@pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440)])
+@pytest.mark.parametrize("size", [(1280, 720), (1600, 896), (1920, 1080), (2560, 1440)])
 def test_recorded_backline_servants_and_ces_stay_in_their_own_slots(tmp_path, size):
     root = Path(__file__).with_name("test_data")
     img = cv2.imread(str(root / "screenshots" / "team_confirm_cn_olga.png"))
