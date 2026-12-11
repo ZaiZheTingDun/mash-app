@@ -451,6 +451,7 @@
 }
 
 :is(.mash-select.rt-SelectTrigger, .settings-basic .recognition-mode-select) {
+  position: relative;
   box-sizing: border-box;
   width: 210px;
   flex-basis: auto;
