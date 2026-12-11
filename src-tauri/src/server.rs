@@ -91,9 +91,11 @@ mod tests {
 // the automation polling loop can consume them.
 // ---------------------------------------------------------------------------
 pub const STREAM_MAX_SIZE: u32 = 1920;
-pub(crate) const STREAM_MIN_LONG_SIDE: u32 = 1280;
-pub(crate) const STREAM_MIN_SHORT_SIDE: u32 = 720;
-pub(crate) const STREAM_SHORT_SIDE_TOLERANCE: u32 = 4;
+pub(crate) const STREAM_MIN_SIZE: (u32, u32) = (1280, 720);
+// Only these decoded sizes are supported below the original 1080p minimum.
+// The encoder can round a 1600×900 display to either 896 or 904 rows.
+pub(crate) const STREAM_LOW_SIZES: [(u32, u32); 4] =
+    [STREAM_MIN_SIZE, (1600, 896), (1600, 900), (1600, 904)];
 pub(crate) const STREAM_UNRESTRICTED_SIZE: (u32, u32) = (1920, 1080);
 pub const STREAM_BIT_RATE: u32 = 12_000_000;
 pub const STREAM_MAX_FPS: u32 = 15;
@@ -101,24 +103,17 @@ pub const STREAM_MAX_FPS: u32 = 15;
 pub fn stream_meets_minimum_resolution(width: u32, height: u32) -> bool {
     let long = width.max(height);
     let short = width.min(height);
-    if long >= STREAM_UNRESTRICTED_SIZE.0 && short >= STREAM_UNRESTRICTED_SIZE.1 {
-        return true;
-    }
-    // Encoders can round 1600x900 to either 1600x896 or 1600x904.
-    long >= STREAM_MIN_LONG_SIDE
-        && short >= STREAM_MIN_SHORT_SIDE
-        && (16 * u64::from(short)).abs_diff(9 * u64::from(long))
-            <= 16 * u64::from(STREAM_SHORT_SIDE_TOLERANCE)
+    (long >= STREAM_UNRESTRICTED_SIZE.0 && short >= STREAM_UNRESTRICTED_SIZE.1)
+        || STREAM_LOW_SIZES.contains(&(long, short))
 }
 
 pub fn stream_resolution_error(width: u32, height: u32) -> String {
-    let cause =
-        if width.max(height) < STREAM_MIN_LONG_SIDE || width.min(height) < STREAM_MIN_SHORT_SIDE {
-            "低于最低支持尺寸 1280×720"
-        } else {
-            "未达到 1920×1080，且偏离 16:9 的短边误差超过 4 像素"
-        };
+    let cause = if width.max(height) < STREAM_MIN_SIZE.0 || width.min(height) < STREAM_MIN_SIZE.1 {
+        "低于最低支持尺寸 1280×720"
+    } else {
+        "暂不支持该尺寸"
+    };
     format!(
-        "当前视频流分辨率为 {width}×{height}，{cause}。请将模拟器或设备调整为 16:9（如 1280×720、1600×900）或至少 1920×1080 后重试。"
+        "当前视频流分辨率为 {width}×{height}，{cause}。请将模拟器或设备调整为 1280×720、1600×900 或至少 1920×1080 后重试。900p 编码后的 1600×896 和 1600×904 也受支持。"
     )
 }

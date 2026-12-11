@@ -46,17 +46,18 @@ fn resolution_report(frame: Result<Vec<u8>, String>, size: (u32, u32)) -> (Value
         json!({
             "schemaVersion": 1, "kind": "stream_resolution", "samples": [sample],
             "stream": {"width": size.0, "height": size.1},
-            "aspectRatio": {
-                "longSide": 16, "shortSide": 9,
-                "shortSideTolerancePx": crate::server::STREAM_SHORT_SIDE_TOLERANCE,
+            "supportedResolutions": {
+                "exact": crate::server::STREAM_LOW_SIZES.map(|(long, short)| {
+                    json!({"longSide": long, "shortSide": short})
+                }),
                 "unrestrictedFrom": {
                     "longSide": crate::server::STREAM_UNRESTRICTED_SIZE.0,
                     "shortSide": crate::server::STREAM_UNRESTRICTED_SIZE.1,
                 },
             },
             "minimumResolution": {
-                "longSide": crate::server::STREAM_MIN_LONG_SIDE,
-                "shortSide": crate::server::STREAM_MIN_SHORT_SIDE,
+                "longSide": crate::server::STREAM_MIN_SIZE.0,
+                "shortSide": crate::server::STREAM_MIN_SIZE.1,
             },
         }),
         missing,
@@ -118,9 +119,17 @@ mod tests {
             let (report, missing) = resolution_report(frame, (1600, 895));
             assert_eq!(missing.len(), 1);
             assert_eq!(report["stream"], json!({"width": 1600, "height": 895}));
-            assert_eq!(report["aspectRatio"]["shortSideTolerancePx"], 4);
             assert_eq!(
-                report["aspectRatio"]["unrestrictedFrom"],
+                report["supportedResolutions"]["exact"],
+                json!([
+                    {"longSide": 1280, "shortSide": 720},
+                    {"longSide": 1600, "shortSide": 896},
+                    {"longSide": 1600, "shortSide": 900},
+                    {"longSide": 1600, "shortSide": 904},
+                ])
+            );
+            assert_eq!(
+                report["supportedResolutions"]["unrestrictedFrom"],
                 json!({"longSide": 1920, "shortSide": 1080})
             );
             let samples = report["samples"].as_array().unwrap();

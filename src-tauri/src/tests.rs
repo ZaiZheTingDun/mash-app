@@ -327,17 +327,15 @@ fn assert_close(actual: f64, expected: f64) {
 // --- input coordinate sizing --------------------------------------
 
 #[test]
-fn stream_resolution_includes_aligned_and_intermediate_sizes_in_either_orientation() {
+fn stream_resolution_accepts_only_fixed_low_sizes_and_existing_high_sizes_in_either_orientation() {
     for (w, h) in [
         (1280, 720),
-        (1366, 768),
-        (1536, 864),
         (1600, 896),
         (1600, 900),
         (1600, 904),
-        (1792, 1008),
         (1920, 1080),
         (1920, 1200),
+        (2400, 1080),
         (2560, 1440),
     ] {
         assert!(stream_meets_minimum_resolution(w, h), "{w}x{h}");
@@ -348,9 +346,21 @@ fn stream_resolution_includes_aligned_and_intermediate_sizes_in_either_orientati
         (960, 540),
         (1279, 720),
         (1280, 716),
+        (1280, 724),
+        (1281, 720),
+        (1360, 768),
+        (1366, 768),
+        (1536, 864),
+        (1599, 900),
         (1600, 895),
+        (1600, 898),
+        (1600, 902),
         (1600, 905),
+        (1720, 968),
+        (1792, 1008),
+        (1919, 1080),
         (1920, 864),
+        (1920, 1076),
         (u32::MAX, 720),
     ] {
         assert!(!stream_meets_minimum_resolution(w, h), "{w}x{h}");
@@ -362,10 +372,13 @@ fn stream_resolution_includes_aligned_and_intermediate_sizes_in_either_orientati
 fn stream_resolution_error_identifies_the_actual_problem() {
     let small = stream_resolution_error(720, 1279);
     assert!(small.contains("720×1279") && small.contains("最低支持尺寸 1280×720"));
-    let wide = stream_resolution_error(1920, 864);
-    assert!(wide.contains("1920×864") && wide.contains("16:9") && wide.contains("4 像素"));
-    for reason in [small, wide] {
-        assert!(reason.contains("1600×900") && reason.contains("重试"));
+    let intermediate = stream_resolution_error(1536, 864);
+    assert!(intermediate.contains("1536×864") && intermediate.contains("不支持"));
+    for reason in [small, intermediate] {
+        for size in ["1280×720", "1600×896", "1600×900", "1600×904", "1920×1080"] {
+            assert!(reason.contains(size), "{reason}");
+        }
+        assert!(reason.contains("重试"));
     }
 }
 

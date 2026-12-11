@@ -779,8 +779,10 @@ mod tests {
         for (size, accepted) in [
             ((960, 540), false),
             ((1600, 905), false),
-            ((1366, 768), true),
+            ((1366, 768), false),
+            ((1600, 898), false),
             ((1600, 896), true),
+            ((1600, 900), true),
             ((1600, 904), true),
         ] {
             first.stream.as_mut().unwrap().size = size;

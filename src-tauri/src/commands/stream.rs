@@ -66,7 +66,7 @@ mod tests {
                 |_| {},
             )
         };
-        for size in [(960, 540), (1600, 905)] {
+        for size in [(960, 540), (1366, 768), (1600, 898), (1600, 905)] {
             events.clear();
             assert_eq!(
                 check(size, &mut events),
@@ -76,8 +76,8 @@ mod tests {
             events.clear();
             for supported in [
                 (1280, 720),
-                (1366, 768),
                 (1600, 896),
+                (1600, 900),
                 (1600, 904),
                 (1920, 1200),
             ] {
