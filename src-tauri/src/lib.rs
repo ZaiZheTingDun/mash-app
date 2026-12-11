@@ -38,7 +38,7 @@ pub(crate) use profiles::runtime::{ProfileApp, ProfileState};
 
 pub use models::*;
 pub use server::{
-    stream_meets_minimum_resolution, stream_resolution_error, Server, STREAM_BIT_RATE,
+    is_supported_stream_resolution, stream_resolution_error, Server, STREAM_BIT_RATE,
     STREAM_MAX_FPS, STREAM_MAX_SIZE,
 };
 

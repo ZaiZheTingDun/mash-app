@@ -260,22 +260,20 @@ def start_with_retry(
         candidate = stream.ScrcpyStream(**options, control=control)
         started = time.monotonic()
         error = None
-        first_frame_ready = False
+        first_frame_size = None
         frame_wait_started = None
         try:
             candidate.start()
             frame_wait_started = time.monotonic()
-            size = candidate.wait_for_first_frame(warmup)
-            if size is not None:
-                width, height = size
-                first_frame_ready = True
+            first_frame_size = candidate.wait_for_first_frame(warmup)
         except Exception as exc:  # noqa: BLE001
             error = exc
         frame_wait_finished = time.monotonic()
-        if first_frame_ready and failed_stages:
+        if first_frame_size is not None and failed_stages:
             _report_diagnostics(options, emulator_hint, mash_version, failed_stages)
             diagnostics_reported = True
-        if first_frame_ready and candidate.is_running():
+        if first_frame_size is not None and candidate.is_running():
+            width, height = first_frame_size
             if failed_stages:
                 _log("recovered", {"attempt": attempt, "control": control, "width": width, "height": height})
             result = {"ok": True, "width": width, "height": height, "displayId": options["display_id"]}
@@ -287,7 +285,7 @@ def start_with_retry(
         elapsed = finished - started
         evidence = candidate.startup_evidence()
         stage = evidence["stage"]
-        summary = _failure_summary(evidence, elapsed, warmup, first_frame_ready)
+        summary = _failure_summary(evidence, elapsed, warmup, first_frame_size is not None)
         if frame_wait_started is not None:
             evidence["firstFrameWaitMs"] = round((frame_wait_finished - frame_wait_started) * 1000)
         _log("attemptFailed", {"attempt": attempt, "elapsedMs": round(elapsed * 1000),

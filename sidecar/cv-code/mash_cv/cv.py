@@ -181,6 +181,8 @@ def _set_sequence_recognition_mode(mode: str) -> dict:
     return {"ok": True, "mode": normalized}
 
 DEFAULT_REGION = {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+DIGIT_REFERENCE_WIDTH = 1920
+DIGIT_REFERENCE_HEIGHT = 1080
 
 RANK_UP_QUEST_ROW_TEMPLATE = "rank-up-quest/text_rank_up_quest_anchor"
 RANK_UP_QUEST_COST_TEMPLATE = "rank-up-quest/text_cost"
@@ -2374,6 +2376,12 @@ def _classify_digit_glyph(glyph: np.ndarray, refs: list[tuple[int, np.ndarray]])
     return best_digit, best_score
 
 
+def _needs_low_resolution_compensation(frame_shape: tuple[int, int]) -> bool:
+    """Rust checks stream eligibility. Here we only select the CV calibration."""
+    height, width = frame_shape
+    return 720 <= height < DIGIT_REFERENCE_HEIGHT and width >= 1280
+
+
 def _read_level_digits(
     img: np.ndarray,
     region: dict,
@@ -2438,16 +2446,16 @@ def _read_level_digits(
     if roi.size == 0:
         return _wrap(False, fail="empty_region")
 
-    if 720 <= h < 1080 and w >= 1280:
+    if _needs_low_resolution_compensation(img.shape[:2]):
         # Component limits and digit masks were calibrated on 1080p glyphs.
         # Keep the original normalized origin and extent for diagnostics.
-        roi = cv2.resize(
-            roi, (max(1, round(rw * 1920 / w)), max(1, round(rh * 1080 / h))),
-            interpolation=cv2.INTER_CUBIC,
+        size = (
+            max(1, round(rw * DIGIT_REFERENCE_WIDTH / w)),
+            max(1, round(rh * DIGIT_REFERENCE_HEIGHT / h)),
         )
-        sx, sy = roi.shape[1] / rw, roi.shape[0] / rh
-        rx, ry, w, h = rx * sx, ry * sy, w * sx, h * sy
-        rh, rw = roi.shape[:2]
+        roi = cv2.resize(roi, size, interpolation=cv2.INTER_CUBIC)
+    crop_h, crop_w = roi.shape[:2]
+    source_per_x, source_per_y = rw / crop_w, rh / crop_h
 
     gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
     mask = cv2.inRange(gray, int(bright_threshold), 255)
@@ -2458,19 +2466,20 @@ def _read_level_digits(
         x, y, cw, ch, area = [int(v) for v in stats[idx]]
         if area < LEVEL_DIGIT_MIN_COMPONENT_AREA:
             continue
-        if cw < 8 or cw > max(48, int(rw * 0.25)):
+        if cw < 8 or cw > max(48, int(crop_w * 0.25)):
             continue
-        if ch < 24 or ch > max(72, int(rh * 0.9)):
+        if ch < 24 or ch > max(72, int(crop_h * 0.9)):
             continue
         # Slash fragments are much thinner and score poorly against all digit
         # refs; keep them in diagnostics but not in the digit stream.
         glyph = mask[y : y + ch, x : x + cw]
         digit, score = _classify_digit_glyph(glyph, refs)
+        digit_region = _norm_rect_from_px(
+            rx + x * source_per_x, ry + y * source_per_y,
+            cw * source_per_x, ch * source_per_y, w, h,
+        )
         comp = {
-            "x": (rx + x) / w,
-            "y": (ry + y) / h,
-            "w": cw / w,
-            "h": ch / h,
+            **digit_region,
             "area": area,
             "digit": digit,
             "score": float(score),
@@ -2486,12 +2495,7 @@ def _read_level_digits(
                 "y": y,
                 "w": cw,
                 "h": ch,
-                "region": {
-                    "x": (rx + x) / w,
-                    "y": (ry + y) / h,
-                    "w": cw / w,
-                    "h": ch / h,
-                },
+                "region": digit_region,
             }
         )
 
@@ -4361,39 +4365,38 @@ def _predict_sequence_in_region(img: np.ndarray, region: dict) -> SequencePredic
     return get_sequence_classifier().predict(img[y:bottom, x:right])
 
 
+_CUBIC_RADIUS = 2
+_ORIGIN_SEARCH_PIXELS = 16
+
+
 def _aligned_crop_origin(start: int, scale: float) -> int:
-    # Leave two source pixels for cubic interpolation. Pick a nearby origin
-    # mapping closest to a whole output pixel to preserve the full-frame phase.
-    last = int(start / scale) - 2
-    return min(range(last, last - 16, -1), key=lambda x: abs(x * scale - round(x * scale)))
+    # Keep cubic interpolation neighbors and minimize the output pixel offset.
+    last = max(0, int(start / scale) - _CUBIC_RADIUS)
+    origins = range(last, max(-1, last - _ORIGIN_SEARCH_PIXELS), -1)
+    return min(origins, key=lambda x: abs(x * scale - round(x * scale)))
+
+
+def _crop_aligned_reference_region(img: np.ndarray, region: dict) -> np.ndarray:
+    """Approximate resizing the full frame to 1080p before cropping the digits."""
+    height, width = img.shape[:2]
+    sx, sy = DIGIT_REFERENCE_WIDTH / width, DIGIT_REFERENCE_HEIGHT / height
+    x = round(region["x"] * DIGIT_REFERENCE_WIDTH)
+    y = round(region["y"] * DIGIT_REFERENCE_HEIGHT)
+    right = round((region["x"] + region["w"]) * DIGIT_REFERENCE_WIDTH)
+    bottom = round((region["y"] + region["h"]) * DIGIT_REFERENCE_HEIGHT)
+    left, top = _aligned_crop_origin(x, sx), _aligned_crop_origin(y, sy)
+    # Include the full cubic kernel beyond the rounded bottom/right edges.
+    padding = 2 * _CUBIC_RADIUS
+    patch = img[top:int(bottom / sy) + padding, left:int(right / sx) + padding]
+    scaled = cv2.resize(patch, None, fx=sx, fy=sy, interpolation=cv2.INTER_CUBIC)
+    dx, dy = round(left * sx), round(top * sy)
+    return scaled[y - dy:bottom - dy, x - dx:right - dx]
 
 
 def _predict_np_gauge_sequence(img: np.ndarray, region: dict) -> SequencePrediction:
-    height, width = img.shape[:2]
-    if not (720 <= height < 1080 and width >= 1280):
+    if not _needs_low_resolution_compensation(img.shape[:2]):
         return _predict_sequence_in_region(img, region)
-
-    # Align only the three digit strips with the classifier's 1080p reference.
-    # Resizing a tightly rounded box shifts the tens digit on some encoders.
-    sx, sy = 1920 / width, 1080 / height
-    x, y = round(region["x"] * 1920), round(region["y"] * 1080)
-    right = round((region["x"] + region["w"]) * 1920)
-    bottom = round((region["y"] + region["h"]) * 1080)
-    left, top = _aligned_crop_origin(x, sx), _aligned_crop_origin(y, sy)
-    patch = img[top:int(bottom / sy) + 4, left:int(right / sx) + 4]
-    scaled = cv2.resize(patch, None, fx=sx, fy=sy, interpolation=cv2.INTER_CUBIC)
-    dx, dy = round(left * sx), round(top * sy)
-    digits = scaled[y - dy:bottom - dy, x - dx:right - dx]
-    classifier = get_sequence_classifier()
-    prediction = classifier.predict(digits)
-    # At fractional scales a one-pixel left margin can suppress the tens
-    # digit even on an accepted zero. Never promote a rejected hundreds slot.
-    if prediction.value == "0" or (not prediction.accepted and len(prediction.value) == 2):
-        tighter = classifier.predict(digits[:, 1:])
-        if (tighter.accepted and len(tighter.value) == 2
-                and (prediction.value == "0" or tighter.value == prediction.value)):
-            return tighter
-    return prediction
+    return get_sequence_classifier().predict(_crop_aligned_reference_region(img, region))
 
 
 def _model_digit_label(prediction: DigitPrediction) -> str:
@@ -5914,15 +5917,15 @@ def _pick_score_anchor_for_row(
 
 
 def _pick_confirm_button_anchor_for_row(
-    anchors: list[dict], row_region: dict, frame_height: int
+    anchors: list[dict], row_region: dict, frame_shape: tuple[int, int]
 ) -> Optional[dict]:
     if not anchors:
         return None
     expected_y = float(row_region["y"]) - SUPPORT_CONFIRM_BUTTON_TO_ROW_TOP_DY
     best: Optional[dict] = None
     best_dist = SUPPORT_CONFIRM_BUTTON_ROW_MATCH_TOLERANCE
-    if 720 <= frame_height < 1080:
-        best_dist += 0.5 / frame_height  # Button origin rounds to a whole pixel.
+    if _needs_low_resolution_compensation(frame_shape):
+        best_dist += 0.5 / frame_shape[0]  # Button origin rounds to a whole pixel.
     for anchor in anchors:
         dist = abs(float(anchor["y"]) - expected_y)
         if dist <= best_dist:
@@ -6380,7 +6383,7 @@ def _support_find_skill_slots(img: np.ndarray, row_region: dict) -> list[dict]:
     coordinates.
     """
     anchors = _support_find_confirm_button_anchors(img)
-    row_anchor = _pick_confirm_button_anchor_for_row(anchors, row_region, img.shape[0])
+    row_anchor = _pick_confirm_button_anchor_for_row(anchors, row_region, img.shape[:2])
     if row_anchor is None:
         return []
     anchor = _support_score_anchor_from_row_anchor(row_anchor)
@@ -6400,7 +6403,7 @@ def _support_attach_score_anchors(
         return
     for row in rows:
         row_region = row.get("rowRegion") or {}
-        anchor = _pick_confirm_button_anchor_for_row(anchors, row_region, img.shape[0])
+        anchor = _pick_confirm_button_anchor_for_row(anchors, row_region, img.shape[:2])
         if anchor is not None:
             row["scoreAnchor"] = anchor
 
@@ -6580,19 +6583,10 @@ def _read_support_skill_level_info_from_icon(icon: np.ndarray) -> dict:
     return {"level": None, "score": float(best_score), "source": "template"}
 
 
-def _read_support_skill_level_from_icon(icon: np.ndarray) -> Optional[int]:
-    value = _read_support_skill_level_info_from_icon(icon).get("level")
-    return int(value) if value is not None else None
-
-
-def _support_read_skill_level(img: np.ndarray, slot_region: dict) -> Optional[int]:
-    return _support_read_skill_level_info(img, slot_region)["level"]
-
-
 def _support_read_skill_level_info(img: np.ndarray, slot_region: dict) -> dict:
     icon = _support_crop(img, slot_region)
     info = _read_support_skill_level_info_from_icon(icon)
-    if 720 <= img.shape[0] < 1080 and icon.size and info["level"] in (None, 1):
+    if _needs_low_resolution_compensation(img.shape[:2]) and icon.size and info["level"] in (None, 1):
         enlarged = cv2.resize(icon, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
         retry = _read_support_skill_level_info_from_icon(enlarged)
         # Both ten matchers require independent evidence for the trailing zero.

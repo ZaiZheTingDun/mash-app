@@ -392,9 +392,8 @@ impl SidecarClient {
     }
 
     /// Start the scrcpy server on the device and begin streaming.
-    /// Returns the negotiated codec (width, height) -- already downscaled by
-    /// the device if `max_size` was non-zero, so this is what every decoded
-    /// frame will measure, not the raw display size.
+    /// Returns the first decoded frame's (width, height). The codec handshake,
+    /// subsequent frames and the device input surface can have different sizes.
     pub fn start_stream(
         &mut self,
         app: &crate::ProfileApp,
@@ -486,7 +485,7 @@ impl SidecarClient {
     pub(crate) fn can_reuse_stream(&self, device_serial: Option<&str>, display_id: u32) -> bool {
         self.matching_stream(device_serial, display_id)
             .is_some_and(|session| {
-                crate::stream_meets_minimum_resolution(session.size.0, session.size.1)
+                crate::is_supported_stream_resolution(session.size.0, session.size.1)
             })
     }
 

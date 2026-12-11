@@ -100,7 +100,7 @@ pub(crate) const STREAM_UNRESTRICTED_SIZE: (u32, u32) = (1920, 1080);
 pub const STREAM_BIT_RATE: u32 = 12_000_000;
 pub const STREAM_MAX_FPS: u32 = 15;
 
-pub fn stream_meets_minimum_resolution(width: u32, height: u32) -> bool {
+pub fn is_supported_stream_resolution(width: u32, height: u32) -> bool {
     let long = width.max(height);
     let short = width.min(height);
     (long >= STREAM_UNRESTRICTED_SIZE.0 && short >= STREAM_UNRESTRICTED_SIZE.1)

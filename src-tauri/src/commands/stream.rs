@@ -29,7 +29,7 @@ fn check_resolution<T>(
     stop: impl FnOnce(&mut T) -> Result<(), String>,
     debug: impl Fn(String),
 ) -> Result<(), String> {
-    if crate::stream_meets_minimum_resolution(size.0, size.1) {
+    if crate::is_supported_stream_resolution(size.0, size.1) {
         return Ok(());
     }
 

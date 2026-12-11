@@ -13,6 +13,8 @@ import pytest
 import mash_cv
 from mash_cv.cv import TemplateLoadError
 
+from . import STREAM_TEST_SIZES
+
 
 @pytest.fixture(autouse=True)
 def _clear_state():
@@ -2573,9 +2575,7 @@ LEVEL_DIGIT_REGION = {"x": 0.345, "y": 0.626, "w": 0.12, "h": 0.075}
 
 
 class TestReadLevelDigits:
-    @pytest.mark.parametrize("size", [
-        None, (1280, 720), (1366, 768), (1600, 896), (1600, 900), (1600, 904), (1920, 1080),
-    ])
+    @pytest.mark.parametrize("size", [None, *STREAM_TEST_SIZES])
     def test_servant_enhancement_selected_reads_ninety_of_ninety(self, size):
         result = mash_cv._load_templates(_PROD_TEMPLATES_DIR)
         assert result["ok"] is True
@@ -7837,11 +7837,12 @@ def test_support_confirm_button_rounding_does_not_pair_neighbor_or_clipped_row()
     nearby = {"y": 0.5 + cv.SUPPORT_CONFIRM_BUTTON_ROW_MATCH_TOLERANCE + 0.4 / 720}
     neighbor = {"y": 0.78}
     pick = cv._pick_confirm_button_anchor_for_row
-    assert pick([neighbor, nearby], row, 720) == nearby
-    assert pick([nearby], row, 1080) is None
-    assert pick([neighbor], row, 720) is None
-    assert pick([nearby], {"y": 0.98}, 720) is None
-    assert pick([], row, 720) is None
+    shape = (720, 1280)
+    assert pick([neighbor, nearby], row, shape) == nearby
+    assert pick([nearby], row, (1080, 1920)) is None
+    assert pick([neighbor], row, shape) is None
+    assert pick([nearby], {"y": 0.98}, shape) is None
+    assert pick([], row, shape) is None
 
 
 @pytest.mark.parametrize(("filename", "attack", "target"), [

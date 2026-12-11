@@ -338,8 +338,8 @@ fn stream_resolution_accepts_only_fixed_low_sizes_and_existing_high_sizes_in_eit
         (2400, 1080),
         (2560, 1440),
     ] {
-        assert!(stream_meets_minimum_resolution(w, h), "{w}x{h}");
-        assert!(stream_meets_minimum_resolution(h, w), "{h}x{w}");
+        assert!(is_supported_stream_resolution(w, h), "{w}x{h}");
+        assert!(is_supported_stream_resolution(h, w), "{h}x{w}");
     }
     for (w, h) in [
         (0, 0),
@@ -363,8 +363,8 @@ fn stream_resolution_accepts_only_fixed_low_sizes_and_existing_high_sizes_in_eit
         (1920, 1076),
         (u32::MAX, 720),
     ] {
-        assert!(!stream_meets_minimum_resolution(w, h), "{w}x{h}");
-        assert!(!stream_meets_minimum_resolution(h, w), "{h}x{w}");
+        assert!(!is_supported_stream_resolution(w, h), "{w}x{h}");
+        assert!(!is_supported_stream_resolution(h, w), "{h}x{w}");
     }
 }
 
