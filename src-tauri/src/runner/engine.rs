@@ -33,14 +33,14 @@ impl Runner {
         let mut support_trace = SupportSearchTrace::default();
         let result = self.run_loop(&mut support_trace);
         if support_trace.is_active() {
-            let failed =
-                result.is_err() || matches!(*self.state.lock().unwrap(), RunnerState::Error { .. });
+            let failed = result.is_err()
+                || matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. });
             support_trace.finish(SearchOutcome::on_runner_exit(failed, self.is_cancelled()));
         }
         #[cfg(dev)]
         if self.battle_trace.is_active() {
             let outcome = if result.is_err()
-                || matches!(*self.state.lock().unwrap(), RunnerState::Error { .. })
+                || matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. })
             {
                 "failed"
             } else if self.is_cancelled() {
@@ -134,12 +134,12 @@ impl Runner {
             self.resolve_pending_ap_recovery(screen);
 
             if self.handle_interlude_screen(screen)? {
-                let finished = matches!(*self.state.lock().unwrap(), RunnerState::Finished);
+                let finished = matches!(*self.run.state.lock().unwrap(), RunnerState::Finished);
                 if finished {
                     self.emit("", "自动化已完成");
                     return Ok(());
                 }
-                if matches!(*self.state.lock().unwrap(), RunnerState::Error { .. }) {
+                if matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. }) {
                     return Ok(());
                 }
                 unknown_count = 0;
@@ -157,7 +157,7 @@ impl Runner {
             }
 
             if self.handle_battle_load_screen(screen)? {
-                if matches!(*self.state.lock().unwrap(), RunnerState::Error { .. }) {
+                if matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. }) {
                     return Ok(());
                 }
                 battle_step!(
@@ -373,11 +373,11 @@ impl Runner {
                 }
             }
 
-            if matches!(*self.state.lock().unwrap(), RunnerState::Error { .. }) {
+            if matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. }) {
                 return Ok(());
             }
 
-            if matches!(*self.state.lock().unwrap(), RunnerState::Finished) {
+            if matches!(*self.run.state.lock().unwrap(), RunnerState::Finished) {
                 self.emit("", "自动化已完成");
                 return Ok(());
             }

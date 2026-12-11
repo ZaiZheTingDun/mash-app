@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { Box, Button, Checkbox, Dialog, Flex, Spinner, Text } from "@radix-ui/themes";
+import { SettingsResourceAction } from "./SettingsResourceRow";
 import { invoke } from "../../tauri";
 import {
   ChevronDownIcon,
@@ -205,16 +206,16 @@ export function SettingsDataManagementPage({
     <Flex direction="column" className="settings-section-panel settings-basic settings-with-footer">
       <Flex direction="column" className="recognition-setting-block">
         <SettingsRow label="导入队伍" description="选择要导入的队伍打包文件">
-          <Button type="button" size="1" variant="ghost" className="settings-data-action"
+          <SettingsResourceAction
             onClick={handlePickImportFile} disabled={importLoading}>
             {importLoading && !importDialogOpen ? <Spinner size="1" /> : <UploadIcon />}
             导入队伍
-          </Button>
+          </SettingsResourceAction>
         </SettingsRow>
         <SettingsRow label="导出队伍" description="将选择的队伍导出到目标文件夹">
-          <Button type="button" size="1" variant="ghost" className="settings-data-action" onClick={openExportDialog}>
+          <SettingsResourceAction onClick={openExportDialog}>
             <DownloadIcon />导出队伍
-          </Button>
+          </SettingsResourceAction>
         </SettingsRow>
       </Flex>
 

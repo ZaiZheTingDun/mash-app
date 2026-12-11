@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Box, Button, Flex, Spinner, Text } from "@radix-ui/themes";
+import { FooterNote } from "../../components/common/FooterNote";
 import { AssetBundleButton } from "../settings/AssetBundleButton";
 import { RuntimeBundleButton } from "../settings/RuntimeBundleButton";
 import { invoke } from "../../tauri";
@@ -81,6 +82,29 @@ export function ResourceManagementPanel({
 
   useEffect(() => () => onExitBlockedChange?.(false), [onExitBlockedChange]);
 
+  if (embedded) {
+    return (
+      <Flex direction="column" className="settings-section-panel settings-basic settings-resources">
+        <Flex direction="column" className="recognition-setting-block">
+          <RuntimeBundleButton
+            layout="settings"
+            status={runtimeStatus}
+            onInstalled={refresh}
+            onBusyChange={setRuntimeBusy}
+          />
+          <AssetBundleButton
+            layout="settings"
+            status={assetStatus}
+            onImported={refresh}
+            onBusyChange={setAssetsBusy}
+          />
+          {checking && <FooterNote role="status"><Spinner size="1" /> 正在检查本地安装状态…</FooterNote>}
+          {error && <FooterNote role="alert">检查失败：{error}</FooterNote>}
+        </Flex>
+      </Flex>
+    );
+  }
+
   const statusFeedback = (
     <>
       {checking && (
@@ -99,28 +123,6 @@ export function ResourceManagementPanel({
       )}
     </>
   );
-
-  if (embedded) {
-    return (
-      <Flex direction="column" className="settings-section-panel settings-basic settings-resources">
-        <Flex direction="column" className="recognition-setting-block">
-          <RuntimeBundleButton
-            layout="settings"
-            status={runtimeStatus}
-            onInstalled={refresh}
-            onBusyChange={setRuntimeBusy}
-          />
-          <AssetBundleButton
-            layout="settings"
-            status={assetStatus}
-            onImported={refresh}
-            onBusyChange={setAssetsBusy}
-          />
-          {statusFeedback}
-        </Flex>
-      </Flex>
-    );
-  }
 
   return (
     <Flex direction="column" gap="4">
