@@ -327,4 +327,23 @@ def test_native_720p_eighty_preserves_tens(np_templates):
         image, list(mash_cv.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
     )["slots"]
     assert [slot["gaugeSequenceValue"] for slot in slots] == ["20", "80", "40"]
-    assert all(slot["gaugeSequenceAccepted"] for slot in slots)
+    assert all(slot["gaugeSequenceAccepted"] for slot in slots), [
+        (slot["gaugeSequenceValue"], slot["gaugeSequenceConfidence"]) for slot in slots
+    ]
+
+
+@pytest.mark.parametrize(("first", "retry", "expected"), [
+    ("80", SequencePrediction("80", 0.66, True), True),
+    ("80", SequencePrediction("80", 0.64, False), False),
+    ("80", SequencePrediction("60", 0.99, True), False),
+    ("80", SequencePrediction("180", 0.99, True), False),
+    ("180", SequencePrediction("180", 0.99, True), False),
+    ("0", SequencePrediction("0", 0.99, True), False),
+])
+def test_low_resolution_np_requires_confident_agreement_on_retry(monkeypatch, first, retry, expected):
+    image = cv2.imread(str(SCREENSHOTS.parent / "stream/jp_np_20_80_40_720.png"))
+    rejected = SequencePrediction(first, 0.649, False)
+    readings = iter([rejected, retry])
+    monkeypatch.setattr(get_sequence_classifier(), "predict", lambda _crop: next(readings))
+    result = mash_cv._predict_np_gauge_sequence(image, BATTLE_SEQUENCE_REGIONS["np_gauge"][1])
+    assert result == (retry if expected else rejected)

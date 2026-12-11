@@ -4396,7 +4396,16 @@ def _crop_aligned_reference_region(img: np.ndarray, region: dict) -> np.ndarray:
 def _predict_np_gauge_sequence(img: np.ndarray, region: dict) -> SequencePrediction:
     if not _needs_low_resolution_compensation(img.shape[:2]):
         return _predict_sequence_in_region(img, region)
-    return get_sequence_classifier().predict(_crop_aligned_reference_region(img, region))
+    digits = _crop_aligned_reference_region(img, region)
+    classifier = get_sequence_classifier()
+    prediction = classifier.predict(digits)
+    # A two-digit reading can straddle the confidence threshold across platforms.
+    # A tighter left margin may confirm it, but must never change its value.
+    if not prediction.accepted and len(prediction.value) == 2:
+        retry = classifier.predict(digits[:, 1:])
+        if retry.accepted and retry.value == prediction.value:
+            return retry
+    return prediction
 
 
 def _model_digit_label(prediction: DigitPrediction) -> str:
