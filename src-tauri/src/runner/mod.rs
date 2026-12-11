@@ -214,6 +214,7 @@ pub struct Runner {
     /// and replay the same targets without repeating command-card/NP CV.
     last_attack_plan: Option<AttackRetryPlan>,
     completed_mission_runs: u32,
+    stopped_after_round: bool,
     ap_recovery_usage: BattleRunApRecoveryUsage,
     progress: Arc<Mutex<BattleRunProgressEvent>>,
     pending_ap_recovery_item: Option<ApRecoveryItem>,
@@ -305,6 +306,7 @@ impl Runner {
             battle_trace: battle_trace::BattleTrace::new(run_id),
             last_attack_plan: None,
             completed_mission_runs: 0,
+            stopped_after_round: false,
             ap_recovery_usage: BattleRunApRecoveryUsage::default(),
             progress,
             pending_ap_recovery_item: None,

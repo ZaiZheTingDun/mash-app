@@ -77,6 +77,26 @@ const FULL_TEMPLATE_CROP: NormRect = NormRect {
 };
 const LOOT_SCREENSHOT_WAIT_SECONDS: f64 = 0.2;
 
+/// Action at a confirmed settlement, after the current round has been counted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum RoundSettlement {
+    Repeat,
+    Complete,
+    StopAfterRound,
+}
+
+impl RoundSettlement {
+    pub(crate) fn resolve(completed: u32, max: Option<u32>, repeat: bool, stop: bool) -> Self {
+        if stop {
+            Self::StopAfterRound
+        } else if max.map_or(repeat, |limit| completed < limit) {
+            Self::Repeat
+        } else {
+            Self::Complete
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FiveStarCeDropStopAction {
     Continue,
@@ -527,13 +547,13 @@ impl Runner {
         self.completed_mission_runs += 1;
         self.emit_run_progress();
 
-        let reached_run_cap = self
-            .config
-            .max_mission_runs
-            .is_some_and(|max| self.completed_mission_runs >= max);
-        let should_repeat = self.config.max_mission_runs.is_some() || self.config.repeat_mission;
-
-        if should_repeat && !reached_run_cap && !self.should_stop_after_current() {
+        let settlement = RoundSettlement::resolve(
+            self.completed_mission_runs,
+            self.config.max_mission_runs,
+            self.config.repeat_mission,
+            self.should_stop_after_current(),
+        );
+        if settlement == RoundSettlement::Repeat {
             self.emit("BattleResultContinue", "继续重复任务");
             if !self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_REPEAT) {
                 return Ok(());
@@ -550,7 +570,7 @@ impl Runner {
             if !self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_STOP) {
                 return Ok(());
             }
-            self.transition_lifecycle(RunnerLifecycleEvent::Finished);
+            self.finish_after_settlement(settlement == RoundSettlement::StopAfterRound);
         }
         Ok(())
     }

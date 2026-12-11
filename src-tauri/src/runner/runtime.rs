@@ -124,6 +124,11 @@ impl Runner {
         self.cancel.load(Ordering::Relaxed)
     }
 
+    pub(super) fn finish_after_settlement(&mut self, stop_requested: bool) {
+        self.stopped_after_round = stop_requested;
+        self.transition_lifecycle(RunnerLifecycleEvent::Finished);
+    }
+
     pub(crate) fn should_stop_after_current(&self) -> bool {
         self.stop_after_current.load(Ordering::Relaxed)
     }

@@ -29,7 +29,8 @@ pub(super) fn support_select_entry_wait(previous: Screen, current: Screen) -> Op
 impl Runner {
     // -- main loop -----------------------------------------------------------
 
-    pub fn run(mut self) {
+    /// Returns whether a settled round fulfilled the deferred stop request.
+    pub fn run(mut self) -> bool {
         let mut support_trace = SupportSearchTrace::default();
         let result = self.run_loop(&mut support_trace);
         if support_trace.is_active() {
@@ -57,6 +58,7 @@ impl Runner {
             self.emit("CV", &message.to_string());
             self.save_recognition_failure(&message.to_string());
         }
+        self.stopped_after_round
     }
 
     fn run_loop(&mut self, support_trace: &mut SupportSearchTrace) -> AutomationResult<()> {

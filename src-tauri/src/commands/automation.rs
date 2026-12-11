@@ -53,20 +53,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-struct BattleRunFinishGuard {
-    recorder: Option<BattleRunRecorder>,
-    state: Arc<Mutex<RunnerState>>,
-}
-
-impl Drop for BattleRunFinishGuard {
-    fn drop(&mut self) {
-        let Some(recorder) = &self.recorder else {
-            return;
-        };
-        recorder.finish(&self.state.lock().unwrap());
-    }
-}
-
 pub(crate) fn spawn_configured_sidecar(
     app: &crate::ProfileApp,
     server: Server,
@@ -194,7 +180,11 @@ fn apply_runner_lifecycle_event(state: &Arc<Mutex<RunnerState>>, event: RunnerLi
     }
 }
 
-fn fail_automation_start(app: &crate::ProfileApp, state: &Arc<Mutex<RunnerState>>, message: String) {
+fn fail_automation_start(
+    app: &crate::ProfileApp,
+    state: &Arc<Mutex<RunnerState>>,
+    message: String,
+) {
     apply_runner_lifecycle_event(
         state,
         RunnerLifecycleEvent::Failed {
@@ -383,6 +373,11 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             .find(|code| code.id == id)
             .map(|code| code.name)
     });
+    let task_name = battle_notification::task_name(
+        &project.name,
+        config.rank_up_quest.as_ref(),
+        config.interlude,
+    );
     let run_id = uuid::Uuid::new_v4();
     let run = Arc::new(BattleRunHandle::new(
         run_id,
@@ -410,9 +405,17 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     std::thread::spawn(move || {
         let _asset_reader = asset_reader;
         let automation_lease = automation_lease;
-        let _run_finish_guard = BattleRunFinishGuard {
-            recorder: run_recorder.clone(),
-            state: run.state.clone(),
+        let recorder = run_recorder.clone();
+        let notification_app = app.global().clone();
+        let mut finish = battle_notification::BattleFinish {
+            run: run.clone(),
+            stopped_after_round: false,
+            record: move |state: &RunnerState| {
+                if let Some(recorder) = &recorder {
+                    recorder.finish(state);
+                }
+            },
+            notify: move |body| battle_notification::show(&notification_app, &task_name, body),
         };
         let Some(AutomationSession {
             adb: adb_dev,
@@ -482,7 +485,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             #[cfg(dev)]
             run_id,
         );
-        runner.run();
+        finish.stopped_after_round = runner.run();
     });
 
     Ok(run_id.to_string())
@@ -556,6 +559,7 @@ pub(crate) fn get_automation_status(
     state
 }
 
+mod battle_notification;
 mod craft_essence;
 mod enhancement;
 mod friend_point;

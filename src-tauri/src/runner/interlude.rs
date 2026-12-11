@@ -502,7 +502,7 @@ impl Runner {
             &screen.to_string(),
             &format!("当前战斗已结束，自动化已停止。{BATCH_START_GUIDANCE}"),
         );
-        self.transition_lifecycle(RunnerLifecycleEvent::Finished);
+        self.finish_after_settlement(self.should_stop_after_current());
     }
 
     fn handle_interlude_page(
@@ -821,7 +821,7 @@ impl Runner {
             }
             self.record_interlude_progress(runtime);
             if self.should_stop_after_current() {
-                self.transition_lifecycle(RunnerLifecycleEvent::Finished);
+                self.finish_after_settlement(true);
                 return;
             }
         }
@@ -846,10 +846,9 @@ impl Runner {
             self.emit("InterludeList", "已跳过有编成条件的幕间关卡");
         }
         runtime.start_list_scan(identity);
-        if !matches!(runtime.config, InterludeWorkflowConfig::All)
-            || self.should_stop_after_current()
-        {
-            self.transition_lifecycle(RunnerLifecycleEvent::Finished);
+        let stop_requested = self.should_stop_after_current();
+        if !matches!(runtime.config, InterludeWorkflowConfig::All) || stop_requested {
+            self.finish_after_settlement(stop_requested);
         }
     }
 
