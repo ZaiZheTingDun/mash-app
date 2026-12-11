@@ -1,0 +1,245 @@
+use super::*;
+use crate::device_operation::{AutomationKind, DeviceOperation, DeviceOperationCoordinator};
+use crate::runner::{RunnerHandle, RunnerLifecycleEvent};
+use std::cell::RefCell;
+use uuid::Uuid;
+
+fn running(max: Option<u32>) -> Arc<BattleRunHandle> {
+    let run = Arc::new(BattleRunHandle::new(
+        Uuid::new_v4(),
+        RunnerState::Starting,
+        max,
+    ));
+    assert!(
+        run.transition_lifecycle(RunnerLifecycleEvent::WorkerStarted)
+            .accepted
+    );
+    run
+}
+
+#[test]
+fn task_names_belong_to_the_starting_project() {
+    let first = task_name("冬木", None, None);
+    let rank = task_name("迦勒底", Some(&RankUpQuestWorkflowConfig::all()), None);
+    let interlude = task_name("苹果", None, Some(InterludeWorkflowConfig::All));
+    assert_eq!(
+        [first.as_str(), &rank, &interlude],
+        ["冬木", "强化任务 · 迦勒底", "幕间物语 · 苹果"]
+    );
+}
+
+#[test]
+fn automatic_stops_do_not_claim_the_battle_goal_was_completed() {
+    for (max, rounds, reason, expected) in [
+        (
+            Some(20),
+            0,
+            BattleStopReason::ApUnavailable,
+            "行动力不足，战斗已结束，已完成 0/20 轮",
+        ),
+        (
+            Some(20),
+            3,
+            BattleStopReason::ApUnavailable,
+            "行动力不足，战斗已结束，已完成 3/20 轮",
+        ),
+        (
+            None,
+            0,
+            BattleStopReason::ApUnavailable,
+            "行动力不足，战斗已结束，已完成 0 轮",
+        ),
+        (
+            Some(20),
+            0,
+            BattleStopReason::BondLevel,
+            "羁绊等级提升，战斗已自动停止",
+        ),
+        (
+            Some(20),
+            0,
+            BattleStopReason::CraftEssenceDrop,
+            "五星礼装掉落达到目标，战斗已自动停止",
+        ),
+    ] {
+        let run = running(max);
+        let sent = RefCell::new(Vec::new());
+        let finish = BattleFinish {
+            run: run.clone(),
+            recorder: None,
+            notify: |body| {
+                sent.borrow_mut().push(body);
+                Ok(())
+            },
+        };
+        for _ in 0..rounds {
+            run.count_settled_round();
+            run.advance_after_settlement(true, |repeat| {
+                assert!(repeat);
+                true
+            });
+        }
+        if reason == BattleStopReason::ApUnavailable {
+            let available =
+                run.prepare_ap_recovery(&[], Default::default(), &Default::default(), |_| {});
+            assert!(available.is_empty());
+        } else {
+            run.finish_with_reason(reason);
+        }
+        assert_eq!(*run.state.lock().unwrap(), RunnerState::Finished);
+        drop(finish);
+        assert_eq!(sent.into_inner(), [expected]);
+    }
+}
+
+#[test]
+fn deferred_stop_uses_settled_rounds_and_notifies_only_at_worker_exit() {
+    for max in [Some(20), None] {
+        let run = running(max);
+        let sent = RefCell::new(Vec::new());
+        let finish = BattleFinish {
+            run: run.clone(),
+            recorder: None,
+            notify: |body| {
+                sent.borrow_mut().push(body);
+                Ok(())
+            },
+        };
+        for _ in 0..2 {
+            run.count_settled_round();
+            run.advance_after_settlement(true, |repeat| {
+                assert!(repeat);
+                true
+            });
+        }
+        run.stop_after_current.store(true, Ordering::Relaxed);
+        assert_eq!(*run.state.lock().unwrap(), RunnerState::Running);
+        assert_eq!(run.count_settled_round(), 3);
+        run.advance_after_settlement(true, |repeat| {
+            assert!(!repeat);
+            assert!(sent.borrow().is_empty());
+            true
+        });
+        assert!(
+            !run.transition_lifecycle(RunnerLifecycleEvent::Finished)
+                .accepted
+        );
+        assert!(sent.borrow().is_empty());
+        drop(finish);
+        let count = if max.is_some() { "3/20" } else { "3" };
+        assert_eq!(
+            sent.into_inner(),
+            [format!("已按要求停止，已完成 {count} 轮")]
+        );
+    }
+}
+
+#[test]
+fn a_failed_exit_tap_overrides_the_pending_stop() {
+    let run = running(Some(20));
+    let sent = RefCell::new(Vec::new());
+    let finish = BattleFinish {
+        run: run.clone(),
+        recorder: None,
+        notify: |body| {
+            sent.borrow_mut().push(body);
+            Ok(())
+        },
+    };
+    run.stop_after_current.store(true, Ordering::Relaxed);
+    run.count_settled_round();
+    run.advance_after_settlement(true, |repeat| {
+        assert!(!repeat);
+        run.transition_lifecycle(RunnerLifecycleEvent::Failed {
+            message: "设备断开\n设备详情".into(),
+        });
+        false
+    });
+    drop(finish);
+    assert_eq!(sent.into_inner(), ["战斗失败：设备断开"]);
+    assert_eq!(failure_body("  "), "战斗失败");
+}
+
+#[test]
+fn immediate_stop_during_the_final_tap_suppresses_the_pending_notification() {
+    let run = running(Some(20));
+    let _finish = BattleFinish {
+        run: run.clone(),
+        recorder: None,
+        notify: |_| panic!("unexpected notification"),
+    };
+    run.stop_after_current.store(true, Ordering::Relaxed);
+    run.count_settled_round();
+    run.advance_after_settlement(true, |repeat| {
+        assert!(!repeat);
+        run.cancel.store(true, Ordering::Relaxed);
+        true
+    });
+    assert_eq!(*run.state.lock().unwrap(), RunnerState::Finished);
+}
+
+#[test]
+fn immediate_stop_and_pause_are_silent() {
+    for event in [
+        RunnerLifecycleEvent::StopRequested,
+        RunnerLifecycleEvent::VerificationBlocked,
+    ] {
+        let run = running(None);
+        let _finish = BattleFinish {
+            run: run.clone(),
+            recorder: None,
+            notify: |_| panic!("unexpected notification"),
+        };
+        run.stop_after_current.store(true, Ordering::Relaxed);
+        if event == RunnerLifecycleEvent::StopRequested {
+            run.cancel.store(true, Ordering::Relaxed);
+        }
+        assert!(run.transition_lifecycle(event).accepted);
+    }
+}
+
+#[test]
+fn delivery_failure_preserves_history_and_the_next_run_can_notify() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("battle.sqlite3");
+    let coordinator = DeviceOperationCoordinator::default();
+    let mut handle = RunnerHandle::new_idle();
+    let sent = RefCell::new(Vec::new());
+    for first in [true, false] {
+        let _lease = coordinator
+            .reserve(DeviceOperation::Automation(AutomationKind::Battle))
+            .unwrap();
+        let id = Uuid::new_v4();
+        let run = Arc::new(BattleRunHandle::new(id, RunnerState::Starting, Some(1)));
+        handle.replace_current(run.clone(), false);
+        let recorder = BattleRunRecorder::start_at(path.clone(), Some(1), id, || {}).unwrap();
+        let finish = BattleFinish {
+            run: run.clone(),
+            recorder: Some(recorder.clone()),
+            notify: |body| {
+                sent.borrow_mut().push(body);
+                if first {
+                    return Err(std::io::Error::other("notifications disabled").into());
+                }
+                Ok(())
+            },
+        };
+        run.transition_lifecycle(RunnerLifecycleEvent::WorkerStarted);
+        recorder.mark_running();
+        let count = run.count_settled_round();
+        recorder.checkpoint(count, &Default::default());
+        run.advance_after_settlement(false, |repeat| {
+            assert!(!repeat);
+            true
+        });
+        drop(finish);
+        assert_eq!(*handle.current.state.lock().unwrap(), RunnerState::Finished);
+        let record = rusqlite::Connection::open(&path).unwrap().query_row(
+            "SELECT status, completed_runs, ended_at_ms IS NOT NULL FROM battle_runs WHERE run_id = ?1",
+            [id.to_string()],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?, row.get::<_, bool>(2)?))
+        ).unwrap();
+        assert_eq!(record, ("finished".into(), 1, true));
+    }
+    assert_eq!(sent.into_inner(), ["战斗已完成", "战斗已完成"]);
+}

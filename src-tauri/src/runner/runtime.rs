@@ -7,9 +7,7 @@
 
 use super::*;
 
-impl Runner {
-    // -- helpers -------------------------------------------------------------
-
+impl BattleRunHandle {
     pub(crate) fn transition_lifecycle(
         &self,
         event: RunnerLifecycleEvent,
@@ -20,6 +18,32 @@ impl Runner {
             *state = transition.next.clone();
         }
         transition
+    }
+
+    pub(crate) fn finish_with_reason(&self, reason: BattleStopReason) {
+        if self
+            .transition_lifecycle(RunnerLifecycleEvent::Finished)
+            .accepted
+        {
+            let _ = self.stop_reason.set(reason);
+        }
+    }
+
+    pub(crate) fn finish_after_settlement(&self, stop_requested: bool) {
+        if stop_requested {
+            self.finish_with_reason(BattleStopReason::AfterRound);
+        } else {
+            self.transition_lifecycle(RunnerLifecycleEvent::Finished);
+        }
+    }
+}
+
+impl Runner {
+    pub(crate) fn transition_lifecycle(
+        &self,
+        event: RunnerLifecycleEvent,
+    ) -> RunnerLifecycleTransition {
+        self.run.transition_lifecycle(event)
     }
 
     pub(crate) fn emit(&self, screen: &str, message: &str) {
@@ -70,7 +94,7 @@ impl Runner {
         action: Option<ActionLogMeta>,
     ) {
         let (state_str, status) = {
-            let s = self.state.lock().unwrap();
+            let s = self.run.state.lock().unwrap();
             (format!("{:?}", *s), s.status())
         };
         crate::recognition_diagnostics::logs::record(&self.app_handle, screen, message);
@@ -97,7 +121,7 @@ impl Runner {
             max_runs: self.config.max_mission_runs,
             ap_recovery_usage: self.ap_recovery_usage.clone(),
         };
-        *self.progress.lock().unwrap() = progress.clone();
+        *self.run.progress.lock().unwrap() = progress.clone();
         let _ = self.app_handle.emit("battle-run-progress", progress);
     }
 
@@ -121,16 +145,11 @@ impl Runner {
     }
 
     pub(crate) fn is_cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
-    }
-
-    pub(super) fn finish_after_settlement(&mut self, stop_requested: bool) {
-        self.stopped_after_round = stop_requested;
-        self.transition_lifecycle(RunnerLifecycleEvent::Finished);
+        self.run.cancel.load(Ordering::Relaxed)
     }
 
     pub(crate) fn should_stop_after_current(&self) -> bool {
-        self.stop_after_current.load(Ordering::Relaxed)
+        self.run.stop_after_current.load(Ordering::Relaxed)
     }
 
     pub(crate) fn fail_action(&self, screen: &str, action: &str, err: String) {

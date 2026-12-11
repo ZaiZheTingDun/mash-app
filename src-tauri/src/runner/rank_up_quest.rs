@@ -180,7 +180,7 @@ impl Runner {
                 self.record_quest_battle_completion();
             }
             if self.should_stop_after_current() {
-                self.finish_after_settlement(true);
+                self.run.finish_after_settlement(true);
                 return Ok(());
             }
             runtime.phase = RankUpQuestPhase::NeedList;

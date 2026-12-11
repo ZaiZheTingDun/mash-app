@@ -42,9 +42,9 @@ use crate::friend_point_summon_runner::{
 use crate::models::ProjectRecognitionSettings;
 use crate::operation_log::{self, DebugSource};
 use crate::runner::{
-    build_team_check_targets, grand_strategy, runner_lifecycle_transition, AutomationEvent,
-    BattleRunHandle, LogLevel, RankUpQuestStartRequest, RunConfig, Runner, RunnerHandle,
-    RunnerLifecycleEvent, RunnerState, TeamVerificationDecision, TeamVerificationReport,
+    build_team_check_targets, grand_strategy, AutomationEvent, BattleRunHandle, LogLevel,
+    RankUpQuestStartRequest, RunConfig, Runner, RunnerHandle, RunnerLifecycleEvent, RunnerState,
+    TeamVerificationDecision, TeamVerificationReport,
 };
 use crate::screen;
 use crate::server::Server;
@@ -139,7 +139,7 @@ fn scrcpy_stream_start_user_message(error: &str) -> Option<&'static str> {
 
 fn emit_automation_status(
     app: &crate::ProfileApp,
-    state: &Arc<Mutex<RunnerState>>,
+    state: &Mutex<RunnerState>,
     screen: &str,
     message: &str,
 ) {
@@ -148,7 +148,7 @@ fn emit_automation_status(
 
 fn emit_automation_status_with_level(
     app: &crate::ProfileApp,
-    state: &Arc<Mutex<RunnerState>>,
+    state: &Mutex<RunnerState>,
     screen: &str,
     message: &str,
     level: LogLevel,
@@ -172,31 +172,11 @@ fn emit_automation_status_with_level(
     );
 }
 
-fn apply_runner_lifecycle_event(state: &Arc<Mutex<RunnerState>>, event: RunnerLifecycleEvent) {
-    let mut guard = state.lock().unwrap();
-    let transition = runner_lifecycle_transition(guard.clone(), event);
-    if transition.accepted {
-        *guard = transition.next;
-    }
-}
-
-fn fail_automation_start(
-    app: &crate::ProfileApp,
-    state: &Arc<Mutex<RunnerState>>,
-    message: String,
-) {
-    apply_runner_lifecycle_event(
-        state,
-        RunnerLifecycleEvent::Failed {
-            message: message.clone(),
-        },
-    );
-    emit_automation_status(app, state, "", &format!("启动失败: {message}"));
-}
-
-fn stop_automation_start(app: &crate::ProfileApp, state: &Arc<Mutex<RunnerState>>) {
-    apply_runner_lifecycle_event(state, RunnerLifecycleEvent::StopRequested);
-    emit_automation_status(app, state, "", "自动化已停止");
+fn fail_automation_start(run: &BattleRunHandle, message: String, emit: impl FnOnce(&str)) {
+    run.transition_lifecycle(RunnerLifecycleEvent::Failed {
+        message: message.clone(),
+    });
+    emit(&format!("启动失败: {message}"));
 }
 
 pub(crate) fn effective_recognition_settings(
@@ -405,18 +385,13 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     std::thread::spawn(move || {
         let _asset_reader = asset_reader;
         let automation_lease = automation_lease;
-        let recorder = run_recorder.clone();
         let notification_app = app.global().clone();
-        let mut finish = battle_notification::BattleFinish {
+        let _finish = battle_notification::BattleFinish {
             run: run.clone(),
-            stopped_after_round: false,
-            record: move |state: &RunnerState| {
-                if let Some(recorder) = &recorder {
-                    recorder.finish(state);
-                }
-            },
+            recorder: run_recorder.clone(),
             notify: move |body| battle_notification::show(&notification_app, &task_name, body),
         };
+        let emit = |message: &str| emit_automation_status(&app, &run.state, "", message);
         let Some(AutomationSession {
             adb: adb_dev,
             sidecar,
@@ -431,9 +406,12 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             &run.cancel,
             StartupFeedback {
                 scope: "runner",
-                progress: &|message| emit_automation_status(&app, &run.state, "", message),
-                failed: &|message| fail_automation_start(&app, &run.state, message),
-                cancelled: &|| stop_automation_start(&app, &run.state),
+                progress: &emit,
+                failed: &|message| fail_automation_start(&run, message, emit),
+                cancelled: &|| {
+                    run.transition_lifecycle(RunnerLifecycleEvent::StopRequested);
+                    emit("自动化已停止");
+                },
             },
             |sidecar| {
                 sidecar
@@ -467,9 +445,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             advanced_mode,
             advanced_scenes,
             app,
-            run.state.clone(),
-            run.cancel.clone(),
-            run.stop_after_current.clone(),
+            run,
             screen_size,
             frame_size,
             assets_dir,
@@ -478,14 +454,12 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             server,
             Some(debug_sidecar),
             run_recorder,
-            run.progress.clone(),
-            run.team_verification.clone(),
             team_check_targets,
             mystic_code_name,
             #[cfg(dev)]
             run_id,
         );
-        finish.stopped_after_round = runner.run();
+        runner.run();
     });
 
     Ok(run_id.to_string())

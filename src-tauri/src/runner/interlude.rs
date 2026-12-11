@@ -502,7 +502,8 @@ impl Runner {
             &screen.to_string(),
             &format!("当前战斗已结束，自动化已停止。{BATCH_START_GUIDANCE}"),
         );
-        self.finish_after_settlement(self.should_stop_after_current());
+        self.run
+            .finish_after_settlement(self.should_stop_after_current());
     }
 
     fn handle_interlude_page(
@@ -821,7 +822,7 @@ impl Runner {
             }
             self.record_interlude_progress(runtime);
             if self.should_stop_after_current() {
-                self.finish_after_settlement(true);
+                self.run.finish_after_settlement(true);
                 return;
             }
         }
@@ -848,7 +849,7 @@ impl Runner {
         runtime.start_list_scan(identity);
         let stop_requested = self.should_stop_after_current();
         if !matches!(runtime.config, InterludeWorkflowConfig::All) || stop_requested {
-            self.finish_after_settlement(stop_requested);
+            self.run.finish_after_settlement(stop_requested);
         }
     }
 
