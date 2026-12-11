@@ -696,26 +696,36 @@ pub enum AttackLogPickKind {
     Card,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BattleStopReason {
+    AfterRound,
+    ApUnavailable,
+    BondLevel,
+    CraftEssenceDrop,
+}
+
 /// State and controls shared with a single battle worker.
 pub(crate) struct BattleRunHandle {
-    pub(crate) team_verification: Arc<Mutex<TeamVerificationControl>>,
-    pub(crate) state: Arc<Mutex<RunnerState>>,
-    pub(crate) cancel: Arc<AtomicBool>,
-    pub(crate) stop_after_current: Arc<AtomicBool>,
-    pub(crate) progress: Arc<Mutex<BattleRunProgressEvent>>,
+    pub(crate) team_verification: Mutex<TeamVerificationControl>,
+    pub(crate) state: Mutex<RunnerState>,
+    pub(crate) cancel: AtomicBool,
+    pub(crate) stop_after_current: AtomicBool,
+    pub(crate) stop_reason: OnceLock<BattleStopReason>,
+    pub(crate) progress: Mutex<BattleRunProgressEvent>,
 }
 
 impl BattleRunHandle {
     pub(crate) fn new(run_id: uuid::Uuid, state: RunnerState, max_runs: Option<u32>) -> Self {
         Self {
-            team_verification: Arc::new(Mutex::new(TeamVerificationControl::new(run_id))),
-            state: Arc::new(Mutex::new(state)),
-            cancel: Arc::new(AtomicBool::new(false)),
-            stop_after_current: Arc::new(AtomicBool::new(false)),
-            progress: Arc::new(Mutex::new(BattleRunProgressEvent {
+            team_verification: Mutex::new(TeamVerificationControl::new(run_id)),
+            state: Mutex::new(state),
+            cancel: AtomicBool::new(false),
+            stop_after_current: AtomicBool::new(false),
+            stop_reason: OnceLock::new(),
+            progress: Mutex::new(BattleRunProgressEvent {
                 max_runs,
                 ..Default::default()
-            })),
+            }),
         }
     }
 }

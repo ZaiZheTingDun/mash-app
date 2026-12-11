@@ -320,7 +320,7 @@ fn mystic_code_check_failure(
 
 impl Runner {
     pub(super) fn team_check_skipped(&self) -> bool {
-        self.team_verification.lock().unwrap().skipped
+        self.run.team_verification.lock().unwrap().skipped
     }
 
     /// The caller owns the screenshot and the start tap. Collect every problem
@@ -420,7 +420,7 @@ impl Runner {
         if self.is_cancelled() {
             return;
         }
-        let report = self.team_verification.lock().unwrap().block(issues);
+        let report = self.run.team_verification.lock().unwrap().block(issues);
         self.transition_lifecycle(RunnerLifecycleEvent::VerificationBlocked);
         self.emit_warn("TeamConfirm", "编队检查未通过，已暂停，等待处理");
         let _ = self.app_handle.emit(TEAM_VERIFICATION_EVENT, Some(&report));
@@ -428,7 +428,7 @@ impl Runner {
             if self.is_cancelled() {
                 break;
             }
-            let decision = self.team_verification.lock().unwrap().take_decision();
+            let decision = self.run.team_verification.lock().unwrap().take_decision();
             if let Some(decision) = decision {
                 self.battle.resume_after_team_verification(Instant::now());
                 self.transition_lifecycle(RunnerLifecycleEvent::VerificationResolved);
@@ -448,7 +448,7 @@ impl Runner {
     }
 
     pub(super) fn clear_team_verification_report(&self) {
-        self.team_verification.lock().unwrap().report = None;
+        self.run.team_verification.lock().unwrap().report = None;
         let _ = self.app_handle.emit(
             TEAM_VERIFICATION_EVENT,
             Option::<TeamVerificationReport>::None,

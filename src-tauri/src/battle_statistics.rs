@@ -24,7 +24,7 @@ pub(crate) struct BattleDailyStatistics {
 
 #[derive(Clone)]
 pub(crate) struct BattleRunRecorder {
-    app: crate::ProfileApp,
+    emit_updated: Arc<dyn Fn() + Send + Sync>,
     path: PathBuf,
     run_id: String,
     _active_run: Arc<ActiveRun>,
@@ -37,6 +37,18 @@ impl BattleRunRecorder {
         run_id: uuid::Uuid,
     ) -> Result<Self, String> {
         let path = battle_statistics_path(app);
+        let app = app.clone();
+        Self::start_at(path, max_runs, run_id, move || {
+            let _ = app.emit(HISTORY_UPDATED_EVENT, ());
+        })
+    }
+
+    pub(crate) fn start_at(
+        path: PathBuf,
+        max_runs: Option<u32>,
+        run_id: uuid::Uuid,
+        emit_updated: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, String> {
         initialize_path(&path)?;
         let now_ms = unix_timestamp_ms();
         let active_run = ActiveRun::acquire(&path, run_id)
@@ -52,12 +64,12 @@ impl BattleRunRecorder {
             )
             .map_err(|err| format!("create battle run record failed: {err}"))?;
         let recorder = Self {
-            app: app.clone(),
+            emit_updated: Arc::new(emit_updated),
             path,
             run_id,
             _active_run: Arc::new(active_run),
         };
-        recorder.emit_updated();
+        (recorder.emit_updated)();
         Ok(recorder)
     }
 
@@ -77,7 +89,7 @@ impl BattleRunRecorder {
             eprintln!("[battle-statistics] {err}");
             return;
         }
-        self.emit_updated();
+        (self.emit_updated)();
     }
 
     pub(crate) fn checkpoint(&self, completed_runs: u32, usage: &BattleRunApRecoveryUsage) {
@@ -88,7 +100,7 @@ impl BattleRunRecorder {
             completed_runs,
             usage,
         ) {
-            Ok(true) => self.emit_updated(),
+            Ok(true) => (self.emit_updated)(),
             Ok(false) => {}
             Err(err) => eprintln!("[battle-statistics] {err}"),
         }
@@ -116,11 +128,7 @@ impl BattleRunRecorder {
             eprintln!("[battle-statistics] {err}");
             return;
         }
-        self.emit_updated();
-    }
-
-    fn emit_updated(&self) {
-        let _ = self.app.emit(HISTORY_UPDATED_EVENT, ());
+        (self.emit_updated)();
     }
 }
 

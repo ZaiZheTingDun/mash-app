@@ -179,6 +179,10 @@ impl Runner {
                 // boundary for that route.
                 self.record_quest_battle_completion();
             }
+            if self.should_stop_after_current() {
+                self.run.finish_after_settlement(true);
+                return Ok(());
+            }
             runtime.phase = RankUpQuestPhase::NeedList;
             runtime.reset_stability();
             self.emit("RankUpQuest", "已返回强化任务页面");
