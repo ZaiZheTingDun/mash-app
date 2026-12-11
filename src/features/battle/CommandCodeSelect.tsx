@@ -47,8 +47,11 @@ export function CommandCodeSelect({ value, onChange, compact = false }: {
   const selected = entries.find(entry => entry.id === value);
   const label = selected?.name ?? (value != null ? `#${value}` : "选择纹章");
   const search = query.trim().normalize("NFKC").toLowerCase();
-  const matches = entries.filter(entry => entry.name.normalize("NFKC").toLowerCase().includes(search)
-    || String(entry.collectionNo).padStart(3, "0").includes(search) || String(entry.id).includes(search));
+  const matches = entries.filter(entry =>
+    entry.name.normalize("NFKC").toLowerCase().includes(search)
+    || String(entry.collectionNo).padStart(3, "0").includes(search)
+    || String(entry.id) === search
+  );
   const choose = (id: number | null) => {
     onChange(id);
     setOpen(false);

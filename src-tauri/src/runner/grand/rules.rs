@@ -711,6 +711,10 @@ pub(crate) fn sort_grand_picks(
     });
 }
 
+pub(super) fn rule_log_label(index: usize, name: &str) -> String {
+    format!("{:02} {name}", index + 1)
+}
+
 pub(crate) fn choose_grand_auto_picks(
     candidates: &[AdvancedPickCandidate],
     grand_servants: &[GrandServantRuntimeConfig],
@@ -722,10 +726,10 @@ pub(crate) fn choose_grand_auto_picks(
     let custom = choose_with_grand_rules(
         candidates,
         grand_servants,
-        strategy.custom_rules.iter().enumerate().filter_map(|(i, config)| {
+        strategy.custom_rules.iter().enumerate().filter_map(|(index, config)| {
             let rule = custom_rule_config_to_rule(config)?;
-            let name = if config.name.is_empty() { format!("规则 {}", i + 1) } else { config.name.clone() };
-            Some((name, rule))
+            let name = custom_rule_name(index, config);
+            Some((rule_log_label(index, &name), rule))
         }),
         code_mode,
         on_skip,
@@ -743,7 +747,7 @@ pub(crate) fn choose_with_grand_rules(
     code_mode: CommandCodeMode,
     on_skip: &mut dyn FnMut(SkippedCode),
 ) -> Vec<Pick> {
-    for (name, rule) in rules {
+    for (label, rule) in rules {
         let mut best: Option<GrandRuleMatch> = None;
         for i in 0..candidates.len() {
             for j in (i + 1)..candidates.len() {
@@ -768,7 +772,11 @@ pub(crate) fn choose_with_grand_rules(
                 let mut skipped = false;
                 for (i, (candidate, slot)) in best.ordered.iter().zip(&rule.slots).enumerate() {
                     if let Some(id) = slot.command_code_id.filter(|id| Some(*id) != candidate.command_code_id) {
-                        on_skip(SkippedCode { id, suit: candidate.color.clone(), source: format!("{name} 第 {} 手", i + 1) });
+                        on_skip(SkippedCode {
+                            id,
+                            suit: candidate.color.clone(),
+                            source: format!("{label} 第 {} 手", i + 1),
+                        });
                         skipped = true;
                     }
                 }
@@ -796,21 +804,25 @@ pub(crate) fn choose_with_grand_rules(
     Vec::new()
 }
 
+fn custom_rule_name(index: usize, rule: &GrandCardRuleConfig) -> String {
+    if rule.name.trim().is_empty() {
+        format!("规则 {}", index + 1)
+    } else {
+        rule.name.trim().to_string()
+    }
+}
+
 pub(crate) fn ordinary_advanced_rules(
     strategy: &AdvancedCardStrategy,
     members: &[Option<PartyMemberRuntime>; 3],
-) -> Vec<(String, GrandCardRule)> {
+) -> Vec<(usize, String, GrandCardRule)> {
     strategy
         .custom_rules
         .iter()
         .cloned()
         .enumerate()
         .filter_map(|(index, mut rule)| {
-            let name = if rule.name.trim().is_empty() {
-                format!("规则 {}", index + 1)
-            } else {
-                rule.name.trim().to_string()
-            };
+            let name = custom_rule_name(index, &rule);
             for slot in &mut rule.slots {
                 slot.grand_servant = false;
                 let has_specific_owner = slot.member_id.is_some()
@@ -836,7 +848,7 @@ pub(crate) fn ordinary_advanced_rules(
                 });
                 slot.slot_index = Some(current_index.map(|index| index as u32).unwrap_or(6));
             }
-            custom_rule_config_to_rule(&rule).map(|rule| (name, rule))
+            custom_rule_config_to_rule(&rule).map(|rule| (index, name, rule))
         })
         .collect()
 }

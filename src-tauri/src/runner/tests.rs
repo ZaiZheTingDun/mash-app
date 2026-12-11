@@ -8634,6 +8634,63 @@ fn command_code_selection_reserves_later_red_card_before_color_fallback() {
 }
 
 #[test]
+fn strict_command_code_skips_distinguish_same_named_rules_in_both_editors() {
+    let cards = ["b", "a", "q", "a", "b"]
+        .iter()
+        .enumerate()
+        .map(|(slot, suit)| command_card(slot as u32, Some(42), Some(suit), None))
+        .collect::<Vec<_>>();
+    let mut red = custom_rule_slot(None, "command", "buster");
+    red.command_code_id = Some(8400120);
+    let first = GrandCardRuleConfig {
+        id: "first".into(),
+        name: "自定义规则".into(),
+        slots: vec![
+            red,
+            custom_rule_slot(None, "command", "arts"),
+            custom_rule_slot(None, "command", "quick"),
+        ],
+    };
+    let mut second = first.clone();
+    second.id = "second".into();
+    second.slots.swap(1, 2);
+    let strategy = AdvancedCardStrategy {
+        custom_rules: vec![first, second],
+    };
+    let expected = ["01 自定义规则 第 1 手", "02 自定义规则 第 1 手"];
+    let mut sources = Vec::new();
+    choose_ordinary_advanced_picks_with_crit(
+        &cards,
+        &[],
+        &[frontline_member("one", 0, 42, false), None, None],
+        &strategy,
+        false,
+        CommandCodeMode::Strict,
+        &mut |skip| sources.push(skip.source),
+    );
+    assert_eq!(sources, expected);
+
+    sources.clear();
+    choose_advanced_auto_picks_with_crit(
+        &empty_advanced_scene(),
+        &cards,
+        &[],
+        &[Some(42), None, None],
+        &[false; 3],
+        &[grand_config(42, "buster", "damage")],
+        &GrandCardStrategy {
+            custom_rules: strategy.custom_rules,
+            ..Default::default()
+        },
+        GrandClass::Saber,
+        false,
+        CommandCodeMode::Strict,
+        &mut |skip| sources.push(skip.source),
+    );
+    assert_eq!(sources, expected);
+}
+
+#[test]
 fn command_code_read_reports_unloaded_templates_and_stage_errors() {
     let read = |value| serde_json::from_value(value).unwrap();
     let partial = read(serde_json::json!({"cards":[],"loadedCommandCodeIds":[1]}));

@@ -528,8 +528,9 @@ pub(crate) fn choose_ordinary_advanced_picks_with_crit(
     }
     candidates.sort_by_key(|candidate| candidate.original_order);
 
-    for (name, rule) in ordinary_advanced_rules(strategy, members) {
-        let picks = choose_with_grand_rules(&candidates, &[], [(name.clone(), rule)], code_mode, on_skip);
+    for (index, name, rule) in ordinary_advanced_rules(strategy, members) {
+        let label = rule_log_label(index, &name);
+        let picks = choose_with_grand_rules(&candidates, &[], [(label, rule)], code_mode, on_skip);
         if !picks.is_empty() {
             return (picks, Some(name));
         }

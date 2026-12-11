@@ -46,6 +46,24 @@ it("searches by number and name, shows the icon, and selects the matching entry"
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("filters by collection number and only matches complete internal IDs", async () => {
+  vi.mocked(invoke).mockResolvedValue({ status: "ready", entries: [
+    { id: 8400120, collectionNo: 14, name: "第一位从者" },
+    { id: 8400400, collectionNo: 40, name: "尚青幻想的令印" },
+    { id: 8400840, collectionNo: 84, name: "鞍马的天才" },
+    { id: 8401230, collectionNo: 120, name: "日轮的画笔" },
+  ] });
+  const user = userEvent.setup();
+  render(<CommandCodeSelect onChange={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: "选择纹章" }));
+  const search = screen.getByRole("textbox", { name: "搜索纹章" });
+  for (const [query, expected] of [["84", 84], ["40", 40], ["120", 120], ["8400120", 14]] as const) {
+    await user.clear(search);
+    await user.type(search, query);
+    expect(screen.getAllByText(/^No\./).map(item => item.textContent)).toEqual([`No.${expected}`]);
+  }
+});
+
 it("recovers a saved selection when reopening after a catalog failure", async () => {
   const mock = vi.mocked(invoke);
   mock.mockRejectedValue(new Error("unavailable"));
