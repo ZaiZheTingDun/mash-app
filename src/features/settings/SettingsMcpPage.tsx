@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { Button, Code, Flex, Text } from "@radix-ui/themes";
+import { Code, Flex } from "@radix-ui/themes";
+import { FooterNote } from "../../components/common/FooterNote";
+import { SettingsResourceAction } from "./SettingsResourceRow";
 import { DiamondSwitch } from "../../components/common/DiamondSwitch";
 import { invoke } from "../../tauri";
 import type { McpClientConfigPart, McpServerStatus } from "../../types/mcp";
@@ -105,24 +107,24 @@ export function SettingsMcpPage() {
       {status?.endpoint && (
         <>
           <SettingsRow label="连接地址" description={<Code>{status.endpoint}</Code>}>
-            <Button type="button" size="2" variant="soft" disabled={busy} onClick={() => { void copyConfig("address"); }}>
+            <SettingsResourceAction variant="soft" disabled={busy} onClick={() => { void copyConfig("address"); }}>
               复制地址
-            </Button>
+            </SettingsResourceAction>
           </SettingsRow>
           <SettingsRow label="访问令牌" description={<Code aria-label="令牌已隐藏">••••••••••••</Code>}>
-            <Button type="button" size="2" variant="soft" disabled={busy} onClick={() => { void copyConfig("token"); }}>
+            <SettingsResourceAction variant="soft" disabled={busy} onClick={() => { void copyConfig("token"); }}>
               复制令牌
-            </Button>
+            </SettingsResourceAction>
           </SettingsRow>
           <Flex justify={{ initial: "start", sm: "end" }}>
-            <Button type="button" size="2" variant="soft" disabled={busy} onClick={() => { void copyConfig("codex"); }}>
+            <SettingsResourceAction variant="soft" disabled={busy} onClick={() => { void copyConfig("codex"); }}>
               复制 Codex 配置
-            </Button>
+            </SettingsResourceAction>
           </Flex>
         </>
       )}
-      {copied && <Text role="status" size="2">{copyStatus[copied]}</Text>}
-      {error && <Text role="alert" size="2" color="red">{error}</Text>}
+      {copied && <FooterNote role="status">{copyStatus[copied]}</FooterNote>}
+      {error && <FooterNote role="alert">{error}</FooterNote>}
     </Flex>
   );
 }

@@ -230,9 +230,9 @@ export function StorageCleanupPanel({ busy, setBusy, revision, onStorageChanged 
           })}
         </section>
       )}
-      {(error || currentScan?.error) && <Text role="alert" size="2" color="red">{error || currentScan?.error}</Text>}
+      {(error || currentScan?.error) && <FooterNote role="alert">{error || currentScan?.error}</FooterNote>}
       {result?.warnings.map((warning, index) => (
-        <Text key={`${index}-${warning}`} role="alert" size="2" color="red">{warning}</Text>
+        <FooterNote key={`${index}-${warning}`} role="alert">{warning}</FooterNote>
       ))}
     </>
   );

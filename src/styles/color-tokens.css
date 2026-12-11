@@ -383,7 +383,7 @@
   color: var(--mash-color-text-muted);
 }
 
-.radix-themes .settings-basic .recognition-mode-select .rt-SelectIcon {
+.radix-themes :is(.mash-select, .settings-basic .recognition-mode-select) .rt-SelectIcon {
   color: var(--mash-color-text-secondary);
 }
 

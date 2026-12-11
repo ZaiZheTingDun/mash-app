@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Box, Button, Flex, Text, TextField } from "@radix-ui/themes";
+import { Box, Flex, Text, TextField } from "@radix-ui/themes";
+import { SettingsResourceAction } from "./SettingsResourceRow";
 import { invoke } from "../../tauri";
 import { ResetIcon } from "@radix-ui/react-icons";
 import { FooterNote } from "../../components/common/FooterNote";
@@ -159,11 +160,11 @@ export function RecognitionThresholdSettings({
                   {saveStatus[config.key] === "saved" && <Text size="1" color="green">已保存</Text>}
                 </>}>
                 <Flex align="center" gap="3">
-                  <Button type="button" size="1" variant="ghost" className="settings-reset-action"
+                  <SettingsResourceAction
                     disabled={loading || (draftValid && draftNumber === defaultValue && saved[config.key] === defaultValue)}
                     onClick={() => restoreDefault(config, defaultValue)}>
                     <ResetIcon />恢复默认
-                  </Button>
+                  </SettingsResourceAction>
                   <TextField.Root
                     type="number"
                     min={config.min}
