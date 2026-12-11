@@ -89,7 +89,7 @@ fn rect() -> NormRect {
     }
 }
 
-fn command_card(
+pub(super) fn command_card(
     slot: u32,
     servant_id: Option<u32>,
     suit: Option<&str>,
@@ -822,7 +822,11 @@ fn normal_scene(id: &str, turns: Vec<BattleTurn>) -> BattleScene {
     }
 }
 
-fn grand_config(servant_id: u32, np_card: &str, priority: &str) -> GrandServantRuntimeConfig {
+pub(super) fn grand_config(
+    servant_id: u32,
+    np_card: &str,
+    priority: &str,
+) -> GrandServantRuntimeConfig {
     grand_config_at(0, servant_id, np_card, priority)
 }
 
@@ -865,7 +869,7 @@ fn picked_servant_ids(picks: &[Pick], cards: &[CommandCardMatch]) -> Vec<Option<
         .collect()
 }
 
-fn frontline_member(
+pub(super) fn frontline_member(
     member_id: &str,
     slot_index: usize,
     servant_id: u32,

@@ -44,12 +44,10 @@ def write_icon(path, icon):
     path.write_bytes(cv2.imencode(".png", icon)[1].tobytes())
 
 
-def place_icon(img, slot, icon):
+def place_icon(img, slot, icon, *, y=287, size=44):
     # At width 960, the right-edge badge overlaps the upper corner of each
     # standing card. Composite its transparent PNG onto an independent frame.
     x = slot * 192 + 132
-    y = 287
-    size = 44
     icon = cv2.resize(icon, (size, size), interpolation=cv2.INTER_AREA)
     alpha = icon[:, :, 3:4].astype(np.float32) / 255
     dest = img[y:y + size, x:x + size]
@@ -92,6 +90,31 @@ def test_matches_each_card_independently(tmp_path, region, filename, slots, size
     for slot, hit in found.items():
         assert abs(hit["region"]["x"] - (slot * 192 + 132) / 960) < 0.01
         assert abs(hit["region"]["y"] - 287 / 540) < 0.01
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
+def test_support_banner_overlaps_bottom_of_command_code(tmp_path, size):
+    cv._load_templates(str(SHARED_TEMPLATES.parents[1] / "cn/templates/battle"),
+                       append=True, key_prefix="battle")
+    frame = cv2.resize(cv2.imread(str(SCREENSHOTS / "battle_command_cn_100_crit.jpg")),
+                       (960, 540), interpolation=cv2.INTER_AREA)
+    banner = frame[306:326].copy()
+    for slot, code_id in [(1, 8400120), (2, 8400140)]:
+        icon = make_icon(slot)
+        icon[:, :, :3] = icon[:, :, :3] // 2 + 40
+        write_icon(tmp_path / f"{code_id}.png", icon)
+        place_icon(frame, slot, icon, y=269, size=46)
+    frame[306:326] = banner
+
+    response = cv._find_command_cards(
+        cv2.resize(frame, size), list(cv.DEFAULT_COMMAND_CARD_SLOTS), [], None,
+        include_critical_chance=False, command_codes=gallery(tmp_path),
+    )
+    assert [card["slot"] for card in response["cards"] if card["isSupport"]] == [1, 2]
+    hits = {card["slot"]: card["commandCode"] for card in response["cards"] if "commandCode" in card}
+    assert {slot: hit["id"] for slot, hit in hits.items()} == {1: 8400120, 2: 8400140}
+    for hit in hits.values():
+        assert hit["region"]["h"] == pytest.approx(46 / 540, abs=1 / 540)
 
 
 def test_picks_the_best_code_when_both_templates_look_similar(tmp_path):
@@ -164,7 +187,7 @@ def test_missing_gallery_recovers_and_same_version_refresh_reloads(tmp_path):
 
 
 def test_optional_match_error_preserves_base_cards(monkeypatch, tmp_path):
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise cv2.error("unreadable template")
 
     monkeypatch.setattr(cv, "match_command_codes", fail)
