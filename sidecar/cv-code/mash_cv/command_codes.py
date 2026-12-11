@@ -11,10 +11,11 @@ import numpy as np
 from mash_cv.host.io import read_image
 
 
-# At the 960px working width, an icon's source rectangle is about 44px
-# across. Keep the search on the right edge, above the card suit artwork.
+# At width 960 the support banner covers roughly the bottom 10px of a
+# 46px badge. Match the visible part and report the full badge bounds.
 WORKING_WIDTH = 960
 ICON_WIDTHS = (36, 39, 42, 44, 46, 49, 52)
+SUPPORT_VISIBLE_FRACTION = 0.78
 MIN_SCORE = 0.75
 
 
@@ -51,12 +52,12 @@ def _load_icon_templates(
 
 
 def _match_slot(
-    frame: np.ndarray, slot: dict, templates: tuple[Template, ...],
+    frame: np.ndarray, slot: dict, templates: tuple[Template, ...], is_support: bool,
 ) -> dict | None:
     h, w = frame.shape[:2]
     x1 = max(0, round(w * (slot["x"] + slot["w"] * 0.64)))
     x2 = min(w, round(w * (slot["x"] + slot["w"] * 0.97)))
-    y1 = max(0, round(h * (slot["y"] + slot["h"] * 0.135)))
+    y1 = max(0, round(h * (slot["y"] + slot["h"] * 0.055)))
     y2 = min(h, round(h * (slot["y"] + slot["h"] * 0.47)))
     if x1 >= x2 or y1 >= y2:
         return None
@@ -66,8 +67,10 @@ def _match_slot(
         th, tw = template.bgr.shape[:2]
         if th > area.shape[0] or tw > area.shape[1]:
             continue
+        visible = round(th * SUPPORT_VISIBLE_FRACTION) if is_support else th
         result = cv2.matchTemplate(
-            area, template.bgr, cv2.TM_CCOEFF_NORMED, mask=template.mask,
+            area[:area.shape[0] - th + visible], template.bgr[:visible],
+            cv2.TM_CCOEFF_NORMED, mask=template.mask[:visible],
         )
         result[~np.isfinite(result)] = -1
         _, score, _, (x, y) = cv2.minMaxLoc(result)
@@ -86,6 +89,7 @@ def _match_slot(
 
 def match_command_codes(
     img: np.ndarray, regions: list[dict], config: dict,
+    *, support_slots: frozenset[int] = frozenset(),
 ) -> tuple[list[dict | None], list[int]]:
     """Return the five slot results and the IDs whose templates could be loaded."""
     directory = Path(config["directory"])
@@ -95,7 +99,7 @@ def match_command_codes(
     for code_id in config["ids"]:
         try:
             templates.extend(_load_icon_templates(directory, code_id, revision))
-        except GalleryUnavailable:
+        except (GalleryUnavailable, cv2.error, OSError, ValueError):
             continue
         loaded_ids.append(code_id)
     if not templates:
@@ -106,7 +110,11 @@ def match_command_codes(
         height = max(1, round(h * WORKING_WIDTH / w))
         interpolation = cv2.INTER_AREA if w > WORKING_WIDTH else cv2.INTER_LINEAR
         img = cv2.resize(img, (WORKING_WIDTH, height), interpolation=interpolation)
+    candidates = tuple(templates)
+
+    def match(index: int):
+        return _match_slot(img, regions[index], candidates, index in support_slots)
+
     with ThreadPoolExecutor(max_workers=3) as executor:
-        candidates = tuple(templates)
-        matches = list(executor.map(lambda region: _match_slot(img, region, candidates), regions))
+        matches = list(executor.map(match, range(len(regions))))
     return matches, loaded_ids

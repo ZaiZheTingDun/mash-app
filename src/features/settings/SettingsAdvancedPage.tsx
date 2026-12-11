@@ -18,6 +18,7 @@ import {
 const TIMEOUT_COMMAND = "set_unknown_screen_timeout_count";
 
 export function SettingsAdvancedPage({ active }: { active: boolean }) {
+  const [codeMode, setCodeMode] = useState<RecognitionSettings["commandCodeMode"]>("strict");
   const [mode, setMode] = useState<NoblePhantasmDetectionMode>("card");
   const [preAttackModeDialogOpen, setPreAttackModeDialogOpen] = useState(false);
   const [verifySkillActivation, setVerifySkillActivation] = useState(false);
@@ -37,6 +38,7 @@ export function SettingsAdvancedPage({ active }: { active: boolean }) {
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
   const applySettings = useCallback((settings: RecognitionSettings) => {
+    setCodeMode(settings.commandCodeMode);
     setMode(settings.noblePhantasmDetectionMode);
     setVerifySkillActivation(settings.verifySkillActivation);
     setSupportFullListOcrFallback(settings.supportFullListOcrFallback);
@@ -265,6 +267,25 @@ export function SettingsAdvancedPage({ active }: { active: boolean }) {
             disabled={saving || !timeoutEnabled} />
           <Text size="2" color="gray">次</Text>
           <DiamondSwitch checked={timeoutEnabled} onCheckedChange={toggleTimeoutLimit} disabled={saving} aria-label="画面识别超时" />
+        </SettingsRow>
+        <SettingsRow label="纹章行动" description={codeMode === "strict"
+          ? "该指令卡严格匹配指令卡颜色+纹章，纹章识别失败视为该指令卡不存在"
+          : "该指令卡优先匹配指令卡颜色+纹章，纹章识别失败时会继续按颜色选择"}>
+          <MashSelect label="纹章行动" value={codeMode} disabled={saving} onValueChange={async value => {
+            setSaving(true);
+            setError(null);
+            try {
+              const settings = await invoke<RecognitionSettings>("set_command_code_mode", { value });
+              setCodeMode(settings.commandCodeMode);
+            } catch (err) {
+              setError(String(err));
+            } finally {
+              setSaving(false);
+            }
+          }}>
+            <MashSelect.Item value="strict">严格模式</MashSelect.Item>
+            <MashSelect.Item value="prefer">优先模式</MashSelect.Item>
+          </MashSelect>
         </SettingsRow>
         <SettingsRow label="宝具识别" description="控制 Mash 使用的宝具状态识别方式"
           help={mode === "gaugeBeforeAttack" && <Text size="1" color="orange">当前模式宝具条可能被从者台词遮挡，请在设置中关闭台词</Text>}>

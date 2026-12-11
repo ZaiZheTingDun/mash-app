@@ -361,6 +361,8 @@ impl Runner {
                             &party_members,
                             &strategy,
                             self.config.prefer_higher_critical_chance,
+                            self.config.command_code_mode,
+                            &mut |skip| self.emit_skipped_code(skip),
                         )
                     );
                     if let Some(rule) = matched_rule {
@@ -442,6 +444,25 @@ impl Runner {
         }
     }
 
+    fn current_command_code_ids(&self) -> Vec<u32> {
+        let scene_index = self.battle.current_scene_index;
+        if self.advanced_mode {
+            let strategy = match self.advanced_scenes.get(scene_index) {
+                Some(scene) if scene.rules.is_empty() || uses_advanced_strategy_flow(scene) => {
+                    let prepared = self.battle.advanced_turn_indices.get(&scene_index)
+                        .copied().unwrap_or_default();
+                    grand_card_strategy_for_attack(scene, prepared, &self.config.grand_card_strategy)
+                }
+                Some(_) => return Vec::new(),
+                None => &self.config.grand_card_strategy,
+            };
+            return rule_command_code_ids(&strategy.custom_rules);
+        }
+        normal_turn_for_current_scene(&self.scenes, scene_index, self.battle.current_turn_index)
+            .map(turn_command_code_ids)
+            .unwrap_or_default()
+    }
+
     pub(crate) fn read_attack_state(
         &mut self,
         party_ids: &[Option<u32>; 3],
@@ -491,6 +512,7 @@ impl Runner {
             self.emit_attack(
                 &format!("指令卡候选从者: {:?}", candidate_ids),
                 AttackLogMeta {
+                    command_code: None,
                     front_servant_ids: *party_ids,
                     candidate_servant_ids: Some(candidate_ids.clone()),
                     command_cards: None,
@@ -504,24 +526,51 @@ impl Runner {
             }
 
             let assets_dir = self.assets_dir.clone();
+            let mut ids = self.current_command_code_ids();
+            ids.sort_unstable();
+            ids.dedup();
+            let templates = if ids.is_empty() {
+                None
+            } else {
+                crate::paths::app_assets_dir(&self.app_handle)
+                    .ok()
+                    .and_then(|root| {
+                        crate::commands::catalog::command_code_templates(
+                            &root,
+                            self.server,
+                            ids.clone(),
+                        )
+                    })
+            };
+            let mut previous_warning = None;
             loop {
                 let used_full_party_candidates =
                     self.battle.command_card_owner_fallback_to_full_party;
                 let cards = match battle_step!(
                     self,
                     "battle.recognize_cards",
-                    self.sidecar().find_command_cards(
+                    self.sidecar().find_command_cards_with_codes(
                         None,
                         None,
                         &candidate_ids,
                         assets_dir.as_deref(),
                         std::mem::take(&mut await_card_presentation),
                         include_critical_chance,
+                        templates.as_ref(),
                     )
                 )
                 .recoverable()?
                 {
-                    Ok(c) => c,
+                    Ok(read) => {
+                        let warning = command_code_read_warning(&ids, &read);
+                        if warning != previous_warning {
+                            if let Some(message) = &warning {
+                                self.emit_warn("Attack", message);
+                            }
+                            previous_warning = warning;
+                        }
+                        read.cards
+                    }
                     Err(err) => {
                         self.fail_action("Attack", "识别指令卡", err.to_string());
                         return Ok(None);
@@ -578,6 +627,7 @@ impl Runner {
                     self.emit_attack(
                         "指令卡归属连续识别失败，改用全队六人候选",
                         AttackLogMeta {
+                            command_code: None,
                             front_servant_ids: *party_ids,
                             candidate_servant_ids: Some(candidate_ids.clone()),
                             command_cards: None,
@@ -724,6 +774,7 @@ impl Runner {
             self.emit_attack(
                 &format!("指令卡: {}", card_summary.join(" ")),
                 AttackLogMeta {
+                    command_code: None,
                     front_servant_ids: *party_ids,
                     candidate_servant_ids: None,
                     command_cards: Some(command_cards_log_meta(&cards)),
@@ -743,6 +794,7 @@ impl Runner {
                 self.emit_attack(
                     "宝具就绪: 无",
                     AttackLogMeta {
+                        command_code: None,
                         front_servant_ids: *party_ids,
                         candidate_servant_ids: None,
                         command_cards: None,
@@ -754,6 +806,7 @@ impl Runner {
                 self.emit_attack(
                     &format!("宝具就绪: {}", ready.join(" ")),
                     AttackLogMeta {
+                        command_code: None,
                         front_servant_ids: *party_ids,
                         candidate_servant_ids: None,
                         command_cards: None,

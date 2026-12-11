@@ -2,6 +2,105 @@
 
 use super::*;
 
+type Frontline = ([Option<u32>; 3], [bool; 3]);
+type AttackFrame = (Vec<CommandCardMatch>, Vec<NoblePhantasmMatch>);
+
+trait FollowupIo {
+    fn perform_actions(&mut self, turn: &BattleTurn) -> AutomationResult<bool>;
+    fn open_attack(&mut self, message: &str) -> AutomationResult<bool>;
+    fn read_hand(&mut self, party: &[Option<u32>; 3]) -> AutomationResult<Option<AttackFrame>>;
+    fn submit(
+        &mut self,
+        picks: &[Pick],
+        cards: &[CommandCardMatch],
+        party: &[Option<u32>; 3],
+    ) -> AutomationResult<()>;
+    fn skipped(&self, skip: SkippedCode);
+    #[cfg(dev)]
+    fn decision_span(&self) -> tracing::Span;
+}
+
+impl FollowupIo for Runner {
+    fn perform_actions(&mut self, turn: &BattleTurn) -> AutomationResult<bool> {
+        self.execute_turn_skills(turn)
+    }
+    fn open_attack(&mut self, message: &str) -> AutomationResult<bool> {
+        self.emit("Battle", message);
+        if !self.tap_attack_button()? {
+            return Ok(false);
+        }
+        thread::sleep(ACTION_DELAY);
+        Ok(true)
+    }
+    fn read_hand(&mut self, party: &[Option<u32>; 3]) -> AutomationResult<Option<AttackFrame>> {
+        self.read_attack_state(party, true, false)
+    }
+    fn submit(
+        &mut self,
+        picks: &[Pick],
+        cards: &[CommandCardMatch],
+        party: &[Option<u32>; 3],
+    ) -> AutomationResult<()> {
+        self.tap_picks("Attack", picks, cards, party)
+    }
+    fn skipped(&self, skip: SkippedCode) {
+        self.emit_skipped_code(skip)
+    }
+    #[cfg(dev)]
+    fn decision_span(&self) -> tracing::Span {
+        battle_span!(self, "battle.card_decision")
+    }
+}
+
+struct GrandFollowup<'a> {
+    scene: &'a AdvancedBattleScene,
+    strategy: &'a GrandCardStrategy,
+    servants: &'a [GrandServantRuntimeConfig],
+    class: GrandClass,
+    prefer_crit: bool,
+    code_mode: CommandCodeMode,
+    allow_np: bool,
+}
+
+impl GrandFollowup<'_> {
+    fn play<R: FollowupIo>(
+        &self,
+        runner: &mut R,
+        turn: &BattleTurn,
+        message: &str,
+        lineup_after_actions: impl FnOnce(&mut R) -> Frontline,
+    ) -> AutomationResult<()> {
+        if !runner.perform_actions(turn)? {
+            return Ok(());
+        }
+        let (party, supports) = lineup_after_actions(runner);
+        if !runner.open_attack(message)? {
+            return Ok(());
+        }
+        let Some((cards, nps)) = runner.read_hand(&party)? else {
+            return Ok(());
+        };
+        let picks = {
+            #[cfg(dev)]
+            let _span = runner.decision_span().entered();
+            choose_advanced_auto_picks_with_crit(
+                self.scene,
+                &cards,
+                if self.allow_np { &nps } else { &[] },
+                &party,
+                &supports,
+                self.servants,
+                self.strategy,
+                self.class,
+                self.prefer_crit,
+                self.code_mode,
+                &mut |skip| runner.skipped(skip),
+            )
+        };
+        runner.submit(&picks, &cards, &party)
+    }
+}
+
 impl Runner {
     pub(crate) fn handle_advanced_attack(
         &mut self,
@@ -42,6 +141,8 @@ impl Runner {
                         &self.config.grand_card_strategy,
                         self.config.grand_class,
                         self.config.prefer_higher_critical_chance,
+                        self.config.command_code_mode,
+                        &mut |skip| self.emit_skipped_code(skip),
                     )
                 );
                 self.tap_picks("Attack", &picks, &cards, &party_ids)?;
@@ -214,37 +315,21 @@ impl Runner {
                             critical_strategy: CriticalAttackStrategy::default(),
                             advanced_card_strategy: AdvancedCardStrategy::default(),
                         };
-                        if !self.execute_turn_skills(&prep_turn)? {
-                            return Ok(());
+                        return GrandFollowup {
+                            scene: &scene,
+                            strategy: card_strategy,
+                            servants: &grand_servants,
+                            class: self.config.grand_class,
+                            prefer_crit: self.config.prefer_higher_critical_chance,
+                            code_mode: self.config.command_code_mode,
+                            allow_np: true,
                         }
-
-                        self.emit("Battle", "Turn 1 技能完成，进入自动战斗");
-                        if !self.tap_attack_button()? {
-                            return Ok(());
-                        }
-                        thread::sleep(ACTION_DELAY);
-                        let Some((next_cards, next_nps)) =
-                            self.read_attack_state(&startup_party_ids, true, false)?
-                        else {
-                            return Ok(());
-                        };
-                        let picks = battle_step!(
+                        .play(
                             self,
-                            "battle.card_decision",
-                            choose_advanced_auto_picks_with_crit(
-                                &scene,
-                                &next_cards,
-                                &next_nps,
-                                &startup_party_ids,
-                                &startup_party_supports,
-                                &grand_servants,
-                                card_strategy,
-                                self.config.grand_class,
-                                self.config.prefer_higher_critical_chance,
-                            )
+                            &prep_turn,
+                            "Turn 1 技能完成，进入自动战斗",
+                            |_| (startup_party_ids, startup_party_supports),
                         );
-                        self.tap_picks("Attack", &picks, &next_cards, &startup_party_ids)?;
-                        return Ok(());
                     }
 
                     let picks = battle_step!(
@@ -260,6 +345,8 @@ impl Runner {
                             card_strategy,
                             self.config.grand_class,
                             self.config.prefer_higher_critical_chance,
+                            self.config.command_code_mode,
+                            &mut |skip| self.emit_skipped_code(skip),
                         )
                     );
                     self.tap_picks("Attack", &picks, &cards, &startup_party_ids)?;
@@ -298,44 +385,36 @@ impl Runner {
                             critical_strategy: CriticalAttackStrategy::default(),
                             advanced_card_strategy: AdvancedCardStrategy::default(),
                         };
-                        if !self.execute_turn_skills(&control_turn)? {
-                            return Ok(());
+                        return GrandFollowup {
+                            scene: &scene,
+                            strategy: card_strategy,
+                            servants: &grand_servants,
+                            class: self.config.grand_class,
+                            prefer_crit: self.config.prefer_higher_critical_chance,
+                            code_mode: self.config.command_code_mode,
+                            allow_np: false,
                         }
-                        self.battle
-                            .advanced_control_indices
-                            .insert(scene_index, control_index + 1);
-
-                        self.emit("Battle", "控制行动完成，返回指令卡攻击");
-                        if !self.tap_attack_button()? {
-                            return Ok(());
-                        }
-                        thread::sleep(ACTION_DELAY);
-                        let control_party_ids =
-                            self.advanced_party_ids_after_control(&scene, control_index + 1);
-                        let control_party_supports =
-                            self.advanced_party_supports_after_control(&scene, control_index + 1);
-                        let Some((next_cards, _next_nps)) =
-                            self.read_attack_state(&control_party_ids, true, false)?
-                        else {
-                            return Ok(());
-                        };
-                        let picks = battle_step!(
+                        .play(
                             self,
-                            "battle.card_decision",
-                            choose_advanced_auto_picks_with_crit(
-                                &scene,
-                                &next_cards,
-                                &[],
-                                &control_party_ids,
-                                &control_party_supports,
-                                &grand_servants,
-                                card_strategy,
-                                self.config.grand_class,
-                                self.config.prefer_higher_critical_chance,
-                            )
+                            &control_turn,
+                            "控制行动完成，返回指令卡攻击",
+                            |runner| {
+                                runner
+                                    .battle
+                                    .advanced_control_indices
+                                    .insert(scene_index, control_index + 1);
+                                (
+                                    runner.advanced_party_ids_after_control(
+                                        &scene,
+                                        control_index + 1,
+                                    ),
+                                    runner.advanced_party_supports_after_control(
+                                        &scene,
+                                        control_index + 1,
+                                    ),
+                                )
+                            },
                         );
-                        self.tap_picks("Attack", &picks, &next_cards, &control_party_ids)?;
-                        return Ok(());
                     }
 
                     self.emit("Attack", "启动条件未满足，按自动优先级攻击且不释放宝具");
@@ -352,6 +431,8 @@ impl Runner {
                             card_strategy,
                             self.config.grand_class,
                             self.config.prefer_higher_critical_chance,
+                            self.config.command_code_mode,
+                            &mut |skip| self.emit_skipped_code(skip),
                         )
                     );
                     self.tap_picks("Attack", &picks, &cards, &party_ids)?;
@@ -422,37 +503,21 @@ impl Runner {
                         critical_strategy: CriticalAttackStrategy::default(),
                         advanced_card_strategy: AdvancedCardStrategy::default(),
                     };
-                    if !self.execute_turn_skills(&prep_turn)? {
-                        return Ok(());
+                    return GrandFollowup {
+                        scene: &scene,
+                        strategy: card_strategy,
+                        servants: &grand_servants,
+                        class: self.config.grand_class,
+                        prefer_crit: self.config.prefer_higher_critical_chance,
+                        code_mode: self.config.command_code_mode,
+                        allow_np: true,
                     }
-
-                    self.emit("Battle", "Turn 1 技能完成，进入自动战斗");
-                    if !self.tap_attack_button()? {
-                        return Ok(());
-                    }
-                    thread::sleep(ACTION_DELAY);
-                    let Some((next_cards, next_nps)) =
-                        self.read_attack_state(&startup_party_ids, true, false)?
-                    else {
-                        return Ok(());
-                    };
-                    let picks = battle_step!(
+                    .play(
                         self,
-                        "battle.card_decision",
-                        choose_advanced_auto_picks_with_crit(
-                            &scene,
-                            &next_cards,
-                            &next_nps,
-                            &startup_party_ids,
-                            &startup_party_supports,
-                            &grand_servants,
-                            card_strategy,
-                            self.config.grand_class,
-                            self.config.prefer_higher_critical_chance,
-                        )
+                        &prep_turn,
+                        "Turn 1 技能完成，进入自动战斗",
+                        |_| (startup_party_ids, startup_party_supports),
                     );
-                    self.tap_picks("Attack", &picks, &next_cards, &startup_party_ids)?;
-                    return Ok(());
                 }
 
                 let picks = battle_step!(
@@ -468,6 +533,8 @@ impl Runner {
                         card_strategy,
                         self.config.grand_class,
                         self.config.prefer_higher_critical_chance,
+                        self.config.command_code_mode,
+                        &mut |skip| self.emit_skipped_code(skip),
                     )
                 );
                 self.tap_picks("Attack", &picks, &cards, &startup_party_ids)?;
@@ -544,37 +611,21 @@ impl Runner {
                         critical_strategy: CriticalAttackStrategy::default(),
                         advanced_card_strategy: AdvancedCardStrategy::default(),
                     };
-                    if !self.execute_turn_skills(&control_turn)? {
-                        return Ok(());
+                    return GrandFollowup {
+                        scene: &scene,
+                        strategy: card_strategy,
+                        servants: &grand_servants,
+                        class: self.config.grand_class,
+                        prefer_crit: self.config.prefer_higher_critical_chance,
+                        code_mode: self.config.command_code_mode,
+                        allow_np: true,
                     }
-
-                    self.emit("Battle", "控制行动完成，返回指令卡攻击");
-                    if !self.tap_attack_button()? {
-                        return Ok(());
-                    }
-                    thread::sleep(ACTION_DELAY);
-                    let Some((next_cards, next_nps)) =
-                        self.read_attack_state(&control_party_ids, true, false)?
-                    else {
-                        return Ok(());
-                    };
-                    let picks = battle_step!(
+                    .play(
                         self,
-                        "battle.card_decision",
-                        choose_advanced_auto_picks_with_crit(
-                            &scene,
-                            &next_cards,
-                            &next_nps,
-                            &control_party_ids,
-                            &control_party_supports,
-                            &grand_servants,
-                            card_strategy,
-                            self.config.grand_class,
-                            self.config.prefer_higher_critical_chance,
-                        )
+                        &control_turn,
+                        "控制行动完成，返回指令卡攻击",
+                        |_| (control_party_ids, control_party_supports),
                     );
-                    self.tap_picks("Attack", &picks, &next_cards, &control_party_ids)?;
-                    return Ok(());
                 }
 
                 let picks = battle_step!(
@@ -590,6 +641,8 @@ impl Runner {
                         card_strategy,
                         self.config.grand_class,
                         self.config.prefer_higher_critical_chance,
+                        self.config.command_code_mode,
+                        &mut |skip| self.emit_skipped_code(skip),
                     )
                 );
                 self.tap_picks("Attack", &picks, &cards, &control_party_ids)?;
@@ -618,6 +671,8 @@ impl Runner {
                     card_strategy,
                     self.config.grand_class,
                     self.config.prefer_higher_critical_chance,
+                    self.config.command_code_mode,
+                    &mut |skip| self.emit_skipped_code(skip),
                 )
             );
             self.tap_picks("Attack", &picks, &cards, &active_party_ids)?;
@@ -740,3 +795,6 @@ impl Runner {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

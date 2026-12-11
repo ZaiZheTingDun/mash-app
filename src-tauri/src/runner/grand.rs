@@ -54,7 +54,13 @@ pub(crate) trait GrandClassStrategy: Sync {
         grand_servants: &[GrandServantRuntimeConfig],
         strategy: &GrandCardStrategy,
     ) -> Vec<Pick> {
-        choose_with_grand_rules(candidates, grand_servants, self.built_in_rules(strategy))
+        choose_with_grand_rules(
+            candidates,
+            grand_servants,
+            self.built_in_rules(strategy).into_iter().map(|rule| (String::new(), rule)),
+            CommandCodeMode::Strict,
+            &mut |_| {},
+        )
     }
 
     fn normalize_servants(&self, servants: &mut Vec<GrandServantConfig>) {
@@ -204,6 +210,7 @@ pub(crate) fn standard_definition(
 
 #[derive(Clone)]
 pub(crate) struct AdvancedPickCandidate {
+    pub(crate) command_code_id: Option<u32>,
     pub(crate) pick: Pick,
     pub(crate) servant_index: Option<usize>,
     pub(crate) servant_id: Option<u32>,
@@ -447,7 +454,15 @@ pub(crate) fn choose_ordinary_advanced_picks(
     members: &[Option<PartyMemberRuntime>; 3],
     strategy: &AdvancedCardStrategy,
 ) -> (Vec<Pick>, Option<String>) {
-    choose_ordinary_advanced_picks_with_crit(cards, nps, members, strategy, false)
+    choose_ordinary_advanced_picks_with_crit(
+        cards,
+        nps,
+        members,
+        strategy,
+        false,
+        CommandCodeMode::Strict,
+        &mut |_| {},
+    )
 }
 
 pub(crate) fn choose_ordinary_advanced_picks_with_crit(
@@ -456,6 +471,8 @@ pub(crate) fn choose_ordinary_advanced_picks_with_crit(
     members: &[Option<PartyMemberRuntime>; 3],
     strategy: &AdvancedCardStrategy,
     prefer_higher_critical_chance: bool,
+    code_mode: CommandCodeMode,
+    on_skip: &mut dyn FnMut(SkippedCode),
 ) -> (Vec<Pick>, Option<String>) {
     let party_ids: [Option<u32>; 3] =
         std::array::from_fn(|index| members[index].as_ref().and_then(|member| member.servant_id));
@@ -464,6 +481,7 @@ pub(crate) fn choose_ordinary_advanced_picks_with_crit(
         let servant_index = Some(np.slot as usize).filter(|index| *index < 3);
         let servant_id = servant_index.and_then(|index| party_ids[index]);
         candidates.push(AdvancedPickCandidate {
+            command_code_id: None,
             pick: Pick::Np {
                 slot: np.slot,
                 point: rect_center(&np.card_region),
@@ -490,7 +508,9 @@ pub(crate) fn choose_ordinary_advanced_picks_with_crit(
             })
         });
         candidates.push(AdvancedPickCandidate {
+            command_code_id: card.command_code.as_ref().map(|code| code.id),
             pick: Pick::Card {
+                code_match: None,
                 slot: card.slot,
                 point: Point::new(card.x, card.y),
                 servant_id: card.servant_id,
@@ -508,8 +528,9 @@ pub(crate) fn choose_ordinary_advanced_picks_with_crit(
     }
     candidates.sort_by_key(|candidate| candidate.original_order);
 
-    for (name, rule) in ordinary_advanced_rules(strategy, members) {
-        let picks = choose_with_grand_rules(&candidates, &[], vec![rule]);
+    for (index, name, rule) in ordinary_advanced_rules(strategy, members) {
+        let label = rule_log_label(index, &name);
+        let picks = choose_with_grand_rules(&candidates, &[], [(label, rule)], code_mode, on_skip);
         if !picks.is_empty() {
             return (picks, Some(name));
         }
@@ -525,6 +546,7 @@ pub(crate) fn choose_ordinary_advanced_picks_with_crit(
             .into_iter()
             .take(3)
             .map(|card| Pick::Card {
+                code_match: None,
                 slot: card.slot,
                 point: Point::new(card.x, card.y),
                 servant_id: card.servant_id,
@@ -549,6 +571,7 @@ fn append_unavailable_card_fallbacks(
             break;
         }
         picks.push(Pick::Card {
+            code_match: None,
             slot: card.slot,
             point: Point::new(card.x, card.y),
             servant_id: card.servant_id,
@@ -580,6 +603,8 @@ pub(crate) fn choose_advanced_auto_picks_with_grand_class(
         grand_card_strategy,
         grand_class,
         false,
+        CommandCodeMode::Strict,
+        &mut |_| {},
     )
 }
 
@@ -593,6 +618,8 @@ pub(crate) fn choose_advanced_auto_picks_with_crit(
     grand_card_strategy: &GrandCardStrategy,
     grand_class: GrandClass,
     prefer_higher_critical_chance: bool,
+    code_mode: CommandCodeMode,
+    on_skip: &mut dyn FnMut(SkippedCode),
 ) -> Vec<Pick> {
     let main_index = main_output_index(scene);
     let main_np_color = main_np_color(scene, party_ids);
@@ -618,6 +645,7 @@ pub(crate) fn choose_advanced_auto_picks_with_crit(
                 .map(str::to_string)
         };
         candidates.push(AdvancedPickCandidate {
+            command_code_id: None,
             pick: Pick::Np {
                 slot: np.slot,
                 point: rect_center(&np.card_region),
@@ -648,7 +676,9 @@ pub(crate) fn choose_advanced_auto_picks_with_crit(
                 .map(|(index, _)| index)
         });
         candidates.push(AdvancedPickCandidate {
+            command_code_id: card.command_code.as_ref().map(|code| code.id),
             pick: Pick::Card {
+                code_match: None,
                 slot: card.slot,
                 point: Point::new(card.x, card.y),
                 servant_id: card.servant_id,
@@ -676,6 +706,8 @@ pub(crate) fn choose_advanced_auto_picks_with_crit(
                 grand_servants,
                 grand_card_strategy,
                 grand_class,
+                code_mode,
+                on_skip,
             );
             if !strategy_picks.is_empty() {
                 return append_unavailable_card_fallbacks(strategy_picks, cards);
@@ -701,6 +733,8 @@ pub(crate) fn choose_advanced_auto_picks_with_crit(
             grand_servants,
             grand_card_strategy,
             grand_class,
+            code_mode,
+            on_skip,
         );
     }
 

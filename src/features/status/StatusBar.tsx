@@ -19,6 +19,7 @@ import type {
   ActionLogMeta,
   OperationLogEntry,
   AttackLogMeta,
+  CommandCodeLog,
 } from "../../operationLog";
 import {
   useServantSkillIcons,
@@ -217,6 +218,16 @@ function suitLabel(suit: string | null | undefined): string {
   return "未知色卡";
 }
 
+function CommandCodeLogIcon({ code }: { code: CommandCodeLog }) {
+  const [failedPath, setFailedPath] = useState<string>();
+  const label = code.name?.trim() || `目标纹章 #${code.id}`;
+  return <span className="operation-log-command-code" data-outcome={code.outcome} title={label}>
+    {code.iconPath && failedPath !== code.iconPath
+      ? <img src={convertFileSrc(code.iconPath)} alt={label} onError={() => setFailedPath(code.iconPath ?? undefined)} />
+      : <span aria-label={label}>#{code.id}</span>}
+  </span>;
+}
+
 function OperationLogMessage({
   entry,
   servantById,
@@ -241,6 +252,12 @@ function OperationLogMessage({
   }
   const attack = entry.attack;
   if (!attack) return <>{entry.message}</>;
+  if (attack.commandCode?.outcome === "strictSkip") {
+    return <span className="operation-log-rich">
+      <SuitDot suit={attack.commandCode.suit} /><CommandCodeLogIcon code={attack.commandCode} />
+      <span>{entry.message}</span>
+    </span>;
+  }
   if (attack.selectedPick) {
     return (
       <SelectedPickLogMessage
@@ -537,6 +554,8 @@ function SelectedPickLogMessage({
             faceSrcByServantId={faceSrcByServantId}
           />
           <SuitDot suit={pick.suit} />
+          {attack.commandCode && <CommandCodeLogIcon code={attack.commandCode} />}
+          {attack.commandCode?.outcome === "colorFallback" && <span>按颜色补选</span>}
         </span>
       )}
     </span>

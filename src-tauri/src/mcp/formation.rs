@@ -312,6 +312,7 @@ impl Compiler<'_> {
             })
             .collect::<Result<Vec<_>, String>>()?;
         attack_priority.resize_with(3, || AttackCard {
+            command_code_id: None,
             id: new_id(),
             card: None,
             member_id: None,
@@ -522,6 +523,7 @@ impl<'a> DraftParty<'a> {
     fn attack_card(&self, attack: &DraftAttack) -> Result<AttackCard, String> {
         let member = self.front_member(attack.slot)?;
         Ok(AttackCard {
+            command_code_id: None,
             id: new_id(),
             card: Some(format!("servant_{}_{}", attack.slot, attack.card.key())),
             member_id: Some(member.slot.id.clone()),

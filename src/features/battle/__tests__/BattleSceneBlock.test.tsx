@@ -1102,3 +1102,19 @@ describe("BattleSceneBlock staged action editor", () => {
     expect(screen.getByRole("button", { name: "添加技能指令" })).toBeInTheDocument();
   });
 });
+
+it("sets the command code on the saved card row without editing its color or NP neighbor", async () => {
+  vi.mocked(invoke).mockImplementation(async cmd => cmd === "get_command_codes"
+    ? { status: "ready", entries: [{ id: 101, collectionNo: 12, name: "纹章一" }] } : []);
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  const red = { id: "red", card: "servant_1_buster" };
+  const np = { id: "np", card: "servant_2_np" };
+  renderWithTheme(<BattleSceneBlock step="attack" scene={makeScene({ attackPriority: [red, np] })}
+    partyServants={PARTY} onChange={onChange} />);
+  await user.click(screen.getByRole("button", { name: "选择纹章" }));
+  await user.click(await screen.findByRole("button", { name: /No.12.*纹章一/ }));
+  expect(onChange.mock.lastCall?.[0].attackPriority.slice(0, 2)).toEqual([
+    expect.objectContaining({ ...red, commandCodeId: 101 }), expect.objectContaining(np),
+  ]);
+});

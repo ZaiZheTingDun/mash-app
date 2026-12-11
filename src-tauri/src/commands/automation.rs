@@ -11,7 +11,8 @@ use crate::battle_statistics::BattleRunRecorder;
 use crate::commands::catalog::load_enhancement_target;
 use crate::commands::debug;
 use crate::commands::projects::{
-    load_advanced_battle_scenes, load_battle_scenes, read_config_snapshot, read_projects,
+    load_advanced_battle_scenes_from_root, load_battle_scenes_from_root,
+    read_config_snapshot_from_root, read_projects_from_path, ConfigExportEntry, ProjectStoreLock,
 };
 use crate::commands::rank_up_quest::{apply_rank_up_quest_workflow, RankUpQuestCaptureState};
 use crate::commands::runtime::{
@@ -188,6 +189,7 @@ pub(crate) fn effective_recognition_settings(
     let project_enable_extra_class_filter =
         project.and_then(|settings| settings.enable_extra_class_filter);
     RecognitionSettings {
+        command_code_mode: global.command_code_mode,
         noble_phantasm_detection_mode: global.noble_phantasm_detection_mode,
         support_ce_threshold: project
             .and_then(|settings| settings.support_ce_threshold)
@@ -255,16 +257,14 @@ fn validate_grand_lineup(config: &mut RunConfig) -> Result<(), String> {
     strategy.validate_servants(&config.grand_servants)
 }
 
-pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Result<String, String> {
-    let automation_lease = app
-        .state::<DeviceOperationCoordinator>()
-        .reserve(DeviceOperation::Automation(AutomationKind::Battle))?;
-
-    let asset_reader = crate::storage_management::retain_assets_for_battle(app)?;
-    let started_by_mcp = matches!(start, BattleStart::Mcp { .. });
-    let (mut config, project, scenes, advanced_scenes) = match start {
+fn prepare_battle_start(
+    root: &Path,
+    start: BattleStart,
+    account_settings: RecognitionSettings,
+) -> Result<(RunConfig, ConfigExportEntry), String> {
+    let (mut config, snapshot) = match start {
         BattleStart::Desktop(mut config) => {
-            let project = read_projects(app)?
+            let project = read_projects_from_path(&root.join("projects.json"))?
                 .into_iter()
                 .find(|project| project.id == config.project_id)
                 .ok_or("未找到当前编队项目")?;
@@ -272,46 +272,40 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
                 validate_grand_lineup(&mut config)?;
                 (
                     Vec::new(),
-                    load_advanced_battle_scenes(app.clone(), config.project_id.clone())?,
+                    load_advanced_battle_scenes_from_root(root, &config.project_id)?,
                 )
             } else {
                 (
-                    load_battle_scenes(app.clone(), config.project_id.clone())?,
+                    load_battle_scenes_from_root(root, &config.project_id)?,
                     Vec::new(),
                 )
             };
-            (config, project, scenes, advanced_scenes)
+            (
+                config,
+                ConfigExportEntry {
+                    project,
+                    battle_scenes: scenes,
+                    advanced_battle_scenes: advanced_scenes,
+                },
+            )
         }
         BattleStart::Mcp { project_id } => {
-            let snapshot = read_config_snapshot(app, &project_id)?;
+            let snapshot = read_config_snapshot_from_root(root, &project_id)?;
             let mut config = RunConfig::from_project(&snapshot.project);
             if snapshot.project.advanced_mode {
                 validate_grand_lineup(&mut config)?;
             }
-            (
-                config,
-                snapshot.project,
-                snapshot.battle_scenes,
-                snapshot.advanced_battle_scenes,
-            )
+            (config, snapshot)
         }
     };
-    let selected_adb_serial = app
-        .state::<Mutex<AdbDeviceSettings>>()
-        .lock()
-        .unwrap()
-        .selected_adb_serial
-        .clone();
-    let advanced_mode = project.advanced_mode;
-    let server = *app.state::<Mutex<Server>>().lock().unwrap();
-    let recognition_settings = effective_recognition_settings(
-        *app.state::<Mutex<RecognitionSettings>>().lock().unwrap(),
-        project.recognition_settings,
-    );
+    let project = &snapshot.project;
+    let recognition_settings =
+        effective_recognition_settings(account_settings, project.recognition_settings);
     config.support_ce_threshold = recognition_settings.support_ce_threshold;
     config.support_ce_full_gate_threshold = recognition_settings.support_ce_full_gate_threshold;
     config.support_mlb_icon_threshold = recognition_settings.support_mlb_icon_threshold;
     config.support_bond_icon_threshold = recognition_settings.support_bond_icon_threshold;
+    config.command_code_mode = recognition_settings.command_code_mode;
     config.noble_phantasm_detection_mode = recognition_settings.noble_phantasm_detection_mode;
     config.stop_on_bond_level_up = recognition_settings.stop_on_bond_level_up;
     config.stop_on_bond_max_level = recognition_settings.stop_on_bond_max_level;
@@ -325,10 +319,45 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     config.support_full_list_ocr_fallback = recognition_settings.support_full_list_ocr_fallback;
     config.unknown_screen_timeout_count = recognition_settings.unknown_screen_timeout_count;
     config.ap_recovery_confirm_wait_ms = recognition_settings.ap_recovery_confirm_wait_ms;
+    config.auto_friend_request = recognition_settings.auto_friend_request;
+    Ok((config, snapshot))
+}
+
+pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Result<String, String> {
+    let automation_lease = app
+        .state::<DeviceOperationCoordinator>()
+        .reserve(DeviceOperation::Automation(AutomationKind::Battle))?;
+
+    let asset_reader = crate::storage_management::retain_assets_for_battle(app)?;
+    let started_by_mcp = matches!(start, BattleStart::Mcp { .. });
+    let account_settings = *app.state::<Mutex<RecognitionSettings>>().lock().unwrap();
+    let (
+        mut config,
+        ConfigExportEntry {
+            project,
+            battle_scenes: scenes,
+            advanced_battle_scenes: advanced_scenes,
+        },
+    ) = {
+        let store = app.state::<ProjectStoreLock>();
+        let _guard = store.lock()?;
+        prepare_battle_start(
+            &crate::paths::profile_data_dir(app),
+            start,
+            account_settings,
+        )?
+    };
+    let selected_adb_serial = app
+        .state::<Mutex<AdbDeviceSettings>>()
+        .lock()
+        .unwrap()
+        .selected_adb_serial
+        .clone();
+    let advanced_mode = project.advanced_mode;
+    let server = *app.state::<Mutex<Server>>().lock().unwrap();
     let debug_settings = *app.state::<Mutex<DebugSettings>>().lock().unwrap();
     config.auto_capture_battle_before_attack = debug_settings.auto_capture_battle_before_attack;
     config.auto_capture_battle_result_loot = debug_settings.auto_capture_battle_result_loot;
-    config.auto_friend_request = recognition_settings.auto_friend_request;
     config.auto_capture_skill_use_probe = debug_settings.auto_capture_skill_use_probe;
     config.auto_capture_unrecognized_critical_chance =
         debug_settings.auto_capture_unrecognized_critical_chance;
@@ -548,6 +577,44 @@ use startup::{prepare_automation_session, AutomationSession, StartupFeedback};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_and_mcp_start_with_the_active_accounts_command_code_mode() {
+        use crate::commands::projects::{new_project, write_projects_to_path};
+        use crate::commands::settings::{load_recognition_settings, CommandCodeMode};
+        use crate::models::GrandClass;
+
+        let project = new_project("纹章".into(), false, GrandClass::Saber);
+        for expected in [CommandCodeMode::Prefer, CommandCodeMode::Strict] {
+            let profile = tempfile::tempdir().unwrap();
+            let root = profile.path();
+            write_projects_to_path(&root.join("projects.json"), std::slice::from_ref(&project))
+                .unwrap();
+            if expected == CommandCodeMode::Prefer {
+                std::fs::write(
+                    root.join("recognition_settings.json"),
+                    r#"{"commandCodeMode":"prefer"}"#,
+                )
+                .unwrap();
+            }
+            let settings = load_recognition_settings(root).unwrap();
+            let mut desktop = RunConfig::from_project(&project);
+            desktop.command_code_mode = if expected == CommandCodeMode::Strict {
+                CommandCodeMode::Prefer
+            } else {
+                CommandCodeMode::Strict
+            };
+            for start in [
+                BattleStart::Desktop(desktop),
+                BattleStart::Mcp {
+                    project_id: project.id.clone(),
+                },
+            ] {
+                let (config, _) = prepare_battle_start(root, start, settings).unwrap();
+                assert_eq!(config.command_code_mode, expected);
+            }
+        }
+    }
 
     #[test]
     fn selects_available_outfit_icons_for_both_genders_of_the_configured_mystic_code() {

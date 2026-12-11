@@ -1,3 +1,4 @@
+import { CommandCodeSelect } from "./CommandCodeSelect";
 import { AttackCommandDraft } from "./AttackCommandDraft";
 import { MashSkillTwoSummary } from "./MashSkillTwoChoice";
 import { EnemyTargetActionSummary } from "../../components/common/EnemyTargetActionSummary";
@@ -614,11 +615,12 @@ export function BattleSceneBlock({
     if (action) commitPrep(action);
   };
 
-  const finishAttackAction = (source: AttackSource, option: string) => {
+  const finishAttackAction = (source: AttackSource, option: string, commandCodeId: number | null) => {
     const next = [...attackPriority];
     const card = `${source}_${option}`;
     const ref = memberRefAt(currentPartyMembers, source);
     const patch = {
+      commandCodeId,
       card,
       memberId: ref.memberId,
       servantId: ref.servantId,
@@ -640,7 +642,7 @@ export function BattleSceneBlock({
     const next = [...attackPriority];
     if (!next[index]) return;
     next[index] = {
-      ...next[index], card: null, memberId: null, servantId: null, isSupport: false,
+      ...next[index], card: null, commandCodeId: undefined, memberId: null, servantId: null, isSupport: false,
     };
     updateAttackPriority(next);
     if (attackDraft?.targetIndex === index) {
@@ -650,6 +652,7 @@ export function BattleSceneBlock({
 
   const renderAttackDraft = (draft: AttackDraft, draftPartyMembers: PartyMember[]) => (
     <AttackCommandDraft key={`attack-draft-${draft.targetIndex ?? "new"}`} draft={draft}
+      initialCode={draft.targetIndex == null ? null : attackPriority[draft.targetIndex]?.commandCodeId}
       members={draftPartyMembers} faces={faces} onDraftChange={setAttackDraft}
       onSelect={finishAttackAction} onCancel={() => setAttackDraft(null)} />
   );
@@ -924,6 +927,9 @@ export function BattleSceneBlock({
                     {CARD_LABELS[card.card?.match(/^servant_[1-3]_(np|buster|arts|quick|all)$/)?.[1] ?? ""] ?? "设置攻击"}
                   </Text>
                 </button>
+                {card.card && !card.card.endsWith("_np") && <CommandCodeSelect value={card.commandCodeId}
+                  onChange={commandCodeId => updateAttackPriority(attackPriority.map((entry, pos) =>
+                    pos === index ? { ...entry, commandCodeId } : entry))} />}
               </div>
             );
           })}

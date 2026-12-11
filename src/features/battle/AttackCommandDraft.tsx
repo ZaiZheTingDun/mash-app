@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { CommandCodeSelect } from "./CommandCodeSelect";
 import { AttackCardOptionButtons } from "../../components/common/AttackCardOptionButtons";
 import { CommandDraftHeading } from "../../components/common/CommandDraftHeading";
 import { ServantChoice } from "../../components/common/ServantChoice";
@@ -6,14 +8,16 @@ import type { PartyMember } from "../team/partyServants";
 
 type AttackOption = typeof ATTACK_OPTIONS[number]["value"];
 
-export function AttackCommandDraft({ draft, members, faces, onDraftChange, onSelect, onCancel }: {
+export function AttackCommandDraft({ initialCode, draft, members, faces, onDraftChange, onSelect, onCancel }: {
+  initialCode?: number | null;
   draft: AttackDraft;
   members: PartyMember[];
   faces: Record<string, string | null>;
   onDraftChange: (draft: AttackDraft) => void;
-  onSelect: (source: AttackSource, option: AttackOption) => void;
+  onSelect: (source: AttackSource, option: AttackOption, commandCodeId: number | null) => void;
   onCancel: () => void;
 }) {
+  const [code, setCode] = useState(initialCode ?? null);
   const reselect = () => onDraftChange({ step: "source", targetIndex: draft.targetIndex });
   const choice = (index: number, selected: boolean) => {
     const member = members[index] ?? { servant: null, isSupport: false };
@@ -28,9 +32,12 @@ export function AttackCommandDraft({ draft, members, faces, onDraftChange, onSel
     <div className="battle-choice-row">
       {draft.step === "source" ? members.slice(0, 3).map((_, index) => choice(index, false)) : <>
         {choice(sourceIndex(draft.source) ?? 0, true)}
+        <div className="command-card-colors-and-code">
         <AttackCardOptionButtons label="攻击类型" className="command-attack-options"
           options={ATTACK_OPTIONS.map((option, iconIndex) => ({ ...option, iconIndex }))}
-          onSelect={option => onSelect(draft.source, option)} />
+          onSelect={option => onSelect(draft.source, option, option === "np" ? null : code)} />
+        <CommandCodeSelect value={code} onChange={setCode} />
+        </div>
       </>}
     </div>
   </div>;

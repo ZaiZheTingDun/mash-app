@@ -115,6 +115,7 @@ export interface CommandCardMatchDto {
 export interface CommandCodeCatalogEntry {
   id: number;
   collectionNo: number;
+  iconPath?: string;
   name: string;
 }
 

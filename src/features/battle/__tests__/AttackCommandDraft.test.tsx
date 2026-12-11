@@ -36,7 +36,7 @@ describe("AttackCommandDraft", () => {
     const group = screen.getByRole("group", { name: "攻击类型" });
     expect(within(group).getAllByRole("button").map(button => button.getAttribute("aria-label"))).toEqual(["宝具", "红卡", "蓝卡", "绿卡", "任意"]);
     await userEvent.setup().click(within(group).getByRole("button", { name: option.label }));
-    expect(onSelect).toHaveBeenCalledWith("servant_2", option.value);
+    expect(onSelect).toHaveBeenCalledWith("servant_2", option.value, null);
     await userEvent.setup().click(screen.getByRole("button", { name: "重选" }));
     expect(onDraftChange).toHaveBeenCalledWith({ step: "source", targetIndex: 2 });
   });
@@ -63,4 +63,24 @@ describe("AttackCommandDraft", () => {
       imageSpy.mockRestore();
     }
   });
+});
+
+it("commits an optional command code with a fixed or backup card", async () => {
+  vi.mocked(invoke).mockImplementation(async cmd => cmd === "get_command_codes"
+    ? { status: "ready", entries: [{ id: 101, collectionNo: 1, name: "纹章一" }] } : []);
+  const user = userEvent.setup();
+  for (const targetIndex of [0, 3]) {
+    const onSelect = vi.fn();
+    const view = renderWithTheme(<AttackCommandDraft draft={{ step: "option", source: "servant_2", targetIndex }}
+      members={members} faces={{}} onDraftChange={vi.fn()} onSelect={onSelect} onCancel={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "选择纹章" }));
+    await user.click(await screen.findByRole("button", { name: /No.1.*纹章一/ }));
+    await user.click(screen.getByRole("button", { name: "红卡" }));
+    expect(onSelect).toHaveBeenCalledWith("servant_2", "buster", 101);
+    await user.click(await screen.findByRole("button", { name: "更换纹章，纹章一" }));
+    await user.click(screen.getByRole("button", { name: "不限纹章" }));
+    await user.click(screen.getByRole("button", { name: "蓝卡" }));
+    expect(onSelect).toHaveBeenCalledWith("servant_2", "arts", null);
+    view.unmount();
+  }
 });

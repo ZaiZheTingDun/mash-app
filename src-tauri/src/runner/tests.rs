@@ -89,7 +89,7 @@ fn rect() -> NormRect {
     }
 }
 
-fn command_card(
+pub(super) fn command_card(
     slot: u32,
     servant_id: Option<u32>,
     suit: Option<&str>,
@@ -464,6 +464,7 @@ fn normal_critical_and_ordinary_advanced_modes_only_read_configured_nps() {
     assert!(!battle_turn_requires_np_recognition(&turn));
 
     turn.attack_priority.push(AttackCard {
+        command_code_id: None,
         id: "np".into(),
         card: Some("servant_1_np".into()),
         member_id: None,
@@ -480,6 +481,7 @@ fn normal_critical_and_ordinary_advanced_modes_only_read_configured_nps() {
         id: "command-only".into(),
         name: "只出指令卡".into(),
         slots: vec![crate::GrandCardRuleSlotConfig {
+            command_code_id: None,
             member_id: None,
             slot_index: None,
             servant_id: None,
@@ -642,6 +644,7 @@ fn retry_picks_replace_np_that_is_no_longer_ready() {
             from_priority: "servant_3_np".into(),
         },
         Pick::Card {
+            code_match: None,
             slot: 0,
             point: Point::new(0.0, 0.0),
             servant_id: Some(10),
@@ -649,6 +652,7 @@ fn retry_picks_replace_np_that_is_no_longer_ready() {
             from_priority: None,
         },
         Pick::Card {
+            code_match: None,
             slot: 1,
             point: Point::new(0.0, 0.0),
             servant_id: Some(20),
@@ -708,6 +712,7 @@ fn attack_log_command_cards_keep_slot_suit_and_servant_id() {
 #[test]
 fn attack_log_meta_serializes_selected_pick_in_camel_case() {
     let meta = AttackLogMeta {
+        command_code: None,
         front_servant_ids: [Some(284), Some(16), Some(309)],
         candidate_servant_ids: Some(vec![284, 16, 309]),
         command_cards: None,
@@ -817,7 +822,11 @@ fn normal_scene(id: &str, turns: Vec<BattleTurn>) -> BattleScene {
     }
 }
 
-fn grand_config(servant_id: u32, np_card: &str, priority: &str) -> GrandServantRuntimeConfig {
+pub(super) fn grand_config(
+    servant_id: u32,
+    np_card: &str,
+    priority: &str,
+) -> GrandServantRuntimeConfig {
     grand_config_at(0, servant_id, np_card, priority)
 }
 
@@ -860,7 +869,7 @@ fn picked_servant_ids(picks: &[Pick], cards: &[CommandCardMatch]) -> Vec<Option<
         .collect()
 }
 
-fn frontline_member(
+pub(super) fn frontline_member(
     member_id: &str,
     slot_index: usize,
     servant_id: u32,
@@ -2515,6 +2524,7 @@ fn ordinary_advanced_mode_uses_the_first_matching_rule_in_configured_order() {
     ];
     let slot =
         |member_id: &str, slot_index: u32, servant_id: u32, color: &str| GrandCardRuleSlotConfig {
+            command_code_id: None,
             member_id: Some(member_id.into()),
             slot_index: Some(slot_index),
             servant_id: Some(servant_id),
@@ -2567,6 +2577,7 @@ fn ordinary_advanced_rule_prefers_higher_crit_between_equivalent_cards() {
     ];
     let slot =
         |member_id: &str, slot_index: u32, servant_id: u32, color: &str| GrandCardRuleSlotConfig {
+            command_code_id: None,
             member_id: Some(member_id.into()),
             slot_index: Some(slot_index),
             servant_id: Some(servant_id),
@@ -2587,8 +2598,15 @@ fn ordinary_advanced_rule_prefers_higher_crit_between_equivalent_cards() {
         }],
     };
 
-    let (picks, matched) =
-        choose_ordinary_advanced_picks_with_crit(&cards, &[], &members, &strategy, true);
+    let (picks, matched) = choose_ordinary_advanced_picks_with_crit(
+        &cards,
+        &[],
+        &members,
+        &strategy,
+        true,
+        CommandCodeMode::Strict,
+        &mut |_| {},
+    );
 
     assert_eq!(pick_labels(&picks), vec!["C3", "C1", "C0"]);
     assert_eq!(matched.as_deref(), Some("同色卡"));
@@ -2636,6 +2654,7 @@ fn np_gauge_read_retries_until_all_three_slots_have_glow_scores() {
 fn normal_priority_skips_missing_chain_card_then_uses_fallbacks() {
     let priority = vec![
         AttackCard {
+            command_code_id: None,
             id: "chain_1".into(),
             card: Some("servant_1_buster".into()),
             member_id: None,
@@ -2643,6 +2662,7 @@ fn normal_priority_skips_missing_chain_card_then_uses_fallbacks() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "chain_2".into(),
             card: Some("servant_1_np".into()),
             member_id: None,
@@ -2650,6 +2670,7 @@ fn normal_priority_skips_missing_chain_card_then_uses_fallbacks() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "chain_3".into(),
             card: Some("servant_1_arts".into()),
             member_id: None,
@@ -2657,6 +2678,7 @@ fn normal_priority_skips_missing_chain_card_then_uses_fallbacks() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "fallback_1".into(),
             card: Some("servant_2_quick".into()),
             member_id: None,
@@ -2689,6 +2711,7 @@ fn normal_priority_skips_missing_chain_card_then_uses_fallbacks() {
 fn normal_priority_preserves_chain_order_between_duplicate_card_colors_and_np() {
     let priority = vec![
         AttackCard {
+            command_code_id: None,
             id: "chain_1".into(),
             card: Some("servant_1_buster".into()),
             member_id: None,
@@ -2696,6 +2719,7 @@ fn normal_priority_preserves_chain_order_between_duplicate_card_colors_and_np() 
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "chain_2".into(),
             card: Some("servant_1_np".into()),
             member_id: None,
@@ -2703,6 +2727,7 @@ fn normal_priority_preserves_chain_order_between_duplicate_card_colors_and_np() 
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "chain_3".into(),
             card: Some("servant_1_buster".into()),
             member_id: None,
@@ -2734,6 +2759,7 @@ fn normal_priority_preserves_chain_order_between_duplicate_card_colors_and_np() 
 #[test]
 fn normal_priority_prefers_higher_crit_between_same_member_and_color() {
     let priority = vec![AttackCard {
+        command_code_id: None,
         id: "chain_1".into(),
         card: Some("servant_1_buster".into()),
         member_id: None,
@@ -2757,6 +2783,8 @@ fn normal_priority_prefers_higher_crit_between_same_member_and_color() {
         &mut used_cards,
         &mut used_nps,
         true,
+        CommandCodeMode::Strict,
+        &mut |_| {},
     );
 
     assert_eq!(pick_labels(&picks), vec!["C3"]);
@@ -2796,6 +2824,7 @@ fn normal_preference_keeps_slot_order_when_equivalent_crit_is_unrecognized() {
 #[test]
 fn normal_priority_all_matches_any_suit_for_servant() {
     let priority = vec![AttackCard {
+        command_code_id: None,
         id: "chain_1".into(),
         card: Some("servant_1_all".into()),
         member_id: None,
@@ -2827,6 +2856,7 @@ fn normal_priority_all_matches_any_suit_for_servant() {
 fn normal_priority_empty_fixed_slot_inherits_previous_non_np_rule() {
     let priority = vec![
         AttackCard {
+            command_code_id: None,
             id: "chain_1".into(),
             card: Some("servant_1_np".into()),
             member_id: None,
@@ -2834,6 +2864,7 @@ fn normal_priority_empty_fixed_slot_inherits_previous_non_np_rule() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "chain_2".into(),
             card: Some("servant_1_all".into()),
             member_id: None,
@@ -2841,6 +2872,7 @@ fn normal_priority_empty_fixed_slot_inherits_previous_non_np_rule() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "chain_3".into(),
             card: None,
             member_id: None,
@@ -2876,6 +2908,7 @@ fn normal_priority_empty_fixed_slot_inherits_previous_non_np_rule() {
 fn normal_priority_fills_missed_first_fixed_slot_in_place() {
     let priority = vec![
         AttackCard {
+            command_code_id: None,
             id: "chain_1".into(),
             card: Some("servant_3_np".into()),
             member_id: None,
@@ -2883,6 +2916,7 @@ fn normal_priority_fills_missed_first_fixed_slot_in_place() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "chain_2".into(),
             card: Some("servant_3_all".into()),
             member_id: None,
@@ -2890,6 +2924,7 @@ fn normal_priority_fills_missed_first_fixed_slot_in_place() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "chain_3".into(),
             card: Some("servant_3_all".into()),
             member_id: None,
@@ -2925,6 +2960,7 @@ fn normal_priority_fills_missed_first_fixed_slot_in_place() {
 fn normal_fallback_priority_repeats_before_next_fallback() {
     let priority = vec![
         AttackCard {
+            command_code_id: None,
             id: "chain_1".into(),
             card: Some("servant_1_buster".into()),
             member_id: None,
@@ -2932,6 +2968,7 @@ fn normal_fallback_priority_repeats_before_next_fallback() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "chain_2".into(),
             card: Some("servant_1_np".into()),
             member_id: None,
@@ -2939,6 +2976,7 @@ fn normal_fallback_priority_repeats_before_next_fallback() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "chain_3".into(),
             card: Some("servant_1_arts".into()),
             member_id: None,
@@ -2946,6 +2984,7 @@ fn normal_fallback_priority_repeats_before_next_fallback() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "fallback_1".into(),
             card: Some("servant_1_all".into()),
             member_id: None,
@@ -2953,6 +2992,7 @@ fn normal_fallback_priority_repeats_before_next_fallback() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "fallback_2".into(),
             card: Some("servant_2_all".into()),
             member_id: None,
@@ -2988,6 +3028,7 @@ fn normal_fallback_priority_repeats_before_next_fallback() {
 fn normal_fallback_fills_missing_fixed_chain_slot_before_ready_nps() {
     let priority = vec![
         AttackCard {
+            command_code_id: None,
             id: "chain_1".into(),
             card: Some("servant_1_arts".into()),
             member_id: None,
@@ -2995,6 +3036,7 @@ fn normal_fallback_fills_missing_fixed_chain_slot_before_ready_nps() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "chain_2".into(),
             card: Some("servant_1_np".into()),
             member_id: None,
@@ -3002,6 +3044,7 @@ fn normal_fallback_fills_missing_fixed_chain_slot_before_ready_nps() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "chain_3".into(),
             card: Some("servant_2_np".into()),
             member_id: None,
@@ -3009,6 +3052,7 @@ fn normal_fallback_fills_missing_fixed_chain_slot_before_ready_nps() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "fallback_1".into(),
             card: Some("servant_2_arts".into()),
             member_id: None,
@@ -3016,6 +3060,7 @@ fn normal_fallback_fills_missing_fixed_chain_slot_before_ready_nps() {
             is_support: false,
         },
         AttackCard {
+            command_code_id: None,
             id: "fallback_2".into(),
             card: Some("servant_3_arts".into()),
             member_id: None,
@@ -3048,6 +3093,7 @@ fn normal_attack_priority_is_used_even_when_scene_was_not_reexecuted() {
         vec![normal_turn(
             vec![],
             vec![AttackCard {
+                command_code_id: None,
                 id: "chain_1".into(),
                 card: Some("servant_1_all".into()),
                 member_id: None,
@@ -3071,6 +3117,7 @@ fn normal_attack_priority_reuses_last_turn_after_configured_turns() {
             normal_turn(
                 vec![],
                 vec![AttackCard {
+                    command_code_id: None,
                     id: "turn_1_attack".into(),
                     card: Some("servant_1_buster".into()),
                     member_id: None,
@@ -3081,6 +3128,7 @@ fn normal_attack_priority_reuses_last_turn_after_configured_turns() {
             normal_turn(
                 vec![],
                 vec![AttackCard {
+                    command_code_id: None,
                     id: "turn_2_attack".into(),
                     card: Some("servant_2_arts".into()),
                     member_id: None,
@@ -3105,6 +3153,7 @@ fn normal_scenes_skip_command_card_recognition_when_no_regular_cards_are_configu
             vec![normal_turn(
                 vec![],
                 vec![AttackCard {
+                    command_code_id: None,
                     id: "np_1".into(),
                     card: Some("servant_1_np".into()),
                     member_id: None,
@@ -3126,6 +3175,7 @@ fn normal_scenes_need_command_card_recognition_when_regular_card_is_configured()
         vec![normal_turn(
             vec![],
             vec![AttackCard {
+                command_code_id: None,
                 id: "card_1".into(),
                 card: Some("servant_1_all".into()),
                 member_id: None,
@@ -3183,6 +3233,7 @@ fn advanced_attack_priority_still_requires_scene_config_used() {
         vec![normal_turn(
             vec![],
             vec![AttackCard {
+                command_code_id: None,
                 id: "chain_1".into(),
                 card: Some("servant_1_all".into()),
                 member_id: None,
@@ -3240,6 +3291,7 @@ fn normal_current_party_ids_apply_previous_scene_np_retreat_before_attack() {
         vec![normal_turn(
             vec![],
             vec![AttackCard {
+                command_code_id: None,
                 id: "atk_1".into(),
                 card: Some("servant_2_np".into()),
                 member_id: None,
@@ -3269,6 +3321,7 @@ fn normal_current_party_ids_replace_matsunaga_after_his_np() {
             normal_turn(
                 vec![],
                 vec![AttackCard {
+                    command_code_id: None,
                     id: "matsunaga_np".into(),
                     card: Some("servant_2_np".into()),
                     member_id: None,
@@ -3298,6 +3351,7 @@ fn normal_current_party_ids_do_not_apply_current_scene_np_before_attack() {
         vec![normal_turn(
             vec![],
             vec![AttackCard {
+                command_code_id: None,
                 id: "atk_1".into(),
                 card: Some("servant_2_np".into()),
                 member_id: None,
@@ -3487,6 +3541,7 @@ fn pick_by_priority_distinguishes_owned_and_support_cards_with_same_servant_id()
         command_card_with_support(1, Some(309), true, Some("a"), None),
     ];
     let priority = vec![AttackCard {
+        command_code_id: None,
         id: "atk_1".into(),
         card: Some("servant_1_arts".into()),
         member_id: None,
@@ -3526,6 +3581,7 @@ fn command_card_priority_uses_stunned_cards_only_when_no_actionable_match_exists
         command_card_with_state(2, Some(309), false, false, Some("b"), None),
     ];
     let priority = vec![AttackCard {
+        command_code_id: None,
         id: "atk_1".into(),
         card: Some("servant_1_arts".into()),
         member_id: None,
@@ -3606,6 +3662,7 @@ fn normal_mode_uses_other_actionable_cards_before_a_stunned_priority_target() {
     ];
     let actionable = actionable_command_cards(&all_cards);
     let priority = vec![AttackCard {
+        command_code_id: None,
         id: "atk_1".into(),
         card: Some("servant_1_all".into()),
         member_id: None,
@@ -3671,6 +3728,8 @@ fn advanced_auto_picks_prefer_higher_crit_between_equivalent_cards() {
         &GrandCardStrategy::default(),
         GrandClass::Saber,
         true,
+        CommandCodeMode::Strict,
+        &mut |_| {},
     );
 
     assert!(pick_labels(&picks).contains(&"C3".to_string()));
@@ -3708,6 +3767,7 @@ fn unavailable_np_replacements_skip_planned_cards_and_prefer_actionable_cards() 
             from_priority: "servant_1_np".into(),
         },
         Pick::Card {
+            code_match: None,
             slot: 1,
             point: Point::new(0.3, 0.7),
             servant_id: Some(10),
@@ -3715,6 +3775,7 @@ fn unavailable_np_replacements_skip_planned_cards_and_prefer_actionable_cards() 
             from_priority: None,
         },
         Pick::Card {
+            code_match: None,
             slot: 3,
             point: Point::new(0.7, 0.7),
             servant_id: Some(20),
@@ -5653,6 +5714,7 @@ fn grand_auto_deputy_ready_np_does_not_outrank_main_same_color_chain() {
 
 fn custom_rule_slot(servant_id: Option<u32>, kind: &str, color: &str) -> GrandCardRuleSlotConfig {
     GrandCardRuleSlotConfig {
+        command_code_id: None,
         member_id: None,
         slot_index: None,
         servant_id,
@@ -5670,6 +5732,7 @@ fn custom_rule_slot_at(
     color: &str,
 ) -> GrandCardRuleSlotConfig {
     GrandCardRuleSlotConfig {
+        command_code_id: None,
         member_id: None,
         slot_index: Some(slot_index),
         servant_id: Some(servant_id),
@@ -5682,6 +5745,7 @@ fn custom_rule_slot_at(
 
 fn custom_grand_rule_slot(kind: &str, color: &str) -> GrandCardRuleSlotConfig {
     GrandCardRuleSlotConfig {
+        command_code_id: None,
         member_id: None,
         slot_index: None,
         servant_id: None,
@@ -5830,6 +5894,7 @@ fn grand_attack_uses_each_turns_rules_before_builtin_rules_and_repeats_the_last(
 fn custom_grand_rule_matches_duplicate_servant_by_slot_index() {
     let candidates = vec![
         AdvancedPickCandidate {
+            command_code_id: None,
             pick: Pick::Np {
                 slot: 0,
                 point: Point::new(0.0, 0.0),
@@ -5843,6 +5908,7 @@ fn custom_grand_rule_matches_duplicate_servant_by_slot_index() {
             is_np: true,
         },
         AdvancedPickCandidate {
+            command_code_id: None,
             pick: Pick::Np {
                 slot: 1,
                 point: Point::new(0.0, 0.0),
@@ -5856,7 +5922,9 @@ fn custom_grand_rule_matches_duplicate_servant_by_slot_index() {
             is_np: true,
         },
         AdvancedPickCandidate {
+            command_code_id: None,
             pick: Pick::Card {
+                code_match: None,
                 slot: 0,
                 point: Point::new(0.0, 0.0),
                 servant_id: Some(30),
@@ -5882,7 +5950,8 @@ fn custom_grand_rule_matches_duplicate_servant_by_slot_index() {
     })
     .expect("slot-index rule should convert");
     let combo = vec![&candidates[0], &candidates[1], &candidates[2]];
-    let matched = match_grand_rule(&combo, &rule, &[]).expect("rule should match by slot");
+    let matched = match_grand_rule(&combo, &rule, &[])
+        .expect("rule should match by slot");
     let labels = pick_labels(
         &matched
             .ordered
@@ -5915,6 +5984,7 @@ fn grand_role_for_candidate_distinguishes_duplicate_servant_id_by_support() {
         },
     ];
     let candidate = AdvancedPickCandidate {
+        command_code_id: None,
         pick: Pick::Np {
             slot: 1,
             point: Point::new(0.0, 0.0),
@@ -5945,6 +6015,7 @@ fn grand_role_for_candidate_rejects_unconfigured_support_duplicate() {
         role: "main".into(),
     }];
     let candidate = AdvancedPickCandidate {
+        command_code_id: None,
         pick: Pick::Np {
             slot: 1,
             point: Point::new(0.0, 0.0),
@@ -5973,6 +6044,7 @@ fn grand_role_for_candidate_follows_servant_after_order_change() {
     // Servant 40 was originally in slot 4, then moved into the old slot 2
     // position. Slot-based matching would incorrectly call it the main.
     let candidate = AdvancedPickCandidate {
+        command_code_id: None,
         pick: Pick::Np {
             slot: 1,
             point: Point::new(0.0, 0.0),
@@ -6020,6 +6092,7 @@ fn custom_grand_rule_with_member_metadata_follows_servant_after_order_change() {
         name: "换位后仍选择从者 4 宝具".into(),
         slots: vec![
             GrandCardRuleSlotConfig {
+                command_code_id: None,
                 member_id: Some("slot-4".into()),
                 slot_index: Some(3),
                 servant_id: Some(40),
@@ -6034,6 +6107,7 @@ fn custom_grand_rule_with_member_metadata_follows_servant_after_order_change() {
     })
     .expect("custom rule should convert");
     let candidate = AdvancedPickCandidate {
+        command_code_id: None,
         pick: Pick::Np {
             slot: 1,
             point: Point::new(0.0, 0.0),
@@ -6057,6 +6131,7 @@ fn custom_grand_np_rule_selects_all_configured_nps_after_order_change() {
         name: "换位后的三张宝具".into(),
         slots: vec![
             GrandCardRuleSlotConfig {
+                command_code_id: None,
                 member_id: Some("slot-1".into()),
                 slot_index: Some(0),
                 servant_id: Some(10),
@@ -6066,6 +6141,7 @@ fn custom_grand_np_rule_selects_all_configured_nps_after_order_change() {
                 color: "any".into(),
             },
             GrandCardRuleSlotConfig {
+                command_code_id: None,
                 member_id: Some("slot-4".into()),
                 slot_index: Some(3),
                 servant_id: Some(40),
@@ -6075,6 +6151,7 @@ fn custom_grand_np_rule_selects_all_configured_nps_after_order_change() {
                 color: "any".into(),
             },
             GrandCardRuleSlotConfig {
+                command_code_id: None,
                 member_id: Some("slot-3".into()),
                 slot_index: Some(2),
                 servant_id: Some(30),
@@ -8400,4 +8477,244 @@ fn project_run_respects_repeat_modes_and_legacy_repeat_flag() {
         assert_eq!(run.repeat_mission, expected_repeat);
         assert_eq!(run.max_mission_runs, None);
     }
+}
+
+#[test]
+fn command_code_selection_reserves_later_red_card_before_color_fallback() {
+    let member = Some(42);
+    let mut cards = vec![
+        command_card(0, member, Some("b"), Some(100)),
+        command_card(1, member, Some("b"), Some(10)),
+        command_card(2, member, Some("a"), None),
+        command_card(3, member, Some("q"), None),
+    ];
+    cards[0].command_code = Some(crate::screen::CommandCodeMatch {
+        id: 2,
+        score: 0.9,
+        region: rect(),
+    });
+    let priority: Vec<AttackCard> = serde_json::from_value(serde_json::json!([
+        {"id":"r1","card":"servant_1_buster","commandCodeId":1},
+        {"id":"r2","card":"servant_1_buster","commandCodeId":2},
+        {"id":"a","card":"servant_1_arts"},
+        {"id":"q","card":"servant_1_quick"}
+    ]))
+    .unwrap();
+    let mut slots = vec![
+        custom_rule_slot(member, "command", "buster"),
+        custom_rule_slot(member, "command", "buster"),
+        custom_rule_slot(member, "command", "arts"),
+    ];
+    for slot in &mut slots { slot.member_id = Some("one".into()); slot.slot_index = Some(0); }
+    slots[0].command_code_id = Some(1);
+    slots[1].command_code_id = Some(2);
+    let strategy = AdvancedCardStrategy {
+        custom_rules: vec![GrandCardRuleConfig {
+            id: "codes".into(),
+            name: "双红".into(),
+            slots,
+        }],
+    };
+    let members = [frontline_member("one", 0, 42, false), None, None];
+    let card_slots = |picks: &[Pick]| {
+        picks
+            .iter()
+            .map(|pick| match pick {
+                Pick::Card { slot, .. } => *slot,
+                Pick::Np { .. } => panic!("unexpected NP"),
+            })
+            .collect::<Vec<_>>()
+    };
+    for (mode, expected) in [
+        (CommandCodeMode::Prefer, [1, 0, 2]),
+        (CommandCodeMode::Strict, [3, 0, 2]),
+    ] {
+        let mut skipped = Vec::new();
+        let picks = pick_by_priority_with_crit(
+            &priority,
+            &cards,
+            &[],
+            &[member, None, None],
+            &[false; 3],
+            &mut HashSet::new(),
+            &mut HashSet::new(),
+            true,
+            mode,
+            &mut |skip| skipped.push(skip),
+        );
+        assert_eq!(card_slots(&picks), expected);
+        assert!(matches!(picks[1], Pick::Card { code_match: Some((2, CommandCodeOutcome::Matched)), .. }));
+        assert_eq!(skipped.iter().map(|s| s.id).collect::<Vec<_>>(), if mode == CommandCodeMode::Strict { vec![1] } else { vec![] });
+        skipped.clear();
+        if mode == CommandCodeMode::Prefer {
+            assert!(
+                matches!(&picks[0], Pick::Card { code_match: Some((1, CommandCodeOutcome::ColorFallback)), .. })
+            );
+        }
+        let (picks, rule) =
+            choose_ordinary_advanced_picks_with_crit(&cards, &[], &members, &strategy, true, mode, &mut |skip| skipped.push(skip));
+        if mode == CommandCodeMode::Prefer {
+            assert_eq!(rule.as_deref(), Some("双红"));
+            assert_eq!(card_slots(&picks), [1, 0, 2]);
+        } else {
+            assert!(rule.is_none());
+            assert_eq!(skipped.len(), 1);
+            assert_eq!(skipped[0].id, 1);
+            assert!(skipped[0].source.contains("双红"));
+        }
+    }
+    let mut ranked = strategy.clone();
+    let mut alternate = ranked.custom_rules[0].clone();
+    alternate.name = "蓝先".into();
+    alternate.slots.rotate_right(1);
+    for slot in &mut alternate.slots {
+        slot.command_code_id = None;
+    }
+    ranked.custom_rules.push(alternate);
+    let grand_strategy = GrandCardStrategy {
+        custom_rules: ranked.custom_rules.clone(),
+        ..Default::default()
+    };
+    for (mode, first_slot, name) in [
+        (CommandCodeMode::Prefer, 1, "双红"),
+        (CommandCodeMode::Strict, 2, "蓝先"),
+    ] {
+        let mut skipped = Vec::new();
+        let grand_picks = choose_advanced_auto_picks_with_crit(
+            &empty_advanced_scene(), &cards, &[], &[member, None, None], &[false; 3],
+            &[grand_config(42, "buster", "damage")], &grand_strategy,
+            GrandClass::Saber, true, mode,
+            &mut |skip| skipped.push(skip),
+        );
+        assert_eq!(card_slots(&grand_picks)[0], first_slot);
+        if mode == CommandCodeMode::Strict {
+            assert_eq!(skipped.len(), 1);
+            assert_eq!(skipped[0].id, 1);
+            assert_eq!(skipped[0].suit.as_deref(), Some("b"));
+            assert!(skipped[0].source.contains("双红"));
+        } else {
+            assert!(skipped.is_empty());
+            assert!(matches!(grand_picks[0], Pick::Card { code_match: Some((1, CommandCodeOutcome::ColorFallback)), .. }));
+            assert!(matches!(grand_picks[1], Pick::Card { code_match: Some((2, CommandCodeOutcome::Matched)), .. }));
+        }
+        let (_, selected_rule) = choose_ordinary_advanced_picks_with_crit(
+            &cards, &[], &members, &ranked, true, mode,
+            &mut |_| {},
+        );
+        assert_eq!(selected_rule.as_deref(), Some(name));
+    }
+    for unavailable in [
+        command_card(1, Some(99), Some("b"), None),
+        command_card_with_state(1, member, false, true, Some("b"), None),
+    ] {
+        let mut constrained = cards.clone();
+        constrained[1] = unavailable;
+        let (_, matched) = choose_ordinary_advanced_picks_with_crit(
+            &constrained, &[], &members, &strategy, true, CommandCodeMode::Prefer,
+            &mut |_| {},
+        );
+        assert!(matched.is_none());
+    }
+    cards[1].command_code = Some(crate::screen::CommandCodeMatch {
+        id: 1,
+        score: 0.9,
+        region: rect(),
+    });
+    let (picks, rule) = choose_ordinary_advanced_picks_with_crit(
+        &cards,
+        &[],
+        &members,
+        &strategy,
+        true,
+        CommandCodeMode::Strict,
+        &mut |_| {},
+    );
+    assert_eq!(rule.as_deref(), Some("双红"));
+    assert_eq!(card_slots(&picks), [1, 0, 2]);
+}
+
+#[test]
+fn strict_command_code_skips_distinguish_same_named_rules_in_both_editors() {
+    let cards = ["b", "a", "q", "a", "b"]
+        .iter()
+        .enumerate()
+        .map(|(slot, suit)| command_card(slot as u32, Some(42), Some(suit), None))
+        .collect::<Vec<_>>();
+    let mut red = custom_rule_slot(None, "command", "buster");
+    red.command_code_id = Some(8400120);
+    let first = GrandCardRuleConfig {
+        id: "first".into(),
+        name: "自定义规则".into(),
+        slots: vec![
+            red,
+            custom_rule_slot(None, "command", "arts"),
+            custom_rule_slot(None, "command", "quick"),
+        ],
+    };
+    let mut second = first.clone();
+    second.id = "second".into();
+    second.slots.swap(1, 2);
+    let strategy = AdvancedCardStrategy {
+        custom_rules: vec![first, second],
+    };
+    let expected = ["01 自定义规则 第 1 手", "02 自定义规则 第 1 手"];
+    let mut sources = Vec::new();
+    choose_ordinary_advanced_picks_with_crit(
+        &cards,
+        &[],
+        &[frontline_member("one", 0, 42, false), None, None],
+        &strategy,
+        false,
+        CommandCodeMode::Strict,
+        &mut |skip| sources.push(skip.source),
+    );
+    assert_eq!(sources, expected);
+
+    sources.clear();
+    choose_advanced_auto_picks_with_crit(
+        &empty_advanced_scene(),
+        &cards,
+        &[],
+        &[Some(42), None, None],
+        &[false; 3],
+        &[grand_config(42, "buster", "damage")],
+        &GrandCardStrategy {
+            custom_rules: strategy.custom_rules,
+            ..Default::default()
+        },
+        GrandClass::Saber,
+        false,
+        CommandCodeMode::Strict,
+        &mut |skip| sources.push(skip.source),
+    );
+    assert_eq!(sources, expected);
+}
+
+#[test]
+fn command_code_read_reports_unloaded_templates_and_stage_errors() {
+    let read = |value| serde_json::from_value(value).unwrap();
+    let partial = read(serde_json::json!({"cards":[],"loadedCommandCodeIds":[1]}));
+    assert!(command_code_read_warning(&[1, 2], &partial).unwrap().contains("[2]"));
+    assert!(command_code_read_warning(&[1], &partial).is_none());
+    let failed = read(serde_json::json!({"cards":[],"commandCodeError":"读取失败"}));
+    assert!(command_code_read_warning(&[1], &failed).unwrap().contains("读取失败"));
+}
+
+#[test]
+fn only_active_attack_mode_contributes_command_code_templates() {
+    let priority = serde_json::from_value(serde_json::json!([
+        {"id":"a","card":"servant_1_buster","commandCodeId":1},
+        {"id":"b","card":"servant_1_np","commandCodeId":2}
+    ])).unwrap();
+    let mut turn = normal_turn(vec![], priority);
+    assert_eq!(turn_command_code_ids(&turn), [1]);
+    let mut slot = custom_rule_slot(None, "command", "arts");
+    slot.command_code_id = Some(3);
+    turn.advanced_card_strategy.custom_rules.push(GrandCardRuleConfig {
+        id:"b".into(), name:"蓝".into(), slots:vec![slot],
+    });
+    turn.attack_mode = AttackMode::Advanced;
+    assert_eq!(turn_command_code_ids(&turn), [3]);
+    turn.attack_mode = AttackMode::Critical;
+    assert!(turn_command_code_ids(&turn).is_empty());
 }

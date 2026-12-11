@@ -28,6 +28,7 @@ pub(crate) enum Pick {
         point: Point,
         servant_id: Option<u32>,
         suit: Option<String>,
+        code_match: Option<(u32, CommandCodeOutcome)>,
         /// Source of the pick: priority entry text (e.g. ``"servant_2_arts"``)
         /// or ``None`` if it came from the leftmost-fill step.
         from_priority: Option<String>,
@@ -44,6 +45,12 @@ pub(crate) struct AttackRetryPlan {
     picks: Vec<Pick>,
     cards: Vec<CommandCardMatch>,
     party_ids: [Option<u32>; 3],
+}
+
+pub(crate) struct SkippedCode {
+    pub id: u32,
+    pub suit: Option<String>,
+    pub source: String,
 }
 
 /// Map ``"quick"|"arts"|"buster"`` to the suit code returned by the sidecar.
@@ -312,6 +319,8 @@ pub(crate) fn pick_by_priority(
         used_card_slots,
         used_np_slots,
         false,
+        CommandCodeMode::Strict,
+        &mut |_| {},
     )
 }
 
@@ -324,15 +333,82 @@ pub(crate) fn pick_by_priority_with_crit(
     used_card_slots: &mut HashSet<u32>,
     used_np_slots: &mut HashSet<u32>,
     prefer_higher_critical_chance: bool,
+    code_mode: CommandCodeMode,
+    on_skip: &mut dyn FnMut(SkippedCode),
 ) -> Vec<Pick> {
     let mut picks: Vec<Option<Pick>> = (0..3).map(|_| None).collect();
-    let mut inherited_fixed_card: Option<String> = None;
+    let mut inherited = None;
+    let mut fixed = [None; 3];
+    for (index, entry) in priority.iter().take(3).enumerate() {
+        fixed[index] = if let Some(card) = entry.card.as_deref() {
+            if !priority_card_is_np(card) && parse_priority_card(card).is_some() {
+                inherited = Some(entry);
+            }
+            Some(entry)
+        } else {
+            inherited
+        };
+    }
 
-    for (idx, entry) in priority.iter().take(3).enumerate() {
-        let card_str = entry.card.as_deref().or(inherited_fixed_card.as_deref());
-        if let Some(card_str) = card_str {
-            if let Some(pick) = pick_one_priority(
-                card_str,
+    // Only three positions compete. Try each reservation order so an
+    // unrestricted suit cannot take the only match for a later specific suit.
+    if fixed
+        .iter()
+        .flatten()
+        .any(|entry| entry.command_code_id.is_some())
+    {
+        let mut best_count = 0;
+        let mut best_slots = used_card_slots.clone();
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let mut reserved = used_card_slots.clone();
+            let mut attempt = vec![None; 3];
+            let mut count = 0;
+            for index in order {
+                let Some(entry) = fixed[index] else { continue };
+                if entry.command_code_id.is_none()
+                    || entry.card.as_deref().is_none_or(priority_card_is_np)
+                {
+                    continue;
+                }
+                if let Some(pick) = pick_priority_entry(
+                    entry,
+                    CommandCodeMode::Strict,
+                    cards,
+                    nps,
+                    party_ids,
+                    party_supports,
+                    &mut reserved,
+                    used_np_slots,
+                    prefer_higher_critical_chance,
+                ).ok().flatten() {
+                    attempt[index] = Some(pick);
+                    count += 1;
+                }
+            }
+            if count > best_count {
+                best_count = count;
+                best_slots = reserved;
+                picks = attempt;
+            }
+        }
+        *used_card_slots = best_slots;
+    }
+
+    for (index, entry) in fixed.into_iter().enumerate() {
+        if picks[index].is_some() {
+            continue;
+        }
+        if let Some(entry) = entry {
+            picks[index] = pick_priority_entry(
+                entry,
+                code_mode,
                 cards,
                 nps,
                 party_ids,
@@ -340,24 +416,21 @@ pub(crate) fn pick_by_priority_with_crit(
                 used_card_slots,
                 used_np_slots,
                 prefer_higher_critical_chance,
-            ) {
-                picks[idx] = Some(pick);
-            }
-        }
-        if let Some(card) = entry.card.as_deref() {
-            if !priority_card_is_np(card) && parse_priority_card(card).is_some() {
-                inherited_fixed_card = Some(card.to_string());
-            }
+            ).unwrap_or_else(|(id, suit)| {
+                on_skip(SkippedCode { id, suit, source: format!("第 {} 手", index + 1) });
+                None
+            });
         }
     }
 
-    for entry in priority.iter().skip(3) {
+    for (index, entry) in priority.iter().enumerate().skip(3) {
         let Some(card_str) = entry.card.as_deref() else {
             continue;
         };
         while let Some(slot_idx) = picks.iter().position(Option::is_none) {
-            let Some(pick) = pick_one_priority(
-                card_str,
+            let Some(pick) = pick_priority_entry(
+                entry,
+                code_mode,
                 cards,
                 nps,
                 party_ids,
@@ -365,7 +438,10 @@ pub(crate) fn pick_by_priority_with_crit(
                 used_card_slots,
                 used_np_slots,
                 prefer_higher_critical_chance,
-            ) else {
+            ).unwrap_or_else(|(id, suit)| {
+                on_skip(SkippedCode { id, suit, source: format!("后备优先级第 {} 项", index + 1) });
+                None
+            }) else {
                 break;
             };
             picks[slot_idx] = Some(pick);
@@ -429,6 +505,32 @@ fn advanced_rule_requires_np_recognition(rule: &AdvancedRule) -> bool {
         })
 }
 
+pub(crate) fn rule_command_code_ids(rules: &[crate::GrandCardRuleConfig]) -> Vec<u32> {
+    rules.iter().flat_map(|rule| &rule.slots)
+        .filter(|slot| slot.kind != "np")
+        .filter_map(|slot| slot.command_code_id)
+        .collect()
+}
+
+pub(crate) fn turn_command_code_ids(turn: &BattleTurn) -> Vec<u32> {
+    match turn.attack_mode {
+        AttackMode::Critical => Vec::new(),
+        AttackMode::Advanced => rule_command_code_ids(&turn.advanced_card_strategy.custom_rules),
+        AttackMode::Normal => turn.attack_priority.iter()
+            .filter(|entry| attack_card_requires_command_card_recognition(entry))
+            .filter_map(|entry| entry.command_code_id)
+            .collect(),
+    }
+}
+
+pub(crate) fn command_code_read_warning(ids: &[u32], read: &crate::screen::CommandCardRead) -> Option<String> {
+    if let Some(error) = &read.command_code_error {
+        return Some(format!("纹章识别失败：{error}，按纹章行动设置继续"));
+    }
+    let missing: Vec<_> = ids.iter().filter(|id| !read.loaded_command_code_ids.contains(id)).collect();
+    (!missing.is_empty()).then(|| format!("纹章素材不可用 {missing:?}，按纹章行动设置继续"))
+}
+
 pub(crate) fn grand_card_strategy_for_attack<'a>(
     scene: &'a AdvancedBattleScene,
     prepared_turn_count: usize,
@@ -467,6 +569,46 @@ pub(crate) fn advanced_scene_requires_np_recognition(
         .flat_map(|rule| &rule.slots)
         .any(|slot| slot.kind == "np");
     main_output_is_np || grand_servants_configured || custom_rule_uses_np
+}
+
+fn pick_priority_entry(
+    entry: &AttackCard,
+    mode: CommandCodeMode,
+    cards: &[CommandCardMatch],
+    nps: &[NoblePhantasmMatch],
+    party_ids: &[Option<u32>; 3],
+    party_supports: &[bool; 3],
+    used_cards: &mut HashSet<u32>,
+    used_nps: &mut HashSet<u32>,
+    prefer_crit: bool,
+) -> Result<Option<Pick>, (u32, Option<String>)> {
+    let Some(name) = entry.card.as_deref() else { return Ok(None) };
+    let choose = |excluded: &mut HashSet<u32>, nps_used: &mut HashSet<u32>| {
+        pick_one_priority(name, cards, nps, party_ids, party_supports, excluded, nps_used, prefer_crit)
+    };
+    let Some(id) = entry.command_code_id.filter(|_| !priority_card_is_np(name)) else {
+        return Ok(choose(used_cards, used_nps));
+    };
+    let mut excluded = used_cards.clone();
+    excluded.extend(cards.iter()
+        .filter(|card| card.command_code.as_ref().map(|m| m.id) != Some(id))
+        .map(|card| card.slot));
+    let mut pick = choose(&mut excluded, used_nps);
+    if let Some(Pick::Card { slot, code_match, .. }) = &mut pick {
+        used_cards.insert(*slot);
+        *code_match = Some((id, CommandCodeOutcome::Matched));
+        return Ok(pick);
+    }
+    let mut fallback_slots = used_cards.clone();
+    let mut fallback = choose(&mut fallback_slots, used_nps);
+    if let Some(Pick::Card { slot, suit, code_match, .. }) = &mut fallback {
+        if mode == CommandCodeMode::Strict {
+            return Err((id, suit.clone()));
+        }
+        used_cards.insert(*slot);
+        *code_match = Some((id, CommandCodeOutcome::ColorFallback));
+    }
+    Ok(fallback)
 }
 
 pub(crate) fn pick_one_priority(
@@ -529,6 +671,7 @@ pub(crate) fn pick_one_priority(
     let c = best?;
     used_card_slots.insert(c.slot);
     Some(Pick::Card {
+        code_match: None,
         slot: c.slot,
         point: Point::new(c.x, c.y),
         servant_id: c.servant_id,
@@ -619,6 +762,7 @@ pub(crate) fn fill_empty_pick_slots(
         let c = sorted[next_card_idx];
         used_card_slots.insert(c.slot);
         *pick = Some(Pick::Card {
+            code_match: None,
             slot: c.slot,
             point: Point::new(c.x, c.y),
             servant_id: c.servant_id,
@@ -654,6 +798,7 @@ pub(crate) fn fill_remaining(
         }
         used_card_slots.insert(c.slot);
         picks.push(Pick::Card {
+            code_match: None,
             slot: c.slot,
             point: Point::new(c.x, c.y),
             servant_id: c.servant_id,
@@ -700,6 +845,7 @@ pub(crate) fn replacement_command_card_picks_with_crit(
     candidates
         .into_iter()
         .map(|card| Pick::Card {
+            code_match: None,
             slot: card.slot,
             point: Point::new(card.x, card.y),
             servant_id: card.servant_id,

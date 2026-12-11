@@ -16,7 +16,7 @@ pub(crate) struct ProjectStoreLock {
     autofill: Mutex<HashMap<String, autofill::Pending>>,
 }
 
-struct ProjectStoreGuard<'a> {
+pub(crate) struct ProjectStoreGuard<'a> {
     _lock: MutexGuard<'a, ()>,
     _work: ProfileWorkLease,
 }
@@ -31,7 +31,7 @@ impl ProjectStoreLock {
     }
 
     /// Keep the account open until the transaction releases its project lock.
-    fn lock(&self) -> Result<ProjectStoreGuard<'_>, String> {
+    pub(crate) fn lock(&self) -> Result<ProjectStoreGuard<'_>, String> {
         let work = self.work.reserve_io()?;
         let lock = self.mutex.lock().map_err(|error| error.to_string())?;
         Ok(ProjectStoreGuard {
@@ -400,7 +400,7 @@ mod import_commit;
 mod owned_grand;
 mod snapshots;
 pub(crate) use owned_grand::*;
-pub(crate) use snapshots::{read_config_snapshot, save_new_config};
+pub(crate) use snapshots::{read_config_snapshot, read_config_snapshot_from_root, save_new_config};
 pub(crate) use formation_share::*;
 
 // ---------------------------------------------------------------------------

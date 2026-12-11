@@ -75,6 +75,7 @@ export type PreparationAction =
   | EnemyTargetAction;
 
 export interface AttackCard {
+  commandCodeId?: number | null;
   id: string;
   card: string | null;
   memberId?: string | null;

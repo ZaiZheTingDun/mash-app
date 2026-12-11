@@ -46,6 +46,7 @@ pub use team_verification::{
 
 use crate::adb::Adb;
 use crate::battle_statistics::BattleRunRecorder;
+use crate::commands::settings::CommandCodeMode;
 use crate::screen::{
     BondLevelUpReadResult, CommandCardMatch, NoblePhantasmMatch, NormRect, Point, Screen,
     SidecarClient, SkillUseDialogProbe, SupportCeArtworkCheck, SupportCeIconCheck,
@@ -170,6 +171,7 @@ pub struct Runner {
     /// `np_names` come out in the right language for the OCR model the
     /// sidecar is using.
     server: Server,
+    command_code_catalog: std::sync::OnceLock<crate::commands::catalog::CommandCodeCatalog>,
     // Pre-battle progress tracking
     team_changed: bool,
     support_selected: bool,
@@ -277,6 +279,7 @@ impl Runner {
             ce_assets_dir,
             mystic_code_item_templates,
             server,
+            command_code_catalog: Default::default(),
             team_changed: false,
             support_selected: false,
             support_scroll_count: 0,

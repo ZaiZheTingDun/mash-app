@@ -80,6 +80,7 @@ fn normalize_documents(scenes: Vec<Value>, advanced: bool) -> Result<Vec<Value>,
                 for turn in &mut scene.turns {
                     while turn.attack_priority.len() < 3 {
                         turn.attack_priority.push(AttackCard {
+                            command_code_id: None,
                             id: uuid::Uuid::new_v4().to_string(),
                             card: None,
                             member_id: None,

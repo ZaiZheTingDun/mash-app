@@ -97,6 +97,7 @@ export type GrandRuleKind = "any" | "command" | "np";
 export type GrandRuleColor = "any" | "buster" | "arts" | "quick";
 
 export interface GrandCardRuleSlotConfig {
+  commandCodeId?: number | null;
   memberId?: string | null;
   slotIndex?: number | null;
   servantId: number | null;

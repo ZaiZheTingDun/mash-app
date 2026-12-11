@@ -552,6 +552,7 @@ pub(crate) struct CommandCardRead {
     pub(crate) cards: Vec<CommandCardMatch>,
     #[serde(default)]
     pub(crate) loaded_command_code_ids: Vec<u32>,
+    pub(crate) command_code_error: Option<String>,
 }
 
 /// Result of NP-readiness detection for a single Noble Phantasm card slot.

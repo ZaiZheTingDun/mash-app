@@ -10,6 +10,7 @@ vi.mock("../../../tauri", () => ({ invoke: vi.fn() }));
 
 const SETTINGS: RecognitionSettings = {
   autoFriendRequest: false,
+  commandCodeMode: "strict",
   noblePhantasmDetectionMode: "card",
   supportCeThreshold: 0.7,
   supportCeFullGateThreshold: 0.6,

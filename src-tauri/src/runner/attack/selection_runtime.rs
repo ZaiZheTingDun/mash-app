@@ -126,6 +126,8 @@ impl Runner {
                 &mut used_card_slots,
                 &mut used_np_slots,
                 self.config.prefer_higher_critical_chance,
+                self.config.command_code_mode,
+                &mut |skip| self.emit_skipped_code(skip),
             );
         } else if let Some(priority) = attack_priority_for_current_scene(
             self.advanced_mode,
@@ -143,6 +145,8 @@ impl Runner {
                 &mut used_card_slots,
                 &mut used_np_slots,
                 self.config.prefer_higher_critical_chance,
+                self.config.command_code_mode,
+                &mut |skip| self.emit_skipped_code(skip),
             );
         } else {
             self.emit("Attack", "场景未变更，按默认顺序补位");
@@ -175,6 +179,36 @@ impl Runner {
         drop(decision);
         self.tap_picks("Attack", &picks, cards, party_ids)?;
         Ok(())
+    }
+
+    fn command_code_log(&self, id: u32, outcome: CommandCodeOutcome, suit: Option<String>) -> CommandCodeLog {
+        use crate::commands::catalog::{load_command_codes, CommandCodeCatalog};
+
+        let root = crate::paths::app_assets_dir(&self.app_handle).ok();
+        let name = root.as_ref().and_then(|assets| {
+            let catalog = self.command_code_catalog.get_or_init(|| load_command_codes(assets, self.server));
+            match catalog {
+                CommandCodeCatalog::Ready { entries } => entries.iter()
+                    .find(|entry| entry.id == id)
+                    .map(|entry| entry.name.clone()),
+                _ => None,
+            }
+        });
+        let icon_path = root.map(|assets|
+            assets.join("icons/command-codes").join(self.server.dir_token()).join(format!("{id}.png")));
+        CommandCodeLog { id, name, outcome, icon_path, suit }
+    }
+
+    pub(crate) fn emit_skipped_code(&self, skip: SkippedCode) {
+        let message = format!("{}：纹章 #{} 未命中，严格模式跳过", skip.source, skip.id);
+        self.emit_attack(&message, AttackLogMeta {
+            command_code: Some(self.command_code_log(skip.id, CommandCodeOutcome::StrictSkip, skip.suit)),
+            front_servant_ids: [None; 3],
+            candidate_servant_ids: None,
+            command_cards: None,
+            ready_np_slots: None,
+            selected_pick: None,
+        });
     }
 
     pub(crate) fn tap_picks(
@@ -215,13 +249,18 @@ impl Runner {
             };
             let is_np = matches!(&pick, Pick::Np { .. });
             let submitted_pick = pick.clone();
-            let (msg, point, selected_pick) = match pick {
+            let command_code = match &pick {
+                Pick::Card { code_match: Some((id, outcome)), suit, .. } =>
+                    Some(self.command_code_log(*id, *outcome, suit.clone())),
+                _ => None,
+            };
+            let (mut msg, point, selected_pick) = match pick {
                 Pick::Card {
                     slot,
                     point,
                     servant_id,
                     suit,
-                    from_priority,
+                    from_priority, ..
                 } => {
                     let label = match from_priority.as_deref() {
                         Some(p) => format!("选择 {p} → C{}", slot + 1),
@@ -269,10 +308,15 @@ impl Runner {
                     },
                 ),
             };
+            if let Some(code) = &command_code {
+                let reason = if code.outcome == CommandCodeOutcome::Matched { "命中纹章" } else { "纹章未命中，按颜色补选" };
+                msg.push_str(&format!("（{reason} #{}）", code.id));
+            }
             if screen == "Attack" {
                 self.emit_attack(
                     &msg,
                     AttackLogMeta {
+                        command_code,
                         front_servant_ids: *party_ids,
                         candidate_servant_ids: None,
                         command_cards: None,

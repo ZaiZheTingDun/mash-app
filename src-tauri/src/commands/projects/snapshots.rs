@@ -11,7 +11,7 @@ pub(crate) fn read_config_snapshot(
     read_config_snapshot_from_root(&profile_data_dir(app), project_id)
 }
 
-fn read_config_snapshot_from_root(
+pub(crate) fn read_config_snapshot_from_root(
     root: &Path,
     project_id: &str,
 ) -> Result<ConfigExportEntry, String> {

@@ -23,7 +23,16 @@ export interface AttackLogSelectedPick {
   servantId?: number | null;
 }
 
+export interface CommandCodeLog {
+  id: number;
+  name?: string | null;
+  outcome: "matched" | "colorFallback" | "strictSkip";
+  iconPath?: string | null;
+  suit?: string | null;
+}
+
 export interface AttackLogMeta {
+  commandCode?: CommandCodeLog | null;
   frontServantIds: [number | null, number | null, number | null];
   candidateServantIds?: number[] | null;
   commandCards?: AttackLogCommandCard[] | null;

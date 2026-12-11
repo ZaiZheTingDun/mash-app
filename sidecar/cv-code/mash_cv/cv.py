@@ -4219,7 +4219,15 @@ def _find_command_cards(
 
     response = {"cards": cards}
     if command_codes is not None:
-        matches, loaded_ids = match_command_codes(img, card_regions, command_codes)
+        try:
+            matches, loaded_ids = match_command_codes(
+                img, card_regions, command_codes,
+                support_slots=frozenset(card["slot"] for card in cards if card["isSupport"]),
+            )
+        except (cv2.error, OSError, ValueError) as error:
+            response["commandCodeError"] = str(error)
+            print(f"[mash-cv] command code recognition failed: {error}", file=sys.stderr)
+            return response
         response["loadedCommandCodeIds"] = loaded_ids
         for card, match in zip(cards, matches):
             if match is not None:
