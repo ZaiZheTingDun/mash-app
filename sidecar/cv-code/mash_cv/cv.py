@@ -1026,6 +1026,7 @@ ITEM_GRID_CARD_H = 258.0 / 1440.0
 ITEM_GRID_ANCHOR_OFFSET_X = 9.0 / 2560.0
 ITEM_GRID_ANCHOR_OFFSET_Y = 234.0 / 1440.0
 ITEM_GRID_DEFAULT_REGION = {"x": 0.055, "y": 0.251, "w": 0.755, "h": 0.747}
+CE_GRID_ANCHOR_TEMPLATE = "enhancement_ce/item_ce_bar_bronze"
 CE_GRID_LOCK_TEMPLATE = "shared/enhancement_ce/icon_ce_locked"
 CE_GRID_LOCK_TEMPLATE_REFERENCE_WIDTH = 1920.0
 CE_GRID_LOCK_THRESHOLD = 0.70
@@ -1106,15 +1107,25 @@ def _detect_item_grid_anchors(
     if tw > gray_roi.shape[1] or th > gray_roi.shape[0]:
         return [], "region_smaller_than_anchor"
 
-    edge_roi = cv2.Canny(gray_roi, 80, 160)
-    edge_tmpl = cv2.Canny(tgray, 80, 160)
-    edge_res = cv2.matchTemplate(edge_roi, edge_tmpl, cv2.TM_CCOEFF_NORMED)
+    if anchor_template_key == CE_GRID_ANCHOR_TEMPLATE and th > 2:
+        # The scaled CE bar's outer rows blend with the card. Trim both inputs
+        # equally so hits still point to the full bar's top, with its original th.
+        gray_roi = gray_roi[1:-1]
+        tgray = tgray[1:-1]
+        edge_res = None
+    else:
+        edge_roi = cv2.Canny(gray_roi, 80, 160)
+        edge_tmpl = cv2.Canny(tgray, 80, 160)
+        edge_res = cv2.matchTemplate(edge_roi, edge_tmpl, cv2.TM_CCOEFF_NORMED)
     gray_res = cv2.matchTemplate(gray_roi, tgray, cv2.TM_CCOEFF_NORMED)
 
-    ys, xs = np.where((edge_res >= edge_threshold) | (gray_res >= gray_threshold))
+    hits = gray_res >= gray_threshold
+    if edge_res is not None:
+        hits |= edge_res >= edge_threshold
+    ys, xs = np.where(hits)
     candidates: list[dict] = []
     for y, x in zip(ys, xs):
-        edge_score = float(edge_res[y, x])
+        edge_score = float(edge_res[y, x]) if edge_res is not None else 0.0
         gray_score = float(gray_res[y, x])
         score = max(edge_score, gray_score)
         candidates.append(
@@ -2625,6 +2636,7 @@ def _match_template_region_multiscale(
     *,
     scales: tuple[float, ...] = BOND_LEVEL_TEMPLATE_SCALES,
     mask: Optional[np.ndarray] = None,
+    reference_origin: Optional[tuple[int, int]] = None,
 ) -> dict:
     """Best normalized template match in ``region`` across explicit scales."""
     if len(tmpl.shape) == 3:
@@ -2632,12 +2644,15 @@ def _match_template_region_multiscale(
     if mask is not None and mask.shape[:2] != tmpl.shape[:2]:
         mask = None
 
-    h, w = img.shape[:2]
+    # Keep search regions and returned matches in full-frame coordinates.
+    h, w = img.shape[:2] if reference_origin is None else (DIGIT_REFERENCE_HEIGHT, DIGIT_REFERENCE_WIDTH)
+    origin_x, origin_y = reference_origin or (0, 0)
     rx = max(0, int(round(float(region.get("x", 0.0)) * w)))
     ry = max(0, int(round(float(region.get("y", 0.0)) * h)))
     rw = max(1, min(int(round(float(region.get("w", 0.0)) * w)), w - rx))
     rh = max(1, min(int(round(float(region.get("h", 0.0)) * h)), h - ry))
-    roi = img[ry : ry + rh, rx : rx + rw]
+    local_x, local_y = rx - origin_x, ry - origin_y
+    roi = img[local_y : local_y + rh, local_x : local_x + rw]
     if roi.size == 0:
         return {"found": False, "score": 0.0, "region": None, "x": 0.0, "y": 0.0}
 
@@ -2692,6 +2707,15 @@ def _bond_level_read_config() -> Optional[dict]:
     return read if isinstance(read, dict) else None
 
 
+def _bond_search_image(
+    img: np.ndarray, region: dict
+) -> tuple[np.ndarray, Optional[tuple[int, int]]]:
+    if not _needs_low_resolution_compensation(img.shape[:2]):
+        return img, None
+    origin = (round(region["x"] * DIGIT_REFERENCE_WIDTH), round(region["y"] * DIGIT_REFERENCE_HEIGHT))
+    return _crop_aligned_reference_region(img, region), origin
+
+
 def _bond_level_digit_candidates(img: np.ndarray, region: dict) -> tuple[list[dict], list[int]]:
     refs: list[tuple[int, np.ndarray]] = []
     missing: list[int] = []
@@ -2704,17 +2728,19 @@ def _bond_level_digit_candidates(img: np.ndarray, region: dict) -> tuple[list[di
     if missing:
         return [], missing
 
+    search_img, origin = _bond_search_image(img, region)
     candidates: list[dict] = []
     for digit, tmpl in refs:
         pending_regions = [region]
         while pending_regions:
             search_region = pending_regions.pop()
             match = _match_template_region_multiscale(
-                img,
+                search_img,
                 tmpl,
                 search_region,
                 BOND_LEVEL_DIGIT_THRESHOLD,
                 scales=BOND_LEVEL_TEMPLATE_SCALES,
+                reference_origin=origin,
             )
             if not match["found"]:
                 continue
@@ -2895,11 +2921,14 @@ def _read_bond_level_up(img: np.ndarray, debug: bool = False) -> dict:
     anchor_cfg = read.get("anchor") or {}
     anchor_key = str(anchor_cfg.get("template", ""))
     anchor_tmpl = _get_template(anchor_key)
+    anchor_region = anchor_cfg.get("region", DEFAULT_REGION)
+    anchor_img, origin = _bond_search_image(img, anchor_region)
     anchor = _match_template_region_multiscale(
-        img,
+        anchor_img,
         anchor_tmpl,
-        anchor_cfg.get("region", DEFAULT_REGION),
+        anchor_region,
         float(anchor_cfg.get("threshold", 0.9)),
+        reference_origin=origin,
     )
     diag["anchor"] = anchor
     if not anchor.get("found"):
