@@ -582,7 +582,7 @@ describe("SettingsPage", () => {
     expect(screen.getByRole("button", { name: "导出队伍" })).toBeInTheDocument();
   });
 
-  it("saves the recent team limit per settings visit and retries a failed save", async () => {
+  it("auto-saves the recent team limit without a button and retries on the next edit", async () => {
     const user = userEvent.setup();
     let limit = 5;
     let fail = true;
@@ -598,17 +598,51 @@ describe("SettingsPage", () => {
     const first = renderWithTheme(<SettingsHarness initialSection="dataManagement" />);
     const input = await screen.findByDisplayValue("5");
     expect(input).toHaveAccessibleName("最近使用的队伍数量");
+    expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
     await user.clear(input);
+    await user.type(input, "-1");
+    await user.clear(input);
+    expect(invoke).not.toHaveBeenCalledWith("set_recent_battle_project_limit", expect.anything());
     await user.type(input, "0");
-    await user.click(screen.getByRole("button", { name: "保存" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("写入失败");
     expect(input).toHaveValue(0);
     fail = false;
-    await user.click(screen.getByRole("button", { name: "保存" }));
+    await user.clear(input);
+    await user.type(input, "0");
+    expect(await screen.findByText("已自动保存")).toBeInTheDocument();
+    expect(input).toHaveFocus();
     expect(screen.queryByRole("alert")).toBeNull();
     first.unmount();
     renderWithTheme(<SettingsHarness initialSection="dataManagement" />);
     expect(await screen.findByDisplayValue("0")).toBeInTheDocument();
+  });
+
+  it("keeps the latest recent team limit when typing and reopening during a slow save", async () => {
+    const user = userEvent.setup();
+    let limit = 5;
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      if (cmd === "get_recent_battle_projects") return { limit, projectIds: [] };
+      if (cmd === "set_recent_battle_project_limit") {
+        const next = (args as { limit: number }).limit;
+        if (next === 1) await pending;
+        limit = next;
+        return limit;
+      }
+      return null;
+    });
+    const first = renderWithTheme(<SettingsHarness initialSection="dataManagement" />);
+    const input = await screen.findByDisplayValue("5");
+    await user.clear(input);
+    await user.type(input, "12");
+    expect(input).toHaveValue(12);
+    expect(invoke).toHaveBeenCalledWith("set_recent_battle_project_limit", { limit: 1 });
+    first.unmount();
+    renderWithTheme(<SettingsHarness initialSection="dataManagement" />);
+    await act(async () => finish());
+    expect(await screen.findByDisplayValue("12")).toBeInTheDocument();
+    expect(limit).toBe(12);
   });
 
   it("opens account management from settings navigation", async () => {

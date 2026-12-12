@@ -198,7 +198,7 @@ describe("BattlePage", () => {
           const input = await screen.findByRole("spinbutton", { name: "最近使用的队伍数量" });
           await user.clear(input);
           await user.type(input, limit);
-          await user.click(screen.getByRole("button", { name: "保存" }));
+          expect(await screen.findByText("已自动保存")).toBeInTheDocument();
           settings.unmount();
           await open();
           if (limit === "0") expect(screen.queryByText("最近使用")).toBeNull();

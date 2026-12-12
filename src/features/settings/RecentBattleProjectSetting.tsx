@@ -1,55 +1,54 @@
-import { useEffect, useState } from "react";
-import { Flex, Text, TextField } from "@radix-ui/themes";
-import { invoke } from "../../tauri";
-import { getRecentBattleProjects } from "../projects/recentBattleProjects";
-import { SettingsResourceAction, SettingsResourceRow } from "./SettingsResourceRow";
+import { useEffect, useRef, useState } from "react";
+import { Text, TextField } from "@radix-ui/themes";
+import { getRecentBattleProjects, setRecentBattleProjectLimit } from "../projects/recentBattleProjects";
+import { SettingsRow } from "./SettingsRow";
 
 const label = "最近使用的队伍数量";
 
 export function RecentBattleProjectSetting() {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const editSequence = useRef(0);
 
   useEffect(() => {
     let active = true;
     void getRecentBattleProjects().then((settings) => {
-      if (active && settings) setDraft((current) => current ?? String(settings.limit));
+      if (active && !editSequence.current && settings) setDraft(String(settings.limit));
     }).catch((reason) => {
-      if (active) setError(String(reason));
+      if (active && !editSequence.current) setError(String(reason));
     });
     return () => { active = false; };
   }, []);
 
-  const save = async () => {
-    setSaving(true);
+  const updateDraft = async (value: string, valid: boolean) => {
+    const sequence = ++editSequence.current;
+    setDraft(value);
+    setSaved(false);
     setError(null);
+    if (!value || !valid) return;
     try {
-      const saved = await invoke<number>("set_recent_battle_project_limit", { limit: Number(draft) });
-      setDraft(String(saved));
+      await setRecentBattleProjectLimit(Number(value));
+      if (editSequence.current === sequence) setSaved(true);
     } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setSaving(false);
+      if (editSequence.current === sequence) setError(String(reason));
     }
   };
 
   return (
-    <SettingsResourceRow
+    <SettingsRow
       label={label}
       description="选择队伍时显示最近出战的队伍，设为 0 可隐藏。"
-      feedback={error && <Text size="1" color="red" role="alert">{error}</Text>}
+      help={<>
+        {error && <Text size="1" color="red" role="alert">{error}</Text>}
+        {saved && <Text size="1" color="green" role="status">已自动保存</Text>}
+      </>}
     >
-      <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
-        <Flex align="center" gap="3">
-          <TextField.Root
-            type="number" min={0} step={1} required aria-label={label}
-            className="recognition-threshold-input" value={draft ?? ""} disabled={saving}
-            onChange={(event) => setDraft(event.currentTarget.value)}
-          />
-          <SettingsResourceAction type="submit" loading={saving}>保存</SettingsResourceAction>
-        </Flex>
-      </form>
-    </SettingsResourceRow>
+      <TextField.Root
+        type="number" min={0} step={1} required aria-label={label}
+        className="recognition-threshold-input" value={draft}
+        onChange={(event) => void updateDraft(event.currentTarget.value, event.currentTarget.validity.valid)}
+      />
+    </SettingsRow>
   );
 }
