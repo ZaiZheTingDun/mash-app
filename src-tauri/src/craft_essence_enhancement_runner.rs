@@ -72,6 +72,7 @@ const ORDER_DIRECTION_BUTTON: Point = Point::new(0.9748, 0.1833);
 const RECOMMEND_INIT_BUTTON: Point = Point::new(0.1755, 0.8815);
 const RECOMMEND_AUTO_CONFIG_BUTTON: Point = Point::new(0.6245, 0.733);
 const RECOMMEND_EXECUTE_BUTTON: Point = Point::new(0.8295, 0.8815);
+const RECOMMEND_CLOSE_BUTTON: Point = Point::new(0.641, 0.8815);
 const RECOMMEND_EMPTY_CLOSE_BUTTON: Point = Point::new(0.482, 0.78);
 const RECOMMEND_AUTO_CONFIG_REGION: NormRect = NormRect {
     x: 0.601,
@@ -331,6 +332,7 @@ impl RecommendFilter {
 }
 
 pub struct CraftEssenceEnhancementRunner {
+    embedded_progress: Option<Box<dyn Fn(&str) + Send>>,
     sidecar: Option<SidecarClient>,
     sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
     touch: Box<dyn TouchBackend>,
@@ -361,6 +363,7 @@ pub struct CraftEssenceEnhancementRunner {
     enhance_open_attempts: u8,
     awaiting_enhancement_return: bool,
     pending_enhancement_stage: Option<StrategyStage>,
+    pending_exp_overflow: bool,
     enhancement_left_main: bool,
     enhancement_return_waits: u8,
     enhancement_main_return_checks: u8,
@@ -411,6 +414,7 @@ impl CraftEssenceEnhancementRunner {
     ) -> Self {
         let touch = touch::build(&adb, &sidecar, &app_handle, screen_size);
         Self {
+            embedded_progress: None,
             sidecar: Some(sidecar),
             sidecar_cache,
             touch,
@@ -441,6 +445,7 @@ impl CraftEssenceEnhancementRunner {
             enhance_open_attempts: 0,
             awaiting_enhancement_return: false,
             pending_enhancement_stage: None,
+            pending_exp_overflow: false,
             enhancement_left_main: false,
             enhancement_return_waits: 0,
             enhancement_main_return_checks: 0,
@@ -476,6 +481,23 @@ impl CraftEssenceEnhancementRunner {
             lock_candidate_point: None,
             mode,
         }
+    }
+
+    /// The caller retains the device lease and is the only lifecycle publisher.
+    pub(crate) fn run_for_summon(
+        mut self,
+        progress: impl Fn(&str) + Send + 'static,
+    ) -> (SidecarClient, AutomationResult<u32>) {
+        self.embedded_progress = Some(Box::new(progress));
+        let result = self.run_loop().and_then(|()| {
+            let state = self.state.lock().unwrap().clone();
+            match state {
+                CraftEssenceEnhancementRunnerState::Finished => Ok(self.completed_enhancements),
+                CraftEssenceEnhancementRunnerState::Error { message } => Err(message.into()),
+                _ => Err("丸子制作已中止".into()),
+            }
+        });
+        (self.sidecar.take().expect("embedded CE session"), result)
     }
 
     pub fn run(mut self) {
@@ -583,7 +605,7 @@ impl CraftEssenceEnhancementRunner {
                     }
                 }
                 Screen::RecommendMaterialEmptyDialog => {
-                    if !self.handle_recommend_material_empty_dialog() {
+                    if !self.handle_recommend_material_empty_dialog()? {
                         return Ok(());
                     }
                 }

@@ -235,16 +235,25 @@ impl CraftEssenceEnhancementRunner {
                 if target_at_bottom {
                     self.emit("CraftEssenceSelect", "已识别到礼装列表底部，不再继续滚动");
                 }
-                if self.strategy_stage == StrategyStage::SelectBomb {
-                    self.emit(
-                        "CraftEssenceSelect",
-                        "没有更多已锁定的未满级丸子底卡，开始制作新的 1 星满破底卡",
-                    );
-                    self.strategy_stage = stage_after_missing_bomb();
-                    self.target_scrolls = 0;
-                    self.target_scroll_reset_needed = true;
-                    self.target_scroll_reset_attempts = 0;
-                    return Ok(true);
+                match exhausted_bomb_search(self.mode, self.strategy_stage) {
+                    BombSearchAction::BuildBase => {
+                        self.emit(
+                            "CraftEssenceSelect",
+                            "没有更多已锁定的未满级丸子底卡，开始制作新的 1 星满破底卡",
+                        );
+                        self.strategy_stage = StrategyStage::SelectBombBase;
+                        self.target_scrolls = 0;
+                        self.target_scroll_reset_needed = true;
+                        self.target_scroll_reset_attempts = 0;
+                        return Ok(true);
+                    }
+                    BombSearchAction::FinishFast => {
+                        return Ok(self.finish_fast_cleanup(
+                            Screen::CraftEssenceSelect { descending },
+                            "未找到 5 张同名的未锁定 1 星底卡",
+                        ));
+                    }
+                    BombSearchAction::Other => {}
                 }
                 if self.strategy_stage == StrategyStage::SelectPacketBase {
                     self.feed_inventory_packets = self.packet_fingerprints.is_empty();

@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Theme } from "@radix-ui/themes";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type Event } from "@tauri-apps/api/event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,7 +35,9 @@ describe("FriendPointSummonPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "开始" }));
     await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("start_friend_point_summon_automation");
+      expect(invoke).toHaveBeenCalledWith("start_friend_point_summon_automation", {
+        options: { cleanupOnly: false, batchLimit: null, sellServants: false, emberStars: [], craftMode: null },
+      });
     });
     expect(onAutomationStart).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: "开始" })).not.toBeInTheDocument();
@@ -43,6 +46,32 @@ describe("FriendPointSummonPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "停止" }));
     expect(invoke).toHaveBeenCalledWith("stop_friend_point_summon_automation");
+  });
+
+  it.each(["light", "dark"] as const)("submits only explicitly selected cleanup options in %s mode", (appearance) => {
+    renderWithTheme(<Theme appearance={appearance}><FriendPointSummonPage onBack={vi.fn()} /></Theme>);
+    fireEvent.change(screen.getByLabelText("召唤批次"), { target: { value: "3" } });
+    fireEvent.click(screen.getByLabelText("出售 4 星狗粮"));
+    fireEvent.click(screen.getByLabelText("搓丸子"));
+    expect(screen.getByText("连续制作至素材耗尽")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("快速策略"));
+    fireEvent.click(screen.getByRole("button", { name: "开始" }));
+    expect(invoke).toHaveBeenCalledWith("start_friend_point_summon_automation", {
+      options: { cleanupOnly: false, batchLimit: 3, sellServants: false, emberStars: [4], craftMode: "fast" },
+    });
+    expect(screen.getByLabelText("出售从者")).toBeDisabled();
+    expect(screen.getByLabelText("出售 4 星狗粮")).toBeDisabled();
+  });
+
+  it("runs cleanup alone without any summon count", () => {
+    renderWithTheme(<FriendPointSummonPage onBack={vi.fn()} />);
+    fireEvent.click(screen.getByText("单独清理"));
+    fireEvent.click(screen.getByLabelText("出售从者"));
+    expect(screen.queryByLabelText("召唤批次")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "开始清理" }));
+    expect(invoke).toHaveBeenCalledWith("start_friend_point_summon_automation", {
+      options: { cleanupOnly: true, batchLimit: null, sellServants: true, emberStars: [], craftMode: null },
+    });
   });
 
   it("restores the start action and back navigation when startup fails", async () => {

@@ -62,11 +62,14 @@ fn stop_friend_point_summon_start(
 
 #[tauri::command]
 pub(crate) fn start_friend_point_summon_automation(
+    options: Option<crate::friend_point_summon_runner::SummonOptions>,
     app: crate::ProfileApp,
     handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
     coordinator: crate::ProfileState<DeviceOperationCoordinator>,
     debug_state: crate::ProfileState<debug::DebugSidecar>,
 ) -> Result<(), String> {
+    let options = options.unwrap_or_default();
+    options.validate()?;
     let automation_lease = coordinator.reserve(DeviceOperation::Automation(
         AutomationKind::FriendPointSummon,
     ))?;
@@ -125,6 +128,7 @@ pub(crate) fn start_friend_point_summon_automation(
             input_size,
             Some(debug_sidecar),
             home_reference,
+            options,
         );
         runner.run();
     });

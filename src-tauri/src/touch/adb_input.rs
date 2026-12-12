@@ -39,6 +39,10 @@ impl TouchBackend for AdbInputBackend {
         self.adb.swipe_with_settle(from, to, swipe_ms, settle_ms)
     }
 
+    fn drag_path(&mut self, path: super::DragPath) -> Result<(), String> {
+        self.adb.drag_path(&path)
+    }
+
     fn name(&self) -> &'static str {
         "adb-input"
     }

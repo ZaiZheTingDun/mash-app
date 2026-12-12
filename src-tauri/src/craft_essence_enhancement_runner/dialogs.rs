@@ -148,7 +148,7 @@ impl CraftEssenceEnhancementRunner {
         Ok(false)
     }
 
-    pub(super) fn handle_recommend_material_empty_dialog(&mut self) -> bool {
+    pub(super) fn handle_recommend_material_empty_dialog(&mut self) -> AutomationResult<bool> {
         if !matches!(
             self.strategy_stage,
             StrategyStage::PacketAutoFeedPending | StrategyStage::FastAutoFeedPending
@@ -160,7 +160,7 @@ impl CraftEssenceEnhancementRunner {
                     self.strategy_stage
                 ),
             );
-            return false;
+            return Ok(false);
         }
         let exhausted_profile = self.recommend_profile;
         self.emit(
@@ -168,7 +168,7 @@ impl CraftEssenceEnhancementRunner {
             &format!("游戏确认没有可用的{}，关闭提示", exhausted_profile.label()),
         );
         if !self.tap_at("RecommendMaterialEmptyDialog", RECOMMEND_EMPTY_CLOSE_BUTTON) {
-            return false;
+            return Ok(false);
         }
         self.recommend_execute_tapped = false;
         self.recommend_executed_for_target = false;
@@ -185,19 +185,20 @@ impl CraftEssenceEnhancementRunner {
                 "RecommendMaterialEmptyDialog",
                 "二星素材已耗尽，改为仅使用一星未强化礼装",
             );
-            return true;
+            return Ok(true);
         }
 
+        if self.strategy_stage == StrategyStage::FastAutoFeedPending {
+            // The empty notice may close onto the recommendation dialog or main.
+            let screen = self.detect_screen()?;
+            return Ok(self.finish_fast_cleanup(screen, "没有可用的 1 星、2 星未强化素材"));
+        }
         self.transition(LifecycleEvent::Finished);
         self.emit(
             "RecommendMaterialEmptyDialog",
-            if self.strategy_stage == StrategyStage::FastAutoFeedPending {
-                "没有可用的 1 星、2 星未强化素材，快速策略结束"
-            } else {
-                "一星和二星推荐素材均已耗尽，丸子制作结束"
-            },
+            "一星和二星推荐素材均已耗尽，丸子制作结束",
         );
-        false
+        Ok(false)
     }
 
     pub(super) fn handle_recommend_material_dialog(&mut self) -> AutomationResult<bool> {

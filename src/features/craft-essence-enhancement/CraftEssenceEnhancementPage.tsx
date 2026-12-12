@@ -104,7 +104,7 @@ export function CraftEssenceEnhancementPage({
               onValueChange={(value) => setMode(value as CraftEssenceEnhancementMode)}
               options={[
                 { value: "qpEfficient", title: "节省 QP 策略", description: "制作经验包，节省 QP" },
-                { value: "fast", title: "快速策略", description: "直接使用推荐素材" },
+                { value: "fast", title: "快速策略", description: "连续制作至素材耗尽" },
               ]}
             />
           </section>

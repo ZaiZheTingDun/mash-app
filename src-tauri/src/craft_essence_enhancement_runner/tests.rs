@@ -252,8 +252,11 @@ fn automation_modes_deserialize_to_the_two_bomb_strategies() {
         StrategyStage::FastAutoFeedPending
     );
     assert_eq!(
-        stage_after_missing_bomb(),
-        StrategyStage::SelectBombBase,
+        exhausted_bomb_search(
+            CraftEssenceEnhancementMode::QpEfficient,
+            StrategyStage::SelectBomb
+        ),
+        BombSearchAction::BuildBase,
         "both strategies must create a new max-limit-break base when no bomb exists"
     );
     assert_eq!(
@@ -758,7 +761,246 @@ fn enhancement_completion_consumes_pending_stage_exactly_once() {
 }
 
 #[test]
-fn fast_strategy_requires_a_readable_level_and_finishes_only_at_fifty() {
+fn fast_feed_reselects_after_each_full_bomb_even_past_the_qp_goal() {
+    let full = ReadCraftEssenceMainTargetResult {
+        found: true,
+        level: Some(50),
+        level_cap: Some(50),
+        text: "50/50".into(),
+        region: None,
+    };
+    let mut stage = StrategyStage::SelectBomb;
+    let mode = CraftEssenceEnhancementMode::Fast;
+    for _ in 0..=TARGET_BOMB_COUNT {
+        assert_eq!(stage, StrategyStage::SelectBomb);
+        let cards = [
+            ce_cell(50, 50, 1, 4, true, "finished"),
+            ce_cell(49, 50, 1, 4, true, "next"),
+        ];
+        assert_eq!(
+            choose_incomplete_bomb(&cards).unwrap().art_fingerprint,
+            "next"
+        );
+        let mut pending = Some(stage_after_bomb_selection(mode));
+        stage = advance_completed_fast_bomb(&mut pending, FastReturnEvidence::LevelOnly, &full)
+            .unwrap();
+        assert!(pending.is_none());
+        assert_eq!(
+            advance_completed_fast_bomb(&mut pending, FastReturnEvidence::LevelOnly, &full),
+            None
+        );
+    }
+    let mut qp = Some(StrategyStage::BombSelectedForFeed);
+    assert_eq!(
+        advance_completed_fast_bomb(&mut qp, FastReturnEvidence::ExpOverflow, &full),
+        None
+    );
+    assert_eq!(qp, Some(StrategyStage::BombSelectedForFeed));
+}
+
+#[test]
+fn fast_cleanup_leaves_the_list_or_recommendation_dialog_without_submitting() {
+    let close =
+        |screen| fast_cleanup_close_button(screen).map(|point| point.to_physical(1920, 1080));
+    assert_eq!(
+        close(Screen::CraftEssenceSelect { descending: false }),
+        Some((76, 64))
+    );
+    let (x, y) = close(Screen::RecommendMaterialDialog).unwrap();
+    // The middle Close button is left of Execute on the CN recommendation dialog.
+    assert!((1090..=1380).contains(&x) && (918..=985).contains(&y));
+    for screen in [
+        Screen::Main {
+            target_selected: true,
+            ready: false,
+        },
+        Screen::Unknown,
+        Screen::EnhancementConfirmDialog,
+        Screen::RecommendMaterialEmptyDialog,
+    ] {
+        assert_eq!(close(screen), None);
+    }
+}
+
+#[test]
+fn fast_search_builds_a_base_before_ending_on_insufficient_copies() {
+    use CraftEssenceEnhancementMode::*;
+    use StrategyStage::*;
+    assert_eq!(
+        exhausted_bomb_search(Fast, SelectBomb),
+        BombSearchAction::BuildBase
+    );
+    assert_eq!(
+        exhausted_bomb_search(Fast, SelectBombBase),
+        BombSearchAction::FinishFast
+    );
+    assert_eq!(
+        exhausted_bomb_search(QpEfficient, SelectBombBase),
+        BombSearchAction::Other
+    );
+    for stage in [
+        FindBombBaseToLock,
+        ExitBombBaseLockMode,
+        SelectBombForTransfer,
+    ] {
+        assert_eq!(exhausted_bomb_search(Fast, stage), BombSearchAction::Other);
+    }
+}
+
+#[test]
+fn fast_feed_rechecks_cleared_slot_without_overflow_and_reselects_once() {
+    let empty = classify_screen(&ProbeSnapshot {
+        found: vec![
+            "icon_enhancement_result",
+            "element_enhancement_ce_stripe",
+            "element_enhancement_new",
+        ],
+    });
+    let mut pending = Some(StrategyStage::FastAutoFeedPending);
+    let blank = ReadCraftEssenceMainTargetResult {
+        found: false,
+        level: None,
+        level_cap: None,
+        text: "人".into(),
+        region: None,
+    };
+    let verified = FastReturnEvidence::RecheckedSlot(empty, empty);
+    assert_eq!(
+        advance_completed_fast_bomb(&mut pending, verified, &blank),
+        Some(StrategyStage::SelectBomb)
+    );
+    assert_eq!(
+        advance_completed_fast_bomb(&mut pending, verified, &blank),
+        None
+    );
+}
+
+#[test]
+fn a_transient_empty_slot_or_conflicting_level_never_settles_a_feed() {
+    let empty = Screen::Main {
+        target_selected: false,
+        ready: false,
+    };
+    let mut target = ReadCraftEssenceMainTargetResult {
+        found: false,
+        level: None,
+        level_cap: None,
+        text: String::new(),
+        region: None,
+    };
+    let mut pending = Some(StrategyStage::FastAutoFeedPending);
+    for other in [
+        Screen::Main {
+            target_selected: true,
+            ready: false,
+        },
+        Screen::Main {
+            target_selected: false,
+            ready: true,
+        },
+        Screen::Unknown,
+        Screen::EnhancementSuccess,
+    ] {
+        for pair in [(empty, other), (other, empty), (other, other)] {
+            let evidence = FastReturnEvidence::RecheckedSlot(pair.0, pair.1);
+            assert_eq!(
+                advance_completed_fast_bomb(&mut pending, evidence, &target),
+                None
+            );
+            assert_eq!(pending, Some(StrategyStage::FastAutoFeedPending));
+        }
+    }
+    let verified = FastReturnEvidence::RecheckedSlot(empty, empty);
+    for stage in [
+        StrategyStage::BombBaseSelected,
+        StrategyStage::PacketAutoFeedPending,
+        StrategyStage::BombSelectedForFeed,
+    ] {
+        let mut other = Some(stage);
+        assert_eq!(
+            advance_completed_fast_bomb(&mut other, verified, &target),
+            None
+        );
+        assert_eq!(other, Some(stage));
+    }
+    for (level, cap) in [(None, 20), (None, 50), (Some(49), 50)] {
+        target.level = level;
+        target.level_cap = Some(cap);
+        target.found = level.is_some();
+        assert_eq!(
+            advance_completed_fast_bomb(&mut pending, verified, &target),
+            None
+        );
+        assert_eq!(pending, Some(StrategyStage::FastAutoFeedPending));
+    }
+}
+
+#[test]
+fn overflow_advances_to_another_fast_bomb_once_when_the_main_level_is_blank() {
+    let blank = ReadCraftEssenceMainTargetResult {
+        found: false,
+        level: None,
+        level_cap: None,
+        text: String::new(),
+        region: None,
+    };
+    let mut pending = Some(StrategyStage::FastAutoFeedPending);
+    assert_eq!(
+        advance_completed_fast_bomb(&mut pending, FastReturnEvidence::LevelOnly, &blank),
+        None
+    );
+    assert_eq!(pending, Some(StrategyStage::FastAutoFeedPending));
+    assert_eq!(
+        advance_completed_fast_bomb(&mut pending, FastReturnEvidence::ExpOverflow, &blank),
+        Some(StrategyStage::SelectBomb)
+    );
+    assert_eq!(pending, None);
+    assert_eq!(
+        advance_completed_fast_bomb(&mut pending, FastReturnEvidence::ExpOverflow, &blank),
+        None
+    );
+}
+
+#[test]
+fn overflow_does_not_override_readable_levels_conflicting_caps_or_other_stages() {
+    let mut pending = Some(StrategyStage::FastAutoFeedPending);
+    let mut target = ReadCraftEssenceMainTargetResult {
+        found: true,
+        level: Some(49),
+        level_cap: Some(50),
+        text: "49/50".into(),
+        region: None,
+    };
+    assert_eq!(
+        advance_completed_fast_bomb(&mut pending, FastReturnEvidence::ExpOverflow, &target),
+        None
+    );
+    target.found = false;
+    target.level = None;
+    target.level_cap = Some(20);
+    assert_eq!(
+        advance_completed_fast_bomb(&mut pending, FastReturnEvidence::ExpOverflow, &target),
+        None
+    );
+    assert_eq!(pending, Some(StrategyStage::FastAutoFeedPending));
+    target.level_cap = None;
+    for stage in [
+        StrategyStage::BombBaseSelected,
+        StrategyStage::PacketSelected,
+        StrategyStage::PacketAutoFeedPending,
+        StrategyStage::BombSelectedForFeed,
+    ] {
+        let mut pending = Some(stage);
+        assert_eq!(
+            advance_completed_fast_bomb(&mut pending, FastReturnEvidence::ExpOverflow, &target),
+            None
+        );
+        assert_eq!(pending, Some(stage));
+    }
+}
+
+#[test]
+fn ordinary_fast_feed_keeps_the_same_target_below_fifty() {
     let unreadable = ReadCraftEssenceMainTargetResult {
         found: false,
         level: None,
@@ -781,6 +1023,10 @@ fn fast_strategy_requires_a_readable_level_and_finishes_only_at_fifty() {
         region: None,
     };
     let mut pending = Some(StrategyStage::FastAutoFeedPending);
+    assert_eq!(
+        advance_completed_fast_bomb(&mut pending, FastReturnEvidence::LevelOnly, &level_49),
+        None
+    );
     assert_eq!(
         complete_pending_enhancement(&mut pending, &level_49),
         Ok(StrategyStage::FastAutoFeedPending)
