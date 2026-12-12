@@ -134,6 +134,8 @@ let simulateStuckAttackSelection = false;
 let nextProjectNumber = 2;
 let nextProjectGroupNumber = 1;
 let activeProjectId: string | null = "dev-project-1";
+let recentBattleProjectIds: string[] = [];
+let recentBattleProjectLimit = 5;
 let appTheme: "light" | "dark" | "system" | null = null;
 let appColorTheme: AppColorTheme = "violet";
 let servantPickerSettings: ServantPickerSettings = { layout: "list", gridSize: "medium" };
@@ -443,6 +445,19 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       ] as T;
     case "get_active_project_id":
       return activeProjectId as T;
+    case "get_recent_battle_projects": {
+      const available = new Set(args.availableProjectIds as string[]);
+      return {
+        limit: recentBattleProjectLimit,
+        projectIds: recentBattleProjectIds.filter((id) => available.has(id)).slice(0, recentBattleProjectLimit),
+      } as T;
+    }
+    case "set_recent_battle_project_limit": {
+      const limit = Number(args.limit);
+      if (!Number.isInteger(limit) || limit < 0) throw new Error("请输入非负整数");
+      recentBattleProjectLimit = limit;
+      return limit as T;
+    }
     case "set_active_project_id":
       activeProjectId =
         typeof args.activeProjectId === "string" ? args.activeProjectId : null;
@@ -586,6 +601,7 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       return clone(project) as T;
     }
     case "delete_project":
+      recentBattleProjectIds = recentBattleProjectIds.filter((id) => id !== args.id);
       projects = projects.filter((project) => project.id !== args.id);
       removeProjectFromCatalog(String(args.id));
       if (activeProjectId === args.id) {
@@ -1004,7 +1020,13 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       } as T;
     case "start_automation":
     case "start_rank_up_quest_automation":
-    case "start_interlude_automation":
+    case "start_interlude_automation": {
+      const id = (args.config as { projectId?: string } | undefined)?.projectId;
+      if (id && projects.some((project) => project.id === id)) {
+        recentBattleProjectIds = [id, ...recentBattleProjectIds.filter((entry) => entry !== id)];
+      }
+      return null as T;
+    }
     case "stop_automation":
     case "stop_automation_after_current":
     case "start_enhancement_automation":

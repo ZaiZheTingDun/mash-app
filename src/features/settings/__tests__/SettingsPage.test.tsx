@@ -582,6 +582,35 @@ describe("SettingsPage", () => {
     expect(screen.getByRole("button", { name: "导出队伍" })).toBeInTheDocument();
   });
 
+  it("saves the recent team limit per settings visit and retries a failed save", async () => {
+    const user = userEvent.setup();
+    let limit = 5;
+    let fail = true;
+    vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      if (cmd === "get_recent_battle_projects") return { limit, projectIds: [] };
+      if (cmd === "set_recent_battle_project_limit") {
+        if (fail) throw new Error("写入失败");
+        limit = (args as { limit: number }).limit;
+        return limit;
+      }
+      return null;
+    });
+    const first = renderWithTheme(<SettingsHarness initialSection="dataManagement" />);
+    const input = await screen.findByDisplayValue("5");
+    expect(input).toHaveAccessibleName("最近使用的队伍数量");
+    await user.clear(input);
+    await user.type(input, "0");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("写入失败");
+    expect(input).toHaveValue(0);
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    first.unmount();
+    renderWithTheme(<SettingsHarness initialSection="dataManagement" />);
+    expect(await screen.findByDisplayValue("0")).toBeInTheDocument();
+  });
+
   it("opens account management from settings navigation", async () => {
     const user = userEvent.setup();
     renderWithTheme(<SettingsHarness />);
@@ -1078,6 +1107,7 @@ describe("SettingsPage", () => {
   it("shows groups vertically in catalog order and lets each group collapse and expand", async () => {
     const user = userEvent.setup();
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "get_recent_battle_projects") return { limit: 5, projectIds: ["p1"] };
       if (cmd === "list_exportable_configs") return groupedExportableConfigs;
       return null;
     });
@@ -1085,6 +1115,7 @@ describe("SettingsPage", () => {
 
     await user.click(screen.getByRole("button", { name: "导出队伍" }));
     const dialog = await screen.findByRole("dialog", { name: "导出队伍" });
+    expect(within(dialog).queryByText("最近使用")).toBeNull();
     expect(
       Array.from(
         dialog.querySelectorAll(".settings-export-section[data-export-section]"),

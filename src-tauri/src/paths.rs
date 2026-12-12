@@ -156,6 +156,10 @@ pub(crate) struct AppUiSettings {
     #[serde(default)]
     pub(crate) active_project_id: Option<String>,
     #[serde(default)]
+    pub(crate) recent_battle_project_ids: Vec<String>,
+    #[serde(default)]
+    pub(crate) recent_battle_project_limit: Option<usize>,
+    #[serde(default)]
     pub(crate) theme: Option<String>,
     #[serde(default)]
     pub(crate) color_theme: AppColorTheme,

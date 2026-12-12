@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { Theme } from "@radix-ui/themes";
+import { invokeDevMock } from "../../../devMock";
+import { SettingsDataManagementPage } from "../../settings/SettingsDataManagementPage";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
@@ -91,6 +94,7 @@ function renderBattlePage(
   initialProject: Project,
   servants: Servant[] = [SABER, BERSERKER, CASTER],
   battleRunStatus: BattleRunStatus | null = null,
+  appearance: "light" | "dark" = "light",
 ) {
   const callbacks = {
     onCreateProject: vi.fn(),
@@ -167,11 +171,45 @@ function renderBattlePage(
     );
   }
 
-  renderWithTheme(<Harness />);
+  renderWithTheme(appearance === "dark" ? <Theme appearance="dark"><Harness /></Theme> : <Harness />);
   return { ...callbacks, finishRun: (phase?: "stopped" | "finished" | "error") => finishRun(phase) };
 }
 
 describe("BattlePage", () => {
+  it.each(["light", "dark"] as const)("reopens the picker after a battle and applies the saved limit in %s mode", async (appearance) => {
+    const user = userEvent.setup();
+    const project = await invokeDevMock<Project>("create_project", { name: "最近出战测试" });
+    await vi.mocked(invoke).withImplementation(
+      async (command, args) => invokeDevMock(command, args as Record<string, unknown>),
+      async () => {
+        const page = renderBattlePage(project, [], null, appearance);
+        const open = () => user.click(screen.getByRole("button", { name: /最近出战测试/ }));
+        await open();
+        expect(screen.queryByText("最近使用")).toBeNull();
+        await user.keyboard("{Escape}");
+        await user.click(screen.getByRole("button", { name: "开始任务" }));
+        await act(async () => page.finishRun("finished"));
+        await open();
+        const recent = await screen.findByRole("group", { name: "最近使用" });
+        await user.click(within(recent).getByText(project.name));
+
+        for (const limit of ["0", "5"]) {
+          const settings = renderWithTheme(<Theme appearance={appearance}><SettingsDataManagementPage /></Theme>);
+          const input = await screen.findByRole("spinbutton", { name: "最近使用的队伍数量" });
+          await user.clear(input);
+          await user.type(input, limit);
+          await user.click(screen.getByRole("button", { name: "保存" }));
+          settings.unmount();
+          await open();
+          if (limit === "0") expect(screen.queryByText("最近使用")).toBeNull();
+          else expect(await screen.findByRole("group", { name: "最近使用" })).toHaveTextContent(project.name);
+          await user.keyboard("{Escape}");
+        }
+      },
+    );
+    await invokeDevMock("delete_project", { id: project.id });
+  });
+
   it("explains AP recovery limits from the heading help icon", async () => {
     const user = userEvent.setup();
     mockProjectCommands();

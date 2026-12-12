@@ -41,6 +41,7 @@ import {
   TrashIcon,
 } from "@radix-ui/react-icons";
 import type { Project, ProjectCatalog, ProjectGroup } from "../../types/project";
+import { useRecentBattleProjects } from "./useRecentBattleProjects";
 import {
   projectCatalogDropAction,
   projectDragId,
@@ -48,6 +49,7 @@ import {
 } from "./projectCatalogOrder";
 
 const UNGROUPED_KEY = "__ungrouped__";
+const RECENT_KEY = "__recent_battle__";
 
 const projectCatalogCollisionDetection: CollisionDetection = (args) => {
   const pointerCollisions = pointerWithin(args);
@@ -255,7 +257,8 @@ export function ProjectSelector({
 }: ProjectSelectorProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([UNGROUPED_KEY]));
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([UNGROUPED_KEY, RECENT_KEY]));
+  const recent = useRecentBattleProjects(open, projects);
   const [managerOpen, setManagerOpen] = useState(false);
   const [managedSectionKey, setManagedSectionKey] = useState(UNGROUPED_KEY);
   const [groupEditor, setGroupEditor] = useState<"create" | "rename" | null>(null);
@@ -272,6 +275,10 @@ export function ProjectSelector({
     () => projectSections(projects, projectCatalog),
     [projectCatalog, projects],
   );
+  // Only the picker displays shortcuts. Search and management use the saved catalog.
+  const pickerSections = recent.length
+    ? [{ key: RECENT_KEY, name: "最近使用", projects: recent }, ...sections]
+    : sections;
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
   const activeSection = sections.find((section) =>
     section.projects.some((project) => project.id === activeProjectId),
@@ -432,10 +439,10 @@ export function ProjectSelector({
                 </Flex>
               )
             ) : (
-              sections.map((section) => {
+              pickerSections.map((section) => {
                 const isExpanded = expanded.has(section.key);
                 return (
-                  <Box key={section.key} className="project-selector-section">
+                  <Box key={section.key} className="project-selector-section" role="group" aria-label={section.name}>
                     <button
                       type="button"
                       className="project-selector-section-trigger"
@@ -465,6 +472,7 @@ export function ProjectSelector({
                               key={project.id}
                               className="project-selector-project"
                               data-active={project.id === activeProjectId}
+                              aria-current={project.id === activeProjectId || undefined}
                               onClick={() => selectProject(project.id)}
                             >
                               <span className="project-selector-check">

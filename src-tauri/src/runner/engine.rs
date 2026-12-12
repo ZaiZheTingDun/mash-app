@@ -69,7 +69,16 @@ impl Runner {
         if let Err(error) = self.sidecar().configure_recognition_diagnostics(timeout) {
             self.emit_debug("CV", &error);
         }
-        self.transition_lifecycle(RunnerLifecycleEvent::WorkerStarted);
+        if !self.run.worker_started() {
+            if self.is_cancelled() {
+                self.emit("", "自动化已停止");
+            }
+            return Ok(());
+        }
+        crate::commands::projects::record_recent_battle_project(
+            &self.app_handle,
+            &self.config.project_id,
+        );
         if let Some(recorder) = &self.run_recorder {
             recorder.mark_running();
         }
