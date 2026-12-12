@@ -1,11 +1,12 @@
 from pathlib import Path
 
 import cv2
-import mash_cv.core.geometry as cv_geometry
-import mash_cv.digit_regions as cv_digit_regions
 import numpy as np
-from mash_cv.core import digits as digit_settings
-from mash_cv.digit_classifier import (
+
+import mash_cv.core.geometry as cv_geometry
+import mash_cv.digits.regions as cv_digit_regions
+from mash_cv.digits import settings as digit_settings
+from mash_cv.digits.classifier import (
     DEFAULT_METADATA_PATH,
     DEFAULT_MODEL_PATH,
     get_digit_classifier,

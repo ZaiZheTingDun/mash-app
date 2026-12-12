@@ -7,8 +7,8 @@ from typing import Any
 
 import cv2
 
-from .core.templates import TemplateLoadError, TemplateStore, _read_template_image
-from .host.io import read_image
+from mash_cv.core.templates import TemplateLoadError, TemplateStore, _read_template_image
+from mash_cv.host.io import read_image
 
 
 def _build_padded_roi(region: dict, pad_x: float, pad_y: float) -> dict:

@@ -5,7 +5,6 @@ import cv2
 import numpy as np
 
 from mash_cv.core.geometry import _clamp_norm_rect, _slot_to_pixels
-from mash_cv.core.ocr import OcrService
 from mash_cv.core.templates import TemplateStore
 from mash_cv.core.text import _ocr_region
 from mash_cv.enhancement.grid import (
@@ -14,6 +13,7 @@ from mash_cv.enhancement.grid import (
     ITEM_GRID_DEFAULT_REGION,
     _find_item_grid,
 )
+from mash_cv.ocr.service import OcrService
 
 CE_GRID_LOCK_TEMPLATE = "shared/enhancement_ce/icon_ce_locked"
 

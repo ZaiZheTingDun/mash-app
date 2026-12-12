@@ -3,7 +3,7 @@ from typing import Optional
 
 import numpy as np
 
-from mash_cv.core.ocr import OcrService
+from mash_cv.ocr.service import OcrService
 from mash_cv.support.anchors import _support_score_anchor_from_row_anchor
 from mash_cv.support.crop import _support_crop
 

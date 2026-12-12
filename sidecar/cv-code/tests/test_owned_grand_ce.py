@@ -1,16 +1,15 @@
 """Offline recognition checks on the recorded CN formation popup."""
 
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
-from mash_cv.owned_grand_ce import CE_RECTANGLES, EMPTY_SLOT_NAMES, recognize_owned_grand_ce
-
+from mash_cv.team.owned_grand_ce import CE_RECTANGLES, EMPTY_SLOT_NAMES, recognize_owned_grand_ce
 
 DATA = Path(__file__).with_name("test_data")
 SERVERS = Path(__file__).resolve().parents[3] / "src-tauri" / "resources" / "servers"

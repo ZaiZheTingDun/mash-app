@@ -16,7 +16,6 @@ from mash_cv.core.matching import (
     BOND_LEVEL_TEMPLATE_SCALES,
     _match_template_region_multiscale,
 )
-from mash_cv.core.ocr import OcrService
 from mash_cv.core.resampling import (
     _crop_aligned_reference_region,
     _needs_low_resolution_compensation,
@@ -24,6 +23,7 @@ from mash_cv.core.resampling import (
 from mash_cv.core.sampling import _nms_candidates
 from mash_cv.core.templates import TemplateStore
 from mash_cv.core.text import _fuzzy_score, _ocr_region
+from mash_cv.ocr.service import OcrService
 
 BOND_LEVEL_UP_SCREEN = "BattleResultBondLevelUp"
 

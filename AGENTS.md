@@ -59,7 +59,10 @@ src-tauri/                        # Tauri / Rust backend
   tauri.conf.json                 # Tauri app configuration
   Cargo.toml                      # Rust dependencies
 sidecar/cv-code/                  # App-bundled Python business code
-  mash_cv/                        # Package source (cv.py REPL, stream.py, region_tool.py)
+  mash_cv/                        # Sidecar entry point (cv.py) and recognition packages
+    protocol/, commands/          # JSON-line REPL, dispatch and handlers
+    core/, digits/, ocr/          # Session resources, image operations and text recognition
+    streaming/, host/, tools/     # scrcpy, platform adapters and region CLI
   tests/                          # pytest suite + sample screenshots/templates
   build_code.py                   # Internal code candidate ZIP
 sidecar/cv-runtime/               # Independently versioned native runtime

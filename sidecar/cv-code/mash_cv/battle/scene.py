@@ -4,12 +4,12 @@ import cv2
 import numpy as np
 
 from mash_cv.battle import predictions
+from mash_cv.battle.digit_policy import decode_battle_progress, select_recognition
 from mash_cv.battle.predictions import _battle_hud_digit_components
-from mash_cv.battle_digit_policy import decode_battle_progress, select_recognition
-from mash_cv.core.digits import DigitSettings
 from mash_cv.core.templates import TemplateStore
-from mash_cv.digit_classifier import get_digit_classifier
-from mash_cv.digit_regions import BATTLE_SEQUENCE_REGIONS
+from mash_cv.digits.classifier import get_digit_classifier
+from mash_cv.digits.regions import BATTLE_SEQUENCE_REGIONS
+from mash_cv.digits.settings import DigitSettings
 
 BATTLE_LABEL_THRESHOLD = 0.7
 BATTLE_DIGIT_THRESHOLD = 0.8

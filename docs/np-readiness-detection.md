@@ -25,7 +25,7 @@ Attack 页面先等待全部五张普通卡都有 suit / icon 信号，再读取
 
 ## 亮度与数字信号
 
-`npGlowScore` 是底部宝具条右端小区域的灰度均值，归一化至 `[0, 1]`。区域以 [digit_regions.py](../sidecar/cv-code/mash_cv/digit_regions.py) 的 `DEFAULT_NP_GAUGE_DIGIT_REGIONS` 为准，偏移见 [gauge.py](../sidecar/cv-code/mash_cv/battle/gauge.py) 的 `NP_GAUGE_GLOW_*` 常量。
+`npGlowScore` 是底部宝具条右端小区域的灰度均值，归一化至 `[0, 1]`。区域以 [digits/regions.py](../sidecar/cv-code/mash_cv/digits/regions.py) 的 `DEFAULT_NP_GAUGE_DIGIT_REGIONS` 为准，偏移见 [gauge.py](../sidecar/cv-code/mash_cv/battle/gauge.py) 的 `NP_GAUGE_GLOW_*` 常量。
 
 选卡前默认用 CNN-CTC 读取完整百分比，接受置信度合格且范围为 0–300 的结果。模型没有可靠读数或无法运行时，使用固定百位检测。百位检测先检查白色数字主体的高度与位置，再按当前数字槽的像素高度缩放通用数字模板进行匹配，以排除宝具标签笔画、底线、百分号和字幕残片。
 

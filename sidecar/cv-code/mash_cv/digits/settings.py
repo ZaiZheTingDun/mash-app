@@ -1,5 +1,5 @@
-from mash_cv.digit_classifier import get_digit_classifier
-from mash_cv.sequence_classifier import get_sequence_classifier
+from mash_cv.digits.classifier import get_digit_classifier
+from mash_cv.digits.sequence import get_sequence_classifier
 
 DIGIT_RECOGNITION_MODES = frozenset(("disabled", "enabled", "shadow"))
 

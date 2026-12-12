@@ -20,14 +20,17 @@ The Tauri development build reads Python source from this directory, using the i
 | `mash_cv/cv.py` | Choose main or OCR worker mode, create a session and release resources on exit |
 | `mash_cv/protocol/` | JSON lines, response IDs, retry decisions and command dispatch |
 | `mash_cv/commands/` | Request defaults, frame selection and command-specific results |
-| `mash_cv/core/` | Session resources, templates, configuration, geometry, matching and sampling |
-| `mash_cv/detection/`, `mash_cv/quests/` | Screens, elements and quest rows |
+| `mash_cv/core/` | Session resources, templates, configuration, geometry, matching, sampling and diagnostics |
+| `mash_cv/detection/`, `mash_cv/quests/` | Screens, elements, rank-up quests and interludes |
 | `mash_cv/enhancement/` | Item grids, levels and craft essence recognition |
-| `mash_cv/battle/` | Battle counters, card presentation and recognition, NP gauges and bond |
+| `mash_cv/battle/` | Battle counters, digit interpretation, command cards and codes, NP gauges and bond |
 | `mash_cv/support/` | Anchors, row OCR, name pairing, skills, scores and craft essences |
-| `mash_cv/stream.py` | scrcpy / PyAV video pipeline |
+| `mash_cv/team/` | Party slot verification and owned Grand Craft Essence recognition |
+| `mash_cv/digits/` | Digit and sequence classifiers, recognition modes and shared region definitions |
+| `mash_cv/ocr/` | Server selection, OCR worker lifecycle and client/worker protocol |
+| `mash_cv/streaming/` | scrcpy startup, PyAV video decoding and touch control |
 | `mash_cv/host/` | OS-specific I/O and process handling |
-| `mash_cv/region_tool.py` | Template-region CLI |
+| `mash_cv/tools/region.py` | Template-region CLI |
 | `tests/` | Offline tests and fixtures |
 | `build_code.py` | Internal code candidate ZIP, using only the Python standard library |
 | `../cv-runtime/` | Locked native dependencies, OCR models, launcher and runtime builder |
@@ -69,7 +72,7 @@ See [CV resources](../../src-tauri/resources/README.md), [battle-scene detection
 ## Region CLI
 
 ```bash
-poetry -P ../cv-runtime run python -m mash_cv.region_tool --screenshot /path/to/screenshot.png --template /path/to/template.png --padding 0.02 --threshold 0.8
+poetry -P ../cv-runtime run python -m mash_cv.tools.region --screenshot /path/to/screenshot.png --template /path/to/template.png --padding 0.02 --threshold 0.8
 ```
 
 Outputs JSON with `found`, `score`, the normalized center `x` / `y`, matched `region` / `originalRegion`, and expanded `paddedRoi`. Use `--padding-x` and `--padding-y` to override padding per axis.

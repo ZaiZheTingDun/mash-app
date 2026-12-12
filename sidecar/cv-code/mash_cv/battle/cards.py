@@ -6,13 +6,13 @@ from typing import Optional
 import cv2
 import numpy as np
 
+from mash_cv.battle.command_codes import match_command_codes
 from mash_cv.battle.critical import COMMAND_CARD_CRIT_DIGIT_REGIONS, _read_crit_digits
 from mash_cv.battle.faces import (
     COMMAND_CARD_Y_WOBBLE_SCREEN,
     _command_card_face_region_bbox,
     _identify_servant_in_slot,
 )
-from mash_cv.command_codes import match_command_codes
 from mash_cv.core.geometry import (
     _norm_rect_from_pixels,
     _relative_region_bbox,

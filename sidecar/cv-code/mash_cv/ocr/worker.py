@@ -9,7 +9,7 @@ from typing import BinaryIO, Callable, Optional
 
 import numpy as np
 
-from mash_cv.ocr_protocol import OcrProtocolError, read_message, write_message
+from mash_cv.ocr.protocol import OcrProtocolError, read_message, write_message
 
 
 def _models_dir() -> Optional[str]:
@@ -17,7 +17,7 @@ def _models_dir() -> Optional[str]:
     configured = os.environ.get("MASH_CV_MODELS_DIR")
     if configured:
         candidates.append(configured)
-    candidates.append(os.path.join(os.path.dirname(__file__), "..", "..", "cv-runtime", "models"))
+    candidates.append(os.path.join(os.path.dirname(__file__), "..", "..", "..", "cv-runtime", "models"))
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
         candidates.append(os.path.join(meipass, "mash_cv", "models"))

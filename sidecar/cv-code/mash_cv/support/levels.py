@@ -4,7 +4,7 @@ from typing import Optional
 
 import numpy as np
 
-from mash_cv.core.ocr import OcrService
+from mash_cv.ocr.service import OcrService
 
 # The servant's current level is rendered above the portrait, to the left of
 # the name/NP strips. The y-position is derived from the matched name row so

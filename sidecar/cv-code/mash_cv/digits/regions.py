@@ -8,7 +8,7 @@ from typing import Any
 
 
 SCREENSHOT_REGION_CONFIG_PATH = (
-    Path(__file__).resolve().parent
+    Path(__file__).resolve().parents[1]
     / "assets"
     / "digit_classifier"
     / "screenshot-regions-v1.json"

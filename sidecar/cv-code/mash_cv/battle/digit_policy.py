@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Generic, Literal, Optional, TypeVar
 
 if TYPE_CHECKING:
-    from mash_cv.sequence_classifier import SequencePrediction
+    from mash_cv.digits.sequence import SequencePrediction
 
 
 T = TypeVar("T")

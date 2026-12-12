@@ -6,7 +6,6 @@ import json
 import struct
 from typing import BinaryIO, Iterable
 
-
 _PREFIX = struct.Struct(">IQ")
 _MAX_HEADER_BYTES = 1024 * 1024
 _MAX_PAYLOAD_BYTES = 256 * 1024 * 1024

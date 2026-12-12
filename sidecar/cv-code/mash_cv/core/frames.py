@@ -6,11 +6,11 @@ from typing import TYPE_CHECKING, Optional
 import cv2
 import numpy as np
 
+from mash_cv.core.diagnostics import RecognitionDiagnostics
 from mash_cv.host.io import read_image
-from mash_cv.recognition_diagnostics import RecognitionDiagnostics
 
 if TYPE_CHECKING:
-    from mash_cv.stream import ScrcpyStream
+    from mash_cv.streaming.stream import ScrcpyStream
 
 
 class FrameSource:
@@ -62,7 +62,7 @@ class FrameSource:
             self.stream = None
 
         try:
-            from mash_cv.stream_startup import start_with_retry
+            from mash_cv.streaming.startup import start_with_retry
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": f"failed to import stream module: {exc}"}
 

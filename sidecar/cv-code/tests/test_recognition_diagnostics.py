@@ -12,9 +12,10 @@ import sys
 import cv2
 import numpy as np
 import pytest
+
+from mash_cv.core.diagnostics import RecognitionDiagnostics
 from mash_cv.protocol import repl
-from mash_cv.recognition_diagnostics import RecognitionDiagnostics
-from mash_cv.stream import ScrcpyStream
+from mash_cv.streaming.stream import ScrcpyStream
 
 
 @pytest.fixture

@@ -6,10 +6,11 @@ import sys
 from pathlib import Path
 
 import cv2
-import mash_cv.battle.cards as cv_cards
 import numpy as np
 import pytest
-from mash_cv import command_codes
+
+import mash_cv.battle.cards as cv_cards
+from mash_cv.battle import command_codes
 from mash_cv.protocol import repl
 
 SCREENSHOTS = Path(__file__).parent / "test_data/screenshots"

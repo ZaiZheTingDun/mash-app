@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 
-ASSET_DIR = Path(__file__).resolve().parent / "assets" / "digit_classifier"
+ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "digit_classifier"
 DEFAULT_MODEL_PATH = ASSET_DIR / "digit-classifier-v1.onnx"
 DEFAULT_METADATA_PATH = ASSET_DIR / "digit-classifier-v1.json"
 

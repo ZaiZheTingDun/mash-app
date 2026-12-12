@@ -7,7 +7,7 @@ import numpy as np
 from mash_cv.core.config import ScreenConfig
 from mash_cv.core.templates import TemplateStore
 from mash_cv.detection.elements import _find_all_template_matches, _find_element
-from mash_cv.interlude import INTERLUDE_REFERENCE_WIDTH, find_interlude_rows
+from mash_cv.quests.interlude import INTERLUDE_REFERENCE_WIDTH, find_interlude_rows
 
 RANK_UP_QUEST_ROW_TEMPLATE = "rank-up-quest/text_rank_up_quest_anchor"
 

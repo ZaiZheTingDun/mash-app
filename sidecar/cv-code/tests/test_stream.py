@@ -13,10 +13,11 @@ import av
 import cv2
 import numpy as np
 import pytest
-from mash_cv import stream as stream_module
-from mash_cv import stream_startup
+
 from mash_cv.protocol import repl
-from mash_cv.stream import ScrcpyStream, _adb_base, _is_tcp_serial
+from mash_cv.streaming import startup as stream_startup
+from mash_cv.streaming import stream as stream_module
+from mash_cv.streaming.stream import ScrcpyStream, _adb_base, _is_tcp_serial
 
 
 def test_adb_base_uses_explicit_adb_path_and_serial():

@@ -1,8 +1,8 @@
 import cv2
 import numpy as np
 
-from mash_cv.digit_classifier import DigitPrediction, get_digit_classifier
-from mash_cv.sequence_classifier import SequencePrediction, get_sequence_classifier
+from mash_cv.digits.classifier import DigitPrediction, get_digit_classifier
+from mash_cv.digits.sequence import SequencePrediction, get_sequence_classifier
 
 
 class DigitRecognitionMismatch(RuntimeError):

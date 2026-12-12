@@ -9,8 +9,7 @@ from collections.abc import Callable
 
 import cv2
 
-from mash_cv import stream
-
+from mash_cv.streaming import stream
 
 _ANDROID_PROPERTIES = {
     "ro.build.version.release": "androidVersion",

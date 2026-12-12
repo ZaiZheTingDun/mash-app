@@ -5,8 +5,8 @@ from typing import Optional
 import cv2
 import numpy as np
 
+from mash_cv.core.diagnostics import record_match
 from mash_cv.core.geometry import DIGIT_REFERENCE_HEIGHT, DIGIT_REFERENCE_WIDTH
-from mash_cv.recognition_diagnostics import record_match
 
 STATIC_TEMPLATE_REFERENCE_WIDTH = 2560
 

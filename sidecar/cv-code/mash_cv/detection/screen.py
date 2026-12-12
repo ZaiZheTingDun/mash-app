@@ -3,9 +3,9 @@ from typing import Optional
 import numpy as np
 
 from mash_cv.core.config import ScreenConfig
+from mash_cv.core.diagnostics import begin_candidate
 from mash_cv.core.geometry import DEFAULT_REGION
 from mash_cv.core.templates import TemplateStore
-from mash_cv.recognition_diagnostics import begin_candidate
 
 
 def _detect_screen(

@@ -13,9 +13,8 @@ from typing import Optional
 
 import numpy as np
 
-from mash_cv.ocr_protocol import read_message, write_message
 from mash_cv.host.process import hidden_process_options
-
+from mash_cv.ocr.protocol import read_message, write_message
 
 OCR_WORKER_MAX_REQUESTS = 200
 OCR_WORKER_MAX_DETECT_REQUESTS = 25

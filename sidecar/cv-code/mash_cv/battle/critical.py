@@ -3,8 +3,8 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from mash_cv.core.digits import _digit_template_key
 from mash_cv.core.templates import TemplateStore, _read_template_image
+from mash_cv.digits.settings import _digit_template_key
 
 # The crit percentage is rendered right-aligned with each digit pinned to a
 # fixed slot-relative x position. Reading each digit inside its own tight

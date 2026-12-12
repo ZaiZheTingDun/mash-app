@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 
 from mash_cv.battle import predictions
+from mash_cv.battle.digit_policy import compare_np_sequence, decode_np_gauge
 from mash_cv.battle.gauge import (
     NP_GAUGE_GLOW_READY_THRESHOLD,
     _format_shadow_battle_digit_summary,
@@ -18,16 +19,15 @@ from mash_cv.battle.predictions import (
     _model_digit_label,
     _read_turn_count_model_label,
 )
-from mash_cv.battle_digit_policy import compare_np_sequence, decode_np_gauge
-from mash_cv.core.digits import DigitSettings
 from mash_cv.core.geometry import _child_norm_rect, _slot_to_pixels
 from mash_cv.core.templates import TemplateStore
-from mash_cv.digit_regions import (
+from mash_cv.digits.regions import (
     BATTLE_SEQUENCE_REGIONS,
     DEFAULT_NP_GAUGE_DIGIT_REGIONS,
     DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS,
 )
-from mash_cv.sequence_classifier import SequencePrediction
+from mash_cv.digits.sequence import SequencePrediction
+from mash_cv.digits.settings import DigitSettings
 
 # ---------------------------------------------------------------------------
 # Noble-Phantasm (NP) card layout

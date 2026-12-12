@@ -52,7 +52,7 @@ class OcrService:
         """Return a lazy RapidOCR-compatible proxy backed by a child process."""
         if self.ocr_engine is not None:
             return self.ocr_engine
-        from mash_cv.ocr_client import OcrWorkerClient
+        from mash_cv.ocr.client import OcrWorkerClient
 
         self.ocr_engine = OcrWorkerClient(self.current_server)
         return self.ocr_engine

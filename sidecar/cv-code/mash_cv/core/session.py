@@ -4,11 +4,11 @@ from dataclasses import dataclass, field
 
 from mash_cv.core.catalog import ServantCatalog
 from mash_cv.core.config import ScreenConfig
-from mash_cv.core.digits import DigitSettings
+from mash_cv.core.diagnostics import RecognitionDiagnostics
 from mash_cv.core.frames import FrameSource
-from mash_cv.core.ocr import OcrService
 from mash_cv.core.templates import TemplateStore
-from mash_cv.recognition_diagnostics import RecognitionDiagnostics
+from mash_cv.digits.settings import DigitSettings
+from mash_cv.ocr.service import OcrService
 
 
 @dataclass

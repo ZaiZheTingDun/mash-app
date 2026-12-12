@@ -174,7 +174,7 @@ class ScrcpyStream:
         self._sock = self._connect_and_handshake_dummy()
         if self.control_enabled:
             self.startup_stage = "control_handshake"
-            from mash_cv.scrcpy_control import ScrcpyControl
+            from mash_cv.streaming.control import ScrcpyControl
             # v2.7 accepts control before sending device/codec metadata.
             control_sock = socket.create_connection(
                 ("127.0.0.1", self.port), timeout=min(2.0, self._startup_remaining()),

@@ -1,11 +1,12 @@
 import os
 
 import cv2
+import pytest
+
 import mash_cv.battle.bond as cv_bond
 import mash_cv.battle.scene as cv_scene
 import mash_cv.core.templates as cv_templates
-import pytest
-from mash_cv.core import digits as digit_settings
+from mash_cv.digits import settings as digit_settings
 
 from .cv_helpers import (
     _PROD_CN_TEMPLATES_DIR,

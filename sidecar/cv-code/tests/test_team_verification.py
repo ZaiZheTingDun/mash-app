@@ -5,15 +5,15 @@ asset installation or add a second copy of catalog artwork to the repository.
 """
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
-from mash_cv.team_verification import _slot_x, verify_team_slots
+from mash_cv.team.verification import _slot_x, verify_team_slots
 
 FIXTURE = Path(__file__).with_name("test_data") / "screenshots" / "team_confirm.png"
 

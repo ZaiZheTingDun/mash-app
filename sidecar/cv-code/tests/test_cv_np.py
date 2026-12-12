@@ -1,12 +1,13 @@
 import os
 
 import cv2
+import pytest
+
 import mash_cv.battle.gauge as cv_gauge
 import mash_cv.battle.noble_phantasms as cv_noble_phantasms
 import mash_cv.battle.predictions as cv_predictions
 import mash_cv.core.geometry as cv_geometry
-import mash_cv.digit_regions as cv_digit_regions
-import pytest
+import mash_cv.digits.regions as cv_digit_regions
 
 from .cv_helpers import (
     _PROD_CN_TEMPLATES_DIR,
@@ -25,7 +26,7 @@ class TestFindNoblePhantasms:
 
     def test_shadow_mode_reports_np_hundreds_disagreement(self, cv_session, monkeypatch):
 
-        from mash_cv.digit_classifier import DigitPrediction
+        from mash_cv.digits.classifier import DigitPrediction
 
         monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "shadow")
         monkeypatch.setattr(
@@ -66,7 +67,7 @@ class TestFindNoblePhantasms:
 
     def test_shadow_mode_returns_all_three_np_model_digits(self, cv_session, monkeypatch):
 
-        from mash_cv.digit_classifier import DigitPrediction
+        from mash_cv.digits.classifier import DigitPrediction
 
         monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "shadow")
         monkeypatch.setattr(
@@ -125,7 +126,7 @@ class TestFindNoblePhantasms:
         self, cv_session, monkeypatch
     ):
 
-        from mash_cv.digit_classifier import DigitPrediction
+        from mash_cv.digits.classifier import DigitPrediction
 
         monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "disabled")
         monkeypatch.setattr(
@@ -167,7 +168,7 @@ class TestFindNoblePhantasms:
 
     def test_model_mode_keeps_low_confidence_hundreds_unknown(self, cv_session, monkeypatch):
 
-        from mash_cv.digit_classifier import DigitPrediction
+        from mash_cv.digits.classifier import DigitPrediction
 
         monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "enabled")
         monkeypatch.setattr(

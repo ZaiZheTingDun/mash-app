@@ -6,9 +6,9 @@ import numpy as np
 
 from mash_cv.core.config import ScreenConfig
 from mash_cv.core.geometry import DEFAULT_REGION
-from mash_cv.core.ocr import OcrService
 from mash_cv.core.templates import TemplateStore
 from mash_cv.core.text import _ocr_region
+from mash_cv.ocr.service import OcrService
 
 AP_RECOVERY_ENABLED_ROW_X = 0.35
 AP_RECOVERY_ENABLED_ROW_W = 0.40

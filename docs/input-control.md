@@ -12,8 +12,8 @@
 
 - `touch/scrcpy.rs`：Rust 生成完整的单指手势和时间表，将设备像素换算为视频像素。移动和终点停留阶段都按约 16ms 采样，合计受 604 个事件的协议上限约束；带停留拖动先按住起点 80ms，再等速移动到终点；普通滑动保持原有线性时间表。点击按住 40ms，长按沿用调用方的停留时长。单次手势最多 60 秒。
 - `screen/input.rs`：绑定视频会话的输入句柄，通过 `scrcpy_touch` 发送 `streamId`、视频尺寸和事件数组。与识别请求共享串行 JSON-line 传输及递增请求 ID，避免响应串线；runner 不依赖 scrcpy 协议。
-- `mash_cv/stream.py`：管理同一 scrcpy 2.7 服务的两个 socket。关闭音频时先连接视频并读取 dummy，再连接控制，最后读取视频元数据。控制随视频停止而释放，不额外启动设备端服务。
-- `mash_cv/scrcpy_control.py`：编码 2.7 的 32 字节触摸消息，按单调时钟执行 Rust 提供的时间表；调度迟到或发送阻塞时将后续时间向后平移，保留事件间隔，不突发补发过期事件，也不压缩终点停留。先校验完整 DOWN → MOVE → UP 序列，再发送；中途失败尝试释放触点并禁用该控制句柄，等待重新启动视频会话。
+- [streaming/stream.py](../sidecar/cv-code/mash_cv/streaming/stream.py) 管理同一 scrcpy 2.7 服务的两个 socket。关闭音频时先连接视频并读取 dummy，再连接控制，最后读取视频元数据。控制随视频停止而释放，不额外启动设备端服务。
+- [streaming/control.py](../sidecar/cv-code/mash_cv/streaming/control.py) 编码 2.7 的 32 字节触摸消息，按单调时钟执行 Rust 提供的时间表。调度迟到或发送阻塞时将后续时间向后平移，保留事件间隔，不突发补发过期事件，也不压缩终点停留。先校验完整 DOWN → MOVE → UP 序列，再发送。中途失败尝试释放触点并禁用该控制句柄，等待重新启动视频会话。
 
 事件字段为 `action`（0 DOWN、2 MOVE、1 UP）、`x`、`y`、`atMs`（从手势开始累计的毫秒数）。所有事件使用同一个 finger pointer ID。滑动停留期间持续发送终点 MOVE，再 UP，向速度估算提供连续静止采样。助战仍在终点按住 250ms，松手后的画面等待按后端投递能力选择：scrcpy 的连续事件流使用 150ms，ADB Input 保留原来的 450ms。`TouchBackend::timing()` 提供投递类型，助战流程负责选择等待时长，坐标抖动包装层透传该能力；不按后端名称判断。时间表描述发送时间，无法保证设备端调度精确到该毫秒。
 

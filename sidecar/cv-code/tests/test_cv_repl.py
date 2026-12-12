@@ -457,7 +457,7 @@ class TestRegionTool:
             [
                 sys.executable,
                 "-m",
-                "mash_cv.region_tool",
+                "mash_cv.tools.region",
                 "--screenshot",
                 img_path,
                 "--template",
@@ -495,7 +495,7 @@ class TestRegionTool:
             [
                 sys.executable,
                 "-m",
-                "mash_cv.region_tool",
+                "mash_cv.tools.region",
                 "--screenshot",
                 img_path,
                 "--template",

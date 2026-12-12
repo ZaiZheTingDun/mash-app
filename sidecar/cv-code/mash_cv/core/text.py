@@ -5,7 +5,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from mash_cv.core.ocr import OcrService
+from mash_cv.ocr.service import OcrService
 
 
 def _normalize_jp_text(s: str) -> str:

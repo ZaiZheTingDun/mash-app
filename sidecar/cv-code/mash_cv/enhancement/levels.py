@@ -3,7 +3,6 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from mash_cv.core.digits import _digit_template_key
 from mash_cv.core.geometry import (
     DIGIT_REFERENCE_HEIGHT,
     DIGIT_REFERENCE_WIDTH,
@@ -11,6 +10,7 @@ from mash_cv.core.geometry import (
 )
 from mash_cv.core.resampling import _needs_low_resolution_compensation
 from mash_cv.core.templates import TemplateStore
+from mash_cv.digits.settings import _digit_template_key
 
 LEVEL_DIGIT_TEMPLATE_PREFIX = "digit_v2/digit_"
 

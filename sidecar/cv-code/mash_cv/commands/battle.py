@@ -85,7 +85,7 @@ def read_bond_level_up(session: CvSession, cmd: dict) -> dict:
 
 
 def verify_team_slots(session: CvSession, cmd: dict) -> dict:
-    from mash_cv.team_verification import verify_team_slots as verify_slots
+    from mash_cv.team.verification import verify_team_slots as verify_slots
 
     img, err = session.frames.load_frame(cmd)
     if img is None:
@@ -94,8 +94,8 @@ def verify_team_slots(session: CvSession, cmd: dict) -> dict:
 
 
 def recognize_owned_grand_ce(session: CvSession, cmd: dict) -> dict:
-    from mash_cv.owned_grand_ce import EMPTY_SLOT_NAMES
-    from mash_cv.owned_grand_ce import recognize_owned_grand_ce as recognize_slots
+    from mash_cv.team.owned_grand_ce import EMPTY_SLOT_NAMES
+    from mash_cv.team.owned_grand_ce import recognize_owned_grand_ce as recognize_slots
 
     img, err = session.frames.load_frame(cmd)
     if img is None:

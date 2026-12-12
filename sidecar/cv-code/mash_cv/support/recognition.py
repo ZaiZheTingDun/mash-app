@@ -4,9 +4,9 @@ from typing import Any, Optional
 
 import numpy as np
 
-from mash_cv.core.ocr import OcrService
 from mash_cv.core.templates import TemplateStore
 from mash_cv.core.text import _normalize_jp_text
+from mash_cv.ocr.service import OcrService
 from mash_cv.support.anchors import (
     SUPPORT_ROW_ANCHOR_REGION,
     _support_attach_score_anchors,

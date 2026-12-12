@@ -11,16 +11,16 @@ from mash_cv.battle.critical import (
 from mash_cv.battle.predictions import (
     DigitRecognitionMismatch,
 )
-from mash_cv.core.digits import DigitSettings
 from mash_cv.core.geometry import _child_norm_rect
 from mash_cv.core.resampling import (
     _crop_aligned_reference_region,
     _needs_low_resolution_compensation,
 )
 from mash_cv.core.templates import TemplateStore
-from mash_cv.digit_classifier import DigitPrediction, get_digit_classifier
-from mash_cv.digit_regions import DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS
-from mash_cv.sequence_classifier import SequencePrediction, get_sequence_classifier
+from mash_cv.digits.classifier import DigitPrediction, get_digit_classifier
+from mash_cv.digits.regions import DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS
+from mash_cv.digits.sequence import SequencePrediction, get_sequence_classifier
+from mash_cv.digits.settings import DigitSettings
 
 NP_GAUGE_HUNDREDS_TEMPLATE_MIN_SCORE = 0.20
 

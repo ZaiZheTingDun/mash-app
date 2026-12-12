@@ -2,14 +2,14 @@
 
 import pytest
 
-from mash_cv.battle_digit_policy import (
+from mash_cv.battle.digit_policy import (
     compare_np_sequence,
     decode_battle_progress,
     decode_np_gauge,
     join_np_digit_labels,
     select_recognition,
 )
-from mash_cv.sequence_classifier import SequencePrediction
+from mash_cv.digits.sequence import SequencePrediction
 
 
 @pytest.mark.parametrize(

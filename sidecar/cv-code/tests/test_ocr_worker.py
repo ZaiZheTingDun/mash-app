@@ -1,13 +1,15 @@
 import io
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-import mash_cv.support.recognition as cv_recognition
 import numpy as np
-from mash_cv import ocr_client as ocr_client_module
-from mash_cv.ocr_client import OcrWorkerClient, _prepare_images
-from mash_cv.ocr_protocol import read_message, write_message
-from mash_cv.ocr_worker import _decode_images, serve
+
+import mash_cv.support.recognition as cv_recognition
+from mash_cv.ocr import client as ocr_client_module
+from mash_cv.ocr.client import OcrWorkerClient, _prepare_images
+from mash_cv.ocr.protocol import read_message, write_message
+from mash_cv.ocr.worker import _decode_images, serve
 
 
 class _FakeEngine:
@@ -216,13 +218,9 @@ def test_client_recycles_immediately_after_large_detector_request(monkeypatch) -
 
 
 def test_development_models_live_in_sibling_runtime_directory(tmp_path, monkeypatch):
-    from mash_cv import ocr_worker
+    from mash_cv.ocr import worker as ocr_worker
 
-    package = tmp_path / "cv-code" / "mash_cv"
-    package.mkdir(parents=True)
-    models = tmp_path / "cv-runtime" / "models"
-    models.mkdir(parents=True)
-    monkeypatch.setattr(ocr_worker, "__file__", str(package / "ocr_worker.py"))
+    models = Path(__file__).resolve().parents[2] / "cv-runtime" / "models"
     monkeypatch.delenv("MASH_CV_MODELS_DIR", raising=False)
     assert Path(ocr_worker._models_dir()).resolve() == models
 
@@ -232,9 +230,22 @@ def test_development_models_live_in_sibling_runtime_directory(tmp_path, monkeypa
     assert ocr_worker._models_dir() == str(installed_models)
 
 
+def test_packaged_worker_can_find_models_in_frozen_runtime(tmp_path, monkeypatch):
+    from mash_cv.ocr import worker
+
+    models = tmp_path / "runtime" / "mash_cv" / "models"
+    models.mkdir(parents=True)
+    monkeypatch.delenv("MASH_CV_MODELS_DIR", raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path / "runtime"), raising=False)
+    monkeypatch.setattr(worker, "__file__", str(tmp_path / "code" / "mash_cv" / "ocr" / "worker.py"))
+
+    assert Path(worker._models_dir()) == models
+
+
 def test_v6_adapter_uses_shared_local_models_and_preserves_wire_results(monkeypatch):
     import rapidocr
-    from mash_cv.ocr_worker import RapidOcrEngine
+
+    from mash_cv.ocr.worker import RapidOcrEngine
 
     calls = []
     result = SimpleNamespace(
@@ -278,7 +289,8 @@ def test_v6_adapter_uses_shared_local_models_and_preserves_wire_results(monkeypa
 def test_v6_missing_models_fail_without_downloading_or_silent_fallback(tmp_path, monkeypatch):
     import pytest
     import rapidocr
-    from mash_cv import ocr_worker
+
+    from mash_cv.ocr import worker as ocr_worker
 
     monkeypatch.setattr(ocr_worker, "_models_dir", lambda: str(tmp_path))
 

@@ -1,20 +1,21 @@
 from pathlib import Path
 
 import cv2
+import numpy as np
+import pytest
+
 import mash_cv.battle.gauge as cv_gauge
 import mash_cv.battle.noble_phantasms as cv_noble_phantasms
 import mash_cv.battle.predictions as cv_predictions
 import mash_cv.battle.scene as cv_scene
 import mash_cv.core.resampling as cv_resampling
-import mash_cv.digit_regions as cv_digit_regions
-import numpy as np
-import pytest
-from mash_cv.core import digits as digit_settings
-from mash_cv.digit_regions import (
+import mash_cv.digits.regions as cv_digit_regions
+from mash_cv.digits import settings as digit_settings
+from mash_cv.digits.regions import (
     BATTLE_SEQUENCE_REGIONS,
     DEFAULT_NP_GAUGE_DIGIT_REGIONS,
 )
-from mash_cv.sequence_classifier import (
+from mash_cv.digits.sequence import (
     DEFAULT_METADATA_PATH,
     DEFAULT_MODEL_PATH,
     SequencePrediction,

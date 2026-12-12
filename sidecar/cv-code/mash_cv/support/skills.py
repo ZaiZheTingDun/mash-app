@@ -3,9 +3,9 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from mash_cv.core.digits import _digit_template_key
 from mash_cv.core.resampling import _needs_low_resolution_compensation
 from mash_cv.core.templates import TemplateStore
+from mash_cv.digits.settings import _digit_template_key
 from mash_cv.support.anchors import _support_find_skill_slots
 from mash_cv.support.crop import _support_crop
 

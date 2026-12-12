@@ -9,10 +9,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from mash_cv import scrcpy_control
+
 from mash_cv.protocol import repl
-from mash_cv.scrcpy_control import ScrcpyControl, touch_packet
-from mash_cv.stream import ScrcpyStream
+from mash_cv.streaming import control as scrcpy_control
+from mash_cv.streaming.control import ScrcpyControl, touch_packet
+from mash_cv.streaming.stream import ScrcpyStream
 
 
 def gesture():
