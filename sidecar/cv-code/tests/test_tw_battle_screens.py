@@ -1,4 +1,6 @@
 """Battle recognition on frames captured from the Traditional Chinese client."""
+import mash_cv.battle.probes as cv_probes
+import mash_cv.battle.scene as cv_scene
 import mash_cv.detection.elements as cv_elements
 import mash_cv.detection.screen as cv_screen
 
@@ -78,7 +80,7 @@ def test_taiwan_battle_hud_reads_the_current_and_total_waves(cv_session, frame, 
     image = cv2.imread(str(FRAMES / f"{frame}.jpg"))
     assert image is not None
     region = {"x": 0.587, "y": 0.0, "w": 0.160, "h": 0.062}
-    assert cv._read_battle_scene_legacy(cv_session.store, image, region) == {"scene": scene, "total": 2}
+    assert cv_scene._read_battle_scene_legacy(cv_session.store, image, region) == {"scene": scene, "total": 2}
 
 
 @pytest.mark.parametrize(("frame", "has_confirmation"), [
@@ -88,7 +90,7 @@ def test_taiwan_battle_hud_reads_the_current_and_total_waves(cv_session, frame, 
 def test_taiwan_skill_confirmation(cv_session, frame, has_confirmation):
     image = cv2.imread(str(FRAMES / f"{frame}.jpg"))
     assert image is not None
-    result = cv._probe_skill_use_dialog(cv_session.store,
+    result = cv_probes._probe_skill_use_dialog(cv_session.store,
         image,
         "battle/dialog_skill_use",
         {"x": 0.421, "y": 0.211, "w": 0.135, "h": 0.08},

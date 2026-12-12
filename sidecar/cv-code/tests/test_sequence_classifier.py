@@ -1,3 +1,7 @@
+import mash_cv.battle.gauge as cv_gauge
+import mash_cv.battle.noble_phantasms as cv_noble_phantasms
+import mash_cv.battle.predictions as cv_predictions
+import mash_cv.battle.scene as cv_scene
 import mash_cv.core.resampling as cv_resampling
 import mash_cv.digit_regions as cv_digit_regions
 from mash_cv.core import digits as digit_settings
@@ -7,7 +11,7 @@ import cv2
 import numpy as np
 import pytest
 
-from mash_cv import cv as mash_cv
+
 from mash_cv.digit_regions import (
     BATTLE_SEQUENCE_REGIONS,
     DEFAULT_NP_GAUGE_DIGIT_REGIONS,
@@ -65,7 +69,7 @@ def test_bundled_model_reads_np_sequences_at_native_and_stream_resolution():
     assert image is not None
     for frame in (image, cv2.resize(image, (1920, 1080), interpolation=cv2.INTER_AREA)):
         readings = [
-            mash_cv._predict_sequence_in_region(frame, region)
+            cv_predictions._predict_sequence_in_region(frame, region)
             for region in BATTLE_SEQUENCE_REGIONS["np_gauge"]
         ]
         assert [reading.value for reading in readings] == ["100", "100", "200"]
@@ -76,7 +80,7 @@ def test_bundled_model_reads_battle_progress_at_native_and_stream_resolution():
     image = cv2.imread(str(SCREENSHOTS / "battle.png"))
     assert image is not None
     for frame in (image, cv2.resize(image, (1920, 1080), interpolation=cv2.INTER_AREA)):
-        reading = mash_cv._predict_sequence_in_region(
+        reading = cv_predictions._predict_sequence_in_region(
             frame, BATTLE_SEQUENCE_REGIONS["battle_progress"][0]
         )
         assert reading.value == "13"
@@ -99,17 +103,17 @@ def test_sequence_mode_rejects_missing_model_without_changing_state(cv_session, 
 def test_sequence_battle_scene_shadow_stops_on_disagreement(cv_session, monkeypatch):
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "shadow")
     monkeypatch.setattr(
-        mash_cv,
+        cv_scene,
         "_read_battle_scene_digit",
         lambda _digits, _store, _image, _region, _debug: {
             "scene": 1, "total": 3, "diagnostics": {"anchorBox": [1, 2, 3, 4]}
         },
     )
     monkeypatch.setattr(
-        mash_cv, "_predict_sequence_in_region",
+        cv_predictions, "_predict_sequence_in_region",
         lambda _image, _region: SequencePrediction("23", 0.97, True),
     )
-    result = mash_cv._read_battle_scene(cv_session.digits, cv_session.store, np.zeros((1080, 1920, 3), dtype=np.uint8), {})
+    result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, np.zeros((1080, 1920, 3), dtype=np.uint8), {})
     assert result["scene"] is None
     assert "现有=1/3" in result["error"]
     assert "模型=2/3" in result["error"]
@@ -118,17 +122,17 @@ def test_sequence_battle_scene_shadow_stops_on_disagreement(cv_session, monkeypa
 def test_sequence_battle_scene_requires_anchor_before_using_model(cv_session, monkeypatch):
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "enabled")
     monkeypatch.setattr(
-        mash_cv,
+        cv_scene,
         "_read_battle_scene_digit",
         lambda _digits, _store, _image, _region, _debug: {
             "scene": None, "total": None, "diagnostics": {"anchorBox": None}
         },
     )
     monkeypatch.setattr(
-        mash_cv, "_predict_sequence_in_region",
+        cv_predictions, "_predict_sequence_in_region",
         lambda _image, _region: (_ for _ in ()).throw(AssertionError("should not infer")),
     )
-    result = mash_cv._read_battle_scene(cv_session.digits, cv_session.store, np.zeros((1080, 1920, 3), dtype=np.uint8), {})
+    result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, np.zeros((1080, 1920, 3), dtype=np.uint8), {})
     assert result == {"scene": None, "total": None}
 
 
@@ -138,10 +142,10 @@ def test_sequence_np_shadow_stops_on_full_number_disagreement(cv_session, monkey
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "shadow")
     monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "disabled")
     monkeypatch.setattr(
-        mash_cv, "_predict_sequence_in_region",
+        cv_predictions, "_predict_sequence_in_region",
         lambda _image, _region: SequencePrediction("999", 0.99, True),
     )
-    result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
+    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
         image,
         list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
         include_sequence_recognition=True,
@@ -158,10 +162,10 @@ def test_sequence_np_enabled_does_not_accept_blank_output(cv_session, monkeypatc
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "enabled")
     monkeypatch.setattr(
-        mash_cv, "_predict_sequence_in_region",
+        cv_predictions, "_predict_sequence_in_region",
         lambda _image, _region: SequencePrediction("", 0.0, False),
     )
-    result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
+    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
         image,
         list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
         include_sequence_recognition=True,
@@ -175,11 +179,11 @@ def test_sequence_np_enabled_rejects_out_of_range_value(cv_session, monkeypatch,
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "enabled")
     monkeypatch.setattr(
-        mash_cv,
+        cv_predictions,
         "_predict_sequence_in_region",
         lambda _image, _region: SequencePrediction("999", 0.99, True),
     )
-    result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
+    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
         image,
         list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
         include_sequence_recognition=True,
@@ -192,7 +196,7 @@ def test_sequence_np_enabled_uses_complete_model_number(cv_session, monkeypatch,
     image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_100_100_200.png"))
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "enabled")
-    result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
+    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
         image,
         list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
         include_sequence_recognition=True,
@@ -209,12 +213,12 @@ def test_pre_attack_np_uses_sequence_with_debug_modes_disabled(cv_session, monke
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "disabled")
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "disabled")
-    card_regions = list(mash_cv.DEFAULT_NP_CARD_SLOTS)
+    card_regions = list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS)
 
-    baseline = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store, image, card_regions)
+    baseline = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store, image, card_regions)
     assert baseline["slots"][2]["npGlowReady"] is False
 
-    result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
+    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
         image, card_regions, include_sequence_recognition=True,
     )
     assert [slot["gaugeSequenceValue"] for slot in result["slots"]] == ["6", "11", "200"]
@@ -240,12 +244,12 @@ def test_pre_attack_np_falls_back_only_for_rejected_slot(cv_session,
         SequencePrediction("200", 0.98, True),
     ]
     monkeypatch.setattr(
-        mash_cv, "_predict_sequence_in_region",
+        cv_predictions, "_predict_sequence_in_region",
         lambda _img, region: predictions[gauge_regions.index(region)],
     )
 
-    result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
-        image, list(mash_cv.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
+    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
+        image, list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
     )
     assert [slot["gaugeSequenceAccepted"] for slot in result["slots"]] == [True, False, True]
     assert [slot["gaugeHundredsVisible"] for slot in result["slots"]] == [False, True, True]
@@ -260,9 +264,10 @@ def test_pre_attack_np_falls_back_when_sequence_model_is_unavailable(cv_session,
     def missing_model():
         raise FileNotFoundError("missing sequence model")
 
-    monkeypatch.setattr(mash_cv, "get_sequence_classifier", missing_model)
-    result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
-        image, list(mash_cv.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
+    monkeypatch.setattr(cv_gauge, "get_sequence_classifier", missing_model)
+    monkeypatch.setattr(cv_predictions, "get_sequence_classifier", missing_model)
+    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
+        image, list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
     )
     assert [slot["gaugeSequenceValue"] for slot in result["slots"]] == [None, None, None]
     assert [slot["gaugeHundredsVisible"] for slot in result["slots"]] == [False, False, True]
@@ -273,11 +278,11 @@ def test_sequence_np_does_not_run_on_attack_card_read(cv_session, monkeypatch, n
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "shadow")
     monkeypatch.setattr(
-        mash_cv,
+        cv_predictions,
         "_predict_sequence_in_region",
         lambda _image, _region: (_ for _ in ()).throw(AssertionError("should not infer")),
     )
-    result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
+    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
         image, list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS)
     )
     assert len(result["slots"]) == 3
@@ -297,8 +302,8 @@ def test_np_gauge_stream_sizes(cv_session, np_templates, filename, expected, siz
     directory = SCREENSHOTS if filename.endswith(".jpg") else SCREENSHOTS.parent / "stream"
     image = cv2.imread(str(directory / filename))
     frame = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
-    slots = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
-        frame, list(mash_cv.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
+    slots = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
+        frame, list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
     )["slots"]
     assert [s["gaugeSequenceValue"] if s["gaugeSequenceAccepted"] else None for s in slots] == expected
     assert [s["gaugeHundredsVisible"] for s in slots] == [
@@ -325,8 +330,8 @@ def test_np_gauge_digits_align_with_full_frame_reference(size):
 
 def test_native_720p_eighty_preserves_tens(cv_session, np_templates):
     image = cv2.imread(str(SCREENSHOTS.parent / "stream/jp_np_20_80_40_720.png"))
-    slots = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
-        image, list(mash_cv.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
+    slots = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
+        image, list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
     )["slots"]
     assert [slot["gaugeSequenceValue"] for slot in slots] == ["20", "80", "40"]
     assert all(slot["gaugeSequenceAccepted"] for slot in slots), [
@@ -347,5 +352,5 @@ def test_low_resolution_np_requires_confident_agreement_on_retry(monkeypatch, fi
     rejected = SequencePrediction(first, 0.649, False)
     readings = iter([rejected, retry])
     monkeypatch.setattr(get_sequence_classifier(), "predict", lambda _crop: next(readings))
-    result = mash_cv._predict_np_gauge_sequence(image, BATTLE_SEQUENCE_REGIONS["np_gauge"][1])
+    result = cv_gauge._predict_np_gauge_sequence(image, BATTLE_SEQUENCE_REGIONS["np_gauge"][1])
     assert result == (retry if expected else rejected)

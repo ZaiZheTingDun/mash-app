@@ -1,3 +1,4 @@
+import mash_cv.battle.probes as cv_probes
 import mash_cv.core.sampling as cv_sampling
 import mash_cv.detection.elements as cv_elements
 import os
@@ -5,7 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-from mash_cv import cv as mash_cv
+
 from mash_cv.core.templates import TemplateLoadError
 from .cv_helpers import (
     _gradient_patch,
@@ -317,7 +318,7 @@ class TestProbeSkillUseDialog:
     def test_missing_template_key_returns_error(self, cv_session):
         img = _make_bgr_image(100, 100)
         with pytest.raises(TemplateLoadError, match="missing"):
-            mash_cv._probe_skill_use_dialog(cv_session.store,
+            cv_probes._probe_skill_use_dialog(cv_session.store,
                 img, "missing",
                 {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}, 0.8,
                 {"x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5},
@@ -340,10 +341,10 @@ class TestProbeSkillUseDialog:
         if size:
             use_img = cv2.resize(use_img, size, interpolation=cv2.INTER_AREA)
             used_img = cv2.resize(used_img, size, interpolation=cv2.INTER_AREA)
-        use_result = mash_cv._probe_skill_use_dialog(cv_session.store,
+        use_result = cv_probes._probe_skill_use_dialog(cv_session.store,
             use_img, "battle/dialog_skill_use", dialog_region, 0.8, confirm_region
         )
-        used_result = mash_cv._probe_skill_use_dialog(cv_session.store,
+        used_result = cv_probes._probe_skill_use_dialog(cv_session.store,
             used_img, "battle/dialog_skill_use", dialog_region, 0.8, confirm_region
         )
 

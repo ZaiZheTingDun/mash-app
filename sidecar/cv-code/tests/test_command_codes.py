@@ -1,4 +1,5 @@
 """Regression tests for optional, per-slot command code recognition."""
+import mash_cv.battle.cards as cv_cards
 
 import io
 import json
@@ -76,8 +77,8 @@ def test_matches_each_card_independently(cv_session, tmp_path, region, filename,
     place_icon(frame, slots[1], second)
     image = cv2.resize(frame, size)
 
-    response = cv._find_command_cards(cv_session.store,
-        image, list(cv.DEFAULT_COMMAND_CARD_SLOTS), [], None,
+    response = cv_cards._find_command_cards(cv_session.store,
+        image, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None,
         include_critical_chance=False, command_codes=gallery(directory),
     )
     assert response["loadedCommandCodeIds"] == [8400120, 8400140]
@@ -104,8 +105,8 @@ def test_support_banner_overlaps_bottom_of_command_code(cv_session, tmp_path, si
         place_icon(frame, slot, icon, y=269, size=46)
     frame[306:326] = banner
 
-    response = cv._find_command_cards(cv_session.store,
-        cv2.resize(frame, size), list(cv.DEFAULT_COMMAND_CARD_SLOTS), [], None,
+    response = cv_cards._find_command_cards(cv_session.store,
+        cv2.resize(frame, size), list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None,
         include_critical_chance=False, command_codes=gallery(tmp_path),
     )
     assert [card["slot"] for card in response["cards"] if card["isSupport"]] == [1, 2]
@@ -126,7 +127,7 @@ def test_picks_the_best_code_when_both_templates_look_similar(tmp_path):
     place_icon(frame, 3, second)
 
     matches, _ = command_codes.match_command_codes(
-        frame, list(cv.DEFAULT_COMMAND_CARD_SLOTS), gallery(tmp_path),
+        frame, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), gallery(tmp_path),
     )
     assert {slot: hit["id"] for slot, hit in enumerate(matches) if hit} == {
         1: 8400120, 3: 8400140,
@@ -146,7 +147,7 @@ def test_empty_and_turning_slots_do_not_match(tmp_path):
         cv2.getRotationMatrix2D((96, 60), 38, 0.7), (192, 120),
     )
     result, _ = command_codes.match_command_codes(
-        frame, list(cv.DEFAULT_COMMAND_CARD_SLOTS), gallery(directory),
+        frame, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), gallery(directory),
     )
     assert result == [None] * 5
 
@@ -161,7 +162,7 @@ def test_missing_gallery_recovers_and_same_version_refresh_reloads(cv_session, t
     write_icon(other_directory / "8400120.png", make_icon(3))
     frame = np.zeros((540, 960, 3), dtype=np.uint8)
     place_icon(frame, 0, first)
-    regions = list(cv.DEFAULT_COMMAND_CARD_SLOTS)
+    regions = list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS)
 
     assert command_codes.match_command_codes(frame, regions, gallery(directory)) == (
         [None] * 5, [8400140],
@@ -179,7 +180,7 @@ def test_missing_gallery_recovers_and_same_version_refresh_reloads(cv_session, t
     assert command_codes.match_command_codes(frame, regions, gallery(directory))[0][0]["id"] == 8400120
     assert command_codes.match_command_codes(frame, regions, gallery(directory, "reinstalled"))[0][0] is None
 
-    no_gallery = cv._find_command_cards(cv_session.store, frame, regions, [], None, include_critical_chance=False)
+    no_gallery = cv_cards._find_command_cards(cv_session.store, frame, regions, [], None, include_critical_chance=False)
     assert "loadedCommandCodeIds" not in no_gallery
     assert all("commandCode" not in row for row in no_gallery["cards"])
 
@@ -188,11 +189,11 @@ def test_optional_match_error_preserves_base_cards(cv_session, monkeypatch, tmp_
     def fail(*args, **kwargs):
         raise cv2.error("unreadable template")
 
-    monkeypatch.setattr(cv, "match_command_codes", fail)
+    monkeypatch.setattr(cv_cards, "match_command_codes", fail)
     frame = cv2.imread(str(SCREENSHOTS / "battle_command_morgan.png"))
-    args = (frame, list(cv.DEFAULT_COMMAND_CARD_SLOTS), [], None)
-    base = cv._find_command_cards(cv_session.store, *args, include_critical_chance=False)
-    read = cv._find_command_cards(cv_session.store, *args, include_critical_chance=False,
+    args = (frame, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None)
+    base = cv_cards._find_command_cards(cv_session.store, *args, include_critical_chance=False)
+    read = cv_cards._find_command_cards(cv_session.store, *args, include_critical_chance=False,
                                   command_codes=gallery(tmp_path))
     assert read["cards"] == base["cards"]
     assert "unreadable template" in read["commandCodeError"]

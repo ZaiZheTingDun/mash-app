@@ -1,10 +1,11 @@
+import mash_cv.battle.scene as cv_scene
 import mash_cv.battle.bond as cv_bond
 import mash_cv.core.templates as cv_templates
 from mash_cv.core import digits as digit_settings
 import os
 import cv2
 import pytest
-from mash_cv import cv as mash_cv
+
 from .cv_helpers import (
     BATTLE_SCENE_REGION,
     _PROD_CN_TEMPLATES_DIR,
@@ -31,15 +32,15 @@ class TestReadBattleScene:
     def test_returns_none_when_anchor_missing(self, cv_session):
         self._load_real_templates(cv_session)
         img = _make_bgr_image(2560, 1440)
-        result = mash_cv._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION)
+        result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION)
         assert result == {"scene": None, "total": None}
 
     def test_model_mode_returns_model_result(self, cv_session, monkeypatch):
-        from mash_cv import cv as _cv_module
+
 
         monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "enabled")
         monkeypatch.setattr(
-            _cv_module,
+            cv_scene,
             "_read_battle_scene_legacy",
             lambda _store, _img, _region, _debug: {
                 "scene": 1,
@@ -48,23 +49,23 @@ class TestReadBattleScene:
             },
         )
         monkeypatch.setattr(
-            _cv_module,
+            cv_scene,
             "_read_battle_scene_model",
             lambda _img, _region: ((2, 3), {"candidates": []}),
         )
 
-        result = _cv_module._read_battle_scene(cv_session.digits, cv_session.store,
+        result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store,
             _make_bgr_image(320, 180), BATTLE_SCENE_REGION
         )
 
         assert result == {"scene": 2, "total": 3}
 
     def test_shadow_mode_returns_error_when_model_disagrees(self, cv_session, monkeypatch):
-        from mash_cv import cv as _cv_module
+
 
         monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "shadow")
         monkeypatch.setattr(
-            _cv_module,
+            cv_scene,
             "_read_battle_scene_legacy",
             lambda _store, _img, _region, _debug: {
                 "scene": 1,
@@ -73,12 +74,12 @@ class TestReadBattleScene:
             },
         )
         monkeypatch.setattr(
-            _cv_module,
+            cv_scene,
             "_read_battle_scene_model",
             lambda _img, _region: ((2, 3), {"candidates": []}),
         )
 
-        result = _cv_module._read_battle_scene(cv_session.digits, cv_session.store,
+        result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store,
             _make_bgr_image(320, 180), BATTLE_SCENE_REGION
         )
 
@@ -90,18 +91,18 @@ class TestReadBattleScene:
         self._load_real_templates(cv_session)
         img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle.png"))
         assert img is not None
-        result = mash_cv._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION)
+        result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION)
         assert result == {"scene": 1, "total": 3}
 
     def test_battle_screenshot_reads_one_of_three_with_sequence_mode(self, cv_session, monkeypatch):
-        from mash_cv import cv as _cv_module
+
 
         self._load_real_templates(cv_session)
         monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "enabled")
         img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle.png"))
         assert img is not None
         for frame in (img, cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA)):
-            assert mash_cv._read_battle_scene(cv_session.digits, cv_session.store, frame, BATTLE_SCENE_REGION) == {
+            assert cv_scene._read_battle_scene(cv_session.digits, cv_session.store, frame, BATTLE_SCENE_REGION) == {
                 "scene": 1,
                 "total": 3,
             }
@@ -115,7 +116,7 @@ class TestReadBattleScene:
             (img.shape[1] // 2, img.shape[0] // 2),
             interpolation=cv2.INTER_AREA,
         )
-        result = mash_cv._read_battle_scene(cv_session.digits, cv_session.store, downsampled, BATTLE_SCENE_REGION)
+        result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, downsampled, BATTLE_SCENE_REGION)
         assert result == {"scene": 1, "total": 3}
 
     def test_jp_three_of_three_trims_false_leading_one(self, cv_session):
@@ -137,7 +138,7 @@ class TestReadBattleScene:
         assert roi.shape[:2] == (rh, rw)
         img[ry : ry + rh, rx : rx + rw] = roi
 
-        result = mash_cv._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION, debug=True)
+        result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION, debug=True)
         assert result["scene"] == 3, result
         assert result["total"] == 3, result
 
@@ -146,7 +147,7 @@ class TestReadBattleScene:
         self._load_real_templates(cv_session)
         img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_np.png"))
         assert img is not None
-        result = mash_cv._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION)
+        result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION)
         assert result == {"scene": 1, "total": 2}
 
     def test_cohesion_trim_drops_stray_digit_on_outer_edge(self, cv_session):
@@ -195,7 +196,7 @@ class TestReadBattleScene:
             "synthesized strip overflows BATTLE_SCENE_REGION"
         )
 
-        result = mash_cv._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION, debug=True)
+        result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION, debug=True)
         assert result["scene"] == 1, result
         assert result["total"] == 3, result
         diag = result["diagnostics"]
@@ -216,17 +217,17 @@ class TestReadBattleScene:
         )
         assert img is not None, "battle_scene_cn.png fixture missing"
 
-        assert mash_cv._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION) == {
+        assert cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION) == {
             "scene": 2,
             "total": 3,
         }
 
     def test_battle_scene_uses_fixed_pixel_band_at_1080p(self):
-        from mash_cv import cv
+
 
         # The left digit ends at x=1350, one pixel past the anchor-relative band.
         digits = [(56, 1, 0.9, 19, 27, 24), (100, 3, 0.9, 19, 27, 24)]
-        result = cv._partition_battle_scene_digits(
+        result = cv_scene._partition_battle_scene_digits(
             digits, label_x=1180, label_width=95, image_size=(1920, 1080)
         )
 
@@ -246,7 +247,7 @@ class TestReadBattleScene:
         if offset:
             img[:, offset:] = img[:, :-offset].copy()
 
-        assert mash_cv._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION) == {
+        assert cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION) == {
             "scene": 1,
             "total": 3,
         }
@@ -258,7 +259,7 @@ class TestReadBattleScene:
     def test_cn_battle_scene_model_and_shadow_modes_read_two_of_three(
         self, cv_session, monkeypatch
     ):
-        from mash_cv import cv as _cv_module
+
 
         cv_session.store.templates.clear()
         cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR)
@@ -266,19 +267,19 @@ class TestReadBattleScene:
         assert img is not None
 
         monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "enabled")
-        assert _cv_module._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION) == {
+        assert cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION) == {
             "scene": 2,
             "total": 3,
         }
 
         monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "shadow")
-        assert _cv_module._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION) == {
+        assert cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION) == {
             "scene": 2,
             "total": 3,
         }
 
     def test_cn_battle_scene_reads_two_of_two_against_bright_background(self, cv_session, monkeypatch):
-        from mash_cv import cv
+
 
         def unexpected_model():
             pytest.fail("template recognition should read both digits directly")
@@ -295,14 +296,14 @@ class TestReadBattleScene:
         height, width = hud.shape[:2]
         frame[:height, x:x + width] = hud
 
-        assert mash_cv._read_battle_scene(cv_session.digits, cv_session.store, frame, BATTLE_SCENE_REGION) == {
+        assert cv_scene._read_battle_scene(cv_session.digits, cv_session.store, frame, BATTLE_SCENE_REGION) == {
             "scene": 2,
             "total": 2,
         }
 
 
 def test_bond_servant_match_prefers_exact_variant_over_perfect_substring(cv_session, monkeypatch):
-    from mash_cv import cv
+
     monkeypatch.setattr(cv_session.catalogs, "load_servant_catalog", lambda: [
         {"nameCN": "贞德〔Alter〕", "id": 1},
         {"nameCN": "贞德·Alter·Santa·Lily", "id": 2},

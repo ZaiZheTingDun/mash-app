@@ -1,8 +1,9 @@
+import mash_cv.battle.probes as cv_probes
 import mash_cv.detection.elements as cv_elements
 from pathlib import Path
 import cv2
 import pytest
-from mash_cv import cv as mash_cv
+
 from .cv_helpers import (
     _REPO_ROOT,
     _TEST_SCREENSHOTS_DIR,
@@ -24,7 +25,7 @@ def test_order_change_selection_probe_uses_glow_points_without_templates(width):
     slot_xs = (0.107, 0.264, 0.420, 0.576, 0.732, 0.888)
     expected = (False, True, False, True, False, False)
     for slot_x, selected in zip(slot_xs, expected):
-        result = mash_cv._probe_order_change_selection(img, slot_x)
+        result = cv_probes._probe_order_change_selection(img, slot_x)
         assert result["ok"] is True
         assert result["selected"] is selected, (slot_x, result)
         assert len(result["sampleLumas"]) == 1
@@ -47,7 +48,7 @@ def test_order_change_selection_probe_supports_cn_marker_layout(width):
     slot_xs = (0.107, 0.264, 0.420, 0.576, 0.732, 0.888)
     expected = (False, True, False, True, False, False)
     for slot_x, selected in zip(slot_xs, expected):
-        result = mash_cv._probe_order_change_selection(img, slot_x, server="CN")
+        result = cv_probes._probe_order_change_selection(img, slot_x, server="CN")
         assert result["ok"] is True
         assert result["selected"] is selected, (slot_x, result)
         assert len(result["sampleLumas"]) == 1
@@ -70,7 +71,7 @@ def test_order_change_selection_probe_matches_current_jp_capture(width):
     slot_xs = (0.107, 0.264, 0.420, 0.576, 0.732, 0.888)
     expected = (True, False, False, True, False, False)
     for slot_x, selected in zip(slot_xs, expected):
-        result = mash_cv._probe_order_change_selection(img, slot_x, server="JP")
+        result = cv_probes._probe_order_change_selection(img, slot_x, server="JP")
         assert result["ok"] is True
         assert result["selected"] is selected, (slot_x, result)
         assert len(result["sampleLumas"]) == 1
