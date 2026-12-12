@@ -1,4 +1,5 @@
 import type { Profile } from "../src/types/profile";
+import { createServantPickerMock } from "../src/servantPickerDevMock";
 import type { CraftEssence } from "../src/types/craftEssence";
 import { DEFAULT_RECOGNITION_SETTINGS } from "../src/features/settings/recognitionSettingsModel";
 import type { CommandCodeCatalog } from "../src/features/debug/debugTypes";
@@ -32,8 +33,14 @@ const switches = new Map([
   ["set_auto_capture_bond_level_up", "autoCaptureBondLevelUp"],
 ]);
 let recognition = DEFAULT_RECOGNITION_SETTINGS;
+let servantPicker = createServantPickerMock();
 
-export async function invoke(command: string, args?: { value?: unknown }) {
+export function resetPreviewSettings() {
+  recognition = DEFAULT_RECOGNITION_SETTINGS;
+  servantPicker = createServantPickerMock();
+}
+
+export async function invoke(command: string, args?: { value?: unknown; action?: unknown }) {
   const field = switches.get(command);
   if (field) {
     recognition = { ...recognition, [field]: args?.value };
@@ -45,14 +52,14 @@ export async function invoke(command: string, args?: { value?: unknown }) {
     case "get_craft_essence_card_path":
       return null;
     case "get_servant_picker_settings":
-      return { layout: "list", gridSize: "medium" };
+      return servantPicker.read();
+    case "update_servant_picker_settings":
+      return servantPicker.update(args?.action);
     case "get_craft_essence_picker_data":
       return { craftEssences, recommendedIds: [], bonusDetails: {}, emptyReason: null };
     case "get_recent_battle_projects":
       return { limit: 5, projectIds: ["0"] };
     case "get_recognition_settings":
-      // Start each mounted settings example with the same sample data.
-      recognition = DEFAULT_RECOGNITION_SETTINGS;
       return recognition;
     case "get_touch_control_mode":
       return "scrcpy";

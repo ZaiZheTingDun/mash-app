@@ -1,12 +1,14 @@
 import type { Preview } from "@storybook/react-vite";
 import { APP_FONT_SCALES, isAppColorTheme } from "../src/types/theme";
 import { MashPreview } from "./MashPreview";
+import { resetPreviewSettings } from "./tauri";
 import "../src/styles/index.css";
 import "./preview.css";
 
 const fontSizes = APP_FONT_SCALES.map(String);
 
 const preview: Preview = {
+  beforeEach: resetPreviewSettings,
   globalTypes: {
     appearance: {
       description: "明暗模式",

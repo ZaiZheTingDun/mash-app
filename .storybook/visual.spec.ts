@@ -74,11 +74,19 @@ for (const view of [large, narrow]) {
   test(`rule interaction ${view.width}`, async ({ page }) => {
     await renderStory(page, "command-cards--workspace", view);
     const card = page.getByRole("button", { name: "第 2 张，任意从者，指令卡，蓝" });
-    const accent = await page.locator(".command-rail-label .section-rail-icon").first()
-      .evaluate(el => getComputedStyle(el).color);
+    // Resolve both roles in the card's theme, independently of the rendered stripe.
+    const { blue, accent } = await card.evaluate(el => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--mash-color-card-arts)";
+      probe.style.backgroundColor = "var(--mash-color-state-selected)";
+      el.append(probe);
+      const { color, backgroundColor } = getComputedStyle(probe);
+      probe.remove();
+      return { blue: color, accent: backgroundColor };
+    });
     const stripe = () => card.evaluate(el => getComputedStyle(el, "::before").backgroundColor);
-    const blue = await stripe();
     expect(blue).not.toBe(accent);
+    expect(await stripe()).toBe(blue);
     await expect(card).not.toHaveCSS("border-bottom-color", accent);
     const checkHighlight = async () => {
       await expect(card).toHaveCSS("border-bottom-style", "solid");
@@ -106,6 +114,12 @@ for (const view of [large, narrow]) {
       await expectTextFits(rarity.getByRole("button"));
       if (picker === "礼装") {
         await expectTextFits(dialog.getByRole("group", { name: "礼装类型筛选" }).getByRole("button"), false);
+      } else {
+        await dialog.getByRole("button", { name: "切换为网格布局" }).click();
+        await dialog.getByRole("button", { name: "调整头像大小（当前：中）" }).click();
+        await expect(dialog.getByRole("button", { name: "调整头像大小（当前：大）" })).toBeVisible();
+        await dialog.getByRole("button", { name: "切换为列表布局" }).click();
+        await expect(dialog.getByRole("button", { name: "切换为网格布局" })).toBeEnabled();
       }
     });
   }
@@ -118,7 +132,18 @@ for (const view of [large, compact, narrow]) {
     await expectTextFits(summary.getByText("SKILL"));
     await expectTextFits(summary.getByLabel("宝具至少 5 级"));
     await summary.click();
-    await expectTextFits(page.getByRole("dialog").getByText("支援", { exact: true }));
+    const dialog = page.getByRole("dialog");
+    await expectTextFits(dialog.getByText("支援", { exact: true }));
+    await expectTextFits(dialog.getByRole("heading", { level: 3 }));
+    await expectTextFits(dialog.locator(".support-settings-skill-label"));
+    const overlaps = await dialog.locator(".support-settings-skill").evaluateAll(skills =>
+      skills.filter(skill => {
+        const text = document.createRange();
+        text.selectNodeContents(skill.querySelector(".support-settings-skill-label")!);
+        const stepper = skill.querySelector(".support-settings-stepper")!;
+        return text.getBoundingClientRect().bottom >= stepper.getBoundingClientRect().top;
+      }).map(skill => skill.textContent));
+    expect(overlaps).toEqual([]);
   });
 }
 
