@@ -90,17 +90,7 @@ function renderPage(overrides: Partial<ComponentProps<typeof RankUpQuestPage>> =
     onAutomationStartFailed: vi.fn(),
     onLogEntry: vi.fn(),
   };
-  const view = renderTaskWindow(
-    <RankUpQuestPage
-      server="CN"
-      projects={[PROJECT]}
-      projectCatalog={{ schemaVersion: 1, groups: [], ungroupedProjectIds: [PROJECT.id] }}
-      activeProjectId={PROJECT.id}
-      {...callbacks}
-      {...overrides}
-    />,
-  );
-  return { ...callbacks, rerender: (props: Partial<ComponentProps<typeof RankUpQuestPage>>) => view.rerender(
+  const page = (props: Partial<ComponentProps<typeof RankUpQuestPage>> = {}) => (
     <RankUpQuestPage
       server="CN"
       projects={[PROJECT]}
@@ -109,8 +99,26 @@ function renderPage(overrides: Partial<ComponentProps<typeof RankUpQuestPage>> =
       {...callbacks}
       {...overrides}
       {...props}
-    />,
-  ) };
+    />
+  );
+  const view = renderTaskWindow(page());
+  return {
+    ...callbacks,
+    leave: () => view.rerender(<></>),
+    rerender: (props: Partial<ComponentProps<typeof RankUpQuestPage>>) => view.rerender(page(props)),
+  };
+}
+
+function captureStatusEvents() {
+  type Payload = { status: "running" | "idle"; currentScreen: string; message: string };
+  let handler: ((event: Event<Payload>) => void) | undefined;
+  vi.mocked(listen).mockImplementation(async (event, callback) => {
+    if (event === "automation-status") handler = callback as typeof handler;
+    return () => {};
+  });
+  return (status: Payload["status"], currentScreen = "RankUpQuest") => act(() => handler?.({
+    event: "automation-status", id: 1, payload: { status, currentScreen, message: "" },
+  }));
 }
 
 describe("RankUpQuestPage", () => {
@@ -342,14 +350,59 @@ describe("RankUpQuestPage", () => {
     expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
   });
 
+  it.each([false, true])("restores only the active ordered workflow after returning to the page, interlude=%s", async interlude => {
+    mockCommands();
+    const emit = captureStatusEvents();
+    const user = userEvent.setup();
+    const page = renderPage({ interlude });
+    const title = interlude ? "幕间物语" : "强化任务";
+    const all = () => screen.getByRole("radio", { name: "按顺序完成所有" + title });
+    await user.click(all());
+    await user.click(screen.getByRole("button", { name: "开始" + title }));
+    page.leave();
+    emit("running", "Battle");
+
+    page.rerender({ interlude: !interlude });
+    expect(screen.getByRole("radio", { name: /^完成指定/ })).toBeChecked();
+    expect(screen.queryByRole("button", { name: "停止" })).not.toBeInTheDocument();
+
+    page.leave();
+    page.rerender({ interlude });
+    expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
+    expect(all()).toBeChecked();
+    expect(all()).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "截取游戏画面" })).not.toBeInTheDocument();
+
+    page.leave();
+    emit("idle");
+    page.rerender({ interlude });
+    expect(screen.getByRole("radio", { name: /^完成指定/ })).toBeChecked();
+    expect(all()).toBeEnabled();
+  });
+
+  it("allows retry after a failed start without attributing the next battle to the failed workflow", async () => {
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command === "start_rank_up_quest_automation") throw new Error("设备未连接");
+      return null;
+    });
+    const emit = captureStatusEvents();
+    const user = userEvent.setup();
+    const page = renderPage();
+    await user.click(screen.getByRole("radio", { name: "按顺序完成所有强化任务" }));
+    await user.click(screen.getByRole("button", { name: "开始强化任务" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("设备未连接");
+    expect(screen.getByRole("button", { name: "开始强化任务" })).toBeEnabled();
+
+    page.leave();
+    emit("running", "Battle");
+    page.rerender({});
+    expect(screen.getByRole("radio", { name: "完成指定强化任务" })).toBeChecked();
+    expect(screen.queryByRole("button", { name: "停止" })).not.toBeInTheDocument();
+  });
+
   it("shows running status and restores controls after stopping", async () => {
     mockCommands();
-    type Payload = { status: "running" | "idle"; currentScreen: string; message: string };
-    let eventHandler: ((event: Event<Payload>) => void) | undefined;
-    vi.mocked(listen).mockImplementation(async (event, handler) => {
-      if (event === "automation-status") eventHandler = handler as typeof eventHandler;
-      return () => {};
-    });
+    const emit = captureStatusEvents();
     const user = userEvent.setup();
     renderPage();
     await user.click(await screen.findByText("按顺序完成所有强化任务"));
@@ -358,17 +411,11 @@ describe("RankUpQuestPage", () => {
     expect(screen.getByRole("button", { name: PROJECT.name })).toBeDisabled();
     expect(screen.getByRole("button", { name: "队伍操作" })).toBeDisabled();
 
-    act(() => eventHandler?.({
-      event: "automation-status", id: 1,
-      payload: { status: "running", currentScreen: "RankUpQuest", message: "执行强化任务" },
-    }));
+    emit("running");
     expect(screen.getByRole("status")).toHaveTextContent("当前页面：RankUpQuest");
     await user.click(screen.getByRole("button", { name: "停止" }));
     expect(invoke).toHaveBeenCalledWith("stop_automation");
-    act(() => eventHandler?.({
-      event: "automation-status", id: 2,
-      payload: { status: "idle", currentScreen: "RankUpQuest", message: "已停止" },
-    }));
+    emit("idle");
     expect(screen.getByRole("button", { name: "开始强化任务" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "返回" })).toBeEnabled();
     expect(screen.getByRole("button", { name: PROJECT.name })).toBeEnabled();

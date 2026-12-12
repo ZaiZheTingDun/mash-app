@@ -50,7 +50,7 @@ function RankUpQuestServerPage({
   onAutomationStart,
   onAutomationStartFailed,
   onLogEntry,
-  mode,
+  mode: draftMode,
   setMode,
   ...projectBarProps
 }: RankUpQuestPageProps & { mode: RankUpQuestMode; setMode: (mode: RankUpQuestMode) => void }) {
@@ -60,7 +60,8 @@ function RankUpQuestServerPage({
   const [error, setError] = useState<string | null>(null);
   const { snapshot, starting, busy, start, initiator, refresh } = useTaskStatus().battle;
   const startCommand = interlude ? "start_interlude_automation" : "start_rank_up_quest_automation";
-  const running = initiator === startCommand && (starting || busy);
+  const running = initiator?.command === startCommand && (starting || busy);
+  const mode = running ? initiator.mode : draftMode;
   const currentScreen = !starting && snapshot?.currentScreen;
   const captureRequest = useRef(0);
   const title = interlude ? "幕间物语" : "强化任务";
@@ -119,7 +120,7 @@ function RankUpQuestServerPage({
         captureId: mode === "single" ? capture?.captureId ?? null : null,
         candidateId: mode === "single" ? selectedCandidateId : null,
       },
-    }), startCommand).catch((value) => {
+    }), { command: startCommand, mode }).catch((value) => {
       const message = `启动失败: ${String(value)}`;
       setError(message);
       onLogEntry?.(message);

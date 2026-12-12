@@ -8,6 +8,7 @@ import {
 } from "../../types/automation";
 import type { BattleRunProgressEvent, BattleRunStatus } from "../../types/battleRunStatus";
 import type { LotteryDrawStatus } from "../../types/lotteryDraw";
+import type { RankUpQuestMode } from "../../types/rankUpQuest";
 
 interface AutomationSnapshot {
   status: AutomationStatus;
@@ -24,9 +25,15 @@ interface SummonSnapshot extends AutomationSnapshot {
   summonedCount?: number;
 }
 
+// Battle status reports the phase, but not which quest workflow is running.
+interface QuestInitiator {
+  command: "start_interlude_automation" | "start_rank_up_quest_automation";
+  mode: RankUpQuestMode;
+}
+
 type TaskSnapshot = AutomationSnapshot | LotteryDrawStatus;
 
-function useTaskChannel<T extends TaskSnapshot, Source extends string = string>(
+function useTaskChannel<T extends TaskSnapshot, Source = string>(
   event: string,
   query: string,
   onEvent?: (payload: T) => void,
@@ -34,7 +41,7 @@ function useTaskChannel<T extends TaskSnapshot, Source extends string = string>(
   const [snapshot, setSnapshot] = useState<T | null>(null);
   const [readError, setReadError] = useState("");
   const [starting, setStarting] = useState(false);
-  // Preserve the initiating workflow or selection while the start IPC is pending.
+  // Keep the initiating workflow across page changes until startup fails or the task ends.
   const [initiator, setInitiator] = useState<Source>();
   const [attempt, setAttempt] = useState(0);
   const revision = useRef<symbol | null>(null);
@@ -143,7 +150,9 @@ export function useWindowTasks(
       };
     });
   }, [log, setBattle]);
-  const battle = useTaskChannel("automation-status", "get_automation_status", handleBattle);
+  const battle = useTaskChannel<AutomationSnapshot, QuestInitiator>(
+    "automation-status", "get_automation_status", handleBattle,
+  );
   const enhancement = useTaskChannel("enhancement-automation-status", "get_enhancement_automation_status", log);
   const craftEssence = useTaskChannel<AutomationSnapshot & CraftEssenceEnhancementStatus, CraftEssenceEnhancementMode>(
     "craft-essence-enhancement-automation-status", "get_craft_essence_enhancement_automation_status", log,
