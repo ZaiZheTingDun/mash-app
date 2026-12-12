@@ -16,6 +16,8 @@
 }
 
 .status-bar {
+  container: status-bar / inline-size;
+  font-size: var(--mash-text-label-size);
   width: 100%;
   height: 28px;
   min-height: 28px;
@@ -27,6 +29,65 @@
   border-top: 1px solid var(--fgo-surface-border);
   box-shadow: 0 -10px 28px var(--fgo-shadow);
   backdrop-filter: blur(16px);
+}
+
+/* Keep the panel anchor at 28px. The text budget scales with the label
+   font (em), while icons, gaps and button padding stay fixed (px). */
+.status-bar .rt-Button {
+  padding-block: 0;
+  white-space: nowrap;
+}
+
+.status-bar .rt-Text {
+  line-height: var(--mash-leading-tight);
+}
+
+.status-activity {
+  min-width: 0;
+}
+
+.status-activity .status-profile-btn {
+  flex-shrink: 1;
+  min-width: 28px;
+}
+
+.status-run-count {
+  display: none;
+  font-family: var(--mash-font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Extra status text needs the space used by the secondary shortcuts first. */
+@container status-bar (width < calc(44em + 270px)) {
+  .status-bar:has(.status-run-count, .status-update-btn) :is(.status-support-btn, .status-debug-btn, .status-theme-btn) .rt-Text {
+    display: none;
+  }
+}
+
+@container status-bar (width < calc(35em + 260px)) {
+  .status-run-btn:has(.status-run-count) .status-run-label,
+  .status-bar:has(.status-update-btn:disabled) .status-log-btn .rt-Text {
+    display: none;
+  }
+
+  .status-run-count {
+    display: inline;
+  }
+}
+
+@container status-bar (width < calc(29em + 226px)) {
+  :is(.status-support-btn, .status-debug-btn, .status-theme-btn) .rt-Text,
+  .status-bar:has(.status-run-count, .status-update-btn) .status-log-btn .rt-Text,
+  .status-bar:has(.status-update-btn:disabled) .status-run-btn .rt-Text {
+    display: none;
+  }
+}
+
+/* Leave the entire installation message visible, even at the largest size. */
+@container status-bar (width < calc(20em + 270px)) {
+  .status-bar:has(.status-update-btn:disabled) .status-profile-btn .rt-Text {
+    display: none;
+  }
 }
 
 .status-server-error {
