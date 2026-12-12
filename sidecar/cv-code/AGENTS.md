@@ -1,9 +1,20 @@
 # Python Sidecar (`mash-cv`)
 
-- Keep runtime OS detection and native APIs inside `mash_cv/host/`. CV, OCR, and streaming code call `host.io` or `host.process` without branching on OS. Import only the needed submodule so process callers do not eagerly load image libraries. Build-time platform selection belongs in `../cv-runtime/build_runtime.py`; host-specific fixtures belong in tests.
+## Architecture
 
-- Lives in `sidecar/cv-code/` with dependencies managed by `../cv-runtime/`. Source is under `sidecar/cv-code/mash_cv/` (package) with `cv.py` as the process entry point, `protocol/repl.py` for JSON lines, `commands/` for handlers, `streaming/` for the scrcpy/PyAV pipeline, and `tools/region.py` for template-region extraction.
-- Communication with the Rust side is one JSON object per line over stdin/stdout. Every request may carry an `id`; responses echo it so the Rust client can drop stale replies after a timeout.
+Module paths in this section are relative to `sidecar/cv-code/mash_cv/`. Python dependencies are managed in `sidecar/cv-runtime/`.
+
+- **Entry points.** Keep only `__init__.py`, `__main__.py` and `cv.py` as top-level Python files. Use `cv.py` to select the process mode, create the session and clean up on exit. Put CLI utilities in `tools/`, alongside `tools/region.py`.
+- **Protocol.** Exchange one JSON object per line with Rust over stdin and stdout. Keep this I/O, request IDs, error translation and retry handshakes in `protocol/`. Register new commands explicitly in `protocol/dispatch.py`. Echo the optional request ID so Rust can discard late replies.
+- **Commands.** In `commands/`, parse request fields, apply defaults, select the input frame, call the domain function and assemble the response. Keep image analysis and recognition thresholds in the domain module.
+- **Recognition.** Place new recognition logic with its domain in `battle/`, `support/`, `team/`, `detection/`, `quests/` or `enhancement/`. Domain modules must not import `commands/`, `protocol/` or the process entry points. Share image operations through `core/` and use `digits/`, `ocr/` and `streaming/` for their respective services.
+- **Session resources.** Let `CvSession` in `core/session.py` own per-session configuration, templates, caches, recognition modes, OCR, frame sources and diagnostics. Keep imports of `core.session` out of recognition domains. Pass only the resources each recognizer needs. Do not introduce mutable module globals for session state.
+
+For example, `commands/battle.py` reads the `find_command_cards` request, `battle/presentation.py` handles frame timing and `battle/cards.py` recognizes a single frame.
+
+## Platform and recognition conventions
+
+- Keep runtime OS detection and native APIs inside `mash_cv/host/`. CV, OCR, and streaming code call `host.io` or `host.process` without branching on OS. Import only the needed submodule so process callers do not eagerly load image libraries. Build-time platform selection belongs in `../cv-runtime/build_runtime.py`; host-specific fixtures belong in tests.
 - Templates are loaded by filename stem from `src-tauri/resources/servers/*/templates/`. Most are referenced via `cv.json`, but the battle-scene OCR set (`text_battle_label`, `digit_0`..`digit_9`) is looked up by name directly by `battle/scene.py` in `_read_battle_scene`, which anchors on the gold `BATTLE` label and splits the digits to its right into `(m, n)` by the largest x-gap.
 - **Template resolution ≠ frame resolution.** The PNG templates shipped under `src-tauri/resources/servers/*/templates/` were almost all extracted from ~2K (2560×1440) captures, but the scrcpy stream from real emulators/devices comes in at 1080p (1920×1080) by default. Treat every template's pixel size as a normalized constant (`tw/w_source`, `th/h_source`), not a real pixel count: before calling `cv2.matchTemplate(frame, template, …)` from any new probe, resize the template to the expected normalized size in the *current frame's* pixel grid with `cv2.resize(template, (round(norm_w * w), round(norm_h * h)), interpolation=cv2.INTER_AREA)`. `_support_grand_badge_visible_near_buttons` is the canonical example; skipping the resize is how a 314-px-wide template silently stops matching against a 282-px ROI at 1080p and silently returns "miss" on every row.
 - Support-list OCR target names are localized in Rust by `load_servant_metadata`. On CN, if a servant or Noble Phantasm entry in the installed `assets/catalogs/servants.json` has a non-empty `name_cn_server`, use that value before `name_cn` because the CN client may display server-renamed text.
@@ -12,6 +23,12 @@
 
 ## Testing
 
-pytest under `sidecar/cv-code/tests/`. See `tests/test_cv_*.py` for both pure unit tests and end-to-end REPL tests that spin up `python -m mash_cv` as a subprocess. Tests run entirely offline — no ADB device, scrcpy stream, or PyInstaller bundle needed.
+Place pytest cases under `sidecar/cv-code/tests/`. Tests run offline without an ADB device, a live scrcpy stream or a PyInstaller bundle.
+
+`tests/test_architecture.py` checks the package root and direct imports in the six recognition domains. When adding a recognition domain, include it in `DOMAINS` there. `tests/test_host_boundary.py` checks platform-specific dependencies.
+
+For a new recognizer, extend the closest domain suite or add a focused `test_<feature>.py`. Test the recognizer directly with fixtures. For example, use `tests/test_cv_cards.py` for card attributes and `tests/test_command_card_recognition.py` for frame timing.
+
+Cover session isolation and cleanup in `tests/test_session.py`. For new or changed commands, exercise `python -m mash_cv` as a subprocess in `tests/test_protocol_contract.py` or `tests/test_cv_repl.py` to verify request defaults, response fields and errors.
 
 Run from this directory with `poetry -P ../cv-runtime run pytest`, or run both business and native tooling tests with `cd ../cv-runtime && poetry run pytest`. OCR models live in `../cv-runtime/models/`; keep lightweight business classifiers under `mash_cv/assets/`.
