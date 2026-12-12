@@ -1026,6 +1026,7 @@ ITEM_GRID_CARD_H = 258.0 / 1440.0
 ITEM_GRID_ANCHOR_OFFSET_X = 9.0 / 2560.0
 ITEM_GRID_ANCHOR_OFFSET_Y = 234.0 / 1440.0
 ITEM_GRID_DEFAULT_REGION = {"x": 0.055, "y": 0.251, "w": 0.755, "h": 0.747}
+CE_GRID_ANCHOR_TEMPLATE = "enhancement_ce/item_ce_bar_bronze"
 CE_GRID_LOCK_TEMPLATE = "shared/enhancement_ce/icon_ce_locked"
 CE_GRID_LOCK_TEMPLATE_REFERENCE_WIDTH = 1920.0
 CE_GRID_LOCK_THRESHOLD = 0.70
@@ -1106,15 +1107,25 @@ def _detect_item_grid_anchors(
     if tw > gray_roi.shape[1] or th > gray_roi.shape[0]:
         return [], "region_smaller_than_anchor"
 
-    edge_roi = cv2.Canny(gray_roi, 80, 160)
-    edge_tmpl = cv2.Canny(tgray, 80, 160)
-    edge_res = cv2.matchTemplate(edge_roi, edge_tmpl, cv2.TM_CCOEFF_NORMED)
+    if anchor_template_key == CE_GRID_ANCHOR_TEMPLATE and th > 2:
+        # The scaled CE bar's outer rows blend with the card. Trim both inputs
+        # equally so hits still point to the full bar's top, with its original th.
+        gray_roi = gray_roi[1:-1]
+        tgray = tgray[1:-1]
+        edge_res = None
+    else:
+        edge_roi = cv2.Canny(gray_roi, 80, 160)
+        edge_tmpl = cv2.Canny(tgray, 80, 160)
+        edge_res = cv2.matchTemplate(edge_roi, edge_tmpl, cv2.TM_CCOEFF_NORMED)
     gray_res = cv2.matchTemplate(gray_roi, tgray, cv2.TM_CCOEFF_NORMED)
 
-    ys, xs = np.where((edge_res >= edge_threshold) | (gray_res >= gray_threshold))
+    hits = gray_res >= gray_threshold
+    if edge_res is not None:
+        hits |= edge_res >= edge_threshold
+    ys, xs = np.where(hits)
     candidates: list[dict] = []
     for y, x in zip(ys, xs):
-        edge_score = float(edge_res[y, x])
+        edge_score = float(edge_res[y, x]) if edge_res is not None else 0.0
         gray_score = float(gray_res[y, x])
         score = max(edge_score, gray_score)
         candidates.append(
