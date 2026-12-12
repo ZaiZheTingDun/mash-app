@@ -57,3 +57,13 @@ cmp /tmp/mash-before.json /tmp/mash-after.json
 - 源码回放输出和 macOS 打包回放输出分别与 P0 字节一致，未发现识别差异。动态路径、入口哈希按含义单测，计时单独写入 stderr。源码启动至 ping 为 107 ms，detect 中位数 38.12 ms，OCR 两次分别为 1,046 和 603 ms。两次请求仅启动一个 Worker，释放时记录 2 次识别。缓存、模板覆盖与会话隔离测试通过。
 - 在 cv-runtime 运行 `poetry run python ../cv-code/build_code.py`。对照源文件检查候选 ZIP 全部 85 个条目，包括新包、2 个 ONNX 分类器、对应元数据和 screenshot-regions-v1.json。macOS arm64 使用已安装的 0.2.0 runtime 加载该候选目录，完成启动、模板加载、36 组回放、重复 OCR、释放和退出。启动 463 ms，detect 中位数 41.98 ms，单个 Worker 两次 OCR 分别为 1,296 和 664 ms。耗时仅作记录。
 - **8.4 待验证**。当前机器为 macOS arm64，没有可运行测试的 Windows x64 环境。Windows 的源码和打包版 2 项冻结运行时测试仍跳过，未触发远端 CI。可在 Windows x64 使用对应平台的 runtime 运行同一批回放，再核对模板、OCR 和退出。
+
+### 回放代码目录复验
+
+`tests/replay.py` 将 `--source` 解析为绝对路径，同时用作子进程工作目录和 `MASH_CV_CODE_DIR`。指定目录应包含 `mash_cv/__init__.py`，避免空目录意外加载其他代码包。使用原生 runtime 时，在 `sidecar/cv-runtime` 下将 `RUNTIME_EXE` 设为对应平台可执行文件的绝对路径，使用该版本的模型目录。
+
+```sh
+poetry run python ../cv-code/tests/replay.py --runtime "$RUNTIME_EXE" --source ../cv-code/dist/mash-cv-code
+```
+
+三个回归用例在修复前均失败，修复后均通过。macOS arm64 原生 runtime 分别在未设置和错误设置 `MASH_CV_CODE_DIR` 时加载指定的候选包，36 组输出均与从 `1d43adcc` 重新导出的基线和当前源码一致。指定空目录时，即使父进程指向有效代码包，回放也会报告缺失文件。

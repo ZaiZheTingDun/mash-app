@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -21,13 +22,25 @@ CASES = {
 }
 
 
-def replay(command, folder):
+def replay(command, folder: Path):
+    folder = folder.resolve()
+    # An empty source could otherwise import an unrelated package from PYTHONPATH.
+    entry = folder / "mash_cv" / "__init__.py"
+    if not entry.is_file():
+        raise FileNotFoundError(f"Missing replay package: {entry}")
+
     started = time.perf_counter()
     results = {}
     timings = {}
 
     with subprocess.Popen(
-        command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8"
+        command,
+        cwd=folder,
+        env={**os.environ, "MASH_CV_CODE_DIR": str(folder)},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
     ) as proc:
 
         def request(name, **args):
