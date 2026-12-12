@@ -1,4 +1,5 @@
 """Battle recognition on frames captured from the Traditional Chinese client."""
+import mash_cv.support.anchors as cv_anchors
 import mash_cv.battle.probes as cv_probes
 import mash_cv.battle.scene as cv_scene
 import mash_cv.detection.elements as cv_elements
@@ -8,8 +9,6 @@ from pathlib import Path
 
 import cv2
 import pytest
-
-from mash_cv import cv
 
 
 RESOURCES = Path(__file__).resolve().parents[3] / "src-tauri/resources/servers"
@@ -70,7 +69,7 @@ def test_taiwan_friend_request_action_finds_the_apply_button(cv_session, width):
 def test_support_confirmation_buttons_anchor_multiple_taiwan_rows(cv_session):
     image = cv2.imread(str(FRAMES / "support.jpg"))
     assert image is not None
-    anchors = cv._support_find_confirm_button_template_anchors(cv_session.store, image)
+    anchors = cv_anchors._support_find_confirm_button_template_anchors(cv_session.store, image)
     assert len(anchors) == 3
     assert all(0.84 <= anchor["x"] < 0.88 for anchor in anchors)
 

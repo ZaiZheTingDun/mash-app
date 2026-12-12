@@ -1,3 +1,4 @@
+import mash_cv.support.skills as cv_skills
 import os
 from pathlib import Path
 import cv2
@@ -218,15 +219,15 @@ def test_support_skill_details_distinguish_owned_and_append_panels(cv_session, m
         ]
         return {"level": level, "score": 1.0, "source": "test", "region": region}
 
-    monkeypatch.setattr(cv, "_support_find_skill_slots", lambda _store, _img, _row: owned_slots)
-    monkeypatch.setattr(cv, "_support_read_skill_level_info", fake_read)
-    panel, skill_levels, append_levels = cv._support_extract_skill_details(cv_session.store, img, row_region)
+    monkeypatch.setattr(cv_skills, "_support_find_skill_slots", lambda _store, _img, _row: owned_slots)
+    monkeypatch.setattr(cv_skills, "_support_read_skill_level_info", fake_read)
+    panel, skill_levels, append_levels = cv_skills._support_extract_skill_details(cv_session.store, img, row_region)
     assert panel == "owned"
     assert skill_levels == [10, 10, 9]
     assert append_levels == []
 
-    monkeypatch.setattr(cv, "_support_find_skill_slots", lambda _store, _img, _row: append_slots)
-    panel, skill_levels, append_levels = cv._support_extract_skill_details(cv_session.store, img, row_region)
+    monkeypatch.setattr(cv_skills, "_support_find_skill_slots", lambda _store, _img, _row: append_slots)
+    panel, skill_levels, append_levels = cv_skills._support_extract_skill_details(cv_session.store, img, row_region)
     assert panel == "append"
     assert skill_levels == []
     assert append_levels == [10, 10, 9, None, None]

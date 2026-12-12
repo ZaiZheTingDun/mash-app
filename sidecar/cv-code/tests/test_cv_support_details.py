@@ -1,3 +1,7 @@
+import mash_cv.support.anchors as cv_anchors
+import mash_cv.support.grand as cv_grand
+import mash_cv.support.scores as cv_scores
+import mash_cv.support.skills as cv_skills
 import mash_cv.detection.elements as cv_elements
 import os
 from pathlib import Path
@@ -55,7 +59,7 @@ def test_support_skill_details_from_habetrot_screenshot(cv_session, monkeypatch)
         row_region = result["supports"][0]["rowRegion"]
         get_ocr = cv_session.ocr_service.get_ocr
         monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: None)
-        panel, skill_levels, append_levels = cv._support_extract_skill_details(cv_session.store, scaled, row_region)
+        panel, skill_levels, append_levels = cv_skills._support_extract_skill_details(cv_session.store, scaled, row_region)
         monkeypatch.setattr(cv_session.ocr_service, "get_ocr", get_ocr)
         assert panel == "owned"
         assert skill_levels == [1, 10, 1]
@@ -305,30 +309,30 @@ def test_support_find_score_anchors_locates_one_per_visible_row():
     for fixture, min_anchors in cases:
         img = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, fixture))
         assert img is not None, fixture
-        anchors = cv._support_find_score_anchors(img)
+        anchors = cv_anchors._support_find_score_anchors(img)
         assert len(anchors) >= min_anchors, (fixture, anchors)
         for anchor in anchors:
             cx = anchor["x"] + anchor["w"] / 2.0
-            strip = cv.SUPPORT_SCORE_STRIP_REGION
+            strip = cv_anchors.SUPPORT_SCORE_STRIP_REGION
             assert strip["x"] <= cx <= strip["x"] + strip["w"], (fixture, anchor)
-            assert cv.SUPPORT_SCORE_BBOX_MIN_W <= anchor["w"] <= cv.SUPPORT_SCORE_BBOX_MAX_W
-            assert cv.SUPPORT_SCORE_BBOX_MIN_H <= anchor["h"] <= cv.SUPPORT_SCORE_BBOX_MAX_H
+            assert cv_anchors.SUPPORT_SCORE_BBOX_MIN_W <= anchor["w"] <= cv_anchors.SUPPORT_SCORE_BBOX_MAX_W
+            assert cv_anchors.SUPPORT_SCORE_BBOX_MIN_H <= anchor["h"] <= cv_anchors.SUPPORT_SCORE_BBOX_MAX_H
             aspect = anchor["w"] / anchor["h"]
             assert (
-                cv.SUPPORT_SCORE_BBOX_MIN_ASPECT
+                cv_anchors.SUPPORT_SCORE_BBOX_MIN_ASPECT
                 <= aspect
-                <= cv.SUPPORT_SCORE_BBOX_MAX_ASPECT
+                <= cv_anchors.SUPPORT_SCORE_BBOX_MAX_ASPECT
             )
 
 
 def test_support_score_text_parser_handles_ordinary_and_grand_values():
     import mash_cv.cv as cv
 
-    assert cv._support_parse_score_text("+40") == (40, None)
-    assert cv._support_parse_score_text("+14/+16") == (14, 16)
-    assert cv._support_parse_score_text("１４＋１６") == (14, 16)
-    assert cv._support_parse_score_text("+63/+16") == (None, None)
-    assert cv._support_parse_score_text("+62/+17") == (62, None)
+    assert cv_scores._support_parse_score_text("+40") == (40, None)
+    assert cv_scores._support_parse_score_text("+14/+16") == (14, 16)
+    assert cv_scores._support_parse_score_text("１４＋１６") == (14, 16)
+    assert cv_scores._support_parse_score_text("+63/+16") == (None, None)
+    assert cv_scores._support_parse_score_text("+62/+17") == (62, None)
 
 
 def test_support_score_right_segment_takes_last_number():
@@ -337,8 +341,8 @@ def test_support_score_right_segment_takes_last_number():
     # The overlapping right crop can retain the tail of the ordinary score;
     # for ``3/+16`` the Grand value is the final number, not the first one.
     assert (
-        cv._support_parse_score_segment(
-            "3/+16", cv.SUPPORT_GRAND_STAR_MAP_SCORE_MAX, take_last=True
+        cv_scores._support_parse_score_segment(
+            "3/+16", cv_scores.SUPPORT_GRAND_STAR_MAP_SCORE_MAX, take_last=True
         )
         == 16
     )
@@ -359,14 +363,14 @@ def test_support_scores_read_concrete_cn_values(cv_session, fixture, expected):
     try:
         img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, fixture))
         assert img is not None, fixture
-        anchors = cv._support_find_confirm_button_anchors(cv_session.store, img)
+        anchors = cv_anchors._support_find_confirm_button_anchors(cv_session.store, img)
         scores = [
             (
                 info["starMapScore"],
                 info["grandStarMapScore"],
             )
             for info in (
-                cv._support_read_score_info(cv_session.ocr_service, img, anchor) for anchor in anchors
+                cv_scores._support_read_score_info(cv_session.ocr_service, img, anchor) for anchor in anchors
             )
             if info["starMapScore"] is not None
         ]
@@ -397,14 +401,14 @@ def test_support_scores_read_both_grand_values_at_native_and_1080p(cv_session,
         img,
         cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA),
     ):
-        anchors = cv._support_find_confirm_button_anchors(cv_session.store, frame)
+        anchors = cv_anchors._support_find_confirm_button_anchors(cv_session.store, frame)
         scores = [
             (
                 info["starMapScore"],
                 info["grandStarMapScore"],
             )
             for info in (
-                cv._support_read_score_info(cv_session.ocr_service, frame, anchor) for anchor in anchors
+                cv_scores._support_read_score_info(cv_session.ocr_service, frame, anchor) for anchor in anchors
             )
             if info["starMapScore"] is not None
         ]
@@ -415,7 +419,7 @@ def test_support_find_confirm_button_anchors_prefers_cn_template(cv_session):
     import mash_cv.cv as cv
 
     _load_cn_support_templates(cv_session)
-    tmpl = cv_session.store.get_template(cv.SUPPORT_CONFIRM_BUTTON_TEMPLATE)
+    tmpl = cv_session.store.get_template(cv_anchors.SUPPORT_CONFIRM_BUTTON_TEMPLATE)
     assert tmpl is not None
 
     img = np.full((1440, 2560, 3), 96, dtype=np.uint8)
@@ -423,10 +427,10 @@ def test_support_find_confirm_button_anchors_prefers_cn_template(cv_session):
         h, w = tmpl.shape[:2]
         img[y : y + h, x : x + w] = cv2.cvtColor(tmpl, cv2.COLOR_GRAY2BGR)
 
-    anchors = cv._support_find_confirm_button_anchors(cv_session.store, img)
+    anchors = cv_anchors._support_find_confirm_button_anchors(cv_session.store, img)
     assert len(anchors) == 2
     assert all(anchor["source"] == "buttonTemplate" for anchor in anchors)
-    assert anchors[0]["score"] >= cv.SUPPORT_CONFIRM_BUTTON_TEMPLATE_THRESHOLD
+    assert anchors[0]["score"] >= cv_anchors.SUPPORT_CONFIRM_BUTTON_TEMPLATE_THRESHOLD
     assert anchors[0]["x"] == pytest.approx(2178 / 2560)
     assert anchors[0]["y"] == pytest.approx(666 / 1440)
 
@@ -442,7 +446,7 @@ def test_find_supports_diagnostics_include_confirm_button_anchors(cv_session, mo
     import mash_cv.cv as cv
 
     _load_cn_support_templates(cv_session)
-    tmpl = cv_session.store.get_template(cv.SUPPORT_CONFIRM_BUTTON_TEMPLATE)
+    tmpl = cv_session.store.get_template(cv_anchors.SUPPORT_CONFIRM_BUTTON_TEMPLATE)
     assert tmpl is not None
 
     img = np.full((1440, 2560, 3), 96, dtype=np.uint8)
@@ -501,7 +505,7 @@ def test_grand_badge_scores_fail_when_required_icon_is_missing(cv_session, monke
     img = np.full((1440, 2560, 3), 96, dtype=np.uint8)
     anchors = [{"x": 0.85, "y": 0.43, "w": 0.07, "h": 0.06}]
     with pytest.raises(TemplateLoadError, match="icon_grand_craft_essence"):
-        cv._support_grand_badge_scores_per_anchor(cv_session.store, img, anchors)
+        cv_grand._support_grand_badge_scores_per_anchor(cv_session.store, img, anchors)
 
 
 def test_grand_badge_scores_empty_when_no_anchors(cv_session):
@@ -512,9 +516,9 @@ def test_grand_badge_scores_empty_when_no_anchors(cv_session):
 
     _load_cn_support_templates(cv_session)
     img = np.full((1440, 2560, 3), 96, dtype=np.uint8)
-    scores = cv._support_grand_badge_scores_per_anchor(cv_session.store, img, [])
+    scores = cv_grand._support_grand_badge_scores_per_anchor(cv_session.store, img, [])
     assert scores == []
-    assert cv._support_grand_section_visible_from_scores(scores) is False
+    assert cv_grand._support_grand_section_visible_from_scores(scores) is False
 
 
 @pytest.mark.skipif(
@@ -535,16 +539,16 @@ def test_grand_badge_scores_hit_on_real_grand_support_capture(cv_session):
 
     _load_cn_support_templates(cv_session)
     img = cv2.imread(fixture, cv2.IMREAD_COLOR)
-    anchors = cv._support_find_confirm_button_anchors(cv_session.store, img)
+    anchors = cv_anchors._support_find_confirm_button_anchors(cv_session.store, img)
     assert len(anchors) >= 2, anchors
-    scores = cv._support_grand_badge_scores_per_anchor(cv_session.store, img, anchors)
+    scores = cv_grand._support_grand_badge_scores_per_anchor(cv_session.store, img, anchors)
     assert scores is not None and len(scores) == len(anchors)
     hits = [
-        s is not None and s >= cv.SUPPORT_GRAND_BADGE_MATCH_THRESHOLD
+        s is not None and s >= cv_grand.SUPPORT_GRAND_BADGE_MATCH_THRESHOLD
         for s in scores
     ]
     assert all(hits), scores
-    assert cv._support_grand_section_visible_from_scores(scores) is True
+    assert cv_grand._support_grand_section_visible_from_scores(scores) is True
 
 
 @pytest.mark.skipif(
@@ -562,11 +566,11 @@ def test_grand_badge_scores_hit_on_1920x1080_downscale(cv_session):
     _load_cn_support_templates(cv_session)
     src = cv2.imread(fixture, cv2.IMREAD_COLOR)
     downscaled = cv2.resize(src, (1920, 1080), interpolation=cv2.INTER_AREA)
-    anchors = cv._support_find_confirm_button_anchors(cv_session.store, downscaled)
+    anchors = cv_anchors._support_find_confirm_button_anchors(cv_session.store, downscaled)
     assert len(anchors) >= 2, anchors
-    scores = cv._support_grand_badge_scores_per_anchor(cv_session.store, downscaled, anchors)
+    scores = cv_grand._support_grand_badge_scores_per_anchor(cv_session.store, downscaled, anchors)
     assert scores is not None and len(scores) == len(anchors)
-    assert cv._support_grand_section_visible_from_scores(scores) is True
+    assert cv_grand._support_grand_section_visible_from_scores(scores) is True
 
 
 @pytest.mark.skipif(
@@ -586,13 +590,13 @@ def test_grand_badge_scores_miss_on_ordinary_support_capture(cv_session):
 
     _load_cn_support_templates(cv_session)
     img = cv2.imread(fixture, cv2.IMREAD_COLOR)
-    anchors = cv._support_find_confirm_button_anchors(cv_session.store, img)
-    scores = cv._support_grand_badge_scores_per_anchor(cv_session.store, img, anchors)
+    anchors = cv_anchors._support_find_confirm_button_anchors(cv_session.store, img)
+    scores = cv_grand._support_grand_badge_scores_per_anchor(cv_session.store, img, anchors)
     assert scores is not None
     for s in scores:
         if s is not None:
-            assert s < cv.SUPPORT_GRAND_BADGE_MATCH_THRESHOLD, scores
-    assert cv._support_grand_section_visible_from_scores(scores) is False
+            assert s < cv_grand.SUPPORT_GRAND_BADGE_MATCH_THRESHOLD, scores
+    assert cv_grand._support_grand_section_visible_from_scores(scores) is False
 
 
 @pytest.mark.skipif(
@@ -630,7 +634,7 @@ def test_find_supports_surfaces_grand_section_diagnostics(cv_session, monkeypatc
     # At least one row must clear the threshold (the fixture is the
     # Grand-section capture). Per-row hits drive the overlay colour.
     hits = [
-        s is not None and s >= cv.SUPPORT_GRAND_BADGE_MATCH_THRESHOLD
+        s is not None and s >= cv_grand.SUPPORT_GRAND_BADGE_MATCH_THRESHOLD
         for s in scores
     ]
     assert all(hits), scores
@@ -663,7 +667,7 @@ def test_support_skill_details_reads_merged_ten_contours_without_ocr(cv_session,
 
         get_ocr = cv_session.ocr_service.get_ocr
         monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: None)
-        panel, skill_levels, append_levels = cv._support_extract_skill_details(cv_session.store,
+        panel, skill_levels, append_levels = cv_skills._support_extract_skill_details(cv_session.store,
             img, row["rowRegion"]
         )
         monkeypatch.setattr(cv_session.ocr_service, "get_ocr", get_ocr)
@@ -747,21 +751,21 @@ def test_jp_orion_skill_levels_on_decoded_720p_row(cv_session):
     cv_session.ocr_service.set_server("JP")
     cv_session.store.load_templates(_PROD_TEMPLATES_DIR)
     image = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "../stream/jp_orion_720.png"))
-    row = {"y": 413 / 720 + cv.SUPPORT_CONFIRM_BUTTON_TO_ROW_TOP_DY}
-    panel, owned, append, details = cv._support_extract_skill_details_with_diagnostics(cv_session.store, image, row)
+    row = {"y": 413 / 720 + cv_anchors.SUPPORT_CONFIRM_BUTTON_TO_ROW_TOP_DY}
+    panel, owned, append, details = cv_skills._support_extract_skill_details_with_diagnostics(cv_session.store, image, row)
     assert (panel, owned, append) == ("owned", [10, 10, 10], [])
     assert all(detail["source"] and detail["score"] > 0 for detail in details)
     image[510:580, 800:985] = 0
-    assert cv._support_extract_skill_details(cv_session.store, image, row)[1] == [None] * 3
+    assert cv_skills._support_extract_skill_details(cv_session.store, image, row)[1] == [None] * 3
 
 
 def test_support_confirm_button_rounding_does_not_pair_neighbor_or_clipped_row():
     from mash_cv import cv
 
-    row = {"y": 0.5 + cv.SUPPORT_CONFIRM_BUTTON_TO_ROW_TOP_DY}
-    nearby = {"y": 0.5 + cv.SUPPORT_CONFIRM_BUTTON_ROW_MATCH_TOLERANCE + 0.4 / 720}
+    row = {"y": 0.5 + cv_anchors.SUPPORT_CONFIRM_BUTTON_TO_ROW_TOP_DY}
+    nearby = {"y": 0.5 + cv_anchors.SUPPORT_CONFIRM_BUTTON_ROW_MATCH_TOLERANCE + 0.4 / 720}
     neighbor = {"y": 0.78}
-    pick = cv._pick_confirm_button_anchor_for_row
+    pick = cv_anchors._pick_confirm_button_anchor_for_row
     shape = (720, 1280)
     assert pick([neighbor, nearby], row, shape) == nearby
     assert pick([nearby], row, (1080, 1920)) is None

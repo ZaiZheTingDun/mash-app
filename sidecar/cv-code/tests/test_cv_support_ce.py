@@ -19,7 +19,8 @@ class TestVerifySupportCE:
 
     @pytest.mark.parametrize("size", [(2560, 1440), (1920, 1080), (1280, 720)])
     def test_full_match_ignores_event_bonus_and_mlb_on_real_jp_ce(self, cv_session, size):
-        from mash_cv.cv import _load_ce_template, _support_crop, _verify_support_ce
+        from mash_cv.cv import _load_ce_template, _verify_support_ce
+        from mash_cv.support.crop import _support_crop
 
         # Retain only the CE search window from the user's screenshot;
         # no player names or other account data are needed for this probe.
