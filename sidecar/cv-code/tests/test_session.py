@@ -1,9 +1,9 @@
 """Interleave clients to exercise the lifetime of per-profile resources."""
+
 from types import SimpleNamespace
 
 import cv2
 import numpy as np
-
 from mash_cv.core.session import CvSession
 
 
@@ -12,7 +12,8 @@ def test_two_profiles_keep_streams_modes_and_diagnostics_separate(cv_session):
     for client, value, server in ((first, 1, "CN"), (second, 2, "JP")):
         frame = np.full((2, 2, 3), value, dtype=np.uint8)
         client.frames.stream = SimpleNamespace(
-            wait_for_frame=lambda timeout, image=frame: image, stop=lambda: None,
+            wait_for_frame=lambda timeout, image=frame: image,
+            stop=lambda: None,
         )
         client.store.templates["same"] = frame
         client.ocr_service.set_server(server)
@@ -52,7 +53,9 @@ def test_image_input_takes_priority_and_decoder_errors_stay_distinct(cv_session,
     path = tmp_path / "input.png"
     assert cv2.imwrite(str(path), np.full((2, 2, 3), 77, np.uint8))
     frames.stream = SimpleNamespace(
-        wait_for_frame=lambda timeout: None, is_decoder_alive=lambda: True, stop=lambda: None,
+        wait_for_frame=lambda timeout: None,
+        is_decoder_alive=lambda: True,
+        stop=lambda: None,
     )
     assert frames.load_frame({"imagePath": str(path)})[0][0, 0, 0] == 77
     assert "no frame available yet" in frames.load_frame({})[1]

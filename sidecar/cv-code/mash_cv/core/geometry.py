@@ -1,6 +1,6 @@
 """Conversions between normalized, reference and decoded image coordinates."""
-import numpy as np
 
+import numpy as np
 
 DEFAULT_REGION = {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
 DIGIT_REFERENCE_WIDTH = 1920
@@ -30,9 +30,7 @@ def _clamp_norm_rect(region: dict) -> dict:
     return {"x": x, "y": y, "w": w, "h": h}
 
 
-def _slot_to_pixels(
-    slot: dict, img_w: int, img_h: int
-) -> tuple[int, int, int, int]:
+def _slot_to_pixels(slot: dict, img_w: int, img_h: int) -> tuple[int, int, int, int]:
     """Convert a normalized slot bbox to integer pixel ``(x, y, w, h)``,
     clipped to the image bounds and guaranteed to be at least 1x1."""
     sx = max(0, min(int(round(slot["x"] * img_w)), img_w - 1))
@@ -66,9 +64,7 @@ def _relative_region_bbox(
     return x, y, width, height
 
 
-def _norm_rect_from_pixels(
-    bbox: tuple[int, int, int, int], img_w: int, img_h: int
-) -> dict:
+def _norm_rect_from_pixels(bbox: tuple[int, int, int, int], img_w: int, img_h: int) -> dict:
     x, y, width, height = bbox
     return {
         "x": x / img_w,

@@ -15,7 +15,6 @@ from mash_cv.battle.noble_phantasms import (
 from mash_cv.core.frames import FrameSource
 from mash_cv.core.geometry import _relative_region_bbox, _slot_to_pixels
 
-
 NP_CARD_REVEAL_GRACE_MS = 100
 CARD_PRESENTATION_TIMEOUT = 1.0
 NP_REVEAL_MAX_MS = 400
@@ -34,7 +33,7 @@ def _command_cards_upright(img: np.ndarray, regions: list[dict]) -> bool:
             img_w=960,
             img_h=540,
         )
-        strip = gray[y:y + height, x:x + width]
+        strip = gray[y : y + height, x : x + width]
         if min(strip.shape) < 2:
             return False
         edges = (np.abs(cv2.Sobel(strip, cv2.CV_16S, 1, 0)) >= 55).astype(np.uint8)
@@ -50,7 +49,7 @@ def _np_cards_revealing(img: np.ndarray) -> bool:
     h, w = img.shape[:2]
     for region in DEFAULT_NP_CARD_SLOTS:
         x, y, width, height = _slot_to_pixels(region, w, h)
-        roi = img[y:y + height, x:x + width]
+        roi = img[y : y + height, x : x + width]
         if not roi.size or roi.std() < NP_READY_STD_BGR:
             continue
         gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
@@ -61,7 +60,9 @@ def _np_cards_revealing(img: np.ndarray) -> bool:
     return False
 
 
-def _load_command_card_frame(frames: FrameSource, cmd: dict, regions: list[dict]) -> tuple[Optional[np.ndarray], Optional[str]]:
+def _load_command_card_frame(
+    frames: FrameSource, cmd: dict, regions: list[dict]
+) -> tuple[Optional[np.ndarray], Optional[str]]:
     if cmd.get("imagePath") or not cmd.get("awaitCardPresentation") or frames.stream is None:
         return frames.load_frame(cmd)
     frame, info = frames.stream.get_latest_snapshot()

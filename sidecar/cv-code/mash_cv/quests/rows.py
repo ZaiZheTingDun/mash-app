@@ -9,7 +9,6 @@ from mash_cv.core.templates import TemplateStore
 from mash_cv.detection.elements import _find_all_template_matches, _find_element
 from mash_cv.interlude import INTERLUDE_REFERENCE_WIDTH, find_interlude_rows
 
-
 RANK_UP_QUEST_ROW_TEMPLATE = "rank-up-quest/text_rank_up_quest_anchor"
 
 
@@ -59,14 +58,16 @@ def _find_rank_up_quest_rows(settings: ScreenConfig, store: TemplateStore, img: 
     row_config = settings.config.get("screens", {}).get("RankUpQuest", {}).get("rowDetection", {})
     width_scales = tuple(row_config.get("anchorWidthScales", (1.0,)))
     pair_by_left_edge = row_config.get("anchorPairAlignment", "center") == "left"
-    rank_anchors = _find_all_template_matches(store,
+    rank_anchors = _find_all_template_matches(
+        store,
         img,
         RANK_UP_QUEST_ROW_TEMPLATE,
         RANK_UP_QUEST_LIST_REGION,
         RANK_UP_QUEST_ANCHOR_THRESHOLD,
         width_scales=width_scales,
     )
-    cost_anchors = _find_all_template_matches(store,
+    cost_anchors = _find_all_template_matches(
+        store,
         img,
         RANK_UP_QUEST_COST_TEMPLATE,
         RANK_UP_QUEST_LIST_REGION,
@@ -159,9 +160,13 @@ def _find_interlude_rows(store: TemplateStore, img: np.ndarray, screen: str) -> 
         img,
         screen,
         find_matches=partial(
-            _find_all_template_matches, store, template_reference_width=INTERLUDE_REFERENCE_WIDTH,
+            _find_all_template_matches,
+            store,
+            template_reference_width=INTERLUDE_REFERENCE_WIDTH,
         ),
         find_element=partial(
-            _find_element, store, template_reference_width=INTERLUDE_REFERENCE_WIDTH,
+            _find_element,
+            store,
+            template_reference_width=INTERLUDE_REFERENCE_WIDTH,
         ),
     )

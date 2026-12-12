@@ -17,7 +17,14 @@ The Tauri development build reads Python source from this directory, using the i
 
 | Path | Purpose |
 | --- | --- |
-| `mash_cv/cv.py` | Command loop and recognition |
+| `mash_cv/cv.py` | Choose main or OCR worker mode, create a session and release resources on exit |
+| `mash_cv/protocol/` | JSON lines, response IDs, retry decisions and command dispatch |
+| `mash_cv/commands/` | Request defaults, frame selection and command-specific results |
+| `mash_cv/core/` | Session resources, templates, configuration, geometry, matching and sampling |
+| `mash_cv/detection/`, `mash_cv/quests/` | Screens, elements and quest rows |
+| `mash_cv/enhancement/` | Item grids, levels and craft essence recognition |
+| `mash_cv/battle/` | Battle counters, card presentation and recognition, NP gauges and bond |
+| `mash_cv/support/` | Anchors, row OCR, name pairing, skills, scores and craft essences |
 | `mash_cv/stream.py` | scrcpy / PyAV video pipeline |
 | `mash_cv/host/` | OS-specific I/O and process handling |
 | `mash_cv/region_tool.py` | Template-region CLI |
@@ -55,7 +62,9 @@ Common commands:
 
 Regions use normalized `x`, `y`, `w`, `h` coordinates in `[0, 1]`. Template keys preserve the relative path without `.png`, for example `battle/button_attack` or `shared/screen_team_party`.
 
-Command handling lives in [cv.py](mash_cv/cv.py), with Rust request types and wrappers in [screen/](../../src-tauri/src/screen/). See [CV resources](../../src-tauri/resources/README.md), [battle-scene detection](../../docs/battle-scene-detection.md), and [NP readiness](../../docs/np-readiness-detection.md) for configuration and detection details.
+The [REPL](mash_cv/protocol/repl.py) reads requests and delegates to [dispatch](mash_cv/protocol/dispatch.py) and [command handlers](mash_cv/commands/). Rust request types and wrappers live in [screen/](../../src-tauri/src/screen/). A `start_stream` request with `confirmRetry` and an integer ID can receive an intermediate `retryReady` response. Before sending another command, the client replies with the same ID and a boolean `retry` to continue or cancel. The final stream response carries the original ID. Both `quit` and EOF close the session without a reply.
+
+See [CV resources](../../src-tauri/resources/README.md), [battle-scene detection](../../docs/battle-scene-detection.md), and [NP readiness](../../docs/np-readiness-detection.md) for configuration and detection details.
 
 ## Region CLI
 

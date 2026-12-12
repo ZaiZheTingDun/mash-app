@@ -59,11 +59,14 @@ def _support_trim_text_right(crop: np.ndarray) -> np.ndarray:
 
     min_dark_pixels = max(3, int(round(height * 0.045)))
     ink_columns = (gray < 90).sum(axis=0) >= min_dark_pixels
-    dense_ink = np.convolve(
-        ink_columns.astype(np.uint8),
-        np.ones(5, dtype=np.uint8),
-        mode="same",
-    ) >= 2
+    dense_ink = (
+        np.convolve(
+            ink_columns.astype(np.uint8),
+            np.ones(5, dtype=np.uint8),
+            mode="same",
+        )
+        >= 2
+    )
     active_columns = np.flatnonzero(dense_ink)
     if active_columns.size < 8:
         return crop
@@ -75,9 +78,7 @@ def _support_trim_text_right(crop: np.ndarray) -> np.ndarray:
     return crop[:, :trimmed_width]
 
 
-def _support_text_panel_position(
-    img: np.ndarray, anchor_y: float
-) -> tuple[float, float] | None:
+def _support_text_panel_position(img: np.ndarray, anchor_y: float) -> tuple[float, float] | None:
     """Find the top of the blue panel and choose the left edge for its strips."""
     h, w = img.shape[:2]
     if img.ndim != 3:
@@ -95,9 +96,7 @@ def _support_text_panel_position(
     # the left of the skill icons. Require a continuous band of blue rows.
     blue = probe[:, :, 0].astype(np.int16) - probe[:, :, 2] >= 30
     blue_rows = np.mean(blue, axis=1) >= 0.8
-    runs = np.convolve(
-        blue_rows.astype(np.int16), np.ones(min_height, dtype=np.int16), mode="valid"
-    )
+    runs = np.convolve(blue_rows.astype(np.int16), np.ones(min_height, dtype=np.int16), mode="valid")
     panel_starts = np.flatnonzero(runs == min_height)
     if not panel_starts.size:
         return None
@@ -108,9 +107,7 @@ def _support_text_panel_position(
     edge_x = round(SUPPORT_GRAND_TEXT_X * w)
     edge_w = max(1, round(0.004 * w))
     bevel = img[top + min_height // 3 : top + min_height, edge_x : edge_x + edge_w]
-    solid_blue = bevel.size > 0 and (
-        np.median(bevel[:, :, 0].astype(np.int16) - bevel[:, :, 2]) >= 60
-    )
+    solid_blue = bevel.size > 0 and (np.median(bevel[:, :, 0].astype(np.int16) - bevel[:, :, 2]) >= 60)
     return top / h, SUPPORT_TEXT_X if solid_blue else SUPPORT_GRAND_TEXT_X
 
 
@@ -163,8 +160,10 @@ def _support_recognize_anchor_rows(
         anchor_y = float(anchor.get("y", 0.0))
         if panel is None:
             earliest_np_bottom = (
-                anchor_y + SUPPORT_TEXT_PANEL_SEARCH_TOP_DY
-                + SUPPORT_ROW_NP_REGION_DY + SUPPORT_ROW_NP_REGION_H
+                anchor_y
+                + SUPPORT_TEXT_PANEL_SEARCH_TOP_DY
+                + SUPPORT_ROW_NP_REGION_DY
+                + SUPPORT_ROW_NP_REGION_H
             )
             if round(earliest_np_bottom * h) > list_bottom:
                 # Even the highest plausible panel would be cut off here.
@@ -257,40 +256,30 @@ def _rows_from_anchors(confirm_anchors, text_panels, fragments, list_region) -> 
         np_center = default_np["y"] + default_np["h"] / 2.0
         name_fragment = min(
             fragments,
-            key=lambda item: abs(
-                float(item["region"]["y"]) + float(item["region"]["h"]) / 2.0 - name_center
-            ),
+            key=lambda item: abs(float(item["region"]["y"]) + float(item["region"]["h"]) / 2.0 - name_center),
             default=None,
         )
-        if name_fragment is not None and abs(
-            float(name_fragment["region"]["y"])
-            + float(name_fragment["region"]["h"]) / 2.0
-            - name_center
-        ) > 0.045:
+        if (
+            name_fragment is not None
+            and abs(
+                float(name_fragment["region"]["y"]) + float(name_fragment["region"]["h"]) / 2.0 - name_center
+            )
+            > 0.045
+        ):
             name_fragment = None
         np_fragment = min(
             fragments,
-            key=lambda item: abs(
-                float(item["region"]["y"]) + float(item["region"]["h"]) / 2.0 - np_center
-            ),
+            key=lambda item: abs(float(item["region"]["y"]) + float(item["region"]["h"]) / 2.0 - np_center),
             default=None,
         )
-        if np_fragment is not None and abs(
-            float(np_fragment["region"]["y"])
-            + float(np_fragment["region"]["h"]) / 2.0
-            - np_center
-        ) > 0.045:
+        if (
+            np_fragment is not None
+            and abs(float(np_fragment["region"]["y"]) + float(np_fragment["region"]["h"]) / 2.0 - np_center)
+            > 0.045
+        ):
             np_fragment = None
-        name_region = (
-            name_fragment["region"]
-            if name_fragment is not None
-            else default_name
-        )
-        np_region = (
-            np_fragment["region"]
-            if np_fragment is not None
-            else default_np
-        )
+        name_region = name_fragment["region"] if name_fragment is not None else default_name
+        np_region = np_fragment["region"] if np_fragment is not None else default_np
         y0 = min(float(name_region["y"]), float(np_region["y"]))
         y1 = max(
             float(name_region["y"]) + float(name_region["h"]),

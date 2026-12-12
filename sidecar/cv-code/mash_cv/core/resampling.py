@@ -8,6 +8,8 @@ def _needs_low_resolution_compensation(frame_shape: tuple[int, int]) -> bool:
     """Rust checks stream eligibility. Here we only select the CV calibration."""
     height, width = frame_shape
     return 720 <= height < DIGIT_REFERENCE_HEIGHT and width >= 1280
+
+
 _CUBIC_RADIUS = 2
 _ORIGIN_SEARCH_PIXELS = 16
 
@@ -30,7 +32,7 @@ def _crop_aligned_reference_region(img: np.ndarray, region: dict) -> np.ndarray:
     left, top = _aligned_crop_origin(x, sx), _aligned_crop_origin(y, sy)
     # Include the full cubic kernel beyond the rounded bottom/right edges.
     padding = 2 * _CUBIC_RADIUS
-    patch = img[top:int(bottom / sy) + padding, left:int(right / sx) + padding]
+    patch = img[top : int(bottom / sy) + padding, left : int(right / sx) + padding]
     scaled = cv2.resize(patch, None, fx=sx, fy=sy, interpolation=cv2.INTER_CUBIC)
     dx, dy = round(left * sx), round(top * sy)
-    return scaled[y - dy:bottom - dy, x - dx:right - dx]
+    return scaled[y - dy : bottom - dy, x - dx : right - dx]

@@ -1,13 +1,12 @@
 """Grand detection uses the fixed CE-layout icon, not avatar ribbons."""
-import mash_cv.support.anchors as cv_anchors
-import mash_cv.support.grand as cv_grand
 
 from pathlib import Path
 
 import cv2
+import mash_cv.support.anchors as cv_anchors
+import mash_cv.support.grand as cv_grand
 import numpy as np
 import pytest
-
 
 ROOT = Path(__file__).resolve().parents[3]
 SERVERS = ROOT / "src-tauri/resources/servers"
@@ -35,8 +34,10 @@ def erase_row_icons(image, anchors):
     for anchor in anchors:
         x = round((anchor["x"] + cv_grand.SUPPORT_GRAND_BADGE_DX) * width)
         y = round((anchor["y"] + cv_grand.SUPPORT_GRAND_BADGE_DY) * height)
-        image[max(0, y - 2):y + round(cv_grand.SUPPORT_GRAND_BADGE_H * height) + 2,
-              x - 2:x + round(cv_grand.SUPPORT_GRAND_BADGE_W * width) + 2] = 96
+        image[
+            max(0, y - 2) : y + round(cv_grand.SUPPORT_GRAND_BADGE_H * height) + 2,
+            x - 2 : x + round(cv_grand.SUPPORT_GRAND_BADGE_W * width) + 2,
+        ] = 96
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -49,8 +50,7 @@ def test_grand_icons_pass_when_avatar_ribbons_are_absent(cv_session, size):
         # Erase the old classifier's entire padded ribbon ROI.
         x = round((anchor["x"] - 0.811 - 0.012) * width)
         y = round((anchor["y"] + 0.201 - 0.012) * height)
-        image[y:y + round((0.019 + 0.024) * height),
-              x:x + round((0.123 + 0.024) * width)] = 96
+        image[y : y + round((0.019 + 0.024) * height), x : x + round((0.123 + 0.024) * width)] = 96
     scores = cv_grand._support_grand_badge_scores_per_anchor(cv_session.store, image, anchors)
     assert all(score is not None and score >= 0.80 for score in scores), scores
 
@@ -101,8 +101,8 @@ def test_mixed_rows_are_classified_independently(cv_session, size):
 
 def test_partly_clipped_icon_roi_is_unconfirmed(cv_session):
     image = np.full((1440, 2560, 3), 96, dtype=np.uint8)
-    scores = cv_grand._support_grand_badge_scores_per_anchor(cv_session.store,
-        image, [{"x": 0.85, "y": 0.001, "w": 0.07, "h": 0.06}]
+    scores = cv_grand._support_grand_badge_scores_per_anchor(
+        cv_session.store, image, [{"x": 0.85, "y": 0.001, "w": 0.07, "h": 0.06}]
     )
     assert scores == [None]
 
@@ -121,9 +121,7 @@ def test_shared_icon_with_each_servers_confirm_button(cv_session, server, size):
     for anchor in source_anchors:
         x, y = round(anchor["x"] * width), round(anchor["y"] * height)
         w, h = round(anchor["w"] * width), round(anchor["h"] * height)
-        image[y:y + h, x:x + w] = cv2.resize(
-            button, (w, h), interpolation=cv2.INTER_AREA
-        )[:, :, None]
+        image[y : y + h, x : x + w] = cv2.resize(button, (w, h), interpolation=cv2.INTER_AREA)[:, :, None]
     erase_row_icons(image, source_anchors[1:])
     anchors = cv_anchors._support_find_confirm_button_anchors(cv_session.store, image)
     assert len(anchors) == 2, anchors

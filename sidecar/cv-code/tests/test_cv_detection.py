@@ -1,19 +1,21 @@
-import mash_cv.battle.bond as cv_bond
-import mash_cv.detection.elements as cv_elements
-import mash_cv.detection.screen as cv_screen
 import json
 import os
 from pathlib import Path
+
 import cv2
+import mash_cv.battle.bond as cv_bond
+import mash_cv.detection.elements as cv_elements
+import mash_cv.detection.screen as cv_screen
 import numpy as np
 import pytest
-
 from mash_cv.core.templates import TemplateLoadError
+
 from .cv_helpers import (
     _gradient_patch,
     _make_bgr_image,
     _save_image,
 )
+
 
 def _load_friend_request_assets(cv_session):
     resources = Path(__file__).resolve().parents[3] / "src-tauri/resources/servers"
@@ -33,28 +35,53 @@ def test_friend_limit_dialog_is_detected_over_the_friend_request_page(cv_session
     # Only the three relevant regions of the real capture are retained; player data is omitted.
     image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
-    assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "BattleResultFriendRequest"
-    limit = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "BattleResultFriendRequest", "friend_limit_reached")
-    close = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "BattleResultFriendRequest", "friend_limit_close")
+    assert (
+        cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"]
+        == "BattleResultFriendRequest"
+    )
+    limit = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
+        image,
+        "BattleResultFriendRequest",
+        "friend_limit_reached",
+    )
+    close = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
+        image,
+        "BattleResultFriendRequest",
+        "friend_limit_close",
+    )
     assert limit["found"]
     assert close["found"]
     assert close["x"] == pytest.approx(0.5, abs=0.01)
     assert close["y"] == pytest.approx(0.78, abs=0.01)
 
 
-@pytest.mark.parametrize("filename", (
-    "battle_result_friend_request.png",
-    "battle_result_exp_level_up_cn.png",
-    "battle_result_bond_level_up_cn_level_6.png",
-))
+@pytest.mark.parametrize(
+    "filename",
+    (
+        "battle_result_friend_request.png",
+        "battle_result_exp_level_up_cn.png",
+        "battle_result_bond_level_up_cn_level_6.png",
+    ),
+)
 def test_friend_limit_probe_does_not_match_other_result_pages(cv_session, filename):
     _load_friend_request_assets(cv_session)
 
     fixture = Path(__file__).with_name("test_data") / "screenshots" / filename
     image = cv2.imread(str(fixture))
     assert image is not None
-    assert not cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
-        image, "BattleResultFriendRequest", "friend_limit_reached"
+    assert not cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
+        image,
+        "BattleResultFriendRequest",
+        "friend_limit_reached",
     )["found"]
 
 
@@ -66,19 +93,39 @@ def test_friend_limit_message_and_close_button_are_independent_probes(cv_session
     assert image is not None
     without_close = image.copy()
     without_close[777:908, 729:1191] = 0
-    assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
-        without_close, "BattleResultFriendRequest", "friend_limit_reached"
+    assert cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
+        without_close,
+        "BattleResultFriendRequest",
+        "friend_limit_reached",
     )["found"]
-    assert not cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
-        without_close, "BattleResultFriendRequest", "friend_limit_close"
+    assert not cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
+        without_close,
+        "BattleResultFriendRequest",
+        "friend_limit_close",
     )["found"]
     without_limit = image.copy()
     without_limit[464:551, 768:1152] = 0
-    assert not cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
-        without_limit, "BattleResultFriendRequest", "friend_limit_reached"
+    assert not cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
+        without_limit,
+        "BattleResultFriendRequest",
+        "friend_limit_reached",
     )["found"]
-    assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
-        without_limit, "BattleResultFriendRequest", "friend_limit_close"
+    assert cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
+        without_limit,
+        "BattleResultFriendRequest",
+        "friend_limit_close",
     )["found"]
 
 
@@ -126,16 +173,21 @@ def test_five_star_ce_drop_template_hits_expected_loot_cells(cv_session):
 
 
 class TestDetectScreen:
-    @pytest.mark.parametrize("detect", [
-        {"template": "missing"},
-        {"templates": ["missing"]},
-        {"templateOptions": [{"template": "missing"}]},
-        {"requiredTemplates": [{"template": "missing"}]},
-    ])
+    @pytest.mark.parametrize(
+        "detect",
+        [
+            {"template": "missing"},
+            {"templates": ["missing"]},
+            {"templateOptions": [{"template": "missing"}]},
+            {"requiredTemplates": [{"template": "missing"}]},
+        ],
+    )
     def test_runtime_detection_reports_missing_template(self, cv_session, detect):
-        cv_session.settings.config = ({"screens": {"Battle": {"detect": detect}}})
+        cv_session.settings.config = {"screens": {"Battle": {"detect": detect}}}
         with pytest.raises(TemplateLoadError) as caught:
-            cv_screen._detect_screen(cv_session.settings, cv_session.store, _make_bgr_image(200, 200), ["Battle"])
+            cv_screen._detect_screen(
+                cv_session.settings, cv_session.store, _make_bgr_image(200, 200), ["Battle"]
+            )
         assert caught.value.response["errorCode"] == "template_load_failed"
         assert caught.value.response["templateKey"] == "missing"
 
@@ -144,20 +196,25 @@ class TestDetectScreen:
         cv_session.store.templates["battle"] = patch
         image = _make_bgr_image(200, 200)
         image[10:30, 10:30] = cv2.merge([patch, patch, patch])
-        cv_session.settings.config = ({"screens": {
-            "Main": {"detect": {"template": "missing"}},
-            "Battle": {"detect": {"template": "battle"}},
-        }})
+        cv_session.settings.config = {
+            "screens": {
+                "Main": {"detect": {"template": "missing"}},
+                "Battle": {"detect": {"template": "battle"}},
+            }
+        }
         result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image, ["Battle"])
         assert result["screen"] == "Battle"
         assert "error" not in result
 
     def test_unknown_when_config_empty(self, cv_session):
         img = _make_bgr_image(200, 200)
-        assert cv_screen._detect_screen(cv_session.settings, cv_session.store, img) == {"screen": "Unknown", "score": 0.0}
+        assert cv_screen._detect_screen(cv_session.settings, cv_session.store, img) == {
+            "screen": "Unknown",
+            "score": 0.0,
+        }
 
     def test_missing_template_raises_loading_error(self, cv_session):
-        cv_session.settings.config = ({
+        cv_session.settings.config = {
             "screens": {
                 "Foo": {
                     "detect": {
@@ -167,7 +224,7 @@ class TestDetectScreen:
                     }
                 }
             }
-        })
+        }
         img = _make_bgr_image(200, 200)
         with pytest.raises(TemplateLoadError, match="missing_template"):
             cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
@@ -179,7 +236,7 @@ class TestDetectScreen:
         img[10:30, 10:30] = patch_3ch
 
         cv_session.store.templates["tmpl_foo"] = patch.copy()
-        cv_session.settings.config = ({
+        cv_session.settings.config = {
             "screens": {
                 "Foo": {
                     "detect": {
@@ -189,7 +246,7 @@ class TestDetectScreen:
                     }
                 }
             }
-        })
+        }
         result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "Foo"
         assert result["score"] >= 0.8
@@ -206,7 +263,7 @@ class TestDetectScreen:
 
         cv_session.store.templates["exact"] = patch.copy()
         cv_session.store.templates["noisy"] = noisy_patch
-        cv_session.settings.config = ({
+        cv_session.settings.config = {
             "screens": {
                 "Noisy": {
                     "detect": {
@@ -223,7 +280,7 @@ class TestDetectScreen:
                     }
                 },
             }
-        })
+        }
         result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "Exact"
 
@@ -243,7 +300,7 @@ class TestDetectScreen:
 
         cv_session.store.templates["battle"] = exact.copy()
         cv_session.store.templates["attack"] = weaker
-        cv_session.settings.config = ({
+        cv_session.settings.config = {
             "screens": {
                 "Battle": {
                     "detect": {
@@ -261,7 +318,7 @@ class TestDetectScreen:
                     }
                 },
             }
-        })
+        }
 
         result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "Attack"
@@ -270,10 +327,7 @@ class TestDetectScreen:
         repo_root = Path(__file__).resolve().parents[3]
         templates_dir = repo_root / "src-tauri/resources/servers/cn/templates"
         cv_json = repo_root / "src-tauri/resources/servers/cn/cv.json"
-        screenshot = (
-            Path(__file__).parent
-            / "test_data/screenshots/battle_speed_1_cn.png"
-        )
+        screenshot = Path(__file__).parent / "test_data/screenshots/battle_speed_1_cn.png"
 
         cv_session.store.load_templates(str(templates_dir))
         cv_session.settings.load_config(str(cv_json))
@@ -284,7 +338,22 @@ class TestDetectScreen:
             img,
             cv2.resize(img, (2560, 1440), interpolation=cv2.INTER_CUBIC),
         ):
-            result = cv_screen._detect_screen(cv_session.settings, cv_session.store, frame, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
+            result = cv_screen._detect_screen(
+                cv_session.settings,
+                cv_session.store,
+                frame,
+                [
+                    "Battle",
+                    "Attack",
+                    "BattleResultBond",
+                    "BattleResultBondLevelUp",
+                    "BattleResultExp",
+                    "BattleResultExpLevelUp",
+                    "BattleResultMasterLevelUp",
+                    "BattleResultLoot",
+                    "BattleResultLootEvent",
+                ],
+            )
             assert result["screen"] == "Attack"
             assert result["score"] >= 0.30
 
@@ -299,20 +368,37 @@ class TestDetectScreen:
         cn_resources = repo_root / "src-tauri/resources/servers/cn"
         cv_session.store.load_templates(str(cn_resources / "templates"))
         cv_session.settings.load_config(str(cn_resources / "cv.json"))
-        assert not cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
-            speed_one, "Attack", "battle_speed_2"
+        assert not cv_elements._find_element_by_name(
+            cv_session.ocr_service,
+            cv_session.settings,
+            cv_session.store,
+            speed_one,
+            "Attack",
+            "battle_speed_2",
         )["found"]
-        assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
-            speed_one, "Attack", "battle_speed_1"
+        assert cv_elements._find_element_by_name(
+            cv_session.ocr_service,
+            cv_session.settings,
+            cv_session.store,
+            speed_one,
+            "Attack",
+            "battle_speed_1",
         )["found"]
 
         jp_resources = repo_root / "src-tauri/resources/servers/jp"
         cv_session.store.load_templates(str(jp_resources / "templates"))
         cv_session.settings.load_config(str(jp_resources / "cv.json"))
-        assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
-            speed_two, "Attack", "battle_speed_2"
+        assert cv_elements._find_element_by_name(
+            cv_session.ocr_service,
+            cv_session.settings,
+            cv_session.store,
+            speed_two,
+            "Attack",
+            "battle_speed_2",
         )["found"]
-        assert cv_screen._detect_screen(cv_session.settings, cv_session.store, speed_two)["screen"] == "Attack"
+        assert (
+            cv_screen._detect_screen(cv_session.settings, cv_session.store, speed_two)["screen"] == "Attack"
+        )
 
     @pytest.mark.parametrize(
         ("server", "screenshot_name", "level", "optimal_scale"),
@@ -324,7 +410,6 @@ class TestDetectScreen:
     def test_battle_speed_template_scale_is_best_across_resolutions(
         self, cv_session, server, screenshot_name, level, optimal_scale
     ):
-
 
         repo_root = Path(__file__).resolve().parents[3]
         resources = repo_root / "src-tauri/resources/servers" / server
@@ -381,7 +466,7 @@ class TestDetectScreen:
         light_only[:] = 0  # solid black, won't correlate with the patch
         cv_session.store.templates["light"] = light_only
         cv_session.store.templates["dark"] = patch.copy()
-        cv_session.settings.config = ({
+        cv_session.settings.config = {
             "screens": {
                 "FriendRequest": {
                     "detect": {
@@ -391,7 +476,7 @@ class TestDetectScreen:
                     }
                 }
             }
-        })
+        }
         result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "FriendRequest"
         assert result["score"] >= 0.8
@@ -412,7 +497,7 @@ class TestDetectScreen:
         img = _make_bgr_image(200, 200, bgr=(200, 200, 200))
         img[10:30, 10:30] = patch_3ch
 
-        cv_session.settings.config = ({
+        cv_session.settings.config = {
             "screens": {
                 "FriendRequest": {
                     "detect": {
@@ -422,7 +507,7 @@ class TestDetectScreen:
                     }
                 }
             }
-        })
+        }
         result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "Unknown"
 
@@ -437,7 +522,7 @@ class TestDetectScreen:
 
         cv_session.store.templates["left_anchor"] = first.copy()
         cv_session.store.templates["refresh_button"] = second.copy()
-        cv_session.settings.config = ({
+        cv_session.settings.config = {
             "screens": {
                 "SupportSelect": {
                     "detect": {
@@ -456,7 +541,7 @@ class TestDetectScreen:
                     }
                 }
             }
-        })
+        }
 
         result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "SupportSelect"
@@ -471,7 +556,7 @@ class TestDetectScreen:
 
         cv_session.store.templates["left_anchor"] = patch.copy()
         cv_session.store.templates["refresh_button"] = missing
-        cv_session.settings.config = ({
+        cv_session.settings.config = {
             "screens": {
                 "SupportSelect": {
                     "detect": {
@@ -490,7 +575,7 @@ class TestDetectScreen:
                     }
                 }
             }
-        })
+        }
 
         result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "Unknown"
@@ -504,7 +589,7 @@ class TestDetectScreen:
         img[10:30, 10:30] = patch_3ch
 
         cv_session.store.templates["legacy"] = patch.copy()
-        cv_session.settings.config = ({
+        cv_session.settings.config = {
             "screens": {
                 "Legacy": {
                     "detect": {
@@ -514,7 +599,7 @@ class TestDetectScreen:
                     }
                 }
             }
-        })
+        }
         result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "Legacy"
         assert result["score"] >= 0.8
@@ -547,39 +632,39 @@ class TestDetectScreen:
         shared_path = tmp_path / "shared.json"
         server_path = tmp_path / "server.json"
         shared_path.write_text(
-            json.dumps({
-                "screens": {
-                    "SupportSelect": {
-                        "detect": {
-                            "requiredTemplates": [
-                                {
-                                    "template": "shared/screen_support_select",
-                                    "region": {"x": 0, "y": 0, "w": 0.045, "h": 0.233},
-                                    "threshold": 0.75,
-                                }
-                            ]
+            json.dumps(
+                {
+                    "screens": {
+                        "SupportSelect": {
+                            "detect": {
+                                "requiredTemplates": [
+                                    {
+                                        "template": "shared/screen_support_select",
+                                        "region": {"x": 0, "y": 0, "w": 0.045, "h": 0.233},
+                                        "threshold": 0.75,
+                                    }
+                                ]
+                            }
                         }
                     }
                 }
-            }),
+            ),
             encoding="utf-8",
         )
         server_path.write_text(
-            json.dumps({
-                "screens": {
-                    "SupportSelect": {
-                        "variants": {
-                            "main": {
-                                "elements": {
-                                    "support_scroll_end": {
-                                        "template": "support_scroll_end"
-                                    }
+            json.dumps(
+                {
+                    "screens": {
+                        "SupportSelect": {
+                            "variants": {
+                                "main": {
+                                    "elements": {"support_scroll_end": {"template": "support_scroll_end"}}
                                 }
                             }
                         }
                     }
                 }
-            }),
+            ),
             encoding="utf-8",
         )
 
@@ -594,24 +679,14 @@ class TestDetectScreen:
         """The dark-skin friend-request template must ship in the CN
         templates dir and be referenced in cn/cv.json — otherwise the
         dark prompt slips through and the runner stops tapping skip."""
-        repo_root = os.path.normpath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "..")
-        )
-        cn_templates = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "cn", "templates"
-        )
-        cn_cv_json = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "cn", "cv.json"
-        )
+        repo_root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        cn_templates = os.path.join(repo_root, "src-tauri", "resources", "servers", "cn", "templates")
+        cn_cv_json = os.path.join(repo_root, "src-tauri", "resources", "servers", "cn", "cv.json")
         if not (os.path.isdir(cn_templates) and os.path.isfile(cn_cv_json)):
             pytest.skip("CN server resources not available in this checkout")
 
-        light_path = os.path.join(
-            cn_templates, "battle-result/text_battle_result_friend_request.png"
-        )
-        dark_path = os.path.join(
-            cn_templates, "battle-result/text_battle_result_friend_request_dark.png"
-        )
+        light_path = os.path.join(cn_templates, "battle-result/text_battle_result_friend_request.png")
+        dark_path = os.path.join(cn_templates, "battle-result/text_battle_result_friend_request_dark.png")
         assert os.path.isfile(light_path), light_path
         assert os.path.isfile(dark_path), dark_path
 
@@ -626,22 +701,14 @@ class TestDetectScreen:
     def test_battle_result_bond_level_up_template_is_bundled(self, server):
         """Bond level-up overlays hide the normal bond label, so each
         server must ship a separate screen with its own search region."""
-        repo_root = os.path.normpath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "..")
-        )
-        templates_dir = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", server, "templates"
-        )
-        cv_json = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", server, "cv.json"
-        )
+        repo_root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        templates_dir = os.path.join(repo_root, "src-tauri", "resources", "servers", server, "templates")
+        cv_json = os.path.join(repo_root, "src-tauri", "resources", "servers", server, "cv.json")
         if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json)):
             pytest.skip(f"{server} server resources not available in this checkout")
 
         normal_path = os.path.join(templates_dir, "battle-result/text_battle_result_bond.png")
-        level_up_path = os.path.join(
-            templates_dir, "battle-result/text_battle_result_bond_level_up.png"
-        )
+        level_up_path = os.path.join(templates_dir, "battle-result/text_battle_result_bond_level_up.png")
         assert os.path.isfile(normal_path), normal_path
         assert os.path.isfile(level_up_path), level_up_path
 
@@ -652,9 +719,7 @@ class TestDetectScreen:
         assert "battle-result/text_battle_result_bond" in bond_keys
 
         level_up_detect = cfg["screens"]["BattleResultBondLevelUp"]["detect"]
-        level_up_keys = level_up_detect.get("templates") or [
-            level_up_detect.get("template")
-        ]
+        level_up_keys = level_up_detect.get("templates") or [level_up_detect.get("template")]
         assert "battle-result/text_battle_result_bond_level_up" in level_up_keys
         assert level_up_detect["priority"] > 0
 
@@ -668,21 +733,13 @@ class TestDetectScreen:
     def test_battle_result_bond_level_up_read_config_is_bundled(
         self, server, expected_keyword, expected_name_field, expected_anchor_threshold
     ):
-        repo_root = os.path.normpath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "..")
-        )
-        templates_dir = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", server, "templates"
-        )
-        cv_json = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", server, "cv.json"
-        )
+        repo_root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        templates_dir = os.path.join(repo_root, "src-tauri", "resources", "servers", server, "templates")
+        cv_json = os.path.join(repo_root, "src-tauri", "resources", "servers", server, "cv.json")
         if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json)):
             pytest.skip(f"{server} server resources not available in this checkout")
 
-        anchor_path = os.path.join(
-            templates_dir, "battle-result/text_battle_result_bond_level_up_anchor.png"
-        )
+        anchor_path = os.path.join(templates_dir, "battle-result/text_battle_result_bond_level_up_anchor.png")
         assert os.path.isfile(anchor_path), anchor_path
 
         with open(cv_json, "r", encoding="utf-8") as f:
@@ -713,8 +770,10 @@ class TestDetectScreen:
         resources = Path(__file__).resolve().parents[3] / "src-tauri/resources/servers/cn"
         cv_session.store.load_templates(str(resources / "templates"))
         cv_session.settings.load_config(str(resources / "cv.json"))
-        screenshot = Path(__file__).with_name("test_data") / "screenshots" / (
-            f"battle_result_bond_level_up_cn_level_{expected_level}.jpg"
+        screenshot = (
+            Path(__file__).with_name("test_data")
+            / "screenshots"
+            / (f"battle_result_bond_level_up_cn_level_{expected_level}.jpg")
         )
         image = cv2.imread(str(screenshot))
         assert image is not None
@@ -724,10 +783,20 @@ class TestDetectScreen:
             cv_bond, "_ocr_region", lambda _ocr_service, _img, _region: {"fragments": [], "fullText": ""}
         )
 
-        detected = cv_screen._detect_screen(cv_session.settings, cv_session.store,
-            image, ["Battle", "BattleResultBond", "BattleResultBondLevelUp"]
+        detected = cv_screen._detect_screen(
+            cv_session.settings,
+            cv_session.store,
+            image,
+            ["Battle", "BattleResultBond", "BattleResultBondLevelUp"],
         )
-        result = cv_bond._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, image, debug=True)
+        result = cv_bond._read_bond_level_up(
+            cv_session.catalogs,
+            cv_session.ocr_service,
+            cv_session.settings,
+            cv_session.store,
+            image,
+            debug=True,
+        )
 
         assert detected["screen"] == "BattleResultBondLevelUp"
         assert result["ok"] is True, result.get("diagnostics")
@@ -748,7 +817,7 @@ class TestDetectScreen:
             template = cv_session.store.get_template(f"digit/digit_{digit}")
             glyph = cv2.resize(template, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
             h, w = glyph.shape[:2]
-            image[y:y + h, x:x + w] = cv2.cvtColor(glyph, cv2.COLOR_GRAY2BGR)
+            image[y : y + h, x : x + w] = cv2.cvtColor(glyph, cv2.COLOR_GRAY2BGR)
             x += w + 8
         if width != 1920:
             image = cv2.resize(image, (width, width * 9 // 16), interpolation=cv2.INTER_CUBIC)
@@ -794,21 +863,11 @@ class TestDetectScreen:
     def test_battle_result_bond_level_up_reader_real_captures(
         self, cv_session, server, screenshot_rel, expected_level, expected_name
     ):
-        repo_root = os.path.normpath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "..")
-        )
-        templates_dir = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", server, "templates"
-        )
-        cv_json = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", server, "cv.json"
-        )
+        repo_root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        templates_dir = os.path.join(repo_root, "src-tauri", "resources", "servers", server, "templates")
+        cv_json = os.path.join(repo_root, "src-tauri", "resources", "servers", server, "cv.json")
         screenshot = os.path.join(os.path.dirname(__file__), *screenshot_rel)
-        if not (
-            os.path.isdir(templates_dir)
-            and os.path.isfile(cv_json)
-            and os.path.isfile(screenshot)
-        ):
+        if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json) and os.path.isfile(screenshot)):
             pytest.skip(f"{server} resources or bond-level screenshot not available")
 
         cv_session.store.load_templates(templates_dir)
@@ -818,7 +877,14 @@ class TestDetectScreen:
         img = cv2.imread(screenshot)
         assert img is not None
 
-        result = cv_bond._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, img, debug=True)
+        result = cv_bond._read_bond_level_up(
+            cv_session.catalogs,
+            cv_session.ocr_service,
+            cv_session.settings,
+            cv_session.store,
+            img,
+            debug=True,
+        )
         assert result["ok"] is True, result.get("diagnostics")
         assert result["bondLevelAfter"] == expected_level
         assert result["servantNameMatched"] == expected_name
@@ -832,27 +898,19 @@ class TestDetectScreen:
         Keep accepting a softened level-up overlay while proving that an
         ordinary bond result still cannot clear the relaxed anchor threshold.
         """
-        repo_root = os.path.normpath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "..")
-        )
-        templates_dir = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "cn", "templates"
-        )
-        cv_json = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "cn", "cv.json"
-        )
+        repo_root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        templates_dir = os.path.join(repo_root, "src-tauri", "resources", "servers", "cn", "templates")
+        cv_json = os.path.join(repo_root, "src-tauri", "resources", "servers", "cn", "cv.json")
         screenshots_dir = os.path.join(os.path.dirname(__file__), "test_data", "screenshots")
         level_up_path = os.path.join(screenshots_dir, "battle_result_bond_level_up_cn.jpg")
         normal_bond_path = os.path.join(screenshots_dir, "battle_result_bond.png")
         if not all(
-            os.path.exists(path)
-            for path in (templates_dir, cv_json, level_up_path, normal_bond_path)
+            os.path.exists(path) for path in (templates_dir, cv_json, level_up_path, normal_bond_path)
         ):
             pytest.skip("CN production resources or bond-result fixtures not available")
 
         cv_session.store.load_templates(templates_dir)
         cv_session.settings.load_config(cv_json)
-
 
         monkeypatch.setattr(
             cv_bond,
@@ -863,11 +921,18 @@ class TestDetectScreen:
         assert level_up is not None
         softened = cv2.GaussianBlur(level_up, (7, 7), 0)
 
-        result = cv_bond._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, softened, debug=True)
+        result = cv_bond._read_bond_level_up(
+            cv_session.catalogs,
+            cv_session.ocr_service,
+            cv_session.settings,
+            cv_session.store,
+            softened,
+            debug=True,
+        )
 
-        anchor_threshold = cv_session.settings.config["screens"]["BattleResultBondLevelUp"]["read"][
-            "anchor"
-        ]["threshold"]
+        anchor_threshold = cv_session.settings.config["screens"]["BattleResultBondLevelUp"]["read"]["anchor"][
+            "threshold"
+        ]
         assert result["ok"] is True, result.get("diagnostics")
         assert result["bondLevelAfter"] == 6
         assert anchor_threshold <= result["confidence"]["anchor"] < 0.9
@@ -875,32 +940,29 @@ class TestDetectScreen:
 
         normal_bond = cv2.imread(normal_bond_path)
         assert normal_bond is not None
-        normal_result = cv_bond._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, normal_bond, debug=True)
+        normal_result = cv_bond._read_bond_level_up(
+            cv_session.catalogs,
+            cv_session.ocr_service,
+            cv_session.settings,
+            cv_session.store,
+            normal_bond,
+            debug=True,
+        )
         assert normal_result["ok"] is False
         assert normal_result["reason"] == "anchor_not_found"
 
     def test_bond_level_reader_keeps_level_when_servant_ocr_is_not_ready(self, cv_session, monkeypatch):
         """Delayed coin-row reveal must not discard a correctly read level."""
-        repo_root = os.path.normpath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "..")
-        )
-        templates_dir = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "cn", "templates"
-        )
-        cv_json = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "cn", "cv.json"
-        )
+        repo_root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        templates_dir = os.path.join(repo_root, "src-tauri", "resources", "servers", "cn", "templates")
+        cv_json = os.path.join(repo_root, "src-tauri", "resources", "servers", "cn", "cv.json")
         screenshot = os.path.join(
             os.path.dirname(__file__),
             "test_data",
             "screenshots",
             "battle_result_bond_level_up_cn_level_6.png",
         )
-        if not (
-            os.path.isdir(templates_dir)
-            and os.path.isfile(cv_json)
-            and os.path.isfile(screenshot)
-        ):
+        if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json) and os.path.isfile(screenshot)):
             pytest.skip("CN production resources or fixture not available")
 
         cv_session.store.load_templates(templates_dir)
@@ -913,7 +975,14 @@ class TestDetectScreen:
             lambda _ocr_service, _img, _region: {"fragments": [], "fullText": ""},
         )
 
-        result = cv_bond._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, img, debug=True)
+        result = cv_bond._read_bond_level_up(
+            cv_session.catalogs,
+            cv_session.ocr_service,
+            cv_session.settings,
+            cv_session.store,
+            img,
+            debug=True,
+        )
 
         assert result["ok"] is True, result.get("diagnostics")
         assert result["bondLevelAfter"] == 6
@@ -927,30 +996,18 @@ class TestDetectScreen:
             "battle_result_bond_level_up_cn_multi_level.png",
         ],
     )
-    def test_cn_battle_result_bond_level_up_detects_real_capture(
-        self, cv_session, screenshot_name
-    ):
+    def test_cn_battle_result_bond_level_up_detects_real_capture(self, cv_session, screenshot_name):
         """Both compact and multi-level overlays must beat the battle HUD."""
-        repo_root = os.path.normpath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "..")
-        )
-        templates_dir = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "cn", "templates"
-        )
-        cv_json = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "cn", "cv.json"
-        )
+        repo_root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        templates_dir = os.path.join(repo_root, "src-tauri", "resources", "servers", "cn", "templates")
+        cv_json = os.path.join(repo_root, "src-tauri", "resources", "servers", "cn", "cv.json")
         screenshot = os.path.join(
             os.path.dirname(__file__),
             "test_data",
             "screenshots",
             screenshot_name,
         )
-        if not (
-            os.path.isdir(templates_dir)
-            and os.path.isfile(cv_json)
-            and os.path.isfile(screenshot)
-        ):
+        if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json) and os.path.isfile(screenshot)):
             pytest.skip("CN production resources or fixture not available")
 
         cv_session.store.load_templates(templates_dir)
@@ -958,33 +1015,38 @@ class TestDetectScreen:
         img = cv2.imread(screenshot)
         assert img is not None
 
-        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
+        result = cv_screen._detect_screen(
+            cv_session.settings,
+            cv_session.store,
+            img,
+            [
+                "Battle",
+                "Attack",
+                "BattleResultBond",
+                "BattleResultBondLevelUp",
+                "BattleResultExp",
+                "BattleResultExpLevelUp",
+                "BattleResultMasterLevelUp",
+                "BattleResultLoot",
+                "BattleResultLootEvent",
+            ],
+        )
         assert result["screen"] == "BattleResultBondLevelUp"
         assert result["score"] >= 0.85
 
     def test_jp_battle_result_bond_level_up_detects_real_capture(self, cv_session):
         """JP bond level-up text sits higher than CN, while the battle HUD
         remains visible; the dedicated result screen must still win."""
-        repo_root = os.path.normpath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "..")
-        )
-        templates_dir = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "jp", "templates"
-        )
-        cv_json = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "jp", "cv.json"
-        )
+        repo_root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        templates_dir = os.path.join(repo_root, "src-tauri", "resources", "servers", "jp", "templates")
+        cv_json = os.path.join(repo_root, "src-tauri", "resources", "servers", "jp", "cv.json")
         screenshot = os.path.join(
             os.path.dirname(__file__),
             "test_data",
             "screenshots",
             "battle_result_bond_level_up_jp_level_2_spartacus.png",
         )
-        if not (
-            os.path.isdir(templates_dir)
-            and os.path.isfile(cv_json)
-            and os.path.isfile(screenshot)
-        ):
+        if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json) and os.path.isfile(screenshot)):
             pytest.skip("JP production resources or fixture not available")
 
         cv_session.store.load_templates(templates_dir)
@@ -999,26 +1061,16 @@ class TestDetectScreen:
     def test_cn_battle_result_exp_level_up_detects_real_capture(self, cv_session):
         """The EXP level-up overlay leaves the battle HUD visible, so the
         dedicated result screen must beat the base Battle screen."""
-        repo_root = os.path.normpath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "..")
-        )
-        templates_dir = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "cn", "templates"
-        )
-        cv_json = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "cn", "cv.json"
-        )
+        repo_root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        templates_dir = os.path.join(repo_root, "src-tauri", "resources", "servers", "cn", "templates")
+        cv_json = os.path.join(repo_root, "src-tauri", "resources", "servers", "cn", "cv.json")
         screenshot = os.path.join(
             os.path.dirname(__file__),
             "test_data",
             "screenshots",
             "battle_result_exp_level_up_cn.png",
         )
-        if not (
-            os.path.isdir(templates_dir)
-            and os.path.isfile(cv_json)
-            and os.path.isfile(screenshot)
-        ):
+        if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json) and os.path.isfile(screenshot)):
             pytest.skip("CN production resources or fixture not available")
 
         cv_session.store.load_templates(templates_dir)
@@ -1026,33 +1078,38 @@ class TestDetectScreen:
         img = cv2.imread(screenshot)
         assert img is not None
 
-        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
+        result = cv_screen._detect_screen(
+            cv_session.settings,
+            cv_session.store,
+            img,
+            [
+                "Battle",
+                "Attack",
+                "BattleResultBond",
+                "BattleResultBondLevelUp",
+                "BattleResultExp",
+                "BattleResultExpLevelUp",
+                "BattleResultMasterLevelUp",
+                "BattleResultLoot",
+                "BattleResultLootEvent",
+            ],
+        )
         assert result["screen"] == "BattleResultExpLevelUp"
         assert result["score"] >= 0.85
 
     def test_jp_battle_result_master_level_up_detects_real_capture(self, cv_session):
         """The JP master-level template comes from a 1920-wide capture and
         must detect at both its native size and a 2560-wide stream."""
-        repo_root = os.path.normpath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "..")
-        )
-        templates_dir = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "jp", "templates"
-        )
-        cv_json = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "jp", "cv.json"
-        )
+        repo_root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        templates_dir = os.path.join(repo_root, "src-tauri", "resources", "servers", "jp", "templates")
+        cv_json = os.path.join(repo_root, "src-tauri", "resources", "servers", "jp", "cv.json")
         screenshot = os.path.join(
             os.path.dirname(__file__),
             "test_data",
             "screenshots",
             "battle_result_master_level_up_jp.png",
         )
-        if not (
-            os.path.isdir(templates_dir)
-            and os.path.isfile(cv_json)
-            and os.path.isfile(screenshot)
-        ):
+        if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json) and os.path.isfile(screenshot)):
             pytest.skip("JP production resources or fixture not available")
 
         cv_session.store.load_templates(templates_dir)
@@ -1074,26 +1131,16 @@ class TestDetectScreen:
         It uses a different label position, so it has its own CV screen and
         Rust maps that screen back to the normal BattleResultLoot handler.
         """
-        repo_root = os.path.normpath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "..")
-        )
-        templates_dir = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "cn", "templates"
-        )
-        cv_json = os.path.join(
-            repo_root, "src-tauri", "resources", "servers", "cn", "cv.json"
-        )
+        repo_root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        templates_dir = os.path.join(repo_root, "src-tauri", "resources", "servers", "cn", "templates")
+        cv_json = os.path.join(repo_root, "src-tauri", "resources", "servers", "cn", "cv.json")
         screenshot = os.path.join(
             os.path.dirname(__file__),
             "test_data",
             "screenshots",
             "battle_result_loot_event_cn.png",
         )
-        if not (
-            os.path.isdir(templates_dir)
-            and os.path.isfile(cv_json)
-            and os.path.isfile(screenshot)
-        ):
+        if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json) and os.path.isfile(screenshot)):
             pytest.skip("CN production resources or loot-event fixture not available")
 
         cv_session.store.load_templates(templates_dir)
@@ -1105,35 +1152,33 @@ class TestDetectScreen:
             img,
             cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA),
         ):
-            result = cv_screen._detect_screen(cv_session.settings, cv_session.store, frame, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
+            result = cv_screen._detect_screen(
+                cv_session.settings,
+                cv_session.store,
+                frame,
+                [
+                    "Battle",
+                    "Attack",
+                    "BattleResultBond",
+                    "BattleResultBondLevelUp",
+                    "BattleResultExp",
+                    "BattleResultExpLevelUp",
+                    "BattleResultMasterLevelUp",
+                    "BattleResultLoot",
+                    "BattleResultLootEvent",
+                ],
+            )
             assert result["screen"] == "BattleResultLootEvent"
             assert result["score"] >= 0.85
 
     def test_jp_battle_result_loot_event_detects_real_capture(self, cv_session):
         """JP event rewards use a localized label and search region."""
         repo_root = Path(__file__).resolve().parents[3]
-        templates_dir = (
-            repo_root
-            / "src-tauri"
-            / "resources"
-            / "servers"
-            / "jp"
-            / "templates"
-        )
-        cv_json = (
-            repo_root
-            / "src-tauri"
-            / "resources"
-            / "servers"
-            / "jp"
-            / "cv.json"
-        )
+        templates_dir = repo_root / "src-tauri" / "resources" / "servers" / "jp" / "templates"
+        cv_json = repo_root / "src-tauri" / "resources" / "servers" / "jp" / "cv.json"
         template = templates_dir / "battle-result/text_battle_result_loot_event.png"
         screenshot = (
-            Path(__file__).resolve().parent
-            / "test_data"
-            / "screenshots"
-            / "battle_result_loot_event_jp.png"
+            Path(__file__).resolve().parent / "test_data" / "screenshots" / "battle_result_loot_event_jp.png"
         )
 
         assert template.is_file(), template

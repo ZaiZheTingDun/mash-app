@@ -13,10 +13,9 @@ import av
 import cv2
 import numpy as np
 import pytest
-
-from mash_cv import cv
 from mash_cv import stream as stream_module
 from mash_cv import stream_startup
+from mash_cv.protocol import repl
 from mash_cv.stream import ScrcpyStream, _adb_base, _is_tcp_serial
 
 
@@ -340,7 +339,9 @@ def test_control_startup_failure_retries_video_only(cv_session, monkeypatch, tmp
     monkeypatch.setattr(stream_module, "ScrcpyStream", FakeScrcpyStream)
     monkeypatch.setattr(stream_startup, "_log_device_diagnostics", lambda *args: None)
     monkeypatch.setattr(cv_session.frames, "stream", None)
-    result = cv_session.frames.start_stream({"jarPath": str(jar), "serial": "device", "displayId": 2, "control": True})
+    result = cv_session.frames.start_stream(
+        {"jarPath": str(jar), "serial": "device", "displayId": 2, "control": True}
+    )
     assert result == {"ok": True, "width": 1920, "height": 1080, "displayId": 2, "control": None}
     assert [attempt["control"] for attempt in attempts] == [True, False]
     assert all(attempt["display_id"] == 2 and attempt["serial"] == "device" for attempt in attempts)
@@ -348,7 +349,9 @@ def test_control_startup_failure_retries_video_only(cv_session, monkeypatch, tmp
 
 
 @pytest.mark.parametrize("retry", [False, True])
-def test_repl_waits_for_retry_decision_before_starting_again(cv_session, monkeypatch, tmp_path, capsys, retry):
+def test_repl_waits_for_retry_decision_before_starting_again(
+    cv_session, monkeypatch, tmp_path, capsys, retry
+):
     attempts = []
     stopped = []
 
@@ -372,8 +375,14 @@ def test_repl_waits_for_retry_decision_before_starting_again(cv_session, monkeyp
     jar = tmp_path / "server.jar"
     jar.touch()
     commands = [
-        {"id": 1, "cmd": "start_stream", "jarPath": str(jar), "serial": "device",
-         "control": True, "confirmRetry": True},
+        {
+            "id": 1,
+            "cmd": "start_stream",
+            "jarPath": str(jar),
+            "serial": "device",
+            "control": True,
+            "confirmRetry": True,
+        },
         {"id": 1, "retry": retry},
         {"id": 2, "cmd": "ping"},
     ]
@@ -383,7 +392,7 @@ def test_repl_waits_for_retry_decision_before_starting_again(cv_session, monkeyp
     monkeypatch.setattr(stream_startup, "_log_device_diagnostics", lambda *args: None)
     monkeypatch.setattr(cv_session.frames, "stream", None)
 
-    cv._main_repl(cv_session)
+    repl._main_repl(cv_session)
 
     pending, result, ping = map(json.loads, capsys.readouterr().out.splitlines())
     assert pending == {"id": 1, "retryReady": True}
@@ -396,7 +405,9 @@ def test_repl_waits_for_retry_decision_before_starting_again(cv_session, monkeyp
 
 
 @pytest.mark.parametrize("failure", ["push", "crash", "permission"])
-def test_startup_retry_preserves_device_and_reports_actual_failure(cv_session, monkeypatch, tmp_path, capsys, failure):
+def test_startup_retry_preserves_device_and_reports_actual_failure(
+    cv_session, monkeypatch, tmp_path, capsys, failure
+):
     attempts = []
     stopped = []
     diagnostics = []
@@ -439,8 +450,16 @@ def test_startup_retry_preserves_device_and_reports_actual_failure(cv_session, m
         raise OSError("diagnostic unavailable")
 
     monkeypatch.setattr(stream_startup, "_log_device_diagnostics", collect_diagnostics)
-    result = cv_session.frames.start_stream({"jarPath": str(jar), "serial": "emulator-5554", "displayId": 2,
-                               "control": True, "emulatorName": "MuMu", "mashVersion": "0.0.1"})
+    result = cv_session.frames.start_stream(
+        {
+            "jarPath": str(jar),
+            "serial": "emulator-5554",
+            "displayId": 2,
+            "control": True,
+            "emulatorName": "MuMu",
+            "mashVersion": "0.0.1",
+        }
+    )
     logs = capsys.readouterr().err
     assert attempts == [("emulator-5554", 2, True)] * (1 if failure == "permission" else 2)
     assert diagnostics == [("emulator-5554", "MuMu", "0.0.1", failure == "crash")]
@@ -463,11 +482,20 @@ def test_startup_retry_preserves_device_and_reports_actual_failure(cv_session, m
 
 @pytest.mark.parametrize(
     ("first_failure", "exit_during_probe"),
-    [("video_handshake", "decoder"), ("video_handshake", "server"),
-     ("adb_push", "server"), ("video_handshake", None)],
+    [
+        ("video_handshake", "decoder"),
+        ("video_handshake", "server"),
+        ("adb_push", "server"),
+        ("video_handshake", None),
+    ],
 )
-def test_retry_checks_stream_liveness_after_diagnostics(cv_session,
-    monkeypatch, tmp_path, capsys, first_failure, exit_during_probe,
+def test_retry_checks_stream_liveness_after_diagnostics(
+    cv_session,
+    monkeypatch,
+    tmp_path,
+    capsys,
+    first_failure,
+    exit_during_probe,
 ):
     attempts = []
     stopped = []
@@ -551,15 +579,20 @@ def test_failure_diagnostics_include_android_version_emulator_and_matching_crash
             output = "device"
         elif "shell" in args:
             assert "wm size -d 2" in args[-1]
-            output = ("ro.build.version.release=16\nro.build.version.sdk=36\n"
-                      "ro.product.manufacturer=BlueStacks\nPhysical size: 1080x1920")
+            output = (
+                "ro.build.version.release=16\nro.build.version.sdk=36\n"
+                "ro.product.manufacturer=BlueStacks\nPhysical size: 1080x1920"
+            )
         else:
             assert "logcat" in args and "crash" in args
             entries = [
                 ("100  100 F AndroidRuntime", "FATAL EXCEPTION: unrelated"),
                 ("200  200 F AndroidRuntime", "FATAL EXCEPTION: main"),
                 ("100  100 F AndroidRuntime", "Process: unrelated.app, PID: 100"),
-                ("100  100 F AndroidRuntime", "java.lang.IllegalStateException: SurfaceFlinger did not reply"),
+                (
+                    "100  100 F AndroidRuntime",
+                    "java.lang.IllegalStateException: SurfaceFlinger did not reply",
+                ),
                 ("100  100 F AndroidRuntime", "at com.genymobile.scrcpy.Server.main(Unrelated.java:9)"),
                 ("200  200 F AndroidRuntime", "Process: app_process, PID: 200"),
                 ("200  200 F AndroidRuntime", "at com.genymobile.scrcpy.Server.main(Server.java:1)"),
@@ -573,14 +606,18 @@ def test_failure_diagnostics_include_android_version_emulator_and_matching_crash
                 ("400  400 F DEBUG", "Cmdline: /vendor/bin/hw/android.hardware.media.c2@1.2-service"),
                 ("400  400 F DEBUG", "media service tombstone"),
             ]
-            output = "\n".join(
-                f"12-05 11:10:09.000 {reporter}: {message}" for reporter, message in entries
-            )
+            output = "\n".join(f"12-05 11:10:09.000 {reporter}: {message}" for reporter, message in entries)
         return subprocess.CompletedProcess(args, 0, output, "")
 
     monkeypatch.setattr(stream_module, "_run_adb", adb)
-    options = {"adb_path": "bundled-adb", "serial": "device", "display_id": 2,
-               "max_size": 1920, "bit_rate": 12_000_000, "max_fps": 15}
+    options = {
+        "adb_path": "bundled-adb",
+        "serial": "device",
+        "display_id": 2,
+        "max_size": 1920,
+        "bit_rate": 12_000_000,
+        "max_fps": 15,
+    }
     stream_startup._log_device_diagnostics(options, None, "0.0.1", True)
     logs = capsys.readouterr().err
     assert all(args[:3] == ["bundled-adb", "-s", "device"] for args in calls[2:])
@@ -596,9 +633,15 @@ def test_failure_diagnostics_include_android_version_emulator_and_matching_crash
 def test_fragmented_startup_metadata_cannot_exceed_attempt_deadline(monkeypatch, segments):
     now = 0.0
     payload = b"Android".ljust(64, b"\0") + struct.pack(">4sII", b"h264", 1920, 1080)
-    chunks = [payload[:64], payload[64:]] if len(segments) == 2 else [
-        payload[:32], payload[32:64], payload[64:],
-    ]
+    chunks = (
+        [payload[:64], payload[64:]]
+        if len(segments) == 2
+        else [
+            payload[:32],
+            payload[32:64],
+            payload[64:],
+        ]
+    )
 
     class SlowSocket:
         def settimeout(self, timeout):

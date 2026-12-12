@@ -1,13 +1,14 @@
+import os
+
+import cv2
 import mash_cv.battle.cards as cv_cards
 import mash_cv.battle.faces as cv_faces
 import mash_cv.core.geometry as cv_geometry
 import mash_cv.core.matching as cv_matching
 import mash_cv.detection.elements as cv_elements
-import os
-import cv2
 import pytest
-
 from mash_cv.core.templates import TemplateLoadError
+
 from .cv_helpers import (
     _PROD_CN_TEMPLATES_DIR,
     _PROD_SERVANTS_DIR,
@@ -17,6 +18,7 @@ from .cv_helpers import (
     _gradient_patch,
     _make_bgr_image,
 )
+
 
 @pytest.mark.parametrize(
     "template_key",
@@ -32,27 +34,20 @@ from .cv_helpers import (
 def test_command_card_stun_templates_mark_only_the_matching_slot(cv_session, template_key, size):
     """Shared unable-to-act templates work at both reference resolutions."""
 
-
-    shared_templates = os.path.join(
-        _REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates"
-    )
+    shared_templates = os.path.join(_REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates")
     assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
     assert template_key in cv_session.store.templates
 
     cv_session.store.load_templates(_PROD_TEMPLATES_DIR, append=True)
     width, height = size
     img = _make_bgr_image(width, height)
-    slot_px = cv_geometry._slot_to_pixels(
-        cv_cards.DEFAULT_COMMAND_CARD_SLOTS[2], width, height
-    )
+    slot_px = cv_geometry._slot_to_pixels(cv_cards.DEFAULT_COMMAND_CARD_SLOTS[2], width, height)
     bbox = cv_cards._command_card_stun_region_bbox(slot_px, width, height)
     x, y, region_w, region_h = bbox
     tmpl = cv_session.store.scale_static_template_for_image(
         cv_session.store.templates[template_key], img, template_key
     )
-    template_scale = cv_matching.COMMAND_CARD_STATUS_TEMPLATE_SCALES.get(
-        template_key, 1.0
-    )
+    template_scale = cv_matching.COMMAND_CARD_STATUS_TEMPLATE_SCALES.get(template_key, 1.0)
     if template_scale != 1.0:
         tmpl = cv2.resize(
             tmpl,
@@ -66,12 +61,10 @@ def test_command_card_stun_templates_mark_only_the_matching_slot(cv_session, tem
     assert tmpl_w <= region_w and tmpl_h <= region_h
     left = x + (region_w - tmpl_w) // 2
     top = y + (region_h - tmpl_h) // 2
-    img[top : top + tmpl_h, left : left + tmpl_w] = cv2.cvtColor(
-        tmpl, cv2.COLOR_GRAY2BGR
-    )
+    img[top : top + tmpl_h, left : left + tmpl_w] = cv2.cvtColor(tmpl, cv2.COLOR_GRAY2BGR)
 
-    result = cv_cards._find_command_cards(cv_session.store,
-        img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None
+    result = cv_cards._find_command_cards(
+        cv_session.store, img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None
     )
 
     assert [card["isStunned"] for card in result["cards"]] == [
@@ -87,35 +80,37 @@ def test_command_cards_fail_when_required_color_templates_are_unavailable(cv_ses
     cv_session.store.load_templates(_PROD_TEMPLATES_DIR)
     img = _make_bgr_image(2560, 1440)
     with pytest.raises(TemplateLoadError, match="shared/battle/command_icon_"):
-        cv_cards._find_command_cards(cv_session.store, img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None)
+        cv_cards._find_command_cards(
+            cv_session.store, img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None
+        )
 
 
 def test_command_cards_fail_when_required_status_templates_are_unavailable(cv_session):
 
-
     cv_session.store.load_templates(_PROD_TEMPLATES_DIR)
     cv_session.store.load_templates(
         os.path.join(_REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates"),
-        append=True, key_prefix="shared",
+        append=True,
+        key_prefix="shared",
     )
     cv_cards._ensure_icon_color_sigs(cv_session.store)
     for key in cv_cards.COMMAND_CARD_STUN_TEMPLATE_KEYS:
         cv_session.store.templates.pop(key, None)
     cv_session.store.template_dirs.clear()
     with pytest.raises(TemplateLoadError, match="shared/battle"):
-        cv_cards._find_command_cards(cv_session.store,
-            _make_bgr_image(2560, 1440), list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None
+        cv_cards._find_command_cards(
+            cv_session.store, _make_bgr_image(2560, 1440), list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None
         )
 
 
 def test_stunned_command_cards_skip_servant_identification(cv_session, monkeypatch, tmp_path):
     """Unable-to-act cards do not need an owner and must not trigger retries."""
 
-
     cv_session.store.load_templates(_PROD_TEMPLATES_DIR, append=True)
     cv_session.store.load_templates(
         os.path.join(_REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates"),
-        append=True, key_prefix="shared",
+        append=True,
+        key_prefix="shared",
     )
     img = _make_bgr_image(1920, 1080)
     identified_slots = []
@@ -132,7 +127,8 @@ def test_stunned_command_cards_skip_servant_identification(cv_session, monkeypat
 
     monkeypatch.setattr(cv_cards, "_identify_servant_in_slot", identify)
 
-    result = cv_cards._find_command_cards(cv_session.store,
+    result = cv_cards._find_command_cards(
+        cv_session.store,
         img,
         list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
         [1],
@@ -152,20 +148,16 @@ def test_stunned_command_cards_skip_servant_identification(cv_session, monkeypat
         ("battle_command_cn_sleep.png", [True, True, False, True, False]),
     ),
 )
-def test_detects_cn_command_card_unable_to_act_markers(cv_session,
-    fixture_name, expected_stunned
-):
+def test_detects_cn_command_card_unable_to_act_markers(cv_session, fixture_name, expected_stunned):
     """Resource-extracted unable-to-act icons match real CN card overlays."""
-    shared_templates = os.path.join(
-        _REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates"
-    )
+    shared_templates = os.path.join(_REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates")
     assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
     assert cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR, append=True)["ok"] is True
     img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, fixture_name))
     assert img is not None
 
-    result = cv_cards._find_command_cards(cv_session.store,
-        img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None
+    result = cv_cards._find_command_cards(
+        cv_session.store, img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None
     )
 
     assert [card["isStunned"] for card in result["cards"]] == expected_stunned
@@ -174,19 +166,14 @@ def test_detects_cn_command_card_unable_to_act_markers(cv_session,
 def test_cn_stun_template_marks_the_stunned_card_not_the_sleep_template(cv_session):
     """The combined fixture pins the distinct stun icon on the second card."""
 
-
-    shared_templates = os.path.join(
-        _REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates"
-    )
+    shared_templates = os.path.join(_REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates")
     assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
     img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_sleep.png"))
     assert img is not None
 
     height, width = img.shape[:2]
     slot = 1  # C2 in the screenshot, displaying the yellow stun marker.
-    slot_px = cv_geometry._slot_to_pixels(
-        cv_cards.DEFAULT_COMMAND_CARD_SLOTS[slot], width, height
-    )
+    slot_px = cv_geometry._slot_to_pixels(cv_cards.DEFAULT_COMMAND_CARD_SLOTS[slot], width, height)
     region = cv_geometry._norm_rect_from_pixels(
         cv_cards._command_card_stun_region_bbox(
             slot_px,
@@ -205,9 +192,7 @@ def test_cn_stun_template_marks_the_stunned_card_not_the_sleep_template(cv_sessi
             region,
             cv_cards.COMMAND_CARD_STUN_THRESHOLD,
             template_key=template_key,
-            template_scale=cv_matching.COMMAND_CARD_STATUS_TEMPLATE_SCALES.get(
-                template_key, 1.0
-            ),
+            template_scale=cv_matching.COMMAND_CARD_STATUS_TEMPLATE_SCALES.get(template_key, 1.0),
         )["found"]
 
     assert marker_found("shared/battle/command_stun") is True
@@ -217,28 +202,23 @@ def test_cn_stun_template_marks_the_stunned_card_not_the_sleep_template(cv_sessi
 @pytest.mark.parametrize("server", ("cn", "jp"))
 @pytest.mark.parametrize("width", (1920, 2560))
 def test_cannot_use_np_dialog_matches_shared_close_button(cv_session, server, width):
-    shared = os.path.join(
-        _REPO_ROOT, "src-tauri", "resources", "servers", "shared"
+    shared = os.path.join(_REPO_ROOT, "src-tauri", "resources", "servers", "shared")
+    server_root = os.path.join(_REPO_ROOT, "src-tauri", "resources", "servers", server)
+    assert (
+        cv_session.store.load_templates(os.path.join(shared, "templates"), key_prefix="shared")["ok"] is True
     )
-    server_root = os.path.join(
-        _REPO_ROOT, "src-tauri", "resources", "servers", server
-    )
-    assert cv_session.store.load_templates(
-        os.path.join(shared, "templates"), key_prefix="shared"
-    )["ok"] is True
     assert cv_session.settings.load_config(os.path.join(shared, "cv.json"))["ok"] is True
-    assert cv_session.settings.load_config(
-        os.path.join(server_root, "cv.json"), merge=True
-    )["ok"] is True
+    assert cv_session.settings.load_config(os.path.join(server_root, "cv.json"), merge=True)["ok"] is True
 
-    img = cv2.imread(
-        os.path.join(_TEST_SCREENSHOTS_DIR, "battle_cannot_use_np_cn.png")
-    )
+    img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_cannot_use_np_cn.png"))
     assert img is not None
     if img.shape[1] != width:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         img,
         "Attack",
         "cannot_use_np_close_button",
@@ -247,16 +227,17 @@ def test_cannot_use_np_dialog_matches_shared_close_button(cv_session, server, wi
     assert result["found"] is True
     assert result["score"] >= 0.99
 
-    normal_img = cv2.imread(
-        os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_no_np.jpg")
-    )
+    normal_img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_no_np.jpg"))
     assert normal_img is not None
     if normal_img.shape[1] != width:
         normal_img = cv2.resize(
             normal_img,
             (width, int(normal_img.shape[0] * width / normal_img.shape[1])),
         )
-    normal_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    normal_result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         normal_img,
         "Attack",
         "cannot_use_np_close_button",
@@ -295,8 +276,8 @@ class TestFindCommandCards:
         slots are fixed positions, suit/face just won't populate cleanly."""
         self._load(cv_session)
         img = _make_bgr_image(2560, 1440)
-        result = cv_cards._find_command_cards(cv_session.store,
-            img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None
+        result = cv_cards._find_command_cards(
+            cv_session.store, img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None
         )
         assert len(result["cards"]) == 5
         for slot, c in enumerate(result["cards"]):
@@ -313,8 +294,8 @@ class TestFindCommandCards:
         if size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
-        result = cv_cards._find_command_cards(cv_session.store,
-            img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None
+        result = cv_cards._find_command_cards(
+            cv_session.store, img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None
         )
         cards = result["cards"]
         assert len(cards) == 5
@@ -373,18 +354,17 @@ class TestFindCommandCards:
     def test_servant_identification_skipped_without_assets_dir(self, cv_session):
         self._load(cv_session)
         img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command.png"))
-        result = cv_cards._find_command_cards(cv_session.store,
-            img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [284], None
+        result = cv_cards._find_command_cards(
+            cv_session.store, img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [284], None
         )
         for c in result["cards"]:
             assert "servantId" not in c
 
-    def test_servant_identification_skipped_when_id_folder_missing(
-        self, cv_session, tmp_path
-    ):
+    def test_servant_identification_skipped_when_id_folder_missing(self, cv_session, tmp_path):
         self._load(cv_session)
         img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command.png"))
-        result = cv_cards._find_command_cards(cv_session.store,
+        result = cv_cards._find_command_cards(
+            cv_session.store,
             img,
             list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
             [99999],
@@ -396,7 +376,6 @@ class TestFindCommandCards:
     def test_detects_command_card_support_icon_in_slot(self, cv_session):
         self._load(cv_session)
 
-
         img = _make_bgr_image(1920, 1080)
         tmpl = _gradient_patch(18)
         cv_session.store.templates["battle/icon_support"] = tmpl
@@ -405,15 +384,12 @@ class TestFindCommandCards:
         slot_px = cv_geometry._slot_to_pixels(
             cv_cards.DEFAULT_COMMAND_CARD_SLOTS[1], img.shape[1], img.shape[0]
         )
-        bx, by, bw, bh = cv_cards._command_card_support_icon_region_bbox(
-            slot_px, img.shape[1], img.shape[0]
-        )
+        bx, by, bw, bh = cv_cards._command_card_support_icon_region_bbox(slot_px, img.shape[1], img.shape[0])
         th, tw = rendered_tmpl.shape[:2]
-        img[by : by + th, bx : bx + tw] = cv2.merge(
-            [rendered_tmpl, rendered_tmpl, rendered_tmpl]
-        )
+        img[by : by + th, bx : bx + tw] = cv2.merge([rendered_tmpl, rendered_tmpl, rendered_tmpl])
 
-        result = cv_cards._find_command_cards(cv_session.store,
+        result = cv_cards._find_command_cards(
+            cv_session.store,
             img,
             list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
             [],
@@ -428,15 +404,10 @@ class TestFindCommandCards:
 
     def test_command_card_support_template_size_tracks_frame_resolution(self):
 
-
         tmpl = _gradient_patch(18)
 
-        at_1080p = cv_cards._resize_command_card_support_template(
-            tmpl, _make_bgr_image(1920, 1080)
-        )
-        at_1440p = cv_cards._resize_command_card_support_template(
-            tmpl, _make_bgr_image(2560, 1440)
-        )
+        at_1080p = cv_cards._resize_command_card_support_template(tmpl, _make_bgr_image(1920, 1080))
+        at_1440p = cv_cards._resize_command_card_support_template(tmpl, _make_bgr_image(2560, 1440))
 
         assert at_1080p.shape == (36, 50)
         assert at_1440p.shape == (48, 67)
@@ -446,7 +417,8 @@ class TestFindCommandCards:
         img = _make_bgr_image(2560, 1440)
         cv_session.store.templates["battle/icon_support"] = _gradient_patch(18)
 
-        result = cv_cards._find_command_cards(cv_session.store,
+        result = cv_cards._find_command_cards(
+            cv_session.store,
             img,
             list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
             [],
@@ -473,12 +445,11 @@ class TestFindCommandCards:
         code paths.
         """
         self._load(cv_session)
-        img = cv2.imread(
-            os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_morgan.png")
-        )
+        img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_morgan.png"))
         assert img is not None, "battle_command_morgan.png fixture missing"
 
-        result = cv_cards._find_command_cards(cv_session.store,
+        result = cv_cards._find_command_cards(
+            cv_session.store,
             img,
             list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
             [16, 37, 309],
@@ -498,8 +469,7 @@ class TestFindCommandCards:
         assert min(c.get("faceScore", 0.0) for c in cards) > 0.8
 
     @pytest.mark.skipif(
-        not os.path.isdir(_PROD_CN_TEMPLATES_DIR)
-        or not os.path.isdir(_PROD_SERVANTS_DIR),
+        not os.path.isdir(_PROD_CN_TEMPLATES_DIR) or not os.path.isdir(_PROD_SERVANTS_DIR),
         reason="production CN templates or servants assets dir not available",
     )
     def test_identifies_cn_no_np_attack_screen_from_real_assets(self, cv_session):
@@ -511,12 +481,11 @@ class TestFindCommandCards:
         assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
         result = cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
         assert result["ok"] is True
-        img = cv2.imread(
-            os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_no_np.jpg")
-        )
+        img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_no_np.jpg"))
         assert img is not None, "battle_command_cn_no_np.jpg fixture missing"
 
-        result = cv_cards._find_command_cards(cv_session.store,
+        result = cv_cards._find_command_cards(
+            cv_session.store,
             img,
             list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
             [16, 315, 284],
@@ -529,8 +498,7 @@ class TestFindCommandCards:
         assert min(c.get("faceScore", 0.0) for c in cards) > 0.6
 
     @pytest.mark.skipif(
-        not os.path.isdir(_PROD_CN_TEMPLATES_DIR)
-        or not os.path.isdir(_PROD_SERVANTS_DIR),
+        not os.path.isdir(_PROD_CN_TEMPLATES_DIR) or not os.path.isdir(_PROD_SERVANTS_DIR),
         reason="production CN templates or servants assets dir not available",
     )
     def test_identifies_merlin_card_with_top_buff_occlusion(self, cv_session):
@@ -543,14 +511,11 @@ class TestFindCommandCards:
         assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
         result = cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
         assert result["ok"] is True
-        img = cv2.imread(
-            os.path.join(
-                _TEST_SCREENSHOTS_DIR, "battle_command_cn_merlin_buff.png"
-            )
-        )
+        img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_merlin_buff.png"))
         assert img is not None, "battle_command_cn_merlin_buff.png fixture missing"
 
-        result = cv_cards._find_command_cards(cv_session.store,
+        result = cv_cards._find_command_cards(
+            cv_session.store,
             img,
             list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
             [37, 150, 309],
@@ -564,8 +529,7 @@ class TestFindCommandCards:
         assert cards[2]["faceScore"] > 0.8
 
     @pytest.mark.skipif(
-        not os.path.isdir(_PROD_CN_TEMPLATES_DIR)
-        or not os.path.isdir(_PROD_SERVANTS_DIR),
+        not os.path.isdir(_PROD_CN_TEMPLATES_DIR) or not os.path.isdir(_PROD_SERVANTS_DIR),
         reason="production CN templates or servants assets dir not available",
     )
     def test_reads_cn_command_card_crit_chances(self, cv_session):
@@ -575,12 +539,11 @@ class TestFindCommandCards:
         assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
         result = cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
         assert result["ok"] is True
-        img = cv2.imread(
-            os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_crit.jpg")
-        )
+        img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_crit.jpg"))
         assert img is not None, "battle_command_cn_crit.jpg fixture missing"
 
-        result = cv_cards._find_command_cards(cv_session.store,
+        result = cv_cards._find_command_cards(
+            cv_session.store,
             img,
             list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
             [315, 211, 284],
@@ -618,14 +581,13 @@ class TestFindCommandCards:
         self._load(cv_session)
         result = cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
         assert result["ok"] is True
-        img = cv2.imread(
-            os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_mixed_crit.png")
-        )
+        img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_mixed_crit.png"))
         assert img is not None, "battle_command_cn_mixed_crit.png fixture missing"
         if size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
-        result = cv_cards._find_command_cards(cv_session.store,
+        result = cv_cards._find_command_cards(
+            cv_session.store,
             img,
             list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
             [315, 211, 284],
@@ -644,14 +606,13 @@ class TestFindCommandCards:
         self._load(cv_session)
         result = cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
         assert result["ok"] is True
-        img = cv2.imread(
-            os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_100_crit.jpg")
-        )
+        img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_100_crit.jpg"))
         assert img is not None, "battle_command_cn_100_crit.jpg fixture missing"
         if size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
-        result = cv_cards._find_command_cards(cv_session.store,
+        result = cv_cards._find_command_cards(
+            cv_session.store,
             img,
             list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
             [315, 211, 284],

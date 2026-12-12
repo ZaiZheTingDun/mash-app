@@ -1,10 +1,11 @@
-import mash_cv.battle.predictions as cv_predictions
+import os
+
+import cv2
 import mash_cv.battle.gauge as cv_gauge
 import mash_cv.battle.noble_phantasms as cv_noble_phantasms
+import mash_cv.battle.predictions as cv_predictions
 import mash_cv.core.geometry as cv_geometry
 import mash_cv.digit_regions as cv_digit_regions
-import os
-import cv2
 import pytest
 
 from .cv_helpers import (
@@ -12,6 +13,7 @@ from .cv_helpers import (
     _TEST_SCREENSHOTS_DIR,
     _make_bgr_image,
 )
+
 
 class TestFindNoblePhantasms:
     """Exercise the NP readiness detector.
@@ -50,7 +52,9 @@ class TestFindNoblePhantasms:
             lambda _img: "4",
         )
 
-        result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
+        result = cv_noble_phantasms._find_noble_phantasms(
+            cv_session.digits,
+            cv_session.store,
             _make_bgr_image(1920, 1080),
             list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS),
         )
@@ -103,7 +107,9 @@ class TestFindNoblePhantasms:
             lambda _img: "4",
         )
 
-        result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
+        result = cv_noble_phantasms._find_noble_phantasms(
+            cv_session.digits,
+            cv_session.store,
             _make_bgr_image(1920, 1080),
             list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS),
         )
@@ -139,7 +145,9 @@ class TestFindNoblePhantasms:
             lambda _img: "4",
         )
 
-        result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
+        result = cv_noble_phantasms._find_noble_phantasms(
+            cv_session.digits,
+            cv_session.store,
             _make_bgr_image(1920, 1080),
             list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS),
             include_digit_model_debug=True,
@@ -168,7 +176,9 @@ class TestFindNoblePhantasms:
             lambda _img, _region: DigitPrediction("1", 0.55, 0.10, False),
         )
 
-        visible = cv_gauge._np_gauge_hundreds_slot_visible(cv_session.digits, cv_session.store,
+        visible = cv_gauge._np_gauge_hundreds_slot_visible(
+            cv_session.digits,
+            cv_session.store,
             _make_bgr_image(1920, 1080),
             {"x": 0.1, "y": 0.1, "w": 0.02, "h": 0.03},
         )
@@ -184,8 +194,8 @@ class TestFindNoblePhantasms:
     def test_blank_image_marks_all_not_ready(self, cv_session):
         """A flat-colour image has a dark glow cap and is not ready."""
         img = _make_bgr_image(2560, 1440, bgr=(20, 20, 20))
-        result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
-            img, list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS)
+        result = cv_noble_phantasms._find_noble_phantasms(
+            cv_session.digits, cv_session.store, img, list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS)
         )
         assert len(result["slots"]) == 3
         for slot, s in enumerate(result["slots"]):
@@ -211,7 +221,6 @@ class TestFindNoblePhantasms:
         assert box["h"] == pytest.approx(0.05, abs=1e-3)
 
     def test_fixed_hundreds_slot_accepts_broken_digit_body(self):
-
 
         img = _make_bgr_image(320, 160, bgr=(0, 0, 0))
         gauge = {"x": 0.20, "y": 0.35, "w": 0.30, "h": 0.30}
@@ -242,7 +251,6 @@ class TestFindNoblePhantasms:
 
     def test_fixed_hundreds_slot_rejects_bottom_gauge_line(self):
 
-
         img = _make_bgr_image(320, 160, bgr=(0, 0, 0))
         gauge = {"x": 0.20, "y": 0.35, "w": 0.30, "h": 0.30}
         hundreds = cv_geometry._child_norm_rect(
@@ -263,44 +271,39 @@ class TestFindNoblePhantasms:
 
         assert cv_gauge._np_gauge_digit_slot_visible(img, hundreds) is False
 
-    def test_fixed_hundreds_slot_accepts_low_contrast_valid_digit(
-        self, cv_session, monkeypatch
-    ):
-
+    def test_fixed_hundreds_slot_accepts_low_contrast_valid_digit(self, cv_session, monkeypatch):
 
         img = _make_bgr_image(320, 160, bgr=(0, 0, 0))
         gauge = {"x": 0.20, "y": 0.35, "w": 0.30, "h": 0.30}
         hundreds = cv_geometry._child_norm_rect(
             gauge, cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS[0]
         )
-        monkeypatch.setattr(
-            cv_gauge, "_np_gauge_digit_slot_visible", lambda _img, _region: True
-        )
-        monkeypatch.setattr(
-            cv_gauge, "_load_crit_digit_templates", lambda _store, _prefix, _suffix: {}
-        )
+        monkeypatch.setattr(cv_gauge, "_np_gauge_digit_slot_visible", lambda _img, _region: True)
+        monkeypatch.setattr(cv_gauge, "_load_crit_digit_templates", lambda _store, _prefix, _suffix: {})
         monkeypatch.setattr(
             cv_gauge,
             "_best_crit_digit_in_region",
             lambda _img, _region, _refs, **_kwargs: (2, 0.23),
         )
 
-        assert cv_gauge._np_gauge_hundreds_slot_visible(cv_session.digits, cv_session.store, img, hundreds) is True
+        assert (
+            cv_gauge._np_gauge_hundreds_slot_visible(cv_session.digits, cv_session.store, img, hundreds)
+            is True
+        )
 
     @pytest.mark.parametrize("width", (1920, 2560))
     def test_fixed_hundreds_slot_reads_200_in_dimmed_gauge(self, cv_session, width):
 
-
-        screenshot = os.path.join(
-            _TEST_SCREENSHOTS_DIR, "battle_np_gauge_cn_dimmed_6_11_200.png"
-        )
+        screenshot = os.path.join(_TEST_SCREENSHOTS_DIR, "battle_np_gauge_cn_dimmed_6_11_200.png")
         img = cv2.imread(screenshot)
         assert img is not None
         if width != img.shape[1]:
             img = cv2.resize(img, (width, width * 9 // 16), interpolation=cv2.INTER_CUBIC)
         cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR)
 
-        result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store, img, list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS))
+        result = cv_noble_phantasms._find_noble_phantasms(
+            cv_session.digits, cv_session.store, img, list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS)
+        )
         assert [slot["gaugeHundredsVisible"] for slot in result["slots"]] == [False, False, True]
 
     @pytest.mark.parametrize(
@@ -326,7 +329,9 @@ class TestFindNoblePhantasms:
         if os.path.isdir(_PROD_CN_TEMPLATES_DIR):
             cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR)
 
-        result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
+        result = cv_noble_phantasms._find_noble_phantasms(
+            cv_session.digits,
+            cv_session.store,
             img,
             list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS),
         )
@@ -335,8 +340,7 @@ class TestFindNoblePhantasms:
 
         assert [s.get("gaugeDigitCount") for s in slots] == expected_counts
         assert [s.get("gaugeHundredsVisible") for s in slots] == [
-            count == 3 if count is not None else False
-            for count in expected_counts
+            count == 3 if count is not None else False for count in expected_counts
         ]
         for slot in slots:
             assert slot["readySource"] == "glow"

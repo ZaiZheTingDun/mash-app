@@ -1,11 +1,9 @@
-import mash_cv.support.recognition as cv_recognition
 import io
 from pathlib import Path
 from types import SimpleNamespace
 
+import mash_cv.support.recognition as cv_recognition
 import numpy as np
-
-
 from mash_cv import ocr_client as ocr_client_module
 from mash_cv.ocr_client import OcrWorkerClient, _prepare_images
 from mash_cv.ocr_protocol import read_message, write_message
@@ -241,7 +239,8 @@ def test_v6_adapter_uses_shared_local_models_and_preserves_wire_results(monkeypa
     calls = []
     result = SimpleNamespace(
         boxes=np.array([[[0, 0], [2, 0], [2, 1], [0, 1]]]),
-        txts=("文字",), scores=[np.float32(0.9)],
+        txts=("文字",),
+        scores=[np.float32(0.9)],
     )
 
     class Engine:
@@ -252,6 +251,7 @@ def test_v6_adapter_uses_shared_local_models_and_preserves_wire_results(monkeypa
             def recognize(request):
                 assert len(request.img) == 2
                 return SimpleNamespace(txts=("中文", "日本語"), scores=[0.8, 0.9])
+
             return recognize
 
         def __call__(self, image):
@@ -268,6 +268,7 @@ def test_v6_adapter_uses_shared_local_models_and_preserves_wire_results(monkeypa
     assert cn.detect(images[0])[0][1] == "文字"
     # numpy scalar scores/boxes must be JSON serializable through worker IPC.
     import json
+
     json.dumps(cn.detect(images[0]))
     result.boxes = None
     result.txts = None
@@ -280,8 +281,10 @@ def test_v6_missing_models_fail_without_downloading_or_silent_fallback(tmp_path,
     from mash_cv import ocr_worker
 
     monkeypatch.setattr(ocr_worker, "_models_dir", lambda: str(tmp_path))
+
     def unexpected(*args, **kwargs):
         raise AssertionError("must validate local models before constructing RapidOCR")
+
     monkeypatch.setattr(rapidocr, "RapidOCR", unexpected)
     with pytest.raises(FileNotFoundError, match="matching CV runtime"):
         ocr_worker.RapidOcrEngine("CN")
@@ -293,26 +296,35 @@ def test_v6_real_worker_recognizes_cn_jp_batches_and_detects_without_network(mon
 
     def unexpected(*args, **kwargs):
         raise AssertionError("bundled OCR must work offline")
+
     monkeypatch.setattr(requests.sessions.Session, "request", unexpected)
     # Existing real screenshots, manually checked names. Use both languages
     # in the same batch to pin multilingual weights and output ordering.
     fixtures = Path(__file__).parent / "test_data"
     cases = [
         (fixtures / "support/debug_1_skill_5_10_4.png", (542, 436, 963, 482), "伊斯坎达尔"),
-        (fixtures / "screenshots/support_score_grand_jp_14_16_62_16.png",
-         (949, 560, 1628, 625), "ジャンヌ・ダルク〔オルタ〕"),
+        (
+            fixtures / "screenshots/support_score_grand_jp_14_16_62_16.png",
+            (949, 560, 1628, 625),
+            "ジャンヌ・ダルク〔オルタ〕",
+        ),
     ]
     images = []
     for path, (x0, y0, x1, y1), _text in cases:
         frame = cv2.imread(str(path))
         images.append(frame[y0:y1, x0:x1])
     writer = io.BytesIO()
-    serve(_request_bytes([
-        ({"id": 1, "action": "recognize_batch", "server": "CN"}, images),
-        ({"id": 2, "action": "recognize_batch", "server": "JP"}, images),
-        ({"id": 3, "action": "detect", "server": "JP"}, [images[1]]),
-        ({"id": 4, "action": "quit"}, []),
-    ]), writer)
+    serve(
+        _request_bytes(
+            [
+                ({"id": 1, "action": "recognize_batch", "server": "CN"}, images),
+                ({"id": 2, "action": "recognize_batch", "server": "JP"}, images),
+                ({"id": 3, "action": "detect", "server": "JP"}, [images[1]]),
+                ({"id": 4, "action": "quit"}, []),
+            ]
+        ),
+        writer,
+    )
     writer.seek(0)
     for request_id in (1, 2):
         response, _ = read_message(writer)

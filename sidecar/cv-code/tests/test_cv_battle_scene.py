@@ -1,19 +1,21 @@
-import mash_cv.battle.scene as cv_scene
-import mash_cv.battle.bond as cv_bond
-import mash_cv.core.templates as cv_templates
-from mash_cv.core import digits as digit_settings
 import os
+
 import cv2
+import mash_cv.battle.bond as cv_bond
+import mash_cv.battle.scene as cv_scene
+import mash_cv.core.templates as cv_templates
 import pytest
+from mash_cv.core import digits as digit_settings
 
 from .cv_helpers import (
-    BATTLE_SCENE_REGION,
     _PROD_CN_TEMPLATES_DIR,
     _PROD_TEMPLATES_DIR,
     _TEST_SCREENSHOTS_DIR,
     _TEST_TEMPLATES_DIR,
+    BATTLE_SCENE_REGION,
     _make_bgr_image,
 )
+
 
 class TestReadBattleScene:
     def _load_real_templates(self, cv_session):
@@ -37,7 +39,6 @@ class TestReadBattleScene:
 
     def test_model_mode_returns_model_result(self, cv_session, monkeypatch):
 
-
         monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "enabled")
         monkeypatch.setattr(
             cv_scene,
@@ -54,14 +55,13 @@ class TestReadBattleScene:
             lambda _img, _region: ((2, 3), {"candidates": []}),
         )
 
-        result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store,
-            _make_bgr_image(320, 180), BATTLE_SCENE_REGION
+        result = cv_scene._read_battle_scene(
+            cv_session.digits, cv_session.store, _make_bgr_image(320, 180), BATTLE_SCENE_REGION
         )
 
         assert result == {"scene": 2, "total": 3}
 
     def test_shadow_mode_returns_error_when_model_disagrees(self, cv_session, monkeypatch):
-
 
         monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "shadow")
         monkeypatch.setattr(
@@ -79,8 +79,8 @@ class TestReadBattleScene:
             lambda _img, _region: ((2, 3), {"candidates": []}),
         )
 
-        result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store,
-            _make_bgr_image(320, 180), BATTLE_SCENE_REGION
+        result = cv_scene._read_battle_scene(
+            cv_session.digits, cv_session.store, _make_bgr_image(320, 180), BATTLE_SCENE_REGION
         )
 
         assert result["scene"] is None
@@ -96,13 +96,14 @@ class TestReadBattleScene:
 
     def test_battle_screenshot_reads_one_of_three_with_sequence_mode(self, cv_session, monkeypatch):
 
-
         self._load_real_templates(cv_session)
         monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "enabled")
         img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle.png"))
         assert img is not None
         for frame in (img, cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA)):
-            assert cv_scene._read_battle_scene(cv_session.digits, cv_session.store, frame, BATTLE_SCENE_REGION) == {
+            assert cv_scene._read_battle_scene(
+                cv_session.digits, cv_session.store, frame, BATTLE_SCENE_REGION
+            ) == {
                 "scene": 1,
                 "total": 3,
             }
@@ -116,7 +117,9 @@ class TestReadBattleScene:
             (img.shape[1] // 2, img.shape[0] // 2),
             interpolation=cv2.INTER_AREA,
         )
-        result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, downsampled, BATTLE_SCENE_REGION)
+        result = cv_scene._read_battle_scene(
+            cv_session.digits, cv_session.store, downsampled, BATTLE_SCENE_REGION
+        )
         assert result == {"scene": 1, "total": 3}
 
     def test_jp_three_of_three_trims_false_leading_one(self, cv_session):
@@ -138,7 +141,9 @@ class TestReadBattleScene:
         assert roi.shape[:2] == (rh, rw)
         img[ry : ry + rh, rx : rx + rw] = roi
 
-        result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION, debug=True)
+        result = cv_scene._read_battle_scene(
+            cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION, debug=True
+        )
         assert result["scene"] == 3, result
         assert result["total"] == 3, result
 
@@ -171,8 +176,8 @@ class TestReadBattleScene:
         # Use the average digit width as the unit for spacing decisions
         # (mirrors the in-function logic).
         avg_w = (d1.shape[1] + d3.shape[1]) / 2.0
-        kerning_gap = max(1, int(avg_w * 0.15))   # within-number kerning
-        slash_gap = max(2, int(avg_w * 0.85))     # > kerning, the m/n split
+        kerning_gap = max(1, int(avg_w * 0.15))  # within-number kerning
+        slash_gap = max(2, int(avg_w * 0.85))  # > kerning, the m/n split
         # Strictly between cohesion threshold (0.6) and slash gap (0.85).
         # This is what makes the stray a "spurious neighbour" rather than
         # a separator the splitter could latch on to.
@@ -196,7 +201,9 @@ class TestReadBattleScene:
             "synthesized strip overflows BATTLE_SCENE_REGION"
         )
 
-        result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION, debug=True)
+        result = cv_scene._read_battle_scene(
+            cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION, debug=True
+        )
         assert result["scene"] == 1, result
         assert result["total"] == 3, result
         diag = result["diagnostics"]
@@ -212,9 +219,7 @@ class TestReadBattleScene:
         """The vertical seam next to the CN label must not turn ``2/3`` into ``12/3``."""
         cv_session.store.templates.clear()
         cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR)
-        img = cv2.imread(
-            os.path.join(_TEST_SCREENSHOTS_DIR, "battle_scene_cn.png")
-        )
+        img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_scene_cn.png"))
         assert img is not None, "battle_scene_cn.png fixture missing"
 
         assert cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION) == {
@@ -223,7 +228,6 @@ class TestReadBattleScene:
         }
 
     def test_battle_scene_uses_fixed_pixel_band_at_1080p(self):
-
 
         # The left digit ends at x=1350, one pixel past the anchor-relative band.
         digits = [(56, 1, 0.9, 19, 27, 24), (100, 3, 0.9, 19, 27, 24)]
@@ -237,7 +241,9 @@ class TestReadBattleScene:
         ("width", "offset"),
         [(1920, 0), (1920, 12), (1952, 0), (1952, 12), (2240, 0), (2304, 0), (2560, 0)],
     )
-    def test_cn_battle_scene_reads_one_of_three_with_an_extra_digit_near_the_label(self, cv_session, width, offset):
+    def test_cn_battle_scene_reads_one_of_three_with_an_extra_digit_near_the_label(
+        self, cv_session, width, offset
+    ):
         cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR)
         img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_np_gauge_cn_120_60_90.jpg"))
         assert img is not None
@@ -256,10 +262,7 @@ class TestReadBattleScene:
         not os.path.isdir(_PROD_CN_TEMPLATES_DIR),
         reason="CN production templates dir not available",
     )
-    def test_cn_battle_scene_model_and_shadow_modes_read_two_of_three(
-        self, cv_session, monkeypatch
-    ):
-
+    def test_cn_battle_scene_model_and_shadow_modes_read_two_of_three(self, cv_session, monkeypatch):
 
         cv_session.store.templates.clear()
         cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR)
@@ -280,23 +283,27 @@ class TestReadBattleScene:
 
     def test_cn_battle_scene_reads_two_of_two_against_bright_background(self, cv_session, monkeypatch):
 
-
         def unexpected_model():
             pytest.fail("template recognition should read both digits directly")
 
         monkeypatch.setattr(digit_settings, "get_digit_classifier", unexpected_model)
 
         cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR)
-        hud = cv2.imread(os.path.join(
-            _TEST_SCREENSHOTS_DIR, "battle_scene_cn_two_of_two_moon.png",
-        ))
+        hud = cv2.imread(
+            os.path.join(
+                _TEST_SCREENSHOTS_DIR,
+                "battle_scene_cn_two_of_two_moon.png",
+            )
+        )
         assert hud is not None
         frame = _make_bgr_image(1920, 1080)
         x = int(BATTLE_SCENE_REGION["x"] * frame.shape[1])
         height, width = hud.shape[:2]
-        frame[:height, x:x + width] = hud
+        frame[:height, x : x + width] = hud
 
-        assert cv_scene._read_battle_scene(cv_session.digits, cv_session.store, frame, BATTLE_SCENE_REGION) == {
+        assert cv_scene._read_battle_scene(
+            cv_session.digits, cv_session.store, frame, BATTLE_SCENE_REGION
+        ) == {
             "scene": 2,
             "total": 2,
         }
@@ -304,10 +311,14 @@ class TestReadBattleScene:
 
 def test_bond_servant_match_prefers_exact_variant_over_perfect_substring(cv_session, monkeypatch):
 
-    monkeypatch.setattr(cv_session.catalogs, "load_servant_catalog", lambda: [
-        {"nameCN": "贞德〔Alter〕", "id": 1},
-        {"nameCN": "贞德·Alter·Santa·Lily", "id": 2},
-    ])
+    monkeypatch.setattr(
+        cv_session.catalogs,
+        "load_servant_catalog",
+        lambda: [
+            {"nameCN": "贞德〔Alter〕", "id": 1},
+            {"nameCN": "贞德·Alter·Santa·Lily", "id": 2},
+        ],
+    )
     result = cv_bond._best_servant_match(cv_session.catalogs, "贞德·Alter·Santa·Lily", "nameCN")
     assert result["id"] == 2
     assert result["score"] == 1.0

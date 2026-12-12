@@ -1,13 +1,14 @@
 """Resources owned by one sidecar process, scoped to its Rust client."""
+
 from dataclasses import dataclass, field
 
-from mash_cv.recognition_diagnostics import RecognitionDiagnostics
-from mash_cv.core.templates import TemplateStore
+from mash_cv.core.catalog import ServantCatalog
 from mash_cv.core.config import ScreenConfig
-from mash_cv.core.ocr import OcrService
 from mash_cv.core.digits import DigitSettings
 from mash_cv.core.frames import FrameSource
-from mash_cv.core.catalog import ServantCatalog
+from mash_cv.core.ocr import OcrService
+from mash_cv.core.templates import TemplateStore
+from mash_cv.recognition_diagnostics import RecognitionDiagnostics
 
 
 @dataclass

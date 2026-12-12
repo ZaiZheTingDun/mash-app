@@ -7,7 +7,7 @@ class OcrService:
         # Lazy proxy to a disposable OCR worker. RapidOCR/ONNX is never imported in
         # this long-running process; recycling the worker releases its native arenas.
         self.ocr_engine: Any = None
-        # Active game server. Drives which OCR model `_get_ocr()` pins.
+        # Active game server. Drives which OCR model `get_ocr()` pins.
         # Updated by the `set_server` REPL command (sent by the Rust side after
         # `load_templates` / `load_config`). Defaults to "JP" so older Rust
         # binaries that don't issue `set_server` keep their original behaviour.
@@ -33,8 +33,7 @@ class OcrService:
                 close("server-changed")
             self.ocr_engine = None
         print(
-            f"[mash-cv] set_server -> {resolved} (requested={requested!r}, "
-            f"ocr_reset={changed})",
+            f"[mash-cv] set_server -> {resolved} (requested={requested!r}, ocr_reset={changed})",
             file=sys.stderr,
         )
         return {"ok": True, "server": resolved, "ocrReset": changed}

@@ -58,7 +58,9 @@ def _support_parse_servant_level_text(text: str) -> Optional[int]:
     return level if 1 <= level <= SUPPORT_SERVANT_LEVEL_MAX else None
 
 
-def _support_extract_servant_level(ocr_service: OcrService, img: np.ndarray, row_region: dict) -> Optional[int]:
+def _support_extract_servant_level(
+    ocr_service: OcrService, img: np.ndarray, row_region: dict
+) -> Optional[int]:
     """OCR the level label above the portrait for one matched support row."""
     ocr = ocr_service.get_ocr()
     if ocr is None:

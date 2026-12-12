@@ -1,19 +1,16 @@
-import mash_cv.core.geometry as cv_geometry
-import mash_cv.digit_regions as cv_digit_regions
-from mash_cv.core import digits as digit_settings
 from pathlib import Path
 
 import cv2
+import mash_cv.core.geometry as cv_geometry
+import mash_cv.digit_regions as cv_digit_regions
 import numpy as np
-
-
+from mash_cv.core import digits as digit_settings
 from mash_cv.digit_classifier import (
     DEFAULT_METADATA_PATH,
     DEFAULT_MODEL_PATH,
     get_digit_classifier,
     normalize_digit_crop,
 )
-
 
 SCREENSHOTS = Path(__file__).parent / "test_data" / "screenshots"
 

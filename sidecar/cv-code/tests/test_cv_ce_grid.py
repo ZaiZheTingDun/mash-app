@@ -1,9 +1,10 @@
+import os
+
+import cv2
 import mash_cv.core.sampling as cv_sampling
 import mash_cv.detection.elements as cv_elements
 import mash_cv.enhancement.craft_essence as cv_craft_essence
 import mash_cv.enhancement.grid as cv_grid
-import os
-import cv2
 import numpy as np
 import pytest
 
@@ -12,12 +13,11 @@ from .cv_helpers import (
     _TEST_SCREENSHOTS_DIR,
 )
 
+
 def _load_craft_essence_enhancement_assets(cv_session):
     shared = os.path.join(_REPO_ROOT, "src-tauri", "resources", "servers", "shared")
     cn = os.path.join(_REPO_ROOT, "src-tauri", "resources", "servers", "cn")
-    assert cv_session.store.load_templates(
-        os.path.join(shared, "templates"), key_prefix="shared"
-    )["ok"]
+    assert cv_session.store.load_templates(os.path.join(shared, "templates"), key_prefix="shared")["ok"]
     assert cv_session.store.load_templates(os.path.join(cn, "templates"), append=True)["ok"]
     assert cv_session.settings.load_config(os.path.join(shared, "cv.json"))["ok"]
     assert cv_session.settings.load_config(os.path.join(cn, "cv.json"), merge=True)["ok"]
@@ -37,17 +37,26 @@ def test_craft_essence_target_list_with_existing_target_is_not_material_list(cv_
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture("enhancement_ce_select_ce_with_existing_target.png")
 
-    assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    assert cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "button_enhancement_ce_select_ce_mark",
     )["found"]
-    assert not cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    assert not cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "button_enhancement_ce_clean_all_select",
     )["found"]
-    assert not cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    assert not cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "button_enhancement_ce_clean_all_select_ready",
@@ -129,17 +138,15 @@ def test_craft_essence_target_list_with_existing_target_is_not_material_list(cv_
     ),
 )
 @pytest.mark.parametrize("width", (1280, 1600, 1920, 2560))
-def test_craft_essence_enhancement_templates_respect_reference_width(cv_session,
-    fixture, element, width
-):
+def test_craft_essence_enhancement_templates_respect_reference_width(cv_session, fixture, element, width):
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture(fixture)
     assert img is not None
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
-        img, "CraftEssenceEnhancement", element
+    result = cv_elements._find_element_by_name(
+        cv_session.ocr_service, cv_session.settings, cv_session.store, img, "CraftEssenceEnhancement", element
     )
 
     if width < 1920 and element == "button_enhancement_ready" and not result["found"]:
@@ -167,7 +174,10 @@ def test_craft_essence_recommend_dialog_probe_rejects_other_states(cv_session, f
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "dialog_enhancement_ce_recommend_material",
@@ -183,7 +193,10 @@ def test_craft_essence_scroll_end_probe_rejects_top_of_list(cv_session, width):
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "element_enhancement_ce_scroll_end",
@@ -199,8 +212,13 @@ def test_craft_essence_scroll_end_probe_recognizes_captured_bottom_of_list(cv_se
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
-        img, "CraftEssenceEnhancement", "element_enhancement_ce_scroll_end",
+    result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
+        img,
+        "CraftEssenceEnhancement",
+        "element_enhancement_ce_scroll_end",
     )
     assert result["found"], result
 
@@ -213,15 +231,18 @@ def test_craft_essence_scroll_end_probe_recognizes_captured_bottom_of_list(cv_se
         ("enhancement_ce_select_ce_filter_non_top.png", 0.269, False),
     ),
 )
-def test_craft_essence_filter_scrollbar_probe_distinguishes_top_position(cv_session,
-    width, fixture, expected_y, expected_at_top
+def test_craft_essence_filter_scrollbar_probe_distinguishes_top_position(
+    cv_session, width, fixture, expected_y, expected_at_top
 ):
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture(fixture)
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "scroll_bar_enhancement_filter",
@@ -244,15 +265,16 @@ def test_craft_essence_filter_scrollbar_probe_distinguishes_top_position(cv_sess
         ("enhancement_ce_confirm.png", "text_exp_overflow"),
     ),
 )
-def test_craft_essence_enhancement_cycle_probes_reject_other_states(cv_session,
-    fixture, element, width
-):
+def test_craft_essence_enhancement_cycle_probes_reject_other_states(cv_session, fixture, element, width):
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture(fixture)
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         img,
         "CraftEssenceEnhancement",
         element,
@@ -270,28 +292,26 @@ def test_craft_essence_enhancement_cycle_probes_reject_other_states(cv_session,
         "enhancement_ce_recommend_dialog_auto_on.png",
     ),
 )
-def test_craft_essence_enhanced_material_warning_probe_is_strict(cv_session,
-    normal_fixture, width
-):
+def test_craft_essence_enhanced_material_warning_probe_is_strict(cv_session, normal_fixture, width):
     _load_craft_essence_enhancement_assets(cv_session)
-    warning = _ce_enhancement_fixture(
-        "enhancement_ce_enhanced_material_warning.png"
-    )
+    warning = _ce_enhancement_fixture("enhancement_ce_enhanced_material_warning.png")
     normal = _ce_enhancement_fixture(normal_fixture)
     if width != warning.shape[1]:
-        warning = cv2.resize(
-            warning, (width, int(warning.shape[0] * width / warning.shape[1]))
-        )
-        normal = cv2.resize(
-            normal, (width, int(normal.shape[0] * width / normal.shape[1]))
-        )
+        warning = cv2.resize(warning, (width, int(warning.shape[0] * width / warning.shape[1])))
+        normal = cv2.resize(normal, (width, int(normal.shape[0] * width / normal.shape[1])))
 
-    warning_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    warning_result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         warning,
         "CraftEssenceEnhancement",
         "dialog_enhancement_ce_enhanced_material_warning",
     )
-    normal_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    normal_result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         normal,
         "CraftEssenceEnhancement",
         "dialog_enhancement_ce_enhanced_material_warning",
@@ -319,12 +339,18 @@ def test_craft_essence_lock_mode_probe_is_strict(cv_session, width, normal_fixtu
         active = cv2.resize(active, (width, height))
         normal = cv2.resize(normal, (width, height))
 
-    active_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    active_result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         active,
         "CraftEssenceEnhancement",
         "button_enhancement_ce_lock_mode_active",
     )
-    normal_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    normal_result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         normal,
         "CraftEssenceEnhancement",
         "button_enhancement_ce_lock_mode_active",
@@ -343,7 +369,10 @@ def test_craft_essence_success_result_is_not_ready(cv_session, width):
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "button_enhancement_ready",
@@ -362,9 +391,7 @@ def test_craft_essence_success_result_is_not_ready(cv_session, width):
         ("enhancement_ce_after_enhancement_ready.png", True),
     ),
 )
-def test_craft_essence_enhancement_button_luma_separates_ready_state(cv_session,
-    fixture, is_ready, width
-):
+def test_craft_essence_enhancement_button_luma_separates_ready_state(cv_session, fixture, is_ready, width):
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture(fixture)
     if width != img.shape[1]:
@@ -374,7 +401,10 @@ def test_craft_essence_enhancement_button_luma_separates_ready_state(cv_session,
         img,
         {"x": 0.8, "y": 0.87, "w": 0.19, "h": 0.12},
     )
-    button = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    button = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "button_enhancement_ready",
@@ -395,7 +425,10 @@ def test_craft_essence_success_result_has_no_enhancement_button_shape(cv_session
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    button = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    button = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "button_enhancement_ready",
@@ -411,12 +444,18 @@ def test_craft_essence_filter_toggle_scores_pin_target_states(cv_session):
 
     for rarity, target in expected.items():
         opposite = "off" if target == "on" else "on"
-        target_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+        target_result = cv_elements._find_element_by_name(
+            cv_session.ocr_service,
+            cv_session.settings,
+            cv_session.store,
             img,
             "CraftEssenceEnhancement",
             f"rarity_{rarity}_filter_{target}",
         )
-        opposite_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+        opposite_result = cv_elements._find_element_by_name(
+            cv_session.ocr_service,
+            cv_session.settings,
+            cv_session.store,
             img,
             "CraftEssenceEnhancement",
             f"rarity_{rarity}_filter_{opposite}",
@@ -477,9 +516,7 @@ def test_craft_essence_recommend_auto_config_saturation_separates_states(width):
     region = {"x": 0.601, "y": 0.685, "w": 0.047, "h": 0.090}
     results = {}
     for state in ("off", "on"):
-        img = _ce_enhancement_fixture(
-            f"enhancement_ce_recommend_dialog_auto_{state}.png"
-        )
+        img = _ce_enhancement_fixture(f"enhancement_ce_recommend_dialog_auto_{state}.png")
         if width != img.shape[1]:
             img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
         results[state] = cv_sampling._read_region_luma(img, region)
@@ -500,8 +537,13 @@ def test_craft_essence_main_without_materials_is_not_ready(cv_session, width, fi
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
     results = {
-        element: cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
-            img, "CraftEssenceEnhancement", element
+        element: cv_elements._find_element_by_name(
+            cv_session.ocr_service,
+            cv_session.settings,
+            cv_session.store,
+            img,
+            "CraftEssenceEnhancement",
+            element,
         )
         for element in (
             "icon_enhancement_result",
@@ -513,9 +555,7 @@ def test_craft_essence_main_without_materials_is_not_ready(cv_session, width, fi
 
     assert results["icon_enhancement_result"]["found"] is True
     assert results["element_enhancement_ce_stripe"]["found"] is True
-    assert results["element_enhancement_new"]["found"] is (
-        fixture == "enhancement_ce_main.png"
-    )
+    assert results["element_enhancement_new"]["found"] is (fixture == "enhancement_ce_main.png")
     assert results["button_enhancement_ready"]["found"] is False
 
 
@@ -526,7 +566,8 @@ def test_find_item_grid_returns_first_craft_essence_cell(cv_session, width):
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = cv_grid._find_item_grid(cv_session.store,
+    result = cv_grid._find_item_grid(
+        cv_session.store,
         img,
         {
             "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",
@@ -629,8 +670,8 @@ def test_read_craft_essence_main_reads_one_star_base(cv_session, monkeypatch):
         },
     )
 
-    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
-        np.zeros((1080, 1920, 3), dtype=np.uint8)
+    result = cv_craft_essence._read_craft_essence_main_target(
+        cv_session.ocr_service, np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
     assert result["found"] is True
@@ -651,8 +692,8 @@ def test_read_craft_essence_main_recovers_split_repeated_level_ocr(cv_session, m
         },
     )
 
-    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
-        np.zeros((1080, 1920, 3), dtype=np.uint8)
+    result = cv_craft_essence._read_craft_essence_main_target(
+        cv_session.ocr_service, np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
     assert result["found"] is True
@@ -660,7 +701,8 @@ def test_read_craft_essence_main_recovers_split_repeated_level_ocr(cv_session, m
     assert result["levelCap"] == 20
 
 
-def test_read_craft_essence_main_retries_incomplete_ocr_with_upscale(cv_session,
+def test_read_craft_essence_main_retries_incomplete_ocr_with_upscale(
+    cv_session,
     monkeypatch,
 ):
     scales = []
@@ -675,8 +717,8 @@ def test_read_craft_essence_main_retries_incomplete_ocr_with_upscale(cv_session,
 
     monkeypatch.setattr(cv_craft_essence, "_ocr_region", fake_ocr)
 
-    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
-        np.zeros((1080, 1920, 3), dtype=np.uint8)
+    result = cv_craft_essence._read_craft_essence_main_target(
+        cv_session.ocr_service, np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
     assert result["found"] is True
@@ -685,7 +727,8 @@ def test_read_craft_essence_main_retries_incomplete_ocr_with_upscale(cv_session,
     assert scales == [1.0, 1.5]
 
 
-def test_read_craft_essence_main_reports_cap_from_incomplete_upscaled_reads(cv_session,
+def test_read_craft_essence_main_reports_cap_from_incomplete_upscaled_reads(
+    cv_session,
     monkeypatch,
 ):
     scales = []
@@ -699,8 +742,8 @@ def test_read_craft_essence_main_reports_cap_from_incomplete_upscaled_reads(cv_s
 
     monkeypatch.setattr(cv_craft_essence, "_ocr_region", fake_ocr)
 
-    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
-        np.zeros((1080, 1920, 3), dtype=np.uint8)
+    result = cv_craft_essence._read_craft_essence_main_target(
+        cv_session.ocr_service, np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
     assert result["found"] is False
@@ -710,7 +753,8 @@ def test_read_craft_essence_main_reports_cap_from_incomplete_upscaled_reads(cv_s
     assert scales == [1.0, 1.5, 2.5]
 
 
-def test_read_craft_essence_main_reports_cap_from_split_ocr_tokens(cv_session,
+def test_read_craft_essence_main_reports_cap_from_split_ocr_tokens(
+    cv_session,
     monkeypatch,
 ):
     monkeypatch.setattr(
@@ -725,8 +769,8 @@ def test_read_craft_essence_main_reports_cap_from_split_ocr_tokens(cv_session,
         },
     )
 
-    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
-        np.zeros((1080, 1920, 3), dtype=np.uint8)
+    result = cv_craft_essence._read_craft_essence_main_target(
+        cv_session.ocr_service, np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
     assert result["found"] is False
@@ -735,7 +779,8 @@ def test_read_craft_essence_main_reports_cap_from_split_ocr_tokens(cv_session,
     assert result["text"] == "31 120"
 
 
-def test_read_craft_essence_main_rejects_ambiguous_cap_only_evidence(cv_session,
+def test_read_craft_essence_main_rejects_ambiguous_cap_only_evidence(
+    cv_session,
     monkeypatch,
 ):
     def fake_ocr(_ocr_service, _img, _region, *, scale=1.0):
@@ -747,8 +792,8 @@ def test_read_craft_essence_main_rejects_ambiguous_cap_only_evidence(cv_session,
 
     monkeypatch.setattr(cv_craft_essence, "_ocr_region", fake_ocr)
 
-    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
-        np.zeros((1080, 1920, 3), dtype=np.uint8)
+    result = cv_craft_essence._read_craft_essence_main_target(
+        cv_session.ocr_service, np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
     assert result["found"] is False
@@ -766,8 +811,8 @@ def test_read_craft_essence_main_rejects_unknown_cap(cv_session, monkeypatch):
         },
     )
 
-    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
-        np.zeros((1080, 1920, 3), dtype=np.uint8)
+    result = cv_craft_essence._read_craft_essence_main_target(
+        cv_session.ocr_service, np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
     assert result["found"] is False
@@ -779,7 +824,9 @@ def test_read_craft_essence_grid_reads_level_breaks_lock_and_art(cv_session):
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture("enhancement_ce_inventory_strategy.png")
 
-    result = cv_craft_essence._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
+    result = cv_craft_essence._read_craft_essence_grid(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         {
             "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",
@@ -813,9 +860,7 @@ def test_read_craft_essence_grid_reads_level_breaks_lock_and_art(cv_session):
     assert result["cells"][0]["artFingerprint"] == result["cells"][6]["artFingerprint"]
     assert result["cells"][0]["artFingerprint"] != result["cells"][1]["artFingerprint"]
     assert result["diagnostics"]["scrollbarThumbY"] < 0.40
-    assert result["diagnostics"]["scrollbarThumbTopY"] == pytest.approx(
-        0.275, abs=0.005
-    )
+    assert result["diagnostics"]["scrollbarThumbTopY"] == pytest.approx(0.275, abs=0.005)
 
 
 def test_recognize_ce_cell_levels_reads_whole_labels_at_2560px(cv_session):
@@ -857,8 +902,8 @@ def test_recognize_ce_cell_levels_requires_complete_confident_known_levels(cv_se
 
     monkeypatch.setattr(cv_session.ocr_service, "get_ocr", FakeOCR)
     cells = [{"region": {"x": 0.1, "y": 0.2, "w": 0.1, "h": 0.2}}] * len(reads)
-    assert cv_craft_essence._recognize_ce_cell_levels(cv_session.ocr_service,
-        np.zeros((1080, 1920, 3), dtype=np.uint8), cells
+    assert cv_craft_essence._recognize_ce_cell_levels(
+        cv_session.ocr_service, np.zeros((1080, 1920, 3), dtype=np.uint8), cells
     ) == {
         0: ((11, 55), 0.99, "级11/55"),
         1: ((1, 15), 0.95, "等级1/15"),
@@ -875,16 +920,21 @@ def test_recognize_ce_cell_levels_preserves_detector_fallback(cv_session, monkey
 
     monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: None if mode == "missing" else FakeOCR())
     cells = [{"region": {"x": 0.1, "y": 0.2, "w": 0.1, "h": 0.2}}]
-    assert cv_craft_essence._recognize_ce_cell_levels(cv_session.ocr_service,
-        np.zeros((1080, 1920, 3), dtype=np.uint8), cells
-    ) == {}
+    assert (
+        cv_craft_essence._recognize_ce_cell_levels(
+            cv_session.ocr_service, np.zeros((1080, 1920, 3), dtype=np.uint8), cells
+        )
+        == {}
+    )
 
 
 def test_read_craft_essence_material_grid_never_marks_unlocked_food_as_locked(cv_session):
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture("enhancement_ce_select_exp.png")
 
-    result = cv_craft_essence._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
+    result = cv_craft_essence._read_craft_essence_grid(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         {
             "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",
@@ -906,7 +956,9 @@ def test_read_craft_essence_grid_drops_extrapolated_empty_bottom_slots(cv_sessio
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture("enhancement_ce_inventory_bottom_sparse.png")
 
-    result = cv_craft_essence._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
+    result = cv_craft_essence._read_craft_essence_grid(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         {
             "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",
@@ -922,20 +974,22 @@ def test_read_craft_essence_grid_drops_extrapolated_empty_bottom_slots(cv_sessio
     assert result["diagnostics"]["scrollbarThumbY"] > 0.85
     assert result["diagnostics"]["scrollbarThumbTopY"] > 0.75
     assert len(result["cells"]) == 15
-    assert sum(
-        cell["level"] == 1
-        and cell["levelCap"] == 10
-        and cell["rarity"] == 1
-        and not cell["locked"]
-        for cell in result["cells"]
-    ) == 5
+    assert (
+        sum(
+            cell["level"] == 1 and cell["levelCap"] == 10 and cell["rarity"] == 1 and not cell["locked"]
+            for cell in result["cells"]
+        )
+        == 5
+    )
 
 
 def test_read_craft_essence_material_grid_marks_only_same_target_food(cv_session):
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture("enhancement_ce_material_same_target_markers.png")
 
-    result = cv_craft_essence._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
+    result = cv_craft_essence._read_craft_essence_grid(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         {
             "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",
@@ -953,17 +1007,14 @@ def test_read_craft_essence_material_grid_marks_only_same_target_food(cv_session
         and cell["rarity"] == 1
         and not cell["locked"]
         and cell["sameAsTargetText"] == "突破极限"
-        and cell["sameAsTargetConfidence"]
-        >= result["diagnostics"]["sameTargetOcrMinConfidence"]
-        and cell["sameAsTargetScore"]
-        >= result["diagnostics"]["sameTargetMinScore"]
+        and cell["sameAsTargetConfidence"] >= result["diagnostics"]["sameTargetOcrMinConfidence"]
+        and cell["sameAsTargetScore"] >= result["diagnostics"]["sameTargetMinScore"]
         for cell in same_target
     )
-    assert max(
-        cell["sameAsTargetScore"]
-        for cell in result["cells"]
-        if not cell["sameAsTarget"]
-    ) < result["diagnostics"]["sameTargetMinScore"]
+    assert (
+        max(cell["sameAsTargetScore"] for cell in result["cells"] if not cell["sameAsTarget"])
+        < result["diagnostics"]["sameTargetMinScore"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -973,13 +1024,16 @@ def test_read_craft_essence_material_grid_marks_only_same_target_food(cv_session
         "enhancement_ce_select_ce_with_existing_target.png",
     ),
 )
-def test_read_craft_essence_grid_rejects_yellow_art_without_same_target_text(cv_session,
+def test_read_craft_essence_grid_rejects_yellow_art_without_same_target_text(
+    cv_session,
     fixture,
 ):
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture(fixture)
 
-    result = cv_craft_essence._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
+    result = cv_craft_essence._read_craft_essence_grid(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         {
             "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",
@@ -989,8 +1043,9 @@ def test_read_craft_essence_grid_rejects_yellow_art_without_same_target_text(cv_
     )
 
     assert result["found"] is True
-    assert max(cell["sameAsTargetScore"] for cell in result["cells"]) >= (
-        result["diagnostics"]["sameTargetMinScore"]
+    assert (
+        max(cell["sameAsTargetScore"] for cell in result["cells"])
+        >= (result["diagnostics"]["sameTargetMinScore"])
     )
     assert all(not cell["sameAsTarget"] for cell in result["cells"])
     assert all(cell["sameAsTargetText"] == "" for cell in result["cells"])
@@ -1008,7 +1063,9 @@ def test_read_craft_essence_grid_drops_clipped_rows_during_scroll(cv_session, fi
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture(fixture)
 
-    result = cv_craft_essence._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
+    result = cv_craft_essence._read_craft_essence_grid(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         {
             "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",
@@ -1021,9 +1078,6 @@ def test_read_craft_essence_grid_drops_clipped_rows_during_scroll(cv_session, fi
     assert result["diagnostics"]["invalidCellCount"] == 0
     assert len(result["cells"]) == 21
     assert all(
-        cell["level"] == 1
-        and cell["levelCap"] == 15
-        and cell["rarity"] == 2
-        and not cell["locked"]
+        cell["level"] == 1 and cell["levelCap"] == 15 and cell["rarity"] == 2 and not cell["locked"]
         for cell in result["cells"]
     )

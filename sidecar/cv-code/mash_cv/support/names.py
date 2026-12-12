@@ -71,10 +71,7 @@ def _name_matches_excluded_variant(
     if normalized_text and normalized_text in normalized_match:
         for name in excluded_names:
             normalized_excluded = _normalize_support_name_text(name)
-            if (
-                normalized_excluded != normalized_match
-                and normalized_text in normalized_excluded
-            ):
+            if normalized_excluded != normalized_match and normalized_text in normalized_excluded:
                 return True, excluded_score, name
 
     return False, excluded_score, excluded_name
@@ -96,9 +93,14 @@ def _support_np_can_pair_with_name(name_cand: dict, np_cand: dict) -> bool:
 
 
 def _score_fragments(
-    raw, origin: tuple[int, int], image_size: tuple[int, int],
-    expected_name_candidates: list[str], excluded_name_candidates: list[str],
-    expected_np_names: list[str], name_threshold: float, np_threshold: float,
+    raw,
+    origin: tuple[int, int],
+    image_size: tuple[int, int],
+    expected_name_candidates: list[str],
+    excluded_name_candidates: list[str],
+    expected_np_names: list[str],
+    name_threshold: float,
+    np_threshold: float,
 ) -> tuple[list[dict], list[dict], list[dict]]:
     rx, ry = origin
     w, h = image_size
@@ -107,9 +109,7 @@ def _score_fragments(
     fragments: list[dict] = []
     for box, text, conf in raw:
         # Map crop-local polygon to full-image normalized rect.
-        pts = np.asarray(box, dtype=np.float32) + np.array(
-            [rx, ry], dtype=np.float32
-        )
+        pts = np.asarray(box, dtype=np.float32) + np.array([rx, ry], dtype=np.float32)
         region = _poly_to_norm_rect(pts, w, h)
 
         ns, matched_name = _best_fuzzy_name(text, expected_name_candidates)
@@ -174,7 +174,10 @@ def _score_fragments(
 
 
 def _pair_candidates(
-    name_cands: list[dict], np_cands: list[dict], pair_dy: float, list_region: dict,
+    name_cands: list[dict],
+    np_cands: list[dict],
+    pair_dy: float,
+    list_region: dict,
 ) -> list[dict]:
     # Greedy proximity pairing. Sort name candidates strongest-first so the
     # most confident name wins its NP if two names compete for the same one.
@@ -194,9 +197,7 @@ def _pair_candidates(
             if dy > pair_dy:
                 continue
             # Prefer the closer fragment, breaking ties by NP score.
-            if dy < best_dy - 1e-6 or (
-                abs(dy - best_dy) <= 1e-6 and npc["score"] > best_score
-            ):
+            if dy < best_dy - 1e-6 or (abs(dy - best_dy) <= 1e-6 and npc["score"] > best_score):
                 best_idx = i
                 best_dy = dy
                 best_score = npc["score"]

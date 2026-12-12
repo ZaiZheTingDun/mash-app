@@ -13,10 +13,17 @@ from mash_cv.battle.faces import (
     _identify_servant_in_slot,
 )
 from mash_cv.command_codes import match_command_codes
-from mash_cv.core.geometry import _norm_rect_from_pixels, _relative_region_bbox, _slot_to_pixels
+from mash_cv.core.geometry import (
+    _norm_rect_from_pixels,
+    _relative_region_bbox,
+    _slot_to_pixels,
+)
 from mash_cv.core.matching import COMMAND_CARD_STATUS_TEMPLATE_SCALES
-from mash_cv.core.templates import TemplateLoadError, TemplateStore, _read_template_image
-
+from mash_cv.core.templates import (
+    TemplateLoadError,
+    TemplateStore,
+    _read_template_image,
+)
 
 # ---------------------------------------------------------------------------
 # Command-card layout
@@ -95,7 +102,7 @@ COMMAND_CARD_SUIT_REGION = {"x": 0.211, "y": 0.59, "w": 0.578, "h": 0.306}
 def _ensure_icon_color_sigs(store: TemplateStore, templates_dir_hint: Optional[str] = None) -> None:
     """Populate :data:`_icon_color_sig` from the RGBA suit-icon templates.
 
-    ``_load_templates`` stores grayscale versions and discards alpha + color,
+    ``TemplateStore.load_templates`` stores grayscale images and separate masks,
     both of which are needed here. We re-read the original PNGs with
     ``IMREAD_UNCHANGED`` once and remember the mean BGR of every opaque
     pixel for each suit.
@@ -288,9 +295,7 @@ def _resize_command_card_support_template(
     if tmpl.shape[:2] == (scaled_h, scaled_w):
         return tmpl
     interpolation = (
-        cv2.INTER_AREA
-        if scaled_w < tmpl.shape[1] or scaled_h < tmpl.shape[0]
-        else cv2.INTER_CUBIC
+        cv2.INTER_AREA if scaled_w < tmpl.shape[1] or scaled_h < tmpl.shape[0] else cv2.INTER_CUBIC
     )
     return cv2.resize(tmpl, (scaled_w, scaled_h), interpolation=interpolation)
 
@@ -336,9 +341,7 @@ def _find_command_cards(
         slot_px = _slot_to_pixels(region, w, h)
         sx, sy, sw, sh = slot_px
         subregion_x_offset = (
-            COMMAND_CARD_SUBREGION_X_OFFSETS[slot]
-            if slot < len(COMMAND_CARD_SUBREGION_X_OFFSETS)
-            else 0.0
+            COMMAND_CARD_SUBREGION_X_OFFSETS[slot] if slot < len(COMMAND_CARD_SUBREGION_X_OFFSETS) else 0.0
         )
 
         record: dict = {
@@ -355,9 +358,7 @@ def _find_command_cards(
         }
 
         stun_region = _norm_rect_from_pixels(
-            _command_card_stun_region_bbox(
-                slot_px, w, h, subregion_x_offset
-            ),
+            _command_card_stun_region_bbox(slot_px, w, h, subregion_x_offset),
             w,
             h,
         )
@@ -452,7 +453,9 @@ def _find_command_cards(
     if command_codes is not None:
         try:
             matches, loaded_ids = match_command_codes(
-                img, card_regions, command_codes,
+                img,
+                card_regions,
+                command_codes,
                 support_slots=frozenset(card["slot"] for card in cards if card["isSupport"]),
             )
         except (cv2.error, OSError, ValueError) as error:

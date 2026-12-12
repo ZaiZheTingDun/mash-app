@@ -4,6 +4,7 @@ from typing import Optional
 import cv2
 import numpy as np
 
+from mash_cv.battle import predictions
 from mash_cv.battle.gauge import (
     NP_GAUGE_GLOW_READY_THRESHOLD,
     _format_shadow_battle_digit_summary,
@@ -13,7 +14,6 @@ from mash_cv.battle.gauge import (
     _predict_np_gauge_sequence,
     _read_np_gauge_digit_count,
 )
-from mash_cv.battle import predictions
 from mash_cv.battle.predictions import (
     _model_digit_label,
     _read_turn_count_model_label,
@@ -28,7 +28,6 @@ from mash_cv.digit_regions import (
     DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS,
 )
 from mash_cv.sequence_classifier import SequencePrediction
-
 
 # ---------------------------------------------------------------------------
 # Noble-Phantasm (NP) card layout
@@ -75,15 +74,15 @@ def _decide_np_card_ready(
         edge_thr = NP_READY_EDGE_HIGH
 
     flags = [
-        ((e >= edge_thr) or (s >= NP_READY_STD_BGR))
-        and (b >= NP_READY_BRIGHT_MIN)
+        ((e >= edge_thr) or (s >= NP_READY_STD_BGR)) and (b >= NP_READY_BRIGHT_MIN)
         for e, s, b in zip(edge_fracs, std_bgrs, bright_fracs)
     ]
     return (flags, edge_thr)
 
 
 def _find_noble_phantasms(
-    digits: DigitSettings, store: TemplateStore,
+    digits: DigitSettings,
+    store: TemplateStore,
     img: np.ndarray,
     np_regions: list[dict],
     np_gauge_regions: Optional[list[dict]] = None,
@@ -121,9 +120,7 @@ def _find_noble_phantasms(
     edge_fracs = [m[4] for m in measurements]
     std_bgrs = [m[5] for m in measurements]
     bright_fracs = [m[6] for m in measurements]
-    card_ready_flags, edge_thr = _decide_np_card_ready(
-        edge_fracs, std_bgrs, bright_fracs, None
-    )
+    card_ready_flags, edge_thr = _decide_np_card_ready(edge_fracs, std_bgrs, bright_fracs, None)
 
     sequence_mode = digits.sequence_recognition_mode if include_sequence_recognition else "disabled"
     sequence_debug = sequence_mode != "disabled" or include_digit_model_debug
@@ -133,9 +130,7 @@ def _find_noble_phantasms(
         and digits.digit_recognition_mode == "disabled"
     )
     collect_model_digits = (
-        digits.digit_recognition_mode == "shadow"
-        or sequence_mode == "shadow"
-        or include_digit_model_debug
+        digits.digit_recognition_mode == "shadow" or sequence_mode == "shadow" or include_digit_model_debug
     )
     gauge_sequences: list[SequencePrediction] = []
     if prefer_sequence or sequence_debug:
@@ -153,11 +148,7 @@ def _find_noble_phantasms(
                 file=sys.stderr,
             )
     slots: list[dict] = []
-    shadow_turn_count = (
-        _read_turn_count_model_label(img)
-        if collect_model_digits
-        else None
-    )
+    shadow_turn_count = _read_turn_count_model_label(img) if collect_model_digits else None
     sequence_turn = (
         predictions._predict_sequence_in_region(img, BATTLE_SEQUENCE_REGIONS["turn_count"][0])
         if sequence_debug
@@ -183,8 +174,8 @@ def _find_noble_phantasms(
                     _child_norm_rect(gauge_region, digit_region)
                     for digit_region in DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS
                 ]
-                gauge_hundreds_visible, prediction, mismatch = (
-                    _np_gauge_hundreds_slot_read(digits, store, img, digit_regions[0])
+                gauge_hundreds_visible, prediction, mismatch = _np_gauge_hundreds_slot_read(
+                    digits, store, img, digit_regions[0]
                 )
                 if collect_model_digits:
                     if prediction is None:
@@ -203,12 +194,16 @@ def _find_noble_phantasms(
                 gauge_digit_count = gauge_candidate.digit_count
             else:
                 gauge_digit_count = _read_np_gauge_digit_count(
-                    img, gauge_region, gauge_hundreds_visible,
+                    img,
+                    gauge_region,
+                    gauge_hundreds_visible,
                 )
 
             if sequence_mode == "shadow" and gauge_candidate is not None:
                 comparison = compare_np_sequence(
-                    gauge_digit_model_labels, gauge_hundreds_visible, gauge_candidate,
+                    gauge_digit_model_labels,
+                    gauge_hundreds_visible,
+                    gauge_candidate,
                 )
                 if comparison.mismatch_kind == "full":
                     shadow_mismatches.append(
@@ -224,45 +219,39 @@ def _find_noble_phantasms(
                         f"置信度={gauge_sequence.confidence:.3f})"
                     )
         glow_region = _np_gauge_glow_region(gauge_region) if gauge_region else None
-        glow_score = (
-            _np_gauge_glow_score(img, glow_region)
-            if glow_region is not None
-            else None
+        glow_score = _np_gauge_glow_score(img, glow_region) if glow_region is not None else None
+        glow_ready = glow_score >= NP_GAUGE_GLOW_READY_THRESHOLD if glow_score is not None else None
+        slots.append(
+            {
+                "slot": slot,
+                "cardRegion": {
+                    "x": sx / w,
+                    "y": sy / h,
+                    "w": sw / w,
+                    "h": sh / h,
+                },
+                "ready": bool(glow_ready),
+                "edgeFrac": edge_frac,
+                "stdBgr": std_bgr,
+                "edgeThreshold": edge_thr,
+                "cardReady": bool(card_ready),
+                "readySource": "glow" if glow_ready is not None else "unknown",
+                "gaugeDigitCount": gauge_digit_count,
+                "gaugeHundredsVisible": gauge_hundreds_visible,
+                "gaugeDigitModelLabels": gauge_digit_model_labels,
+                "turnCountModelLabel": shadow_turn_count,
+                "gaugeSequenceValue": gauge_sequence.value if gauge_sequence else None,
+                "gaugeSequenceConfidence": gauge_sequence.confidence if gauge_sequence else None,
+                "gaugeSequenceAccepted": gauge_candidate.usable if gauge_candidate is not None else None,
+                "turnSequenceValue": sequence_turn.value if sequence_turn else None,
+                "turnSequenceConfidence": sequence_turn.confidence if sequence_turn else None,
+                "turnSequenceAccepted": sequence_turn.accepted if sequence_turn else None,
+                "gaugeRegion": gauge_region,
+                "npGlowRegion": glow_region,
+                "npGlowScore": glow_score,
+                "npGlowReady": glow_ready,
+            }
         )
-        glow_ready = (
-            glow_score >= NP_GAUGE_GLOW_READY_THRESHOLD
-            if glow_score is not None
-            else None
-        )
-        slots.append({
-            "slot": slot,
-            "cardRegion": {
-                "x": sx / w,
-                "y": sy / h,
-                "w": sw / w,
-                "h": sh / h,
-            },
-            "ready": bool(glow_ready),
-            "edgeFrac": edge_frac,
-            "stdBgr": std_bgr,
-            "edgeThreshold": edge_thr,
-            "cardReady": bool(card_ready),
-            "readySource": "glow" if glow_ready is not None else "unknown",
-            "gaugeDigitCount": gauge_digit_count,
-            "gaugeHundredsVisible": gauge_hundreds_visible,
-            "gaugeDigitModelLabels": gauge_digit_model_labels,
-            "turnCountModelLabel": shadow_turn_count,
-            "gaugeSequenceValue": gauge_sequence.value if gauge_sequence else None,
-            "gaugeSequenceConfidence": gauge_sequence.confidence if gauge_sequence else None,
-            "gaugeSequenceAccepted": gauge_candidate.usable if gauge_candidate is not None else None,
-            "turnSequenceValue": sequence_turn.value if sequence_turn else None,
-            "turnSequenceConfidence": sequence_turn.confidence if sequence_turn else None,
-            "turnSequenceAccepted": sequence_turn.accepted if sequence_turn else None,
-            "gaugeRegion": gauge_region,
-            "npGlowRegion": glow_region,
-            "npGlowScore": glow_score,
-            "npGlowReady": glow_ready,
-        })
 
     if shadow_mismatches:
         summary = _format_shadow_battle_digit_summary(

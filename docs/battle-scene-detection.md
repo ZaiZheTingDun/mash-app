@@ -1,6 +1,6 @@
 # 战斗场景检测
 
-`read_battle_scene` 读取 HUD 的 `m/n`，用于选择场次配置并避免重复执行技能。识别入口为 [cv.py](../sidecar/cv-code/mash_cv/cv.py) 的 `_read_battle_scene`，Rust 状态转换位于 [runner/state.rs](../src-tauri/src/runner/state.rs)。
+`read_battle_scene` 读取 HUD 的 `m/n`，用于选择场次配置并避免重复执行技能。识别入口为 [scene.py](../sidecar/cv-code/mash_cv/battle/scene.py) 的 `_read_battle_scene`，Rust 状态转换位于 [runner/state.rs](../src-tauri/src/runner/state.rs)。
 
 ## 模板识别
 
@@ -67,7 +67,7 @@ Beta 和开发版的「设置 → 应用 → 应用调试」提供「图像识�
 
 ```bash
 cd sidecar/cv-code
-poetry -P ../cv-runtime run pytest tests/test_cv.py::TestReadBattleScene tests/test_battle_digit_policy.py tests/test_digit_classifier.py tests/test_sequence_classifier.py
+poetry -P ../cv-runtime run pytest tests/test_cv_battle_scene.py::TestReadBattleScene tests/test_battle_digit_policy.py tests/test_digit_classifier.py tests/test_sequence_classifier.py
 cd ../..
 cargo test --manifest-path src-tauri/Cargo.toml tick_scene_state
 ```

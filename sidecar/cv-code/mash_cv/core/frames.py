@@ -86,8 +86,12 @@ class FrameSource:
         if cmd.get("confirmRetry") is True and type(req_id) is int and confirm_retry is not None:
             retry_allowed = lambda: confirm_retry(req_id)
         self.stream, result = start_with_retry(
-            stream_options, cmd.get("control") is True, float(cmd.get("warmupSeconds", 15.0)),
-            cmd.get("emulatorName"), cmd.get("mashVersion"), retry_allowed,
+            stream_options,
+            cmd.get("control") is True,
+            float(cmd.get("warmupSeconds", 15.0)),
+            cmd.get("emulatorName"),
+            cmd.get("mashVersion"),
+            retry_allowed,
         )
         return result
 

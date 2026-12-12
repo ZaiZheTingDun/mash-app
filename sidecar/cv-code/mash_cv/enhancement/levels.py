@@ -3,11 +3,14 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from mash_cv.core.geometry import DIGIT_REFERENCE_HEIGHT, DIGIT_REFERENCE_WIDTH, _norm_rect_from_px
 from mash_cv.core.digits import _digit_template_key
+from mash_cv.core.geometry import (
+    DIGIT_REFERENCE_HEIGHT,
+    DIGIT_REFERENCE_WIDTH,
+    _norm_rect_from_px,
+)
 from mash_cv.core.resampling import _needs_low_resolution_compensation
 from mash_cv.core.templates import TemplateStore
-
 
 LEVEL_DIGIT_TEMPLATE_PREFIX = "digit_v2/digit_"
 
@@ -21,7 +24,9 @@ LEVEL_DIGIT_MIN_SCORE = 0.30
 LEVEL_DIGIT_SEPARATOR_GAP_RATIO = 0.6
 
 
-def _load_digit_template_masks(store: TemplateStore, prefix: str, suffix: str) -> tuple[list[tuple[int, np.ndarray]], list[int]]:
+def _load_digit_template_masks(
+    store: TemplateStore, prefix: str, suffix: str
+) -> tuple[list[tuple[int, np.ndarray]], list[int]]:
     loaded: list[tuple[int, np.ndarray]] = []
     missing: list[int] = []
     for digit in range(10):
@@ -34,7 +39,9 @@ def _load_digit_template_masks(store: TemplateStore, prefix: str, suffix: str) -
     return loaded, missing
 
 
-def _classify_digit_glyph(glyph: np.ndarray, refs: list[tuple[int, np.ndarray]]) -> tuple[Optional[int], float]:
+def _classify_digit_glyph(
+    glyph: np.ndarray, refs: list[tuple[int, np.ndarray]]
+) -> tuple[Optional[int], float]:
     best_digit: Optional[int] = None
     best_score = 0.0
     for digit, ref in refs:
@@ -85,7 +92,9 @@ def _read_level_digits(
         "failReason": None,
     }
 
-    def _wrap(found: bool, current=None, max_level=None, text: str = "", *, fail: Optional[str] = None) -> dict:
+    def _wrap(
+        found: bool, current=None, max_level=None, text: str = "", *, fail: Optional[str] = None
+    ) -> dict:
         if fail is not None:
             diag["failReason"] = fail
         out: dict = {
@@ -143,8 +152,12 @@ def _read_level_digits(
         glyph = mask[y : y + ch, x : x + cw]
         digit, score = _classify_digit_glyph(glyph, refs)
         digit_region = _norm_rect_from_px(
-            rx + x * source_per_x, ry + y * source_per_y,
-            cw * source_per_x, ch * source_per_y, w, h,
+            rx + x * source_per_x,
+            ry + y * source_per_y,
+            cw * source_per_x,
+            ch * source_per_y,
+            w,
+            h,
         )
         comp = {
             **digit_region,
@@ -273,7 +286,10 @@ def _read_integer_digits(
     kept: list[dict] = []
     for cand in candidates:
         cx = float(cand["x"]) + float(cand["w"]) / 2.0
-        if any(abs(cx - (float(k["x"]) + float(k["w"]) / 2.0)) < max(float(cand["w"]), float(k["w"])) * 0.6 for k in kept):
+        if any(
+            abs(cx - (float(k["x"]) + float(k["w"]) / 2.0)) < max(float(cand["w"]), float(k["w"])) * 0.6
+            for k in kept
+        ):
             continue
         kept.append(cand)
     kept.sort(key=lambda c: int(c["x"]))

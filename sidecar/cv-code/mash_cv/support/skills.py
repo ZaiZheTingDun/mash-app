@@ -9,7 +9,6 @@ from mash_cv.core.templates import TemplateStore
 from mash_cv.support.anchors import _support_find_skill_slots
 from mash_cv.support.crop import _support_crop
 
-
 SUPPORT_SKILL_LEVEL_MIN_SCORE = 0.34
 SUPPORT_SKILL_LEVEL_TEN_MIN_SCORE = 0.56
 SUPPORT_SKILL_LEVEL_DEDICATED_MIN_SCORE = 0.62
@@ -217,14 +216,17 @@ def _support_read_skill_level_info(store: TemplateStore, img: np.ndarray, slot_r
     }
 
 
-def _support_extract_skill_details(store: TemplateStore, img: np.ndarray, row_region: dict) -> tuple[Optional[str], list[Optional[int]], list[Optional[int]]]:
-    panel, skill_levels, append_levels, _diagnostics = _support_extract_skill_details_with_diagnostics(store, img, row_region)
+def _support_extract_skill_details(
+    store: TemplateStore, img: np.ndarray, row_region: dict
+) -> tuple[Optional[str], list[Optional[int]], list[Optional[int]]]:
+    panel, skill_levels, append_levels, _diagnostics = _support_extract_skill_details_with_diagnostics(
+        store, img, row_region
+    )
     return panel, skill_levels, append_levels
 
 
 def _support_extract_skill_details_with_diagnostics(
-    store: TemplateStore,
-    img: np.ndarray, row_region: dict
+    store: TemplateStore, img: np.ndarray, row_region: dict
 ) -> tuple[Optional[str], list[Optional[int]], list[Optional[int]], list[dict]]:
     slots = _support_find_skill_slots(store, img, row_region)
     if not slots:

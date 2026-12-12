@@ -4,7 +4,6 @@ import numpy as np
 from mash_cv.core.geometry import _clamp_norm_rect
 from mash_cv.core.templates import TemplateStore, _read_template_image
 
-
 # The bundled card_ce.png assets (under ``assets/ces/{id}/``) are a uniform
 # 150x68 with a decorative top/bottom frame and a right-side gradient that
 # the support-select screen crops away when it renders the CE overlay on a
@@ -86,10 +85,7 @@ BOND_CE_ARTWORK_INSET_FRAC = 0.18
 BOND_CE_ARTWORK_THRESHOLD = 0.65
 
 
-def _load_ce_template(
-    store: TemplateStore,
-    path: str, target_w: int, target_h: int
-) -> np.ndarray:
+def _load_ce_template(store: TemplateStore, path: str, target_w: int, target_h: int) -> np.ndarray:
     """Load a CE icon template, drop alpha, grayscale, trim the framed
     top/bottom + right strips, and resize to **exactly** ``target_w`` x
     ``target_h`` (no aspect-ratio preservation — both axes are forced so
@@ -127,12 +123,8 @@ def _load_ce_template(
     if new_h > 0 and new_w > 0 and (top + bot + right) > 0:
         gray = gray[top : h_full - bot, : w_full - right]
 
-    if target_w > 0 and target_h > 0 and (
-        gray.shape[1] != target_w or gray.shape[0] != target_h
-    ):
-        gray = cv2.resize(
-            gray, (target_w, target_h), interpolation=cv2.INTER_AREA
-        )
+    if target_w > 0 and target_h > 0 and (gray.shape[1] != target_w or gray.shape[0] != target_h):
+        gray = cv2.resize(gray, (target_w, target_h), interpolation=cv2.INTER_AREA)
 
     store.ce_template_cache[key] = gray
     return gray
@@ -165,9 +157,7 @@ def _ce_artwork_match_templates(tmpl: np.ndarray) -> list[tuple[str, np.ndarray]
     min_h = max(8, int(round(h * 0.45)))
 
     center_left = min(CE_OCCLUSION_CENTER_LEFT_CROP_PX, max(0, w - 1))
-    center_right = min(
-        CE_OCCLUSION_CENTER_RIGHT_CROP_PX, max(0, w - center_left - 1)
-    )
+    center_right = min(CE_OCCLUSION_CENTER_RIGHT_CROP_PX, max(0, w - center_left - 1))
     center_x1 = w - center_right
     if center_x1 - center_left >= min_w:
         variants.append(
@@ -261,9 +251,7 @@ def _verify_support_ce(
     # ``min`` so callers passing an *already* lower threshold (tests,
     # tuning runs) keep their tighter constraint.
     effective_base_threshold = (
-        min(float(threshold), BOND_CE_ARTWORK_THRESHOLD)
-        if bond_mode_active
-        else float(threshold)
+        min(float(threshold), BOND_CE_ARTWORK_THRESHOLD) if bond_mode_active else float(threshold)
     )
 
     artwork_checks: list[dict] = []
@@ -280,9 +268,7 @@ def _verify_support_ce(
         if crop.size == 0:
             continue
 
-        crop_gray = (
-            cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
-        )
+        crop_gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
 
         region_templates = artwork_templates
         if region_kind == "inset":
@@ -307,8 +293,7 @@ def _verify_support_ce(
             # matchTemplate can still run instead of failing outright. The score
             # will be lower in that case, surfacing the bad calibration.
             if region_kind != "inset" and (
-                attempt_tmpl.shape[0] > crop_gray.shape[0]
-                or attempt_tmpl.shape[1] > crop_gray.shape[1]
+                attempt_tmpl.shape[0] > crop_gray.shape[0] or attempt_tmpl.shape[1] > crop_gray.shape[1]
             ):
                 scale = min(
                     crop_gray.shape[0] / attempt_tmpl.shape[0],
@@ -316,14 +301,9 @@ def _verify_support_ce(
                 )
                 new_w = max(8, int(round(attempt_tmpl.shape[1] * scale)))
                 new_h = max(8, int(round(attempt_tmpl.shape[0] * scale)))
-                attempt_tmpl = cv2.resize(
-                    attempt_tmpl, (new_w, new_h), interpolation=cv2.INTER_AREA
-                )
+                attempt_tmpl = cv2.resize(attempt_tmpl, (new_w, new_h), interpolation=cv2.INTER_AREA)
 
-            if (
-                attempt_tmpl.shape[0] > crop_gray.shape[0]
-                or attempt_tmpl.shape[1] > crop_gray.shape[1]
-            ):
+            if attempt_tmpl.shape[0] > crop_gray.shape[0] or attempt_tmpl.shape[1] > crop_gray.shape[1]:
                 last_error = "template larger than crop"
                 artwork_checks.append(
                     {
@@ -375,9 +355,7 @@ def _verify_support_ce(
         # partial templates use the complete artwork at their own scale.
         gate_region = "full" if is_inset else check["regionKind"]
         gate_score = complete_artwork_scores.get(gate_region, 0.0)
-        gate_passed = (
-            check["variant"] == "full" or gate_score >= effective_full_gate_threshold
-        )
+        gate_passed = check["variant"] == "full" or gate_score >= effective_full_gate_threshold
         if is_inset and not gate_passed:
             continue
         if selected_check is None or check["score"] > selected_check["score"]:
@@ -402,7 +380,8 @@ def _verify_support_ce(
 
     if mlb_required:
         icon_checks.append(
-            _verify_ce_decoration_icon(store,
+            _verify_ce_decoration_icon(
+                store,
                 img,
                 region,
                 CE_MLB_ICON_TEMPLATE,
@@ -414,7 +393,8 @@ def _verify_support_ce(
 
     if mode == "bond":
         icon_checks.append(
-            _verify_ce_decoration_icon(store,
+            _verify_ce_decoration_icon(
+                store,
                 img,
                 region,
                 CE_GRAND_BOND_TEMPLATE,
@@ -425,7 +405,8 @@ def _verify_support_ce(
         )
     elif mode == "bondNp":
         icon_checks.append(
-            _verify_ce_decoration_icon(store,
+            _verify_ce_decoration_icon(
+                store,
                 img,
                 region,
                 CE_GRAND_BOND_NP_TEMPLATE,

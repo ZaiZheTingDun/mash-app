@@ -7,7 +7,6 @@ from mash_cv.core.ocr import OcrService
 from mash_cv.support.anchors import _support_score_anchor_from_row_anchor
 from mash_cv.support.crop import _support_crop
 
-
 # The numeric score line occupies the lower half of the compact badge.
 # Feeding this tight line directly to RapidOCR's recognizer is materially
 # more stable than asking the detector to rediscover the tiny text box,
@@ -47,9 +46,7 @@ def _support_parse_score_text(text: str) -> tuple[Optional[int], Optional[int]]:
     return star_map_score, grand_star_map_score
 
 
-def _support_parse_score_segment(
-    text: str, maximum: int, *, take_last: bool = False
-) -> Optional[int]:
+def _support_parse_score_segment(text: str, maximum: int, *, take_last: bool = False) -> Optional[int]:
     normalized = str(text).translate(str.maketrans("０１２３４５６７８９", "0123456789"))
     values = re.findall(r"\d{1,3}", normalized)
     if not values:
@@ -58,9 +55,7 @@ def _support_parse_score_segment(
     return value if 0 <= value <= maximum else None
 
 
-def _support_read_grand_score_segments(
-    ocr, value_crop: np.ndarray
-) -> tuple[Optional[int], Optional[int]]:
+def _support_read_grand_score_segments(ocr, value_crop: np.ndarray) -> tuple[Optional[int], Optional[int]]:
     """Read Grand score values separately so the slash cannot become a digit."""
     width = value_crop.shape[1]
     left_x1 = max(1, min(width, int(round(SUPPORT_SCORE_GRAND_LEFT_X1 * width))))
@@ -73,9 +68,7 @@ def _support_read_grand_score_segments(
         right_results, _right_elapsed = ocr.text_recognizer([value_crop[:, right_x0:]])
         if not left_results or not right_results:
             return None, None
-        left = _support_parse_score_segment(
-            left_results[0][0], SUPPORT_STAR_MAP_SCORE_MAX
-        )
+        left = _support_parse_score_segment(left_results[0][0], SUPPORT_STAR_MAP_SCORE_MAX)
         right = _support_parse_score_segment(
             right_results[0][0], SUPPORT_GRAND_STAR_MAP_SCORE_MAX, take_last=True
         )
@@ -118,13 +111,9 @@ def _support_read_score_info(ocr_service: OcrService, img: np.ndarray, row_ancho
         # RapidOCR's recognition-only entry point.
         return info
 
-    star_map_score, grand_star_map_score = _support_parse_score_text(
-        info["scoreText"]
-    )
+    star_map_score, grand_star_map_score = _support_parse_score_text(info["scoreText"])
     if grand_star_map_score is not None:
-        split_star_map_score, split_grand_star_map_score = (
-            _support_read_grand_score_segments(ocr, value_crop)
-        )
+        split_star_map_score, split_grand_star_map_score = _support_read_grand_score_segments(ocr, value_crop)
         if split_star_map_score is not None and split_grand_star_map_score is not None:
             star_map_score = split_star_map_score
             grand_star_map_score = split_grand_star_map_score

@@ -6,7 +6,6 @@ import numpy as np
 from mash_cv.core.sampling import _nms_candidates
 from mash_cv.core.templates import TemplateStore
 
-
 ITEM_GRID_DEFAULT_ANCHOR_TEMPLATE = "text_servant_avatar_bottom_line"
 
 
@@ -48,9 +47,7 @@ def _detect_item_grid_anchors(
 
     gray_roi = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
     tgray = tmpl if len(tmpl.shape) == 2 else cv2.cvtColor(tmpl, cv2.COLOR_BGR2GRAY)
-    tgray = store.scale_static_template_for_image(
-        tgray, img, anchor_template_key, template_reference_width
-    )
+    tgray = store.scale_static_template_for_image(tgray, img, anchor_template_key, template_reference_width)
     th, tw = tgray.shape[:2]
     if tw > gray_roi.shape[1] or th > gray_roi.shape[0]:
         return [], "region_smaller_than_anchor"
@@ -92,7 +89,9 @@ def _detect_item_grid_anchors(
     return anchors, None
 
 
-def _infer_item_grid_cells(anchors: list[dict], region: dict, img_w: int, img_h: int) -> tuple[list[dict], Optional[dict], Optional[str]]:
+def _infer_item_grid_cells(
+    anchors: list[dict], region: dict, img_w: int, img_h: int
+) -> tuple[list[dict], Optional[dict], Optional[str]]:
     if not anchors:
         return [], None, "no_anchors"
 
@@ -115,7 +114,10 @@ def _infer_item_grid_cells(anchors: list[dict], region: dict, img_w: int, img_h:
     col0_x = ref_card_x - ref_col * ITEM_GRID_COL_PITCH
     cells: list[dict] = []
     row = 0
-    while row0_y + row * ITEM_GRID_ROW_PITCH + ITEM_GRID_CARD_H <= float(region["y"]) + float(region["h"]) + 0.002:
+    while (
+        row0_y + row * ITEM_GRID_ROW_PITCH + ITEM_GRID_CARD_H
+        <= float(region["y"]) + float(region["h"]) + 0.002
+    ):
         y = row0_y + row * ITEM_GRID_ROW_PITCH
         if y < float(region["y"]) - 0.001:
             row += 1
@@ -155,7 +157,8 @@ def _find_item_grid(store: TemplateStore, img: np.ndarray, cmd: dict) -> dict:
     reference_width = cmd.get("anchorTemplateReferenceWidth")
 
     h, w = img.shape[:2]
-    anchors, anchor_error = _detect_item_grid_anchors(store,
+    anchors, anchor_error = _detect_item_grid_anchors(
+        store,
         img,
         anchor_key,
         region,
@@ -163,9 +166,7 @@ def _find_item_grid(store: TemplateStore, img: np.ndarray, cmd: dict) -> dict:
         gray_threshold,
         reference_width,
     )
-    cells, reference_anchor, grid_error = _infer_item_grid_cells(
-        anchors, region, w, h
-    )
+    cells, reference_anchor, grid_error = _infer_item_grid_cells(anchors, region, w, h)
     fail_reason = anchor_error or grid_error
     return {
         "found": bool(cells),

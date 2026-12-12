@@ -1,6 +1,6 @@
 """Pure battle-HUD digit interpretation and reader-selection policy.
 
-Image cropping and inference stay in ``cv.py``. Keeping this layer free of
+Image cropping and inference live in ``battle/``. Keeping this layer free of
 frames, templates, and sidecar state makes mode changes testable in isolation.
 """
 
@@ -22,9 +22,7 @@ class RecognitionSelection(Generic[T]):
     mismatch: bool
 
 
-def select_recognition(
-    baseline: Optional[T], candidate: Optional[T], mode: str
-) -> RecognitionSelection[T]:
+def select_recognition(baseline: Optional[T], candidate: Optional[T], mode: str) -> RecognitionSelection[T]:
     """Choose a reader without changing the baseline in shadow mode."""
 
     if mode == "shadow":
@@ -73,9 +71,7 @@ def decode_np_gauge(prediction: SequencePrediction) -> NpGaugeCandidate:
     )
 
 
-def join_np_digit_labels(
-    labels: Optional[list[str]], hundreds_visible: Optional[bool]
-) -> Optional[str]:
+def join_np_digit_labels(labels: Optional[list[str]], hundreds_visible: Optional[bool]) -> Optional[str]:
     """Build a comparable number only when the single-digit labels suffice."""
 
     if labels is None or len(labels) != 3:

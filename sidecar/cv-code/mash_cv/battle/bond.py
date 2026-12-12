@@ -6,10 +6,17 @@ import numpy as np
 
 from mash_cv.core.catalog import ServantCatalog
 from mash_cv.core.config import ScreenConfig
-from mash_cv.core.geometry import DIGIT_REFERENCE_HEIGHT, DIGIT_REFERENCE_WIDTH, _clamp_norm_rect
-from mash_cv.core.matching import BOND_LEVEL_TEMPLATE_SCALES, _match_template_region_multiscale
+from mash_cv.core.geometry import (
+    DEFAULT_REGION,
+    DIGIT_REFERENCE_HEIGHT,
+    DIGIT_REFERENCE_WIDTH,
+    _clamp_norm_rect,
+)
+from mash_cv.core.matching import (
+    BOND_LEVEL_TEMPLATE_SCALES,
+    _match_template_region_multiscale,
+)
 from mash_cv.core.ocr import OcrService
-from mash_cv.core.geometry import DEFAULT_REGION
 from mash_cv.core.resampling import (
     _crop_aligned_reference_region,
     _needs_low_resolution_compensation,
@@ -17,7 +24,6 @@ from mash_cv.core.resampling import (
 from mash_cv.core.sampling import _nms_candidates
 from mash_cv.core.templates import TemplateStore
 from mash_cv.core.text import _fuzzy_score, _ocr_region
-
 
 BOND_LEVEL_UP_SCREEN = "BattleResultBondLevelUp"
 
@@ -39,16 +45,16 @@ def _bond_level_read_config(settings: ScreenConfig) -> Optional[dict]:
     return read if isinstance(read, dict) else None
 
 
-def _bond_search_image(
-    img: np.ndarray, region: dict
-) -> tuple[np.ndarray, Optional[tuple[int, int]]]:
+def _bond_search_image(img: np.ndarray, region: dict) -> tuple[np.ndarray, Optional[tuple[int, int]]]:
     if not _needs_low_resolution_compensation(img.shape[:2]):
         return img, None
     origin = (round(region["x"] * DIGIT_REFERENCE_WIDTH), round(region["y"] * DIGIT_REFERENCE_HEIGHT))
     return _crop_aligned_reference_region(img, region), origin
 
 
-def _bond_level_digit_candidates(store: TemplateStore, img: np.ndarray, region: dict) -> tuple[list[dict], list[int]]:
+def _bond_level_digit_candidates(
+    store: TemplateStore, img: np.ndarray, region: dict
+) -> tuple[list[dict], list[int]]:
     refs: list[tuple[int, np.ndarray]] = []
     missing: list[int] = []
     for digit in range(10):
@@ -113,22 +119,39 @@ def _read_bond_level_after(store: TemplateStore, img: np.ndarray, region: dict, 
     }
     if missing:
         diag["failReason"] = "missing_digit_templates"
-        return {"found": False, "value": None, "score": 0.0, "failReason": diag["failReason"], **({"diagnostics": diag} if debug else {})}
+        return {
+            "found": False,
+            "value": None,
+            "score": 0.0,
+            "failReason": diag["failReason"],
+            **({"diagnostics": diag} if debug else {}),
+        }
     if not candidates:
         diag["failReason"] = "no_digit_candidates"
-        return {"found": False, "value": None, "score": 0.0, "failReason": diag["failReason"], **({"diagnostics": diag} if debug else {})}
+        return {
+            "found": False,
+            "value": None,
+            "score": 0.0,
+            "failReason": diag["failReason"],
+            **({"diagnostics": diag} if debug else {}),
+        }
 
     kept = _nms_candidates(candidates, overlap_w=0.018, overlap_h=0.08)
     best_score = max(float(c["score"]) for c in kept)
     kept = [c for c in kept if float(c["score"]) >= best_score - BOND_LEVEL_DIGIT_SCORE_MARGIN]
     kept.sort(key=lambda c: float(c["x"]))
     diag["digits"] = [
-        {"value": int(c["digit"]), "score": float(c["score"]), "region": c["region"]}
-        for c in kept
+        {"value": int(c["digit"]), "score": float(c["score"]), "region": c["region"]} for c in kept
     ]
     if not kept:
         diag["failReason"] = "no_digits_after_filter"
-        return {"found": False, "value": None, "score": 0.0, "failReason": diag["failReason"], **({"diagnostics": diag} if debug else {})}
+        return {
+            "found": False,
+            "value": None,
+            "score": 0.0,
+            "failReason": diag["failReason"],
+            **({"diagnostics": diag} if debug else {}),
+        }
 
     value = int("".join(str(int(c["digit"])) for c in kept))
     result = {
@@ -157,7 +180,9 @@ def _ocr_rows(fragments: list[dict]) -> list[dict]:
             row = {"cy": cy, "fragments": []}
             rows.append(row)
         row["fragments"].append(frag)
-        row["cy"] = sum(float(f["region"]["y"]) + float(f["region"]["h"]) / 2.0 for f in row["fragments"]) / len(row["fragments"])
+        row["cy"] = sum(
+            float(f["region"]["y"]) + float(f["region"]["h"]) / 2.0 for f in row["fragments"]
+        ) / len(row["fragments"])
     for row in rows:
         row["fragments"].sort(key=lambda f: float(f["region"]["x"]))
         row["text"] = "".join(str(f.get("text", "")) for f in row["fragments"])
@@ -205,8 +230,10 @@ def _best_servant_match(catalogs: ServantCatalog, candidate_text: str, name_fiel
         # an earlier catalog entry for a shorter servant variant.
         if candidate == normalized_name:
             return {
-                "name": str(name), "id": servant.get("id"),
-                "collectionNo": servant.get("collectionNo"), "score": 1.0,
+                "name": str(name),
+                "id": servant.get("id"),
+                "collectionNo": servant.get("collectionNo"),
+                "score": 1.0,
             }
         if score > float(best["score"]):
             best = {
@@ -218,7 +245,14 @@ def _best_servant_match(catalogs: ServantCatalog, candidate_text: str, name_fiel
     return best
 
 
-def _read_bond_level_up(catalogs: ServantCatalog, ocr_service: OcrService, settings: ScreenConfig, store: TemplateStore, img: np.ndarray, debug: bool = False) -> dict:
+def _read_bond_level_up(
+    catalogs: ServantCatalog,
+    ocr_service: OcrService,
+    settings: ScreenConfig,
+    store: TemplateStore,
+    img: np.ndarray,
+    debug: bool = False,
+) -> dict:
     read = _bond_level_read_config(settings)
     diag: dict = {"failReason": None}
     if read is None:
@@ -242,12 +276,14 @@ def _read_bond_level_up(catalogs: ServantCatalog, ocr_service: OcrService, setti
         return {"ok": False, "reason": diag["failReason"], **({"diagnostics": diag} if debug else {})}
 
     after_cfg = read.get("afterLevelRegion") or {}
-    after_region = _clamp_norm_rect({
-        "x": float(after_cfg.get("x", 0.84)),
-        "y": float(anchor["y"]) + float(after_cfg.get("yOffsetFromAnchor", -0.065)),
-        "w": float(after_cfg.get("w", 0.073)),
-        "h": float(after_cfg.get("h", 0.13)),
-    })
+    after_region = _clamp_norm_rect(
+        {
+            "x": float(after_cfg.get("x", 0.84)),
+            "y": float(anchor["y"]) + float(after_cfg.get("yOffsetFromAnchor", -0.065)),
+            "w": float(after_cfg.get("w", 0.073)),
+            "h": float(after_cfg.get("h", 0.13)),
+        }
+    )
     level = _read_bond_level_after(store, img, after_region, debug)
     diag["afterLevelRegion"] = after_region
     if debug and "diagnostics" in level:
@@ -302,13 +338,15 @@ def _read_bond_level_up(catalogs: ServantCatalog, ocr_service: OcrService, setti
         return out
 
     match = best_candidate["match"]
-    out.update({
-        "servantName": best_candidate["rawName"],
-        "servantNameMatched": match["name"],
-        "servantId": match["id"],
-        "servantCollectionNo": match["collectionNo"],
-        "servantMatchScore": float(match["score"]),
-    })
+    out.update(
+        {
+            "servantName": best_candidate["rawName"],
+            "servantNameMatched": match["name"],
+            "servantId": match["id"],
+            "servantCollectionNo": match["collectionNo"],
+            "servantMatchScore": float(match["score"]),
+        }
+    )
     out["confidence"]["servantOcr"] = float(best_candidate["ocrConfidence"])
     if debug:
         out["diagnostics"] = diag

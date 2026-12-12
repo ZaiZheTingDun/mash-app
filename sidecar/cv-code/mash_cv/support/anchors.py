@@ -6,7 +6,6 @@ import numpy as np
 from mash_cv.core.resampling import _needs_low_resolution_compensation
 from mash_cv.core.templates import TemplateStore
 
-
 # Score-badge anchor — replaces the old contour-based skill-icon detector.
 # The "分值 +N" badge always lives in this narrow vertical strip on the
 # right side of every visible support row; the strip excludes the colored
@@ -160,9 +159,7 @@ def _support_find_score_anchors(img: np.ndarray) -> list[dict]:
 
     bgr = crop if crop.ndim == 3 else cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(
-        hsv, np.array(SUPPORT_SCORE_HSV_LOW), np.array(SUPPORT_SCORE_HSV_HIGH)
-    )
+    mask = cv2.inRange(hsv, np.array(SUPPORT_SCORE_HSV_LOW), np.array(SUPPORT_SCORE_HSV_HIGH))
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
 
@@ -193,17 +190,13 @@ def _support_find_score_anchors(img: np.ndarray) -> list[dict]:
     anchors: list[dict] = []
     for cand in candidates:
         cy = cand["y"] + cand["h"] / 2.0
-        if any(
-            abs(cy - (a["y"] + a["h"] / 2.0)) < SUPPORT_SCORE_NMS_DY for a in anchors
-        ):
+        if any(abs(cy - (a["y"] + a["h"] / 2.0)) < SUPPORT_SCORE_NMS_DY for a in anchors):
             continue
         anchors.append(cand)
     return anchors
 
 
-def _pick_score_anchor_for_row(
-    anchors: list[dict], row_region: dict
-) -> Optional[dict]:
+def _pick_score_anchor_for_row(anchors: list[dict], row_region: dict) -> Optional[dict]:
     if not anchors:
         return None
     row_top = float(row_region["y"])
@@ -317,9 +310,7 @@ def _support_find_confirm_button_shape_anchors(img: np.ndarray) -> list[dict]:
 
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
     edges = cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 50, 150)
-    edges = cv2.dilate(
-        edges, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3)), iterations=1
-    )
+    edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3)), iterations=1)
     contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
     candidates: list[dict] = []
@@ -332,11 +323,7 @@ def _support_find_confirm_button_shape_anchors(img: np.ndarray) -> list[dict]:
             continue
         if not (SUPPORT_CONFIRM_BUTTON_MIN_H <= nh <= SUPPORT_CONFIRM_BUTTON_MAX_H):
             continue
-        if not (
-            SUPPORT_CONFIRM_BUTTON_MIN_ASPECT
-            <= aspect
-            <= SUPPORT_CONFIRM_BUTTON_MAX_ASPECT
-        ):
+        if not (SUPPORT_CONFIRM_BUTTON_MIN_ASPECT <= aspect <= SUPPORT_CONFIRM_BUTTON_MAX_ASPECT):
             continue
         if cv2.contourArea(contour) < SUPPORT_CONFIRM_BUTTON_MIN_AREA:
             continue
@@ -369,8 +356,7 @@ def _dedupe_support_anchors(candidates: list[dict]) -> list[dict]:
             (
                 index
                 for index, anchor in enumerate(anchors)
-                if abs(cy - (anchor["y"] + anchor["h"] / 2.0))
-                < SUPPORT_SCORE_NMS_DY
+                if abs(cy - (anchor["y"] + anchor["h"] / 2.0)) < SUPPORT_SCORE_NMS_DY
             ),
             None,
         )
@@ -378,8 +364,7 @@ def _dedupe_support_anchors(candidates: list[dict]) -> list[dict]:
             current_source = anchors[duplicate_index].get("source")
             cand_source = cand.get("source")
             if cand_source == "buttonTemplate" or (
-                cand_source == "button"
-                and current_source not in {"buttonTemplate", "button"}
+                cand_source == "button" and current_source not in {"buttonTemplate", "button"}
             ):
                 anchors[duplicate_index] = cand
             continue
@@ -409,9 +394,7 @@ def _support_find_panel_anchors(img: np.ndarray) -> list[dict]:
 
     bgr = crop if crop.ndim == 3 else cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(
-        hsv, np.array(SUPPORT_SCORE_HSV_LOW), np.array(SUPPORT_SCORE_HSV_HIGH)
-    )
+    mask = cv2.inRange(hsv, np.array(SUPPORT_SCORE_HSV_LOW), np.array(SUPPORT_SCORE_HSV_HIGH))
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -442,16 +425,12 @@ def _support_find_panel_anchors(img: np.ndarray) -> list[dict]:
 def _support_find_row_anchors(store: TemplateStore, img: np.ndarray) -> list[dict]:
     buttons = _support_find_confirm_button_anchors(store, img)
     panels = _support_find_panel_anchors(img)
-    return _dedupe_support_anchors(
-        sorted(buttons + panels, key=lambda c: (c["y"], c["x"]))
-    )
+    return _dedupe_support_anchors(sorted(buttons + panels, key=lambda c: (c["y"], c["x"])))
 
 
 def _support_skill_slots_from_anchor(anchor: dict, panel: Optional[str]) -> list[dict]:
     offsets = (
-        SUPPORT_SCORE_TO_SKILL_OFFSETS_APPEND
-        if panel == "append"
-        else SUPPORT_SCORE_TO_SKILL_OFFSETS_OWNED
+        SUPPORT_SCORE_TO_SKILL_OFFSETS_APPEND if panel == "append" else SUPPORT_SCORE_TO_SKILL_OFFSETS_OWNED
     )
     ax = float(anchor["x"]) + float(anchor["w"]) / 2.0
     ay = float(anchor["y"]) + float(anchor["h"]) / 2.0
@@ -480,9 +459,7 @@ def _support_score_anchor_from_row_anchor(anchor: dict) -> dict:
     }
 
 
-def _support_panel_kind_from_anchor(
-    img: np.ndarray, anchor: dict
-) -> Optional[str]:
+def _support_panel_kind_from_anchor(img: np.ndarray, anchor: dict) -> Optional[str]:
     """Return ``"append"``/``"owned"``/``None`` by sampling the
     append-only slot beside the score badge.
 

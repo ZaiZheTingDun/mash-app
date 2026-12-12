@@ -1,15 +1,12 @@
 """Friend-point summon template and task-local home reference regressions."""
-import mash_cv.detection.elements as cv_elements
 
 from pathlib import Path
 
 import cv2
+import mash_cv.detection.elements as cv_elements
 import numpy as np
 import pytest
-
-
-from mash_cv import cv as cv_module
-
+from mash_cv.commands.detection import _handle_find_region_command
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CN_RESOURCES = REPO_ROOT / "src-tauri" / "resources" / "servers" / "cn"
@@ -21,13 +18,13 @@ CONFIRMATION_ELEMENT = "dialog_grand_summon_friends_point_confirmation"
 def _clear_cv_template_state(cv_session):
     """Keep production config/template mutations isolated from other modules."""
     cv_session.store.templates.clear()
-    cv_session.settings.config = ({"screens": {}})
+    cv_session.settings.config = {"screens": {}}
     cv_session.store.static_template_keys.clear()
     cv_session.store.template_dirs.clear()
     cv_session.store.templates_dir = None
     yield
     cv_session.store.templates.clear()
-    cv_session.settings.config = ({"screens": {}})
+    cv_session.settings.config = {"screens": {}}
     cv_session.store.static_template_keys.clear()
     cv_session.store.template_dirs.clear()
     cv_session.store.templates_dir = None
@@ -48,9 +45,7 @@ def _fill_normalized_rect(image, rect, value=0):
 
 
 @pytest.mark.parametrize("scale", [1.0, 5 / 6, 2 / 3])
-@pytest.mark.parametrize(
-    "change", ["balance_and_date", "other_banner", "other_title", "covered"]
-)
+@pytest.mark.parametrize("change", ["balance_and_date", "other_banner", "other_title", "covered"])
 def test_task_home_reference_matches_identity_not_dynamic_fields(cv_session, tmp_path, scale, change):
     source = FIXTURES / "home_limited.png"
     frame = cv2.imread(str(source))
@@ -73,7 +68,9 @@ def test_task_home_reference_matches_identity_not_dynamic_fields(cv_session, tmp
 
     matches = []
     for x, y, w, h in regions:
-        result = cv_module._handle_find_region_command(cv_session.frames, cv_session.store,
+        result = _handle_find_region_command(
+            cv_session.frames,
+            cv_session.store,
             {
                 "imagePath": str(image),
                 "templatePath": str(reference),
@@ -85,7 +82,7 @@ def test_task_home_reference_matches_identity_not_dynamic_fields(cv_session, tmp
                     "h": h + 0.01,
                 },
                 "threshold": 0.90,
-            }
+            },
         )
         assert "error" not in result
         matches.append(result["found"])
@@ -117,8 +114,8 @@ def test_task_home_reference_matches_identity_not_dynamic_fields(cv_session, tmp
         ),
     ],
 )
-def test_friend_point_summon_elements_use_padded_roi_across_resolutions(cv_session,
-    element, raw_roi, padded_roi
+def test_friend_point_summon_elements_use_padded_roi_across_resolutions(
+    cv_session, element, raw_roi, padded_roi
 ):
     _load_cn_resources(cv_session)
     spec = cv_elements._find_named_target(
@@ -146,7 +143,10 @@ def test_friend_point_summon_elements_use_padded_roi_across_resolutions(cv_sessi
         cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA),
         cv2.resize(frame, (1600, 896), interpolation=cv2.INTER_AREA),
     ):
-        result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+        result = cv_elements._find_element_by_name(
+            cv_session.ocr_service,
+            cv_session.settings,
+            cv_session.store,
             candidate,
             "FriendPointSummon",
             element,
@@ -172,8 +172,13 @@ def test_friend_point_confirmation_uses_auto_burn_button(cv_session, variant, sc
         (round(1920 * scale), round(1080 * scale)),
         interpolation=cv2.INTER_AREA,
     )
-    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
-        candidate, "FriendPointSummon", CONFIRMATION_ELEMENT
+    result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
+        candidate,
+        "FriendPointSummon",
+        CONFIRMATION_ELEMENT,
     )
     assert result["found"], (variant, scale, remove_text, result)
 
@@ -184,7 +189,12 @@ def test_friend_point_confirmation_uses_auto_burn_button(cv_session, variant, sc
         (round(1920 * scale), round(1080 * scale)),
         interpolation=cv2.INTER_AREA,
     )
-    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
-        candidate, "FriendPointSummon", CONFIRMATION_ELEMENT
+    result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
+        candidate,
+        "FriendPointSummon",
+        CONFIRMATION_ELEMENT,
     )
     assert not result["found"], (variant, scale, result)

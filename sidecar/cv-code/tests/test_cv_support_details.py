@@ -1,16 +1,17 @@
-import mash_cv.support.recognition as cv_recognition
-import mash_cv.support.anchors as cv_anchors
-import mash_cv.support.grand as cv_grand
-import mash_cv.support.scores as cv_scores
-import mash_cv.support.skills as cv_skills
-import mash_cv.detection.elements as cv_elements
 import os
 from pathlib import Path
+
 import cv2
+import mash_cv.detection.elements as cv_elements
+import mash_cv.support.anchors as cv_anchors
+import mash_cv.support.grand as cv_grand
+import mash_cv.support.recognition as cv_recognition
+import mash_cv.support.scores as cv_scores
+import mash_cv.support.skills as cv_skills
 import numpy as np
 import pytest
-
 from mash_cv.core.templates import TemplateLoadError
+
 from .cv_helpers import (
     _PROD_CN_TEMPLATES_DIR,
     _PROD_TEMPLATES_DIR,
@@ -19,8 +20,8 @@ from .cv_helpers import (
     _load_cn_support_templates,
 )
 
-def test_support_skill_details_from_habetrot_screenshot(cv_session, monkeypatch):
 
+def test_support_skill_details_from_habetrot_screenshot(cv_session, monkeypatch):
 
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
@@ -28,7 +29,9 @@ def test_support_skill_details_from_habetrot_screenshot(cv_session, monkeypatch)
     try:
         img = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "error_2_no_skill.png"))
         assert img is not None
-        result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+        result = cv_recognition._find_supports(
+            cv_session.ocr_service,
+            cv_session.store,
             img,
             cv_recognition.SUPPORT_LIST_REGION,
             "哈贝特洛特",
@@ -45,7 +48,9 @@ def test_support_skill_details_from_habetrot_screenshot(cv_session, monkeypatch)
         assert owned["skillLevels"] == [1, 10, 1]
 
         scaled = cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA)
-        result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+        result = cv_recognition._find_supports(
+            cv_session.ocr_service,
+            cv_session.store,
             scaled,
             cv_recognition.SUPPORT_LIST_REGION,
             "哈贝特洛特",
@@ -60,7 +65,9 @@ def test_support_skill_details_from_habetrot_screenshot(cv_session, monkeypatch)
         row_region = result["supports"][0]["rowRegion"]
         get_ocr = cv_session.ocr_service.get_ocr
         monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: None)
-        panel, skill_levels, append_levels = cv_skills._support_extract_skill_details(cv_session.store, scaled, row_region)
+        panel, skill_levels, append_levels = cv_skills._support_extract_skill_details(
+            cv_session.store, scaled, row_region
+        )
         monkeypatch.setattr(cv_session.ocr_service, "get_ocr", get_ocr)
         assert panel == "owned"
         assert skill_levels == [1, 10, 1]
@@ -71,14 +78,15 @@ def test_support_skill_details_from_habetrot_screenshot(cv_session, monkeypatch)
 
 def test_support_skill_details_use_dedicated_digit_templates_for_non_ten_levels(cv_session):
 
-
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
     img = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "debug_2-10-1.png"))
     assert img is not None
 
     try:
-        result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+        result = cv_recognition._find_supports(
+            cv_session.ocr_service,
+            cv_session.store,
             img,
             cv_recognition.SUPPORT_LIST_REGION,
             "哈贝特洛特",
@@ -102,14 +110,15 @@ def test_support_skill_details_use_dedicated_digit_templates_for_non_ten_levels(
 
 def test_support_skill_details_do_not_treat_six_as_ten(cv_session):
 
-
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
     img = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "debug_3.png"))
     assert img is not None
 
     try:
-        result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+        result = cv_recognition._find_supports(
+            cv_session.ocr_service,
+            cv_session.store,
             img,
             cv_recognition.SUPPORT_LIST_REGION,
             "哈贝特洛特",
@@ -131,7 +140,6 @@ def test_support_skill_details_do_not_treat_six_as_ten(cv_session):
 @pytest.mark.parametrize("size", [None, (1920, 1080), (1280, 720)])
 def test_support_skill_details_read_wide_slot_ten(cv_session, size):
 
-
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
     img = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "error_6_10_1.png"))
@@ -140,7 +148,9 @@ def test_support_skill_details_read_wide_slot_ten(cv_session, size):
         img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
     try:
-        result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+        result = cv_recognition._find_supports(
+            cv_session.ocr_service,
+            cv_session.store,
             img,
             cv_recognition.SUPPORT_LIST_REGION,
             "莱妮丝",
@@ -160,14 +170,15 @@ def test_support_skill_details_read_wide_slot_ten(cv_session, size):
 
 def test_support_skill_details_use_full_row_for_name_only_fallback(cv_session):
 
-
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
     img = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "error_10_10_1.png"))
     assert img is not None
 
     try:
-        result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+        result = cv_recognition._find_supports(
+            cv_session.ocr_service,
+            cv_session.store,
             img,
             cv_recognition.SUPPORT_LIST_REGION,
             "伊什塔尔",
@@ -189,7 +200,6 @@ def test_support_skill_details_use_full_row_for_name_only_fallback(cv_session):
 @pytest.mark.parametrize("size", [None, (1920, 1080), (1280, 720)])
 def test_support_skill_details_classifies_short_owned_panel(cv_session, size):
 
-
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
     img = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "error_2_no_skill.png"))
@@ -198,7 +208,9 @@ def test_support_skill_details_classifies_short_owned_panel(cv_session, size):
         img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
     try:
-        result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+        result = cv_recognition._find_supports(
+            cv_session.ocr_service,
+            cv_session.store,
             img,
             cv_recognition.SUPPORT_LIST_REGION,
             "哈贝特洛特",
@@ -227,14 +239,15 @@ def test_support_skill_details_owned_three_skills_from_score_anchor(cv_session):
     read deterministic regardless of NP-grade arrows.
     """
 
-
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
     img = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "debug_1_skill_5_10_4.png"))
     assert img is not None
 
     try:
-        result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+        result = cv_recognition._find_supports(
+            cv_session.ocr_service,
+            cv_session.store,
             img,
             cv_recognition.SUPPORT_LIST_REGION,
             "伊斯坎达尔",
@@ -264,7 +277,6 @@ def test_support_skill_details_append_five_skills_from_score_anchor(cv_session, 
     isn't read as the rarity card to its left.
     """
 
-
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
     img = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "debug_2_append_5_skill.png"))
@@ -273,7 +285,9 @@ def test_support_skill_details_append_five_skills_from_score_anchor(cv_session, 
         img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
     try:
-        result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+        result = cv_recognition._find_supports(
+            cv_session.ocr_service,
+            cv_session.store,
             img,
             cv_recognition.SUPPORT_LIST_REGION,
             "宫本伊织",
@@ -298,7 +312,6 @@ def test_support_find_score_anchors_locates_one_per_visible_row():
     each, sitting inside the score strip with a roughly square bbox.
     """
 
-
     cases = [
         ("debug_1_skill_5_10_4.png", 2),
         ("debug_2_append_5_skill.png", 2),
@@ -320,14 +333,11 @@ def test_support_find_score_anchors_locates_one_per_visible_row():
             assert cv_anchors.SUPPORT_SCORE_BBOX_MIN_H <= anchor["h"] <= cv_anchors.SUPPORT_SCORE_BBOX_MAX_H
             aspect = anchor["w"] / anchor["h"]
             assert (
-                cv_anchors.SUPPORT_SCORE_BBOX_MIN_ASPECT
-                <= aspect
-                <= cv_anchors.SUPPORT_SCORE_BBOX_MAX_ASPECT
+                cv_anchors.SUPPORT_SCORE_BBOX_MIN_ASPECT <= aspect <= cv_anchors.SUPPORT_SCORE_BBOX_MAX_ASPECT
             )
 
 
 def test_support_score_text_parser_handles_ordinary_and_grand_values():
-
 
     assert cv_scores._support_parse_score_text("+40") == (40, None)
     assert cv_scores._support_parse_score_text("+14/+16") == (14, 16)
@@ -337,7 +347,6 @@ def test_support_score_text_parser_handles_ordinary_and_grand_values():
 
 
 def test_support_score_right_segment_takes_last_number():
-
 
     # The overlapping right crop can retain the tail of the ordinary score;
     # for ``3/+16`` the Grand value is the final number, not the first one.
@@ -357,7 +366,6 @@ def test_support_score_right_segment_takes_last_number():
     ],
 )
 def test_support_scores_read_concrete_cn_values(cv_session, fixture, expected):
-
 
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
@@ -388,10 +396,7 @@ def test_support_scores_read_concrete_cn_values(cv_session, fixture, expected):
         ("support_score_grand_jp_9_15_5_8.png", [(9, 15), (5, 8)]),
     ],
 )
-def test_support_scores_read_both_grand_values_at_native_and_1080p(cv_session,
-    fixture, expected
-):
-
+def test_support_scores_read_both_grand_values_at_native_and_1080p(cv_session, fixture, expected):
 
     cv_session.ocr_service.set_server("JP")
     cv_session.store.load_templates(_PROD_TEMPLATES_DIR)
@@ -409,7 +414,8 @@ def test_support_scores_read_both_grand_values_at_native_and_1080p(cv_session,
                 info["grandStarMapScore"],
             )
             for info in (
-                cv_scores._support_read_score_info(cv_session.ocr_service, frame, anchor) for anchor in anchors
+                cv_scores._support_read_score_info(cv_session.ocr_service, frame, anchor)
+                for anchor in anchors
             )
             if info["starMapScore"] is not None
         ]
@@ -417,7 +423,6 @@ def test_support_scores_read_both_grand_values_at_native_and_1080p(cv_session,
 
 
 def test_support_find_confirm_button_anchors_prefers_cn_template(cv_session):
-
 
     _load_cn_support_templates(cv_session)
     tmpl = cv_session.store.get_template(cv_anchors.SUPPORT_CONFIRM_BUTTON_TEMPLATE)
@@ -445,7 +450,6 @@ def test_find_supports_diagnostics_include_confirm_button_anchors(cv_session, mo
     delta that can push the bottom row off-screen.
     """
 
-
     _load_cn_support_templates(cv_session)
     tmpl = cv_session.store.get_template(cv_anchors.SUPPORT_CONFIRM_BUTTON_TEMPLATE)
     assert tmpl is not None
@@ -460,7 +464,9 @@ def test_find_supports_diagnostics_include_confirm_button_anchors(cv_session, mo
     # the runner hits while scrolling for a yet-unseen servant).
     monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: None)
 
-    result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         cv_recognition.SUPPORT_LIST_REGION,
         "アルトリア・キャスター",
@@ -481,13 +487,14 @@ def test_find_supports_diagnostics_include_confirm_button_anchors(cv_session, mo
 
 def test_find_supports_confirm_button_anchors_empty_when_no_buttons(cv_session, monkeypatch):
 
-
     _load_cn_support_templates(cv_session)
     img = np.full((1440, 2560, 3), 96, dtype=np.uint8)
 
     monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: None)
 
-    result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         cv_recognition.SUPPORT_LIST_REGION,
         "アルトリア・キャスター",
@@ -514,7 +521,6 @@ def test_grand_badge_scores_empty_when_no_anchors(cv_session):
     the aggregator must downgrade that to ``False`` so the runner
     records a "section exhausted" miss for this poll."""
 
-
     _load_cn_support_templates(cv_session)
     img = np.full((1440, 2560, 3), 96, dtype=np.uint8)
     scores = cv_grand._support_grand_badge_scores_per_anchor(cv_session.store, img, [])
@@ -533,7 +539,6 @@ def test_grand_badge_scores_hit_on_real_grand_support_capture(cv_session):
     partial), so every detected button anchor should score high
     enough to flip its row to a hit."""
 
-
     fixture = os.path.join(_TEST_SCREENSHOTS_DIR, "grand_support_bond.png")
     if not os.path.isfile(fixture):
         pytest.skip("grand_support_bond.png fixture not available")
@@ -544,10 +549,7 @@ def test_grand_badge_scores_hit_on_real_grand_support_capture(cv_session):
     assert len(anchors) >= 2, anchors
     scores = cv_grand._support_grand_badge_scores_per_anchor(cv_session.store, img, anchors)
     assert scores is not None and len(scores) == len(anchors)
-    hits = [
-        s is not None and s >= cv_grand.SUPPORT_GRAND_BADGE_MATCH_THRESHOLD
-        for s in scores
-    ]
+    hits = [s is not None and s >= cv_grand.SUPPORT_GRAND_BADGE_MATCH_THRESHOLD for s in scores]
     assert all(hits), scores
     assert cv_grand._support_grand_section_visible_from_scores(scores) is True
 
@@ -558,7 +560,6 @@ def test_grand_badge_scores_hit_on_real_grand_support_capture(cv_session):
 )
 def test_grand_badge_scores_hit_on_1920x1080_downscale(cv_session):
     """Scale the reference icon to the 1920×1080 frame before matching."""
-
 
     fixture = os.path.join(_TEST_SCREENSHOTS_DIR, "grand_support_bond.png")
     if not os.path.isfile(fixture):
@@ -583,7 +584,6 @@ def test_grand_badge_scores_miss_on_ordinary_support_capture(cv_session):
     must NOT clear the per-anchor threshold. Every per-anchor score
     on this fixture sits well under 0.80; the aggregator must report
     ``False`` so the operator's overlay shows ✗ on every row."""
-
 
     fixture = os.path.join(_TEST_SCREENSHOTS_DIR, "support_select.png")
     if not os.path.isfile(fixture):
@@ -610,7 +610,6 @@ def test_find_supports_surfaces_grand_section_diagnostics(cv_session, monkeypatc
     (the debug overlay's per-row breakdown). Pin both fields — the
     Rust serde / TS DTO mirror them by exact name."""
 
-
     fixture = os.path.join(_TEST_SCREENSHOTS_DIR, "grand_support_bond.png")
     if not os.path.isfile(fixture):
         pytest.skip("grand_support_bond.png fixture not available")
@@ -618,7 +617,9 @@ def test_find_supports_surfaces_grand_section_diagnostics(cv_session, monkeypatc
     _load_cn_support_templates(cv_session)
     img = cv2.imread(fixture, cv2.IMREAD_COLOR)
     monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: None)
-    result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         cv_recognition.SUPPORT_LIST_REGION,
         "アルトリア・キャスター",
@@ -634,15 +635,11 @@ def test_find_supports_surfaces_grand_section_diagnostics(cv_session, monkeypatc
     assert len(scores) == len(anchors), (scores, anchors)
     # At least one row must clear the threshold (the fixture is the
     # Grand-section capture). Per-row hits drive the overlay colour.
-    hits = [
-        s is not None and s >= cv_grand.SUPPORT_GRAND_BADGE_MATCH_THRESHOLD
-        for s in scores
-    ]
+    hits = [s is not None and s >= cv_grand.SUPPORT_GRAND_BADGE_MATCH_THRESHOLD for s in scores]
     assert all(hits), scores
 
 
 def test_support_skill_details_reads_merged_ten_contours_without_ocr(cv_session, monkeypatch):
-
 
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
@@ -650,7 +647,9 @@ def test_support_skill_details_reads_merged_ten_contours_without_ocr(cv_session,
     try:
         img = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "error_10_10_1.png"))
         assert img is not None
-        result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+        result = cv_recognition._find_supports(
+            cv_session.ocr_service,
+            cv_session.store,
             img,
             cv_recognition.SUPPORT_LIST_REGION,
             "伊什塔尔",
@@ -668,8 +667,8 @@ def test_support_skill_details_reads_merged_ten_contours_without_ocr(cv_session,
 
         get_ocr = cv_session.ocr_service.get_ocr
         monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: None)
-        panel, skill_levels, append_levels = cv_skills._support_extract_skill_details(cv_session.store,
-            img, row["rowRegion"]
+        panel, skill_levels, append_levels = cv_skills._support_extract_skill_details(
+            cv_session.store, img, row["rowRegion"]
         )
         monkeypatch.setattr(cv_session.ocr_service, "get_ocr", get_ocr)
         assert panel == "owned"
@@ -693,12 +692,7 @@ def _load_cn_support_select_assets(cv_session):
 @pytest.mark.parametrize("width", (1920, 2560))
 def test_cn_extra_class_filter_dialog_probe_hits_real_capture(cv_session, width):
     _load_cn_support_select_assets(cv_session)
-    fixture = (
-        Path(__file__).parent
-        / "test_data"
-        / "screenshots"
-        / "support_extra_class_filter_cn.png"
-    )
+    fixture = Path(__file__).parent / "test_data" / "screenshots" / "support_extra_class_filter_cn.png"
     img = cv2.imread(str(fixture))
     assert img is not None
     if width != img.shape[1]:
@@ -708,7 +702,10 @@ def test_cn_extra_class_filter_dialog_probe_hits_real_capture(cv_session, width)
             interpolation=cv2.INTER_CUBIC,
         )
 
-    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         img,
         "SupportSelect",
         "dialog_extra_class_filter",
@@ -721,12 +718,7 @@ def test_cn_extra_class_filter_dialog_probe_hits_real_capture(cv_session, width)
 @pytest.mark.parametrize("width", (1920, 2560))
 def test_cn_extra_class_filter_dialog_probe_rejects_closed_support_page(cv_session, width):
     _load_cn_support_select_assets(cv_session)
-    fixture = (
-        Path(__file__).parent
-        / "test_data"
-        / "screenshots"
-        / "support_extra_class_filter_closed_cn.png"
-    )
+    fixture = Path(__file__).parent / "test_data" / "screenshots" / "support_extra_class_filter_closed_cn.png"
     img = cv2.imread(str(fixture))
     assert img is not None
     if width != img.shape[1]:
@@ -736,7 +728,10 @@ def test_cn_extra_class_filter_dialog_probe_rejects_closed_support_page(cv_sessi
             interpolation=cv2.INTER_CUBIC,
         )
 
-    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(
+        cv_session.ocr_service,
+        cv_session.settings,
+        cv_session.store,
         img,
         "SupportSelect",
         "dialog_extra_class_filter",
@@ -748,12 +743,13 @@ def test_cn_extra_class_filter_dialog_probe_rejects_closed_support_page(cv_sessi
 
 def test_jp_orion_skill_levels_on_decoded_720p_row(cv_session):
 
-
     cv_session.ocr_service.set_server("JP")
     cv_session.store.load_templates(_PROD_TEMPLATES_DIR)
     image = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "../stream/jp_orion_720.png"))
     row = {"y": 413 / 720 + cv_anchors.SUPPORT_CONFIRM_BUTTON_TO_ROW_TOP_DY}
-    panel, owned, append, details = cv_skills._support_extract_skill_details_with_diagnostics(cv_session.store, image, row)
+    panel, owned, append, details = cv_skills._support_extract_skill_details_with_diagnostics(
+        cv_session.store, image, row
+    )
     assert (panel, owned, append) == ("owned", [10, 10, 10], [])
     assert all(detail["source"] and detail["score"] > 0 for detail in details)
     image[510:580, 800:985] = 0
@@ -761,7 +757,6 @@ def test_jp_orion_skill_levels_on_decoded_720p_row(cv_session):
 
 
 def test_support_confirm_button_rounding_does_not_pair_neighbor_or_clipped_row():
-
 
     row = {"y": 0.5 + cv_anchors.SUPPORT_CONFIRM_BUTTON_TO_ROW_TOP_DY}
     nearby = {"y": 0.5 + cv_anchors.SUPPORT_CONFIRM_BUTTON_ROW_MATCH_TOLERANCE + 0.4 / 720}

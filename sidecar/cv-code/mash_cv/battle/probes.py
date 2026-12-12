@@ -3,7 +3,6 @@ import numpy as np
 from mash_cv.core.sampling import _read_region_luma
 from mash_cv.core.templates import TemplateStore
 
-
 # The in-battle Order Change screen draws a bright SELECT marker at these
 # server-independent detection centers in the 2560x1440 reference frame.
 ORDER_CHANGE_SELECTION_POINT_Y = 368 / 1440
@@ -38,9 +37,7 @@ def _probe_order_change_selection(
         }
     samples = [float(sample["meanLuma"])]
 
-    bright_count = sum(
-        luma >= ORDER_CHANGE_SELECTION_GLOW_LUMA for luma in samples
-    )
+    bright_count = sum(luma >= ORDER_CHANGE_SELECTION_GLOW_LUMA for luma in samples)
     selected = bright_count >= 1
     return {
         "ok": True,

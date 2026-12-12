@@ -1,17 +1,15 @@
+from pathlib import Path
+
+import cv2
 import mash_cv.battle.gauge as cv_gauge
 import mash_cv.battle.noble_phantasms as cv_noble_phantasms
 import mash_cv.battle.predictions as cv_predictions
 import mash_cv.battle.scene as cv_scene
 import mash_cv.core.resampling as cv_resampling
 import mash_cv.digit_regions as cv_digit_regions
-from mash_cv.core import digits as digit_settings
-from pathlib import Path
-
-import cv2
 import numpy as np
 import pytest
-
-
+from mash_cv.core import digits as digit_settings
 from mash_cv.digit_regions import (
     BATTLE_SEQUENCE_REGIONS,
     DEFAULT_NP_GAUGE_DIGIT_REGIONS,
@@ -19,9 +17,9 @@ from mash_cv.digit_regions import (
 from mash_cv.sequence_classifier import (
     DEFAULT_METADATA_PATH,
     DEFAULT_MODEL_PATH,
+    SequencePrediction,
     get_sequence_classifier,
     normalize_sequence_crop,
-    SequencePrediction,
 )
 
 from . import STREAM_TEST_SIZES
@@ -106,14 +104,19 @@ def test_sequence_battle_scene_shadow_stops_on_disagreement(cv_session, monkeypa
         cv_scene,
         "_read_battle_scene_digit",
         lambda _digits, _store, _image, _region, _debug: {
-            "scene": 1, "total": 3, "diagnostics": {"anchorBox": [1, 2, 3, 4]}
+            "scene": 1,
+            "total": 3,
+            "diagnostics": {"anchorBox": [1, 2, 3, 4]},
         },
     )
     monkeypatch.setattr(
-        cv_predictions, "_predict_sequence_in_region",
+        cv_predictions,
+        "_predict_sequence_in_region",
         lambda _image, _region: SequencePrediction("23", 0.97, True),
     )
-    result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, np.zeros((1080, 1920, 3), dtype=np.uint8), {})
+    result = cv_scene._read_battle_scene(
+        cv_session.digits, cv_session.store, np.zeros((1080, 1920, 3), dtype=np.uint8), {}
+    )
     assert result["scene"] is None
     assert "现有=1/3" in result["error"]
     assert "模型=2/3" in result["error"]
@@ -125,14 +128,19 @@ def test_sequence_battle_scene_requires_anchor_before_using_model(cv_session, mo
         cv_scene,
         "_read_battle_scene_digit",
         lambda _digits, _store, _image, _region, _debug: {
-            "scene": None, "total": None, "diagnostics": {"anchorBox": None}
+            "scene": None,
+            "total": None,
+            "diagnostics": {"anchorBox": None},
         },
     )
     monkeypatch.setattr(
-        cv_predictions, "_predict_sequence_in_region",
+        cv_predictions,
+        "_predict_sequence_in_region",
         lambda _image, _region: (_ for _ in ()).throw(AssertionError("should not infer")),
     )
-    result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, np.zeros((1080, 1920, 3), dtype=np.uint8), {})
+    result = cv_scene._read_battle_scene(
+        cv_session.digits, cv_session.store, np.zeros((1080, 1920, 3), dtype=np.uint8), {}
+    )
     assert result == {"scene": None, "total": None}
 
 
@@ -142,10 +150,13 @@ def test_sequence_np_shadow_stops_on_full_number_disagreement(cv_session, monkey
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "shadow")
     monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "disabled")
     monkeypatch.setattr(
-        cv_predictions, "_predict_sequence_in_region",
+        cv_predictions,
+        "_predict_sequence_in_region",
         lambda _image, _region: SequencePrediction("999", 0.99, True),
     )
-    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
+    result = cv_noble_phantasms._find_noble_phantasms(
+        cv_session.digits,
+        cv_session.store,
         image,
         list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
         include_sequence_recognition=True,
@@ -162,10 +173,13 @@ def test_sequence_np_enabled_does_not_accept_blank_output(cv_session, monkeypatc
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "enabled")
     monkeypatch.setattr(
-        cv_predictions, "_predict_sequence_in_region",
+        cv_predictions,
+        "_predict_sequence_in_region",
         lambda _image, _region: SequencePrediction("", 0.0, False),
     )
-    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
+    result = cv_noble_phantasms._find_noble_phantasms(
+        cv_session.digits,
+        cv_session.store,
         image,
         list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
         include_sequence_recognition=True,
@@ -183,7 +197,9 @@ def test_sequence_np_enabled_rejects_out_of_range_value(cv_session, monkeypatch,
         "_predict_sequence_in_region",
         lambda _image, _region: SequencePrediction("999", 0.99, True),
     )
-    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
+    result = cv_noble_phantasms._find_noble_phantasms(
+        cv_session.digits,
+        cv_session.store,
         image,
         list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
         include_sequence_recognition=True,
@@ -196,14 +212,14 @@ def test_sequence_np_enabled_uses_complete_model_number(cv_session, monkeypatch,
     image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_100_100_200.png"))
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "enabled")
-    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
+    result = cv_noble_phantasms._find_noble_phantasms(
+        cv_session.digits,
+        cv_session.store,
         image,
         list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
         include_sequence_recognition=True,
     )
-    assert [slot["gaugeSequenceValue"] for slot in result["slots"]] == [
-        "100", "100", "200"
-    ]
+    assert [slot["gaugeSequenceValue"] for slot in result["slots"]] == ["100", "100", "200"]
     assert all(slot["gaugeHundredsVisible"] for slot in result["slots"])
     assert all(slot["gaugeDigitCount"] == 3 for slot in result["slots"])
 
@@ -215,11 +231,17 @@ def test_pre_attack_np_uses_sequence_with_debug_modes_disabled(cv_session, monke
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "disabled")
     card_regions = list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS)
 
-    baseline = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store, image, card_regions)
+    baseline = cv_noble_phantasms._find_noble_phantasms(
+        cv_session.digits, cv_session.store, image, card_regions
+    )
     assert baseline["slots"][2]["npGlowReady"] is False
 
-    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
-        image, card_regions, include_sequence_recognition=True,
+    result = cv_noble_phantasms._find_noble_phantasms(
+        cv_session.digits,
+        cv_session.store,
+        image,
+        card_regions,
+        include_sequence_recognition=True,
     )
     assert [slot["gaugeSequenceValue"] for slot in result["slots"]] == ["6", "11", "200"]
     assert all(slot["gaugeSequenceAccepted"] for slot in result["slots"])
@@ -230,8 +252,11 @@ def test_pre_attack_np_uses_sequence_with_debug_modes_disabled(cv_session, monke
     "rejected_prediction",
     [SequencePrediction("12", 0.4, False), SequencePrediction("999", 0.99, True)],
 )
-def test_pre_attack_np_falls_back_only_for_rejected_slot(cv_session,
-    monkeypatch, np_templates, rejected_prediction,
+def test_pre_attack_np_falls_back_only_for_rejected_slot(
+    cv_session,
+    monkeypatch,
+    np_templates,
+    rejected_prediction,
 ):
     image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_100_100_200.png"))
     assert image is not None
@@ -244,12 +269,17 @@ def test_pre_attack_np_falls_back_only_for_rejected_slot(cv_session,
         SequencePrediction("200", 0.98, True),
     ]
     monkeypatch.setattr(
-        cv_predictions, "_predict_sequence_in_region",
+        cv_predictions,
+        "_predict_sequence_in_region",
         lambda _img, region: predictions[gauge_regions.index(region)],
     )
 
-    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
-        image, list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
+    result = cv_noble_phantasms._find_noble_phantasms(
+        cv_session.digits,
+        cv_session.store,
+        image,
+        list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS),
+        include_sequence_recognition=True,
     )
     assert [slot["gaugeSequenceAccepted"] for slot in result["slots"]] == [True, False, True]
     assert [slot["gaugeHundredsVisible"] for slot in result["slots"]] == [False, True, True]
@@ -266,8 +296,12 @@ def test_pre_attack_np_falls_back_when_sequence_model_is_unavailable(cv_session,
 
     monkeypatch.setattr(cv_gauge, "get_sequence_classifier", missing_model)
     monkeypatch.setattr(cv_predictions, "get_sequence_classifier", missing_model)
-    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
-        image, list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
+    result = cv_noble_phantasms._find_noble_phantasms(
+        cv_session.digits,
+        cv_session.store,
+        image,
+        list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS),
+        include_sequence_recognition=True,
     )
     assert [slot["gaugeSequenceValue"] for slot in result["slots"]] == [None, None, None]
     assert [slot["gaugeHundredsVisible"] for slot in result["slots"]] == [False, False, True]
@@ -282,28 +316,35 @@ def test_sequence_np_does_not_run_on_attack_card_read(cv_session, monkeypatch, n
         "_predict_sequence_in_region",
         lambda _image, _region: (_ for _ in ()).throw(AssertionError("should not infer")),
     )
-    result = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
-        image, list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS)
+    result = cv_noble_phantasms._find_noble_phantasms(
+        cv_session.digits, cv_session.store, image, list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS)
     )
     assert len(result["slots"]) == 3
 
 
 @pytest.mark.parametrize("size", STREAM_TEST_SIZES)
-@pytest.mark.parametrize(("filename", "expected"), [
-    ("jp_np_20_80_140_896.png", ["20", "80", "140"]),
-    ("jp_np_0_10_120_896.png", ["0", "10", "120"]),
-    ("jp_np_20_200_40_720.png", ["20", "200", "40"]),
-    ("jp_np_20_80_140_904.png", ["20", "80", "140"]),
-    ("battle_np_gauge_cn_120_60_90.jpg", [None, "60", "90"]),
-])
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        ("jp_np_20_80_140_896.png", ["20", "80", "140"]),
+        ("jp_np_0_10_120_896.png", ["0", "10", "120"]),
+        ("jp_np_20_200_40_720.png", ["20", "200", "40"]),
+        ("jp_np_20_80_140_904.png", ["20", "80", "140"]),
+        ("battle_np_gauge_cn_120_60_90.jpg", [None, "60", "90"]),
+    ],
+)
 def test_np_gauge_stream_sizes(cv_session, np_templates, filename, expected, size):
     # JP decoded crops and a CN diagnostic JPEG. The JPEG's first slot
     # already needs the independent hundreds fallback at native 1080p.
     directory = SCREENSHOTS if filename.endswith(".jpg") else SCREENSHOTS.parent / "stream"
     image = cv2.imread(str(directory / filename))
     frame = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
-    slots = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
-        frame, list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
+    slots = cv_noble_phantasms._find_noble_phantasms(
+        cv_session.digits,
+        cv_session.store,
+        frame,
+        list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS),
+        include_sequence_recognition=True,
     )["slots"]
     assert [s["gaugeSequenceValue"] if s["gaugeSequenceAccepted"] else None for s in slots] == expected
     assert [s["gaugeHundredsVisible"] for s in slots] == [
@@ -323,15 +364,19 @@ def test_np_gauge_digits_align_with_full_frame_reference(size):
         bottom = round((region["y"] + region["h"]) * 1080)
         assert digits.shape == reference[y:bottom, x:right].shape
         # Fractional resampling may change intensities, but not the nearest pixel.
-        search = reference[y - 1:bottom + 1, x - 1:right + 1]
+        search = reference[y - 1 : bottom + 1, x - 1 : right + 1]
         scores = cv2.matchTemplate(search, digits, cv2.TM_SQDIFF)
         assert cv2.minMaxLoc(scores)[2] == (1, 1)
 
 
 def test_native_720p_eighty_preserves_tens(cv_session, np_templates):
     image = cv2.imread(str(SCREENSHOTS.parent / "stream/jp_np_20_80_40_720.png"))
-    slots = cv_noble_phantasms._find_noble_phantasms(cv_session.digits, cv_session.store,
-        image, list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS), include_sequence_recognition=True,
+    slots = cv_noble_phantasms._find_noble_phantasms(
+        cv_session.digits,
+        cv_session.store,
+        image,
+        list(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS),
+        include_sequence_recognition=True,
     )["slots"]
     assert [slot["gaugeSequenceValue"] for slot in slots] == ["20", "80", "40"]
     assert all(slot["gaugeSequenceAccepted"] for slot in slots), [
@@ -339,14 +384,17 @@ def test_native_720p_eighty_preserves_tens(cv_session, np_templates):
     ]
 
 
-@pytest.mark.parametrize(("first", "retry", "expected"), [
-    ("80", SequencePrediction("80", 0.66, True), True),
-    ("80", SequencePrediction("80", 0.64, False), False),
-    ("80", SequencePrediction("60", 0.99, True), False),
-    ("80", SequencePrediction("180", 0.99, True), False),
-    ("180", SequencePrediction("180", 0.99, True), False),
-    ("0", SequencePrediction("0", 0.99, True), False),
-])
+@pytest.mark.parametrize(
+    ("first", "retry", "expected"),
+    [
+        ("80", SequencePrediction("80", 0.66, True), True),
+        ("80", SequencePrediction("80", 0.64, False), False),
+        ("80", SequencePrediction("60", 0.99, True), False),
+        ("80", SequencePrediction("180", 0.99, True), False),
+        ("180", SequencePrediction("180", 0.99, True), False),
+        ("0", SequencePrediction("0", 0.99, True), False),
+    ],
+)
 def test_low_resolution_np_requires_confident_agreement_on_retry(monkeypatch, first, retry, expected):
     image = cv2.imread(str(SCREENSHOTS.parent / "stream/jp_np_20_80_40_720.png"))
     rejected = SequencePrediction(first, 0.649, False)

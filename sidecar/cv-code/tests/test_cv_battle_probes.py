@@ -1,7 +1,8 @@
+from pathlib import Path
+
+import cv2
 import mash_cv.battle.probes as cv_probes
 import mash_cv.detection.elements as cv_elements
-from pathlib import Path
-import cv2
 import pytest
 
 from .cv_helpers import (
@@ -9,14 +10,10 @@ from .cv_helpers import (
     _TEST_SCREENSHOTS_DIR,
 )
 
+
 @pytest.mark.parametrize("width", (1280, 1600, 1920, 2560))
 def test_order_change_selection_probe_uses_glow_points_without_templates(width):
-    fixture = (
-        Path(__file__).resolve().parent
-        / "test_data"
-        / "screenshots"
-        / "order_change_confirm_jp.png"
-    )
+    fixture = Path(__file__).resolve().parent / "test_data" / "screenshots" / "order_change_confirm_jp.png"
     img = cv2.imread(str(fixture))
     assert img is not None
     if width != img.shape[1]:
@@ -34,12 +31,7 @@ def test_order_change_selection_probe_uses_glow_points_without_templates(width):
 
 @pytest.mark.parametrize("width", (1280, 1600, 1920, 2560))
 def test_order_change_selection_probe_supports_cn_marker_layout(width):
-    fixture = (
-        Path(__file__).resolve().parent
-        / "test_data"
-        / "screenshots"
-        / "order_change_confirm_cn.png"
-    )
+    fixture = Path(__file__).resolve().parent / "test_data" / "screenshots" / "order_change_confirm_cn.png"
     img = cv2.imread(str(fixture))
     assert img is not None
     if width != img.shape[1]:
@@ -58,10 +50,7 @@ def test_order_change_selection_probe_supports_cn_marker_layout(width):
 @pytest.mark.parametrize("width", (1280, 1600, 1920, 2560))
 def test_order_change_selection_probe_matches_current_jp_capture(width):
     fixture = (
-        Path(__file__).resolve().parent
-        / "test_data"
-        / "screenshots"
-        / "order_change_confirm_jp_current.png"
+        Path(__file__).resolve().parent / "test_data" / "screenshots" / "order_change_confirm_jp_current.png"
     )
     img = cv2.imread(str(fixture))
     assert img is not None
@@ -78,18 +67,37 @@ def test_order_change_selection_probe_matches_current_jp_capture(width):
         assert result["brightCount"] == (1 if selected else 0)
 
 
-@pytest.mark.parametrize(("filename", "attack", "target"), [
-    ("jp_attack_obscured_896.png", False, False),
-    ("jp_attack_clear_904.png", True, False),
-    ("jp_skill_target_896.png", False, True),
-])
+@pytest.mark.parametrize(
+    ("filename", "attack", "target"),
+    [
+        ("jp_attack_obscured_896.png", False, False),
+        ("jp_attack_clear_904.png", True, False),
+        ("jp_skill_target_896.png", False, True),
+    ],
+)
 def test_jp_actionable_battle_hud_respects_overlays(cv_session, filename, attack, target):
-
 
     shared = Path(_REPO_ROOT) / "src-tauri/resources/servers/shared"
     cv_session.store.load_templates(str(shared / "templates"), key_prefix="shared")
     cv_session.settings.load_config(str(shared / "cv.json"))
     img = cv2.imread(str(Path(_TEST_SCREENSHOTS_DIR).parent / "stream" / filename))
-    assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "battle_action_menu")["found"]
-    assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "attack_button")["found"] is attack
-    assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "skill_target_close_button")["found"] is target
+    assert cv_elements._find_element_by_name(
+        cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "battle_action_menu"
+    )["found"]
+    assert (
+        cv_elements._find_element_by_name(
+            cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "attack_button"
+        )["found"]
+        is attack
+    )
+    assert (
+        cv_elements._find_element_by_name(
+            cv_session.ocr_service,
+            cv_session.settings,
+            cv_session.store,
+            img,
+            "Battle",
+            "skill_target_close_button",
+        )["found"]
+        is target
+    )

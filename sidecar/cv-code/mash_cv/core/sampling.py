@@ -1,4 +1,5 @@
 """Region statistics and candidate suppression."""
+
 import cv2
 import numpy as np
 

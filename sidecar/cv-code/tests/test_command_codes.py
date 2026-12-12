@@ -1,16 +1,16 @@
 """Regression tests for optional, per-slot command code recognition."""
-import mash_cv.battle.cards as cv_cards
 
 import io
 import json
+import sys
 from pathlib import Path
 
 import cv2
+import mash_cv.battle.cards as cv_cards
 import numpy as np
 import pytest
-
-from mash_cv import cv, command_codes
-
+from mash_cv import command_codes
+from mash_cv.protocol import repl
 
 SCREENSHOTS = Path(__file__).parent / "test_data/screenshots"
 SHARED_TEMPLATES = Path(__file__).resolve().parents[3] / "src-tauri/resources/servers/shared/templates"
@@ -22,8 +22,9 @@ def card_templates(cv_session, monkeypatch):
     monkeypatch.setattr(cv_session.store, "templates_dir", None)
     monkeypatch.setattr(cv_session.store, "static_template_keys", set())
     cv_session.store.load_templates(str(SHARED_TEMPLATES / "battle"), key_prefix="shared/battle")
-    cv_session.store.load_templates(str(SHARED_TEMPLATES.parents[1] / "jp/templates/battle"),
-                       append=True, key_prefix="battle")
+    cv_session.store.load_templates(
+        str(SHARED_TEMPLATES.parents[1] / "jp/templates/battle"), append=True, key_prefix="battle"
+    )
 
 
 def make_icon(seed):
@@ -49,7 +50,7 @@ def place_icon(img, slot, icon, *, y=287, size=44):
     x = slot * 192 + 132
     icon = cv2.resize(icon, (size, size), interpolation=cv2.INTER_AREA)
     alpha = icon[:, :, 3:4].astype(np.float32) / 255
-    dest = img[y:y + size, x:x + size]
+    dest = img[y : y + size, x : x + size]
     dest[:] = np.round(icon[:, :, :3] * alpha + dest * (1 - alpha))
 
 
@@ -77,14 +78,20 @@ def test_matches_each_card_independently(cv_session, tmp_path, region, filename,
     place_icon(frame, slots[1], second)
     image = cv2.resize(frame, size)
 
-    response = cv_cards._find_command_cards(cv_session.store,
-        image, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None,
-        include_critical_chance=False, command_codes=gallery(directory),
+    response = cv_cards._find_command_cards(
+        cv_session.store,
+        image,
+        list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
+        [],
+        None,
+        include_critical_chance=False,
+        command_codes=gallery(directory),
     )
     assert response["loadedCommandCodeIds"] == [8400120, 8400140]
     found = {row["slot"]: row["commandCode"] for row in response["cards"] if "commandCode" in row}
     assert {slot: hit["id"] for slot, hit in found.items()} == {
-        slots[0]: 8400120, slots[1]: 8400140,
+        slots[0]: 8400120,
+        slots[1]: 8400140,
     }
     for slot, hit in found.items():
         assert abs(hit["region"]["x"] - (slot * 192 + 132) / 960) < 0.01
@@ -93,10 +100,14 @@ def test_matches_each_card_independently(cv_session, tmp_path, region, filename,
 
 @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
 def test_support_banner_overlaps_bottom_of_command_code(cv_session, tmp_path, size):
-    cv_session.store.load_templates(str(SHARED_TEMPLATES.parents[1] / "cn/templates/battle"),
-                       append=True, key_prefix="battle")
-    frame = cv2.resize(cv2.imread(str(SCREENSHOTS / "battle_command_cn_100_crit.jpg")),
-                       (960, 540), interpolation=cv2.INTER_AREA)
+    cv_session.store.load_templates(
+        str(SHARED_TEMPLATES.parents[1] / "cn/templates/battle"), append=True, key_prefix="battle"
+    )
+    frame = cv2.resize(
+        cv2.imread(str(SCREENSHOTS / "battle_command_cn_100_crit.jpg")),
+        (960, 540),
+        interpolation=cv2.INTER_AREA,
+    )
     banner = frame[306:326].copy()
     for slot, code_id in [(1, 8400120), (2, 8400140)]:
         icon = make_icon(slot)
@@ -105,9 +116,14 @@ def test_support_banner_overlaps_bottom_of_command_code(cv_session, tmp_path, si
         place_icon(frame, slot, icon, y=269, size=46)
     frame[306:326] = banner
 
-    response = cv_cards._find_command_cards(cv_session.store,
-        cv2.resize(frame, size), list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None,
-        include_critical_chance=False, command_codes=gallery(tmp_path),
+    response = cv_cards._find_command_cards(
+        cv_session.store,
+        cv2.resize(frame, size),
+        list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
+        [],
+        None,
+        include_critical_chance=False,
+        command_codes=gallery(tmp_path),
     )
     assert [card["slot"] for card in response["cards"] if card["isSupport"]] == [1, 2]
     hits = {card["slot"]: card["commandCode"] for card in response["cards"] if "commandCode" in card}
@@ -127,10 +143,13 @@ def test_picks_the_best_code_when_both_templates_look_similar(tmp_path):
     place_icon(frame, 3, second)
 
     matches, _ = command_codes.match_command_codes(
-        frame, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), gallery(tmp_path),
+        frame,
+        list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
+        gallery(tmp_path),
     )
     assert {slot: hit["id"] for slot, hit in enumerate(matches) if hit} == {
-        1: 8400120, 3: 8400140,
+        1: 8400120,
+        3: 8400140,
     }
 
 
@@ -142,12 +161,15 @@ def test_empty_and_turning_slots_do_not_match(tmp_path):
     write_icon(directory / "8400140.png", second)
     frame = np.zeros((540, 960, 3), dtype=np.uint8)
     place_icon(frame, 2, first)
-    frame[240:360, 2 * 192:3 * 192] = cv2.warpAffine(
-        frame[240:360, 2 * 192:3 * 192],
-        cv2.getRotationMatrix2D((96, 60), 38, 0.7), (192, 120),
+    frame[240:360, 2 * 192 : 3 * 192] = cv2.warpAffine(
+        frame[240:360, 2 * 192 : 3 * 192],
+        cv2.getRotationMatrix2D((96, 60), 38, 0.7),
+        (192, 120),
     )
     result, _ = command_codes.match_command_codes(
-        frame, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), gallery(directory),
+        frame,
+        list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
+        gallery(directory),
     )
     assert result == [None] * 5
 
@@ -165,10 +187,12 @@ def test_missing_gallery_recovers_and_same_version_refresh_reloads(cv_session, t
     regions = list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS)
 
     assert command_codes.match_command_codes(frame, regions, gallery(directory)) == (
-        [None] * 5, [8400140],
+        [None] * 5,
+        [8400140],
     )
     assert command_codes.match_command_codes(frame, regions, gallery(tmp_path / "empty")) == (
-        [None] * 5, [],
+        [None] * 5,
+        [],
     )
     write_icon(directory / "8400120.png", first)
     hit = command_codes.match_command_codes(frame, regions, gallery(directory))[0][0]
@@ -180,7 +204,9 @@ def test_missing_gallery_recovers_and_same_version_refresh_reloads(cv_session, t
     assert command_codes.match_command_codes(frame, regions, gallery(directory))[0][0]["id"] == 8400120
     assert command_codes.match_command_codes(frame, regions, gallery(directory, "reinstalled"))[0][0] is None
 
-    no_gallery = cv_cards._find_command_cards(cv_session.store, frame, regions, [], None, include_critical_chance=False)
+    no_gallery = cv_cards._find_command_cards(
+        cv_session.store, frame, regions, [], None, include_critical_chance=False
+    )
     assert "loadedCommandCodeIds" not in no_gallery
     assert all("commandCode" not in row for row in no_gallery["cards"])
 
@@ -193,8 +219,9 @@ def test_optional_match_error_preserves_base_cards(cv_session, monkeypatch, tmp_
     frame = cv2.imread(str(SCREENSHOTS / "battle_command_morgan.png"))
     args = (frame, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None)
     base = cv_cards._find_command_cards(cv_session.store, *args, include_critical_chance=False)
-    read = cv_cards._find_command_cards(cv_session.store, *args, include_critical_chance=False,
-                                  command_codes=gallery(tmp_path))
+    read = cv_cards._find_command_cards(
+        cv_session.store, *args, include_critical_chance=False, command_codes=gallery(tmp_path)
+    )
     assert read["cards"] == base["cards"]
     assert "unreadable template" in read["commandCodeError"]
     assert not read.get("loadedCommandCodeIds")
@@ -211,13 +238,18 @@ def test_repl_rereads_command_code_slots_on_the_next_attack(cv_session, tmp_path
         place_icon(frame, slot, icon)
         path = tmp_path / f"attack-{request_id}.png"
         write_icon(path, frame)
-        requests.append({
-            "cmd": "find_command_cards", "id": request_id, "imagePath": str(path),
-            "commandCodes": gallery(tmp_path), "includeCriticalChance": False,
-        })
+        requests.append(
+            {
+                "cmd": "find_command_cards",
+                "id": request_id,
+                "imagePath": str(path),
+                "commandCodes": gallery(tmp_path),
+                "includeCriticalChance": False,
+            }
+        )
 
-    monkeypatch.setattr(cv.sys, "stdin", io.StringIO("\n".join(map(json.dumps, requests))))
-    cv._main_repl(cv_session)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(map(json.dumps, requests))))
+    repl._main_repl(cv_session)
     responses = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [reply["id"] for reply in responses] == [1, 2]
     assert [

@@ -1,6 +1,8 @@
 import os
+
 import cv2
 import pytest
+
 from .cv_helpers import (
     _TEST_SCREENSHOTS_DIR,
 )
@@ -38,7 +40,13 @@ class TestFindSupports:
     EXPECTED_NP_MARLIN = "永久に閉ざされた理想郷"
 
     def _img(self):
-        from mash_cv.support.recognition import SUPPORT_LIST_REGION, SUPPORT_NAME_THRESHOLD, SUPPORT_NP_THRESHOLD, SUPPORT_ROW_PAIR_DY
+        from mash_cv.support.recognition import (
+            SUPPORT_LIST_REGION,
+            SUPPORT_NAME_THRESHOLD,
+            SUPPORT_NP_THRESHOLD,
+            SUPPORT_ROW_PAIR_DY,
+        )
+
         img = cv2.imread(_SUPPORT_SCREENSHOT)
         assert img is not None, f"failed to read {_SUPPORT_SCREENSHOT}"
         return (
@@ -67,7 +75,9 @@ class TestFindSupports:
         )
         cv_session.store.load_templates(os.path.join(resources, "jp", "templates"), append=True)
         img, region, nt, npt, dy = self._img()
-        return _find_supports(cv_session.ocr_service, cv_session.store, img, region, name, list(np_names), nt, npt, dy)
+        return _find_supports(
+            cv_session.ocr_service, cv_session.store, img, region, name, list(np_names), nt, npt, dy
+        )
 
     def test_altria_caster_pairs_first_row(self, cv_session):
         result = self._call(cv_session, self.EXPECTED_NAME_ALTRIA, [self.EXPECTED_NP_ALTRIA])
@@ -96,9 +106,7 @@ class TestFindSupports:
         # Pairing Altria's name with Marlin's NP must yield zero matches:
         # they sit on different rows, and proximity pairing should reject
         # the cross combination even though both fragments are detected.
-        result = self._call(cv_session,
-            self.EXPECTED_NAME_ALTRIA, [self.EXPECTED_NP_MARLIN]
-        )
+        result = self._call(cv_session, self.EXPECTED_NAME_ALTRIA, [self.EXPECTED_NP_MARLIN])
         assert result["supports"] == []
 
     def test_unknown_servant_yields_no_match(self, cv_session):
@@ -148,9 +156,7 @@ class TestFindSupports:
         # graceful fallback should still emit name-only rows so the
         # runner doesn't refresh forever — and the diagnostics must
         # advertise the degraded path so the operator can spot bad data.
-        result = self._call(cv_session,
-            self.EXPECTED_NAME_ALTRIA, ["完全に無関係な架空宝具"]
-        )
+        result = self._call(cv_session, self.EXPECTED_NAME_ALTRIA, ["完全に無関係な架空宝具"])
         rows = result["supports"]
         assert len(rows) >= 1, "expected name-only fallback rows"
         for row in rows:
@@ -184,9 +190,7 @@ class TestFindSupports:
         # deliberately wrong NP and confirm at least one fragment shows
         # a non-zero best-NP score (proving we're scoring every fragment,
         # not just the ones above threshold).
-        result = self._call(cv_session,
-            self.EXPECTED_NAME_ALTRIA, ["完全に無関係な架空宝具"]
-        )
+        result = self._call(cv_session, self.EXPECTED_NAME_ALTRIA, ["完全に無関係な架空宝具"])
         diag = result["diagnostics"]
         assert "fragments" in diag
         frags = diag["fragments"]

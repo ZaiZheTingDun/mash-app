@@ -3,8 +3,11 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from mash_cv.battle.critical import _best_crit_digit_in_region, _load_crit_digit_templates
 from mash_cv.battle import predictions
+from mash_cv.battle.critical import (
+    _best_crit_digit_in_region,
+    _load_crit_digit_templates,
+)
 from mash_cv.battle.predictions import (
     DigitRecognitionMismatch,
 )
@@ -18,7 +21,6 @@ from mash_cv.core.templates import TemplateStore
 from mash_cv.digit_classifier import DigitPrediction, get_digit_classifier
 from mash_cv.digit_regions import DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS
 from mash_cv.sequence_classifier import SequencePrediction, get_sequence_classifier
-
 
 NP_GAUGE_HUNDREDS_TEMPLATE_MIN_SCORE = 0.20
 
@@ -80,14 +82,12 @@ def _np_gauge_hundreds_slot_visible_legacy(store: TemplateStore, img: np.ndarray
     template_refs = _load_crit_digit_templates(store, "digit/digit_", "")
 
     digit, score = _best_crit_digit_in_region(
-        img, region, template_refs,
+        img,
+        region,
+        template_refs,
         glyph_height_ratios=NP_GAUGE_HUNDREDS_GLYPH_HEIGHT_RATIOS,
     )
-    return (
-        digit is not None
-        and 1 <= digit <= 5
-        and score >= NP_GAUGE_HUNDREDS_TEMPLATE_MIN_SCORE
-    )
+    return digit is not None and 1 <= digit <= 5 and score >= NP_GAUGE_HUNDREDS_TEMPLATE_MIN_SCORE
 
 
 def _predict_np_gauge_sequence(img: np.ndarray, region: dict) -> SequencePrediction:
@@ -133,8 +133,7 @@ def _np_gauge_hundreds_slot_visible_model(
 
 
 def _np_gauge_hundreds_slot_visible(
-    digits: DigitSettings, store: TemplateStore,
-    img: np.ndarray, region: dict
+    digits: DigitSettings, store: TemplateStore, img: np.ndarray, region: dict
 ) -> Optional[bool]:
     visible, _prediction, mismatch = _np_gauge_hundreds_slot_read(digits, store, img, region)
     if mismatch is not None:
@@ -143,8 +142,7 @@ def _np_gauge_hundreds_slot_visible(
 
 
 def _np_gauge_hundreds_slot_read(
-    digits: DigitSettings, store: TemplateStore,
-    img: np.ndarray, region: dict
+    digits: DigitSettings, store: TemplateStore, img: np.ndarray, region: dict
 ) -> tuple[Optional[bool], Optional[DigitPrediction], Optional[str]]:
     legacy = _np_gauge_hundreds_slot_visible_legacy(store, img, region)
     if digits.digit_recognition_mode == "disabled":
@@ -152,12 +150,16 @@ def _np_gauge_hundreds_slot_read(
 
     model, prediction = _np_gauge_hundreds_slot_visible_model(img, region)
     if digits.digit_recognition_mode == "shadow" and model != legacy:
-        return model, prediction, (
-            "图像识别影子模式不一致：宝具百位 "
-            f"现有={'有' if legacy else '无'}，"
-            f"模型={'未识别' if model is None else '有' if model else '无'} "
-            f"(类别={prediction.label}, 置信度={prediction.confidence:.3f}, "
-            f"差值={prediction.margin:.3f})"
+        return (
+            model,
+            prediction,
+            (
+                "图像识别影子模式不一致：宝具百位 "
+                f"现有={'有' if legacy else '无'}，"
+                f"模型={'未识别' if model is None else '有' if model else '无'} "
+                f"(类别={prediction.label}, 置信度={prediction.confidence:.3f}, "
+                f"差值={prediction.margin:.3f})"
+            ),
         )
     return model, prediction, None
 
@@ -200,8 +202,7 @@ def _read_np_gauge_digit_count(
     unknown so the runner can retry after transient overlays disappear.
     """
     digit_regions = [
-        _child_norm_rect(region, digit_region)
-        for digit_region in DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS
+        _child_norm_rect(region, digit_region) for digit_region in DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS
     ]
     digits = [
         hundreds_visible,

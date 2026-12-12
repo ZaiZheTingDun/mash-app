@@ -1,6 +1,8 @@
 """Catalog data must be supplied explicitly by the installed resource pack."""
-import mash_cv.core.catalog as cv_catalog
+
 import json
+
+import mash_cv.core.catalog as cv_catalog
 
 
 def test_servants_catalog_does_not_search_legacy_bundled_data(monkeypatch, tmp_path):

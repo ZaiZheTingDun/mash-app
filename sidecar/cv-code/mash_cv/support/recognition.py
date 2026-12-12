@@ -78,7 +78,8 @@ def _support_full_list_ocr(ocr: Any, crop: np.ndarray):
 
 
 def _find_supports(
-    ocr_service: OcrService, store: TemplateStore,
+    ocr_service: OcrService,
+    store: TemplateStore,
     img: np.ndarray,
     list_region: dict,
     expected_name: str,
@@ -108,14 +109,11 @@ def _find_supports(
     misses as well as hits.
     """
     expected_name_candidates = _expected_names_or_single(expected_name, expected_names)
-    normalized_expected_names = {
-        _normalize_jp_text(name) for name in expected_name_candidates if name
-    }
+    normalized_expected_names = {_normalize_jp_text(name) for name in expected_name_candidates if name}
     excluded_name_candidates = [
         str(name).strip()
         for name in excluded_names or []
-        if str(name).strip()
-        and _normalize_jp_text(str(name)) not in normalized_expected_names
+        if str(name).strip() and _normalize_jp_text(str(name)) not in normalized_expected_names
     ]
     h, w = img.shape[:2]
     diag: dict = {
@@ -180,9 +178,7 @@ def _find_supports(
         for a in confirm_anchors
     ]
     grand_scores = _support_grand_badge_scores_per_anchor(store, img, confirm_anchors)
-    diag["isGrandSectionVisible"] = _support_grand_section_visible_from_scores(
-        grand_scores
-    )
+    diag["isGrandSectionVisible"] = _support_grand_section_visible_from_scores(grand_scores)
     diag["grandIconAnchorScores"] = grand_scores or []
 
     rx = max(0, int(round(list_region["x"] * w)))
@@ -210,10 +206,7 @@ def _find_supports(
         text_panels = [None] * len(confirm_anchors)
         raw, _ = _support_full_list_ocr(ocr, crop)
     else:
-        text_panels = [
-            _support_text_panel_position(img, float(anchor["y"]))
-            for anchor in confirm_anchors
-        ]
+        text_panels = [_support_text_panel_position(img, float(anchor["y"])) for anchor in confirm_anchors]
         raw = _support_recognize_anchor_rows(
             img,
             ocr,
@@ -234,12 +227,10 @@ def _find_supports(
 
     def fallback_to_full_list(result: dict) -> dict:
         """Optionally retry a fast anchor-row miss with full-list OCR."""
-        if (
-            support_full_list_ocr_fallback
-            and used_anchor_row_ocr
-            and not result["supports"]
-        ):
-            return _find_supports(ocr_service, store,
+        if support_full_list_ocr_fallback and used_anchor_row_ocr and not result["supports"]:
+            return _find_supports(
+                ocr_service,
+                store,
                 img,
                 list_region,
                 expected_name,
@@ -258,8 +249,14 @@ def _find_supports(
     diag["fragmentCount"] = int(len(raw))
 
     name_cands, np_cands, fragments = _score_fragments(
-        raw, (rx, ry), (w, h), expected_name_candidates, excluded_name_candidates,
-        expected_np_names, name_threshold, np_threshold,
+        raw,
+        (rx, ry),
+        (w, h),
+        expected_name_candidates,
+        excluded_name_candidates,
+        expected_np_names,
+        name_threshold,
+        np_threshold,
     )
     diag["nameCandidates"] = [
         {
@@ -319,9 +316,7 @@ def _find_supports(
 
     if not expected_np_names or not np_cands:
         diag["nameOnlyFallback"] = True
-        diag["nameOnlyReason"] = (
-            "noNpExpected" if not expected_np_names else "noNpAboveThreshold"
-        )
+        diag["nameOnlyReason"] = "noNpExpected" if not expected_np_names else "noNpAboveThreshold"
         rows: list[dict] = []
         for nc in name_cands:
             nr = nc["region"]
@@ -364,15 +359,15 @@ def _find_supports(
     return fallback_to_full_list({"supports": supports, "diagnostics": diag})
 
 
-def _support_add_details(ocr_service: OcrService, store: TemplateStore, img: np.ndarray, rows: list[dict], fragments: list[dict]) -> None:
+def _support_add_details(
+    ocr_service: OcrService, store: TemplateStore, img: np.ndarray, rows: list[dict], fragments: list[dict]
+) -> None:
     for row in rows:
         row_region = row.get("rowRegion") or {}
         score_anchor = row.get("scoreAnchor")
         if score_anchor:
             row.update(_support_read_score_info(ocr_service, img, score_anchor))
-        row["npLevel"] = _support_extract_np_level(
-            fragments, row_region, str(row.get("npText", ""))
-        )
+        row["npLevel"] = _support_extract_np_level(fragments, row_region, str(row.get("npText", "")))
         row["servantLevel"] = _support_extract_servant_level(ocr_service, img, row_region)
         panel, skill_levels, append_levels, skill_diagnostics = (
             _support_extract_skill_details_with_diagnostics(store, img, row_region)

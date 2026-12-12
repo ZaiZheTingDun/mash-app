@@ -1,16 +1,15 @@
 """Regression coverage for ready frames and optional command-card work."""
+
+import os
+from pathlib import Path
+
+import cv2
 import mash_cv.battle.cards as cv_cards
 import mash_cv.battle.noble_phantasms as cv_noble_phantasms
 import mash_cv.battle.presentation as cv_presentation
 import mash_cv.core.geometry as cv_geometry
-
-from pathlib import Path
-
-import cv2
 import numpy as np
 import pytest
-
-import os
 
 
 @pytest.mark.parametrize("size", [(1280, 720), (1600, 896), (1920, 1080), (2560, 1440)])
@@ -21,15 +20,15 @@ def test_waits_for_upright_cards_and_noble_phantasm_reveal(cv_session, monkeypat
     upright = tilted.copy()
     for region in regions:
         x, y, w, h = cv_geometry._slot_to_pixels(region, width, height)
-        start = (x + round(w * .17), y + round(h * .25))
-        end_y = y + round(h * .56)
-        cv2.line(tilted, start, (start[0] + round(w * .15), end_y), (255, 255, 255), 4)
+        start = (x + round(w * 0.17), y + round(h * 0.25))
+        end_y = y + round(h * 0.56)
+        cv2.line(tilted, start, (start[0] + round(w * 0.15), end_y), (255, 255, 255), 4)
         cv2.line(upright, start, (start[0], end_y), (255, 255, 255), 4)
 
     revealing = upright.copy()
     x, y, w, h = cv_geometry._slot_to_pixels(cv_noble_phantasms.DEFAULT_NP_CARD_SLOTS[0], width, height)
     gradient = np.linspace(0, 255, w, dtype=np.uint8)
-    revealing[y:y + h, x:x + w, :] = gradient[None, :, None]
+    revealing[y : y + h, x : x + w, :] = gradient[None, :, None]
     assert not cv_presentation._command_cards_upright(tilted, regions)
     assert cv_presentation._command_cards_upright(upright, regions)
     assert cv_presentation._np_cards_revealing(revealing)
@@ -51,7 +50,9 @@ def test_waits_for_upright_cards_and_noble_phantasm_reveal(cv_session, monkeypat
 
     stream = Frames()
     monkeypatch.setattr(cv_session.frames, "stream", stream)
-    frame, error = cv_presentation._load_command_card_frame(cv_session.frames, {"awaitCardPresentation": True}, regions)
+    frame, error = cv_presentation._load_command_card_frame(
+        cv_session.frames, {"awaitCardPresentation": True}, regions
+    )
     assert error is None
     assert frame is upright
     assert stream.requested_after == [1, 2, 3]
@@ -76,8 +77,8 @@ def test_cn_cards_with_shifted_edge_settle_before_timeout(cv_session, monkeypatc
             return None, None
 
     monkeypatch.setattr(cv_session.frames, "stream", Frames())
-    frame, error = cv_presentation._load_command_card_frame(cv_session.frames,
-        {"awaitCardPresentation": True}, cv_cards.DEFAULT_COMMAND_CARD_SLOTS
+    frame, error = cv_presentation._load_command_card_frame(
+        cv_session.frames, {"awaitCardPresentation": True}, cv_cards.DEFAULT_COMMAND_CARD_SLOTS
     )
 
     assert error is None
@@ -96,7 +97,7 @@ def test_reports_faces_in_slot_order_with_or_without_critical_chance(cv_session,
 
     def identify(_store, _gray, slot, _servants, _assets_dir, _threshold):
         owner = slot[0] // 384 + 1
-        return {"servantId": owner, "ascension": 1, "faceScore": .9}
+        return {"servantId": owner, "ascension": 1, "faceScore": 0.9}
 
     monkeypatch.setattr(cv_cards, "_read_crit_digits", read_critical)
     monkeypatch.setattr(cv_cards, "_identify_servant_in_slot", identify)
@@ -107,8 +108,8 @@ def test_reports_faces_in_slot_order_with_or_without_critical_chance(cv_session,
     monkeypatch.setattr(os, "cpu_count", lambda: 3)
 
     candidates = [1, 2, 3, 4, 5]
-    without_crit = cv_cards._find_command_cards(cv_session.store,
-        img, slots, candidates, str(tmp_path), include_critical_chance=False
+    without_crit = cv_cards._find_command_cards(
+        cv_session.store, img, slots, candidates, str(tmp_path), include_critical_chance=False
     )["cards"]
     assert [row["servantId"] for row in without_crit] == candidates
     assert not read_slots
@@ -124,11 +125,13 @@ def test_repeated_frame_does_not_finish_wait_and_timeout_uses_latest(cv_session,
     path = Path(__file__).parent / "test_data/screenshots/battle_command_cn_100_crit.jpg"
     first = cv2.imread(str(path))
     latest = first.copy()
-    snapshots = iter([
-        (first, {"frameId": 2, "decodedAtMs": 1000}),
-        (latest, {"frameId": 3, "decodedAtMs": 1050}),
-        (None, None),
-    ])
+    snapshots = iter(
+        [
+            (first, {"frameId": 2, "decodedAtMs": 1000}),
+            (latest, {"frameId": 3, "decodedAtMs": 1050}),
+            (None, None),
+        ]
+    )
 
     class Frames:
         def get_latest_snapshot(self):
@@ -150,7 +153,8 @@ def test_card_image_path_bypasses_live_wait(cv_session, monkeypatch):
     path = Path(__file__).parent / "test_data/screenshots/battle_command_cn_100_crit.jpg"
     monkeypatch.setattr(cv_session.frames, "stream", object())
     frame, error = cv_presentation._load_command_card_frame(
-        cv_session.frames, {"imagePath": str(path), "awaitCardPresentation": True},
+        cv_session.frames,
+        {"imagePath": str(path), "awaitCardPresentation": True},
         cv_cards.DEFAULT_COMMAND_CARD_SLOTS,
     )
     assert error is None

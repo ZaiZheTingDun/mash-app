@@ -1,12 +1,14 @@
+import os
+from pathlib import Path
+
+import cv2
 import mash_cv.support.names as cv_names
 import mash_cv.support.recognition as cv_recognition
 import mash_cv.support.row_text as cv_row_text
 import mash_cv.support.skills as cv_skills
-import os
-from pathlib import Path
-import cv2
 import numpy as np
 import pytest
+
 from .cv_helpers import (
     _PROD_TEMPLATES_DIR,
     _REPO_ROOT,
@@ -14,6 +16,7 @@ from .cv_helpers import (
     _TEST_SCREENSHOTS_DIR,
     _load_cn_support_templates,
 )
+
 
 def test_support_name_normalization_removes_ui_label_and_brackets():
     from mash_cv.support.names import _best_fuzzy_name, _normalize_support_name_text
@@ -99,19 +102,18 @@ def test_support_np_level_parser_handles_observed_jp_ocr_errors(text, expected):
 @pytest.mark.parametrize("size", [(2560, 1440), (1920, 1080)])
 def test_support_np_levels_from_jp_screenshot_with_misread_lv(cv_session, size):
 
-
     cv_session.store.load_templates(
         os.path.join(_REPO_ROOT, "src-tauri/resources/servers/shared/templates"),
         key_prefix="shared",
     )
     cv_session.store.load_templates(_PROD_TEMPLATES_DIR, append=True)
-    img = cv2.imread(os.path.join(
-        _TEST_SCREENSHOTS_DIR, "support_score_grand_jp_31_16_0_16.png"
-    ))
+    img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "support_score_grand_jp_31_16_0_16.png"))
     assert img is not None
     img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
-    result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         cv_recognition.SUPPORT_LIST_REGION,
         "",
@@ -162,19 +164,26 @@ def test_support_detail_extracts_servant_level_above_portrait(cv_session):
 
     image = cv2.imread(str(Path(__file__).parent / "test_data/screenshots/support_select.png"))
     assert image is not None
-    assert _support_extract_servant_level(cv_session.ocr_service,
-        image,
-        {"x": 0.177, "y": 0.3909722222, "w": 0.466, "h": 0.0833333333},
-    ) == 100
-    assert _support_extract_servant_level(cv_session.ocr_service,
-        image,
-        {"x": 0.177, "y": 0.66875, "w": 0.466, "h": 0.0833333333},
-    ) == 92
+    assert (
+        _support_extract_servant_level(
+            cv_session.ocr_service,
+            image,
+            {"x": 0.177, "y": 0.3909722222, "w": 0.466, "h": 0.0833333333},
+        )
+        == 100
+    )
+    assert (
+        _support_extract_servant_level(
+            cv_session.ocr_service,
+            image,
+            {"x": 0.177, "y": 0.66875, "w": 0.466, "h": 0.0833333333},
+        )
+        == 92
+    )
 
 
 @pytest.mark.parametrize("size", [(2560, 1440), (1920, 1080)])
 def test_support_servant_level_from_cn_grand_screenshot_with_misread_prefix(cv_session, size):
-
 
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
@@ -182,7 +191,9 @@ def test_support_servant_level_from_cn_grand_screenshot_with_misread_prefix(cv_s
     assert image is not None
     image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
-    result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service,
+        cv_session.store,
         image,
         cv_recognition.SUPPORT_LIST_REGION,
         "宫本伊织",
@@ -198,7 +209,6 @@ def test_support_servant_level_from_cn_grand_screenshot_with_misread_prefix(cv_s
 
 
 def test_support_skill_details_distinguish_owned_and_append_panels(cv_session, monkeypatch):
-
 
     img = np.zeros((1440, 2560, 3), dtype=np.uint8)
     row_region = {"x": 0.177, "y": 0.32, "w": 0.466, "h": 0.12}
@@ -217,27 +227,28 @@ def test_support_skill_details_distinguish_owned_and_append_panels(cv_session, m
     ]
 
     def fake_read(_store, _img, region):
-        level = [10, 10, 9, None, None][
-            min(range(5), key=lambda i: abs(region["x"] - append_slots[i]["x"]))
-        ]
+        level = [10, 10, 9, None, None][min(range(5), key=lambda i: abs(region["x"] - append_slots[i]["x"]))]
         return {"level": level, "score": 1.0, "source": "test", "region": region}
 
     monkeypatch.setattr(cv_skills, "_support_find_skill_slots", lambda _store, _img, _row: owned_slots)
     monkeypatch.setattr(cv_skills, "_support_read_skill_level_info", fake_read)
-    panel, skill_levels, append_levels = cv_skills._support_extract_skill_details(cv_session.store, img, row_region)
+    panel, skill_levels, append_levels = cv_skills._support_extract_skill_details(
+        cv_session.store, img, row_region
+    )
     assert panel == "owned"
     assert skill_levels == [10, 10, 9]
     assert append_levels == []
 
     monkeypatch.setattr(cv_skills, "_support_find_skill_slots", lambda _store, _img, _row: append_slots)
-    panel, skill_levels, append_levels = cv_skills._support_extract_skill_details(cv_session.store, img, row_region)
+    panel, skill_levels, append_levels = cv_skills._support_extract_skill_details(
+        cv_session.store, img, row_region
+    )
     assert panel == "append"
     assert skill_levels == []
     assert append_levels == [10, 10, 9, None, None]
 
 
 def test_find_supports_matches_overwrite_name_alias_with_np_pair(cv_session, monkeypatch):
-
 
     img = np.zeros((1000, 1000, 3), dtype=np.uint8)
     box_name = [[100, 100], [240, 100], [240, 130], [100, 130]]
@@ -254,9 +265,13 @@ def test_find_supports_matches_overwrite_name_alias_with_np_pair(cv_session, mon
 
     monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: fake_ocr)
     monkeypatch.setattr(cv_recognition, "_support_find_confirm_button_anchors", lambda _store, _img: [])
-    monkeypatch.setattr(cv_recognition, "_support_grand_badge_scores_per_anchor", lambda _store, _img, _anchors: None)
+    monkeypatch.setattr(
+        cv_recognition, "_support_grand_badge_scores_per_anchor", lambda _store, _img, _anchors: None
+    )
 
-    result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
         "吉娜可·加里吉利",
@@ -278,7 +293,6 @@ def test_find_supports_matches_overwrite_name_alias_with_np_pair(cv_session, mon
 
 def test_find_supports_uses_anchor_row_recognition_without_full_detector(cv_session, monkeypatch):
 
-
     class FakeOcr:
         def __call__(self, _crop):
             raise AssertionError("whole-list text detector should not run")
@@ -296,16 +310,16 @@ def test_find_supports_uses_anchor_row_recognition_without_full_detector(cv_sess
     anchors = [{"x": 0.85, "y": 0.20, "w": 0.07, "h": 0.06}]
     ocr = FakeOcr()
     monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: ocr)
-    monkeypatch.setattr(
-        cv_recognition, "_support_find_confirm_button_anchors", lambda _store, _img: anchors
-    )
+    monkeypatch.setattr(cv_recognition, "_support_find_confirm_button_anchors", lambda _store, _img: anchors)
     monkeypatch.setattr(
         cv_recognition,
         "_support_grand_badge_scores_per_anchor",
         lambda _store, _img, _anchors: None,
     )
 
-    result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         cv_recognition.SUPPORT_LIST_REGION,
         "阿尔托莉雅·Caster",
@@ -323,7 +337,6 @@ def test_find_supports_uses_anchor_row_recognition_without_full_detector(cv_sess
 @pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440)])
 def test_find_supports_reads_grand_rows_with_and_without_friend_message(cv_session, size, monkeypatch):
 
-
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
     panels = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "cn_grand_text_panels.png"))
@@ -337,7 +350,9 @@ def test_find_supports_reads_grand_rows_with_and_without_friend_message(cv_sessi
 
     monkeypatch.setattr(cv_recognition, "_support_full_list_ocr", unexpected_fallback)
     for name, np_level in (("雨之魔女梣", 5), ("救世主梣", 1)):
-        result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+        result = cv_recognition._find_supports(
+            cv_session.ocr_service,
+            cv_session.store,
             image,
             cv_recognition.SUPPORT_LIST_REGION,
             name,
@@ -361,10 +376,9 @@ def test_find_supports_reads_grand_rows_with_and_without_friend_message(cv_sessi
         ("JP", 225, "教えて！シエル先生", "第七聖典"),
     ],
 )
-def test_find_supports_keeps_fast_ocr_with_bottom_row_cut_off(cv_session,
-    server, shift, name, np_name, monkeypatch
+def test_find_supports_keeps_fast_ocr_with_bottom_row_cut_off(
+    cv_session, server, shift, name, np_name, monkeypatch
 ):
-
 
     cv_session.ocr_service.set_server(server)
     servers = Path(_REPO_ROOT) / "src-tauri/resources/servers"
@@ -376,9 +390,7 @@ def test_find_supports_keeps_fast_ocr_with_bottom_row_cut_off(cv_session,
         image = np.zeros((1080, 1920, 3), dtype=np.uint8)
         image[479:1005, 522:1772] = panels
     else:
-        image = cv2.imread(
-            os.path.join(_TEST_SCREENSHOTS_DIR, "support_score_grand_jp_9_15_5_8.png")
-        )
+        image = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "support_score_grand_jp_9_15_5_8.png"))
         assert image is not None
         image = cv2.resize(image, (1920, 1080), interpolation=cv2.INTER_AREA)
     scrolled = np.zeros_like(image)
@@ -388,7 +400,9 @@ def test_find_supports_keeps_fast_ocr_with_bottom_row_cut_off(cv_session,
         pytest.fail("the complete upper row should use the fast OCR path")
 
     monkeypatch.setattr(cv_recognition, "_support_full_list_ocr", unexpected_fallback)
-    result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service,
+        cv_session.store,
         scrolled,
         cv_recognition.SUPPORT_LIST_REGION,
         name,
@@ -409,7 +423,6 @@ def test_find_supports_keeps_fast_ocr_with_bottom_row_cut_off(cv_session,
 
 def test_support_text_right_trim_removes_blank_tail_but_keeps_final_glyph_padding():
 
-
     crop = np.full((60, 500, 3), 150, dtype=np.uint8)
     crop[10:50, 20:221] = 20
 
@@ -421,7 +434,6 @@ def test_support_text_right_trim_removes_blank_tail_but_keeps_final_glyph_paddin
 
 def test_support_text_right_trim_keeps_uncertain_or_full_width_content():
 
-
     blank = np.full((60, 500, 3), 150, dtype=np.uint8)
     long_text = blank.copy()
     long_text[10:50, 20:495] = 20
@@ -432,7 +444,6 @@ def test_support_text_right_trim_keeps_uncertain_or_full_width_content():
 
 @pytest.mark.parametrize("panel_visible", [True, False])
 def test_find_supports_falls_back_to_full_list_ocr_after_anchor_miss(cv_session, monkeypatch, panel_visible):
-
 
     class FakeOcr:
         def __init__(self):
@@ -467,16 +478,16 @@ def test_find_supports_falls_back_to_full_list_ocr_after_anchor_miss(cv_session,
 
     monkeypatch.setattr(cv_recognition, "_support_text_panel_position", count_panel_probe)
     monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: ocr)
-    monkeypatch.setattr(
-        cv_recognition, "_support_find_confirm_button_anchors", lambda _store, _img: anchors
-    )
+    monkeypatch.setattr(cv_recognition, "_support_find_confirm_button_anchors", lambda _store, _img: anchors)
     monkeypatch.setattr(
         cv_recognition,
         "_support_grand_badge_scores_per_anchor",
         lambda _store, _img, _anchors: None,
     )
 
-    result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         cv_recognition.SUPPORT_LIST_REGION,
         "Target",
@@ -495,7 +506,6 @@ def test_find_supports_falls_back_to_full_list_ocr_after_anchor_miss(cv_session,
 
 def test_find_supports_name_only_fallback_uses_overwrite_name_alias(cv_session, monkeypatch):
 
-
     img = np.zeros((1000, 1000, 3), dtype=np.uint8)
     box_name = [[100, 100], [240, 100], [240, 130], [100, 130]]
 
@@ -504,9 +514,13 @@ def test_find_supports_name_only_fallback_uses_overwrite_name_alias(cv_session, 
 
     monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: fake_ocr)
     monkeypatch.setattr(cv_recognition, "_support_find_confirm_button_anchors", lambda _store, _img: [])
-    monkeypatch.setattr(cv_recognition, "_support_grand_badge_scores_per_anchor", lambda _store, _img, _anchors: None)
+    monkeypatch.setattr(
+        cv_recognition, "_support_grand_badge_scores_per_anchor", lambda _store, _img, _anchors: None
+    )
 
-    result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
         "ジナコ＝カリギリ",
@@ -530,10 +544,9 @@ def test_find_supports_name_only_fallback_uses_overwrite_name_alias(cv_session, 
         (None, False),
     ],
 )
-def test_find_supports_requires_variant_np_for_same_name_siblings(cv_session,
-    monkeypatch, observed_np, should_match
+def test_find_supports_requires_variant_np_for_same_name_siblings(
+    cv_session, monkeypatch, observed_np, should_match
 ):
-
 
     img = np.zeros((1000, 1000, 3), dtype=np.uint8)
     box_name = [[100, 100], [260, 100], [260, 130], [100, 130]]
@@ -547,9 +560,13 @@ def test_find_supports_requires_variant_np_for_same_name_siblings(cv_session,
 
     monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: fake_ocr)
     monkeypatch.setattr(cv_recognition, "_support_find_confirm_button_anchors", lambda _store, _img: [])
-    monkeypatch.setattr(cv_recognition, "_support_grand_badge_scores_per_anchor", lambda _store, _img, _anchors: None)
+    monkeypatch.setattr(
+        cv_recognition, "_support_grand_badge_scores_per_anchor", lambda _store, _img, _anchors: None
+    )
 
-    result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
         "托勒密",
@@ -579,14 +596,14 @@ def test_find_supports_requires_variant_np_for_same_name_siblings(cv_session,
         ("Ｕ－オルガマリー", "オルガマリー・アニムスフィア", "オルガマリー", False),
     ],
 )
-def test_find_supports_distinguishes_sibling_servant_variants(cv_session,
+def test_find_supports_distinguishes_sibling_servant_variants(
+    cv_session,
     monkeypatch,
     target_name,
     excluded_name,
     observed_name,
     should_match,
 ):
-
 
     img = np.zeros((1000, 1000, 3), dtype=np.uint8)
     box_name = [[100, 100], [340, 100], [340, 130], [100, 130]]
@@ -596,9 +613,13 @@ def test_find_supports_distinguishes_sibling_servant_variants(cv_session,
 
     monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: fake_ocr)
     monkeypatch.setattr(cv_recognition, "_support_find_confirm_button_anchors", lambda _store, _img: [])
-    monkeypatch.setattr(cv_recognition, "_support_grand_badge_scores_per_anchor", lambda _store, _img, _anchors: None)
+    monkeypatch.setattr(
+        cv_recognition, "_support_grand_badge_scores_per_anchor", lambda _store, _img, _anchors: None
+    )
 
-    result = cv_recognition._find_supports(cv_session.ocr_service, cv_session.store,
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service,
+        cv_session.store,
         img,
         {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
         target_name,

@@ -82,9 +82,7 @@ def _ocr_region(ocr_service: OcrService, img: np.ndarray, region: dict, *, scale
 
     scale = max(1.0, float(scale))
     ocr_crop = (
-        cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-        if scale > 1.0
-        else crop
+        cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC) if scale > 1.0 else crop
     )
     raw, _ = ocr(ocr_crop)
     if not raw:

@@ -50,7 +50,8 @@ def _normalize_template_key_prefix(prefix: str) -> str:
 
 
 def _read_template_png(
-    path: str, template_key: Optional[str] = None,
+    path: str,
+    template_key: Optional[str] = None,
 ) -> tuple[np.ndarray, Optional[np.ndarray]]:
     """Load a template PNG into a (grayscale, alpha_mask) pair.
 
@@ -90,7 +91,7 @@ class TemplateStore:
         # star sits on a busy / non-dark background (e.g. character art).
         self.template_masks: dict[str, np.ndarray] = {}
         self.static_template_keys: set[str] = set()
-        # Last directory passed to ``_load_templates``. Used by ``_ensure_icon_cache``
+        # Last directory passed to ``TemplateStore.load_templates``. Used by ``_ensure_icon_color_sigs``
         # to re-read RGBA icons with their alpha mask preserved.
         self.templates_dir: Optional[str] = None
         self.template_dirs: list[str] = []
@@ -102,45 +103,71 @@ class TemplateStore:
         # cost upfront. Resized variants are cached separately because the on-screen
         # face size is derived from the icon match and varies slightly between
         # devices.
-        self.face_cache: dict[
-            tuple[str, int, float, float], tuple[np.ndarray, Optional[np.ndarray]]
-        ] = {}
+        self.face_cache: dict[tuple[str, int, float, float], tuple[np.ndarray, Optional[np.ndarray]]] = {}
         # Per-suit BGR signature: mean color of the opaque template pixels.
         # Populated by ``_ensure_icon_color_sigs`` from the RGBA icon PNGs and
         # consumed by ``_classify_suit_in_slot``. Cosine similarity against the
         # slot's saturation-weighted mean BGR picks the suit.
         self.icon_color_sig: dict[str, np.ndarray] = {}
         # Cache: (template_path, target_w, target_h) -> grayscale ndarray. Mirrors
-        # the face template cache (``_face_cache``) — verifying multiple rows in
+        # the face template cache (``face_cache``) — verifying multiple rows in
         # one call resizes the template once and reuses it for every row.
         self.ce_template_cache: dict[tuple[str, int, int], np.ndarray] = {}
 
     def scale_static_template_for_image(
-        self, tmpl: np.ndarray, img: np.ndarray, template_key: Optional[str],
+        self,
+        tmpl: np.ndarray,
+        img: np.ndarray,
+        template_key: Optional[str],
         template_reference_width: Optional[float] = None,
     ) -> np.ndarray:
         return matching._scale_static_template_for_image(
-            tmpl, img, template_key, template_reference_width,
+            tmpl,
+            img,
+            template_key,
+            template_reference_width,
             static_template_keys=self.static_template_keys,
         )
 
     def match_template_region(
-        self, img: np.ndarray, tmpl: np.ndarray, region: dict, threshold: float,
-        template_key: Optional[str] = None, template_reference_width: Optional[float] = None,
+        self,
+        img: np.ndarray,
+        tmpl: np.ndarray,
+        region: dict,
+        threshold: float,
+        template_key: Optional[str] = None,
+        template_reference_width: Optional[float] = None,
     ) -> dict:
         return matching._match_template_region(
-            img, tmpl, region, threshold, template_key, template_reference_width,
+            img,
+            tmpl,
+            region,
+            threshold,
+            template_key,
+            template_reference_width,
             static_template_keys=self.static_template_keys,
         )
 
     def score_template_region(
-        self, img: np.ndarray, tmpl: np.ndarray, region: dict, threshold: float,
-        template_key: Optional[str] = None, template_scale: float = 1.0,
+        self,
+        img: np.ndarray,
+        tmpl: np.ndarray,
+        region: dict,
+        threshold: float,
+        template_key: Optional[str] = None,
+        template_scale: float = 1.0,
         template_reference_width: Optional[float] = None,
     ) -> dict:
         return matching._score_template_region(
-            img, tmpl, region, threshold, template_key, template_scale, template_reference_width,
-            static_template_keys=self.static_template_keys, template_masks=self.template_masks,
+            img,
+            tmpl,
+            region,
+            threshold,
+            template_key,
+            template_scale,
+            template_reference_width,
+            static_template_keys=self.static_template_keys,
+            template_masks=self.template_masks,
         )
 
     def template_path_for_key(self, template_key: str) -> Optional[str]:
@@ -165,7 +192,9 @@ class TemplateStore:
 
     def available_template_key(self, *keys: str) -> str:
         """Resolve an explicitly supported alias before loading the selected key."""
-        return next((key for key in keys if key in self.templates or self.template_path_for_key(key)), keys[0])
+        return next(
+            (key for key in keys if key in self.templates or self.template_path_for_key(key)), keys[0]
+        )
 
     def get_template(self, template_key: str) -> np.ndarray:
         tmpl = self.templates.get(template_key)

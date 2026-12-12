@@ -7,7 +7,7 @@ from typing import Any
 
 import cv2
 
-from .core.templates import TemplateStore, _read_template_image, TemplateLoadError
+from .core.templates import TemplateLoadError, TemplateStore, _read_template_image
 from .host.io import read_image
 
 

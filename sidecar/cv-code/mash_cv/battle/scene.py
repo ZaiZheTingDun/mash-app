@@ -11,7 +11,6 @@ from mash_cv.core.templates import TemplateStore
 from mash_cv.digit_classifier import get_digit_classifier
 from mash_cv.digit_regions import BATTLE_SEQUENCE_REGIONS
 
-
 BATTLE_LABEL_THRESHOLD = 0.7
 BATTLE_DIGIT_THRESHOLD = 0.8
 
@@ -27,8 +26,7 @@ BATTLE_DIGIT_COHESION_GAP_RATIO = 0.6
 
 
 def _read_battle_scene_legacy(
-    store: TemplateStore,
-    img: np.ndarray, region: dict, debug: bool = False
+    store: TemplateStore, img: np.ndarray, region: dict, debug: bool = False
 ) -> dict:
     """Recognize the ``BATTLE m/n`` indicator drawn inside ``region``.
 
@@ -124,9 +122,7 @@ def _read_battle_scene_legacy(
         dres = cv2.matchTemplate(strip, tmpl, cv2.TM_CCOEFF_NORMED)
         ys, xs = np.where(dres >= BATTLE_DIGIT_THRESHOLD)
         for y, x in zip(ys, xs):
-            cands.append(
-                (int(x), d, float(dres[y, x]), tw, th, int(y))
-            )
+            cands.append((int(x), d, float(dres[y, x]), tw, th, int(y)))
 
     if debug:
         diag["candidates"] = [
@@ -393,8 +389,7 @@ def _format_optional_scene(value: Optional[tuple[int, int]]) -> str:
 
 
 def _read_battle_scene_digit(
-    digits: DigitSettings, store: TemplateStore,
-    img: np.ndarray, region: dict, debug: bool = False
+    digits: DigitSettings, store: TemplateStore, img: np.ndarray, region: dict, debug: bool = False
 ) -> dict:
     if digits.digit_recognition_mode == "disabled":
         return _read_battle_scene_legacy(store, img, region, debug)
@@ -430,8 +425,7 @@ def _read_battle_scene_digit(
 
 
 def _read_battle_scene(
-    digits: DigitSettings, store: TemplateStore,
-    img: np.ndarray, region: dict, debug: bool = False
+    digits: DigitSettings, store: TemplateStore, img: np.ndarray, region: dict, debug: bool = False
 ) -> dict:
     if digits.sequence_recognition_mode == "disabled":
         return _read_battle_scene_digit(digits, store, img, region, debug)
@@ -446,9 +440,7 @@ def _read_battle_scene(
             baseline.pop("modelDiagnostics", None)
         return baseline
 
-    prediction = predictions._predict_sequence_in_region(
-        img, BATTLE_SEQUENCE_REGIONS["battle_progress"][0]
-    )
+    prediction = predictions._predict_sequence_in_region(img, BATTLE_SEQUENCE_REGIONS["battle_progress"][0])
     value = decode_battle_progress(prediction)
     baseline_value = (
         (int(baseline["scene"]), int(baseline["total"]))

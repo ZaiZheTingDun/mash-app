@@ -5,11 +5,10 @@ import cv2
 import numpy as np
 
 from mash_cv.core.config import ScreenConfig
-from mash_cv.core.ocr import OcrService
 from mash_cv.core.geometry import DEFAULT_REGION
+from mash_cv.core.ocr import OcrService
 from mash_cv.core.templates import TemplateStore
 from mash_cv.core.text import _ocr_region
-
 
 AP_RECOVERY_ENABLED_ROW_X = 0.35
 AP_RECOVERY_ENABLED_ROW_W = 0.40
@@ -105,9 +104,14 @@ def _find_all_template_matches(
         tw = max(1, round(base_w * scale))
         if tw > gray.shape[1] or th > gray.shape[0]:
             continue
-        scaled = tmpl if tw == base_w else cv2.resize(
-            tmpl, (tw, th),
-            interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC,
+        scaled = (
+            tmpl
+            if tw == base_w
+            else cv2.resize(
+                tmpl,
+                (tw, th),
+                interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC,
+            )
         )
         result = cv2.matchTemplate(gray, scaled, cv2.TM_CCOEFF_NORMED)
         while True:
@@ -116,10 +120,15 @@ def _find_all_template_matches(
             if score < threshold:
                 break
             x, y = max_loc
-            matches.append({
-                "x": (rx + x) / w, "y": (ry + y) / h,
-                "w": tw / w, "h": th / h, "score": score,
-            })
+            matches.append(
+                {
+                    "x": (rx + x) / w,
+                    "y": (ry + y) / h,
+                    "w": tw / w,
+                    "h": th / h,
+                    "score": score,
+                }
+            )
             x0 = max(0, x - tw // 2)
             y0 = max(0, y - th)
             x1 = min(result.shape[1], x + tw // 2)
@@ -174,7 +183,9 @@ def _find_named_target(screen: dict, element_name: str) -> dict | None:
 
 
 def _find_element_by_name(
-    ocr_service: OcrService, settings: ScreenConfig, store: TemplateStore,
+    ocr_service: OcrService,
+    settings: ScreenConfig,
+    store: TemplateStore,
     img: np.ndarray,
     screen_name: str,
     element_name: str,
@@ -217,7 +228,8 @@ def _find_element_by_name(
             template_scale=float(element.get("templateScale", 1.0)),
             template_reference_width=element.get("templateReferenceWidth"),
         )
-    return _find_element(store,
+    return _find_element(
+        store,
         img,
         template_key,
         element.get("region", DEFAULT_REGION),

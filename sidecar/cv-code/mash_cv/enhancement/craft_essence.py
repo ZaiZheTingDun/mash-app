@@ -15,7 +15,6 @@ from mash_cv.enhancement.grid import (
     _find_item_grid,
 )
 
-
 CE_GRID_LOCK_TEMPLATE = "shared/enhancement_ce/icon_ce_locked"
 
 
@@ -101,9 +100,7 @@ def _parse_ce_main_level_text(text: str) -> Optional[tuple[int, int]]:
         split_candidates = [
             cap
             for cap in CE_MAIN_TARGET_LEVEL_CAPS
-            if str(cap).startswith(cap_prefix)
-            and repeated_tail == f"1{cap}"
-            and 1 <= current <= cap
+            if str(cap).startswith(cap_prefix) and repeated_tail == f"1{cap}" and 1 <= current <= cap
         ]
         if len(split_candidates) == 1:
             return current, split_candidates[0]
@@ -141,11 +138,7 @@ def _parse_ce_main_cap_only_text(text: str) -> Optional[int]:
     """Read only a known cap from an isolated slash-as-``1`` OCR token."""
 
     tokens = re.split(r"\s+", str(text).strip())
-    candidates = {
-        cap
-        for cap in CE_MAIN_TARGET_LEVEL_CAPS
-        if f"1{cap}" in tokens
-    }
+    candidates = {cap for cap in CE_MAIN_TARGET_LEVEL_CAPS if f"1{cap}" in tokens}
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
@@ -162,10 +155,7 @@ def _read_craft_essence_main_target(ocr_service: OcrService, img: np.ndarray) ->
         if scale == 1.0:
             default_text = str(ocr.get("fullText", ""))
         candidates = [str(ocr.get("fullText", ""))]
-        candidates.extend(
-            str(fragment.get("text", ""))
-            for fragment in ocr.get("fragments", [])
-        )
+        candidates.extend(str(fragment.get("text", "")) for fragment in ocr.get("fragments", []))
         for text in candidates:
             parsed = _parse_ce_main_level_text(text)
             if parsed is not None:
@@ -370,18 +360,11 @@ def _ce_same_target_score(img: np.ndarray, cell_region: dict) -> float:
     if crop.size == 0:
         return 0.0
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    yellow = (
-        (hsv[:, :, 0] >= 15)
-        & (hsv[:, :, 0] <= 38)
-        & (hsv[:, :, 1] >= 120)
-        & (hsv[:, :, 2] >= 150)
-    )
+    yellow = (hsv[:, :, 0] >= 15) & (hsv[:, :, 0] <= 38) & (hsv[:, :, 1] >= 120) & (hsv[:, :, 2] >= 150)
     return float(np.mean(yellow))
 
 
-def _ce_same_target_marker_text(
-    grid_ocr: dict, cell_region: dict
-) -> tuple[str, float]:
+def _ce_same_target_marker_text(grid_ocr: dict, cell_region: dict) -> tuple[str, float]:
     """Return an explicit same-target marker read within one CE card.
 
     The bundled JP recognition model consistently renders ``极`` as ``板`` on
@@ -394,19 +377,11 @@ def _ce_same_target_marker_text(
     best_confidence = 0.0
     for fragment in grid_ocr.get("fragments", []):
         fragment_region = fragment.get("region", {})
-        center_x = float(fragment_region.get("x", 0.0)) + float(
-            fragment_region.get("w", 0.0)
-        ) / 2.0
-        center_y = float(fragment_region.get("y", 0.0)) + float(
-            fragment_region.get("h", 0.0)
-        ) / 2.0
+        center_x = float(fragment_region.get("x", 0.0)) + float(fragment_region.get("w", 0.0)) / 2.0
+        center_y = float(fragment_region.get("y", 0.0)) + float(fragment_region.get("h", 0.0)) / 2.0
         if not (
-            float(marker_region["x"])
-            <= center_x
-            <= float(marker_region["x"]) + float(marker_region["w"])
-            and float(marker_region["y"])
-            <= center_y
-            <= float(marker_region["y"]) + float(marker_region["h"])
+            float(marker_region["x"]) <= center_x <= float(marker_region["x"]) + float(marker_region["w"])
+            and float(marker_region["y"]) <= center_y <= float(marker_region["y"]) + float(marker_region["h"])
         ):
             continue
         text = re.sub(r"\s+", "", str(fragment.get("text", "")))
@@ -454,10 +429,7 @@ def _ce_scrollbar_thumb_geometry(
     if roi.size == 0:
         return None, None
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-    mask = (
-        (hsv[:, :, 1] < 100)
-        & (hsv[:, :, 2] > 190)
-    ).astype(np.uint8)
+    mask = ((hsv[:, :, 1] < 100) & (hsv[:, :, 2] > 190)).astype(np.uint8)
     count, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
     candidates: list[tuple[int, int, int]] = []
     min_width = max(8, int(round(w * 0.010)))
@@ -482,7 +454,9 @@ def _ce_scrollbar_thumb_y(img: np.ndarray) -> Optional[float]:
     return _ce_scrollbar_thumb_geometry(img)[0]
 
 
-def _read_craft_essence_grid(ocr_service: OcrService, store: TemplateStore, img: np.ndarray, cmd: dict) -> dict:
+def _read_craft_essence_grid(
+    ocr_service: OcrService, store: TemplateStore, img: np.ndarray, cmd: dict
+) -> dict:
     """Read safety-critical metadata for each visible CE inventory cell."""
 
     grid = _find_item_grid(store, img, cmd)
@@ -491,8 +465,7 @@ def _read_craft_essence_grid(ocr_service: OcrService, store: TemplateStore, img:
     cells = [
         cell
         for cell in grid.get("gridCells", [])
-        if _ce_cell_has_anchor(cell, anchors)
-        and _ce_cell_fully_visible(cell, list_region)
+        if _ce_cell_has_anchor(cell, anchors) and _ce_cell_fully_visible(cell, list_region)
     ]
     lock_template = store.get_template(CE_GRID_LOCK_TEMPLATE)
     grid_ocr = _ocr_region(ocr_service, img, list_region)
@@ -512,20 +485,14 @@ def _read_craft_essence_grid(ocr_service: OcrService, store: TemplateStore, img:
             fallback_region = _ce_cell_level_fallback_region(region)
             for scale in (1.5, 2.5):
                 fallback_ocr = _ocr_region(ocr_service, img, fallback_region, scale=scale)
-                level_read, level_confidence, level_text = _best_ce_level_read(
-                    fallback_ocr
-                )
+                level_read, level_confidence, level_text = _best_ce_level_read(fallback_ocr)
                 if level_read is not None:
                     break
         if level_read is None:
             for fragment in grid_ocr.get("fragments", []):
                 fragment_region = fragment.get("region", {})
-                center_x = float(fragment_region.get("x", 0.0)) + float(
-                    fragment_region.get("w", 0.0)
-                ) / 2.0
-                center_y = float(fragment_region.get("y", 0.0)) + float(
-                    fragment_region.get("h", 0.0)
-                ) / 2.0
+                center_x = float(fragment_region.get("x", 0.0)) + float(fragment_region.get("w", 0.0)) / 2.0
+                center_y = float(fragment_region.get("y", 0.0)) + float(fragment_region.get("h", 0.0)) / 2.0
                 if not (
                     float(region["x"]) <= center_x <= float(region["x"]) + float(region["w"])
                     and float(region["y"]) - float(region["h"]) * 0.04
@@ -559,9 +526,7 @@ def _read_craft_essence_grid(ocr_service: OcrService, store: TemplateStore, img:
         rarity = rarity_breaks[0] if rarity_breaks else None
         limit_breaks = rarity_breaks[1] if rarity_breaks else None
         same_target_score = _ce_same_target_score(img, region)
-        same_target_text, same_target_confidence = _ce_same_target_marker_text(
-            grid_ocr, region
-        )
+        same_target_text, same_target_confidence = _ce_same_target_marker_text(grid_ocr, region)
         valid = (
             level is not None
             and cap is not None
@@ -569,10 +534,7 @@ def _read_craft_essence_grid(ocr_service: OcrService, store: TemplateStore, img:
             and 1 <= int(level) <= int(cap)
             and level_confidence >= 0.50
             and lock_template is not None
-            and (
-                lock_score >= CE_GRID_LOCK_THRESHOLD
-                or lock_score <= CE_GRID_UNLOCKED_MAX_SCORE
-            )
+            and (lock_score >= CE_GRID_LOCK_THRESHOLD or lock_score <= CE_GRID_UNLOCKED_MAX_SCORE)
         )
         if not valid:
             invalid_cells += 1
@@ -590,10 +552,7 @@ def _read_craft_essence_grid(ocr_service: OcrService, store: TemplateStore, img:
                 "levelText": level_text,
                 "levelConfidence": level_confidence,
                 "artFingerprint": _ce_art_fingerprint(img, region),
-                "sameAsTarget": bool(
-                    same_target_score >= CE_GRID_SAME_TARGET_MIN_SCORE
-                    and same_target_text
-                ),
+                "sameAsTarget": bool(same_target_score >= CE_GRID_SAME_TARGET_MIN_SCORE and same_target_text),
                 "sameAsTargetScore": same_target_score,
                 "sameAsTargetText": same_target_text,
                 "sameAsTargetConfidence": same_target_confidence,
@@ -610,9 +569,7 @@ def _read_craft_essence_grid(ocr_service: OcrService, store: TemplateStore, img:
             "lockThreshold": CE_GRID_LOCK_THRESHOLD,
             "unlockedMaxScore": CE_GRID_UNLOCKED_MAX_SCORE,
             "sameTargetMinScore": CE_GRID_SAME_TARGET_MIN_SCORE,
-            "sameTargetOcrMinConfidence": (
-                CE_GRID_SAME_TARGET_OCR_MIN_CONFIDENCE
-            ),
+            "sameTargetOcrMinConfidence": (CE_GRID_SAME_TARGET_OCR_MIN_CONFIDENCE),
             "scrollbarThumbY": scrollbar_thumb_y,
             "scrollbarThumbTopY": scrollbar_thumb_top_y,
             "visibleCellCount": len(output_cells),

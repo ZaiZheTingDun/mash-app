@@ -9,7 +9,8 @@ from mash_cv.recognition_diagnostics import begin_candidate
 
 
 def _detect_screen(
-    settings: ScreenConfig, store: TemplateStore,
+    settings: ScreenConfig,
+    store: TemplateStore,
     img: np.ndarray,
     screen_names: Optional[list[str]] = None,
 ) -> dict:
@@ -117,8 +118,7 @@ def _detect_screen(
                         screen_score = score
         priority = int(det.get("priority", 0))
         if screen_score > 0.0 and (
-            priority > best_priority
-            or (priority == best_priority and screen_score > best_score)
+            priority > best_priority or (priority == best_priority and screen_score > best_score)
         ):
             best_score = screen_score
             best_name = screen_name

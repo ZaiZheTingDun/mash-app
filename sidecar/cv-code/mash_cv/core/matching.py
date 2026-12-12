@@ -1,12 +1,12 @@
 """Template scaling and scoring in the decoded frame."""
+
 from typing import Optional
 
 import cv2
 import numpy as np
 
-from mash_cv.core.geometry import DIGIT_REFERENCE_WIDTH, DIGIT_REFERENCE_HEIGHT
+from mash_cv.core.geometry import DIGIT_REFERENCE_HEIGHT, DIGIT_REFERENCE_WIDTH
 from mash_cv.recognition_diagnostics import record_match
-
 
 STATIC_TEMPLATE_REFERENCE_WIDTH = 2560
 
@@ -39,7 +39,8 @@ def _match_template_region(
     threshold: float,
     template_key: Optional[str] = None,
     template_reference_width: Optional[float] = None,
-    *, static_template_keys,
+    *,
+    static_template_keys,
 ) -> dict:
     """Find template region and return a normalized box."""
     original_size = {"w": tmpl.shape[1], "h": tmpl.shape[0]}
@@ -50,9 +51,17 @@ def _match_template_region(
     )
 
     def finish(result):
-        return record_match(result, template_key, original_size,
-                            {"w": tmpl.shape[1], "h": tmpl.shape[0]}, region,
-                            threshold, _effective_template_reference_width(template_key, template_reference_width, static_template_keys=static_template_keys))
+        return record_match(
+            result,
+            template_key,
+            original_size,
+            {"w": tmpl.shape[1], "h": tmpl.shape[0]},
+            region,
+            threshold,
+            _effective_template_reference_width(
+                template_key, template_reference_width, static_template_keys=static_template_keys
+            ),
+        )
 
     h, w = img.shape[:2]
     rx = int(region["x"] * w)
@@ -77,18 +86,20 @@ def _match_template_region(
     top = ry + max_loc[1]
     cx = left + tw // 2
     cy = top + th // 2
-    return finish({
-        "found": score >= threshold,
-        "x": cx / w,
-        "y": cy / h,
-        "score": score,
-        "region": {
-            "x": left / w,
-            "y": top / h,
-            "w": tw / w,
-            "h": th / h,
-        },
-    })
+    return finish(
+        {
+            "found": score >= threshold,
+            "x": cx / w,
+            "y": cy / h,
+            "score": score,
+            "region": {
+                "x": left / w,
+                "y": top / h,
+                "w": tw / w,
+                "h": th / h,
+            },
+        }
+    )
 
 
 def _score_template_region(
@@ -99,7 +110,9 @@ def _score_template_region(
     template_key: Optional[str] = None,
     template_scale: float = 1.0,
     template_reference_width: Optional[float] = None,
-    *, static_template_keys, template_masks,
+    *,
+    static_template_keys,
+    template_masks,
 ) -> dict:
     """Find the best template location and always return its normalized box."""
     original_size = {"w": tmpl.shape[1], "h": tmpl.shape[0]}
@@ -130,9 +143,18 @@ def _score_template_region(
             mask = cv2.resize(mask, (scaled_w, scaled_h), interpolation=interpolation)
 
     def finish(result):
-        return record_match(result, template_key, original_size,
-                            {"w": tmpl.shape[1], "h": tmpl.shape[0]}, region,
-                            threshold, _effective_template_reference_width(template_key, template_reference_width, static_template_keys=static_template_keys), mask is not None)
+        return record_match(
+            result,
+            template_key,
+            original_size,
+            {"w": tmpl.shape[1], "h": tmpl.shape[0]},
+            region,
+            threshold,
+            _effective_template_reference_width(
+                template_key, template_reference_width, static_template_keys=static_template_keys
+            ),
+            mask is not None,
+        )
 
     h, w = img.shape[:2]
     rx = max(0, int(round(region["x"] * w)))
@@ -142,17 +164,33 @@ def _score_template_region(
 
     roi = img[ry : ry + rh, rx : rx + rw]
     if roi.size == 0:
-        return finish({"found": False, "score": 0.0, "region": None, "x": 0.0, "y": 0.0, "failReason": "empty_search_region"})
+        return finish(
+            {
+                "found": False,
+                "score": 0.0,
+                "region": None,
+                "x": 0.0,
+                "y": 0.0,
+                "failReason": "empty_search_region",
+            }
+        )
 
     gray_roi = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
     th, tw = tmpl.shape[:2]
     if tw > gray_roi.shape[1] or th > gray_roi.shape[0]:
-        return finish({"found": False, "score": 0.0, "region": None, "x": 0.0, "y": 0.0, "failReason": "template_larger_than_region"})
+        return finish(
+            {
+                "found": False,
+                "score": 0.0,
+                "region": None,
+                "x": 0.0,
+                "y": 0.0,
+                "failReason": "template_larger_than_region",
+            }
+        )
 
     if mask is not None:
-        result = cv2.matchTemplate(
-            gray_roi, tmpl, cv2.TM_CCOEFF_NORMED, mask=mask
-        )
+        result = cv2.matchTemplate(gray_roi, tmpl, cv2.TM_CCOEFF_NORMED, mask=mask)
         # matchTemplate emits NaN/inf at positions where the masked region
         # has zero variance; ignore those instead of letting them dominate
         # ``minMaxLoc``.
@@ -164,18 +202,20 @@ def _score_template_region(
     score = float(max_val)
     left = rx + max_loc[0]
     top = ry + max_loc[1]
-    return finish({
-        "found": score >= threshold,
-        "x": (left + tw / 2.0) / w,
-        "y": (top + th / 2.0) / h,
-        "score": score,
-        "region": {
-            "x": left / w,
-            "y": top / h,
-            "w": tw / w,
-            "h": th / h,
-        },
-    })
+    return finish(
+        {
+            "found": score >= threshold,
+            "x": (left + tw / 2.0) / w,
+            "y": (top + th / 2.0) / h,
+            "score": score,
+            "region": {
+                "x": left / w,
+                "y": top / h,
+                "w": tw / w,
+                "h": th / h,
+            },
+        }
+    )
 
 
 def _resize_template(tmpl: np.ndarray, size: dict | None) -> np.ndarray:
@@ -213,7 +253,8 @@ def _scale_static_template_for_image(
     img: np.ndarray,
     template_key: Optional[str],
     template_reference_width: Optional[float] = None,
-    *, static_template_keys,
+    *,
+    static_template_keys,
 ) -> np.ndarray:
     """Scale bundled templates from their configured reference width."""
     if not template_key or template_key not in static_template_keys:
@@ -221,7 +262,9 @@ def _scale_static_template_for_image(
     frame_w = int(img.shape[1])
     if frame_w <= 0:
         return tmpl
-    reference_width = _effective_template_reference_width(template_key, template_reference_width, static_template_keys=static_template_keys)
+    reference_width = _effective_template_reference_width(
+        template_key, template_reference_width, static_template_keys=static_template_keys
+    )
     scale = frame_w / float(reference_width)
     if abs(scale - 1.0) < 0.02:
         return tmpl

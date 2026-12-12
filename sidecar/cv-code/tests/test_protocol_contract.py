@@ -1,13 +1,16 @@
 """Black-box checks shared by the original and modular sidecar."""
 
+import hashlib
+import io
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
-
+import pytest
 
 # All image commands have a useful response even before a stream is started.
 NO_FRAME = {
@@ -40,9 +43,13 @@ NO_FRAME = {
 def exchange(*commands):
     lines = [cmd if isinstance(cmd, str) else json.dumps(cmd) for cmd in commands]
     proc = subprocess.run(
-        [sys.executable, "-m", "mash_cv"], cwd=Path(__file__).parents[1],
+        [sys.executable, "-m", "mash_cv"],
+        cwd=Path(__file__).parents[1],
         input="\n".join([*lines, '{"cmd":"quit"}', '{"cmd":"ping"}', ""]),
-        text=True, capture_output=True, timeout=30, check=True,
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=True,
     )
     replies = list(map(json.loads, proc.stdout.splitlines()))
     assert len(replies) == len(commands)
@@ -58,13 +65,19 @@ def test_frame_errors_preserve_request_and_command_specific_results():
     support = replies[list(NO_FRAME).index("find_supports")]["diagnostics"]
     assert support["requireNpMatch"] is False
     assert Path(support["cvFile"]).name == "cv.py"
-    assert len(support["cvFingerprint"]) == 12
+    entry = Path(__file__).parents[1] / "mash_cv" / "cv.py"
+    assert Path(support["cvFile"]).samefile(entry)
+    assert support["cvFingerprint"] == hashlib.sha256(entry.read_bytes()).hexdigest()[:12]
 
 
 def test_bad_input_and_stream_failures_leave_repl_available():
     invalid, unknown, start, touch, frame, stop, ping = exchange(
-        "{", {"cmd": "missing", "id": 8}, {"cmd": "start_stream"},
-        {"cmd": "scrcpy_touch"}, {"cmd": "get_frame"}, {"cmd": "stop_stream"},
+        "{",
+        {"cmd": "missing", "id": 8},
+        {"cmd": "start_stream"},
+        {"cmd": "scrcpy_touch"},
+        {"cmd": "get_frame"},
+        {"cmd": "stop_stream"},
         {"cmd": "ping"},
     )
     assert invalid["error"].startswith("invalid JSON:")
@@ -110,7 +123,6 @@ def test_session_configuration_and_reload(tmp_path):
 
 
 def test_release_ocr_keeps_frame_and_templates(cv_session, monkeypatch):
-    from mash_cv import cv
 
     frame = np.ones((4, 4, 3), np.uint8)
 
@@ -127,3 +139,19 @@ def test_release_ocr_keeps_frame_and_templates(cv_session, monkeypatch):
     assert cv_session.store.get_template("example") is frame
     assert cv_session.ocr_service.get_ocr() is not first
     cv_session.ocr_service.release_ocr()
+
+
+@pytest.mark.parametrize("wire", ["", '{"cmd":"quit"}\n{"cmd":"ping"}\n'])
+def test_exit_releases_stream_and_worker_without_reply(cv_session, monkeypatch, capsys, wire):
+    from mash_cv import cv
+
+    closed = []
+    cv_session.frames.stream = SimpleNamespace(stop=lambda: closed.append("stream"))
+    cv_session.ocr_service.ocr_engine = SimpleNamespace(close=lambda reason: closed.append("worker"))
+    monkeypatch.delenv("MASH_CV_PROCESS_MODE", raising=False)
+    monkeypatch.setattr(cv, "CvSession", lambda: cv_session)
+    monkeypatch.setattr(cv, "configure_stdio", lambda: None)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(wire))
+    cv.main()
+    assert sorted(closed) == ["stream", "worker"]
+    assert capsys.readouterr().out == ""

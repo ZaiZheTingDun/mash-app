@@ -1,10 +1,10 @@
 """Regression coverage for CE level text missed by the OCR detector."""
-import mash_cv.enhancement.craft_essence as cv_craft_essence
 
 from pathlib import Path
 from types import SimpleNamespace
 
 import cv2
+import mash_cv.enhancement.craft_essence as cv_craft_essence
 import numpy as np
 import pytest
 
@@ -54,8 +54,8 @@ def test_main_target_recovers_current_level_missed_by_detector(cv_session, width
         ("11/50", 0.99, "", 11),
     ),
 )
-def test_main_target_fallback_requires_confident_consistent_level(cv_session,
-    monkeypatch, text, confidence, detected, expected_level
+def test_main_target_fallback_requires_confident_consistent_level(
+    cv_session, monkeypatch, text, confidence, detected, expected_level
 ):
     monkeypatch.setattr(
         cv_craft_essence,
@@ -65,13 +65,11 @@ def test_main_target_fallback_requires_confident_consistent_level(cv_session,
     monkeypatch.setattr(
         cv_session.ocr_service,
         "get_ocr",
-        lambda: SimpleNamespace(
-            text_recognizer=lambda _images: ([(text, confidence)], 0.0)
-        ),
+        lambda: SimpleNamespace(text_recognizer=lambda _images: ([(text, confidence)], 0.0)),
     )
 
-    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
-        np.zeros((1080, 1920, 3), dtype=np.uint8)
+    result = cv_craft_essence._read_craft_essence_main_target(
+        cv_session.ocr_service, np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
     assert result["found"] is (expected_level is not None)
@@ -95,8 +93,8 @@ def test_main_target_keeps_cap_evidence_if_recognition_fails(cv_session, monkeyp
         lambda: SimpleNamespace(text_recognizer=fail_recognition),
     )
 
-    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
-        np.zeros((1080, 1920, 3), dtype=np.uint8)
+    result = cv_craft_essence._read_craft_essence_main_target(
+        cv_session.ocr_service, np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
     assert result["found"] is False

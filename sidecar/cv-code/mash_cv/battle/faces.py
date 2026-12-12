@@ -7,7 +7,6 @@ import numpy as np
 from mash_cv.core.geometry import _relative_region_bbox
 from mash_cv.core.templates import TemplateStore, _read_template_image
 
-
 # Card subregions are expressed relative to each command-card slot. The
 # base slot y is calibrated to the highest animation position; live cards
 # can bob downward by ~0.011 screen-height, so y-only padding is applied

@@ -6,7 +6,6 @@ import numpy as np
 from mash_cv.core.digits import _digit_template_key
 from mash_cv.core.templates import TemplateStore, _read_template_image
 
-
 # The crit percentage is rendered right-aligned with each digit pinned to a
 # fixed slot-relative x position. Reading each digit inside its own tight
 # ROI is much more robust than scanning the whole strip — neighbouring
@@ -29,8 +28,7 @@ COMMAND_CARD_VALID_CRIT_CHANCES = frozenset(range(10, 101, 10))
 
 
 def _load_crit_digit_templates(
-    store: TemplateStore,
-    prefix: str, suffix: str
+    store: TemplateStore, prefix: str, suffix: str
 ) -> list[tuple[int, np.ndarray, Optional[np.ndarray]]]:
     """Load all 10 required crit-digit templates with their alpha masks."""
     refs: list[tuple[int, np.ndarray, Optional[np.ndarray]]] = []
@@ -91,9 +89,7 @@ def _best_crit_digit_in_region(
             if mask is not None:
                 resized_mask = cv2.resize(mask, (tw, th), interpolation=cv2.INTER_AREA)
                 resized_mask = (resized_mask > 32).astype(np.uint8) * 255
-            res = cv2.matchTemplate(
-                gray, resized, cv2.TM_CCOEFF_NORMED, mask=resized_mask
-            )
+            res = cv2.matchTemplate(gray, resized, cv2.TM_CCOEFF_NORMED, mask=resized_mask)
             _min_val, max_val, _min_loc, _max_loc = cv2.minMaxLoc(res)
             score = float(max_val)
             if not np.isfinite(score):

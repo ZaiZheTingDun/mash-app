@@ -1,15 +1,17 @@
+import json
+
+import cv2
 import mash_cv.core.geometry as cv_geometry
 import mash_cv.core.matching as cv_matching
 import mash_cv.core.text as cv_text
-import json
-import cv2
 import numpy as np
 import pytest
-
 from mash_cv.core.templates import TemplateLoadError
+
 from .cv_helpers import (
     _make_bgr_image,
 )
+
 
 class TestLoadTemplates:
     @pytest.mark.parametrize("append", [False, True])
@@ -56,11 +58,8 @@ class TestOcrRegion:
                     None,
                 )
 
-
         monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: FakeOcr())
-        result = cv_text._ocr_region(cv_session.ocr_service,
-            img, {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
-        )
+        result = cv_text._ocr_region(cv_session.ocr_service, img, {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0})
         assert result["fullText"] == "MENU\n強化"
         assert len(result["fragments"]) == 2
         assert result["fragments"][0]["text"] == "MENU"
@@ -149,7 +148,6 @@ class TestSetServer:
 
     def test_set_server_to_cn_normalizes_and_resets_ocr(self, cv_session):
 
-
         # Pretend an OCR engine was already built — flipping servers
         # must drop it so the next call rebuilds against the new model.
         sentinel = object()
@@ -180,7 +178,6 @@ class TestSetServer:
         assert cv_session.ocr_service.current_server == "JP"
 
     def test_set_server_closes_worker_before_reset(self, cv_session):
-
 
         class Worker:
             reason = None

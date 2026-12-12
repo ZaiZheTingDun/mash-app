@@ -2,14 +2,13 @@
 
 import argparse
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 import cv2
-
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVERS = ROOT.parents[1] / "src-tauri/resources/servers"
@@ -27,8 +26,10 @@ def replay(command, folder):
     results = {}
     timings = {}
 
-    with subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          text=True, encoding="utf-8") as proc:
+    with subprocess.Popen(
+        command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8"
+    ) as proc:
+
         def request(name, **args):
             before = time.perf_counter()
             print(json.dumps({"cmd": name, **args}), file=proc.stdin, flush=True)
@@ -52,7 +53,11 @@ def replay(command, folder):
                 print(path, original, file=sys.stderr)
                 for size in SIZES:
                     with tempfile.TemporaryDirectory() as tmp:
-                        image = source if size == original else cv2.resize(source, size, interpolation=cv2.INTER_AREA)
+                        image = (
+                            source
+                            if size == original
+                            else cv2.resize(source, size, interpolation=cv2.INTER_AREA)
+                        )
                         target = str(Path(tmp) / "frame.png")
                         if not cv2.imwrite(target, image):
                             raise OSError(target)
@@ -66,7 +71,9 @@ def replay(command, folder):
                             results[key].append(request("read_battle_scene", imagePath=target, region=region))
                             if server == "cn" and size == (1920, 1080):
                                 for attempt in range(2):
-                                    results[f"ocr-{attempt}"] = request("ocr_region", imagePath=target, region=region)
+                                    results[f"ocr-{attempt}"] = request(
+                                        "ocr_region", imagePath=target, region=region
+                                    )
                                 results["release"] = request("release_ocr")
         print('{"cmd":"quit"}', file=proc.stdin, flush=True)
     if proc.returncode:
