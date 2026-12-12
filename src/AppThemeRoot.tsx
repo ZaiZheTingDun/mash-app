@@ -2,6 +2,7 @@ import React from "react";
 import { Theme } from "@radix-ui/themes";
 import App from "./App";
 import { WindowTitlebar } from "./features/window/WindowTitlebar";
+import { AppFontScaleContext, useAppFontScale } from "./features/settings/useAppFontScale";
 import { invoke } from "./tauri";
 import { isAppColorTheme, type AppColorTheme, type AppTheme, type AppThemePreference } from "./types/theme";
 import {
@@ -36,6 +37,7 @@ function isThemePreference(value: unknown): value is AppThemePreference {
 }
 
 export function AppThemeRoot({ isDebugCanvas }: AppThemeRootProps) {
+  const fontScale = useAppFontScale(isDebugCanvas);
   const [themePreference, setThemePreference] =
     React.useState<AppThemePreference>("system");
   const [systemTheme, setSystemTheme] = React.useState<AppTheme>(getSystemTheme);
@@ -156,20 +158,22 @@ export function AppThemeRoot({ isDebugCanvas }: AppThemeRootProps) {
       ) : (
         <div className="window-shell">
           <WindowTitlebar ready={startupReady} />
-          <div className="window-shell-body">
-            <App
-              theme={theme}
-              themePreference={themePreference}
-              onThemeChange={handleThemePreferenceChange}
-              colorTheme={colorTheme}
-              colorThemeError={colorThemeError}
-              onColorThemeReload={reloadColorTheme}
-              onColorThemeChange={handleColorThemeChange}
-              mysticCodeGender={mysticCodeGender}
-              onMysticCodeGenderChange={handleMysticCodeGenderChange}
-              startupReady={startupReady}
-            />
-          </div>
+          <AppFontScaleContext.Provider value={fontScale}>
+            <div className="window-shell-body">
+              <App
+                theme={theme}
+                themePreference={themePreference}
+                onThemeChange={handleThemePreferenceChange}
+                colorTheme={colorTheme}
+                colorThemeError={colorThemeError}
+                onColorThemeReload={reloadColorTheme}
+                onColorThemeChange={handleColorThemeChange}
+                mysticCodeGender={mysticCodeGender}
+                onMysticCodeGenderChange={handleMysticCodeGenderChange}
+                startupReady={startupReady}
+              />
+            </div>
+          </AppFontScaleContext.Provider>
         </div>
       )}
     </Theme>

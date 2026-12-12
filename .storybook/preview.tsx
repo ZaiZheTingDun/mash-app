@@ -1,10 +1,10 @@
 import type { Preview } from "@storybook/react-vite";
-import { isAppColorTheme } from "../src/types/theme";
+import { APP_FONT_SCALES, isAppColorTheme } from "../src/types/theme";
 import { MashPreview } from "./MashPreview";
 import "../src/styles/index.css";
 import "./preview.css";
 
-const fontSizes = ["100", "110", "125", "150"];
+const fontSizes = APP_FONT_SCALES.map(String);
 
 const preview: Preview = {
   globalTypes: {

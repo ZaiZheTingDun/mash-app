@@ -163,6 +163,8 @@ pub(crate) struct AppUiSettings {
     pub(crate) theme: Option<String>,
     #[serde(default)]
     pub(crate) color_theme: AppColorTheme,
+    #[serde(default, deserialize_with = "read_font_scale")]
+    pub(crate) font_scale: AppFontScale,
     #[serde(default)]
     pub(crate) battle_start_panel: BattleStartPanel,
     #[serde(default)]
@@ -187,6 +189,33 @@ pub(crate) enum AppColorTheme {
     #[default]
     Violet,
     Gold,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(try_from = "u8")]
+pub(crate) struct AppFontScale(u8);
+
+impl Default for AppFontScale {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl TryFrom<u8> for AppFontScale {
+    type Error = String;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            100 | 110 | 125 | 150 => Ok(Self(value)),
+            _ => Err(format!("不支持的字号比例：{value}%")),
+        }
+    }
+}
+
+// Only persisted preferences recover from an invalid value. IPC stays strict.
+fn read_font_scale<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AppFontScale, D::Error> {
+    let value = <serde_json::Value as serde::Deserialize>::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]

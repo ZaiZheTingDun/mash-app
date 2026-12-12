@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::commands::runtime::resolve_mystic_code_assets_dir;
+use crate::profiles::windows::debug_window_label;
+use tauri::{Emitter, EventTarget};
 
 pub(crate) const DEFAULT_HOME_MASTER_FIGURE_ID: u32 = 470;
 
@@ -125,6 +127,43 @@ pub(crate) fn set_app_color_theme(
 }
 
 #[tauri::command]
+pub(crate) fn get_app_font_scale(
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
+) -> Result<AppFontScale, String> {
+    Ok(state.lock().map_err(|err| err.to_string())?.font_scale)
+}
+
+#[tauri::command]
+pub(crate) fn set_app_font_scale(
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<AppUiSettings>>,
+    value: AppFontScale,
+) -> Result<AppFontScale, String> {
+    save_app_font_scale(
+        &app_ui_settings_path(&app),
+        state.inner(),
+        app.label(),
+        value,
+        |target, event, scale| app.emit_to(target, event, scale),
+    )
+}
+
+fn save_app_font_scale(
+    path: &Path,
+    state: &Mutex<AppUiSettings>,
+    account_label: &str,
+    value: AppFontScale,
+    emit: impl FnOnce(EventTarget, &str, AppFontScale) -> tauri::Result<()>,
+) -> Result<AppFontScale, String> {
+    let saved = update_app_ui_settings_at(path, state, |s| s.font_scale = value)?;
+    let target = EventTarget::webview_window(debug_window_label(account_label));
+    if let Err(error) = emit(target, "app-font-scale-changed", saved.font_scale) {
+        eprintln!("[settings] 通知调试画布更新字号失败：{error}");
+    }
+    Ok(saved.font_scale)
+}
+
+#[tauri::command]
 pub(crate) fn get_battle_start_panel(
     state: crate::ProfileState<Mutex<AppUiSettings>>,
 ) -> crate::paths::BattleStartPanel {
@@ -227,6 +266,108 @@ pub(crate) fn set_home_master_figure_id(
         settings.home_master_figure_id = Some(id);
     })?;
     Ok(id)
+}
+
+#[cfg(test)]
+mod font_scale_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_stored_font_scale_recovers_from_missing_or_invalid_values() {
+        let mut legacy = json!({"theme": "dark", "colorTheme": "gold", "activeProjectId": "team"});
+        let settings: AppUiSettings = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(json!(settings.font_scale), 100);
+        assert_eq!(json!(AppUiSettings::default().font_scale), 100);
+
+        for invalid in [
+            json!(0),
+            json!(120),
+            json!(-1),
+            json!(110.5),
+            json!(256),
+            json!("125"),
+            json!(null),
+            json!(true),
+            json!([125]),
+            json!({"value": 125}),
+        ] {
+            // The Tauri command takes AppFontScale directly and rejects these
+            // arguments before reaching the save or notification steps.
+            assert!(serde_json::from_value::<AppFontScale>(invalid.clone()).is_err());
+            legacy["fontScale"] = invalid;
+            let settings: AppUiSettings = serde_json::from_value(legacy.clone()).unwrap();
+            assert_eq!(json!(settings.font_scale), 100);
+            assert_eq!(settings.theme.as_deref(), Some("dark"));
+            assert_eq!(settings.color_theme, AppColorTheme::Gold);
+            assert_eq!(settings.active_project_id.as_deref(), Some("team"));
+        }
+    }
+
+    #[test]
+    fn saves_numeric_percent_before_notifying_only_the_profiles_debug_canvas() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app_ui_settings.json");
+        fs::write(&path, r#"{"theme":"dark","activeProjectId":"team"}"#).unwrap();
+        let state = Mutex::new(read_app_ui_settings_from_path(&path).unwrap());
+        let profile = format!("profile-{}", uuid::Uuid::new_v4().simple());
+        for percent in [110, 125, 150, 100] {
+            let value: AppFontScale = serde_json::from_value(json!(percent)).unwrap();
+            let mut notified = false;
+            let saved =
+                save_app_font_scale(&path, &state, &profile, value, |target, event, scale| {
+                    assert_eq!(
+                        target,
+                        EventTarget::webview_window(format!("debug-canvas-{profile}"))
+                    );
+                    assert_eq!(event, "app-font-scale-changed");
+                    assert_eq!(json!(scale), percent);
+                    assert_eq!(state.lock().unwrap().font_scale, scale);
+                    let file: serde_json::Value =
+                        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                    assert_eq!(file["fontScale"], percent);
+                    assert_eq!(file["theme"], "dark");
+                    assert_eq!(file["activeProjectId"], "team");
+                    notified = true;
+                    Ok(())
+                })
+                .unwrap();
+            assert!(notified);
+            assert_eq!(json!(saved), percent);
+            assert_eq!(
+                read_app_ui_settings_from_path(&path).unwrap().font_scale,
+                saved
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_write_skips_notification_and_a_failed_notification_keeps_the_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app_ui_settings.json");
+        let state = Mutex::new(AppUiSettings::default());
+        let value = AppFontScale::try_from(125).unwrap();
+        let saved = save_app_font_scale(&path, &state, "main", value, |target, _, _| {
+            assert_eq!(target, EventTarget::webview_window("debug-canvas"));
+            Err(std::io::Error::other("window closed").into())
+        })
+        .unwrap();
+        assert_eq!(saved, value);
+
+        let failed = save_app_font_scale(
+            &path.join("invalid"),
+            &state,
+            "main",
+            AppFontScale::default(),
+            |_, _, _| panic!("should not notify"),
+        );
+        assert!(failed.is_err());
+        assert_eq!(state.lock().unwrap().font_scale, value);
+        assert_eq!(
+            read_app_ui_settings_from_path(&path).unwrap().font_scale,
+            value
+        );
+    }
 }
 
 #[cfg(test)]
