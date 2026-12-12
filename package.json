@@ -7,6 +7,7 @@
     "dev": "vite",
     "storybook": "storybook dev --host 127.0.0.1 -p 6006",
     "build-storybook": "tsc -p .storybook/tsconfig.json && storybook build",
+    "test:visual": "pnpm build-storybook && playwright test --config .storybook/playwright.config.ts",
     "build": "eslint . && tsc && vitest run && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
@@ -38,6 +39,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "1.66.0",
     "@storybook/react-vite": "11.0.5",
     "@tauri-apps/cli": "^2.12.6",
     "@testing-library/jest-dom": "^6.9.1",

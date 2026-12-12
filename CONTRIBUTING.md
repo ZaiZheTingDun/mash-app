@@ -34,6 +34,22 @@ pnpm tauri dev
 
 `pnpm build-storybook` 单独检查预览代码的类型，并将静态站点输出到 `storybook-static/`。需要通过 HTTP 打开静态站点。应用的 `pnpm build` 保持独立。
 
+### 视觉回归
+
+首次运行或升级 Playwright 后安装配套的 Chromium。已安装浏览器时只需运行第二条命令。
+
+```bash
+pnpm exec playwright install --only-shell chromium
+pnpm test:visual
+```
+
+测试会构建静态 Storybook，在 `127.0.0.1:6092` 临时启动预览并在结束后关闭。所有示例都会检查渲染、已有的 `play` 交互和浏览器错误。[截图用例](.storybook/visual.spec.ts) 还会按指定的窗口宽度、字号、配色和明暗模式比对重点区域。可用 `pnpm test:visual -g basic-settings` 单独复查基础设置。
+
+基准图按操作系统分开，当前提供 [macOS 基准](.storybook/snapshots/darwin/)。常规运行不会写入基准。遇到差异时，在 `.storybook/test-results/` 查看 `actual.png` 和 `diff.png` 后缀的图片，与原图对照。
+
+- 确认改动符合预期后，用 `pnpm test:visual -g basic-settings--retry --update-snapshots=changed` 只更新选中的示例。检查图片差异，再按常规方式复测。
+- 添加新用例或首次为其他平台建立基准时，用 `pnpm test:visual --update-snapshots=missing` 补齐缺图。先目视检查新图，再将认可的基准随代码提交。
+
 ## 代码约定
 
 - Rust 管理业务状态、校验、默认值与持久化。React 通过 `invoke()` 读取状态和提交操作，本地 state 仅用于弹窗、输入草稿等临时交互。

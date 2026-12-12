@@ -12,6 +12,7 @@ node_modules
 dist
 dist-ssr
 storybook-static
+/.storybook/test-results/
 *.local
 
 # Python
