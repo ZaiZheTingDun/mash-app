@@ -87,3 +87,8 @@ stateDiagram-v2
 本次运行首次进入筛选弹窗时，定位 `scroll_bar_enhancement_filter_top`，中心 `y ≤ 0.148` 才算到顶；最多拖动两次，无法确认则停止。列表翻页前检查 `ui_scroll_bar_end`，命中即按当前阶段处理穷尽；最多扫描 12 页作保底。点击和滑动保留物理坐标抖动。
 
 策略与交互回归位于 [runner tests](../../src-tauri/src/craft_essence_enhancement_runner/tests.rs) 和 [CV tests](../../sidecar/cv-code/tests/)。
+
+
+## 友情点召唤联动
+
+从[友情点召唤](friend-point-summon-automation.md)进入时，使用同一套礼装策略和素材校验。调用方持有设备租约和停止信号，子流程不发送独立任务的完成事件。结束后交还视频会话、强化次数或错误，由友情点任务决定是否返回卡池。

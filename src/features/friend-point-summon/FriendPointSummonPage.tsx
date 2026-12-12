@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Box, Flex, Text } from "@radix-ui/themes";
+import { Box, Flex, Text, TextField } from "@radix-ui/themes";
+import { DiamondSwitch } from "../../components/common/DiamondSwitch";
+import { OptionCardRadioGroup } from "../../components/common/OptionCardRadioGroup";
+import type { FriendPointSummonOptions } from "../../types/friendPointSummon";
 import { PageHeader } from "../../components/common/PageHeader";
 import { SectionHeading } from "../../components/common/SectionHeading";
 import { FooterNote } from "../../components/common/FooterNote";
@@ -23,6 +26,8 @@ interface FriendPointSummonPageProps {
 }
 
 const SCREEN_LABELS: Record<string, string> = {
+  Inventory: "库存清理",
+  Crafting: "搓丸子",
   FriendPointSummonMain: "友情点召唤主页",
   FriendPointSummonConfirmation: "召唤确认",
   FriendPointSummonAnimation: "召唤动画",
@@ -34,6 +39,11 @@ export function FriendPointSummonPage({
   onAutomationStart,
   onLogEntry,
 }: FriendPointSummonPageProps) {
+  const [cleanupOnly, setCleanupOnly] = useState(false);
+  const [limit, setLimit] = useState("");
+  const [craftMode, setCraftMode] = useState<FriendPointSummonOptions["craftMode"]>(null);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
   const [running, setRunning] = useState(false);
   const [currentScreen, setCurrentScreen] = useState("");
   const [completedBatches, setCompletedBatches] = useState(0);
@@ -45,6 +55,8 @@ export function FriendPointSummonPage({
       (event) => {
         const payload = event.payload;
         setCurrentScreen(payload.currentScreen);
+        setMessage(payload.message);
+        setError(payload.status === "error" ? payload.message : "");
         setCompletedBatches(payload.completedBatches);
         setSummonedCount(payload.summonedCount);
         if (isAutomationTerminal(payload)) {
@@ -58,17 +70,24 @@ export function FriendPointSummonPage({
   }, []);
 
   const handleStart = useCallback(() => {
+    setError("");
+    setMessage("");
     setCurrentScreen("");
     setCompletedBatches(0);
     setSummonedCount(0);
     setRunning(true);
     onAutomationStart?.();
-    invoke("start_friend_point_summon_automation").catch((error) => {
+    const options: FriendPointSummonOptions = {
+      cleanupOnly, craftMode,
+      batchLimit: cleanupOnly || limit === "" ? null : Number(limit),
+    };
+    invoke("start_friend_point_summon_automation", { options }).catch((error) => {
       const message = `启动失败: ${String(error)}`;
+      setError(message);
       onLogEntry?.(message);
       setRunning(false);
     });
-  }, [onAutomationStart, onLogEntry]);
+  }, [cleanupOnly, limit, craftMode, onAutomationStart, onLogEntry]);
 
   const handleStop = useCallback(() => {
     invoke("stop_friend_point_summon_automation").catch(console.error);
@@ -84,17 +103,61 @@ export function FriendPointSummonPage({
         <Box asChild className="battle-panel">
           <section aria-label="召唤方式">
             <SectionHeading rail stacked english="SUMMON">召唤方式</SectionHeading>
-            <Flex align="baseline" gap="3" className="friend-point-summon-mode">
-              <Text size="4" weight="bold">100 次召唤</Text>
-              <Text size="2" color="gray">仅支持国服</Text>
-            </Flex>
+            <OptionCardRadioGroup
+              indicator="diamond"
+              className="battle-repeat-cards friend-point-modes"
+              value={cleanupOnly ? "cleanup" : "summon"}
+              disabled={running}
+              onValueChange={(value) => setCleanupOnly(value === "cleanup")}
+              options={[
+                { value: "summon", title: "100 次召唤", description: "仅支持国服" },
+                { value: "cleanup", title: "单独清理", description: "按下方设置处理，不抽卡" },
+              ]}
+            />
+            {!cleanupOnly && (
+              <Flex align="center" gap="3" wrap="wrap" my="2">
+                <Text as="label" htmlFor="friend-limit" size="2">召唤批次</Text>
+                <TextField.Root
+                  id="friend-limit" type="number" min="1" step="1" placeholder="不限"
+                  className="friend-point-limit" value={limit} disabled={running}
+                  onChange={(event) => setLimit(event.target.value)}
+                />
+                <Text size="2" color="gray">每批 100 次，留空持续抽取</Text>
+              </Flex>
+            )}
             <Text as="p" size="2" color="gray" className="friend-point-summon-note">
-              启动前请停留在友情点召唤主页，无法继续召唤时自动停止。
+              {cleanupOnly ? "从游戏菜单或概念礼装强化主页启动。" :
+                "请先进入目标友情池，确认已显示百连。礼装满仓时按设置处理，清理后返回原池。"}
             </Text>
           </section>
         </Box>
 
         <Box asChild className="battle-panel">
+          <section aria-label="库存清理">
+            <SectionHeading rail stacked english="INVENTORY">{cleanupOnly ? "清理项目" : "满仓处理"}</SectionHeading>
+            <Flex direction="column" gap="3">
+              <Flex align="center" wrap="wrap" gap="3">
+                <Text as="label" size="2" weight="medium" htmlFor="craft-bombs">搓丸子</Text>
+                <DiamondSwitch id="craft-bombs" checked={craftMode !== null} disabled={running}
+                  onCheckedChange={(checked) => setCraftMode(checked ? "qpEfficient" : null)} />
+                <Text size="2" color="gray">消耗未锁定的 ★1、★2 礼装和 QP</Text>
+              </Flex>
+              {craftMode && (
+                <OptionCardRadioGroup
+                  indicator="diamond" className="battle-repeat-cards friend-point-modes"
+                  value={craftMode} disabled={running}
+                  onValueChange={(value) => setCraftMode(value as FriendPointSummonOptions["craftMode"])}
+                  options={[
+                    { value: "qpEfficient", title: "节省 QP 策略", description: "先制作经验包" },
+                    { value: "fast", title: "快速策略", description: "直接使用推荐素材" },
+                  ]}
+                />
+              )}
+            </Flex>
+          </section>
+        </Box>
+
+        {!cleanupOnly && <Box asChild className="battle-panel">
           <section aria-label="召唤进度">
             <SectionHeading rail stacked english="PROGRESS">召唤进度</SectionHeading>
             <dl className="friend-point-summon-progress" aria-live="polite" aria-atomic="true">
@@ -108,14 +171,15 @@ export function FriendPointSummonPage({
               </div>
             </dl>
           </section>
-        </Box>
+        </Box>}
+        {message && !error && <Text size="2" color="gray">{message}</Text>}
       </Flex>
 
       <Flex justify="between" gap="4" className="page-footer friend-point-summon-footer">
-        <FooterNote className="task-status" role="status">
-          当前页面：{currentScreen ? SCREEN_LABELS[currentScreen] ?? currentScreen : running ? "正在识别…" : "等待启动"}
+        <FooterNote className="task-status" role={error ? "alert" : "status"}>
+          {error || `当前页面：${currentScreen ? SCREEN_LABELS[currentScreen] ?? currentScreen : running ? "正在识别…" : "等待启动"}`}
         </FooterNote>
-        <TaskActionButton label={running ? "停止" : "开始"} running={running} onClick={running ? handleStop : handleStart} />
+        <TaskActionButton label={running ? "停止" : cleanupOnly ? "开始清理" : "开始"} running={running} onClick={running ? handleStop : handleStart} />
       </Flex>
     </main>
   );

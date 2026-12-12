@@ -1,5 +1,9 @@
-.friend-point-summon-mode {
-  padding-top: 4px;
+.friend-point-summon-page .friend-point-modes.battle-repeat-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+}
+
+.friend-point-limit {
+  width: 112px;
 }
 
 .friend-point-summon-note.rt-Text {

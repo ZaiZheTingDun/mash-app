@@ -187,3 +187,99 @@ def test_friend_point_confirmation_uses_auto_burn_button(variant, scale, remove_
         candidate, "FriendPointSummon", CONFIRMATION_ELEMENT
     )
     assert not result["found"], (variant, scale, result)
+
+
+@pytest.mark.parametrize("height", [1080, 864, 720])
+def test_inventory_observations(height):
+    from mash_cv.friend_inventory import read_inventory
+    _load_cn_resources()
+
+    def frame(name):
+        source = cv2.imread(str(FIXTURES / f"inventory_{name}.jpg"))
+        return cv2.resize(source, (round(height * 20 / 9), height), interpolation=cv2.INTER_AREA)
+
+    def read(name):
+        return read_inventory(frame(name), cv_module._get_template)
+
+    for source, page in (("menu", "navigation"), ("upgrade", "enhance"),
+                         ("cemain", "ce"), ("fp", "notice"), ("fphome", "pool")):
+        assert read(source)["page"] == page
+    assert read("fphome")["free"]
+
+
+@pytest.mark.parametrize("height", [1080, 864, 720])
+def test_return_from_enhancement_menu_to_original_banner(height):
+    _load_cn_resources()
+
+    def read(frame):
+        return cv_module.read_inventory(frame, cv_module._get_template)
+
+    def frame(name):
+        source = cv2.imread(str(FIXTURES / f"inventory_{name}.jpg"))
+        return cv2.resize(source, (round(height * 16 / 9), height), interpolation=cv2.INTER_AREA)
+
+    # Entering through the full-inventory prompt can replace Close with Return to Enhancement.
+    ce = frame("ce_back")
+    view = read(ce)
+    assert view["page"] == "ce"
+    assert view["close"]["x"] == pytest.approx(162 / 1920, abs=.01)
+    assert view["close"]["y"] == pytest.approx(64 / 1080, abs=.01)
+    for half in (slice(None, ce.shape[1] // 2), slice(ce.shape[1] // 2, None)):
+        partial = ce.copy()
+        partial[:, half] = 0
+        assert read(partial)["page"] != "ce"
+
+    # The first friendship banner can be a different one with text behind the arrow.
+    pool = frame("pool_previous")
+    view = read(pool)
+    assert view["page"] == "pool"
+    assert view["button"] is not None
+    assert view["button"]["x"] == pytest.approx(76 / 1920, abs=.01)
+    assert view["button"]["y"] == pytest.approx(.5, abs=.01)
+    _fill_normalized_rect(pool, (0, .43, .08, .14))
+    assert read(pool)["button"] is None
+
+
+def test_wide_summon_banner_and_independent_confirmation():
+    _load_cn_resources()
+    frame = cv2.imread(str(FIXTURES / "inventory_fphome.jpg"))
+    assert cv_module._find_element_by_name(frame, "FriendPointSummon", "screen_grand_summon")["found"]
+    assert not cv_module._find_element_by_name(frame, "FriendPointSummon", CONFIRMATION_ELEMENT)["found"]
+    confirmation = cv2.imread(str(FIXTURES / "confirmation_limited.png"))
+    wide = np.pad(confirmation, ((0, 0), (240, 240), (0, 0)))
+    assert cv_module._find_element_by_name(wide, "FriendPointSummon", CONFIRMATION_ELEMENT)["found"]
+
+
+@pytest.mark.parametrize("height", [1080, 720])
+def test_hundred_summon_uses_button_center_and_excludes_free_ten(height):
+    _load_cn_resources()
+    for name, expected_x in [("inventory_hundred.jpg", 1557/2400),
+                             ("home_limited.png", 1317/1920),
+                             ("inventory_fphome.jpg", None),
+                             ("confirmation_regular.png", None)]:
+        image = cv2.imread(str(FIXTURES / name))
+        width = round(image.shape[1] * height / image.shape[0])
+        image = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
+        match = cv_module._find_element_by_name(
+            image, "FriendPointSummon", "button_grand_summon_friends_point_100"
+        )
+        if expected_x is None:
+            assert not match["found"]
+        else:
+            assert match["found"]
+            assert match["x"] == pytest.approx(expected_x, abs=.005)
+            assert match["y"] == pytest.approx(.715, abs=.01)
+
+
+@pytest.mark.parametrize("height", [1080, 720])
+def test_resized_enhancement_menu(height):
+    _load_cn_resources()
+
+    def inventory(name):
+        frame = cv2.imread(str(FIXTURES / f"inventory_{name}.jpg"))
+        size = (round(frame.shape[1] * height / frame.shape[0]), height)
+        return cv_module.read_inventory(
+            cv2.resize(frame, size, interpolation=cv2.INTER_AREA), cv_module._get_template
+        )
+
+    assert inventory("resized_menu")["page"] == "enhance"

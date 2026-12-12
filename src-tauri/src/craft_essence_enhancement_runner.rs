@@ -331,6 +331,7 @@ impl RecommendFilter {
 }
 
 pub struct CraftEssenceEnhancementRunner {
+    embedded_progress: Option<Box<dyn Fn(&str) + Send>>,
     sidecar: Option<SidecarClient>,
     sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
     touch: Box<dyn TouchBackend>,
@@ -411,6 +412,7 @@ impl CraftEssenceEnhancementRunner {
     ) -> Self {
         let touch = touch::build(&adb, &sidecar, &app_handle, screen_size);
         Self {
+            embedded_progress: None,
             sidecar: Some(sidecar),
             sidecar_cache,
             touch,
@@ -476,6 +478,23 @@ impl CraftEssenceEnhancementRunner {
             lock_candidate_point: None,
             mode,
         }
+    }
+
+    /// The caller retains the device lease and is the only lifecycle publisher.
+    pub(crate) fn run_for_summon(
+        mut self,
+        progress: impl Fn(&str) + Send + 'static,
+    ) -> (SidecarClient, AutomationResult<u32>) {
+        self.embedded_progress = Some(Box::new(progress));
+        let result = self.run_loop().and_then(|()| {
+            let state = self.state.lock().unwrap().clone();
+            match state {
+                CraftEssenceEnhancementRunnerState::Finished => Ok(self.completed_enhancements),
+                CraftEssenceEnhancementRunnerState::Error { message } => Err(message.into()),
+                _ => Err("丸子制作已中止".into()),
+            }
+        });
+        (self.sidecar.take().expect("embedded CE session"), result)
     }
 
     pub fn run(mut self) {

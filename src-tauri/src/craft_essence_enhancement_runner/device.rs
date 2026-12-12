@@ -51,6 +51,9 @@ impl CraftEssenceEnhancementRunner {
     }
 
     pub(super) fn tap_at(&mut self, screen: &str, point: Point) -> bool {
+        if self.embedded_progress.is_some() && self.cancel.load(Ordering::Relaxed) {
+            return false;
+        }
         let (px, py) = point.to_physical(self.screen_w, self.screen_h);
         match self.touch.tap(px, py) {
             Ok(()) => true,
@@ -122,6 +125,10 @@ impl CraftEssenceEnhancementRunner {
     }
 
     pub(super) fn emit(&self, screen: &str, message: &str) {
+        if let Some(progress) = &self.embedded_progress {
+            progress(message);
+            return;
+        }
         let (state, status) = {
             let state = self.state.lock().unwrap();
             (format!("{:?}", *state), state.status())

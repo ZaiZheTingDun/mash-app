@@ -182,7 +182,7 @@ export function HomePage({
           ) : menu === "tools" ? (
             <>
               {showSummon && (
-                <TaskCard appearance="summon" number="01" caption="SUMMON" title="友情点召唤" description="批量消耗友情点" onClick={onOpenSummon} />
+                <TaskCard appearance="summon" number="01" caption="SUMMON" title="友情点召唤" description="友情百连与搓丸子" onClick={onOpenSummon} />
               )}
               <TaskCard appearance="battle" number="02" caption="CAPTURE" title="数据抓取" description="获取游戏响应" onClick={onOpenPacketCapture} />
               <TaskCard appearance="enhance" number="03" caption="LOTTERY" title="奖池抽取" description="连续点击无限池生成按钮" onClick={onOpenLotteryDraw} />

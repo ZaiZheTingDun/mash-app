@@ -107,6 +107,7 @@ from mash_cv.digit_regions import (
     DEFAULT_NP_GAUGE_DIGIT_REGIONS,
     DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS,
 )
+from mash_cv.friend_inventory import read_inventory
 from mash_cv.interlude import INTERLUDE_REFERENCE_WIDTH, find_interlude_rows
 from mash_cv.recognition_diagnostics import RecognitionDiagnostics, begin_candidate, record_match
 from mash_cv.sequence_classifier import SequencePrediction, get_sequence_classifier
@@ -2171,6 +2172,21 @@ def _find_element_by_name(
     template_key = element.get("template")
     if not template_key:
         return {"found": False, "error": "element missing 'template'"}
+    if screen_name == "FriendPointSummon" and img.shape[1] / img.shape[0] > 1.8:
+        # CN centers the banner/dialog, but places the title at the right HUD edge.
+        width = 1080 * img.shape[1] / img.shape[0]
+        region = element["region"].copy()
+        offset = (width - 1920) / 2
+        if element_name == "screen_grand_summon":
+            offset += min(offset, 120)
+        region["x"] = (offset + region["x"] * 1920) / width
+        region["w"] *= 1920 / width
+        match = _find_element(img, template_key, region, element["threshold"],
+                              template_reference_width=width)
+        if element_name == "screen_grand_summon" and not match["found"]:
+            return _find_element(img, "summon_friends_point/inventory_summon", region,
+                                 element["threshold"], template_reference_width=width)
+        return match
     if element.get("masked"):
         tmpl = _get_template(template_key)
         return _score_template_region(
@@ -7659,6 +7675,9 @@ def _main_repl() -> None:
                     _reply(req_id, {"error": err})
                 else:
                     _reply(req_id, _find_interlude_rows(img, cmd["screen"]))
+            elif action == "read_friend_inventory":
+                img, err = _load_frame(cmd)
+                _reply(req_id, {"error": err} if img is None else read_inventory(img, _get_template))
             elif action == "read_region_luma":
                 img, err = _load_frame(cmd)
                 if img is None:

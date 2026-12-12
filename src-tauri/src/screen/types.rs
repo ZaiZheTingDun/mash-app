@@ -961,3 +961,14 @@ impl FromStr for Screen {
         Ok(screen)
     }
 }
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FriendInventory {
+    pub page: String,
+    pub button: Option<Point>,
+    pub menu: Option<Point>,
+    pub close: Option<Point>,
+    #[serde(default)]
+    pub free: bool,
+}

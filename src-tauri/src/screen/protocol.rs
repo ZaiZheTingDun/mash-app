@@ -33,6 +33,7 @@ pub(super) enum SidecarCommand {
     ReadCraftEssenceGrid,
     ReadCraftEssenceMainTarget,
     ReadLevelDigits,
+    ReadFriendInventory,
     ReadRegionLuma,
     RecognizeOwnedGrandCe,
     ReleaseOcr,
