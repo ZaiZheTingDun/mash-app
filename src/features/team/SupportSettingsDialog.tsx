@@ -27,6 +27,7 @@ import {
 } from "./supportSettingsModel";
 import type {
   Project,
+  ProjectPatch,
   SupportAppendSkillLevelMins,
   SupportSkillLevelMins,
 } from "../../types/project";
@@ -175,29 +176,29 @@ export function SupportRequirementSummary({
   );
 }
 
+type SupportSettingsPatch = Pick<ProjectPatch,
+  | "supportGrandMode" | "supportServantLevelMin" | "supportStarMapScoreMin"
+  | "supportGrandStarMapScoreMin" | "supportNoblePhantasmLevelMin"
+  | "supportSkillLevelMins" | "supportAppendSkillLevelMins"
+>;
+
 interface SupportSettingsDialogProps {
   open: boolean;
   project: Project | null;
+  needsProjectFieldRetry?: (projectId: string, field: string) => boolean;
   servant: Servant | null;
   portraitSrc: string | null | undefined;
   slotNumber: number;
   craftEssenceGroups: { count: number; images: (string | null | undefined)[] }[];
   onCraftEssenceOpen: (index: number, grandMode: boolean) => void;
   onOpenChange: (open: boolean) => void;
-  onConfirm: (next: {
-    grandMode: boolean;
-    servantLevel: number | null;
-    starMapScore: number | null;
-    grandStarMapScore: number | null;
-    npLevel: number | null;
-    skillLevels: SupportSkillLevelMins;
-    appendSkillLevels: SupportAppendSkillLevelMins;
-  }) => void;
+  onConfirm: (edits: SupportSettingsPatch) => void;
 }
 
 export function SupportSettingsDialog({
   open,
   project,
+  needsProjectFieldRetry,
   servant,
   portraitSrc,
   slotNumber,
@@ -206,28 +207,28 @@ export function SupportSettingsDialog({
   onOpenChange,
   onConfirm,
 }: SupportSettingsDialogProps) {
-  const [grandMode, setGrandMode] = useState(project?.supportGrandMode ?? false);
+  // Only edits belong to this dialog. A save from an earlier visit can finish
+  // while it is open, so untouched fields still follow the confirmed project.
+  const [edits, setEdits] = useState<SupportSettingsPatch>({});
+  const fields = {
+    supportGrandMode: project?.supportGrandMode ?? false,
+    supportServantLevelMin: project?.supportServantLevelMin ?? null,
+    supportStarMapScoreMin: project?.supportStarMapScoreMin ?? null,
+    supportGrandStarMapScoreMin: project?.supportGrandStarMapScoreMin ?? null,
+    supportNoblePhantasmLevelMin: project?.supportNoblePhantasmLevelMin ?? null,
+    supportSkillLevelMins: normalizeSupportSkillLevels(project?.supportSkillLevelMins),
+    supportAppendSkillLevelMins: normalizeSupportAppendSkillLevels(project?.supportAppendSkillLevelMins),
+    ...edits,
+  };
+  const {
+    supportGrandMode: grandMode, supportServantLevelMin: servantLevel,
+    supportStarMapScoreMin: starMapScore, supportGrandStarMapScoreMin: grandStarMapScore,
+    supportNoblePhantasmLevelMin: npLevel, supportSkillLevelMins: skillLevels,
+    supportAppendSkillLevelMins: appendSkillLevels,
+  } = fields;
+  const edit = (patch: SupportSettingsPatch) => setEdits(current => ({ ...current, ...patch }));
   const skillIcons = useServantSkillIcons([servant]);
   const appendSkillIcons = useAppendSkillIcons();
-  const [servantLevel, setServantLevel] = useState<number | null>(
-    () => project?.supportServantLevelMin ?? null,
-  );
-  const [starMapScore, setStarMapScore] = useState<number | null>(
-    () => project?.supportStarMapScoreMin ?? null,
-  );
-  const [grandStarMapScore, setGrandStarMapScore] = useState<number | null>(
-    () => project?.supportGrandStarMapScoreMin ?? null,
-  );
-  const [npLevel, setNpLevel] = useState<number | null>(
-    () => project?.supportNoblePhantasmLevelMin ?? null,
-  );
-  const [skillLevels, setSkillLevels] = useState<SupportSkillLevelMins>(() =>
-    normalizeSupportSkillLevels(project?.supportSkillLevelMins),
-  );
-  const [appendSkillLevels, setAppendSkillLevels] =
-    useState<SupportAppendSkillLevelMins>(() =>
-      normalizeSupportAppendSkillLevels(project?.supportAppendSkillLevelMins),
-    );
   const [levelPicker, setLevelPicker] =
     useState<SupportLevelPickerState | null>(null);
   const [pickerDraftLevel, setPickerDraftLevel] = useState<number | null>(null);
@@ -243,35 +244,42 @@ export function SupportSettingsDialog({
     setPickerDraftLevel(nextLevel);
   };
 
+  const setLevel = (picker: SupportLevelPickerState, value: number | null) => {
+    if (picker.kind === "np") {
+      edit({ supportNoblePhantasmLevelMin: value });
+    } else if (picker.kind === "skill") {
+      const next: SupportSkillLevelMins = [...skillLevels];
+      next[picker.index] = value;
+      edit({ supportSkillLevelMins: next });
+    } else {
+      const next: SupportAppendSkillLevelMins = [...appendSkillLevels];
+      next[picker.index] = value;
+      edit({ supportAppendSkillLevelMins: next });
+    }
+  };
+
   const confirmPickedLevel = () => {
     if (!levelPicker) return;
-    if (levelPicker.kind === "np") {
-      setNpLevel(pickerDraftLevel);
-    } else if (levelPicker.kind === "skill") {
-      setSkillLevels((prev) => {
-        const next = [...prev] as SupportSkillLevelMins;
-        next[levelPicker.index] = pickerDraftLevel;
-        return next;
-      });
-    } else {
-      setAppendSkillLevels((prev) => {
-        const next = [...prev] as SupportAppendSkillLevelMins;
-        next[levelPicker.index] = pickerDraftLevel;
-        return next;
-      });
-    }
+    setLevel(levelPicker, pickerDraftLevel);
     setLevelPicker(null);
   };
 
-  const reset = () => {
-    setServantLevel(null);
-    setStarMapScore(null);
-    setGrandStarMapScore(null);
-    setNpLevel(null);
-    setSkillLevels([...EMPTY_SUPPORT_SKILL_LEVELS] as SupportSkillLevelMins);
-    setAppendSkillLevels(
-      [...EMPTY_SUPPORT_APPEND_SKILL_LEVELS] as SupportAppendSkillLevelMins,
-    );
+  // A reset explicitly clears every filter, even if the last confirmed value
+  // is already null. Grand mode and craft essences are independent settings.
+  const reset = () => edit({
+    supportServantLevelMin: null, supportStarMapScoreMin: null,
+    supportGrandStarMapScoreMin: null, supportNoblePhantasmLevelMin: null,
+    supportSkillLevelMins: EMPTY_SUPPORT_SKILL_LEVELS,
+    supportAppendSkillLevelMins: EMPTY_SUPPORT_APPEND_SKILL_LEVELS,
+  });
+
+  const apply = () => {
+    // Applying the displayed values also confirms a previous failed edit in
+    // this form. Leave other project failures and in-flight writes alone.
+    const patch = Object.fromEntries(Object.entries(fields).filter(([field]) =>
+      field in edits || (project && needsProjectFieldRetry?.(project.id, field))));
+    onConfirm(patch);
+    onOpenChange(false);
   };
 
   return (
@@ -300,7 +308,7 @@ export function SupportSettingsDialog({
                   <span>从者等级</span>
                   <TextField.Root size="1" type="number" min={1} max={120} value={servantLevel ?? ""} placeholder="任意" aria-label="从者等级" onChange={(event) => {
                     const value = event.currentTarget.valueAsNumber;
-                    setServantLevel(Number.isFinite(value) ? Math.min(120, Math.max(1, Math.trunc(value))) : null);
+                    edit({ supportServantLevelMin: Number.isFinite(value) ? Math.min(120, Math.max(1, Math.trunc(value))) : null });
                   }} />
                 </label>
                 <div className="support-settings-field">
@@ -313,7 +321,7 @@ export function SupportSettingsDialog({
               <div className="support-settings-grand-row">
                 <span>冠位从者</span>
                 <span>开启后可设置冠位星图</span>
-                <DiamondSwitch size="1" checked={grandMode} onCheckedChange={setGrandMode} aria-label="冠位从者" />
+                <DiamondSwitch size="1" checked={grandMode} onCheckedChange={grandMode => edit({ supportGrandMode: grandMode })} aria-label="冠位从者" />
                 <span>{grandMode ? "冠位" : "非冠位"}</span>
               </div>
               <div className="support-settings-score-row">
@@ -322,7 +330,7 @@ export function SupportSettingsDialog({
                     <span>星图分值</span>
                     <TextField.Root size="1" type="number" min={0} max={62} value={starMapScore ?? ""} placeholder="任意" aria-label="星图分值" onChange={(event) => {
                       const value = event.currentTarget.valueAsNumber;
-                      setStarMapScore(Number.isFinite(value) ? Math.min(62, Math.max(0, Math.trunc(value))) : null);
+                      edit({ supportStarMapScoreMin: Number.isFinite(value) ? Math.min(62, Math.max(0, Math.trunc(value))) : null });
                     }} />
                   </label>
                   <div className="support-settings-limit">最高 62</div>
@@ -332,7 +340,7 @@ export function SupportSettingsDialog({
                     <span>冠位星图</span>
                     <TextField.Root size="1" type="number" min={0} max={16} value={grandStarMapScore ?? ""} placeholder="任意" aria-label="冠位星图分值" onChange={(event) => {
                       const value = event.currentTarget.valueAsNumber;
-                      setGrandStarMapScore(Number.isFinite(value) ? Math.min(16, Math.max(0, Math.trunc(value))) : null);
+                      edit({ supportGrandStarMapScoreMin: Number.isFinite(value) ? Math.min(16, Math.max(0, Math.trunc(value))) : null });
                     }} />
                   </label>
                   <div className="support-settings-limit">最高 16</div>
@@ -344,14 +352,14 @@ export function SupportSettingsDialog({
             <section className="support-settings-owned">
               <h3 className="support-settings-heading">技能等级</h3>
               <div className="support-settings-skills">
-                {skillLevels.map((level, index) => <SupportSkillControl key={index} index={index} kind="skill" level={level} iconSrc={servant ? skillIcons[servant.variantKey]?.[index]?.src : null} onPick={() => openLevelPicker({ kind: "skill", index })} onChange={(nextLevel) => setSkillLevels(prev => prev.map((value, i) => i === index ? nextLevel : value) as SupportSkillLevelMins)} />)}
+                {skillLevels.map((level, index) => <SupportSkillControl key={index} index={index} kind="skill" level={level} iconSrc={servant ? skillIcons[servant.variantKey]?.[index]?.src : null} onPick={() => openLevelPicker({ kind: "skill", index })} onChange={(nextLevel) => setLevel({ kind: "skill", index }, nextLevel)} />)}
               </div>
             </section>
 
             <section className="support-settings-append">
               <h3 className="support-settings-heading">追加技能</h3>
               <div className="support-settings-skills">
-                {appendSkillLevels.map((level, index) => <SupportSkillControl key={index} index={index} kind="append" level={level} iconSrc={appendSkillIcons[index]?.src} onPick={() => openLevelPicker({ kind: "append", index })} onChange={(nextLevel) => setAppendSkillLevels(prev => prev.map((value, i) => i === index ? nextLevel : value) as SupportAppendSkillLevelMins)} />)}
+                {appendSkillLevels.map((level, index) => <SupportSkillControl key={index} index={index} kind="append" level={level} iconSrc={appendSkillIcons[index]?.src} onPick={() => openLevelPicker({ kind: "append", index })} onChange={(nextLevel) => setLevel({ kind: "append", index }, nextLevel)} />)}
               </div>
             </section>
 
@@ -375,10 +383,7 @@ export function SupportSettingsDialog({
 
           <footer className="support-settings-footer">
             <Button type="button" variant="ghost" color="red" onClick={reset}>清空配置</Button>
-            <Button type="button" className="support-settings-apply" onClick={() => {
-              onConfirm({ grandMode, servantLevel, starMapScore, grandStarMapScore, npLevel, skillLevels, appendSkillLevels });
-              onOpenChange(false);
-            }}>应用并关闭</Button>
+            <Button type="button" className="support-settings-apply" onClick={apply}>应用并关闭</Button>
           </footer>
         </Dialog.Content>
       </Dialog.Root>

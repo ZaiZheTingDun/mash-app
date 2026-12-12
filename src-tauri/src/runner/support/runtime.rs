@@ -43,13 +43,13 @@ impl Runner {
 
         // Apply the current search stage before OCR. Both mode scans the
         // corresponding class first, then the leftmost ALL slot before refresh.
-        if !self.support_class_search.tab_done {
-            match self.support_class_search.filter_action(
+        if !self.search.class.tab_done {
+            match self.search.class.filter_action(
                 self.server,
                 Some(&meta.class_name),
                 self.config.support_class_filter_mode,
                 self.config.enable_extra_class_filter,
-                self.support_extra_class_filter_configured,
+                self.search.extra_configured,
             ) {
                 Some(SupportClassFilterAction::Tap(tab)) => {
                     #[cfg(dev)]
@@ -70,7 +70,7 @@ impl Runner {
                     if !self.tap_at("SupportSelect", tab) {
                         return Ok(());
                     }
-                    self.support_class_search.tab_done = true;
+                    self.search.class.tab_done = true;
                     support_phase!(
                         "support.class_filter_wait",
                         thread::sleep(SUPPORT_CLASS_TAB_SETTLE)
@@ -89,8 +89,8 @@ impl Runner {
                     if !self.configure_cn_extra_class_filter(extra)? {
                         return Ok(());
                     }
-                    self.support_extra_class_filter_configured = true;
-                    self.support_class_search.tab_done = true;
+                    self.search.extra_configured = true;
+                    self.search.class.tab_done = true;
                     support_phase!(
                         "support.class_filter_wait",
                         thread::sleep(SUPPORT_EXTRA_FILTER_RESULT_SETTLE)
@@ -104,7 +104,7 @@ impl Runner {
                         "[runner] no class-tab mapping for className='{}', skipping filter",
                         meta.class_name,
                     );
-                    self.support_class_search.tab_done = true;
+                    self.search.class.tab_done = true;
                 }
             }
         }
@@ -169,13 +169,13 @@ impl Runner {
                 }
                 continue;
             }
-            let previous_candidate_key = self.support_level_progress.candidate_key.clone();
+            let previous_candidate_key = self.search.levels.candidate_key.clone();
             let current_candidate_key = support_level_candidate_key(row);
             match support_row_matches_level_requirements_with_progress(
                 self.server,
                 &self.config,
                 row,
-                &mut self.support_level_progress,
+                &mut self.search.levels,
             ) {
                 SupportLevelFilter::Pass => {
                     chosen_index = Some(index);
@@ -187,7 +187,7 @@ impl Runner {
                         previous_candidate_key.as_deref(),
                         &current_candidate_key,
                     );
-                    if self.support_level_progress.panel_toggle_taps
+                    if self.search.levels.panel_toggle_taps
                         < SUPPORT_SKILL_PANEL_MAX_TOGGLE_TAPS
                     {
                         waiting_for_skill_panel = true;
@@ -200,7 +200,7 @@ impl Runner {
                             "切换面板已达上限，跳过当前助战，继续检查同屏候选…；识别 {diagnostic}"
                         ),
                     );
-                    self.support_level_progress = SupportLevelPanelProgress::default();
+                    self.search.levels = SupportLevelPanelProgress::default();
                 }
                 SupportLevelFilter::Fail(reason) => {
                     if !level_filter_reasons.contains(&reason) {
@@ -224,11 +224,7 @@ impl Runner {
             ) {
                 return Ok(());
             }
-            self.support_selected = true;
-            self.support_scroll_count = 0;
-            self.support_refresh_count = 0;
-            self.support_class_search = SupportClassSearchProgress::default();
-            self.support_level_progress = SupportLevelPanelProgress::default();
+            self.search.select();
             thread::sleep(ACTION_DELAY);
             return Ok(());
         }
@@ -257,12 +253,12 @@ impl Runner {
             // observed. The per-row cap is enforced inside the scan loop
             // so an exhausted top candidate can fall through to another
             // visible candidate before we scroll/refresh.
-            self.support_level_progress.panel_toggle_taps += 1;
+            self.search.levels.panel_toggle_taps += 1;
             self.emit(
                 "SupportSelect",
                 &format!(
                     "找到从者，主动点击技能显示切换 ({}/{}){}",
-                    self.support_level_progress.panel_toggle_taps,
+                    self.search.levels.panel_toggle_taps,
                     SUPPORT_SKILL_PANEL_MAX_TOGGLE_TAPS,
                     skill_wait_diagnostic
                         .as_deref()
@@ -303,29 +299,28 @@ impl Runner {
                     &support_not_found_scroll_message(
                         &meta.name,
                         self.config.support_grand_mode,
-                        self.support_scroll_count + 1,
+                        self.search.scroll_count + 1,
                     ),
                 );
                 if !self.scroll_support_list(&result.diagnostics.confirm_button_anchors) {
                     return Ok(());
                 }
-                self.support_scroll_count += 1;
-                self.support_level_progress = SupportLevelPanelProgress::default();
+                self.search.scroll_count += 1;
+                self.search.levels = SupportLevelPanelProgress::default();
                 support_phase!(
                     "support.scroll_redraw_wait",
                     thread::sleep(support_scroll_redraw_wait(self.touch.timing()))
                 );
-            } else if self
-                .support_class_search
+            } else if self.search.class
                 .advance_to_all_classes(self.config.support_class_filter_mode)
             {
                 self.emit(
                     "SupportSelect",
                     "对应职阶未找到匹配助战，切换全职阶继续查找…",
                 );
-                self.support_scroll_count = 0;
-                self.support_level_progress = SupportLevelPanelProgress::default();
-            } else if self.support_refresh_count < SUPPORT_MAX_REFRESHES {
+                self.search.scroll_count = 0;
+                self.search.levels = SupportLevelPanelProgress::default();
+            } else if self.search.refresh_count < SUPPORT_MAX_REFRESHES {
                 #[cfg(dev)]
                 let _span =
                     tracing::info_span!(target: "mash::support", "support.refresh").entered();
@@ -338,7 +333,7 @@ impl Runner {
                     "SupportSelect",
                     &format!(
                         "{reason}，刷新助战列表 ({}/{})",
-                        self.support_refresh_count + 1,
+                        self.search.refresh_count + 1,
                         SUPPORT_MAX_REFRESHES,
                     ),
                 );
@@ -348,12 +343,7 @@ impl Runner {
                 if !self.tap_at("SupportSelect", SUPPORT_REFRESH_BUTTON) {
                     return Ok(());
                 }
-                self.support_scroll_count = 0;
-                self.support_refresh_count += 1;
-                self.support_level_progress = SupportLevelPanelProgress::default();
-                // Refresh occasionally snaps the class filter back to "all";
-                // re-tap the class tab on the next poll to be safe.
-                self.support_class_search = SupportClassSearchProgress::default();
+                self.search.refresh();
                 if !self.confirm_support_refresh_dialog_if_needed()? {
                     return Ok(());
                 }
@@ -463,9 +453,7 @@ impl Runner {
             ) {
                 return Ok(());
             }
-            self.support_selected = true;
-            self.support_scroll_count = 0;
-            self.support_refresh_count = 0;
+            self.search.select();
             thread::sleep(ACTION_DELAY);
             return Ok(());
         }
@@ -499,18 +487,18 @@ impl Runner {
                         } else {
                             "普通"
                         },
-                        self.support_scroll_count + 1
+                        self.search.scroll_count + 1
                     ),
                 );
                 if !self.scroll_support_list(&result.diagnostics.confirm_button_anchors) {
                     return Ok(());
                 }
-                self.support_scroll_count += 1;
+                self.search.scroll_count += 1;
                 support_phase!(
                     "support.scroll_redraw_wait",
                     thread::sleep(support_scroll_redraw_wait(self.touch.timing()))
                 );
-            } else if self.support_refresh_count < SUPPORT_MAX_REFRESHES {
+            } else if self.search.refresh_count < SUPPORT_MAX_REFRESHES {
                 #[cfg(dev)]
                 let _span =
                     tracing::info_span!(target: "mash::support", "support.refresh").entered();
@@ -523,7 +511,7 @@ impl Runner {
                     "SupportSelect",
                     &format!(
                         "{reason}，刷新助战列表 ({}/{})",
-                        self.support_refresh_count + 1,
+                        self.search.refresh_count + 1,
                         SUPPORT_MAX_REFRESHES
                     ),
                 );
@@ -533,8 +521,7 @@ impl Runner {
                 if !self.tap_at("SupportSelect", SUPPORT_REFRESH_BUTTON) {
                     return Ok(());
                 }
-                self.support_scroll_count = 0;
-                self.support_refresh_count += 1;
+                self.search.refresh();
                 if !self.confirm_support_refresh_dialog_if_needed()? {
                     return Ok(());
                 }

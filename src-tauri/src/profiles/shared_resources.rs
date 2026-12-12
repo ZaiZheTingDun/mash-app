@@ -268,14 +268,21 @@ pub(crate) enum ResourceChange {
     Runtime,
 }
 
+pub(crate) fn write_change(root: &Path, resource: Resource) -> Result<(), String> {
+    let revision = uuid::Uuid::new_v4().to_string();
+    write_bytes_atomic(
+        &change_path(root, resource),
+        revision.as_bytes(),
+        "共享资源更新状态",
+    )
+}
+
 pub(crate) fn publish_change(app: &crate::ProfileApp, change: ResourceChange) {
     let (resource, event) = match change {
         ResourceChange::Assets => (Resource::Assets, "catalogs-updated"),
         ResourceChange::Runtime => (Resource::Runtime, "runtime-updated"),
     };
-    let path = change_path(&crate::paths::app_data_dir(app), resource);
-    let revision = uuid::Uuid::new_v4().to_string();
-    if let Err(error) = write_bytes_atomic(&path, revision.as_bytes(), "共享资源更新状态") {
+    if let Err(error) = write_change(&crate::paths::app_data_dir(app), resource) {
         eprintln!("[profile-resources] {error}");
         let _ = app.emit(event, ());
     }

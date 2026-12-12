@@ -3,7 +3,8 @@ use super::*;
 use crate::craft_essence_enhancement_runner::{
     CraftEssenceEnhancementMode, CraftEssenceEnhancementRunner, CraftEssenceEnhancementRunnerState,
 };
-use crate::screen::{FriendInventory, OcrRegionResult};
+use crate::runner::LogLevel;
+use crate::screen::{FriendInventory, NormRect, OcrRegionResult};
 
 mod sale;
 

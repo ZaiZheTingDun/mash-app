@@ -68,7 +68,11 @@ pub(crate) fn create_json_atomic(
     }
 }
 
-fn stage_bytes(path: &Path, bytes: &[u8], label: &str) -> Result<tempfile::NamedTempFile, String> {
+pub(crate) fn stage_bytes(
+    path: &Path,
+    bytes: &[u8],
+    label: &str,
+) -> Result<tempfile::NamedTempFile, String> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())

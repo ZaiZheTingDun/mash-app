@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Flex, Text } from "@radix-ui/themes";
 import { currentWindowLabel, emitToWindow, listen } from "../../tauri";
 import { DebugCanvas, type DebugCanvasState } from "./DebugCanvas";
+import { DEBUG_CANVAS_REQUEST_EVENT, DEBUG_CANVAS_STATE_EVENT, hostLabel } from "./debugCanvasEvents";
 
 const EMPTY_STATE: DebugCanvasState = {
   imageSrc: null,
@@ -18,10 +19,6 @@ const EMPTY_STATE: DebugCanvasState = {
   visibleCoordGroups: [],
 };
 
-/** Tauri event names shared with `DebugPage`. Keep them in lock step. */
-export const DEBUG_CANVAS_STATE_EVENT = "debug-canvas:state";
-export const DEBUG_CANVAS_REQUEST_EVENT = "debug-canvas:request";
-
 /**
  * Standalone view rendered in the popout `WebviewWindow` so the user
  * can stretch the screenshot to a full secondary monitor without the
@@ -35,23 +32,24 @@ export function DebugCanvasWindow() {
   const [state, setState] = useState<DebugCanvasState>(EMPTY_STATE);
 
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
+    let active = true;
+    let unlisten: (() => void) | undefined;
     (async () => {
       unlisten = await listen<DebugCanvasState>(
         DEBUG_CANVAS_STATE_EVENT,
         (event) => {
-          setState(event.payload);
+          if (active) setState(event.payload);
         }
       );
       // Ask the main window to broadcast its current snapshot. The host
       // listens for this and re-emits state, so we don't render an
       // empty canvas until the next probe runs.
-      const label = currentWindowLabel();
-      const host = label === "debug-canvas" ? "main" : label.replace(/^debug-canvas-/, "");
-      await emitToWindow(host, DEBUG_CANVAS_REQUEST_EVENT, null);
-    })();
+      if (!active) return unlisten();
+      await emitToWindow(hostLabel(currentWindowLabel()), DEBUG_CANVAS_REQUEST_EVENT, null);
+    })().catch(console.warn);
     return () => {
-      if (unlisten) unlisten();
+      active = false;
+      unlisten?.();
     };
   }, []);
 

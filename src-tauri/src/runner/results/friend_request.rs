@@ -97,8 +97,8 @@ impl Runner {
         if self.is_cancelled() {
             return Ok(());
         }
-        let previous_phase = self.friend_request.phase;
-        let action = self.friend_request.next_action(observation, Instant::now());
+        let previous_phase = self.settlement.friend_request.phase;
+        let action = self.settlement.friend_request.next_action(observation, Instant::now());
         let point = match action {
             NextAction::Request => {
                 self.emit(SCREEN, "自动申请好友");
@@ -152,7 +152,7 @@ impl Runner {
             let limit =
                 self.sidecar()
                     .find_element_by_name(Some(&path), SCREEN, "friend_limit_reached")?;
-            if limit.found || self.friend_request.phase == Phase::ClosingLimitDialog {
+            if limit.found || self.settlement.friend_request.phase == Phase::ClosingLimitDialog {
                 let close = self.sidecar().find_element_by_name(
                     Some(&path),
                     SCREEN,
@@ -165,7 +165,7 @@ impl Runner {
                 }
             }
         }
-        let request_available = self.friend_request.phase == Phase::Ready
+        let request_available = self.settlement.friend_request.phase == Phase::Ready
             && self.config.auto_friend_request
             && self
                 .sidecar()

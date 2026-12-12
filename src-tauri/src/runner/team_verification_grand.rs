@@ -171,7 +171,7 @@ impl Runner {
         if self.team_check_skipped() {
             return None;
         }
-        let members = self.team_check_targets.owned_grand.clone();
+        let members = self.resources.team_check_targets.owned_grand.clone();
         let image_path = directory.join("grand-ce.png");
         check_grand_members(&members, &mut result.issues, |member, issues| {
             self.check_one_grand_member(member, &image_path, issues)

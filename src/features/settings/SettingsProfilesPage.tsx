@@ -13,7 +13,7 @@ type Draft = { kind: "create"; name: string; server: Server }
   | { kind: "rename"; id: string; name: string }
   | { kind: "delete"; profile: Profile; confirmation: string };
 
-export function SettingsProfilesPage() {
+export function SettingsProfilesPage({ server }: { server?: Server | null }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [currentServer, setCurrentServer] = useState<Server>("JP");
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -48,15 +48,21 @@ export function SettingsProfilesPage() {
       console.error(reason);
       reload();
     });
-    void invoke<Profile>("current_profile").then((profile) => {
-      if (alive && profile) setCurrentServer(profile.server);
-    }).catch(console.error);
     return () => {
       alive = false;
       profilesRequest.current += 1;
       void subscription.then((unlisten) => unlisten()).catch(() => {});
     };
   }, [refreshProfiles]);
+
+  useEffect(() => {
+    if (server) return;
+    let active = true;
+    void invoke<Profile>("current_profile").then((profile) => {
+      if (active && profile) setCurrentServer(profile.server);
+    }).catch(console.error);
+    return () => { active = false; };
+  }, [server]);
 
   const edit = (next: Draft | null) => {
     setDraft(next);
@@ -165,7 +171,7 @@ export function SettingsProfilesPage() {
       <Dialog.Root
         open={draft?.kind === "create"}
         onOpenChange={(open) => {
-          if (open) edit({ kind: "create", name: "", server: currentServer });
+          if (open) edit({ kind: "create", name: "", server: server ?? currentServer });
           else if (!saving) edit(null);
         }}
       >

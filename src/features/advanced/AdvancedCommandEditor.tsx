@@ -4,13 +4,13 @@ import { useCommandSpellSkillIcons, type CommandSpellSkillIcons } from "../battl
 import { CommandSpellChoice } from "../../components/common/CommandSpellChoice";
 import { SimplePreparationPanel } from "../battle/SimplePreparationPanel";
 import { collectPreparationSkillUsage } from "../battle/preparationSkillUsage";
-import { makePreparationAction, makeOrderChangeAction, startPreparationSkill, selectPreparationSkillOption, type PreparationResult } from "../battle/preparationActions";
+import { usePreparationEditor } from "../battle/usePreparationEditor";
 import type { MysticCodeGender, SkillEditorLayout } from "../../types/appUiSettings";
 import { ActionRowControls } from "../../components/common/ActionRowControls";
 import { SectionHeading } from "../../components/common/SectionHeading";
 import { CommandWorkspace, type CommandStep } from "../battle/CommandWorkspace";
 import { useCommandDocument } from "../battle/useCommandDocument";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Dialog, Flex, Text, Button, Select } from "@radix-ui/themes";
 import {
   Cross2Icon,
@@ -33,8 +33,6 @@ import {
   prepSummary,
   type FrontServant,
   type PartySlot,
-  type PrepDraft,
-  type PrepSource,
 } from "./advancedCommandModel";
 import {
   deriveMembersAfterPreparationActions,
@@ -50,7 +48,7 @@ import { useServantSkillIcons, type SkillIcons } from "../team/useServantSkillIc
 import { CommandSpellOptionButtons } from "../../components/common/CommandSpellOptionButtons";
 import { SkillOptionButtons } from "../../components/common/SkillOptionButtons";
 import { EnemyTargetButtons, EnemyTargetSelector } from "../battle/EnemyTargetSelector";
-import { preparationDraftTitle, preparationEditDraft, servantSlotIndex, skillSlotIndex } from "../battle/battleSceneModel";
+import { preparationDraftTitle, servantSlotIndex, skillSlotIndex } from "../battle/battleSceneModel";
 import { useServantSkillTargeting } from "../battle/useServantSkillTargeting";
 import { useServantSkillSelections } from "../battle/useServantSkillSelections";
 import type {
@@ -85,7 +83,6 @@ interface AdvancedCommandEditorProps {
   grandClass?: GrandClass;
   grandClassDefinition?: GrandClassDefinition;
   grandCardStrategy?: GrandCardStrategy;
-  grandCardPriorityEnabled?: boolean;
   onGrandServantsChange?: (grandServants: GrandServantConfig[]) => void;
 }
 
@@ -304,7 +301,6 @@ function AdvancedStrategyEditor({
   grandServants,
   grandClassDefinition,
   grandCardStrategy,
-  grandCardPriorityEnabled,
   onGrandServantsChange,
   activeTurnIndex,
   step,
@@ -326,37 +322,13 @@ function AdvancedStrategyEditor({
   grandServants: GrandServantConfig[];
   grandClassDefinition?: GrandClassDefinition;
   grandCardStrategy?: GrandCardStrategy;
-  grandCardPriorityEnabled: boolean;
   onGrandServantsChange?: (grandServants: GrandServantConfig[]) => void;
   activeTurnIndex: number;
   step: CommandStep;
   onChange: (scene: AdvancedBattleScene) => void;
   onTurnChange: (turn: AdvancedBattleTurn) => void;
 }) {
-  const preparationDraftRef = useRef<HTMLDivElement>(null);
-  const controlDraftRef = useRef<HTMLDivElement>(null);
   const [editingCardSlot, setEditingCardSlot] = useState<number | null>(null);
-  const [editingControlIndex, setEditingControlIndex] = useState<number | null>(null);
-  const [editingPrepIndex, setEditingPrepIndex] = useState<number | null>(null);
-  const [controlDraft, setControlDraft] = useState<PrepDraft | null>(null);
-  const [prepDraft, setPrepDraft] = useState<PrepDraft | null>(null);
-  const hasActionDraft = Boolean(prepDraft || controlDraft);
-  useEffect(() => {
-    if (!hasActionDraft) return;
-    const cancel = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setPrepDraft(null);
-      setControlDraft(null);
-      setEditingPrepIndex(null);
-      setEditingControlIndex(null);
-    };
-    document.addEventListener("keydown", cancel);
-    return () => document.removeEventListener("keydown", cancel);
-  }, [hasActionDraft]);
-  useEffect(() => {
-    const draft = prepDraft ? preparationDraftRef.current : controlDraft ? controlDraftRef.current : null;
-    draft?.scrollIntoView({ block: "nearest" });
-  }, [prepDraft, controlDraft, editingPrepIndex, editingControlIndex]);
   const partyLineup = useMemo(() => partyMembersToServants(partyMembers), [partyMembers]);
   const mysticSkillEntries: SkillIcons = [1, 2, 3].map((slot) => {
     const skill = mysticCode?.skills.find((entry) => entry.slot === slot);
@@ -390,36 +362,34 @@ function AdvancedStrategyEditor({
     () => turns.slice(0, activeTurnIndex).flatMap((turn) => turn.actions),
     [activeTurnIndex, turns]
   );
-  const controlActionLineups = useMemo(() => {
-    const lineups: PartyMember[][] = [];
-    let lineup = partyMembers;
-    for (const action of controlActions) {
-      lineups.push(lineup);
-      lineup = deriveMembersAfterPreparationActions(lineup, [action]);
-    }
-    return lineups;
-  }, [partyMembers, controlActions]);
-  const postControlMembers = useMemo(
-    () => deriveMembersAfterPreparationActions(partyMembers, controlActions),
-    [partyMembers, controlActions]
+  const context = { mysticCode, disableAutoSkillTargetRecognition, skillTargetStatus, skillSelection };
+  const control = usePreparationEditor(
+    controlActions,
+    { ...context, members: partyMembers },
+    actions => onChange({ ...scene, controlActions: actions }),
   );
+  const {
+    scrollToDraft: controlDraftRef,
+    draft: controlDraft,
+    setDraft: setControlDraft,
+    draftMembers: controlMembers,
+  } = control;
   const turnStartMembers = useMemo(
-    () => deriveMembersAfterPreparationActions(postControlMembers, previousTurnActions),
-    [postControlMembers, previousTurnActions]
+    () => deriveMembersAfterPreparationActions(control.currentMembers, previousTurnActions),
+    [control.currentMembers, previousTurnActions]
   );
-  const startupActionLineups = useMemo(() => {
-    const lineups: PartyMember[][] = [];
-    let lineup = turnStartMembers;
-    for (const action of startupActions) {
-      lineups.push(lineup);
-      lineup = deriveMembersAfterPreparationActions(lineup, [action]);
-    }
-    return lineups;
-  }, [turnStartMembers, startupActions]);
-  const currentPartyMembers = useMemo(
-    () => deriveMembersAfterPreparationActions(turnStartMembers, startupActions),
-    [turnStartMembers, startupActions]
+  const prep = usePreparationEditor(
+    startupActions,
+    { ...context, members: turnStartMembers },
+    actions => onTurnChange({ ...activeTurn, actions }),
   );
+  const {
+    scrollToDraft: prepDraftRef,
+    draft: prepDraft,
+    setDraft: setPrepDraft,
+    draftMembers: prepMembers,
+    currentMembers: currentPartyMembers,
+  } = prep;
   const usedSkills = useMemo(
     () => collectPreparationSkillUsage(partyMembers, [...controlActions, ...previousTurnActions, ...startupActions]),
     [partyMembers, controlActions, previousTurnActions, startupActions]
@@ -442,57 +412,6 @@ function AdvancedStrategyEditor({
     });
   };
 
-  const updateStartupActions = (actions: PreparationAction[]) => {
-    onTurnChange({ ...activeTurn, actions });
-  };
-
-  const updateControlActions = (actions: PreparationAction[]) => {
-    onChange({ ...scene, controlActions: actions });
-  };
-
-  const prepMembers = editingPrepIndex == null ? currentPartyMembers : startupActionLineups[editingPrepIndex] ?? turnStartMembers;
-  const controlMembers = editingControlIndex == null ? postControlMembers : controlActionLineups[editingControlIndex] ?? partyMembers;
-  const commitPrep = (action: PreparationAction) => {
-    updateStartupActions(editingPrepIndex == null ? [...startupActions, action] : startupActions.map((existing,index) => index === editingPrepIndex ? {...action,id:existing.id} : existing));
-    setPrepDraft(null); setEditingPrepIndex(null);
-  };
-  const commitControl = (action: PreparationAction) => {
-    updateControlActions(editingControlIndex == null ? [...controlActions, action] : controlActions.map((existing,index) => index === editingControlIndex ? {...action,id:existing.id} : existing));
-    setControlDraft(null); setEditingControlIndex(null);
-  };
-  const preparationContext = { members: prepMembers, mysticCode, disableAutoSkillTargetRecognition, skillTargetStatus, skillSelection };
-  const controlContext = { ...preparationContext, members: controlMembers };
-  const applyPreparationResult = (result: PreparationResult, control = false) => {
-    if (result.type === "action") (control ? commitControl : commitPrep)(result.action);
-    else (control ? setControlDraft : setPrepDraft)(result.draft);
-  };
-  const finishPrepAction = (draft: Extract<PrepDraft, { step: "target" }>, target: string | null) => {
-    commitPrep(makePreparationAction(draft, target, prepMembers));
-  };
-  const finishControlAction = (draft: Extract<PrepDraft, { step: "target" }>, target: string | null) => {
-    commitControl(makePreparationAction(draft, target, controlMembers));
-  };
-  const finishOrderChangeAction = (draft: Extract<PrepDraft, { step: "orderChange" }>, back: PartySlot) => {
-    const action = makeOrderChangeAction(draft, back, prepMembers);
-    if (action) commitPrep(action);
-  };
-  const finishControlOrderChangeAction = (draft: Extract<PrepDraft, { step: "orderChange" }>, back: PartySlot) => {
-    const action = makeOrderChangeAction(draft, back, controlMembers);
-    if (action) commitControl(action);
-  };
-  const selectControlSkill = (source: PrepSource, skill: string) => {
-    applyPreparationResult(startPreparationSkill(controlContext, source, skill), true);
-  };
-  const selectStartupSkill = (source: PrepSource, skill: string) => {
-    applyPreparationResult(startPreparationSkill(preparationContext, source, skill));
-  };
-  const finishControlSkillSelection = (draft: Extract<PrepDraft, { step: "skillSelection" }>, option: { index: number; label: string }) => {
-    applyPreparationResult(selectPreparationSkillOption(controlContext, draft, option), true);
-  };
-  const finishStartupSkillSelection = (draft: Extract<PrepDraft, { step: "skillSelection" }>, option: { index: number; label: string }) => {
-    applyPreparationResult(selectPreparationSkillOption(preparationContext, draft, option));
-  };
-
   const controlDraftEditor = (
     !controlDraft ? (
       <div className="command-entry-actions">
@@ -503,10 +422,8 @@ function AdvancedStrategyEditor({
     ) : (
       <div ref={controlDraftRef} className="command-inline-draft">
         <CommandDraftHeading
-          title={editingControlIndex != null ? "编辑控制指令" : "添加控制指令"}
-          hint={controlDraft.step === "source" ? "选择前排从者或御主礼装" : controlDraft.step === "option" ? "选择技能" : controlDraft.step === "target" ? "选择目标" : controlDraft.step === "orderChange" ? "从前排和后排各选择一名从者" : "选择技能选项"}
-          onReselect={controlDraft.step === "option" ? () => setControlDraft({ step: "source" }) : undefined}
-          onCancel={() => { setControlDraft(null); setEditingControlIndex(null); }}
+          title={control.actionId != null ? "编辑控制指令" : "添加控制指令"}
+          {...control.heading}
         />
       <div className="battle-choice-row">
         {controlDraft.step === "source" ? (
@@ -551,7 +468,7 @@ function AdvancedStrategyEditor({
                   }
                   skillIcons={skillIcons}
                   entries={controlDraft.source === "equipment" ? mysticSkillEntries : undefined}
-                  onSelect={(skill) => selectControlSkill(controlDraft.source, skill)}
+                  onSelect={(skill) => control.selectSkill(controlDraft.source, skill)}
                 />
             </div>
           </>
@@ -562,7 +479,7 @@ function AdvancedStrategyEditor({
                 type="button"
                 className="battle-option-btn"
                 key={option.index}
-                onClick={() => finishControlSkillSelection(controlDraft, option)}
+                onClick={() => control.finishSkillSelection(controlDraft, option)}
               >
                 {option.label}
               </button>
@@ -572,7 +489,7 @@ function AdvancedStrategyEditor({
           <>
             <SkillTargetChoices
               allowNoTarget={controlDraft.allowNoTarget !== false}
-              onNoTarget={() => finishControlAction(controlDraft, null)}
+              onNoTarget={() => control.finishTarget(controlDraft, null)}
               onOrderChange={
                 controlDraft.source === "equipment" &&
                 (disableAutoSkillTargetRecognition ||
@@ -598,7 +515,7 @@ function AdvancedStrategyEditor({
                       index={index}
                       src={servant ? faces[servant.variantKey] : null}
                       isSupport={member.isSupport}
-                      onClick={() => finishControlAction(controlDraft, `servant_${index + 1}`)}
+                      onClick={() => control.finishTarget(controlDraft, `servant_${index + 1}`)}
                     />
                   );
                 })}
@@ -633,7 +550,7 @@ function AdvancedStrategyEditor({
                     if (needsFront) {
                       setControlDraft({ ...controlDraft, front: slot });
                     } else {
-                      finishControlOrderChangeAction(controlDraft, slot);
+                      control.finishOrderChange(controlDraft, slot);
                     }
                   }}
                 />
@@ -658,8 +575,8 @@ function AdvancedStrategyEditor({
       </AddRowTrigger>
     <button type="button" onClick={() => setPrepDraft({step:"option",source:"commandSpell"})}><i className="command-diamond" />使用令咒</button><button type="button" onClick={() => setPrepDraft({ step: "target", source: "enemyTarget", option: "select" })}><i className="command-diamond" />选择敌方目标</button></div>
     ) : (
-      <div ref={preparationDraftRef} className="command-inline-draft">
-        <CommandDraftHeading title={preparationDraftTitle(prepDraft, editingPrepIndex != null)} hint={prepDraft.step === "source" ? "选择前排从者或御主礼装" : prepDraft.step === "option" ? "选择技能" : prepDraft.step === "target" ? "选择目标" : prepDraft.step === "orderChange" ? "从前排和后排各选择一名从者" : "选择技能选项"} onReselect={prepDraft.step === "option" && prepDraft.source !== "commandSpell" ? () => setPrepDraft({ step: "source" }) : undefined} onCancel={() => {setPrepDraft(null);setEditingPrepIndex(null);}} />
+      <div ref={prepDraftRef} className="command-inline-draft">
+        <CommandDraftHeading title={preparationDraftTitle(prepDraft, prep.actionId != null)} {...prep.heading} />
         <div className="battle-choice-row">
         {prepDraft.step === "source" ? (
           <>
@@ -707,7 +624,7 @@ function AdvancedStrategyEditor({
                     }
                     skillIcons={skillIcons}
                     entries={prepDraft.source === "equipment" ? mysticSkillEntries : undefined}
-                    onSelect={(skill) => selectStartupSkill(prepDraft.source, skill)}
+                    onSelect={(skill) => prep.selectSkill(prepDraft.source, skill)}
                   />
                 </div>
               )}
@@ -719,7 +636,7 @@ function AdvancedStrategyEditor({
                 type="button"
                 className="battle-option-btn"
                 key={option.index}
-                onClick={() => finishStartupSkillSelection(prepDraft, option)}
+                onClick={() => prep.finishSkillSelection(prepDraft, option)}
               >
                 {option.label}
               </button>
@@ -730,12 +647,12 @@ function AdvancedStrategyEditor({
             {prepDraft.source === "enemyTarget" ? (
               <EnemyTargetButtons
                 ariaLabel="选择敌方目标"
-                onChange={(target) => { if (target) finishPrepAction(prepDraft, target); }}
+                onChange={(target) => { if (target) prep.finishTarget(prepDraft, target); }}
               />
             ) : <>
             <SkillTargetChoices
               allowNoTarget={prepDraft.allowNoTarget !== false}
-              onNoTarget={() => finishPrepAction(prepDraft, null)}
+              onNoTarget={() => prep.finishTarget(prepDraft, null)}
               onOrderChange={
                 prepDraft.source === "equipment" &&
                 (disableAutoSkillTargetRecognition ||
@@ -760,7 +677,7 @@ function AdvancedStrategyEditor({
                     index={index}
                     src={servant ? faces[servant.variantKey] : null}
                     isSupport={member.isSupport}
-                    onClick={() => finishPrepAction(prepDraft, `servant_${index + 1}`)}
+                    onClick={() => prep.finishTarget(prepDraft, `servant_${index + 1}`)}
                   />
                 );
               })}
@@ -800,7 +717,7 @@ function AdvancedStrategyEditor({
                     if (needsFront) {
                       setPrepDraft({ ...prepDraft, front: slot });
                     } else {
-                      finishOrderChangeAction(prepDraft, slot);
+                      prep.finishOrderChange(prepDraft, slot);
                     }
                   }}
                 />
@@ -907,31 +824,31 @@ function AdvancedStrategyEditor({
                 className="advanced-inline-delete"
                 aria-label="删除控制行动"
                 disabled={controlDraft != null}
-                onClick={() => updateControlActions(controlActions.filter((_, i) => i !== index))}
+                onClick={() => control.remove(index)}
               >
                 <Cross2Icon width={13} height={13} />
               </button>
               <ActionRowControls index={index} count={controlActions.length} disabled={controlDraft != null}
-                onEdit={() => {setEditingControlIndex(index);setControlDraft({step:"source"});}}
-                onMove={direction => {const next=[...controlActions];[next[index],next[index+direction]]=[next[index+direction],next[index]];updateControlActions(next);}} />
+                onEdit={() => control.edit(action, { step: "source" })}
+                onMove={direction => control.move(index, direction)} />
               <AdvancedPreparationActionSummary
                 action={action}
-                partyMembers={controlActionLineups[index] ?? partyMembers}
+                partyMembers={control.lineups[index] ?? partyMembers}
                 faces={faces}
                 skillIcons={skillIcons}
                 commandSpellIcons={commandSpellIcons}
                 mysticCode={mysticCode} homeMasterCode={homeMasterCode} mysticCodeGender={mysticCodeGender}
               />
             </div>
-            {editingControlIndex === index && controlDraftEditor}
+            {control.actionId === action.id && controlDraftEditor}
             </Fragment>
           ))}
-          {editingControlIndex == null && controlDraftEditor}
+          {control.actionId == null && controlDraftEditor}
         </div>
       </section>}
 
       {step === "prep" && <section className="battle-phase advanced-strategy-section">
-        <SimplePreparationPanel usedSkills={usedSkills} actionCount={startupActions.length} enabled={skillEditorLayout === "simple"} members={currentPartyMembers} faces={faces} skillIcons={skillIcons} mysticCode={mysticCode} gender={mysticCodeGender} disableAutoSkillTargetRecognition={disableAutoSkillTargetRecognition} skillTargetStatus={skillTargetStatus} skillSelection={skillSelection} isSkillLoading={servant => skillTargetStatus.isLoading(servant) || skillSelection.isLoading(servant)} disabled={prepDraft != null} onAction={commitPrep}>
+        <SimplePreparationPanel usedSkills={usedSkills} actionCount={startupActions.length} enabled={skillEditorLayout === "simple"} members={currentPartyMembers} faces={faces} skillIcons={skillIcons} mysticCode={mysticCode} gender={mysticCodeGender} disableAutoSkillTargetRecognition={disableAutoSkillTargetRecognition} skillTargetStatus={skillTargetStatus} skillSelection={skillSelection} isSkillLoading={servant => skillTargetStatus.isLoading(servant) || skillSelection.isLoading(servant)} disabled={prepDraft != null} onAction={prep.commit}>
         <div className="advanced-rule-section">
           {startupActions.map((action, index) => (
             <Fragment key={action.id}>
@@ -941,26 +858,26 @@ function AdvancedStrategyEditor({
                 className="advanced-inline-delete"
                 aria-label="删除行动"
                 disabled={prepDraft != null}
-                onClick={() => updateStartupActions(startupActions.filter((_, i) => i !== index))}
+                onClick={() => prep.remove(index)}
               >
                 <Cross2Icon width={13} height={13} />
               </button>
               <ActionRowControls index={index} count={startupActions.length} disabled={prepDraft != null}
-                onEdit={() => {setEditingPrepIndex(index);setPrepDraft(preparationEditDraft(action));}}
-                onMove={direction => {const next=[...startupActions];[next[index],next[index+direction]]=[next[index+direction],next[index]];updateStartupActions(next);}} />
+                onEdit={() => prep.edit(action)}
+                onMove={direction => prep.move(index, direction)} />
               <AdvancedPreparationActionSummary
                 action={action}
-                partyMembers={startupActionLineups[index] ?? partyMembers}
+                partyMembers={prep.lineups[index] ?? partyMembers}
                 faces={faces}
                 skillIcons={skillIcons}
                 commandSpellIcons={commandSpellIcons}
                 mysticCode={mysticCode} homeMasterCode={homeMasterCode} mysticCodeGender={mysticCodeGender}
               />
             </div>
-            {editingPrepIndex === index && preparationDraftEditor}
+            {prep.actionId === action.id && preparationDraftEditor}
             </Fragment>
           ))}
-          {editingPrepIndex == null && preparationDraftEditor}
+          {prep.actionId == null && preparationDraftEditor}
         </div>
         </SimplePreparationPanel>
       </section>}
@@ -971,7 +888,7 @@ function AdvancedStrategyEditor({
         onChange={(enemyTarget) => onChange({ ...scene, enemyTarget })}
       />}
 
-      {step === "attack" && grandCardPriorityEnabled && (
+      {step === "attack" && (
         <GrandCardStrategyPanel
           strategy={activeTurn.grandCardStrategy ?? grandCardStrategy}
           embedded
@@ -1069,7 +986,6 @@ export function AdvancedCommandEditor({
   grandServants = [],
   grandClassDefinition,
   grandCardStrategy,
-  grandCardPriorityEnabled = false,
   onGrandServantsChange,
 }: AdvancedCommandEditorProps) {
   const [step, setStep] = useState<CommandStep>("basic");
@@ -1112,13 +1028,13 @@ export function AdvancedCommandEditor({
     onAddTurn={() => void editor.mutate({type:"addTurn"})} onDeleteTurn={() => void editor.mutate({type:"deleteTurn"})}
     configuredTurn={Boolean(activeTurn?.actions.length || activeTurn?.grandCardStrategy?.customRules?.length)}
   >
-      <AdvancedStrategyEditor key={`${scene.id}:${activeTurnIndex}:${activeStep}`}
+      <AdvancedStrategyEditor key={`${projectId}:${scene.id}:${activeTurn?.id}:${activeStep}`}
           skillEditorLayout={skillEditorLayout}
           scene={scene} partyMembers={initialPartyMembers} faces={faces} skillIcons={skillIcons} commandSpellIcons={commandSpellIcons}
           mysticCode={mysticCode} homeMasterCode={homeMasterCode} mysticCodeGender={mysticCodeGender} skillTargetStatus={skillTargetStatus} skillSelection={skillSelection}
           disableAutoSkillTargetRecognition={disableAutoSkillTargetRecognition}
           grandServants={grandServants} grandClassDefinition={grandClassDefinition}
-          grandCardStrategy={grandCardStrategy} grandCardPriorityEnabled={grandCardPriorityEnabled}
+          grandCardStrategy={grandCardStrategy}
           onGrandServantsChange={value => void persistProject(() => onGrandServantsChange?.(value))}
           activeTurnIndex={activeTurnIndex} step={activeStep}
           onChange={scene => void editor.mutate({type:"updateScene",scene})}

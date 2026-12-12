@@ -615,6 +615,87 @@ describe("CommandEditor pagination", () => {
     expect(screen.getByRole("button",{name:"添加 Turn"})).toBeEnabled();
   });
 
+  describe("deleting a Grand turn with an open draft", () => {
+    const target: PreparationAction = { id: "target", type: "enemyTarget", target: "enemy_1" };
+    const equipment: PreparationAction = { id: "equipment", type: "equipment", skill: "skill_2", target: null };
+    const strategy: GrandCardStrategy = {
+      customRules: [{
+        id: "rule", name: "第二回合规则",
+        slots: Array.from({ length: 3 }, () => ({ servantId: null, kind: "any", color: "any" })),
+      }],
+    };
+
+    async function setup(actions: PreparationAction[], skillEditorLayout: "guided" | "simple" = "guided") {
+      let saved: AdvancedBattleScene[] = [{
+        id: "scene",
+        turns: [
+          { id: "first", actions: [target] },
+          { id: "second", actions, grandCardStrategy: strategy },
+        ],
+        rules: [],
+      }];
+      mockInvoke(async (command, args) => {
+        if (command === "load_advanced_battle_scenes") return saved;
+        if (command === "save_advanced_battle_scenes") {
+          saved = (args as { scenes: AdvancedBattleScene[] }).scenes;
+        }
+        return [];
+      });
+      const user = userEvent.setup();
+      const open = () => renderWithTheme(<CommandEditor projectId="delete-turn" advancedMode partyLineup={[]} skillEditorLayout={skillEditorLayout} />);
+      const { unmount } = open();
+      await selectPreparation();
+      await user.click(screen.getByRole("button", { name: "编辑行动 1" }));
+      expect(screen.getByRole("group", { name: "选择敌方目标" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "删除当前 Turn" }));
+      return { user, open, unmount, turns: () => saved[0].turns };
+    }
+
+    it.each(["guided", "simple"] as const)("keeps the surviving equipment action and strategy after reopening in %s mode", async layout => {
+      const { user, turns, unmount, open } = await setup([equipment], layout);
+      await user.click(screen.getByRole("button", { name: "确认删除" }));
+      await screen.findByRole("group", { name: "第 1/1 回合" });
+      expect(screen.queryByRole("group", { name: "选择敌方目标" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "编辑行动 1" })).toBeEnabled();
+      expect(turns()).toEqual([{ id: "second", actions: [equipment], grandCardStrategy: strategy }]);
+      unmount();
+      open();
+      await selectPreparation();
+      expect(screen.getByLabelText(/^御主礼装 (?:释放 )?技能 2(?: |$)/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "编辑行动 1" }));
+      expect(screen.getByText("编辑技能指令")).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await user.click(screen.getByRole("button", { name: /攻击阶段/ }));
+      expect(screen.getByRole("button", { name: "删除第二回合规则" })).toBeInTheDocument();
+    });
+
+    it("can add directly to an empty successor", async () => {
+      const { user, turns } = await setup([]);
+      await user.click(screen.getByRole("button", { name: "确认删除" }));
+      await screen.findByRole("group", { name: "第 1/1 回合" });
+      expect(screen.queryByRole("group", { name: "选择敌方目标" })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "选择敌方目标" }));
+      await user.click(screen.getByRole("button", { name: "敌人 6" }));
+      await waitFor(() => expect(turns()).toEqual([{
+        id: "second", actions: [expect.objectContaining({ type: "enemyTarget", target: "enemy_6" })],
+        grandCardStrategy: strategy,
+      }]));
+    });
+
+    it.each(["button", "Escape"])("keeps editing the original action after cancelling deletion with %s", async method => {
+      const { user, turns } = await setup([equipment]);
+      if (method === "Escape") await user.keyboard("{Escape}");
+      else await user.click(screen.getByRole("button", { name: "取消" }));
+      expect(turns()?.[0].actions).toEqual([target]);
+      expect(invoke).not.toHaveBeenCalledWith("mutate_command_editor", expect.anything());
+      await user.click(screen.getByRole("button", { name: "敌人 6" }));
+      await waitFor(() => expect(turns()?.[0]).toMatchObject({
+        id: "first", actions: [{ ...target, target: "enemy_6" }],
+      }));
+      expect(turns()?.[1].actions).toEqual([equipment]);
+    });
+  });
+
   it("confirms deleting a configured turn without offering undo", async () => {
     const scene=makeScene("scene","skill_1");scene.turns.push({...scene.turns[0],id:"second",preparationActions:[]});
     mockInvoke(async command => command === "load_battle_scenes" ? [scene] : []);
@@ -1551,7 +1632,6 @@ describe("CommandEditor pagination", () => {
         projectId="project_1"
         advancedMode
         grandServants={[{ slotIndex: 0, npCard: "auto", priority: "damage" }]}
-        grandCardPriorityEnabled
         partyLineup={[
           makeServant(1, "甲"),
           makeServant(2, "乙"),
@@ -1568,36 +1648,6 @@ describe("CommandEditor pagination", () => {
     expect(screen.queryByText("连携")).not.toBeInTheDocument();
     expect(screen.queryByText("必须包含")).not.toBeInTheDocument();
     expect(screen.queryByText("排除")).not.toBeInTheDocument();
-  });
-
-  it("hides grand card strategy when the feature toggle is disabled", async () => {
-    mockInvoke(async (cmd: string) => {
-      if (cmd === "load_advanced_battle_scenes") {
-        return [];
-      }
-      if (cmd === "get_servant_face_path") {
-        return null;
-      }
-      return [];
-    });
-
-    renderWithTheme(
-      <CommandEditor
-        projectId="project_1"
-        advancedMode
-        grandServants={[{ slotIndex: 0, npCard: "auto", priority: "damage" }]}
-        grandCardPriorityEnabled={false}
-        partyLineup={[
-          makeServant(1, "甲"),
-          makeServant(2, "乙"),
-          makeServant(3, "丙"),
-        ]}
-      />
-    );
-
-    await userEvent.setup().click(await screen.findByRole("button", { name: /攻击阶段/ }));
-
-    expect(screen.queryByRole("button", { name: /指令卡策略/ })).not.toBeInTheDocument();
   });
 
   it("saves grand card rules to the selected turn and restores them when reopening", async () => {
@@ -1626,7 +1676,6 @@ describe("CommandEditor pagination", () => {
       <CommandEditor
         projectId="grand-turn-rules"
         advancedMode
-        grandCardPriorityEnabled
         grandCardStrategy={legacyStrategy}
         partyLineup={[makeServant(1, "甲", "buster"), makeServant(2, "乙"), makeServant(3, "丙")]}
       />

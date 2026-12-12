@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Theme } from "@radix-ui/themes";
 import { screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type Event } from "@tauri-apps/api/event";
-import { renderWithTheme } from "../../../test/renderWithTheme";
+import { renderTaskWindow } from "../../../test/renderTaskWindow";
 import { StatusBar } from "../StatusBar";
 import type { Servant } from "../../../types/servant";
 import type { AutomationStatus } from "../../../types/automation";
@@ -103,7 +104,7 @@ describe("StatusBar", () => {
       }
       return null;
     });
-    const view = renderWithTheme(<StatusBar />);
+    const view = renderTaskWindow(<StatusBar />);
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
       expect(polls).toBe(1);
@@ -141,7 +142,7 @@ describe("StatusBar", () => {
       if (command === "check_adb") return poll();
       return null;
     });
-    const view = renderWithTheme(<StatusBar />);
+    const view = renderTaskWindow(<StatusBar />);
 
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -165,7 +166,7 @@ describe("StatusBar", () => {
         return { connected: false, deviceName: null };
       return null;
     });
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     expect(await screen.findByRole("button", { name: "国服" })).toBeInTheDocument();
   });
@@ -179,7 +180,7 @@ describe("StatusBar", () => {
       return null;
     });
 
-    const { container } = renderWithTheme(<StatusBar />);
+    const { container } = renderTaskWindow(<StatusBar />);
 
     const connectionButton = await screen.findByRole("button", { name: "游戏已连接" });
     const serverButton = await screen.findByRole("button", { name: "国服" });
@@ -192,7 +193,7 @@ describe("StatusBar", () => {
   it("shows an empty run-status panel and closes it", async () => {
     const onOpenChange = vi.fn();
     const user = userEvent.setup();
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         battleRunStatusOpen
         onBattleRunStatusOpenChange={onOpenChange}
@@ -205,7 +206,7 @@ describe("StatusBar", () => {
   });
 
   it("renders completed runs, frozen duration, estimate and non-zero recovery items", () => {
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         battleRunStatusOpen
         battleRunStatus={{
@@ -238,14 +239,14 @@ describe("StatusBar", () => {
   });
 
   it("keeps the run-status trigger styling aligned with the operation-log trigger", () => {
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     expect(screen.getByRole("button", { name: "操作日志" })).toHaveClass("status-log-btn");
     expect(screen.getByRole("button", { name: "运行状态" })).toHaveClass("status-run-btn");
   });
 
   it("shows persisted daily battle totals as compact rows", () => {
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         battleRunStatusOpen
         battleDailyStatistics={{
@@ -273,7 +274,7 @@ describe("StatusBar", () => {
     expect(screen.getByAltText("赤铜果实")).toBeInTheDocument();
   });
 
-  it("displays the confirmed server and keeps it on backend rejection", async () => {
+  it.each(["light", "dark"] as const)("displays the confirmed server and keeps it on backend rejection in %s mode", async theme => {
     // The first switch succeeds; the second rejection must not notify pages.
     let setServerCallCount = 0;
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
@@ -291,13 +292,9 @@ describe("StatusBar", () => {
       return null;
     });
 
-    // Silence the deliberate console.error from the rejection branch so
-    // it doesn't pollute the test output.
-    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-
     const user = userEvent.setup();
     const onServerChange = vi.fn();
-    renderWithTheme(<StatusBar onServerChange={onServerChange} />);
+    renderTaskWindow(<Theme appearance={theme}><StatusBar onServerChange={onServerChange} /></Theme>);
     const serverButton = await screen.findByRole("button", { name: "日服" });
     await waitFor(() => expect(onServerChange).toHaveBeenCalledWith("JP"));
     await user.click(serverButton);
@@ -321,9 +318,38 @@ describe("StatusBar", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "台服" })).toBeInTheDocument();
     });
-    expect(errSpy).toHaveBeenCalled();
+    expect(await screen.findByRole("alert")).toHaveTextContent("runner is busy");
+    expect(screen.getByRole("alert")).toBeVisible();
     expect(onServerChange.mock.calls).toEqual([["JP"], ["TW"]]);
-    errSpy.mockRestore();
+    await user.click(screen.getByRole("button", { name: "台服" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "日服" }));
+    expect(await screen.findByRole("button", { name: "日服" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onServerChange.mock.calls).toEqual([["JP"], ["TW"], ["JP"]]);
+  });
+
+  it.each(["stopped", "error"])("keeps the lottery device busy until %s, including in-flight clicks", async terminal => {
+    let update!: (status: string) => void;
+    vi.mocked(listen).mockImplementation(async (event, handler) => {
+      if (event === "lottery-draw-status") {
+        update = status => handler({ event, id: 0, payload: { status } } as Parameters<typeof handler>[0]);
+      }
+      return () => {};
+    });
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command === "get_server") return "CN";
+      if (command === "get_lottery_draw_status") return { status: "starting" };
+      return null;
+    });
+    renderTaskWindow(<StatusBar />);
+    const selector = await screen.findByRole("button", { name: "国服" });
+    await waitFor(() => expect(selector).toBeDisabled());
+    act(() => update("running"));
+    expect(selector).toBeDisabled();
+    act(() => update("stopping"));
+    expect(selector).toBeDisabled();
+    act(() => update(terminal));
+    expect(selector).toBeEnabled();
   });
 
   it("disables the server button while the runner is Running", async () => {
@@ -336,7 +362,7 @@ describe("StatusBar", () => {
       return null;
     });
 
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     const trigger = await screen.findByRole("button", { name: "日服" });
     expect(trigger).not.toBeDisabled();
@@ -355,6 +381,35 @@ describe("StatusBar", () => {
     });
   });
 
+  it("isolates task events and late status results in two account windows", async () => {
+    const subscribers: AutomationListener[] = [];
+    vi.mocked(listen).mockImplementation(async (event, handler) => {
+      if (event === "friend-point-summon-automation-status") subscribers.push(handler as AutomationListener);
+      return () => {};
+    });
+    const event = "friend-point-summon-automation-status";
+    let finishRead!: () => void;
+    const read = new Promise((resolve) => { finishRead = () => resolve({ status: "running" }); });
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command === "get_server") return "CN";
+      if (command === "get_friend_point_summon_automation_status") return read;
+      return null;
+    });
+    renderTaskWindow(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "国服" })).toHaveLength(2));
+    const [first, second] = screen.getAllByRole("button", { name: "国服" });
+    act(() => subscribers[0]({ event, id: 1, payload: { status: "running" } }));
+    expect(first).toBeDisabled();
+    expect(second).toBeEnabled();
+    act(() => subscribers[0]({ event, id: 2, payload: { status: "finished" } }));
+    await act(async () => finishRead());
+    expect(first).toBeEnabled();
+    expect(second).toBeDisabled();
+    act(() => subscribers[1]({ event, id: 3, payload: { status: "idle" } }));
+    expect(second).toBeEnabled();
+  });
+
   it("also disables the server button while enhancement automation is running", async () => {
     const enhancement = captureAutomationListener("enhancement-automation-status");
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
@@ -364,7 +419,7 @@ describe("StatusBar", () => {
       return null;
     });
 
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     const trigger = await screen.findByRole("button", { name: "日服" });
     expect(trigger).not.toBeDisabled();
@@ -398,7 +453,7 @@ describe("StatusBar", () => {
       return null;
     });
 
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
     const trigger = await screen.findByRole("button", { name: "国服" });
 
     for (const event of [
@@ -434,7 +489,7 @@ describe("StatusBar", () => {
     });
     const onThemeChange = vi.fn();
     const user = userEvent.setup();
-    const { rerender } = renderWithTheme(
+    const { rerender } = renderTaskWindow(
       <StatusBar theme="light" themePreference="light" onThemeChange={onThemeChange} />
     );
 
@@ -465,7 +520,7 @@ describe("StatusBar", () => {
 
   it("opens the author support dialog with WeChat and Alipay images", async () => {
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar onOpenDebug={() => {}} />);
+    renderTaskWindow(<StatusBar onOpenDebug={() => {}} />);
 
     const supportButton = screen.getByRole("button", { name: "支持作者" });
     const debugButton = screen.getByRole("button", { name: "CV 调试" });
@@ -493,7 +548,7 @@ describe("StatusBar", () => {
     });
     const onOpenChange = vi.fn();
     const user = userEvent.setup();
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         operationLogs={[
           { time: "12:34:56", message: "队伍就绪，点击开始任务", level: "info" },
@@ -522,7 +577,7 @@ describe("StatusBar", () => {
       return null;
     });
 
-    const { container } = renderWithTheme(
+    const { container } = renderTaskWindow(
       <StatusBar
         servants={LOG_SERVANTS}
         operationLogOpen
@@ -589,7 +644,7 @@ describe("StatusBar", () => {
       return null;
     });
 
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         servants={LOG_SERVANTS}
         operationLogOpen
@@ -642,7 +697,7 @@ describe("StatusBar", () => {
       return null;
     });
 
-    const { container } = renderWithTheme(
+    const { container } = renderTaskWindow(
       <StatusBar
         servants={LOG_SERVANTS}
         operationLogOpen
@@ -675,7 +730,7 @@ describe("StatusBar", () => {
       return null;
     });
 
-    const { container } = renderWithTheme(
+    const { container } = renderTaskWindow(
       <StatusBar
         servants={LOG_SERVANTS}
         operationLogOpen
@@ -735,7 +790,7 @@ describe("StatusBar", () => {
       attack: { frontServantIds, selectedPick: outcome === "strictSkip" ? null : card,
         commandCode: { id: 101 + i, name: i === 1 ? "火箭拳" : "万圣节帽", iconPath: `/icons/${101 + i}.png`, suit: "b", outcome } },
     }));
-    renderWithTheme(<StatusBar operationLogOpen operationLogs={entries} />);
+    renderTaskWindow(<StatusBar operationLogOpen operationLogs={entries} />);
     for (const { attack } of entries) {
       const code = attack.commandCode;
       const image = screen.getAllByRole("img", { name: code.name }).find(icon => icon.parentElement?.dataset.outcome === code.outcome)!;
@@ -759,7 +814,7 @@ describe("StatusBar", () => {
     const onOpenSettings = vi.fn();
     const user = userEvent.setup();
 
-    renderWithTheme(<StatusBar onOpenSettings={onOpenSettings} />);
+    renderTaskWindow(<StatusBar onOpenSettings={onOpenSettings} />);
 
     expect(screen.queryByRole("button", { name: "设置" })).not.toBeInTheDocument();
     const trigger = screen.getByRole("button", { name: "管理账号配置" });
@@ -801,7 +856,7 @@ describe("StatusBar", () => {
     const onLogEntry = vi.fn();
     const onOpenChange = vi.fn();
     const user = userEvent.setup();
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar onLogEntry={onLogEntry} onOperationLogOpenChange={onOpenChange} />,
     );
 
@@ -835,7 +890,7 @@ describe("StatusBar", () => {
     });
     const onLogEntry = vi.fn();
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar onLogEntry={onLogEntry} />);
+    renderTaskWindow(<StatusBar onLogEntry={onLogEntry} />);
 
     await user.click(await screen.findByRole("button", { name: /游戏已连接/ }));
     const resetButton = screen.getByRole("button", { name: "重置 ADB" });
@@ -870,7 +925,7 @@ describe("StatusBar", () => {
     });
     const onLogEntry = vi.fn();
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar onLogEntry={onLogEntry} />);
+    renderTaskWindow(<StatusBar onLogEntry={onLogEntry} />);
 
     await user.click(await screen.findByRole("button", { name: /游戏已连接/ }));
     await user.click(screen.getByRole("button", { name: "重置 ADB" }));
@@ -902,7 +957,7 @@ describe("StatusBar", () => {
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
@@ -954,7 +1009,7 @@ describe("StatusBar", () => {
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
@@ -977,7 +1032,7 @@ describe("StatusBar", () => {
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
@@ -994,7 +1049,7 @@ describe("StatusBar", () => {
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
@@ -1036,7 +1091,7 @@ describe("StatusBar", () => {
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
@@ -1076,7 +1131,7 @@ describe("StatusBar", () => {
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
@@ -1100,7 +1155,7 @@ describe("StatusBar", () => {
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
@@ -1123,7 +1178,7 @@ describe("StatusBar", () => {
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         operationLogs={[
           { time: "12:34:56", message: "用户可见消息", level: "info" },
@@ -1152,7 +1207,7 @@ describe("StatusBar", () => {
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         operationLogs={[
           { time: "12:34:56", message: "用户可见消息", level: "info" },
@@ -1179,7 +1234,7 @@ describe("StatusBar", () => {
     });
     const onInstallUpdate = vi.fn();
     const user = userEvent.setup();
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         operationLogOpen
         availableUpdate={{ version: "2.0.0", currentVersion: "1.0.0" }}

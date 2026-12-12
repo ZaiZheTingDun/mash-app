@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { renderWithTheme } from "../../../test/renderWithTheme";
+import { renderTaskWindow } from "../../../test/renderTaskWindow";
 import type { LotteryDrawPosition } from "../../../types/lotteryDraw";
 import { LotteryDrawPage } from "../LotteryDrawPage";
 
@@ -27,7 +27,7 @@ function setup(initialPosition: LotteryDrawPosition | null = null) {
     }
   });
   const user = userEvent.setup();
-  renderWithTheme(<LotteryDrawPage onBack={vi.fn()} />);
+  renderTaskWindow(<LotteryDrawPage onBack={vi.fn()} />);
   return {
     user,
     capture,

@@ -57,10 +57,10 @@ describe("AppThemeRoot", () => {
     expect(invoke).toHaveBeenCalledWith("run_startup_migration");
   });
 
-  it("skips startup migration for the debug canvas window", () => {
+  it("loads the standalone debug canvas without running startup migration", async () => {
     render(<AppThemeRoot isDebugCanvas={true} />);
 
-    expect(screen.getByText("调试窗口已加载")).toBeInTheDocument();
+    expect(await screen.findByText("调试窗口已加载")).toBeInTheDocument();
     expect(invoke).not.toHaveBeenCalledWith("run_startup_migration");
   });
 

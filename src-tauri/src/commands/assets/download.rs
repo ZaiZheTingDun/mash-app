@@ -1,7 +1,7 @@
 //! Remote asset download, verification, and installation commands.
 
 use super::*;
-use crate::profiles::shared_resources::{publish_change, ProfileWork, Resource, ResourceChange};
+use crate::profiles::shared_resources::{ProfileWork, Resource};
 
 pub(crate) fn asset_downloads_dir(assets_root: &Path) -> PathBuf {
     assets_root.join(".downloads")
@@ -117,77 +117,18 @@ pub(crate) fn download_asset_artifact(
     Ok(())
 }
 
+/// Extract just this archive, then combine only the managed trees into staging.
 pub(crate) fn install_asset_zip_merge(
     zip_path: &Path,
-    assets_root: &Path,
+    prepared: &Path,
+    cancel: &AtomicBool,
 ) -> Result<FileCopyStats, String> {
-    let temp = tempfile::Builder::new()
-        .prefix("asset-update-")
-        .tempdir_in(
-            assets_root
-                .parent()
-                .ok_or_else(|| "无法定位素材根目录".to_string())?,
-        )
-        .map_err(|e| format!("创建临时目录失败: {e}"))?;
-    let extracted_root = temp.path().join("unzipped");
-    fs::create_dir_all(&extracted_root).map_err(|e| format!("创建临时目录失败: {e}"))?;
-    extract_zip_archive(zip_path, &extracted_root)?;
-    let import_root = locate_import_root(&extracted_root);
-    let (_has_servants, _has_ces, servant_stats, ce_stats) =
-        install_asset_directories(&import_root, assets_root, false)?;
-    let mut stats = FileCopyStats::default();
-    stats += servant_stats;
-    stats += ce_stats;
-    Ok(stats)
-}
-
-pub(crate) fn merge_asset_zip_into_root(
-    zip_path: &Path,
-    assets_root: &Path,
-) -> Result<FileCopyStats, String> {
-    let temp = tempfile::Builder::new()
-        .prefix("asset-base-")
-        .tempdir_in(
-            assets_root
-                .parent()
-                .ok_or_else(|| "无法定位素材根目录".to_string())?,
-        )
-        .map_err(|e| format!("创建临时目录失败: {e}"))?;
-    let extracted_root = temp.path().join("unzipped");
-    fs::create_dir_all(&extracted_root).map_err(|e| format!("创建临时目录失败: {e}"))?;
-    extract_zip_archive(zip_path, &extracted_root)?;
-    let import_root = locate_import_root(&extracted_root);
-    let (_has_servants, _has_ces, servant_stats, ce_stats) =
-        install_asset_directories(&import_root, assets_root, false)?;
-    let mut stats = FileCopyStats::default();
-    stats += servant_stats;
-    stats += ce_stats;
-    Ok(stats)
-}
-
-pub(crate) fn install_asset_zip_base_replace(
-    zip_paths: &[PathBuf],
-    assets_root: &Path,
-) -> Result<FileCopyStats, String> {
-    let temp = tempfile::Builder::new()
-        .prefix("asset-base-combined-")
-        .tempdir_in(
-            assets_root
-                .parent()
-                .ok_or_else(|| "无法定位素材根目录".to_string())?,
-        )
-        .map_err(|e| format!("创建临时目录失败: {e}"))?;
-    let combined_root = temp.path().join("assets");
-    fs::create_dir_all(&combined_root).map_err(|e| format!("创建临时目录失败: {e}"))?;
-
-    for zip_path in zip_paths {
-        merge_asset_zip_into_root(zip_path, &combined_root)?;
-    }
-
-    let (_has_servants, _has_ces, servant_stats, ce_stats) =
-        install_asset_directories(&combined_root, assets_root, true)?;
-    let mut stats = FileCopyStats::default();
-    stats += servant_stats;
+    let extracted =
+        tempfile::tempdir_in(prepared).map_err(|e| format!("创建素材解压目录失败: {e}"))?;
+    import::extract_zip_archive_inner(zip_path, extracted.path(), Some(cancel))
+        .map_err(|e| ensure_download_not_cancelled(cancel).err().unwrap_or(e))?;
+    let import_root = locate_import_root(extracted.path());
+    let (_, _, mut stats, ce_stats) = install_asset_directories(&import_root, prepared)?;
     stats += ce_stats;
     Ok(stats)
 }
@@ -222,129 +163,85 @@ pub(crate) fn download_and_install_asset_bundles_inner(
 ) -> Result<AssetDownloadInstallResult, String> {
     let app_manifest = assets_app_manifest(&app)?;
     let assets_root = app_assets_dir(&app)?;
-    cleanup_replaced_asset_trees(&assets_root);
-    let local_status = asset_bundle_status_from_root(&assets_root, &app_manifest);
-    let (_latest, remote, latest_base_url, _manifest_url) =
-        fetch_assets_remote_manifest(&app_manifest.latest_url)?;
+    run_install(
+        &mut LiveInstall(&app),
+        &assets_root,
+        &app_manifest,
+        || {
+            let (_, remote, base_url, _) = fetch_assets_remote_manifest(&app_manifest.latest_url)?;
+            Ok((remote, base_url))
+        },
+        force_base,
+        &cancel.assets,
+    )
+}
+
+trait InstallIo {
+    fn download(
+        &mut self,
+        kind: &str,
+        url: &str,
+        path: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<(), String>;
+    fn progress(&mut self, kind: &str, phase: &str);
+    fn changed(&mut self) -> Result<(), String>;
+}
+
+struct LiveInstall<'a>(&'a crate::ProfileApp);
+
+impl InstallIo for LiveInstall<'_> {
+    fn download(
+        &mut self,
+        kind: &str,
+        url: &str,
+        path: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        download_asset_artifact(self.0, kind, url, path, cancel)
+    }
+    fn progress(&mut self, kind: &str, phase: &str) {
+        emit_asset_download_progress(self.0, kind, phase, 0, None, None, None);
+    }
+    fn changed(&mut self) -> Result<(), String> {
+        import::notify_asset_change(self.0)
+    }
+}
+
+fn run_install(
+    io: &mut impl InstallIo,
+    assets_root: &Path,
+    app_manifest: &AssetsAppManifest,
+    fetch_manifest: impl FnOnce() -> Result<(AssetsRemoteManifest, String), String>,
+    force_base: bool,
+    cancel: &AtomicBool,
+) -> Result<AssetDownloadInstallResult, String> {
+    let before = transaction::InstallState::capture(assets_root);
+    if before.was_incomplete && !force_base {
+        return Err("素材恢复未完成，请确认「重新下载」后重新安装完整素材包".into());
+    }
+    cleanup_replaced_asset_trees(assets_root);
+    let (remote, latest_base_url) = fetch_manifest()?;
+    let local_status = asset_bundle_status_from_root(assets_root, app_manifest);
     let plan = asset_update_plan(
         local_status.current_version,
         local_status.imported_servants && local_status.imported_craft_essences,
         app_manifest.assets_version,
         &remote,
         force_base,
-    );
-    let downloads_dir = asset_downloads_dir(&assets_root);
+    )?;
     let target_version = plan.target_version();
-
-    match &plan {
-        AssetInstallPlan::None => {}
-        AssetInstallPlan::Base { packs, patches, .. } => {
-            for pack in packs {
-                let url = join_remote_url(&latest_base_url, &pack.file);
-                let filename = pack
-                    .file
-                    .rsplit('/')
-                    .next()
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or(pack.name.as_str());
-                let zip_path = downloads_dir.join(filename);
-                download_asset_artifact(&app, &pack.name, &url, &zip_path, &cancel.assets)?;
-                verify_asset_artifact(&zip_path, &pack.sha256, pack.size)?;
-                ensure_download_not_cancelled(&cancel.assets)?;
-                emit_asset_download_progress(&app, &pack.name, "installing", 0, None, None, None);
-                install_asset_zip_merge(&zip_path, &assets_root)?;
-                emit_asset_download_progress(&app, &pack.name, "installed", 0, None, None, None);
-            }
-            for patch in patches {
-                let kind = format!("patch-v{}-to-v{}", patch.from, patch.to);
-                let url = join_remote_url(&latest_base_url, &patch.file);
-                let filename = patch
-                    .file
-                    .rsplit('/')
-                    .next()
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or(kind.as_str());
-                let zip_path = downloads_dir.join(filename);
-                download_asset_artifact(&app, &kind, &url, &zip_path, &cancel.assets)?;
-                verify_asset_artifact(&zip_path, &patch.sha256, patch.size)?;
-                ensure_download_not_cancelled(&cancel.assets)?;
-                emit_asset_download_progress(&app, &kind, "installing", 0, None, None, None);
-                install_asset_zip_merge(&zip_path, &assets_root)?;
-                write_asset_version(&assets_root, patch.to)?;
-                emit_asset_download_progress(&app, &kind, "installed", 0, None, None, None);
-            }
-        }
-        AssetInstallPlan::ForceBase { packs, patches, .. } => {
-            let mut base_zip_paths = Vec::new();
-            for pack in packs {
-                let url = join_remote_url(&latest_base_url, &pack.file);
-                let filename = pack
-                    .file
-                    .rsplit('/')
-                    .next()
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or(pack.name.as_str());
-                let zip_path = downloads_dir.join(filename);
-                download_asset_artifact(&app, &pack.name, &url, &zip_path, &cancel.assets)?;
-                verify_asset_artifact(&zip_path, &pack.sha256, pack.size)?;
-                ensure_download_not_cancelled(&cancel.assets)?;
-                base_zip_paths.push(zip_path);
-            }
-            ensure_download_not_cancelled(&cancel.assets)?;
-            emit_asset_download_progress(&app, "base", "installing", 0, None, None, None);
-            install_asset_zip_base_replace(&base_zip_paths, &assets_root)?;
-            emit_asset_download_progress(&app, "base", "installed", 0, None, None, None);
-
-            for patch in patches {
-                let kind = format!("patch-v{}-to-v{}", patch.from, patch.to);
-                let url = join_remote_url(&latest_base_url, &patch.file);
-                let filename = patch
-                    .file
-                    .rsplit('/')
-                    .next()
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or(kind.as_str());
-                let zip_path = downloads_dir.join(filename);
-                download_asset_artifact(&app, &kind, &url, &zip_path, &cancel.assets)?;
-                verify_asset_artifact(&zip_path, &patch.sha256, patch.size)?;
-                ensure_download_not_cancelled(&cancel.assets)?;
-                emit_asset_download_progress(&app, &kind, "installing", 0, None, None, None);
-                install_asset_zip_merge(&zip_path, &assets_root)?;
-                write_asset_version(&assets_root, patch.to)?;
-                emit_asset_download_progress(&app, &kind, "installed", 0, None, None, None);
-            }
-        }
-        AssetInstallPlan::Patches { patches, .. } => {
-            for patch in patches {
-                let kind = format!("patch-v{}-to-v{}", patch.from, patch.to);
-                let url = join_remote_url(&latest_base_url, &patch.file);
-                let filename = patch
-                    .file
-                    .rsplit('/')
-                    .next()
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or(kind.as_str());
-                let zip_path = downloads_dir.join(filename);
-                download_asset_artifact(&app, &kind, &url, &zip_path, &cancel.assets)?;
-                verify_asset_artifact(&zip_path, &patch.sha256, patch.size)?;
-                ensure_download_not_cancelled(&cancel.assets)?;
-                emit_asset_download_progress(&app, &kind, "installing", 0, None, None, None);
-                install_asset_zip_merge(&zip_path, &assets_root)?;
-                write_asset_version(&assets_root, patch.to)?;
-                emit_asset_download_progress(&app, &kind, "installed", 0, None, None, None);
-            }
-        }
-    }
-
-    if let Some(version) = target_version {
-        write_asset_version(&assets_root, version)?;
-    }
-    cleanup_replaced_asset_trees(&assets_root);
-    refresh_asset_protocol_scope(&app)?;
-    if target_version.is_some() {
-        publish_change(&app, ResourceChange::Assets);
-    }
-    let final_status = asset_bundle_status_from_root(&assets_root, &app_manifest);
+    let mut install = OnlineInstall {
+        root: assets_root,
+        base_url: &latest_base_url,
+        cancel,
+        io,
+        committed: false,
+    };
+    let result = install.execute(&plan, remote.base.version);
+    before.notify_if_changed(install.committed, || install.io.changed());
+    result?;
+    let final_status = asset_bundle_status_from_root(assets_root, app_manifest);
     Ok(AssetDownloadInstallResult {
         installed: !matches!(plan, AssetInstallPlan::None),
         installed_version: target_version,
@@ -353,6 +250,99 @@ pub(crate) fn download_and_install_asset_bundles_inner(
         craft_essence_files: final_status.craft_essence_files,
         install_dir: assets_root.to_string_lossy().into_owned(),
     })
+}
+
+struct OnlineInstall<'a, I> {
+    root: &'a Path,
+    base_url: &'a str,
+    cancel: &'a AtomicBool,
+    io: &'a mut I,
+    committed: bool,
+}
+
+impl<I: InstallIo> OnlineInstall<'_, I> {
+    fn stage(
+        &mut self,
+        prepared: &Path,
+        kind: &str,
+        file: &str,
+        sha256: &str,
+        size: u64,
+    ) -> Result<(), String> {
+        ensure_download_not_cancelled(self.cancel)?;
+        let url = join_remote_url(self.base_url, file);
+        let filename = file
+            .rsplit('/')
+            .next()
+            .filter(|v| !v.is_empty())
+            .unwrap_or(kind);
+        let zip_path = asset_downloads_dir(self.root).join(filename);
+        self.io.download(kind, &url, &zip_path, self.cancel)?;
+        ensure_download_not_cancelled(self.cancel)?;
+        verify_asset_artifact(&zip_path, sha256, size)?;
+        ensure_download_not_cancelled(self.cancel)?;
+        self.io.progress(kind, "installing");
+        install_asset_zip_merge(&zip_path, prepared, self.cancel)?;
+        Ok(())
+    }
+
+    fn publish(&mut self, prepared: &Path, version: u32, replace: bool) -> Result<(), String> {
+        ensure_download_not_cancelled(self.cancel)?;
+        transaction::commit(self.root, prepared, version, replace, self.cancel)?;
+        self.committed = true;
+        Ok(())
+    }
+
+    fn staging(&self) -> Result<tempfile::TempDir, String> {
+        fs::create_dir_all(self.root).map_err(|e| format!("创建素材目录失败: {e}"))?;
+        tempfile::Builder::new()
+            .prefix(".asset-stage-")
+            .tempdir_in(self.root)
+            .map_err(|e| format!("创建素材暂存目录失败: {e}"))
+    }
+
+    fn execute(&mut self, plan: &AssetInstallPlan, base_version: u32) -> Result<(), String> {
+        let (packs, patches, replace) = match plan {
+            AssetInstallPlan::None => return Ok(()),
+            AssetInstallPlan::Base { packs, patches, .. } => (packs.as_slice(), patches, false),
+            AssetInstallPlan::ForceBase { packs, patches, .. } => (packs.as_slice(), patches, true),
+            AssetInstallPlan::Patches { patches, .. } => (&[][..], patches, false),
+        };
+        let prepared = self.staging()?;
+        for pack in packs {
+            self.stage(
+                prepared.path(),
+                &pack.name,
+                &pack.file,
+                &pack.sha256,
+                pack.size,
+            )?;
+        }
+        if !replace && !packs.is_empty() {
+            self.publish(prepared.path(), base_version, false)?;
+            for pack in packs {
+                self.io.progress(&pack.name, "installed");
+            }
+        }
+        // Reinstall composes every patch into the same staged base. Ordinary updates
+        // use an independent staging tree for each retryable version boundary.
+        for patch in patches {
+            let kind = format!("patch-v{}-to-v{}", patch.from, patch.to);
+            let single = if replace { None } else { Some(self.staging()?) };
+            let target = single.as_ref().unwrap_or(&prepared).path();
+            self.stage(target, &kind, &patch.file, &patch.sha256, patch.size)?;
+            if !replace {
+                self.publish(target, patch.to, false)?;
+                self.io.progress(&kind, "installed");
+            }
+        }
+        if let AssetInstallPlan::ForceBase { target_version, .. } = plan {
+            self.io.progress("base", "installing");
+            self.publish(prepared.path(), *target_version, true)?;
+            self.io.progress("base", "installed");
+        }
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -388,3 +378,6 @@ pub(crate) fn cancel_asset_operation(
     cancel_state.assets.store(true, Ordering::Relaxed);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

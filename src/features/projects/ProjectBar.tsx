@@ -52,7 +52,7 @@ interface ProjectBarProps {
     groupId?: string | null,
   ) => void;
   onRenameProject: (id: string, name: string) => void;
-  onDuplicateProject: (id: string, name: string) => void;
+  onDuplicateProject: (id: string, name: string) => Promise<void>;
   onDeleteProject: (id: string) => void;
   onCreateProjectGroup: (name: string) => Promise<void>;
   onRenameProjectGroup: (groupId: string, name: string) => Promise<void>;
@@ -104,6 +104,8 @@ export function ProjectBar({
 }: ProjectBarProps) {
   const [autofillId, setAutofillId] = useState<string | null>(null);
   const [nameDialogMode, setNameDialogMode] = useState<NameDialogMode | null>(null);
+  const [duplicating, setDuplicating] = useState(false);
+  const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
   const [draftAdvancedMode, setDraftAdvancedMode] = useState(false);
   const [draftGrandClass, setDraftGrandClass] = useState<GrandClass>("saber");
@@ -119,6 +121,7 @@ export function ProjectBar({
   const shareDraft = useFormationShareDraft(onSharePreview);
   const { updateText: updateShareText } = shareDraft;
   const hasShareCode = Boolean(shareDraft.text.trim());
+  const submitting = duplicating || shareDraft.busy === "import";
 
   const activeProject =
     projects.find((p) => p.id === activeProjectId) ?? null;
@@ -163,6 +166,7 @@ export function ProjectBar({
         : activeProject;
       updateShareText("");
       draftNameEdited.current = false;
+      setDuplicateError(null);
       setNameDialogMode(mode);
       setDialogProjectId(project?.id ?? null);
       if (mode === "rename") {
@@ -188,7 +192,7 @@ export function ProjectBar({
   const handleNameSubmit = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      if (!nameDialogMode || !trimmedDraftName) return;
+      if (!nameDialogMode || !trimmedDraftName || submitting) return;
       if (nameDialogMode === "create" && hasShareCode) {
         if (!onFormationImported) return;
         const project = await shareDraft.importProject(trimmedDraftName, draftGroupId);
@@ -199,7 +203,16 @@ export function ProjectBar({
       } else if (nameDialogMode === "rename" && dialogProject) {
         onRenameProject(dialogProject.id, trimmedDraftName);
       } else if (nameDialogMode === "duplicate" && dialogProject) {
-        onDuplicateProject(dialogProject.id, trimmedDraftName);
+        setDuplicateError(null);
+        setDuplicating(true);
+        try {
+          await onDuplicateProject(dialogProject.id, trimmedDraftName);
+        } catch (error) {
+          setDuplicateError(error instanceof Error ? error.message : String(error));
+          return;
+        } finally {
+          setDuplicating(false);
+        }
       }
       updateShareText("");
       setNameDialogMode(null);
@@ -211,6 +224,7 @@ export function ProjectBar({
       draftGrandClass,
       draftGroupId,
       nameDialogMode,
+      submitting,
       onCreateProject,
       onDuplicateProject,
       onRenameProject,
@@ -357,7 +371,7 @@ export function ProjectBar({
       <Dialog.Root
         open={nameDialogMode !== null}
         onOpenChange={(open) => {
-          if (!open && shareDraft.busy !== "import") {
+          if (!open && !submitting) {
             updateShareText("");
             setNameDialogMode(null);
             setDialogProjectId(null);
@@ -376,7 +390,7 @@ export function ProjectBar({
                     </Text>
                     <TextField.Root
                       value={draftName}
-                      disabled={shareDraft.busy === "import"}
+                      disabled={submitting}
                       onChange={(event) => { draftNameEdited.current = true; setDraftName(event.target.value); }}
                       placeholder="输入队伍名称"
                       autoFocus
@@ -485,14 +499,15 @@ export function ProjectBar({
                   )}
                 </>
               )}
+              {duplicateError && <Text role="alert" size="2" color="red">{duplicateError}</Text>}
               <Flex justify="end" gap="2">
                 <Dialog.Close>
-                  <Button type="button" variant="soft" color="gray" disabled={shareDraft.busy === "import"}>
+                  <Button type="button" variant="soft" color="gray" disabled={submitting}>
                     取消
                   </Button>
                 </Dialog.Close>
-                <Button type="submit" disabled={!trimmedDraftName || (hasShareCode && (!shareDraft.preview || shareDraft.busy !== null))}>
-                  {shareDraft.busy === "import" && <Spinner size="1" />}
+                <Button type="submit" disabled={submitting || !trimmedDraftName || (hasShareCode && (!shareDraft.preview || shareDraft.busy !== null))}>
+                  {submitting && <Spinner size="1" />}
                   {nameDialogAction}
                 </Button>
               </Flex>

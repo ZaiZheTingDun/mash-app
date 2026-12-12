@@ -1,6 +1,7 @@
 //! Craft Essence enhancement automation commands and startup lifecycle handling.
 
 use super::*;
+use crate::craft_essence_enhancement_runner::CraftEssenceEnhancementStatus;
 
 fn apply_ce_lifecycle_event(
     state: &Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
@@ -12,12 +13,12 @@ fn apply_ce_lifecycle_event(
 
 fn emit_ce_enhancement_status(
     app: &crate::ProfileApp,
-    state: &Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
+    handle: &CraftEssenceEnhancementRunnerHandle,
     screen: &str,
     message: &str,
 ) {
     let (state_str, status) = {
-        let state = state.lock().unwrap();
+        let state = handle.state.lock().unwrap();
         (format!("{:?}", *state), state.status())
     };
     crate::recognition_diagnostics::logs::record(app, screen, message);
@@ -26,6 +27,7 @@ fn emit_ce_enhancement_status(
         CraftEssenceEnhancementAutomationEvent {
             state: state_str,
             status,
+            mode: handle.mode,
             current_screen: screen.into(),
             message: message.into(),
             level: LogLevel::Info,
@@ -35,24 +37,24 @@ fn emit_ce_enhancement_status(
 
 fn fail_ce_enhancement_start(
     app: &crate::ProfileApp,
-    state: &Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
+    handle: &CraftEssenceEnhancementRunnerHandle,
     message: String,
 ) {
     apply_ce_lifecycle_event(
-        state,
+        &handle.state,
         CeLifecycleEvent::Failed {
             message: message.clone(),
         },
     );
-    emit_ce_enhancement_status(app, state, "", &format!("启动失败: {message}"));
+    emit_ce_enhancement_status(app, handle, "", &format!("启动失败: {message}"));
 }
 
 fn stop_ce_enhancement_start(
     app: &crate::ProfileApp,
-    state: &Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
+    handle: &CraftEssenceEnhancementRunnerHandle,
 ) {
-    apply_ce_lifecycle_event(state, CeLifecycleEvent::StopRequested);
-    emit_ce_enhancement_status(app, state, "", "概念礼装强化自动化已停止");
+    apply_ce_lifecycle_event(&handle.state, CeLifecycleEvent::StopRequested);
+    emit_ce_enhancement_status(app, handle, "", "概念礼装强化自动化已停止");
 }
 
 #[tauri::command]
@@ -77,16 +79,10 @@ pub(crate) fn start_craft_essence_enhancement_automation(
         .unwrap()
         .selected_adb_serial
         .clone();
-    let state = Arc::new(Mutex::new(CraftEssenceEnhancementRunnerState::Starting));
-    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    {
-        let mut handle = handle_state.lock().unwrap();
-        handle.state = state.clone();
-        handle.cancel = cancel.clone();
-    }
+    let handle = CraftEssenceEnhancementRunnerHandle::starting(mode.unwrap_or_default());
+    *handle_state.lock().unwrap() = handle.clone();
 
     let debug_sidecar = debug_state.0.clone();
-    let mode = mode.unwrap_or_default();
     std::thread::spawn(move || {
         let automation_lease = automation_lease;
         let Some(AutomationSession {
@@ -100,12 +96,12 @@ pub(crate) fn start_craft_essence_enhancement_automation(
             selected_adb_serial,
             &automation_lease,
             &debug::DebugSidecar(debug_sidecar.clone()),
-            &cancel,
+            &handle.cancel,
             StartupFeedback {
                 scope: "ce-enhancement",
-                progress: &|message| emit_ce_enhancement_status(&app, &state, "", message),
-                failed: &|message| fail_ce_enhancement_start(&app, &state, message),
-                cancelled: &|| stop_ce_enhancement_start(&app, &state),
+                progress: &|message| emit_ce_enhancement_status(&app, &handle, "", message),
+                failed: &|message| fail_ce_enhancement_start(&app, &handle, message),
+                cancelled: &|| stop_ce_enhancement_start(&app, &handle),
             },
             |_| Ok(()),
         )
@@ -116,11 +112,11 @@ pub(crate) fn start_craft_essence_enhancement_automation(
             adb_dev,
             sidecar,
             app,
-            state,
-            cancel,
+            handle.state,
+            handle.cancel,
             input_size,
             Some(debug_sidecar),
-            mode,
+            handle.mode,
         );
         runner.run();
     });
@@ -139,8 +135,6 @@ pub(crate) fn stop_craft_essence_enhancement_automation(
 #[tauri::command]
 pub(crate) fn get_craft_essence_enhancement_automation_status(
     handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
-) -> CraftEssenceEnhancementRunnerState {
-    let handle = handle_state.lock().unwrap();
-    let state = handle.state.lock().unwrap().clone();
-    state
+) -> CraftEssenceEnhancementStatus {
+    handle_state.lock().unwrap().snapshot()
 }

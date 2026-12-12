@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { Box, Checkbox, Flex, Text, TextField } from "@radix-ui/themes";
+import { useCallback, useState } from "react";
+import { Box, Button, Checkbox, Flex, Text, TextField } from "@radix-ui/themes";
 import { DiamondSwitch } from "../../components/common/DiamondSwitch";
 import { OptionCardRadioGroup } from "../../components/common/OptionCardRadioGroup";
 import type { FriendPointSummonOptions } from "../../types/friendPointSummon";
@@ -7,17 +7,8 @@ import { PageHeader } from "../../components/common/PageHeader";
 import { SectionHeading } from "../../components/common/SectionHeading";
 import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
-import { invoke, listen } from "../../tauri";
-import { isAutomationTerminal, type AutomationStatus } from "../../types/automation";
-
-interface FriendPointSummonEvent {
-  state: string;
-  status: AutomationStatus;
-  currentScreen: string;
-  message: string;
-  completedBatches: number;
-  summonedCount: number;
-}
+import { invoke } from "../../tauri";
+import { usePageTask } from "../status/useWindowTasks";
 
 interface FriendPointSummonPageProps {
   onBack: () => void;
@@ -40,61 +31,47 @@ export function FriendPointSummonPage({
   onAutomationStart,
   onLogEntry,
 }: FriendPointSummonPageProps) {
-  const [cleanupOnly, setCleanupOnly] = useState(false);
-  const [limit, setLimit] = useState("");
-  const [sellServants, setSellServants] = useState(false);
-  const [emberStars, setEmberStars] = useState<number[]>([]);
-  const [craftMode, setCraftMode] = useState<FriendPointSummonOptions["craftMode"]>(null);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const [running, setRunning] = useState(false);
-  const [currentScreen, setCurrentScreen] = useState("");
-  const [completedBatches, setCompletedBatches] = useState(0);
-  const [summonedCount, setSummonedCount] = useState(0);
-
-  useEffect(() => {
-    const unlisten = listen<FriendPointSummonEvent>(
-      "friend-point-summon-automation-status",
-      (event) => {
-        const payload = event.payload;
-        setCurrentScreen(payload.currentScreen);
-        setMessage(payload.message);
-        setError(payload.status === "error" ? payload.message : "");
-        setCompletedBatches(payload.completedBatches);
-        setSummonedCount(payload.summonedCount);
-        if (isAutomationTerminal(payload)) {
-          setRunning(false);
-        }
-      }
-    );
-    return () => {
-      unlisten.then((dispose) => dispose());
-    };
-  }, []);
+  const { snapshot, readError, refresh, start, starting, busy, initiator } = usePageTask("summon");
+  const [draftCleanupOnly, setCleanupOnly] = useState(false);
+  const [draftLimit, setLimit] = useState("");
+  const [draftSellServants, setSellServants] = useState(false);
+  const [draftEmberStars, setEmberStars] = useState<number[]>([]);
+  const [draftCraftMode, setCraftMode] = useState<FriendPointSummonOptions["craftMode"]>(null);
+  const [commandError, setCommandError] = useState("");
+  const running = starting || busy;
+  // The page can remount while the window still owns an active task.
+  const active = running ? initiator : undefined;
+  const cleanupOnly = active?.cleanupOnly ?? draftCleanupOnly;
+  const limit = active ? String(active.batchLimit ?? "") : draftLimit;
+  const sellServants = active?.sellServants ?? draftSellServants;
+  const emberStars = active?.emberStars ?? draftEmberStars;
+  const craftMode = active ? active.craftMode : draftCraftMode;
+  const message = !starting && busy && snapshot?.message;
+  const currentScreen = !starting && snapshot?.currentScreen;
+  const completedBatches = starting ? 0 : snapshot?.completedBatches ?? (busy ? "—" : 0);
+  const summonedCount = starting ? 0 : snapshot?.summonedCount ?? (busy ? "—" : 0);
+  const error = readError ? `读取召唤状态失败：${readError}` : commandError ||
+    (!starting && snapshot?.status === "error" ? snapshot.message : "");
 
   const handleStart = useCallback(() => {
-    setError("");
-    setMessage("");
-    setCurrentScreen("");
-    setCompletedBatches(0);
-    setSummonedCount(0);
-    setRunning(true);
+    setCommandError("");
     onAutomationStart?.();
     const options: FriendPointSummonOptions = {
       cleanupOnly, sellServants, emberStars, craftMode,
       batchLimit: cleanupOnly || limit === "" ? null : Number(limit),
     };
-    invoke("start_friend_point_summon_automation", { options }).catch((error) => {
-      const message = `启动失败: ${String(error)}`;
-      setError(message);
+    void start(() => invoke("start_friend_point_summon_automation", { options }), options).catch((reason) => {
+      const message = `启动失败: ${String(reason)}`;
       onLogEntry?.(message);
-      setRunning(false);
+      setCommandError(message);
     });
-  }, [cleanupOnly, limit, sellServants, emberStars, craftMode, onAutomationStart, onLogEntry]);
+  }, [cleanupOnly, limit, sellServants, emberStars, craftMode, onAutomationStart, onLogEntry, start]);
 
   const handleStop = useCallback(() => {
-    invoke("stop_friend_point_summon_automation").catch(console.error);
-  }, []);
+    setCommandError("");
+    void invoke("stop_friend_point_summon_automation").then(refresh)
+      .catch(reason => setCommandError(`停止失败：${String(reason)}`));
+  }, [refresh]);
 
   return (
     <main className="main-content-inner workspace-page battle-page friend-point-summon-page" aria-label="友情点召唤">
@@ -206,6 +183,7 @@ export function FriendPointSummonPage({
         <FooterNote className="task-status" role={error ? "alert" : "status"}>
           {error || `当前页面：${currentScreen ? SCREEN_LABELS[currentScreen] ?? currentScreen : running ? "正在识别…" : "等待启动"}`}
         </FooterNote>
+        {readError && <Button variant="soft" onClick={refresh}>重新读取</Button>}
         <TaskActionButton label={running ? "停止" : cleanupOnly ? "开始清理" : "开始"} running={running} onClick={running ? handleStop : handleStart} />
       </Flex>
     </main>

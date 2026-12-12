@@ -116,6 +116,10 @@ vi.mock("@tauri-apps/api/core", () => ({
         return [];
       case "get_active_project_id":
         return null;
+      case "get_recent_battle_projects":
+        return { limit: 5, projectIds: [] };
+      case "set_recent_battle_project_limit":
+        return args?.limit;
       case "get_servant_picker_settings":
         return { ...servantPickerMock };
       case "update_servant_picker_settings":

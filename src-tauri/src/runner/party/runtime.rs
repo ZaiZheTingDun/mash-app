@@ -20,7 +20,10 @@ pub(crate) fn build_party_members(config: &RunConfig) -> [Option<PartyMemberRunt
     }
 
     let support_id = config.support_servant_id.or_else(|| {
-        config.support_servant_name.as_deref().and_then(parse_servant_name_id)
+        config
+            .support_servant_name
+            .as_deref()
+            .and_then(parse_servant_name_id)
     });
     let support_index = config
         .support_slot_index
@@ -39,11 +42,6 @@ pub(crate) fn build_party_members(config: &RunConfig) -> [Option<PartyMemberRunt
 }
 
 impl Runner {
-    pub(crate) fn build_party_ids(&self) -> [Option<u32>; 3] {
-        let full = self.build_full_party_ids();
-        [full[0], full[1], full[2]]
-    }
-
     pub(crate) fn build_full_party_ids(&self) -> [Option<u32>; 6] {
         party_member_ids(&self.build_full_party_members())
     }
@@ -149,90 +147,13 @@ impl Runner {
             .collect()
     }
 
-    pub(crate) fn advanced_party_ids_after_control(
+    pub(crate) fn advanced_current_frontline(
         &self,
         scene: &AdvancedBattleScene,
-        control_count: usize,
-    ) -> [Option<u32>; 3] {
-        let members = self
-            .advanced_party_members_after_actions(scene.control_actions.iter().take(control_count));
-        let (ids, _) = frontline_party_ids_and_supports(&members);
-        ids
-    }
-
-    pub(crate) fn advanced_party_ids_after_startup_flow(
-        &self,
-        scene: &AdvancedBattleScene,
-        control_count: usize,
-        startup_control_count: usize,
-    ) -> [Option<u32>; 3] {
-        let actions = advanced_startup_flow_actions(
-            scene,
-            control_count,
-            startup_control_count,
-            *self
-                .battle
-                .advanced_turn_indices
-                .get(&self.battle.current_scene_index)
-                .unwrap_or(&0),
-            self.battle
-                .advanced_auto_order_changes
-                .get(&self.battle.current_scene_index),
-        );
-        let members = self.advanced_party_members_after_actions(actions.iter());
-        let (ids, _) = frontline_party_ids_and_supports(&members);
-        ids
-    }
-
-    pub(crate) fn advanced_party_supports_after_control(
-        &self,
-        scene: &AdvancedBattleScene,
-        control_count: usize,
-    ) -> [bool; 3] {
-        let members = self
-            .advanced_party_members_after_actions(scene.control_actions.iter().take(control_count));
-        let (_, supports) = frontline_party_ids_and_supports(&members);
-        supports
-    }
-
-    pub(crate) fn advanced_party_supports_after_startup_flow(
-        &self,
-        scene: &AdvancedBattleScene,
-        control_count: usize,
-        startup_control_count: usize,
-    ) -> [bool; 3] {
-        let actions = advanced_startup_flow_actions(
-            scene,
-            control_count,
-            startup_control_count,
-            *self
-                .battle
-                .advanced_turn_indices
-                .get(&self.battle.current_scene_index)
-                .unwrap_or(&0),
-            self.battle
-                .advanced_auto_order_changes
-                .get(&self.battle.current_scene_index),
-        );
-        let members = self.advanced_party_members_after_actions(actions.iter());
-        let (_, supports) = frontline_party_ids_and_supports(&members);
-        supports
-    }
-
-    pub(crate) fn advanced_party_members_after_actions<'a>(
-        &self,
-        actions: impl Iterator<Item = &'a Action>,
-    ) -> [Option<PartyMemberRuntime>; 3] {
-        let original_members = self.build_full_party_members();
-        let mut members = original_members.clone();
-        for action in actions {
-            if let Some(resolved) =
-                resolve_available_member_action(&members, &original_members, action)
-            {
-                apply_party_member_lineup_change(&mut members, &resolved);
-            }
-        }
-        frontline_party_members(&members)
+    ) -> ([Option<u32>; 3], [bool; 3]) {
+        self.battle
+            .grand_progress()
+            .frontline(scene, &self.build_full_party_members())
     }
 
     pub(crate) fn advanced_actions_and_members_after(
@@ -240,20 +161,11 @@ impl Runner {
         already_executed: impl Iterator<Item = Action>,
         pending: impl Iterator<Item = Action>,
     ) -> (Vec<Action>, [Option<PartyMemberRuntime>; 3]) {
-        let original_members = self.build_full_party_members();
-        let mut members = original_members.clone();
-        for action in already_executed {
-            if let Some(resolved) =
-                resolve_available_member_action(&members, &original_members, &action)
-            {
-                apply_party_member_lineup_change(&mut members, &resolved);
-            }
-        }
-
+        let original = self.build_full_party_members();
+        let mut members = replay_grand_members(&original, already_executed);
         let mut actions = Vec::new();
         for action in pending {
-            let Some(resolved) =
-                resolve_available_member_action(&members, &original_members, &action)
+            let Some(resolved) = resolve_available_member_action(&members, &original, &action)
             else {
                 self.emit_action("跳过行动：目标不在前排", skipped_action_log_meta(&action));
                 continue;
@@ -262,5 +174,29 @@ impl Runner {
             actions.push(resolved);
         }
         (actions, frontline_party_members(&members))
+    }
+}
+
+fn replay_grand_members(
+    original: &[Option<PartyMemberRuntime>; 6],
+    actions: impl IntoIterator<Item = Action>,
+) -> [Option<PartyMemberRuntime>; 6] {
+    let mut members = original.clone();
+    for action in actions {
+        if let Some(resolved) = resolve_available_member_action(&members, original, &action) {
+            apply_party_member_lineup_change(&mut members, &resolved);
+        }
+    }
+    members
+}
+
+impl GrandSceneProgress {
+    pub(crate) fn frontline(
+        &self,
+        scene: &AdvancedBattleScene,
+        original: &[Option<PartyMemberRuntime>; 6],
+    ) -> ([Option<u32>; 3], [bool; 3]) {
+        let members = replay_grand_members(original, self.active_actions(scene));
+        frontline_party_ids_and_supports(&frontline_party_members(&members))
     }
 }

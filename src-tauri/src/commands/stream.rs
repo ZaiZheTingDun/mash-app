@@ -22,7 +22,7 @@ pub(super) fn validate_stream_resolution(
     )
 }
 
-fn check_resolution<T>(
+pub(super) fn check_resolution<T>(
     size: (u32, u32),
     session: &mut T,
     save: impl FnOnce(&mut T, &str) -> Result<(), String>,
@@ -79,9 +79,12 @@ mod tests {
                 (1600, 896),
                 (1600, 900),
                 (1600, 904),
+                (1920, 1080),
                 (1920, 1200),
+                (2400, 1080),
             ] {
                 assert_eq!(check(supported, &mut events), Ok(()));
+                assert_eq!(check((supported.1, supported.0), &mut events), Ok(()));
             }
             assert!(events.is_empty());
         }

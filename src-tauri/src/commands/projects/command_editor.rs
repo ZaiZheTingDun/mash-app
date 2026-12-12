@@ -1,6 +1,7 @@
 //! Command editor mutations stay backend-owned.
 use super::*;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +38,24 @@ fn default_scene(advanced: bool) -> Value {
     json!({ "id": uuid::Uuid::new_v4().to_string(), "turns": [default_turn(advanced)] })
 }
 
+// Editors target a row by ID within one action list. Imported lists may reuse
+// an ID, so keep its first occurrence and repair only the subsequent rows.
+fn normalize_action_ids(actions: &mut [Action]) {
+    let mut seen = HashSet::with_capacity(actions.len());
+    for action in actions {
+        let id = match action {
+            Action::Servant { id, .. }
+            | Action::Equipment { id, .. }
+            | Action::CommandSpell { id, .. }
+            | Action::EnemyTarget { id, .. } => id,
+        };
+        while seen.contains(id.as_str()) {
+            *id = uuid::Uuid::new_v4().to_string();
+        }
+        seen.insert(id.as_str());
+    }
+}
+
 fn normalize_documents(scenes: Vec<Value>, advanced: bool) -> Result<Vec<Value>, String> {
     let scenes = if scenes.is_empty() {
         vec![default_scene(advanced)]
@@ -57,6 +76,10 @@ fn normalize_documents(scenes: Vec<Value>, advanced: bool) -> Result<Vec<Value>,
                     });
                 }
                 scene.startup_actions.clear();
+                normalize_action_ids(&mut scene.control_actions);
+                for turn in &mut scene.turns {
+                    normalize_action_ids(&mut turn.actions);
+                }
                 for slot in 0..5 {
                     if !scene
                         .command_conditions
@@ -78,6 +101,7 @@ fn normalize_documents(scenes: Vec<Value>, advanced: bool) -> Result<Vec<Value>,
                     serde_json::from_value(scene).map_err(|e| e.to_string())?;
                 let mut scene = scene.normalize_turns();
                 for turn in &mut scene.turns {
+                    normalize_action_ids(&mut turn.preparation_actions);
                     while turn.attack_priority.len() < 3 {
                         turn.attack_priority.push(AttackCard {
                             command_code_id: None,
@@ -260,6 +284,61 @@ mod tests {
         );
         assert!(advanced[0]["startupActions"].as_array().unwrap().is_empty());
     }
+
+    #[test]
+    fn imported_actions_with_duplicate_ids_can_be_edited_independently() {
+        let actions = json!([
+            {"id":"a","type":"equipment","skill":"skill_2","target":"servant_2","targetMemberId":"support"},
+            {"id":"a","type":"enemyTarget","target":"enemy_1"}
+        ]);
+        for advanced in [false, true] {
+            let key = if advanced {
+                "actions"
+            } else {
+                "preparationActions"
+            };
+            let mut scene = json!({"id":"scene","turns":[
+                {"id":"first",key:actions},
+                {"id":"second",key:[actions[1]]}
+            ]});
+            if advanced {
+                scene["controlActions"] = actions.clone();
+            }
+            let scenes = normalize_documents(vec![scene], advanced).unwrap();
+            let mut turn = scenes[0]["turns"][0].clone();
+            let original = turn[key][0].clone();
+            let edited_id = turn[key][1]["id"].clone();
+            assert_eq!(original["id"], "a");
+            assert_eq!(original["targetMemberId"], "support");
+            assert_ne!(edited_id, original["id"]);
+            assert_eq!(scenes[0]["turns"][1][key][0]["id"], "a");
+            if advanced {
+                let control = &scenes[0]["controlActions"];
+                assert_eq!(control[0]["id"], "a");
+                assert_ne!(control[1]["id"], control[0]["id"]);
+            }
+
+            for action in turn[key].as_array_mut().unwrap() {
+                if action["id"] == edited_id {
+                    action["target"] = json!("enemy_2");
+                }
+            }
+            let saved = mutate_document(
+                scenes,
+                advanced,
+                CommandEditorMutation::UpdateTurn { turn },
+                0,
+                0,
+            )
+            .unwrap();
+            let reopened = normalize_documents(saved.scenes, advanced).unwrap();
+            let restored = &reopened[0]["turns"][0][key];
+            assert_eq!(restored[0], original);
+            assert_eq!(restored[1]["id"], edited_id);
+            assert_eq!(restored[1]["target"], "enemy_2");
+        }
+    }
+
     #[test]
     fn grand_attack_strategies_survive_turn_edits_and_formation_shares() {
         let scenes =
@@ -339,6 +418,46 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn deleting_grand_turn_keeps_surviving_actions_members_and_command_codes() {
+        let scene = json!({
+            "id": "grand",
+            "controlActions": [{"type":"equipment","id":"control","skill":"skill_1"}],
+            "turns": [
+                {"id":"first", "actions":[{"type":"enemyTarget","id":"old","target":"enemy_1"}]},
+                {"id":"second","actions":[{
+                    "type":"equipment","id":"kept","skill":"skill_2","target":"servant_2",
+                    "targetMemberId":"support","targetServantId":444,"targetIsSupport":true
+                }],"grandCardStrategy":{"customRules":[{"id":"rule","slots":[{
+                    "kind":"command","color":"arts","commandCodeId":8400120,
+                    "memberId":"owned","servantId":444,"slotIndex":0,"isSupport":false
+                }]}]}},
+                {"id":"third","actions":[]}
+            ]
+        });
+        let scenes = normalize_documents(vec![scene], true).unwrap();
+        let original = &scenes[0];
+        let result = mutate_document(
+            scenes.clone(),
+            true,
+            CommandEditorMutation::DeleteTurn,
+            0,
+            0,
+        )
+        .unwrap();
+        assert_eq!(result.turn, 0);
+        let reopened = normalize_documents(result.scenes, true).unwrap();
+        assert_eq!(reopened[0]["controlActions"], original["controlActions"]);
+        assert_eq!(
+            reopened[0]["turns"],
+            json!([original["turns"][1], original["turns"][2]])
+        );
+        let stale = CommandEditorMutation::UpdateTurn {
+            turn: original["turns"][0].clone(),
+        };
+        assert!(mutate_document(reopened, true, stale, 0, 0).is_err());
+    }
+
     #[test]
     fn deletes_first_or_last_turn_and_preserves_other_configuration() {
         let first = normalize_documents(vec![], false).unwrap();

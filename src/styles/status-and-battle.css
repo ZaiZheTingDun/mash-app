@@ -29,6 +29,19 @@
   backdrop-filter: blur(16px);
 }
 
+.status-server-error {
+  position: fixed;
+  bottom: calc(28px + var(--space-2));
+  right: var(--space-3);
+  max-width: calc(100% - 2 * var(--space-3));
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--red-6);
+  border-radius: var(--radius-3);
+  background: var(--gray-1);
+  box-shadow: var(--shadow-3);
+  z-index: 9;
+}
+
 .operation-log-panel {
   position: fixed;
   left: 0;

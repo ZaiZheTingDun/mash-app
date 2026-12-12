@@ -1,6 +1,7 @@
 use super::target;
 use super::{
     find_root, read_shell_bytes, root_shell, run_adb, select_serial, shell_quote, AdbCommand,
+    SetupError,
 };
 use crate::device_operation::OperationCancellation;
 use crate::Server;
@@ -83,6 +84,7 @@ pub(crate) fn configure(
         &mut |args| run_adb(adb_path, args),
         cancellation,
     )
+    .map_err(SetupError::into_message)
 }
 
 fn parse_config(bytes: &[u8]) -> Result<Value, String> {
@@ -176,7 +178,7 @@ pub(super) fn configure_controlled_using(
     selected: Option<&str>,
     run: &mut AdbCommand<'_>,
     cancellation: &OperationCancellation,
-) -> Result<CaptureConfiguration, String> {
+) -> Result<CaptureConfiguration, SetupError> {
     if !target::matches_server(server, package) {
         return Err("客户端包名与服务器不匹配".into());
     }
@@ -341,15 +343,10 @@ echo MASH_CONFIG_RESTORED"#
         let restored = stopped
             && shell(&root_shell(root, &rollback))
                 .is_ok_and(|output| output.trim_ascii() == b"MASH_CONFIG_RESTORED");
-        if restored {
-            if !cancellation.is_cancelled() {
-                let _ = shell("am start -W -n com.reqable.android/.MainActivity");
-            }
-            return Err(format!("{error}，已恢复原配置"));
+        if restored && !cancellation.is_cancelled() {
+            let _ = shell("am start -W -n com.reqable.android/.MainActivity");
         }
-        return Err(format!(
-            "{error}；未能确认回滚，请检查 Reqable 配置，备份位置：{backup}"
-        ));
+        return Err(SetupError::configuration(error, restored, backup));
     }
     // The backup contains only settings, never captured requests or certificate keys.
     let _ = shell(&root_shell(root, &format!("rm -f {backup} {stage}")));

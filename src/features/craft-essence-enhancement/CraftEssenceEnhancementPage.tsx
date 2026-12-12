@@ -1,27 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
-import { Box, Flex } from "@radix-ui/themes";
+import { useCallback, useState } from "react";
+import { Box, Button, Flex } from "@radix-ui/themes";
 import { OptionCardRadioGroup } from "../../components/common/OptionCardRadioGroup";
 import { PageHeader } from "../../components/common/PageHeader";
 import { SectionHeading } from "../../components/common/SectionHeading";
 import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
-import { invoke, listen } from "../../tauri";
-import { isAutomationTerminal, type AutomationStatus } from "../../types/automation";
-
-interface CraftEssenceEnhancementEvent {
-  state: string;
-  status: AutomationStatus;
-  currentScreen: string;
-  message: string;
-}
+import { invoke } from "../../tauri";
+import type { CraftEssenceEnhancementMode } from "../../types/automation";
+import { usePageTask } from "../status/useWindowTasks";
 
 interface CraftEssenceEnhancementPageProps {
   onBack: () => void;
   onAutomationStart?: () => void;
   onLogEntry?: (message: string) => void;
 }
-
-type CraftEssenceEnhancementMode = "qpEfficient" | "fast";
 
 const SCREEN_LABELS: Record<string, string> = {
   CraftEssenceEnhancement: "礼装强化",
@@ -45,46 +37,31 @@ export function CraftEssenceEnhancementPage({
   onAutomationStart,
   onLogEntry,
 }: CraftEssenceEnhancementPageProps) {
-  const [running, setRunning] = useState(false);
-  const [mode, setMode] = useState<CraftEssenceEnhancementMode>("qpEfficient");
-  const [currentScreen, setCurrentScreen] = useState("");
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const unlisten = listen<CraftEssenceEnhancementEvent>(
-      "craft-essence-enhancement-automation-status",
-      (event) => {
-        const { currentScreen: nextScreen } = event.payload;
-        setCurrentScreen(nextScreen);
-        if (event.payload.status === "error") {
-          setError(event.payload.message);
-        }
-        if (isAutomationTerminal(event.payload)) {
-          setRunning(false);
-        }
-      }
-    );
-    return () => {
-      unlisten.then((dispose) => dispose());
-    };
-  }, []);
+  const { snapshot, readError, refresh, start, starting, busy, initiator } = usePageTask("craftEssence");
+  const activeMode = starting ? initiator : busy ? snapshot?.mode : undefined;
+  const [draftMode, setMode] = useState<CraftEssenceEnhancementMode>(activeMode ?? "qpEfficient");
+  const mode = activeMode ?? draftMode;
+  const [commandError, setCommandError] = useState("");
+  const running = starting || busy;
+  const currentScreen = !starting && snapshot?.currentScreen;
+  const error = readError ? `读取强化状态失败：${readError}` : commandError ||
+    (!starting && snapshot?.status === "error" ? snapshot.message : "");
 
   const handleStart = useCallback(() => {
-    setCurrentScreen("");
-    setError(null);
-    setRunning(true);
+    setCommandError("");
     onAutomationStart?.();
-    invoke("start_craft_essence_enhancement_automation", { mode }).catch((error) => {
-      const message = `启动失败: ${String(error)}`;
+    void start(() => invoke("start_craft_essence_enhancement_automation", { mode }), mode).catch((reason) => {
+      const message = `启动失败: ${String(reason)}`;
       onLogEntry?.(message);
-      setError(message);
-      setRunning(false);
+      setCommandError(message);
     });
-  }, [mode, onAutomationStart, onLogEntry]);
+  }, [mode, onAutomationStart, onLogEntry, start]);
 
   const handleStop = useCallback(() => {
-    invoke("stop_craft_essence_enhancement_automation").catch(console.error);
-  }, []);
+    setCommandError("");
+    void invoke("stop_craft_essence_enhancement_automation").then(refresh)
+      .catch(reason => setCommandError(`停止失败：${String(reason)}`));
+  }, [refresh]);
 
   return (
     <main className="main-content-inner workspace-page battle-page craft-essence-enhancement-page" aria-label="强化概念礼装">
@@ -131,6 +108,7 @@ export function CraftEssenceEnhancementPage({
         <FooterNote className="task-status" role={error ? "alert" : "status"}>
           {error || `当前页面：${currentScreen ? SCREEN_LABELS[currentScreen] ?? currentScreen : running ? "正在识别…" : "等待启动"}`}
         </FooterNote>
+        {readError && <Button variant="soft" onClick={refresh}>重新读取</Button>}
         <TaskActionButton label={running ? "停止" : "开始制作丸子"} running={running} onClick={running ? handleStop : handleStart} />
       </Flex>
     </main>

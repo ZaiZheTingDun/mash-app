@@ -70,6 +70,92 @@ describe("ProjectBar", () => {
     };
   }
 
+  it("refreshes recent shortcuts on open, with the current name and selection", async () => {
+    const user = userEvent.setup();
+    const projects = [makeProject("p1", "项目甲"), makeProject("p2", "项目乙")];
+    const { props, rerender } = renderProjectBar({ projects });
+    vi.mocked(invoke).mockResolvedValueOnce({ limit: 5, projectIds: ["p2", "p1"] });
+    await user.click(screen.getByRole("button", { name: /项目甲/ }));
+    const recent = await screen.findByRole("group", { name: "最近使用" });
+    expect(screen.getAllByRole("group")[0]).toBe(recent);
+    expect(within(recent).getByRole("button", { name: /项目甲/ })).toHaveAttribute("aria-current", "true");
+    const toggle = within(recent).getByRole("button", { name: /最近使用/ });
+    await user.click(toggle);
+    expect(within(recent).queryByText("项目乙")).toBeNull();
+    await user.click(toggle);
+    await user.click(within(recent).getByText("项目乙"));
+    expect(props.onProjectSelect).toHaveBeenCalledWith("p2");
+    expect(screen.queryByRole("textbox", { name: "搜索队伍" })).toBeNull();
+
+    rerender(<ProjectBar {...props} activeProjectId="p2" projects={[projects[0], makeProject("p2", "改名乙")]} />);
+    vi.mocked(invoke).mockResolvedValueOnce({ limit: 1, projectIds: ["p2"] });
+    await user.click(screen.getByRole("button", { name: /改名乙/ }));
+    const refreshed = await screen.findByRole("group", { name: "最近使用" });
+    expect(within(refreshed).queryByText("项目甲")).toBeNull();
+    expect(within(refreshed).getByRole("button", { name: /改名乙/ })).toHaveAttribute("aria-current", "true");
+  });
+
+  it("keeps recent shortcuts out of search, manual order and group management", async () => {
+    const user = userEvent.setup();
+    renderProjectBar({
+      projects: [makeProject("p1", "项目甲"), makeProject("p2", "项目乙")],
+      projectCatalog: { schemaVersion: 1, groups: [], ungroupedProjectIds: ["p2", "p1"] },
+    });
+    vi.mocked(invoke).mockResolvedValueOnce({ limit: 5, projectIds: ["p1", "p2"] });
+    await user.click(screen.getByRole("button", { name: /项目甲/ }));
+    const recent = await screen.findByRole("group", { name: "最近使用" });
+    const names = (group: HTMLElement) => within(group).getAllByText(/项目[甲乙]/).map((el) => el.textContent);
+    expect(names(recent)).toEqual(["项目甲", "项目乙"]);
+    expect(names(screen.getByRole("group", { name: "未分组" }))).toEqual(["项目乙", "项目甲"]);
+    const search = screen.getByRole("textbox", { name: "搜索队伍" });
+    await user.type(search, "乙");
+    expect(screen.queryByText("最近使用")).toBeNull();
+    expect(screen.getAllByText("项目乙")).toHaveLength(1);
+    await user.clear(search);
+    expect(screen.getByText("最近使用")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /管理所有队伍/ }));
+    const dialog = await screen.findByRole("dialog", { name: "管理所有队伍" });
+    expect(within(dialog).queryByText("最近使用")).toBeNull();
+    expect(names(dialog)).toEqual(["项目乙", "项目甲"]);
+  });
+
+  it("ignores the previous opening's late history after reopening the same picker", async () => {
+    const user = userEvent.setup();
+    renderProjectBar({ projects: [makeProject("p1", "项目甲"), makeProject("p2", "项目乙")] });
+    const trigger = screen.getByRole("button", { name: /项目甲/ });
+    let resolve!: (value: unknown) => void;
+    vi.mocked(invoke).mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    await user.click(trigger);
+    await user.keyboard("{Escape}");
+    vi.mocked(invoke).mockResolvedValueOnce({ limit: 1, projectIds: ["p2"] });
+    await user.click(trigger);
+    expect(await screen.findByRole("group", { name: "最近使用" })).toHaveTextContent("项目乙");
+    await act(async () => resolve({ limit: 1, projectIds: ["p1"] }));
+    const recent = screen.getByRole("group", { name: "最近使用" });
+    expect(recent).toHaveTextContent("项目乙");
+    expect(recent).not.toHaveTextContent("项目甲");
+  });
+
+  it("ignores a delayed response from a closed profile and keeps the picker usable on read failure", async () => {
+    const user = userEvent.setup();
+    const first = renderProjectBar();
+    let resolve!: (value: unknown) => void;
+    vi.mocked(invoke).mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    await user.click(screen.getByRole("button", { name: /项目甲/ }));
+    first.unmount();
+    const { props } = renderProjectBar({ projects: [makeProject("p1", "账号乙")] });
+    vi.mocked(invoke).mockResolvedValueOnce({ limit: 5, projectIds: [] });
+    await user.click(screen.getByRole("button", { name: /账号乙/ }));
+    await act(async () => resolve({ limit: 5, projectIds: ["p1"] }));
+    expect(screen.queryByText("最近使用")).toBeNull();
+    await user.keyboard("{Escape}");
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("读取失败"));
+    await user.click(screen.getByRole("button", { name: /账号乙/ }));
+    expect(screen.queryByText("最近使用")).toBeNull();
+    await user.click(screen.getByText("账号乙"));
+    expect(props.onProjectSelect).toHaveBeenCalledWith("p1");
+  });
+
   it("renders the active project name in the trigger pill", () => {
     const projects = [makeProject("p1", "项目甲"), makeProject("p2", "项目乙")];
     renderProjectBar({ projects, activeProjectId: "p2" });

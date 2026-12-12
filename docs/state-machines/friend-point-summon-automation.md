@@ -1,6 +1,6 @@
 # 友情点召唤
 
-仅支持国服，由 [friend_point_summon_runner.rs](../../src-tauri/src/friend_point_summon_runner.rs) 独立执行，启动命令位于 [automation/friend_point.rs](../../src-tauri/src/commands/automation/friend_point.rs)。生命周期、设备互斥和模板错误处理见[公共约定](README.md)。
+仅支持国服，由 [friend_point_summon_runner/mod.rs](../../src-tauri/src/friend_point_summon_runner/mod.rs) 独立执行，启动命令位于 [automation/friend_point.rs](../../src-tauri/src/commands/automation/friend_point.rs)。生命周期、设备互斥和模板错误处理见[公共约定](README.md)。
 
 ## 状态转换
 
@@ -75,7 +75,7 @@ stateDiagram-v2
 
 ### 灵基变还
 
-[库存识别](../../sidecar/cv-code/mash_cv/friend_inventory.py)通过 `read_friend_inventory` 从同一帧返回按钮、筛选和警告状态。模板位于国服 `summon_friends_point/inventory_*.png`。弹窗居中，HUD 锚定两侧，按画面高度缩放。
+[库存识别](../../sidecar/cv-code/mash_cv/detection/friend_inventory.py)通过 `read_friend_inventory` 从同一帧返回按钮、筛选和警告状态。模板位于国服 `summon_friends_point/inventory_*.png`。弹窗居中，HUD 锚定两侧，按画面高度缩放。
 
 1. 进入变还时，标题可能比从者页签、选择对象和筛选按钮先出现。遇到 `otherTab` 或 `unknown` 时只等待后续帧，沿用最多 15 次、间隔 300 毫秒的轮询，超时仍无法确认则停止并提示检查。确认从者页处于选择对象模式、计数为 0/999 且决定按钮未激活后才开始筛选。16:9 和宽屏布局的「决定」高度不同，亮度采样跟随实际匹配位置。有事先选好的卡时保留原选择并停止。
 2. 每批重新初始化筛选，核对星级、职阶和种类。出售从者（`sellServants`）仅选 ★1–3 剑弓枪骑术杀狂，狗粮（`emberStars`）只选指定的 ★2–5 经验值卡，不限职阶。芙芙不选。按游戏允许选择的卡批量操作，不解锁、不保留最后一张。筛选会留在游戏中。
@@ -90,6 +90,6 @@ stateDiagram-v2
 
 ## 事件与回归
 
-`friend-point-summon-automation-status` 包含 `status`、`currentScreen`、`message`、`completedBatches` 和 `summonedCount`，计数由 Rust 维护。
+`friend-point-summon-automation-status` 包含 `status`、`currentScreen`、`message`、`completedBatches` 和 `summonedCount`，计数由 Rust 维护。账号窗口统一接收任务事件并写入操作日志。任务运行期间，从抓包页返回时仍显示本次启动的批次、出售选项和搓丸子策略，不会重新启动任务。
 
-[离线测试](../../sidecar/cv-code/tests/test_friend_point_summon.py)覆盖常规 / 限时池、1080p / 720p 缩放、压缩、余额与日期变化，以及标题替换和弹窗遮挡等负例。尚未覆盖所有卡池布局；特征不稳定时停止并调整采样区域。
+[离线测试](../../sidecar/cv-code/tests/detection/test_friend_point_summon.py)覆盖常规 / 限时池、1080p / 720p 缩放、压缩、余额与日期变化，以及标题替换和弹窗遮挡等负例。尚未覆盖所有卡池布局；特征不稳定时停止并调整采样区域。

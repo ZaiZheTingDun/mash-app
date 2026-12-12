@@ -3,12 +3,12 @@ import { Button, Flex, Select, Text, TextField } from "@radix-ui/themes";
 import { MinusIcon, PlusIcon } from "@radix-ui/react-icons";
 import { DiamondSwitch } from "../../components/common/DiamondSwitch";
 import { SettingsRow } from "../settings/SettingsRow";
-import type { Project } from "../../types/project";
+import type { Project, ProjectPatch } from "../../types/project";
 import type { ProjectRecognitionSettings, SupportClassFilterMode } from "../../types/recognition";
 
 interface ProjectRunSettingsProps {
   project: Project | null;
-  onUpdateProject: (project: Project) => Promise<void>;
+  onUpdateProject: (projectId: string, patch: ProjectPatch) => Promise<void>;
 }
 
 export function ProjectRunSettings({ project, onUpdateProject }: ProjectRunSettingsProps) {
@@ -23,10 +23,7 @@ export function ProjectRunSettings({ project, onUpdateProject }: ProjectRunSetti
     setSaving(true);
     setError(null);
     try {
-      await onUpdateProject({
-        ...project,
-        recognitionSettings: { ...project.recognitionSettings, ...patch },
-      });
+      await onUpdateProject(project.id, { recognitionSettings: patch });
     } catch (err) {
       setError(String(err));
     } finally {
