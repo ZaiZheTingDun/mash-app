@@ -1,3 +1,5 @@
+import mash_cv.core.geometry as cv_geometry
+import mash_cv.digit_regions as cv_digit_regions
 import os
 import cv2
 import pytest
@@ -210,8 +212,8 @@ class TestFindNoblePhantasms:
 
         img = _make_bgr_image(320, 160, bgr=(0, 0, 0))
         gauge = {"x": 0.20, "y": 0.35, "w": 0.30, "h": 0.30}
-        hundreds = _cv_module._child_norm_rect(
-            gauge, _cv_module.DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS[0]
+        hundreds = cv_geometry._child_norm_rect(
+            gauge, cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS[0]
         )
         h, w = img.shape[:2]
         x = int(round(hundreds["x"] * w))
@@ -240,8 +242,8 @@ class TestFindNoblePhantasms:
 
         img = _make_bgr_image(320, 160, bgr=(0, 0, 0))
         gauge = {"x": 0.20, "y": 0.35, "w": 0.30, "h": 0.30}
-        hundreds = _cv_module._child_norm_rect(
-            gauge, _cv_module.DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS[0]
+        hundreds = cv_geometry._child_norm_rect(
+            gauge, cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS[0]
         )
         h, w = img.shape[:2]
         x = int(round(hundreds["x"] * w))
@@ -265,8 +267,8 @@ class TestFindNoblePhantasms:
 
         img = _make_bgr_image(320, 160, bgr=(0, 0, 0))
         gauge = {"x": 0.20, "y": 0.35, "w": 0.30, "h": 0.30}
-        hundreds = _cv_module._child_norm_rect(
-            gauge, _cv_module.DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS[0]
+        hundreds = cv_geometry._child_norm_rect(
+            gauge, cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS[0]
         )
         monkeypatch.setattr(
             _cv_module, "_np_gauge_digit_slot_visible", lambda _img, _region: True

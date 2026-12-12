@@ -70,7 +70,7 @@ _PROD_CN_TEMPLATES_DIR = os.path.normpath(
 
 
 def _load_cn_support_templates(cv_session):
-    from mash_cv import cv
+
 
     cv_session.store.load_templates(
         os.path.join(_REPO_ROOT, "src-tauri/resources/servers/shared/templates"),

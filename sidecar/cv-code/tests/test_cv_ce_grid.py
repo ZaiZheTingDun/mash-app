@@ -1,8 +1,12 @@
+import mash_cv.core.sampling as cv_sampling
+import mash_cv.detection.elements as cv_elements
+import mash_cv.enhancement.craft_essence as cv_craft_essence
+import mash_cv.enhancement.grid as cv_grid
 import os
 import cv2
 import numpy as np
 import pytest
-from mash_cv import cv as mash_cv
+
 from .cv_helpers import (
     _REPO_ROOT,
     _TEST_SCREENSHOTS_DIR,
@@ -33,17 +37,17 @@ def test_craft_essence_target_list_with_existing_target_is_not_material_list(cv_
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture("enhancement_ce_select_ce_with_existing_target.png")
 
-    assert mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "button_enhancement_ce_select_ce_mark",
     )["found"]
-    assert not mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    assert not cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "button_enhancement_ce_clean_all_select",
     )["found"]
-    assert not mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    assert not cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "button_enhancement_ce_clean_all_select_ready",
@@ -134,7 +138,7 @@ def test_craft_essence_enhancement_templates_respect_reference_width(cv_session,
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img, "CraftEssenceEnhancement", element
     )
 
@@ -143,7 +147,7 @@ def test_craft_essence_enhancement_templates_respect_reference_width(cv_session,
         # classify_enhancement_button). Keep the direct 1080p baseline strict.
         region = {"x": 0.8, "y": 0.87, "w": 0.19, "h": 0.12}
         assert result["score"] >= 0.90
-        assert mash_cv._read_region_luma(img, region)["meanLuma"] >= 145
+        assert cv_sampling._read_region_luma(img, region)["meanLuma"] >= 145
     else:
         assert result["found"], (fixture, element, width, result)
 
@@ -163,7 +167,7 @@ def test_craft_essence_recommend_dialog_probe_rejects_other_states(cv_session, f
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "dialog_enhancement_ce_recommend_material",
@@ -179,7 +183,7 @@ def test_craft_essence_scroll_end_probe_rejects_top_of_list(cv_session, width):
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "element_enhancement_ce_scroll_end",
@@ -195,7 +199,7 @@ def test_craft_essence_scroll_end_probe_recognizes_captured_bottom_of_list(cv_se
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img, "CraftEssenceEnhancement", "element_enhancement_ce_scroll_end",
     )
     assert result["found"], result
@@ -217,7 +221,7 @@ def test_craft_essence_filter_scrollbar_probe_distinguishes_top_position(cv_sess
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "scroll_bar_enhancement_filter",
@@ -248,7 +252,7 @@ def test_craft_essence_enhancement_cycle_probes_reject_other_states(cv_session,
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img,
         "CraftEssenceEnhancement",
         element,
@@ -282,12 +286,12 @@ def test_craft_essence_enhanced_material_warning_probe_is_strict(cv_session,
             normal, (width, int(normal.shape[0] * width / normal.shape[1]))
         )
 
-    warning_result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    warning_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         warning,
         "CraftEssenceEnhancement",
         "dialog_enhancement_ce_enhanced_material_warning",
     )
-    normal_result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    normal_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         normal,
         "CraftEssenceEnhancement",
         "dialog_enhancement_ce_enhanced_material_warning",
@@ -315,12 +319,12 @@ def test_craft_essence_lock_mode_probe_is_strict(cv_session, width, normal_fixtu
         active = cv2.resize(active, (width, height))
         normal = cv2.resize(normal, (width, height))
 
-    active_result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    active_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         active,
         "CraftEssenceEnhancement",
         "button_enhancement_ce_lock_mode_active",
     )
-    normal_result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    normal_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         normal,
         "CraftEssenceEnhancement",
         "button_enhancement_ce_lock_mode_active",
@@ -339,7 +343,7 @@ def test_craft_essence_success_result_is_not_ready(cv_session, width):
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "button_enhancement_ready",
@@ -366,11 +370,11 @@ def test_craft_essence_enhancement_button_luma_separates_ready_state(cv_session,
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = mash_cv._read_region_luma(
+    result = cv_sampling._read_region_luma(
         img,
         {"x": 0.8, "y": 0.87, "w": 0.19, "h": 0.12},
     )
-    button = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    button = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "button_enhancement_ready",
@@ -391,7 +395,7 @@ def test_craft_essence_success_result_has_no_enhancement_button_shape(cv_session
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    button = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    button = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img,
         "CraftEssenceEnhancement",
         "button_enhancement_ready",
@@ -407,12 +411,12 @@ def test_craft_essence_filter_toggle_scores_pin_target_states(cv_session):
 
     for rarity, target in expected.items():
         opposite = "off" if target == "on" else "on"
-        target_result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+        target_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
             img,
             "CraftEssenceEnhancement",
             f"rarity_{rarity}_filter_{target}",
         )
-        opposite_result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+        opposite_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
             img,
             "CraftEssenceEnhancement",
             f"rarity_{rarity}_filter_{opposite}",
@@ -436,7 +440,7 @@ def test_craft_essence_filter_toggle_luma_separates_blue_and_white_states(width)
     }
 
     for rarity, is_on in expected.items():
-        result = mash_cv._read_region_luma(img, regions[rarity])
+        result = cv_sampling._read_region_luma(img, regions[rarity])
         assert result["ok"] is True
         if is_on:
             assert result["meanLuma"] >= 180.0
@@ -460,7 +464,7 @@ def test_craft_essence_recommend_material_filters_use_expected_states(width):
     }
 
     for label, (is_on, region) in expected.items():
-        result = mash_cv._read_region_luma(img, region)
+        result = cv_sampling._read_region_luma(img, region)
         assert result["ok"] is True, label
         if is_on:
             assert result["meanLuma"] >= 180.0, (label, result)
@@ -478,7 +482,7 @@ def test_craft_essence_recommend_auto_config_saturation_separates_states(width):
         )
         if width != img.shape[1]:
             img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
-        results[state] = mash_cv._read_region_luma(img, region)
+        results[state] = cv_sampling._read_region_luma(img, region)
 
     assert results["off"]["meanSaturation"] <= 70.0
     assert results["on"]["meanSaturation"] >= 110.0
@@ -496,7 +500,7 @@ def test_craft_essence_main_without_materials_is_not_ready(cv_session, width, fi
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
     results = {
-        element: mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+        element: cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
             img, "CraftEssenceEnhancement", element
         )
         for element in (
@@ -522,7 +526,7 @@ def test_find_item_grid_returns_first_craft_essence_cell(cv_session, width):
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = mash_cv._find_item_grid(cv_session.store,
+    result = cv_grid._find_item_grid(cv_session.store,
         img,
         {
             "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",
@@ -554,7 +558,7 @@ def test_find_item_grid_returns_first_craft_essence_cell(cv_session, width):
     ),
 )
 def test_parse_ce_level_text_is_limited_to_known_strategy_caps(text, expected):
-    assert mash_cv._parse_ce_level_text(text) == expected
+    assert cv_craft_essence._parse_ce_level_text(text) == expected
 
 
 @pytest.mark.parametrize(
@@ -582,7 +586,7 @@ def test_parse_ce_level_text_is_limited_to_known_strategy_caps(text, expected):
     ),
 )
 def test_parse_ce_main_level_text_only_accepts_strategy_target_caps(text, expected):
-    assert mash_cv._parse_ce_main_level_text(text) == expected
+    assert cv_craft_essence._parse_ce_main_level_text(text) == expected
 
 
 @pytest.mark.parametrize(
@@ -603,12 +607,12 @@ def test_parse_ce_main_level_text_only_accepts_strategy_target_caps(text, expect
     ),
 )
 def test_parse_ce_main_cap_only_requires_unique_exact_token(text, expected):
-    assert mash_cv._parse_ce_main_cap_only_text(text) == expected
+    assert cv_craft_essence._parse_ce_main_cap_only_text(text) == expected
 
 
 def test_read_craft_essence_main_reads_non_five_star_target(cv_session):
     img = _ce_enhancement_fixture("enhancement_ce_main_selected_not_ready.png")
-    result = mash_cv._read_craft_essence_main_target(cv_session.ocr_service, img)
+    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service, img)
 
     assert result["found"] is True
     assert result["level"] == 32
@@ -617,7 +621,7 @@ def test_read_craft_essence_main_reads_non_five_star_target(cv_session):
 
 def test_read_craft_essence_main_reads_one_star_base(cv_session, monkeypatch):
     monkeypatch.setattr(
-        mash_cv,
+        cv_craft_essence,
         "_ocr_region",
         lambda _ocr_service, _img, _region, **_kwargs: {
             "fragments": [{"text": "等级1/10", "ocrConfidence": 0.99}],
@@ -625,7 +629,7 @@ def test_read_craft_essence_main_reads_one_star_base(cv_session, monkeypatch):
         },
     )
 
-    result = mash_cv._read_craft_essence_main_target(cv_session.ocr_service,
+    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
         np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
@@ -636,7 +640,7 @@ def test_read_craft_essence_main_reads_one_star_base(cv_session, monkeypatch):
 
 def test_read_craft_essence_main_recovers_split_repeated_level_ocr(cv_session, monkeypatch):
     monkeypatch.setattr(
-        mash_cv,
+        cv_craft_essence,
         "_ocr_region",
         lambda _ocr_service, _img, _region, **_kwargs: {
             "fragments": [
@@ -647,7 +651,7 @@ def test_read_craft_essence_main_recovers_split_repeated_level_ocr(cv_session, m
         },
     )
 
-    result = mash_cv._read_craft_essence_main_target(cv_session.ocr_service,
+    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
         np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
@@ -669,9 +673,9 @@ def test_read_craft_essence_main_retries_incomplete_ocr_with_upscale(cv_session,
             "fullText": text,
         }
 
-    monkeypatch.setattr(mash_cv, "_ocr_region", fake_ocr)
+    monkeypatch.setattr(cv_craft_essence, "_ocr_region", fake_ocr)
 
-    result = mash_cv._read_craft_essence_main_target(cv_session.ocr_service,
+    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
         np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
@@ -693,9 +697,9 @@ def test_read_craft_essence_main_reports_cap_from_incomplete_upscaled_reads(cv_s
             "fullText": "120",
         }
 
-    monkeypatch.setattr(mash_cv, "_ocr_region", fake_ocr)
+    monkeypatch.setattr(cv_craft_essence, "_ocr_region", fake_ocr)
 
-    result = mash_cv._read_craft_essence_main_target(cv_session.ocr_service,
+    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
         np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
@@ -710,7 +714,7 @@ def test_read_craft_essence_main_reports_cap_from_split_ocr_tokens(cv_session,
     monkeypatch,
 ):
     monkeypatch.setattr(
-        mash_cv,
+        cv_craft_essence,
         "_ocr_region",
         lambda _ocr_service, _img, _region, **_kwargs: {
             "fragments": [
@@ -721,7 +725,7 @@ def test_read_craft_essence_main_reports_cap_from_split_ocr_tokens(cv_session,
         },
     )
 
-    result = mash_cv._read_craft_essence_main_target(cv_session.ocr_service,
+    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
         np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
@@ -741,9 +745,9 @@ def test_read_craft_essence_main_rejects_ambiguous_cap_only_evidence(cv_session,
             "fullText": text,
         }
 
-    monkeypatch.setattr(mash_cv, "_ocr_region", fake_ocr)
+    monkeypatch.setattr(cv_craft_essence, "_ocr_region", fake_ocr)
 
-    result = mash_cv._read_craft_essence_main_target(cv_session.ocr_service,
+    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
         np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
@@ -754,7 +758,7 @@ def test_read_craft_essence_main_rejects_ambiguous_cap_only_evidence(cv_session,
 
 def test_read_craft_essence_main_rejects_unknown_cap(cv_session, monkeypatch):
     monkeypatch.setattr(
-        mash_cv,
+        cv_craft_essence,
         "_ocr_region",
         lambda _ocr_service, _img, _region, **_kwargs: {
             "fragments": [{"text": "等级1/99", "ocrConfidence": 0.99}],
@@ -762,7 +766,7 @@ def test_read_craft_essence_main_rejects_unknown_cap(cv_session, monkeypatch):
         },
     )
 
-    result = mash_cv._read_craft_essence_main_target(cv_session.ocr_service,
+    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
         np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
@@ -775,7 +779,7 @@ def test_read_craft_essence_grid_reads_level_breaks_lock_and_art(cv_session):
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture("enhancement_ce_inventory_strategy.png")
 
-    result = mash_cv._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
+    result = cv_craft_essence._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
         img,
         {
             "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",
@@ -822,10 +826,10 @@ def test_recognize_ce_cell_levels_reads_whole_labels_at_2560px(cv_session):
         "anchorTemplateReferenceWidth": 1920,
         "region": {"x": 0.055, "y": 0.251, "w": 0.755, "h": 0.747},
     }
-    grid = mash_cv._find_item_grid(cv_session.store, img, cmd)
+    grid = cv_grid._find_item_grid(cv_session.store, img, cmd)
     cells = grid["gridCells"]
     img = cv2.resize(img, (2560, 1440))
-    levels = mash_cv._recognize_ce_cell_levels(cv_session.ocr_service, img, cells)
+    levels = cv_craft_essence._recognize_ce_cell_levels(cv_session.ocr_service, img, cells)
     assert len(levels) == 21
     assert [levels[index][0] for index in range(11)] == (
         [(44, 50)] + [(11, 55)] * 2 + [(9, 55)] * 3 + [(6, 50)] * 5
@@ -853,7 +857,7 @@ def test_recognize_ce_cell_levels_requires_complete_confident_known_levels(cv_se
 
     monkeypatch.setattr(cv_session.ocr_service, "get_ocr", FakeOCR)
     cells = [{"region": {"x": 0.1, "y": 0.2, "w": 0.1, "h": 0.2}}] * len(reads)
-    assert mash_cv._recognize_ce_cell_levels(cv_session.ocr_service,
+    assert cv_craft_essence._recognize_ce_cell_levels(cv_session.ocr_service,
         np.zeros((1080, 1920, 3), dtype=np.uint8), cells
     ) == {
         0: ((11, 55), 0.99, "级11/55"),
@@ -871,7 +875,7 @@ def test_recognize_ce_cell_levels_preserves_detector_fallback(cv_session, monkey
 
     monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: None if mode == "missing" else FakeOCR())
     cells = [{"region": {"x": 0.1, "y": 0.2, "w": 0.1, "h": 0.2}}]
-    assert mash_cv._recognize_ce_cell_levels(cv_session.ocr_service,
+    assert cv_craft_essence._recognize_ce_cell_levels(cv_session.ocr_service,
         np.zeros((1080, 1920, 3), dtype=np.uint8), cells
     ) == {}
 
@@ -880,7 +884,7 @@ def test_read_craft_essence_material_grid_never_marks_unlocked_food_as_locked(cv
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture("enhancement_ce_select_exp.png")
 
-    result = mash_cv._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
+    result = cv_craft_essence._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
         img,
         {
             "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",
@@ -902,7 +906,7 @@ def test_read_craft_essence_grid_drops_extrapolated_empty_bottom_slots(cv_sessio
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture("enhancement_ce_inventory_bottom_sparse.png")
 
-    result = mash_cv._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
+    result = cv_craft_essence._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
         img,
         {
             "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",
@@ -931,7 +935,7 @@ def test_read_craft_essence_material_grid_marks_only_same_target_food(cv_session
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture("enhancement_ce_material_same_target_markers.png")
 
-    result = mash_cv._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
+    result = cv_craft_essence._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
         img,
         {
             "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",
@@ -975,7 +979,7 @@ def test_read_craft_essence_grid_rejects_yellow_art_without_same_target_text(cv_
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture(fixture)
 
-    result = mash_cv._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
+    result = cv_craft_essence._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
         img,
         {
             "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",
@@ -1004,7 +1008,7 @@ def test_read_craft_essence_grid_drops_clipped_rows_during_scroll(cv_session, fi
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture(fixture)
 
-    result = mash_cv._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
+    result = cv_craft_essence._read_craft_essence_grid(cv_session.ocr_service, cv_session.store,
         img,
         {
             "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",

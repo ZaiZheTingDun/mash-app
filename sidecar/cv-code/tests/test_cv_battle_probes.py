@@ -1,3 +1,4 @@
+import mash_cv.detection.elements as cv_elements
 from pathlib import Path
 import cv2
 import pytest
@@ -82,12 +83,12 @@ def test_order_change_selection_probe_matches_current_jp_capture(width):
     ("jp_skill_target_896.png", False, True),
 ])
 def test_jp_actionable_battle_hud_respects_overlays(cv_session, filename, attack, target):
-    from mash_cv import cv
+
 
     shared = Path(_REPO_ROOT) / "src-tauri/resources/servers/shared"
     cv_session.store.load_templates(str(shared / "templates"), key_prefix="shared")
     cv_session.settings.load_config(str(shared / "cv.json"))
     img = cv2.imread(str(Path(_TEST_SCREENSHOTS_DIR).parent / "stream" / filename))
-    assert cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "battle_action_menu")["found"]
-    assert cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "attack_button")["found"] is attack
-    assert cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "skill_target_close_button")["found"] is target
+    assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "battle_action_menu")["found"]
+    assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "attack_button")["found"] is attack
+    assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "skill_target_close_button")["found"] is target

@@ -1,3 +1,5 @@
+import mash_cv.core.resampling as cv_resampling
+import mash_cv.digit_regions as cv_digit_regions
 from mash_cv.core import digits as digit_settings
 from pathlib import Path
 
@@ -30,7 +32,6 @@ def np_templates(cv_session):
     yield
     cv_session.store.templates.clear()
     cv_session.store.template_dirs.clear()
-
 
 
 def test_complete_np_regions_add_a_narrow_right_margin_without_moving_digit_slots():
@@ -142,7 +143,7 @@ def test_sequence_np_shadow_stops_on_full_number_disagreement(cv_session, monkey
     )
     result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
         image,
-        list(mash_cv.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
+        list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
         include_sequence_recognition=True,
     )
     assert result["slots"] == []
@@ -162,7 +163,7 @@ def test_sequence_np_enabled_does_not_accept_blank_output(cv_session, monkeypatc
     )
     result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
         image,
-        list(mash_cv.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
+        list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
         include_sequence_recognition=True,
     )
     assert len(result["slots"]) == 3
@@ -180,7 +181,7 @@ def test_sequence_np_enabled_rejects_out_of_range_value(cv_session, monkeypatch,
     )
     result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
         image,
-        list(mash_cv.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
+        list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
         include_sequence_recognition=True,
     )
     assert all(slot["gaugeHundredsVisible"] is None for slot in result["slots"])
@@ -193,7 +194,7 @@ def test_sequence_np_enabled_uses_complete_model_number(cv_session, monkeypatch,
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "enabled")
     result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
         image,
-        list(mash_cv.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
+        list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS),
         include_sequence_recognition=True,
     )
     assert [slot["gaugeSequenceValue"] for slot in result["slots"]] == [
@@ -277,7 +278,7 @@ def test_sequence_np_does_not_run_on_attack_card_read(cv_session, monkeypatch, n
         lambda _image, _region: (_ for _ in ()).throw(AssertionError("should not infer")),
     )
     result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
-        image, list(mash_cv.DEFAULT_NP_GAUGE_DIGIT_REGIONS)
+        image, list(cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS)
     )
     assert len(result["slots"]) == 3
 
@@ -311,7 +312,7 @@ def test_np_gauge_digits_align_with_full_frame_reference(size):
     frame = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
     reference = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_CUBIC)
     for region in BATTLE_SEQUENCE_REGIONS["np_gauge"]:
-        digits = mash_cv._crop_aligned_reference_region(frame, region)
+        digits = cv_resampling._crop_aligned_reference_region(frame, region)
         x, y = round(region["x"] * 1920), round(region["y"] * 1080)
         right = round((region["x"] + region["w"]) * 1920)
         bottom = round((region["y"] + region["h"]) * 1080)

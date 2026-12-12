@@ -1,4 +1,6 @@
 """Battle recognition on frames captured from the Traditional Chinese client."""
+import mash_cv.detection.elements as cv_elements
+import mash_cv.detection.screen as cv_screen
 
 from pathlib import Path
 
@@ -48,7 +50,7 @@ def test_taiwan_screen_routing(cv_session, frame, screen, width):
     assert image is not None
     if width != image.shape[1]:
         image = cv2.resize(image, (width, width * 9 // 16), interpolation=cv2.INTER_CUBIC)
-    assert cv._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == screen
+    assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == screen
 
 
 @pytest.mark.parametrize("width", [1280, 1600, 1920, 2560])
@@ -57,7 +59,7 @@ def test_taiwan_friend_request_action_finds_the_apply_button(cv_session, width):
     assert image is not None
     if width != image.shape[1]:
         image = cv2.resize(image, (width, width * 9 // 16), interpolation=cv2.INTER_CUBIC)
-    button = cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "BattleResultFriendRequest", "friend_request")
+    button = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "BattleResultFriendRequest", "friend_request")
     assert button["found"]
     assert 0.70 < button["x"] < 0.79
     assert 0.82 < button["y"] < 0.89

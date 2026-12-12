@@ -1,8 +1,11 @@
+import mash_cv.core.geometry as cv_geometry
+import mash_cv.core.matching as cv_matching
+import mash_cv.detection.elements as cv_elements
 import os
 import cv2
 import pytest
 from mash_cv import cv as mash_cv
-from mash_cv.cv import TemplateLoadError
+from mash_cv.core.templates import TemplateLoadError
 from .cv_helpers import (
     _PROD_CN_TEMPLATES_DIR,
     _PROD_SERVANTS_DIR,
@@ -37,7 +40,7 @@ def test_command_card_stun_templates_mark_only_the_matching_slot(cv_session, tem
     cv_session.store.load_templates(_PROD_TEMPLATES_DIR, append=True)
     width, height = size
     img = _make_bgr_image(width, height)
-    slot_px = mash_cv._slot_to_pixels(
+    slot_px = cv_geometry._slot_to_pixels(
         mash_cv.DEFAULT_COMMAND_CARD_SLOTS[2], width, height
     )
     bbox = cv_module._command_card_stun_region_bbox(slot_px, width, height)
@@ -45,7 +48,7 @@ def test_command_card_stun_templates_mark_only_the_matching_slot(cv_session, tem
     tmpl = cv_session.store.scale_static_template_for_image(
         cv_session.store.templates[template_key], img, template_key
     )
-    template_scale = cv_module.COMMAND_CARD_STATUS_TEMPLATE_SCALES.get(
+    template_scale = cv_matching.COMMAND_CARD_STATUS_TEMPLATE_SCALES.get(
         template_key, 1.0
     )
     if template_scale != 1.0:
@@ -179,10 +182,10 @@ def test_cn_stun_template_marks_the_stunned_card_not_the_sleep_template(cv_sessi
 
     height, width = img.shape[:2]
     slot = 1  # C2 in the screenshot, displaying the yellow stun marker.
-    slot_px = mash_cv._slot_to_pixels(
+    slot_px = cv_geometry._slot_to_pixels(
         mash_cv.DEFAULT_COMMAND_CARD_SLOTS[slot], width, height
     )
-    region = cv_module._norm_rect_from_pixels(
+    region = cv_geometry._norm_rect_from_pixels(
         cv_module._command_card_stun_region_bbox(
             slot_px,
             width,
@@ -200,7 +203,7 @@ def test_cn_stun_template_marks_the_stunned_card_not_the_sleep_template(cv_sessi
             region,
             cv_module.COMMAND_CARD_STUN_THRESHOLD,
             template_key=template_key,
-            template_scale=cv_module.COMMAND_CARD_STATUS_TEMPLATE_SCALES.get(
+            template_scale=cv_matching.COMMAND_CARD_STATUS_TEMPLATE_SCALES.get(
                 template_key, 1.0
             ),
         )["found"]
@@ -233,7 +236,7 @@ def test_cannot_use_np_dialog_matches_shared_close_button(cv_session, server, wi
     if img.shape[1] != width:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img,
         "Attack",
         "cannot_use_np_close_button",
@@ -251,7 +254,7 @@ def test_cannot_use_np_dialog_matches_shared_close_button(cv_session, server, wi
             normal_img,
             (width, int(normal_img.shape[0] * width / normal_img.shape[1])),
         )
-    normal_result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    normal_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         normal_img,
         "Attack",
         "cannot_use_np_close_button",
@@ -397,7 +400,7 @@ class TestFindCommandCards:
         cv_session.store.templates["battle/icon_support"] = tmpl
         rendered_tmpl = _cv_module._resize_command_card_support_template(tmpl, img)
 
-        slot_px = _cv_module._slot_to_pixels(
+        slot_px = cv_geometry._slot_to_pixels(
             mash_cv.DEFAULT_COMMAND_CARD_SLOTS[1], img.shape[1], img.shape[0]
         )
         bx, by, bw, bh = _cv_module._command_card_support_icon_region_bbox(

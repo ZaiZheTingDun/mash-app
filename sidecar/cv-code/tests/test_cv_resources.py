@@ -1,9 +1,12 @@
+import mash_cv.core.geometry as cv_geometry
+import mash_cv.core.matching as cv_matching
+import mash_cv.core.text as cv_text
 import json
 import cv2
 import numpy as np
 import pytest
-from mash_cv import cv as mash_cv
-from mash_cv.cv import TemplateLoadError
+
+from mash_cv.core.templates import TemplateLoadError
 from .cv_helpers import (
     _make_bgr_image,
 )
@@ -53,10 +56,9 @@ class TestOcrRegion:
                     None,
                 )
 
-        from mash_cv import cv as _cv_module
 
         monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: FakeOcr())
-        result = mash_cv._ocr_region(cv_session.ocr_service,
+        result = cv_text._ocr_region(cv_session.ocr_service,
             img, {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
         )
         assert result["fullText"] == "MENU\n強化"
@@ -120,7 +122,7 @@ class TestLoadConfig:
 
 def test_crop_template_uses_normalized_template_region():
     tmpl = np.arange(100, dtype=np.uint8).reshape((10, 10))
-    cropped = mash_cv._crop_template(
+    cropped = cv_geometry._crop_template(
         tmpl,
         {"x": 0.2, "y": 0.3, "w": 0.4, "h": 0.5},
     )
@@ -131,7 +133,7 @@ def test_crop_template_uses_normalized_template_region():
 
 def test_resize_template_uses_requested_size():
     tmpl = np.arange(100, dtype=np.uint8).reshape((10, 10))
-    resized = mash_cv._resize_template(tmpl, {"w": 22, "h": 17})
+    resized = cv_matching._resize_template(tmpl, {"w": 22, "h": 17})
     assert resized.shape == (17, 22)
 
 
@@ -146,7 +148,7 @@ class TestSetServer:
     """
 
     def test_set_server_to_cn_normalizes_and_resets_ocr(self, cv_session):
-        from mash_cv import cv as _cv_module
+
 
         # Pretend an OCR engine was already built — flipping servers
         # must drop it so the next call rebuilds against the new model.
@@ -159,7 +161,7 @@ class TestSetServer:
         assert cv_session.ocr_service.ocr_engine is None
 
     def test_set_server_no_op_keeps_ocr_cache(self, cv_session):
-        from mash_cv import cv as _cv_module
+
         sentinel = object()
         cv_session.ocr_service.ocr_engine = sentinel
 
@@ -169,7 +171,7 @@ class TestSetServer:
         assert cv_session.ocr_service.ocr_engine is sentinel
 
     def test_set_server_unknown_value_falls_back_to_jp(self, cv_session):
-        from mash_cv import cv as _cv_module
+
         # An older Rust build that sends "us" should not crash the
         # sidecar; we coerce to JP and keep going.
         resp = cv_session.ocr_service.set_server("us")
@@ -178,7 +180,7 @@ class TestSetServer:
         assert cv_session.ocr_service.current_server == "JP"
 
     def test_set_server_closes_worker_before_reset(self, cv_session):
-        from mash_cv import cv as _cv_module
+
 
         class Worker:
             reason = None

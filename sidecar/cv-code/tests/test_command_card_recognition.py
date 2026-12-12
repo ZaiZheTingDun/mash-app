@@ -1,4 +1,5 @@
 """Regression coverage for ready frames and optional command-card work."""
+import mash_cv.core.geometry as cv_geometry
 
 from pathlib import Path
 
@@ -16,14 +17,14 @@ def test_waits_for_upright_cards_and_noble_phantasm_reveal(cv_session, monkeypat
     tilted = np.full((height, width, 3), 20, dtype=np.uint8)
     upright = tilted.copy()
     for region in regions:
-        x, y, w, h = cv._slot_to_pixels(region, width, height)
+        x, y, w, h = cv_geometry._slot_to_pixels(region, width, height)
         start = (x + round(w * .17), y + round(h * .25))
         end_y = y + round(h * .56)
         cv2.line(tilted, start, (start[0] + round(w * .15), end_y), (255, 255, 255), 4)
         cv2.line(upright, start, (start[0], end_y), (255, 255, 255), 4)
 
     revealing = upright.copy()
-    x, y, w, h = cv._slot_to_pixels(cv.DEFAULT_NP_CARD_SLOTS[0], width, height)
+    x, y, w, h = cv_geometry._slot_to_pixels(cv.DEFAULT_NP_CARD_SLOTS[0], width, height)
     gradient = np.linspace(0, 255, w, dtype=np.uint8)
     revealing[y:y + h, x:x + w, :] = gradient[None, :, None]
     assert not cv._command_cards_upright(tilted, regions)

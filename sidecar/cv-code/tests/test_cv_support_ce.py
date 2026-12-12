@@ -2,8 +2,8 @@ import os
 import cv2
 import numpy as np
 import pytest
-from mash_cv import cv as mash_cv
-from mash_cv.cv import TemplateLoadError
+
+from mash_cv.core.templates import TemplateLoadError
 from .cv_helpers import (
     _ce_target_pixel_size,
     _build_template_png,
@@ -312,11 +312,7 @@ class TestLoadCETemplate:
         assert c.shape == (30, 120)
 
     def test_drops_alpha_and_crops_frame(self, cv_session, tmp_path):
-        from mash_cv.cv import (
-            _load_ce_template,
-            CE_TEMPLATE_TOP_CROP,
-            CE_TEMPLATE_BOTTOM_CROP,
-        )
+        from mash_cv.cv import _load_ce_template, CE_TEMPLATE_TOP_CROP, CE_TEMPLATE_BOTTOM_CROP
 
         path = str(tmp_path / "ce_rgba.png")
         _build_template_png(path, 100, 30, alpha=True)
@@ -376,10 +372,7 @@ class TestGrandBondDecorationIcons:
 
     @pytest.fixture(autouse=True)
     def _load_cn_templates(self, cv_session):
-        from mash_cv.cv import (
-            CE_GRAND_BOND_TEMPLATE,
-            CE_GRAND_BOND_NP_TEMPLATE,
-        )
+        from mash_cv.cv import CE_GRAND_BOND_TEMPLATE, CE_GRAND_BOND_NP_TEMPLATE
 
         cv_session.store.templates.clear()
         cv_session.store.template_masks.clear()
@@ -403,10 +396,7 @@ class TestGrandBondDecorationIcons:
         """Top (partial) row of the fixture has its CE-1 slot decorated
         with the Grand-Bond orb. With a correctly sized template the
         decoration check returns ``passed=True`` at ~0.88."""
-        from mash_cv.cv import (
-            CE_GRAND_BOND_TEMPLATE,
-            _verify_ce_decoration_icon,
-        )
+        from mash_cv.cv import CE_GRAND_BOND_TEMPLATE, _verify_ce_decoration_icon
 
         img = cv2.imread(self.FIXTURE, cv2.IMREAD_COLOR)
         assert img is not None, f"missing fixture: {self.FIXTURE}"
@@ -438,10 +428,7 @@ class TestGrandBondDecorationIcons:
         """Iori's CE-1 slot in the fixture is decorated with the
         Grand-Bond-NP orange sword/throne. The fix's load-bearing
         regression: at the old 97×105 template size this scored ~0.01."""
-        from mash_cv.cv import (
-            CE_GRAND_BOND_NP_TEMPLATE,
-            _verify_ce_decoration_icon,
-        )
+        from mash_cv.cv import CE_GRAND_BOND_NP_TEMPLATE, _verify_ce_decoration_icon
 
         img = cv2.imread(self.FIXTURE, cv2.IMREAD_COLOR)
         assert img is not None
@@ -462,10 +449,7 @@ class TestGrandBondDecorationIcons:
         orb decoration check must fail there — exercising the negative
         side stops a future template change from passing the orb check
         on every CE slot."""
-        from mash_cv.cv import (
-            CE_GRAND_BOND_TEMPLATE,
-            _verify_ce_decoration_icon,
-        )
+        from mash_cv.cv import CE_GRAND_BOND_TEMPLATE, _verify_ce_decoration_icon
 
         img = cv2.imread(self.FIXTURE, cv2.IMREAD_COLOR)
         assert img is not None
@@ -486,11 +470,7 @@ class TestGrandBondDecorationIcons:
         materially larger would put the template out of scale with the
         runner's frames and drop the CCOEFF score below threshold —
         which is exactly the bug this regression guards against."""
-        from mash_cv.cv import (
-            CE_GRAND_BOND_TEMPLATE,
-            CE_GRAND_BOND_NP_TEMPLATE,
-            CE_MLB_ICON_TEMPLATE,
-        )
+        from mash_cv.cv import CE_GRAND_BOND_TEMPLATE, CE_GRAND_BOND_NP_TEMPLATE, CE_MLB_ICON_TEMPLATE
 
         # Allow a small ± slack so the test doesn't pin pixel-perfect
         # crops; the goal is to catch templates that are ~50–100% too
@@ -516,11 +496,7 @@ class TestGrandBondDecorationIcons:
         composited onto black and ``cv2.matchTemplate`` only matches
         when the on-screen surroundings are also dark (clean dark-blue
         bond panels) — it collapses on character-art backgrounds."""
-        from mash_cv.cv import (
-            CE_GRAND_BOND_TEMPLATE,
-            CE_GRAND_BOND_NP_TEMPLATE,
-            CE_MLB_ICON_TEMPLATE,
-        )
+        from mash_cv.cv import CE_GRAND_BOND_TEMPLATE, CE_GRAND_BOND_NP_TEMPLATE, CE_MLB_ICON_TEMPLATE
 
         for key in (
             CE_GRAND_BOND_TEMPLATE,
@@ -558,10 +534,7 @@ class TestGrandBondDecorationIcons:
         behind them) and the runner therefore reported "满破图标不匹配"
         on a row that *is* MLB'd. With alpha-aware matching the score
         must comfortably clear the 0.70 decoration threshold."""
-        from mash_cv.cv import (
-            CE_MLB_ICON_TEMPLATE,
-            _verify_ce_decoration_icon,
-        )
+        from mash_cv.cv import CE_MLB_ICON_TEMPLATE, _verify_ce_decoration_icon
 
         img = cv2.imread(self.FIXTURE, cv2.IMREAD_COLOR)
         assert img is not None
@@ -752,12 +725,7 @@ class TestGrandBondDecorationIcons:
         Bond mode must not force the narrow-region score when the full region
         is the one aligned with the asset; the link icon check is still what
         distinguishes the connected row."""
-        from mash_cv.cv import (
-            _verify_support_ce,
-            CE_GRAND_BOND_NP_TEMPLATE,
-            CE_TEMPLATE_TOP_CROP,
-            CE_TEMPLATE_BOTTOM_CROP,
-        )
+        from mash_cv.cv import _verify_support_ce, CE_GRAND_BOND_NP_TEMPLATE, CE_TEMPLATE_TOP_CROP, CE_TEMPLATE_BOTTOM_CROP
 
         H, W = 1440, 2560
         img = np.full((H, W, 3), 8, dtype=np.uint8)
@@ -815,10 +783,7 @@ class TestGrandBondDecorationIcons:
         only and surfaces the effective threshold in the response so
         the runner log and the debug overlay can display the value
         actually applied."""
-        from mash_cv.cv import (
-            _verify_support_ce,
-            BOND_CE_ARTWORK_THRESHOLD,
-        )
+        from mash_cv.cv import _verify_support_ce, BOND_CE_ARTWORK_THRESHOLD
 
         # Pin the relaxed-threshold constant so future tuning is loud.
         assert 0.60 <= BOND_CE_ARTWORK_THRESHOLD <= 0.70

@@ -1,4 +1,5 @@
 """Regression coverage for CE level text missed by the OCR detector."""
+import mash_cv.enhancement.craft_essence as cv_craft_essence
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,8 +7,6 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 import pytest
-
-from mash_cv import cv
 
 
 @pytest.fixture(autouse=True)
@@ -33,7 +32,7 @@ def test_main_target_recovers_current_level_missed_by_detector(cv_session, width
             interpolation=cv2.INTER_AREA,
         )
 
-    result = cv._read_craft_essence_main_target(cv_session.ocr_service, image)
+    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service, image)
 
     assert result["found"] is True
     assert result["level"] == 11
@@ -59,7 +58,7 @@ def test_main_target_fallback_requires_confident_consistent_level(cv_session,
     monkeypatch, text, confidence, detected, expected_level
 ):
     monkeypatch.setattr(
-        cv,
+        cv_craft_essence,
         "_ocr_region",
         lambda *_args, **_kwargs: {"fullText": detected, "fragments": []},
     )
@@ -71,7 +70,7 @@ def test_main_target_fallback_requires_confident_consistent_level(cv_session,
         ),
     )
 
-    result = cv._read_craft_essence_main_target(cv_session.ocr_service,
+    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
         np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
@@ -82,7 +81,7 @@ def test_main_target_fallback_requires_confident_consistent_level(cv_session,
 
 def test_main_target_keeps_cap_evidence_if_recognition_fails(cv_session, monkeypatch):
     monkeypatch.setattr(
-        cv,
+        cv_craft_essence,
         "_ocr_region",
         lambda *_args, **_kwargs: {"fullText": "150", "fragments": []},
     )
@@ -96,7 +95,7 @@ def test_main_target_keeps_cap_evidence_if_recognition_fails(cv_session, monkeyp
         lambda: SimpleNamespace(text_recognizer=fail_recognition),
     )
 
-    result = cv._read_craft_essence_main_target(cv_session.ocr_service,
+    result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service,
         np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 

@@ -33,3 +33,7 @@ class DigitSettings:
                 return {"ok": False, "error": f"failed to load sequence classifier: {exc}"}
         self.sequence_recognition_mode = normalized
         return {"ok": True, "mode": normalized}
+
+
+def _digit_template_key(digit: int, prefix: str, suffix: str) -> str:
+    return f"{prefix}{digit}{suffix}"

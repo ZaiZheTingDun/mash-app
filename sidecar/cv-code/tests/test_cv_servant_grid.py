@@ -1,8 +1,10 @@
+import mash_cv.enhancement.levels as cv_levels
+import mash_cv.enhancement.servant as cv_servant
 import os
 import cv2
 import pytest
-from mash_cv import cv as mash_cv
-from mash_cv.cv import TemplateLoadError
+
+from mash_cv.core.templates import TemplateLoadError
 from . import STREAM_TEST_SIZES
 from .cv_helpers import (
     _PROD_TEMPLATES_DIR,
@@ -28,7 +30,7 @@ class TestReadLevelDigits:
         if size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
-        result = mash_cv._read_level_digits(cv_session.store, img, LEVEL_DIGIT_REGION, debug=True)
+        result = cv_levels._read_level_digits(cv_session.store, img, LEVEL_DIGIT_REGION, debug=True)
         assert result["found"] is True, result
         assert result["current"] == 90
         assert result["max"] == 90
@@ -42,7 +44,7 @@ class TestReadLevelDigits:
     def test_missing_digit_templates_raise_loading_error(self, cv_session):
         img = _make_bgr_image(400, 200, bgr=(255, 255, 255))
         with pytest.raises(TemplateLoadError, match="digit"):
-            mash_cv._read_level_digits(cv_session.store, img, LEVEL_DIGIT_REGION, debug=True)
+            cv_levels._read_level_digits(cv_session.store, img, LEVEL_DIGIT_REGION, debug=True)
 
 
 class TestFindEnhancementServantGrid:
@@ -61,7 +63,7 @@ class TestFindEnhancementServantGrid:
         if size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
-        result = mash_cv._find_enhancement_servant_grid(cv_session.store, img, {"faceTemplatePaths": []})
+        result = cv_servant._find_enhancement_servant_grid(cv_session.store, img, {"faceTemplatePaths": []})
 
         assert result["diagnostics"]["failReason"] == "no_face_templates"
         assert len(result["anchors"]) >= 2
@@ -73,7 +75,7 @@ class TestFindEnhancementServantGrid:
         self._load(cv_session)
         img = _make_bgr_image(800, 600, bgr=(32, 32, 32))
 
-        result = mash_cv._find_enhancement_servant_grid(cv_session.store, img, {"faceTemplatePaths": []})
+        result = cv_servant._find_enhancement_servant_grid(cv_session.store, img, {"faceTemplatePaths": []})
 
         assert result["found"] is False
         assert result["diagnostics"]["failReason"] == "no_anchors"

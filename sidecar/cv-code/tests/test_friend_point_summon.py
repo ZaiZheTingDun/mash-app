@@ -1,4 +1,5 @@
 """Friend-point summon template and task-local home reference regressions."""
+import mash_cv.detection.elements as cv_elements
 
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import cv2
 import numpy as np
 import pytest
 
-from mash_cv import cv as mash_cv
+
 from mash_cv import cv as cv_module
 
 
@@ -120,7 +121,7 @@ def test_friend_point_summon_elements_use_padded_roi_across_resolutions(cv_sessi
     element, raw_roi, padded_roi
 ):
     _load_cn_resources(cv_session)
-    spec = cv_module._find_named_target(
+    spec = cv_elements._find_named_target(
         cv_session.settings.config["screens"]["FriendPointSummon"],
         element,
     )
@@ -145,7 +146,7 @@ def test_friend_point_summon_elements_use_padded_roi_across_resolutions(cv_sessi
         cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA),
         cv2.resize(frame, (1600, 896), interpolation=cv2.INTER_AREA),
     ):
-        result = cv_module._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+        result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
             candidate,
             "FriendPointSummon",
             element,
@@ -171,7 +172,7 @@ def test_friend_point_confirmation_uses_auto_burn_button(cv_session, variant, sc
         (round(1920 * scale), round(1080 * scale)),
         interpolation=cv2.INTER_AREA,
     )
-    result = cv_module._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         candidate, "FriendPointSummon", CONFIRMATION_ELEMENT
     )
     assert result["found"], (variant, scale, remove_text, result)
@@ -183,7 +184,7 @@ def test_friend_point_confirmation_uses_auto_burn_button(cv_session, variant, sc
         (round(1920 * scale), round(1080 * scale)),
         interpolation=cv2.INTER_AREA,
     )
-    result = cv_module._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         candidate, "FriendPointSummon", CONFIRMATION_ELEMENT
     )
     assert not result["found"], (variant, scale, result)

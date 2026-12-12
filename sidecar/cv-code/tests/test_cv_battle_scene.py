@@ -1,3 +1,5 @@
+import mash_cv.battle.bond as cv_bond
+import mash_cv.core.templates as cv_templates
 from mash_cv.core import digits as digit_settings
 import os
 import cv2
@@ -18,12 +20,12 @@ class TestReadBattleScene:
         assert result["ok"] is True
         for key in ("text_battle_label", "digit_1", "digit_3"):
             assert key in cv_session.store.templates, f"missing template {key}"
-        from mash_cv import cv as cv_module
+
         for digit in range(10):
             key = f"digit_{digit}"
             if key not in cv_session.store.templates:
                 path = os.path.join(_PROD_TEMPLATES_DIR, "digit", f"digit_{digit}.png")
-                cv_session.store.templates[key], _ = cv_module._read_template_png(path)
+                cv_session.store.templates[key], _ = cv_templates._read_template_png(path)
                 cv_session.store.static_template_keys.add(key)
 
     def test_returns_none_when_anchor_missing(self, cv_session):
@@ -305,6 +307,6 @@ def test_bond_servant_match_prefers_exact_variant_over_perfect_substring(cv_sess
         {"nameCN": "贞德〔Alter〕", "id": 1},
         {"nameCN": "贞德·Alter·Santa·Lily", "id": 2},
     ])
-    result = cv._best_servant_match(cv_session.catalogs, "贞德·Alter·Santa·Lily", "nameCN")
+    result = cv_bond._best_servant_match(cv_session.catalogs, "贞德·Alter·Santa·Lily", "nameCN")
     assert result["id"] == 2
     assert result["score"] == 1.0

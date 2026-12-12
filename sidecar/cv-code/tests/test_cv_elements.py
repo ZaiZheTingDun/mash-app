@@ -1,10 +1,12 @@
+import mash_cv.core.sampling as cv_sampling
+import mash_cv.detection.elements as cv_elements
 import os
 from pathlib import Path
 import cv2
 import numpy as np
 import pytest
 from mash_cv import cv as mash_cv
-from mash_cv.cv import TemplateLoadError
+from mash_cv.core.templates import TemplateLoadError
 from .cv_helpers import (
     _gradient_patch,
     _make_bgr_image,
@@ -15,7 +17,7 @@ class TestFindElement:
     def test_missing_template_key(self, cv_session):
         img = _make_bgr_image(100, 100)
         with pytest.raises(TemplateLoadError, match="nonexistent"):
-            mash_cv._find_element(cv_session.store,
+            cv_elements._find_element(cv_session.store,
                 img, "nonexistent", {"x": 0, "y": 0, "w": 1, "h": 1}, 0.8
             )
 
@@ -27,7 +29,7 @@ class TestFindElement:
 
         cv_session.store.templates["grad"] = patch.copy()
 
-        result = mash_cv._find_element(cv_session.store,
+        result = cv_elements._find_element(cv_session.store,
             img, "grad", {"x": 0, "y": 0, "w": 1, "h": 1}, 0.8
         )
         assert result["found"] is True
@@ -39,7 +41,7 @@ class TestFindElement:
         big_tmpl = np.zeros((200, 200), dtype=np.uint8)
         cv_session.store.templates["big"] = big_tmpl
 
-        result = mash_cv._find_element(cv_session.store,
+        result = cv_elements._find_element(cv_session.store,
             img, "big", {"x": 0, "y": 0, "w": 1, "h": 1}, 0.8
         )
         assert result["found"] is False
@@ -52,7 +54,7 @@ class TestFindElement:
 
         cv_session.store.templates["patch"] = patch.copy()
 
-        result = mash_cv._find_element(cv_session.store,
+        result = cv_elements._find_element(cv_session.store,
             img, "patch", {"x": 0.5, "y": 0.5, "w": 0.5, "h": 0.5}, 0.8
         )
         assert result["found"] is False
@@ -64,7 +66,7 @@ class TestFindElement:
         patch = _gradient_patch(20)
         cv_session.store.templates["gray"] = patch
 
-        result = mash_cv._find_element(cv_session.store,
+        result = cv_elements._find_element(cv_session.store,
             img, "gray", {"x": 0, "y": 0, "w": 1, "h": 1}, 0.9999
         )
         assert result["found"] is False
@@ -77,7 +79,7 @@ class TestFindElement:
         img[40:60, 120:140] = patch_3ch
         cv_session.store.templates["patch"] = patch
 
-        result = mash_cv._find_element(cv_session.store,
+        result = cv_elements._find_element(cv_session.store,
             img, "patch", {"x": 0, "y": 0, "w": 1, "h": 1}, 0.8
         )
         assert result["found"] is True
@@ -98,7 +100,7 @@ class TestFindElement:
         img = _make_bgr_image(1280, 720, bgr=(200, 200, 200))
         img[50:70, 100:120] = patch_3ch
 
-        result = mash_cv._find_element(cv_session.store,
+        result = cv_elements._find_element(cv_session.store,
             img,
             "grad",
             {"x": 90 / 1280, "y": 45 / 720, "w": 30 / 1280, "h": 30 / 720},
@@ -134,7 +136,7 @@ class TestFindElement:
             img = cv2.resize(img, (frame_width, frame_height), interpolation=cv2.INTER_AREA)
 
         region = {"x": 0.244, "y": 0.142, "w": 0.095, "h": 0.659}
-        result = mash_cv._find_element(cv_session.store,
+        result = cv_elements._find_element(cv_session.store,
             img,
             "items/label_item_new",
             region,
@@ -166,7 +168,7 @@ class TestFindElement:
         img = cv2.imread(image_path)
         assert img is not None
 
-        result = mash_cv._find_element(cv_session.store,
+        result = cv_elements._find_element(cv_session.store,
             img,
             "items/item_apple_silver",
             {"x": 0.244, "y": 0.142, "w": 0.095, "h": 0.659},
@@ -199,13 +201,13 @@ class TestFindElement:
         img = cv2.imread(image_path)
         assert img is not None
 
-        plain = mash_cv._find_element(cv_session.store,
+        plain = cv_elements._find_element(cv_session.store,
             img,
             "items/item_apple_bronzed_cobalt",
             {"x": 0.244, "y": 0.142, "w": 0.095, "h": 0.659},
             0.82,
         )
-        filtered = mash_cv._find_element(cv_session.store,
+        filtered = cv_elements._find_element(cv_session.store,
             img,
             "items/item_apple_bronzed_cobalt",
             {"x": 0.244, "y": 0.142, "w": 0.095, "h": 0.659},
@@ -266,7 +268,7 @@ class TestFindElement:
         if size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
-        result = mash_cv._find_element(cv_session.store,
+        result = cv_elements._find_element(cv_session.store,
             img,
             "shared/button_dialog",
             region,
@@ -283,8 +285,8 @@ class TestReadRegionLuma:
     def test_reads_bright_and_dark_regions(self):
         img = _make_bgr_image(100, 100, bgr=(0, 0, 0))
         img[0:50, 0:50] = (240, 240, 240)
-        bright = mash_cv._read_region_luma(img, {"x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5})
-        dark = mash_cv._read_region_luma(img, {"x": 0.5, "y": 0.5, "w": 0.5, "h": 0.5})
+        bright = cv_sampling._read_region_luma(img, {"x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5})
+        dark = cv_sampling._read_region_luma(img, {"x": 0.5, "y": 0.5, "w": 0.5, "h": 0.5})
 
         assert bright["ok"] is True
         assert dark["ok"] is True
@@ -304,8 +306,8 @@ class TestReadRegionLuma:
         assert used_img is not None
 
         region = {"x": 0.566, "y": 0.565, "w": 0.039, "h": 0.044}
-        use_result = mash_cv._read_region_luma(use_img, region)
-        used_result = mash_cv._read_region_luma(used_img, region)
+        use_result = cv_sampling._read_region_luma(use_img, region)
+        used_result = cv_sampling._read_region_luma(used_img, region)
 
         assert use_result["meanLuma"] > 210.0
         assert used_result["meanLuma"] < 210.0
@@ -354,14 +356,14 @@ class TestProbeSkillUseDialog:
 class TestFindElementByName:
     def test_unknown_screen(self, cv_session):
         img = _make_bgr_image(100, 100)
-        result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "NoSuch", "button")
+        result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "NoSuch", "button")
         assert result["found"] is False
         assert "unknown screen" in result["error"]
 
     def test_unknown_element(self, cv_session):
         cv_session.settings.config = ({"screens": {"Foo": {"elements": {}}}})
         img = _make_bgr_image(100, 100)
-        result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Foo", "missing")
+        result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Foo", "missing")
         assert result["found"] is False
         assert "unknown element" in result["error"]
 
@@ -385,7 +387,7 @@ class TestFindElementByName:
                 }
             }
         })
-        result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Foo", "btn")
+        result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Foo", "btn")
         assert result["found"] is True
 
     def test_finds_variant_element_by_prefixed_name(self, cv_session):
@@ -412,7 +414,7 @@ class TestFindElementByName:
                 }
             }
         })
-        result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Foo", "variants.actionable.elements.btn")
+        result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Foo", "variants.actionable.elements.btn")
         assert result["found"] is True
 
     def test_finds_variant_detect_by_template_alias(self, cv_session):
@@ -437,7 +439,7 @@ class TestFindElementByName:
                 }
             }
         })
-        result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Foo", "patch")
+        result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Foo", "patch")
         assert result["found"] is True
 
     def test_cn_battle_action_menu_detects_real_capture(self, cv_session):
@@ -478,12 +480,12 @@ class TestFindElementByName:
         img = cv2.imread(screenshot)
         assert img is not None
 
-        result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "battle_action_menu")
+        result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "battle_action_menu")
         assert result["found"] is True
         assert result["score"] >= 0.7
 
         scaled = cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA)
-        scaled_result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+        scaled_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
             scaled,
             "Battle",
             "battle_action_menu",
@@ -494,7 +496,7 @@ class TestFindElementByName:
         hidden = img.copy()
         h, w = hidden.shape[:2]
         hidden[int(0.21 * h): int(0.365 * h), int(0.859 * w): int(0.937 * w)] = 0
-        hidden_result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+        hidden_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
             hidden,
             "Battle",
             "battle_action_menu",
@@ -550,12 +552,12 @@ class TestFindElementByName:
             img = cv2.imread(screenshot)
             assert img is not None
 
-            result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "attack_button")
+            result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, img, "Battle", "attack_button")
             assert result["found"] is True, screenshot
             assert result["score"] >= 0.75, screenshot
 
             scaled = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
-            scaled_result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+            scaled_result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
                 scaled,
                 "Battle",
                 "attack_button",

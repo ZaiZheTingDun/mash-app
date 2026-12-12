@@ -2,9 +2,8 @@
 import numpy as np
 
 
+DEFAULT_REGION = {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
 DIGIT_REFERENCE_WIDTH = 1920
-
-
 DIGIT_REFERENCE_HEIGHT = 1080
 
 

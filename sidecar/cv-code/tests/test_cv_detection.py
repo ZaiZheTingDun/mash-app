@@ -1,11 +1,14 @@
+import mash_cv.battle.bond as cv_bond
+import mash_cv.detection.elements as cv_elements
+import mash_cv.detection.screen as cv_screen
 import json
 import os
 from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-from mash_cv import cv as mash_cv
-from mash_cv.cv import TemplateLoadError
+
+from mash_cv.core.templates import TemplateLoadError
 from .cv_helpers import (
     _gradient_patch,
     _make_bgr_image,
@@ -23,16 +26,16 @@ def _load_friend_request_assets(cv_session):
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080), (1280, 720)))
 def test_friend_limit_dialog_is_detected_over_the_friend_request_page(cv_session, size):
     _load_friend_request_assets(cv_session)
-    from mash_cv import cv as cv_module
+
     fixture = Path(__file__).with_name("test_data") / "screenshots/battle_result_friend_limit_cn.png"
     image = cv2.imread(str(fixture))
     assert image is not None
     # Only the three relevant regions of the real capture are retained; player data is omitted.
     image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
-    assert cv_module._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "BattleResultFriendRequest"
-    limit = cv_module._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "BattleResultFriendRequest", "friend_limit_reached")
-    close = cv_module._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "BattleResultFriendRequest", "friend_limit_close")
+    assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "BattleResultFriendRequest"
+    limit = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "BattleResultFriendRequest", "friend_limit_reached")
+    close = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "BattleResultFriendRequest", "friend_limit_close")
     assert limit["found"]
     assert close["found"]
     assert close["x"] == pytest.approx(0.5, abs=0.01)
@@ -46,35 +49,35 @@ def test_friend_limit_dialog_is_detected_over_the_friend_request_page(cv_session
 ))
 def test_friend_limit_probe_does_not_match_other_result_pages(cv_session, filename):
     _load_friend_request_assets(cv_session)
-    from mash_cv import cv as cv_module
+
     fixture = Path(__file__).with_name("test_data") / "screenshots" / filename
     image = cv2.imread(str(fixture))
     assert image is not None
-    assert not cv_module._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    assert not cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         image, "BattleResultFriendRequest", "friend_limit_reached"
     )["found"]
 
 
 def test_friend_limit_message_and_close_button_are_independent_probes(cv_session):
     _load_friend_request_assets(cv_session)
-    from mash_cv import cv as cv_module
+
     fixture = Path(__file__).with_name("test_data") / "screenshots/battle_result_friend_limit_cn.png"
     image = cv2.imread(str(fixture))
     assert image is not None
     without_close = image.copy()
     without_close[777:908, 729:1191] = 0
-    assert cv_module._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         without_close, "BattleResultFriendRequest", "friend_limit_reached"
     )["found"]
-    assert not cv_module._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    assert not cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         without_close, "BattleResultFriendRequest", "friend_limit_close"
     )["found"]
     without_limit = image.copy()
     without_limit[464:551, 768:1152] = 0
-    assert not cv_module._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    assert not cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         without_limit, "BattleResultFriendRequest", "friend_limit_reached"
     )["found"]
-    assert cv_module._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         without_limit, "BattleResultFriendRequest", "friend_limit_close"
     )["found"]
 
@@ -132,7 +135,7 @@ class TestDetectScreen:
     def test_runtime_detection_reports_missing_template(self, cv_session, detect):
         cv_session.settings.config = ({"screens": {"Battle": {"detect": detect}}})
         with pytest.raises(TemplateLoadError) as caught:
-            mash_cv._detect_screen(cv_session.settings, cv_session.store, _make_bgr_image(200, 200), ["Battle"])
+            cv_screen._detect_screen(cv_session.settings, cv_session.store, _make_bgr_image(200, 200), ["Battle"])
         assert caught.value.response["errorCode"] == "template_load_failed"
         assert caught.value.response["templateKey"] == "missing"
 
@@ -145,13 +148,13 @@ class TestDetectScreen:
             "Main": {"detect": {"template": "missing"}},
             "Battle": {"detect": {"template": "battle"}},
         }})
-        result = mash_cv._detect_screen(cv_session.settings, cv_session.store, image, ["Battle"])
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image, ["Battle"])
         assert result["screen"] == "Battle"
         assert "error" not in result
 
     def test_unknown_when_config_empty(self, cv_session):
         img = _make_bgr_image(200, 200)
-        assert mash_cv._detect_screen(cv_session.settings, cv_session.store, img) == {"screen": "Unknown", "score": 0.0}
+        assert cv_screen._detect_screen(cv_session.settings, cv_session.store, img) == {"screen": "Unknown", "score": 0.0}
 
     def test_missing_template_raises_loading_error(self, cv_session):
         cv_session.settings.config = ({
@@ -167,7 +170,7 @@ class TestDetectScreen:
         })
         img = _make_bgr_image(200, 200)
         with pytest.raises(TemplateLoadError, match="missing_template"):
-            mash_cv._detect_screen(cv_session.settings, cv_session.store, img)
+            cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
 
     def test_picks_matching_screen(self, cv_session):
         patch = _gradient_patch(20)
@@ -187,7 +190,7 @@ class TestDetectScreen:
                 }
             }
         })
-        result = mash_cv._detect_screen(cv_session.settings, cv_session.store, img)
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "Foo"
         assert result["score"] >= 0.8
 
@@ -221,7 +224,7 @@ class TestDetectScreen:
                 },
             }
         })
-        result = mash_cv._detect_screen(cv_session.settings, cv_session.store, img)
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "Exact"
 
     def test_priority_wins_over_higher_score(self, cv_session):
@@ -260,7 +263,7 @@ class TestDetectScreen:
             }
         })
 
-        result = mash_cv._detect_screen(cv_session.settings, cv_session.store, img)
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "Attack"
 
     def test_cn_speed_one_card_screen_detects_as_attack(self, cv_session):
@@ -281,7 +284,7 @@ class TestDetectScreen:
             img,
             cv2.resize(img, (2560, 1440), interpolation=cv2.INTER_CUBIC),
         ):
-            result = mash_cv._detect_screen(cv_session.settings, cv_session.store, frame, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
+            result = cv_screen._detect_screen(cv_session.settings, cv_session.store, frame, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
             assert result["screen"] == "Attack"
             assert result["score"] >= 0.30
 
@@ -296,20 +299,20 @@ class TestDetectScreen:
         cn_resources = repo_root / "src-tauri/resources/servers/cn"
         cv_session.store.load_templates(str(cn_resources / "templates"))
         cv_session.settings.load_config(str(cn_resources / "cv.json"))
-        assert not mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+        assert not cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
             speed_one, "Attack", "battle_speed_2"
         )["found"]
-        assert mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+        assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
             speed_one, "Attack", "battle_speed_1"
         )["found"]
 
         jp_resources = repo_root / "src-tauri/resources/servers/jp"
         cv_session.store.load_templates(str(jp_resources / "templates"))
         cv_session.settings.load_config(str(jp_resources / "cv.json"))
-        assert mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+        assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
             speed_two, "Attack", "battle_speed_2"
         )["found"]
-        assert mash_cv._detect_screen(cv_session.settings, cv_session.store, speed_two)["screen"] == "Attack"
+        assert cv_screen._detect_screen(cv_session.settings, cv_session.store, speed_two)["screen"] == "Attack"
 
     @pytest.mark.parametrize(
         ("server", "screenshot_name", "level", "optimal_scale"),
@@ -321,7 +324,7 @@ class TestDetectScreen:
     def test_battle_speed_template_scale_is_best_across_resolutions(
         self, cv_session, server, screenshot_name, level, optimal_scale
     ):
-        from mash_cv import cv as cv_module
+
 
         repo_root = Path(__file__).resolve().parents[3]
         resources = repo_root / "src-tauri/resources/servers" / server
@@ -389,7 +392,7 @@ class TestDetectScreen:
                 }
             }
         })
-        result = mash_cv._detect_screen(cv_session.settings, cv_session.store, img)
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "FriendRequest"
         assert result["score"] >= 0.8
 
@@ -420,7 +423,7 @@ class TestDetectScreen:
                 }
             }
         })
-        result = mash_cv._detect_screen(cv_session.settings, cv_session.store, img)
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "Unknown"
 
     def test_required_templates_all_must_match(self, cv_session):
@@ -455,7 +458,7 @@ class TestDetectScreen:
             }
         })
 
-        result = mash_cv._detect_screen(cv_session.settings, cv_session.store, img)
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "SupportSelect"
         assert result["score"] >= 0.8
 
@@ -489,7 +492,7 @@ class TestDetectScreen:
             }
         })
 
-        result = mash_cv._detect_screen(cv_session.settings, cv_session.store, img)
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "Unknown"
 
     def test_templates_list_falls_back_to_legacy_template_key(self, cv_session):
@@ -512,7 +515,7 @@ class TestDetectScreen:
                 }
             }
         })
-        result = mash_cv._detect_screen(cv_session.settings, cv_session.store, img)
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "Legacy"
         assert result["score"] >= 0.8
 
@@ -718,13 +721,13 @@ class TestDetectScreen:
         if image.shape[1] != width:
             image = cv2.resize(image, (width, width * 9 // 16), interpolation=cv2.INTER_CUBIC)
         monkeypatch.setattr(
-            mash_cv, "_ocr_region", lambda _ocr_service, _img, _region: {"fragments": [], "fullText": ""}
+            cv_bond, "_ocr_region", lambda _ocr_service, _img, _region: {"fragments": [], "fullText": ""}
         )
 
-        detected = mash_cv._detect_screen(cv_session.settings, cv_session.store,
+        detected = cv_screen._detect_screen(cv_session.settings, cv_session.store,
             image, ["Battle", "BattleResultBond", "BattleResultBondLevelUp"]
         )
-        result = mash_cv._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, image, debug=True)
+        result = cv_bond._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, image, debug=True)
 
         assert detected["screen"] == "BattleResultBondLevelUp"
         assert result["ok"] is True, result.get("diagnostics")
@@ -750,7 +753,7 @@ class TestDetectScreen:
         if width != 1920:
             image = cv2.resize(image, (width, width * 9 // 16), interpolation=cv2.INTER_CUBIC)
 
-        result = mash_cv._read_bond_level_after(cv_session.store, image, region, debug=True)
+        result = cv_bond._read_bond_level_after(cv_session.store, image, region, debug=True)
 
         assert result["found"] is True, result.get("diagnostics")
         assert result["value"] == level, result.get("diagnostics")
@@ -810,12 +813,12 @@ class TestDetectScreen:
 
         cv_session.store.load_templates(templates_dir)
         cv_session.settings.load_config(cv_json)
-        from mash_cv import cv as _cv_module
+
         cv_session.ocr_service.set_server(server.upper())
         img = cv2.imread(screenshot)
         assert img is not None
 
-        result = mash_cv._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, img, debug=True)
+        result = cv_bond._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, img, debug=True)
         assert result["ok"] is True, result.get("diagnostics")
         assert result["bondLevelAfter"] == expected_level
         assert result["servantNameMatched"] == expected_name
@@ -849,10 +852,10 @@ class TestDetectScreen:
 
         cv_session.store.load_templates(templates_dir)
         cv_session.settings.load_config(cv_json)
-        from mash_cv import cv as _cv_module
+
 
         monkeypatch.setattr(
-            _cv_module,
+            cv_bond,
             "_ocr_region",
             lambda _ocr_service, _img, _region: {"fragments": [], "fullText": ""},
         )
@@ -860,7 +863,7 @@ class TestDetectScreen:
         assert level_up is not None
         softened = cv2.GaussianBlur(level_up, (7, 7), 0)
 
-        result = mash_cv._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, softened, debug=True)
+        result = cv_bond._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, softened, debug=True)
 
         anchor_threshold = cv_session.settings.config["screens"]["BattleResultBondLevelUp"]["read"][
             "anchor"
@@ -872,7 +875,7 @@ class TestDetectScreen:
 
         normal_bond = cv2.imread(normal_bond_path)
         assert normal_bond is not None
-        normal_result = mash_cv._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, normal_bond, debug=True)
+        normal_result = cv_bond._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, normal_bond, debug=True)
         assert normal_result["ok"] is False
         assert normal_result["reason"] == "anchor_not_found"
 
@@ -905,12 +908,12 @@ class TestDetectScreen:
         img = cv2.imread(screenshot)
         assert img is not None
         monkeypatch.setattr(
-            mash_cv,
+            cv_bond,
             "_ocr_region",
             lambda _ocr_service, _img, _region: {"fragments": [], "fullText": ""},
         )
 
-        result = mash_cv._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, img, debug=True)
+        result = cv_bond._read_bond_level_up(cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, img, debug=True)
 
         assert result["ok"] is True, result.get("diagnostics")
         assert result["bondLevelAfter"] == 6
@@ -955,7 +958,7 @@ class TestDetectScreen:
         img = cv2.imread(screenshot)
         assert img is not None
 
-        result = mash_cv._detect_screen(cv_session.settings, cv_session.store, img, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
         assert result["screen"] == "BattleResultBondLevelUp"
         assert result["score"] >= 0.85
 
@@ -989,7 +992,7 @@ class TestDetectScreen:
         img = cv2.imread(screenshot)
         assert img is not None
 
-        result = mash_cv._detect_screen(cv_session.settings, cv_session.store, img)
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "BattleResultBondLevelUp"
         assert result["score"] >= 0.85
 
@@ -1023,7 +1026,7 @@ class TestDetectScreen:
         img = cv2.imread(screenshot)
         assert img is not None
 
-        result = mash_cv._detect_screen(cv_session.settings, cv_session.store, img, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
         assert result["screen"] == "BattleResultExpLevelUp"
         assert result["score"] >= 0.85
 
@@ -1061,7 +1064,7 @@ class TestDetectScreen:
             img,
             cv2.resize(img, (2560, 1440), interpolation=cv2.INTER_CUBIC),
         ):
-            result = mash_cv._detect_screen(cv_session.settings, cv_session.store, frame)
+            result = cv_screen._detect_screen(cv_session.settings, cv_session.store, frame)
             assert result["screen"] == "BattleResultMasterLevelUp"
             assert result["score"] >= 0.85
 
@@ -1102,7 +1105,7 @@ class TestDetectScreen:
             img,
             cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA),
         ):
-            result = mash_cv._detect_screen(cv_session.settings, cv_session.store, frame, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
+            result = cv_screen._detect_screen(cv_session.settings, cv_session.store, frame, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
             assert result["screen"] == "BattleResultLootEvent"
             assert result["score"] >= 0.85
 
@@ -1153,6 +1156,6 @@ class TestDetectScreen:
             img,
             cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA),
         ):
-            result = mash_cv._detect_screen(cv_session.settings, cv_session.store, frame)
+            result = cv_screen._detect_screen(cv_session.settings, cv_session.store, frame)
             assert result["screen"] == "BattleResultLootEvent"
             assert result["score"] >= 0.85

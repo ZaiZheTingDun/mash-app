@@ -38,12 +38,7 @@ class TestFindSupports:
     EXPECTED_NP_MARLIN = "永久に閉ざされた理想郷"
 
     def _img(self):
-        from mash_cv.cv import (
-            SUPPORT_LIST_REGION,
-            SUPPORT_NAME_THRESHOLD,
-            SUPPORT_NP_THRESHOLD,
-            SUPPORT_ROW_PAIR_DY,
-        )
+        from mash_cv.cv import SUPPORT_LIST_REGION, SUPPORT_NAME_THRESHOLD, SUPPORT_NP_THRESHOLD, SUPPORT_ROW_PAIR_DY
         img = cv2.imread(_SUPPORT_SCREENSHOT)
         assert img is not None, f"failed to read {_SUPPORT_SCREENSHOT}"
         return (

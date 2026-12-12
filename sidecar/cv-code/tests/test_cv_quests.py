@@ -1,8 +1,10 @@
+import mash_cv.detection.screen as cv_screen
+import mash_cv.quests.rows as cv_rows
 from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-from mash_cv import cv as mash_cv
+
 from .cv_helpers import (
     _make_bgr_image,
 )
@@ -54,7 +56,7 @@ def test_detect_rank_up_quest_page_at_supported_sizes(cv_session, size):
     if (image.shape[1], image.shape[0]) != size:
         image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
-    result = mash_cv._detect_screen(cv_session.settings, cv_session.store, image)
+    result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image)
 
     assert result["screen"] == "RankUpQuest"
     assert result["score"] >= 0.8
@@ -75,7 +77,7 @@ def test_cn_unscoped_detection_recognizes_rank_up_quest_with_bundled_config(cv_s
     if (image.shape[1], image.shape[0]) != size:
         image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
-    result = mash_cv._detect_screen(cv_session.settings, cv_session.store, image)
+    result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image)
 
     assert result["screen"] == "RankUpQuest"
     assert result["score"] >= 0.8
@@ -90,7 +92,7 @@ def test_find_rank_up_quest_rows_detects_bright_rows_at_supported_sizes(cv_sessi
     if (image.shape[1], image.shape[0]) != size:
         image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
-    result = cv_module._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)
+    result = cv_rows._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)
 
     assert len(result["rows"]) == 3
     assert all(row["rankUpAnchor"] is not None for row in result["rows"])
@@ -109,7 +111,7 @@ def test_find_rank_up_quest_rows_keeps_dark_rows_but_disables_them(cv_session, s
     if (image.shape[1], image.shape[0]) != size:
         image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
-    result = cv_module._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)
+    result = cv_rows._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)
 
     assert len(result["rows"]) == 3
     assert all(not row["actionable"] for row in result["rows"])
@@ -138,10 +140,10 @@ def test_rank_up_anchor_pair_alignment_is_independent_of_width_scales(cv_session
     ]
 
     def fake_matches(_store, _image, key, _region, _threshold, **_options):
-        return rank_anchors if key == cv_module.RANK_UP_QUEST_ROW_TEMPLATE else cost_anchors
+        return rank_anchors if key == cv_rows.RANK_UP_QUEST_ROW_TEMPLATE else cost_anchors
 
-    monkeypatch.setattr(cv_module, "_find_all_template_matches", fake_matches)
-    rows = cv_module._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)["rows"]
+    monkeypatch.setattr(cv_rows, "_find_all_template_matches", fake_matches)
+    rows = cv_rows._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)["rows"]
 
     assert len(rows) == 1
     assert rows[0]["actionable"] is True
@@ -160,12 +162,12 @@ def test_find_rank_up_quest_rows_does_not_pair_anchors_from_other_rows(cv_sessio
     ]
 
     def fake_matches(_store, _image, key, _region, _threshold, **_options):
-        if key == cv_module.RANK_UP_QUEST_ROW_TEMPLATE:
+        if key == cv_rows.RANK_UP_QUEST_ROW_TEMPLATE:
             return rank_anchors
         return cost_anchors
 
-    monkeypatch.setattr(cv_module, "_find_all_template_matches", fake_matches)
-    result = cv_module._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)
+    monkeypatch.setattr(cv_rows, "_find_all_template_matches", fake_matches)
+    result = cv_rows._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)
 
     assert len(result["rows"]) == 1
     assert result["rows"][0]["rankUpAnchor"] is None
@@ -183,10 +185,10 @@ def test_find_rank_up_quest_rows_drops_top_and_bottom_clipped_rows(cv_session, m
     ]
 
     def fake_matches(_store, _image, key, _region, _threshold, **_options):
-        return [] if key == cv_module.RANK_UP_QUEST_ROW_TEMPLATE else cost_anchors
+        return [] if key == cv_rows.RANK_UP_QUEST_ROW_TEMPLATE else cost_anchors
 
-    monkeypatch.setattr(cv_module, "_find_all_template_matches", fake_matches)
-    result = cv_module._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)
+    monkeypatch.setattr(cv_rows, "_find_all_template_matches", fake_matches)
+    result = cv_rows._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)
 
     assert len(result["rows"]) == 1
     assert result["rows"][0]["region"]["y"] == pytest.approx(0.316)
@@ -216,8 +218,8 @@ def test_rank_up_quest_signature_tracks_selected_row_after_list_shift(cv_session
     else:
         current_path = shifted_path
 
-    reference_rows = cv_module._find_rank_up_quest_rows(cv_session.settings, cv_session.store, reference)["rows"]
-    current_rows = cv_module._find_rank_up_quest_rows(cv_session.settings, cv_session.store, shifted)["rows"]
+    reference_rows = cv_rows._find_rank_up_quest_rows(cv_session.settings, cv_session.store, reference)["rows"]
+    current_rows = cv_rows._find_rank_up_quest_rows(cv_session.settings, cv_session.store, shifted)["rows"]
     assert len(reference_rows) == 3
     assert len(current_rows) == 3
 

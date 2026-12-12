@@ -1,10 +1,11 @@
+import mash_cv.detection.elements as cv_elements
 import os
 from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-from mash_cv import cv as mash_cv
-from mash_cv.cv import TemplateLoadError
+
+from mash_cv.core.templates import TemplateLoadError
 from .cv_helpers import (
     _PROD_CN_TEMPLATES_DIR,
     _PROD_TEMPLATES_DIR,
@@ -702,7 +703,7 @@ def test_cn_extra_class_filter_dialog_probe_hits_real_capture(cv_session, width)
             interpolation=cv2.INTER_CUBIC,
         )
 
-    result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img,
         "SupportSelect",
         "dialog_extra_class_filter",
@@ -730,7 +731,7 @@ def test_cn_extra_class_filter_dialog_probe_rejects_closed_support_page(cv_sessi
             interpolation=cv2.INTER_CUBIC,
         )
 
-    result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
+    result = cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img,
         "SupportSelect",
         "dialog_extra_class_filter",

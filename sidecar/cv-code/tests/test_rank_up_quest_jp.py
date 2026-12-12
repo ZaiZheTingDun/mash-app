@@ -1,4 +1,7 @@
 """JP rank-up quest recognition against captured game screens."""
+import mash_cv.detection.elements as cv_elements
+import mash_cv.detection.screen as cv_screen
+import mash_cv.quests.rows as cv_rows
 
 from pathlib import Path
 
@@ -45,14 +48,14 @@ def screenshot(filename, size):
 def test_jp_rank_up_list_detects_complete_rows_and_scroll_position(cv_session, size, filename, actionable, at_top):
     image = screenshot(filename, size)
     # Use the full production screen set, as the capture command does.
-    assert cv._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "RankUpQuest"
-    rows = cv._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)["rows"]
+    assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "RankUpQuest"
+    rows = cv_rows._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)["rows"]
     assert [row["actionable"] for row in rows] == actionable
-    assert all(row["region"]["y"] >= cv.RANK_UP_QUEST_VISIBLE_TOP for row in rows)
-    assert all(row["region"]["y"] + row["region"]["h"] <= cv.RANK_UP_QUEST_VISIBLE_BOTTOM for row in rows)
+    assert all(row["region"]["y"] >= cv_rows.RANK_UP_QUEST_VISIBLE_TOP for row in rows)
+    assert all(row["region"]["y"] + row["region"]["h"] <= cv_rows.RANK_UP_QUEST_VISIBLE_BOTTOM for row in rows)
     assert all(len(row["signatureRegions"]) == 3 for row in rows)
-    assert cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "RankUpQuest", "scroll_start")["found"] == at_top
-    assert not cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "RankUpQuest", "scroll_end")["found"]
+    assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "RankUpQuest", "scroll_start")["found"] == at_top
+    assert not cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "RankUpQuest", "scroll_end")["found"]
 
 
 @pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440), (1280, 720)])
@@ -66,14 +69,14 @@ def test_rank_up_scroll_end_detects_thumb_at_the_track_bottom(cv_session, size, 
     image[139:884, 1862:1914] = image[400:401, 1862:1914]
     image[795:884, 1862:1914] = thumb
     image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
-    assert cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "RankUpQuest", "scroll_end")["found"]
-    assert not cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "RankUpQuest", "scroll_start")["found"]
+    assert cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "RankUpQuest", "scroll_end")["found"]
+    assert not cv_elements._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store, image, "RankUpQuest", "scroll_start")["found"]
 
 
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720)])
 def test_jp_selected_quest_signature_follows_a_shifted_row(cv_session, size, tmp_path):
     reference = screenshot("list-top-jp.png", (1920, 1080))
-    rows = cv._find_rank_up_quest_rows(cv_session.settings, cv_session.store, reference)["rows"]
+    rows = cv_rows._find_rank_up_quest_rows(cv_session.settings, cv_session.store, reference)["rows"]
     target = rows[2]
     # Move the selected bright row to the first row's slot, including its title.
     shifted = reference.copy()
@@ -85,7 +88,7 @@ def test_jp_selected_quest_signature_follows_a_shifted_row(cv_session, size, tmp
     current_path = tmp_path / "current.png"
     cv2.imwrite(str(reference_path), reference)
     cv2.imwrite(str(current_path), shifted)
-    current_rows = cv._find_rank_up_quest_rows(cv_session.settings, cv_session.store, shifted)["rows"]
+    current_rows = cv_rows._find_rank_up_quest_rows(cv_session.settings, cv_session.store, shifted)["rows"]
     scores = []
     for row in current_rows:
         score = 0.0
@@ -107,7 +110,7 @@ def test_jp_shipped_templates_are_packaged_and_recognize_quests(cv_session):
 
     cv_session.store.load_templates(str(RESOURCES / "jp/templates"), append=True)
     image = screenshot("list-scrolled-jp.png", (1920, 1080))
-    assert cv._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "RankUpQuest"
-    assert [row["actionable"] for row in cv._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)["rows"]] == [True, True, False]
+    assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "RankUpQuest"
+    assert [row["actionable"] for row in cv_rows._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)["rows"]] == [True, True, False]
     config = json.loads((RESOURCES.parents[1] / "tauri.conf.json").read_text())
     assert "resources/servers/jp/templates/rank-up-quest/*" in config["bundle"]["resources"]

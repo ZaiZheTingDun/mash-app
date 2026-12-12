@@ -1,3 +1,5 @@
+import mash_cv.core.templates as cv_templates
+import mash_cv.detection.screen as cv_screen
 from functools import partial
 """Offline evidence tests: pixels, identity and classifier decisions stay aligned."""
 import base64
@@ -38,7 +40,7 @@ def test_samples_freeze_only_middle_and_last_pixels_and_clear_on_recovery(cv_ses
     image = np.zeros((50, 80, 3), np.uint8)
     for frame_id in range(1, 7):
         image[:] = frame_id
-        recorder.detect(image, {"frameId": frame_id}, partial(cv._detect_screen, cv_session.settings, cv_session.store), ["Battle"])
+        recorder.detect(image, {"frameId": frame_id}, partial(cv_screen._detect_screen, cv_session.settings, cv_session.store), ["Battle"])
     image[:] = 200
     samples = recorder.export()["samples"]
     assert [s["stage"] for s in samples] == ["middle", "last"]
@@ -53,8 +55,8 @@ def test_samples_freeze_only_middle_and_last_pixels_and_clear_on_recovery(cv_ses
 def test_below_threshold_keeps_score_and_best_box_without_changing_decision(cv_session, setup_classifier):
     recorder = RecognitionDiagnostics()
     frame = np.random.default_rng(8).integers(0, 255, (50, 80, 3), dtype=np.uint8)
-    before = cv._detect_screen(cv_session.settings, cv_session.store, frame, ["Battle"])
-    assert recorder.detect(frame, {}, partial(cv._detect_screen, cv_session.settings, cv_session.store), ["Battle"]) == before
+    before = cv_screen._detect_screen(cv_session.settings, cv_session.store, frame, ["Battle"])
+    assert recorder.detect(frame, {}, partial(cv_screen._detect_screen, cv_session.settings, cv_session.store), ["Battle"]) == before
     probe = recorder.export()["samples"][-1]["candidates"][0]["probes"][0]
     assert probe["reason"] == "below_threshold"
     assert probe["score"] is not None
@@ -64,7 +66,7 @@ def test_below_threshold_keeps_score_and_best_box_without_changing_decision(cv_s
 
 def test_uncomputable_score_is_null_and_capture_is_automatic(cv_session, setup_classifier):
     recorder = RecognitionDiagnostics()
-    recorder.detect(np.zeros((5, 5, 3), np.uint8), {}, partial(cv._detect_screen, cv_session.settings, cv_session.store), ["Battle"])
+    recorder.detect(np.zeros((5, 5, 3), np.uint8), {}, partial(cv_screen._detect_screen, cv_session.settings, cv_session.store), ["Battle"])
     sample = recorder.export()["samples"][-1]
     probe = sample["candidates"][0]["probes"][0]
     assert probe["score"] is None
@@ -80,8 +82,8 @@ def test_missing_template_keeps_failure_frame_and_short_circuit_reasons(cv_sessi
     recorder = RecognitionDiagnostics()
     recorder.reset()
     frame = np.zeros((50, 80, 3), np.uint8)
-    with pytest.raises(cv.TemplateLoadError):
-        recorder.detect(frame, {"frameId": 7}, partial(cv._detect_screen, cv_session.settings, cv_session.store), ["Battle"])
+    with pytest.raises(cv_templates.TemplateLoadError):
+        recorder.detect(frame, {"frameId": 7}, partial(cv_screen._detect_screen, cv_session.settings, cv_session.store), ["Battle"])
     sample = recorder.export()["samples"][-1]
     assert sample["error"]["errorCode"] == "template_load_failed"
     assert [p["reason"] for p in sample["candidates"][0]["probes"]] == ["template_load_failed", "not_evaluated"]
@@ -95,7 +97,7 @@ def test_ordered_alternatives_keep_first_passing_option(cv_session, setup_classi
     frame = np.zeros((50, 80, 3), np.uint8)
     frame[5:17, 6:18] = cv2.cvtColor(template, cv2.COLOR_GRAY2BGR)
     recorder = RecognitionDiagnostics()
-    assert recorder.detect(frame, {}, partial(cv._detect_screen, cv_session.settings, cv_session.store))["screen"] == "Battle"
+    assert recorder.detect(frame, {}, partial(cv_screen._detect_screen, cv_session.settings, cv_session.store))["screen"] == "Battle"
     probes = recorder.export()["samples"][-1]["candidates"][0]["probes"]
     assert probes[0]["passed"]
     assert probes[1]["reason"] == "not_evaluated"
@@ -134,7 +136,7 @@ def test_repl_returns_same_frame_png_and_echoes_request_id(cv_session, setup_cla
 def test_no_frame_does_not_relabel_a_preceding_frame(cv_session, setup_classifier):
     recorder = RecognitionDiagnostics()
     recorder.reset()
-    recorder.detect(np.zeros((50, 80, 3), np.uint8), {"frameId": 1}, partial(cv._detect_screen, cv_session.settings, cv_session.store))
+    recorder.detect(np.zeros((50, 80, 3), np.uint8), {"frameId": 1}, partial(cv_screen._detect_screen, cv_session.settings, cv_session.store))
     recorder.no_frame("decoder stopped")
     sample = recorder.export()["samples"][-1]
     assert sample["frame"] is None
@@ -146,7 +148,7 @@ def test_no_frame_does_not_relabel_a_preceding_frame(cv_session, setup_classifie
 def test_scaled_template_dimensions_are_reported_at_reference_and_1080p(cv_session, setup_classifier, width, height, expected_size):
     cv_session.store.static_template_keys.add("button")
     recorder = RecognitionDiagnostics()
-    recorder.detect(np.zeros((height, width, 3), np.uint8), {}, partial(cv._detect_screen, cv_session.settings, cv_session.store))
+    recorder.detect(np.zeros((height, width, 3), np.uint8), {}, partial(cv_screen._detect_screen, cv_session.settings, cv_session.store))
     probe = recorder.export()["samples"][-1]["candidates"][0]["probes"][0]
     assert probe["originalTemplateSize"] == {"w": 12, "h": 12}
     assert probe["scaledTemplateSize"] == {"w": expected_size, "h": expected_size}
@@ -156,7 +158,7 @@ def test_scaled_template_dimensions_are_reported_at_reference_and_1080p(cv_sessi
 def test_empty_search_region_has_no_match_score(cv_session, setup_classifier):
     cv_session.settings.config["screens"]["Battle"]["detect"]["region"] = {"x": 2, "y": 2, "w": 1, "h": 1}
     recorder = RecognitionDiagnostics()
-    recorder.detect(np.zeros((50, 80, 3), np.uint8), {}, partial(cv._detect_screen, cv_session.settings, cv_session.store))
+    recorder.detect(np.zeros((50, 80, 3), np.uint8), {}, partial(cv_screen._detect_screen, cv_session.settings, cv_session.store))
     probe = recorder.export()["samples"][-1]["candidates"][0]["probes"][0]
     assert probe["score"] is None
     assert probe["reason"] == "empty_search_region"
@@ -214,7 +216,7 @@ def test_no_initial_sample_and_at_most_two_images_at_any_timeout(cv_session, set
     recorder.reset(timeout_count)
     frame = np.zeros((50, 80, 3), np.uint8)
     for index in range(timeout_count):
-        recorder.detect(frame, {"frameId": index + 1}, partial(cv._detect_screen, cv_session.settings, cv_session.store))
+        recorder.detect(frame, {"frameId": index + 1}, partial(cv_screen._detect_screen, cv_session.settings, cv_session.store))
         assert "first" not in recorder.samples
         assert len(recorder.samples) <= 2
     samples = recorder.export()["samples"]

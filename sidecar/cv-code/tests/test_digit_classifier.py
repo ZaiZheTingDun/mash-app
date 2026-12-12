@@ -1,10 +1,12 @@
+import mash_cv.core.geometry as cv_geometry
+import mash_cv.digit_regions as cv_digit_regions
 from mash_cv.core import digits as digit_settings
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from mash_cv import cv as mash_cv
+
 from mash_cv.digit_classifier import (
     DEFAULT_METADATA_PATH,
     DEFAULT_MODEL_PATH,
@@ -62,9 +64,9 @@ def test_bundled_model_reads_real_np_hundreds_digit():
     image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_100_100_200.png"))
     assert image is not None
     height, width = image.shape[:2]
-    region = mash_cv._child_norm_rect(
-        mash_cv.DEFAULT_NP_GAUGE_DIGIT_REGIONS[0],
-        mash_cv.DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS[0],
+    region = cv_geometry._child_norm_rect(
+        cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_REGIONS[0],
+        cv_digit_regions.DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS[0],
     )
     x = round(region["x"] * width)
     y = round(region["y"] * height)
