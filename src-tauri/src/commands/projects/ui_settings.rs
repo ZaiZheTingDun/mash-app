@@ -27,10 +27,18 @@ pub(crate) fn update_app_ui_settings(
     state: &Mutex<AppUiSettings>,
     update: impl FnOnce(&mut AppUiSettings),
 ) -> Result<AppUiSettings, String> {
-    let mut guard = state.lock().unwrap();
+    update_app_ui_settings_at(&app_ui_settings_path(app), state, update)
+}
+
+pub(crate) fn update_app_ui_settings_at(
+    path: &Path,
+    state: &Mutex<AppUiSettings>,
+    update: impl FnOnce(&mut AppUiSettings),
+) -> Result<AppUiSettings, String> {
+    let mut guard = state.lock().map_err(|error| error.to_string())?;
     let mut next = guard.clone();
     update(&mut next);
-    write_app_ui_settings_to_path(&app_ui_settings_path(app), &next)?;
+    write_app_ui_settings_to_path(path, &next)?;
     *guard = next.clone();
     Ok(next)
 }

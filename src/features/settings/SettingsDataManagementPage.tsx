@@ -9,6 +9,7 @@ import {
   UploadIcon,
 } from "@radix-ui/react-icons";
 import { SettingsRow } from "./SettingsRow";
+import { RecentBattleProjectSetting } from "./RecentBattleProjectSetting";
 import { FooterNote } from "../../components/common/FooterNote";
 import type {
   ConfigImportPreview,
@@ -205,6 +206,7 @@ export function SettingsDataManagementPage({
   return (
     <Flex direction="column" className="settings-section-panel settings-basic settings-with-footer">
       <Flex direction="column" className="recognition-setting-block">
+        <RecentBattleProjectSetting />
         <SettingsRow label="导入队伍" description="选择要导入的队伍打包文件">
           <SettingsResourceAction
             onClick={handlePickImportFile} disabled={importLoading}>

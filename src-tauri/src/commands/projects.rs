@@ -326,6 +326,7 @@ pub(crate) fn delete_project(app: crate::ProfileApp, id: String) -> Result<(), S
     write_projects(&app, &projects)?;
     remove_project_from_catalog(&mut catalog, &id);
     write_project_catalog(&app, &catalog)?;
+    remove_recent_battle_project(&app, &id);
     let dir = profile_data_dir(&app).join("projects").join(&id);
     if dir.exists() {
         let _ = fs::remove_dir_all(&dir);
@@ -388,6 +389,8 @@ pub(crate) use command_editor::*;
 
 mod ui_settings;
 pub(crate) use ui_settings::*;
+mod recent_battle;
+pub(crate) use recent_battle::*;
 
 mod startup;
 pub(crate) use startup::*;

@@ -40,6 +40,24 @@ describe("invokeDevMock manual ADB connections", () => {
 });
 
 describe("invokeDevMock project catalog", () => {
+  it("keeps recent battle history while hidden and removes deleted teams", async () => {
+    const { id } = await invokeDevMock<Project>("create_project", { name: "最近出战" });
+    const copy = await invokeDevMock<Project>("duplicate_project", { sourceId: id, name: "副本" });
+    await invokeDevMock("update_project", { project: { ...copy, name: "改名" } });
+    await invokeDevMock("set_active_project_id", { activeProjectId: copy.id });
+    await invokeDevMock("ensure_default_project");
+    const read = () => invokeDevMock("get_recent_battle_projects", { availableProjectIds: [id, copy.id] });
+    expect(await read()).toEqual({ limit: 5, projectIds: [] });
+    await invokeDevMock("set_recent_battle_project_limit", { limit: 0 });
+    await invokeDevMock("start_automation", { config: { projectId: id } });
+    expect(await read()).toEqual({ limit: 0, projectIds: [] });
+    await invokeDevMock("set_recent_battle_project_limit", { limit: 5 });
+    expect(await read()).toEqual({ limit: 5, projectIds: [id] });
+    await invokeDevMock("delete_project", { id });
+    await invokeDevMock("delete_project", { id: copy.id });
+    expect(await read()).toEqual({ limit: 5, projectIds: [] });
+  });
+
   it("supports the complete project grouping workflow", async () => {
     const initialProjects = await invokeDevMock<Project[]>("list_projects");
     const initialProjectId = initialProjects[0].id;

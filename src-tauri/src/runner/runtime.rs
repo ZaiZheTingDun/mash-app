@@ -8,11 +8,30 @@
 use super::*;
 
 impl BattleRunHandle {
+    pub(crate) fn request_stop(&self) {
+        // Serialize with worker_started. MCP already holds this lock while taking its snapshot.
+        let _state = self.state.lock().unwrap();
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn worker_started(&self) -> bool {
+        let started = self.transition_lifecycle(RunnerLifecycleEvent::WorkerStarted);
+        started.accepted && started.next == RunnerState::Running
+    }
+
     pub(crate) fn transition_lifecycle(
         &self,
         event: RunnerLifecycleEvent,
     ) -> RunnerLifecycleTransition {
         let mut state = self.state.lock().unwrap();
+        let event = match event {
+            RunnerLifecycleEvent::WorkerStarted
+                if *state == RunnerState::Starting && self.cancel.load(Ordering::Relaxed) =>
+            {
+                RunnerLifecycleEvent::StopRequested
+            }
+            other => other,
+        };
         let transition = runner_lifecycle_transition(state.clone(), event);
         if transition.accepted {
             *state = transition.next.clone();

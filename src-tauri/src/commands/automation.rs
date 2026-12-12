@@ -529,8 +529,7 @@ pub(crate) fn stop_automation(
     handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
 ) -> Result<(), String> {
     let handle = handle_state.lock().unwrap();
-    let run = &handle.current;
-    run.cancel.store(true, Ordering::Relaxed);
+    handle.current.request_stop();
     Ok(())
 }
 
@@ -573,6 +572,9 @@ pub(crate) use enhancement::*;
 pub(crate) use friend_point::*;
 pub(crate) use lottery_draw::*;
 use startup::{prepare_automation_session, AutomationSession, StartupFeedback};
+
+#[cfg(test)]
+mod recent_battle_tests;
 
 #[cfg(test)]
 mod tests {
