@@ -205,19 +205,7 @@ pub(crate) async fn move_storage_directory(
         match kind {
             StorageKind::Assets => {
                 let _resource = ProfileWork::reserve(&app, Resource::Assets)?;
-                let config = root.join(ASSET_CONFIG);
-                let location = load(&config)?;
-                let source =
-                    migration::Source::assets(location.path(&root.join("assets")), &location);
-                migration::move_checked(
-                    location,
-                    &config,
-                    &selected,
-                    "Mash-assets",
-                    kind,
-                    &[source],
-                    report,
-                )?;
+                move_assets(&root, &selected, report)?;
                 if let Err(error) =
                     crate::commands::assets::refresh_asset_protocol_scope(app.global())
                 {
@@ -235,6 +223,31 @@ pub(crate) async fn move_storage_directory(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn move_assets(
+    root: &Path,
+    selected: &Path,
+    report: impl FnMut(migration::Progress),
+) -> Result<(), String> {
+    let config = root.join(ASSET_CONFIG);
+    let location = load(&config)?;
+    let source = migration::Source::assets(location.path(&root.join("assets")), &location);
+    migration::move_checked(
+        location,
+        &config,
+        selected,
+        "Mash-assets",
+        StorageKind::Assets,
+        &[source],
+        report,
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn migrate_test_assets(root: &Path, selected: &Path) {
+    move_assets(root, selected, |_| {}).unwrap();
 }
 
 #[cfg(test)]

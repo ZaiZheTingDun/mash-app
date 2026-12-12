@@ -56,7 +56,7 @@ pub(super) fn ensure_asset_import_not_cancelled(cancel: &AtomicBool) -> Result<(
     }
 }
 
-fn extract_zip_archive_inner(
+pub(super) fn extract_zip_archive_inner(
     zip_path: &Path,
     destination: &Path,
     cancel: Option<&AtomicBool>,
@@ -103,6 +103,7 @@ fn extract_zip_archive_inner(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn extract_zip_archive(zip_path: &Path, destination: &Path) -> Result<(), String> {
     extract_zip_archive_inner(zip_path, destination, None)
 }
@@ -141,10 +142,6 @@ fn copy_asset_tree(source: &Path, destination: &Path) -> Result<FileCopyStats, S
     Ok(stats)
 }
 
-pub(crate) fn merge_asset_tree(source: &Path, destination: &Path) -> Result<FileCopyStats, String> {
-    copy_asset_tree(source, destination)
-}
-
 pub(crate) fn cleanup_replaced_asset_trees(assets_root: &Path) {
     let Ok(entries) = fs::read_dir(assets_root) else {
         return;
@@ -169,41 +166,10 @@ pub(crate) fn cleanup_replaced_asset_trees(assets_root: &Path) {
     }
 }
 
-fn replace_asset_tree(source: &Path, destination: &Path) -> Result<FileCopyStats, String> {
-    let staging = destination.with_extension(format!("import-{}", uuid::Uuid::new_v4()));
-    if staging.exists() {
-        fs::remove_dir_all(&staging).map_err(|e| format!("清理临时目录失败: {e}"))?;
-    }
-    let stats = copy_asset_tree(source, &staging)?;
-
-    let replaced = destination.with_extension(format!("replaced-{}", uuid::Uuid::new_v4()));
-    if replaced.exists() {
-        fs::remove_dir_all(&replaced).map_err(|e| format!("清理旧素材临时目录失败: {e}"))?;
-    }
-    if destination.exists() {
-        fs::rename(destination, &replaced).map_err(|e| format!("替换旧素材失败: {e}"))?;
-    }
-    if let Err(err) = fs::rename(&staging, destination) {
-        if replaced.exists() {
-            let _ = fs::rename(&replaced, destination);
-        }
-        return Err(format!("安装素材失败: {err}"));
-    }
-    if replaced.exists() {
-        if let Err(err) = fs::remove_dir_all(&replaced) {
-            eprintln!(
-                "[assets] cleanup replaced asset tree failed: {}: {err}",
-                replaced.display()
-            );
-        }
-    }
-    Ok(stats)
-}
-
+// Merge verified packs into one staging tree. Only transaction commits to the live root.
 pub(crate) fn install_asset_directories(
     import_root: &Path,
-    assets_root: &Path,
-    replace_existing: bool,
+    prepared: &Path,
 ) -> Result<(bool, bool, FileCopyStats, FileCopyStats), String> {
     let any_present = ASSET_DIRS
         .iter()
@@ -211,19 +177,6 @@ pub(crate) fn install_asset_directories(
     if !any_present {
         return Err(format!("压缩包内未找到素材目录 ({})", ASSET_DIRS.join("/")));
     }
-
-    // Invalidate before and after any writes, including failed or same-version
-    // installs. A picker opened during installation must not retain partial data.
-    let _picker_cache_reset = crate::commands::catalog::reset_picker_cache_on_drop();
-
-    fs::create_dir_all(assets_root).map_err(|e| format!("创建素材目录失败: {e}"))?;
-    let install_tree = |source: &Path, destination: PathBuf| {
-        if replace_existing {
-            replace_asset_tree(source, &destination)
-        } else {
-            merge_asset_tree(source, &destination)
-        }
-    };
 
     let mut servant_stats = FileCopyStats::default();
     let mut ce_stats = FileCopyStats::default();
@@ -234,7 +187,7 @@ pub(crate) fn install_asset_directories(
         if !source.is_dir() {
             continue;
         }
-        let stats = install_tree(&source, assets_root.join(name))?;
+        let stats = copy_asset_tree(&source, &prepared.join(name))?;
         match name {
             "servants" => {
                 has_servants = true;
@@ -281,13 +234,10 @@ pub(crate) fn import_asset_bundles_from_zip_paths(
     }
     cleanup_replaced_asset_trees(assets_root);
     ensure_asset_import_not_cancelled(cancel)?;
+    fs::create_dir_all(assets_root).map_err(|e| format!("创建素材目录失败: {e}"))?;
     let temp = tempfile::Builder::new()
         .prefix("asset-import-")
-        .tempdir_in(
-            assets_root
-                .parent()
-                .ok_or_else(|| "无法定位素材根目录".to_string())?,
-        )
+        .tempdir_in(assets_root)
         .map_err(|e| format!("创建临时目录失败: {e}"))?;
     let mut roots = Vec::new();
     let mut patches = Vec::new();
@@ -322,7 +272,7 @@ pub(crate) fn import_asset_bundles_from_zip_paths(
         if patches.len() != roots.len() {
             return Err("完整素材包与升级包不能混合导入".to_string());
         }
-        return super::patches::install_patches(patches, assets_root, temp.path(), cancel);
+        return super::patches::install_patches(patches, assets_root, cancel);
     }
     if roots.len() != 1 {
         return Err("完整素材包请单独导入；多选仅支持连续升级包".to_string());
@@ -330,19 +280,21 @@ pub(crate) fn import_asset_bundles_from_zip_paths(
     let (import_root, imported_version) = roots.remove(0);
     let imported_version = imported_version.ok_or("文件不是素材包文件")?;
     ensure_asset_import_not_cancelled(cancel)?;
-    let (has_servants, has_ces, servant_stats, ce_stats) =
-        install_asset_directories(&import_root, assets_root, true)?;
-    write_asset_version(assets_root, imported_version)?;
-    cleanup_replaced_asset_trees(assets_root);
-
-    Ok(AssetBundleImportResult {
-        imported_servants: has_servants,
-        imported_craft_essences: has_ces,
-        servant_files: servant_stats.files,
-        craft_essence_files: ce_stats.files,
+    let servants = import_root.join("servants");
+    let ces = import_root.join("ces");
+    let result = AssetBundleImportResult {
+        imported_servants: servants.is_dir(),
+        imported_craft_essences: ces.is_dir(),
+        servant_files: count_files_recursive(&servants)?,
+        craft_essence_files: count_files_recursive(&ces)?,
         install_dir: assets_root.to_string_lossy().into_owned(),
         installed_version: imported_version,
-    })
+    };
+    transaction::commit_tree(assets_root, &import_root, imported_version, true, || {
+        ensure_asset_import_not_cancelled(cancel)
+    })?;
+    cleanup_replaced_asset_trees(assets_root);
+    Ok(result)
 }
 
 #[tauri::command]
@@ -368,6 +320,11 @@ pub(crate) async fn pick_asset_bundle(
         .map(Some)
 }
 
+pub(super) fn notify_asset_change(app: &crate::ProfileApp) -> Result<(), String> {
+    publish_change(app, ResourceChange::Assets);
+    refresh_asset_protocol_scope(app)
+}
+
 #[tauri::command]
 pub(crate) async fn import_asset_bundle(
     app: crate::ProfileApp,
@@ -385,15 +342,15 @@ pub(crate) async fn import_asset_bundle(
     cancel_state.assets.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
         let _lease = lease;
+        let before = transaction::InstallState::capture(&assets_root);
         let result = import_asset_bundles_from_zip_paths(
             &zip_paths,
             &assets_root,
             &manifest,
             &cancel_state.assets,
-        )?;
-        publish_change(&app, ResourceChange::Assets);
-        refresh_asset_protocol_scope(&app)?;
-        Ok(result)
+        );
+        before.notify_if_changed(result.is_ok(), || notify_asset_change(&app));
+        result
     })
     .await
     .map_err(|e| format!("素材包导入任务失败: {e}"))?
@@ -403,6 +360,23 @@ pub(crate) async fn import_asset_bundle(
 mod tests {
     use super::*;
 
+    fn install(
+        import_root: &Path,
+        assets_root: &Path,
+        replace: bool,
+    ) -> Result<(bool, bool, FileCopyStats, FileCopyStats), String> {
+        let prepared = tempfile::tempdir_in(import_root.parent().unwrap()).unwrap();
+        let stats = install_asset_directories(import_root, prepared.path())?;
+        transaction::commit(
+            assets_root,
+            prepared.path(),
+            24,
+            replace,
+            &AtomicBool::new(false),
+        )?;
+        Ok(stats)
+    }
+
     #[test]
     fn events_are_installed_merged_and_replaced() {
         let temp = tempfile::tempdir().unwrap();
@@ -410,20 +384,20 @@ mod tests {
         let assets_root = temp.path().join("assets");
         fs::create_dir_all(import_root.join("events")).unwrap();
         fs::write(import_root.join("events/catalog.json"), b"first").unwrap();
-        install_asset_directories(&import_root, &assets_root, true).unwrap();
+        install(&import_root, &assets_root, true).unwrap();
         assert_eq!(
             fs::read(assets_root.join("events/catalog.json")).unwrap(),
             b"first"
         );
         fs::write(assets_root.join("events/stale.json"), b"stale").unwrap();
         fs::write(import_root.join("events/catalog.json"), b"patched").unwrap();
-        install_asset_directories(&import_root, &assets_root, false).unwrap();
+        install(&import_root, &assets_root, false).unwrap();
         assert_eq!(
             fs::read(assets_root.join("events/catalog.json")).unwrap(),
             b"patched"
         );
         assert!(assets_root.join("events/stale.json").exists());
-        install_asset_directories(&import_root, &assets_root, true).unwrap();
+        install(&import_root, &assets_root, true).unwrap();
         assert!(!assets_root.join("events/stale.json").exists());
     }
 
@@ -434,8 +408,7 @@ mod tests {
         let assets_root = temp.path().join("assets");
         fs::create_dir_all(import_root.join("catalogs")).unwrap();
         fs::write(import_root.join("catalogs/servants.json"), b"[19]").unwrap();
-        let (has_servants, has_ces, _, _) =
-            install_asset_directories(&import_root, &assets_root, true).unwrap();
+        let (has_servants, has_ces, _, _) = install(&import_root, &assets_root, true).unwrap();
         assert!(!has_servants && !has_ces);
         assert_eq!(
             fs::read(assets_root.join("catalogs/servants.json")).unwrap(),
@@ -443,13 +416,13 @@ mod tests {
         );
         fs::write(assets_root.join("catalogs/events.json"), b"{}").unwrap();
         fs::write(import_root.join("catalogs/servants.json"), b"[20]").unwrap();
-        install_asset_directories(&import_root, &assets_root, false).unwrap();
+        install(&import_root, &assets_root, false).unwrap();
         assert_eq!(
             fs::read(assets_root.join("catalogs/servants.json")).unwrap(),
             b"[20]"
         );
         assert!(assets_root.join("catalogs/events.json").is_file());
-        install_asset_directories(&import_root, &assets_root, true).unwrap();
+        install(&import_root, &assets_root, true).unwrap();
         assert!(!assets_root.join("catalogs/events.json").exists());
     }
 
@@ -469,7 +442,7 @@ mod tests {
         .unwrap();
 
         let (has_servants, has_ces, servant_stats, ce_stats) =
-            install_asset_directories(&import_root, &assets_root, true).unwrap();
+            install(&import_root, &assets_root, true).unwrap();
 
         assert!(!has_servants);
         assert!(!has_ces);
@@ -489,7 +462,7 @@ mod tests {
         let assets_root = temp.path().join("assets");
         fs::create_dir_all(import_root.join("other")).unwrap();
 
-        let err = install_asset_directories(&import_root, &assets_root, true).unwrap_err();
+        let err = install(&import_root, &assets_root, true).unwrap_err();
 
         assert!(err.contains("servants/ces/icons/skills/mystic-codes/events/catalogs"));
     }

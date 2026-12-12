@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Button, Flex, Spinner, Text } from "@radix-ui/themes";
 import { FooterNote } from "../../components/common/FooterNote";
 import { AssetBundleButton } from "../settings/AssetBundleButton";
@@ -32,33 +32,54 @@ export function ResourceManagementPanel({
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
   const [assetStatus, setAssetStatus] = useState<AssetBundleStatus | null>(null);
   const [checking, setChecking] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const [assetError, setAssetError] = useState<string | null>(null);
+  const error = assetError ?? runtimeError;
   const [runtimeBusy, setRuntimeBusy] = useState(false);
   const [assetsBusy, setAssetsBusy] = useState(false);
 
-  const refresh = useCallback(async () => {
-    setChecking(true);
-    setError(null);
+  const assetRequest = useRef<symbol | null>(null);
+  const refreshAssets = useCallback(async () => {
+    const request = Symbol();
+    assetRequest.current = request;
     try {
-      const [runtime, assets] = await Promise.all([
-        invoke<RuntimeStatus>("get_runtime_status"),
-        invoke<AssetBundleStatus>("get_asset_bundle_status"),
-      ]);
-      setRuntimeStatus(runtime);
+      const assets = await invoke<AssetBundleStatus>("get_asset_bundle_status");
+      if (request !== assetRequest.current) return;
       setAssetStatus(assets);
-      if (mode === "setup" && runtime.installed && assets.installed) {
-        onReady?.();
-      }
+      setAssetError(null);
     } catch (err) {
-      setError(String(err));
-    } finally {
-      setChecking(false);
+      if (request === assetRequest.current) setAssetError(String(err));
     }
-  }, [mode, onReady]);
+  }, []);
+
+  const [checkVersion, setCheckVersion] = useState(0);
+  const refresh = useCallback(() => {
+    setChecking(true);
+    setCheckVersion((version) => version + 1);
+  }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    let disposed = false;
+    const checkResources = async () => {
+      const [runtime] = await Promise.allSettled([
+        invoke<RuntimeStatus>("get_runtime_status"),
+        refreshAssets(),
+      ]);
+      if (disposed) return;
+      if (runtime.status === "fulfilled") {
+        setRuntimeStatus(runtime.value);
+        setRuntimeError(null);
+      } else {
+        setRuntimeError(String(runtime.reason));
+      }
+      setChecking(false);
+    };
+    void checkResources();
+    return () => {
+      disposed = true;
+      assetRequest.current = null;
+    };
+  }, [checkVersion, refreshAssets]);
 
   const handleCancel = useCallback(async () => {
     await invoke("cancel_resource_downloads").catch((err) => {
@@ -74,7 +95,12 @@ export function ResourceManagementPanel({
   const runtimeReady = runtimeStatus?.installed ?? false;
   const assetsReady = assetStatus?.installed ?? false;
   const resourceBusy = runtimeBusy || assetsBusy;
+  const setupReady = mode === "setup" && !checking && !resourceBusy && !error && runtimeReady && assetsReady;
   const exitBlocked = checking || resourceBusy || assetStatus?.updateAvailable === true;
+
+  useEffect(() => {
+    if (setupReady) onReady?.();
+  }, [setupReady, onReady]);
 
   useEffect(() => {
     onExitBlockedChange?.(exitBlocked);
@@ -96,6 +122,7 @@ export function ResourceManagementPanel({
             layout="settings"
             status={assetStatus}
             onImported={refresh}
+            onRefresh={refreshAssets}
             onBusyChange={setAssetsBusy}
           />
           {checking && <FooterNote role="status"><Spinner size="1" /> 正在检查本地安装状态…</FooterNote>}
@@ -173,13 +200,16 @@ export function ResourceManagementPanel({
             ? `已导入从者 ${assetStatus?.servantFiles ?? 0} 个文件，礼装 ${
                 assetStatus?.craftEssenceFiles ?? 0
               } 个文件`
-            : assetStatus?.updateAvailable && assetStatus.targetVersion != null
-              ? `需要更新素材包 v${assetStatus.currentVersion} → v${assetStatus.targetVersion}`
-              : "需要下载包含 assets/servants 和 assets/ces 的素材包"}
+            : assetStatus?.updatePlan === "force-base"
+              ? "需要重新安装完整素材包"
+              : assetStatus?.updateAvailable && assetStatus.targetVersion != null
+                ? `需要更新素材包 v${assetStatus.currentVersion} → v${assetStatus.targetVersion}`
+                : "需要下载包含 assets/servants 和 assets/ces 的素材包"}
         </Text>
         <AssetBundleButton
           status={assetStatus}
           onImported={refresh}
+          onRefresh={refreshAssets}
           onBusyChange={setAssetsBusy}
         />
       </Box>
