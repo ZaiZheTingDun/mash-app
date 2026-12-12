@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState } from "react";
-import { Button, Dialog, Flex, TextField } from "@radix-ui/themes";
+import { Button, Dialog, Flex, TextField, Tooltip } from "@radix-ui/themes";
 import { MagnifyingGlassIcon } from "@radix-ui/react-icons";
 import { convertFileSrc, invoke } from "../../tauri";
 import type { CommandCodeCatalog, CommandCodeCatalogEntry } from "../debug/debugTypes";
@@ -64,17 +64,32 @@ export function CommandCodeSelect({ value, onChange, compact = false }: {
     setOpen(next);
     setQuery("");
   };
-  return <Dialog.Root open={open} onOpenChange={handleOpenChange}>;
+  const trigger = (
     <Dialog.Trigger>
       <button type="button" className={`command-code-trigger${compact ? " compact" : ""}`}
-        title={label} aria-label={value == null ? "选择纹章" : `更换纹章，${label}`}
+        data-has-code={value != null || undefined}
+        title={compact ? undefined : label} aria-label={value == null ? "选择纹章" : `更换纹章，${label}`}
+        onFocus={event => {
+          // Keep the dialog's restored focus without reopening the tooltip after a mouse click.
+          if (compact && !event.currentTarget.matches(":focus-visible")) event.preventDefault();
+        }}
         onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
         <CodeIcon entry={selected} revision={revision} /><span>{compact && value == null ? "纹章" : label}</span>
       </button>
     </Dialog.Trigger>
+  );
+  return <Dialog.Root open={open} onOpenChange={handleOpenChange}>
+    {compact ? <Tooltip content={label}>{trigger}</Tooltip> : trigger}
     <Dialog.Content maxWidth="580px" aria-describedby={undefined} onPointerDown={event => event.stopPropagation()}
       onEscapeKeyDown={event => { event.preventDefault(); event.stopPropagation(); setOpen(false); }}
-      onKeyDown={event => event.stopPropagation()}>
+      onKeyDown={event => {
+        event.stopPropagation();
+        // Focus can reach the search field before the tooltip and dialog finish switching layers.
+        if (compact && event.key === "Escape" && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          setOpen(false);
+        }
+      }}>
       <Dialog.Title>选择纹章</Dialog.Title>
       <TextField.Root aria-label="搜索纹章" placeholder="按编号或名称搜索" value={query} onChange={event => setQuery(event.target.value)}>
         <TextField.Slot><MagnifyingGlassIcon /></TextField.Slot>

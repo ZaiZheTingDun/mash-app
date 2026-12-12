@@ -14,8 +14,8 @@ const meta = {
   title: "业务组件/指令卡",
   // Keep the command-body container queries without mounting the navigation sidebar.
   decorators: [
-    (Story) => (
-      <div className="command-workspace is-grand command-preview">
+    (Story, { parameters }) => (
+      <div className="command-workspace is-grand command-preview" style={{ maxWidth: parameters.commandWidth }}>
         <div className="command-content">
           <div className="command-scroll-region">
             <fieldset className="command-edit-surface"><Story /></fieldset>
@@ -37,7 +37,7 @@ const initialCards: AdvancedCommandCardCondition[] = [
   { ...defaultCommandCard(1), suit: "arts" },
   { ...defaultCommandCard(2), suit: "quick" },
   defaultCommandCard(3),
-  { ...defaultCommandCard(4), servant: "servant_1", servantId: 37, suit: "arts" },
+  { ...defaultCommandCard(4), servant: "servant_1", servantId: 37, suit: "arts", minCritChance: 80 },
 ];
 
 function StartupCards({ onChange }: { onChange: (card: AdvancedCommandCardCondition) => void }) {
@@ -82,8 +82,11 @@ const initialStrategy: GrandCardStrategy = {
   ],
 };
 
-function RulePanel({ onChange }: { onChange: (strategy: GrandCardStrategy) => void }) {
-  const [strategy, setStrategy] = useState(initialStrategy);
+function RulePanel({ initial = initialStrategy, onChange }: {
+  initial?: GrandCardStrategy;
+  onChange: (strategy: GrandCardStrategy) => void;
+}) {
+  const [strategy, setStrategy] = useState(initial);
   return (
     <GrandCardStrategyPanel embedded partyMembers={partyMembers} faces={{}} strategy={strategy}
       onChange={(next) => { setStrategy(next); onChange(next); }} />
@@ -94,6 +97,40 @@ export const Rules: StoryObj<typeof RulePanel> = {
   name: "规则排序 · 宝具与长名称",
   args: { onChange: fn() },
   render: (args) => <RulePanel {...args} />,
+};
+
+export const Narrow: StoryObj<typeof RulePanel> = {
+  ...Rules,
+  name: "窄窗口 · 纹章图标",
+  // The command area in a 600px app window, after the sidebar and page insets.
+  parameters: { commandWidth: 422 },
+  args: {
+    onChange: fn(),
+    initial: {
+      customRules: [{
+        id: "codes", name: "自定义规则",
+        slots: [command("buster"), { ...command("arts"), commandCodeId: 8400010 }, command("quick")],
+      }],
+    },
+  },
+  play: async ({ canvas }) => {
+    const code = await canvas.findByRole("button", { name: "更换纹章，纹章：人类" });
+    const card = canvas.getByRole("button", { name: "第 2 张，任意从者，指令卡，蓝" });
+    await document.fonts.ready;
+    await expect(code).toBeVisible();
+    await expect(code.innerText).toBe("");
+    const icon = code.getBoundingClientRect();
+    const slot = card.getBoundingClientRect();
+    await expect(icon.left).toBeGreaterThanOrEqual(slot.right);
+    await expect(icon.top + icon.height / 2).toBeGreaterThan(slot.top);
+    await expect(icon.top + icon.height / 2).toBeLessThan(slot.bottom);
+    for (const text of ["任意从者", "指令卡 · 红", "指令卡 · 蓝", "指令卡 · 绿"]) {
+      for (const label of canvas.getAllByText(text)) {
+        await expect(label).toBeVisible();
+        await expect(label.scrollWidth, text).toBeLessThanOrEqual(label.clientWidth + 1);
+      }
+    }
+  },
 };
 
 export const EditRule: StoryObj<typeof RulePanel> = {

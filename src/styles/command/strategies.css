@@ -198,12 +198,11 @@
 
 .command-workspace .grand-rule-row {
   grid-template-columns: 107.25px minmax(0, 1fr) 22px;
-  gap: var(--mash-space-9);
+  gap: var(--mash-space-6) var(--mash-space-9);
   box-sizing: border-box;
   min-height: 48px;
-  padding: 5.25px 0 0;
+  padding: var(--mash-space-3) 0 var(--mash-space-4);
   border: 0;
-  border-bottom: .75px solid var(--gray-a3);
   border-radius: 0;
   background: transparent;
 }
@@ -237,16 +236,38 @@
 
 .command-workspace .grand-rule-row .command-rule-label > span {
   margin-left: min(var(--mash-space-18), var(--rule-gap));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
 .command-workspace .grand-rule-cards {
   grid-column: 2;
   grid-row: 1;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--mash-space-9);
+  align-items: stretch;
+  gap: var(--mash-space-12);
+}
+
+.command-workspace .command-rule-slot-with-code {
+  min-height: 40px;
+  padding: var(--mash-space-3) var(--mash-space-20) var(--mash-space-3) 0;
+}
+
+.command-workspace .command-code-trigger.compact {
+  flex: none;
+  width: 30px;
+  height: 32px;
+  max-width: 100%;
+  padding: 0;
+  justify-content: center;
+}
+
+.command-workspace .command-code-trigger.compact span {
+  display: none;
+}
+
+.command-workspace .command-code-trigger.compact:not([data-has-code]) .command-code-seal {
+  color: var(--gray-10);
 }
 
 .command-workspace .grand-rule-row-spacer {
@@ -254,16 +275,16 @@
 }
 
 .command-workspace .grand-rule-card {
+  position: relative;
   display: flex;
+  flex-wrap: wrap;
+  align-self: stretch;
   justify-content: flex-start;
-  gap: var(--mash-space-9);
-  min-width: 0;
-  width: 100%;
+  gap: var(--mash-space-4);
+  width: auto;
   height: auto;
-  min-height: 41.625px;
-  padding: 0 var(--mash-space-9);
+  padding: 0 0 0 var(--mash-space-12);
   border: 0;
-  border-bottom: .75px solid var(--blue-5);
   border-radius: 0;
   background: none;
   background-image: none !important;
@@ -272,9 +293,10 @@
 
 .command-workspace .grand-rule-card::before {
   content: "";
+  position: absolute;
+  inset: 1px auto 1px 0;
   width: 3px;
-  height: 22.5px;
-  flex: 0 0 3px;
+  border-radius: var(--mash-radius-full);
   background: var(--gray-8);
 }
 
@@ -293,7 +315,6 @@
 .command-workspace .grand-rule-card:hover,
 .command-workspace .grand-rule-card.is-editing {
   background: var(--blue-a2);
-  border-bottom-color: var(--blue-9);
 }
 
 .command-workspace .grand-rule-card-face,
@@ -305,43 +326,34 @@
 
 .command-workspace .grand-rule-card-empty,
 .command-workspace .grand-rule-card-grand {
-  width: 8.5px;
-  height: 8.5px;
-  flex-shrink: 0;
-  transform: rotate(45deg);
-  border-radius: 0;
-  font-size: 0;
-  margin-inline: 1.75px;
+  display: none;
 }
 
 .command-workspace .grand-rule-card-meta {
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   align-items: flex-start;
-  gap: 5.625px;
+  gap: var(--mash-space-4);
+  /* Move the portrait above the text if it would crowd the card type. */
+  flex: 1 1 5em;
   min-width: 0;
-  width: auto;
   font-size: var(--mash-text-meta-size);
-  font-weight: var(--mash-weight-regular);
+  font-weight: var(--mash-weight-semibold);
   line-height: var(--mash-text-meta-line);
-  color: var(--gray-10);
+  color: var(--gray-12);
 }
 
 .command-workspace .command-rule-servant-name {
   display: block;
-  max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--gray-12);
-  font-weight: var(--mash-weight-medium);
+  color: var(--gray-11);
+  font-weight: var(--mash-weight-regular);
 }
 
 .command-workspace .grand-rule-card-meta > span {
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: start;
 }
 
 .command-rule-special-choice .command-empty-face {
@@ -367,22 +379,45 @@
 @container command-body (max-width: 600px) {
 
   .command-workspace .grand-rule-row {
-    grid-template-columns: 64px minmax(0, 1fr) 24px;
-    gap: var(--mash-space-6);
+    grid-template-columns: minmax(0, 1fr) 24px;
+    gap: var(--mash-space-4);
   }
 
-  .command-rule-label > span,
+  .command-workspace .grand-rule-row .command-rule-label {
+    color: var(--gray-11);
+  }
+
+  .command-workspace .grand-rule-row .command-rule-label small {
+    margin-left: var(--mash-space-7);
+  }
+
+  .command-workspace .grand-rule-row .command-rule-label > span {
+    margin-left: var(--mash-space-10);
+  }
+
+  .command-workspace .grand-rule-row > .advanced-inline-delete {
+    grid-column: 2;
+  }
+
   .command-priority-name {
     display: none;
   }
 
   .command-workspace .grand-rule-cards {
-    gap: var(--mash-space-6);
+    grid-column: 1 / -1;
+    grid-row: 2;
+    gap: var(--mash-space-10);
+  }
+}
+
+/* Leave room for 指令卡 · 任意 even when the rule name moves back beside the cards. */
+@container command-body (max-width: 650px) {
+  .command-workspace .command-rule-slot-with-code {
+    padding-right: var(--mash-space-2);
   }
 
   .command-workspace .grand-rule-card {
-    padding-inline: var(--mash-space-4);
-    gap: var(--mash-space-4);
+    padding-left: var(--mash-space-8);
   }
 }
 
@@ -565,6 +600,7 @@
 
 .command-workspace .advanced-card-row {
   display: grid;
+  align-items: stretch;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   width: 100%;
   gap: var(--mash-space-12);
@@ -578,7 +614,8 @@
   display: flex;
   align-items: center;
   width: 100%;
-  height: 54px;
+  height: auto;
+  min-height: 54px;
   gap: var(--mash-space-9);
   padding: var(--mash-space-6);
   border: 0;
@@ -619,13 +656,9 @@
   min-width: 0;
   font-size: var(--mash-text-meta-size);
   font-weight: var(--mash-weight-regular);
-}
-
-.command-startup-card-copy > span {
-  max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .command-startup-card-copy > small {

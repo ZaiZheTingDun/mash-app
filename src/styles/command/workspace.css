@@ -1506,7 +1506,7 @@
 
 .command-workspace .command-attack-row:not(.is-editing) {
   display: grid;
-  grid-template-columns: 64px 188px minmax(0, 1fr) 24px;
+  grid-template-columns: minmax(64px, max-content) minmax(0, 188px) minmax(max-content, 1fr) 24px;
   padding-inline: var(--mash-space-9);
 }
 
@@ -1520,6 +1520,7 @@
 .command-attack-row > .battle-attack-slot-label {
   grid-column: 1;
   grid-row: 1;
+  width: auto;
   font-size: var(--mash-font-size-11);
   font-weight: var(--mash-weight-regular);
 }
@@ -1540,10 +1541,10 @@
   text-align: left;
 }
 
-.command-attack-source .battle-action-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.command-attack-source .battle-action-name,
+:is(.command-attack-draft, .command-rule-draft) .command-actor-copy :is(b, small) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .command-attack-source-placeholder {
@@ -1558,18 +1559,8 @@
   white-space: nowrap;
 }
 
-.command-inline-draft .command-attack-options {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: var(--mash-space-8);
-}
-
 .command-inline-draft > .command-rule-sources {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.command-inline-draft .command-rule-colors {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--mash-space-8);
 }
 
 .command-rule-draft .battle-draft-cancel {
@@ -1631,17 +1622,6 @@
   }
 }
 
-@container command-body (max-width: 600px) {
-
-  .command-workspace .command-attack-row:not(.is-editing) {
-    grid-template-columns: 64px minmax(90px, 188px) minmax(0, 1fr) 24px;
-  }
-
-  .command-inline-draft .command-attack-options {
-    grid-column: 1 / -1;
-  }
-}
-
 .command-workspace .add-row-trigger .rt-Text {
   font-size: var(--mash-text-caption-size);
   font-weight: var(--mash-weight-regular);
@@ -1664,19 +1644,44 @@
 
 .command-card-colors-and-code {
   grid-column: 2 / -1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(80px, 24%);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--mash-space-8);
 }
 
 .command-card-colors-and-code > .command-skill-options {
-  grid-column: 1;
+  display: flex;
+  flex: 1 0 auto;
+  max-width: 100%;
+  gap: var(--mash-space-8);
+}
+
+.command-card-colors-and-code .command-skill-option {
+  flex: 1 0 auto;
 }
 
 @container command-body (max-width: 600px) {
   .command-card-colors-and-code { grid-column: 1 / -1; }
-  .command-inline-draft .command-card-colors-and-code > .command-skill-options { grid-column: 1; }
+
+  .command-attack-draft > .battle-choice-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  :is(.command-attack-draft, .command-rule-draft) .command-actor-choice.selected {
+    grid-column: 1 / -1;
+  }
+
+  :is(.command-attack-draft, .command-rule-draft) .command-actor-choice:not(.selected) {
+    flex-direction: column;
+    gap: var(--mash-space-4);
+  }
+
+  :is(.command-attack-draft, .command-rule-draft) .command-actor-copy {
+    display: flex;
+    align-items: center;
+    text-align: center;
+  }
 }
 
 .command-code-trigger, .command-code-option {
@@ -1685,17 +1690,26 @@
 }
 .command-code-trigger { border: 0; justify-self: start; max-width: 100%; padding: var(--mash-space-4); font-size: var(--mash-text-label-size); }
 .command-code-trigger:hover, .command-code-option:hover { background: var(--accent-a3); }
-.command-code-trigger span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.command-code-trigger span { overflow-wrap: anywhere; white-space: normal; text-align: start; }
 .command-code-seal { flex: 0 0 auto; color: var(--violet-11, var(--accent-11)); }
 .command-code-icon { width: 24px; height: 24px; flex: 0 0 auto; object-fit: contain; }
 .command-rule-slot-with-code { display: flex; min-width: 0; align-items: center; }
 .command-rule-slot-with-code .grand-rule-card { flex: 1; min-width: 0; }
 .command-rule-slot-with-code .command-code-trigger { flex: 0 1 auto; max-width: 42%; }
-.command-workspace .command-attack-row:has(> .command-code-trigger) {
-  grid-template-columns: 64px minmax(0, 188px) minmax(52px, 1fr) minmax(65px, 1fr) 24px;
+.command-attack-row > .command-code-trigger {
+  grid-column: 2 / 4;
+  grid-row: 2;
 }
-.command-attack-row:has(> .command-code-trigger) > :first-child { grid-column: 5; }
-.command-attack-row > .command-code-trigger { grid-column: 4; grid-row: 1; }
+
+@container command-body (width > 600px) {
+  .command-workspace .command-attack-row:has(> .command-code-trigger) {
+    grid-template-columns: minmax(64px, max-content) minmax(0, 188px) minmax(max-content, 1fr) minmax(0, 1fr) 24px;
+  }
+
+  .command-attack-row:has(> .command-code-trigger) > :first-child { grid-column: 5; }
+  .command-attack-row > .command-code-trigger { grid-column: 4; grid-row: 1; }
+}
+
 .command-code-results {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
   gap: var(--mash-space-6); max-height: 52vh; overflow-y: auto; margin-top: var(--mash-space-12); padding: var(--mash-space-2);
