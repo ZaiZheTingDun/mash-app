@@ -5,8 +5,10 @@ use super::*;
 
 pub(crate) const ASSETS_MANIFEST_JSON: &str = include_str!("../../resources/assets-manifest.json");
 pub(crate) const ASSET_DOWNLOAD_PROGRESS_EVENT: &str = "asset-download-progress";
-// To add a new asset directory: append its name here. install_asset_directories and
-// cleanup_replaced_asset_trees will handle it automatically.
+// These files travel together when the managed assets move. A version
+// alone is not authoritative while an interrupted commit is unresolved.
+pub(crate) const ASSET_VERSION_FILE: &str = "assets-version.json";
+pub(crate) const ASSET_INCOMPLETE_MARKER: &str = ".assets-incomplete";
 pub(crate) const ASSET_DIRS: &[&str] = &[
     "servants",
     "ces",
@@ -110,12 +112,14 @@ pub(crate) enum AssetInstallPlan {
     },
 }
 
+const FORCE_BASE_PLAN: &str = "force-base";
+
 impl AssetInstallPlan {
     pub(crate) fn plan_type(&self) -> &'static str {
         match self {
             Self::None => "none",
             Self::Base { .. } => "base",
-            Self::ForceBase { .. } => "force-base",
+            Self::ForceBase { .. } => FORCE_BASE_PLAN,
             Self::Patches { .. } => "patch",
         }
     }
@@ -210,10 +214,13 @@ pub(crate) fn assets_app_manifest(app: &tauri::AppHandle) -> Result<AssetsAppMan
 }
 
 pub(crate) fn asset_version_path(assets_root: &Path) -> PathBuf {
-    assets_root.join("assets-version.json")
+    assets_root.join(ASSET_VERSION_FILE)
 }
 
 pub(crate) fn read_asset_version(assets_root: &Path) -> Option<AssetVersionRecord> {
+    if transaction::incomplete(assets_root) {
+        return None;
+    }
     fs::read_to_string(asset_version_path(assets_root))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -222,11 +229,7 @@ pub(crate) fn read_asset_version(assets_root: &Path) -> Option<AssetVersionRecor
 pub(crate) fn write_asset_version(assets_root: &Path, version: u32) -> Result<(), String> {
     fs::create_dir_all(assets_root).map_err(|e| format!("创建素材目录失败: {e}"))?;
     let record = AssetVersionRecord { version };
-    fs::write(
-        asset_version_path(assets_root),
-        serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| format!("写入素材包版本记录失败: {e}"))
+    crate::storage::write_json_atomic(&asset_version_path(assets_root), &record, "素材包版本记录")
 }
 
 pub(crate) fn local_asset_version(
@@ -236,7 +239,11 @@ pub(crate) fn local_asset_version(
 ) -> Option<u32> {
     read_asset_version(assets_root)
         .map(|record| record.version)
-        .or_else(|| (imported_servants || imported_craft_essences).then_some(1))
+        .or_else(|| {
+            ((imported_servants || imported_craft_essences)
+                && !transaction::incomplete(assets_root))
+            .then_some(1)
+        })
 }
 
 pub(crate) fn http_text(url: &str) -> Result<String, String> {
@@ -293,63 +300,56 @@ pub(crate) fn asset_update_plan(
     app_assets_version: u32,
     remote: &AssetsRemoteManifest,
     force_base: bool,
-) -> AssetInstallPlan {
+) -> Result<AssetInstallPlan, String> {
     let target_version = app_assets_version.min(remote.latest);
-    if force_base {
-        let patches =
-            asset_patch_chain(remote.base.version, target_version, remote).unwrap_or_default();
-        return AssetInstallPlan::ForceBase {
-            target_version,
-            packs: remote.base.packs.clone(),
-            patches,
-        };
-    }
-
-    let current_version = assets_complete.then_some(current_version).flatten();
-
-    if current_version.is_some_and(|version| version >= target_version) {
-        return AssetInstallPlan::None;
-    }
-
-    let Some(version) = current_version else {
-        let Some(patches) = asset_patch_chain(remote.base.version, target_version, remote) else {
-            return AssetInstallPlan::Base {
-                target_version: remote.base.version.min(target_version),
-                packs: remote.base.packs.clone(),
-                patches: Vec::new(),
-            };
-        };
-        return AssetInstallPlan::Base {
-            target_version,
-            packs: remote.base.packs.clone(),
-            patches,
-        };
-    };
-
-    let Some(patches) = asset_patch_chain(version, target_version, remote) else {
-        let Some(base_patches) = asset_patch_chain(remote.base.version, target_version, remote)
-        else {
-            return AssetInstallPlan::Base {
-                target_version: remote.base.version.min(target_version),
-                packs: remote.base.packs.clone(),
-                patches: Vec::new(),
-            };
-        };
-        return AssetInstallPlan::Base {
-            target_version,
-            packs: remote.base.packs.clone(),
-            patches: base_patches,
-        };
-    };
-
-    if patches.is_empty() {
-        AssetInstallPlan::None
-    } else {
-        AssetInstallPlan::Patches {
-            target_version,
-            patches,
+    if let Some(version) = current_version.filter(|_| assets_complete && !force_base) {
+        if version >= target_version {
+            return Ok(AssetInstallPlan::None);
+        }
+        if let Some(patches) = asset_patch_chain(version, target_version, remote) {
+            return Ok(AssetInstallPlan::Patches {
+                target_version,
+                patches,
+            });
         }
     }
+
+    let base = &remote.base;
+    if base.version > target_version {
+        return Err(format!(
+            "素材基础包 v{} 高于可安装的目标版本 v{target_version}，无法安装",
+            base.version
+        ));
+    }
+    if base.packs.is_empty() {
+        return Err(format!("远端清单缺少 v{} 基础包的下载文件", base.version));
+    }
+
+    let patches = asset_patch_chain(base.version, target_version, remote);
+    if force_base {
+        let patches = patches.ok_or_else(|| {
+            format!(
+                "缺少从基础包 v{} 到目标版本 v{target_version} 的连续补丁，无法重新下载素材包",
+                base.version
+            )
+        })?;
+        return Ok(AssetInstallPlan::ForceBase {
+            target_version,
+            packs: base.packs.clone(),
+            patches,
+        });
+    }
+
+    // Ordinary installs can fall back to the base release alone.
+    let (target_version, patches) = match patches {
+        Some(patches) => (target_version, patches),
+        None => (base.version, Vec::new()),
+    };
+    Ok(AssetInstallPlan::Base {
+        target_version,
+        packs: base.packs.clone(),
+        patches,
+    })
 }
 
 pub(crate) fn asset_patch_chain(
@@ -357,11 +357,30 @@ pub(crate) fn asset_patch_chain(
     target_version: u32,
     remote: &AssetsRemoteManifest,
 ) -> Option<Vec<AssetsPatchRelease>> {
+    if version >= target_version {
+        return (version == target_version).then(Vec::new);
+    }
+
+    // Work backwards through increasing versions. Stable sorting keeps the
+    // first viable patch in manifest order when a release has several paths.
+    let mut candidates: Vec<_> = remote
+        .patches
+        .iter()
+        .filter(|patch| {
+            version <= patch.from && patch.from < patch.to && patch.to <= target_version
+        })
+        .collect();
+    candidates.sort_by_key(|patch| std::cmp::Reverse(patch.from));
+    let mut next = HashMap::new();
+    for patch in candidates {
+        if patch.to == target_version || next.contains_key(&patch.to) {
+            next.entry(patch.from).or_insert(patch);
+        }
+    }
+
     let mut patches = Vec::new();
     while version < target_version {
-        let patch = remote.patches.iter().find(|patch| {
-            patch.from == version && patch.to <= target_version && patch.to > version
-        })?;
+        let patch = *next.get(&version)?;
         patches.push(patch.clone());
         version = patch.to;
     }
@@ -372,6 +391,7 @@ mod import;
 pub(crate) use import::*;
 
 mod patches;
+mod transaction;
 
 mod import_validation;
 

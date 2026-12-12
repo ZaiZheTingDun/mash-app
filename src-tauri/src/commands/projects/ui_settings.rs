@@ -35,12 +35,30 @@ pub(crate) fn update_app_ui_settings_at(
     state: &Mutex<AppUiSettings>,
     update: impl FnOnce(&mut AppUiSettings),
 ) -> Result<AppUiSettings, String> {
+    update_app_ui_settings_if(
+        state,
+        |_, next| {
+            update(next);
+            true
+        },
+        |settings| write_app_ui_settings_to_path(path, settings),
+    )
+}
+
+/// Decide whether to save against the same locked snapshot we update.
+/// Publish to memory only after the atomic write has succeeded.
+pub(super) fn update_app_ui_settings_if(
+    state: &Mutex<AppUiSettings>,
+    update: impl FnOnce(&AppUiSettings, &mut AppUiSettings) -> bool,
+    write: impl FnOnce(&AppUiSettings) -> Result<(), String>,
+) -> Result<AppUiSettings, String> {
     let mut guard = state.lock().map_err(|error| error.to_string())?;
     let mut next = guard.clone();
-    update(&mut next);
-    write_app_ui_settings_to_path(path, &next)?;
-    *guard = next.clone();
-    Ok(next)
+    if update(&guard, &mut next) {
+        write(&next)?;
+        *guard = next;
+    }
+    Ok(guard.clone())
 }
 
 #[tauri::command]

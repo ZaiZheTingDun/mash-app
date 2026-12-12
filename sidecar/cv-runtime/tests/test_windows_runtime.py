@@ -34,7 +34,7 @@ def test_frozen_runtime_reads_unicode_templates_and_starts_ocr_worker(tmp_path, 
     # source image in a Unicode path outside the template directory to cover
     # frozen Windows file loading without adding another template.
     jp_path = tmp_path / "日本語.png"
-    shutil.copyfile(CODE / "tests/test_data/screenshots/support_score_grand_jp_14_16_62_16.png", jp_path)
+    shutil.copyfile(CODE / "tests/test_data/screenshots/support/jp_score_grand_14_16_62_16.png", jp_path)
     commands = [
         {"id": 1, "cmd": "ping"},
         {"id": 2, "cmd": "load_templates", "dir": str(directory)},

@@ -148,7 +148,7 @@ function App({
   const [error, setError] = useState<string | null>(null);
   const resources = useResourceStatus();
   const { ready: setupReady, assetsRefreshKey } = resources;
-  const setupChecking = resources.checking && !resources.runtimeStatus;
+  const setupChecking = resources.checking && !resources.runtimeStatus && !resources.error;
   const [operationLogs, setOperationLogs] = useState<OperationLogEntry[]>([]);
   const [bottomPanel, setBottomPanel] = useState<BattleStartPanel | "updateLog">("none");
   const [battleRunStatus, setBattleRunStatus] = useState<BattleRunStatus | null>(null);

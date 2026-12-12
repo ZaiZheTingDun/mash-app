@@ -144,19 +144,11 @@ impl Runner {
     }
 
     pub(crate) fn record_quest_battle_completion(&mut self) {
-        self.completed_mission_runs += 1;
+        self.run.count_settled_round();
         self.emit_run_progress();
         self.team_changed = false;
-        self.support_selected = false;
-        self.support_scroll_count = 0;
-        self.support_refresh_count = 0;
-        self.support_class_search = SupportClassSearchProgress::default();
-        // Each quest phase opens a fresh support
-        // selection page. Reapply CN's second-level EXTRA filter there too;
-        // its modal choice may persist in-game, but the new page still needs
-        // the configured filter to be explicitly selected for this run.
-        self.support_extra_class_filter_configured = false;
-        self.support_level_progress = SupportLevelPanelProgress::default();
+        // A new quest phase must explicitly apply the CN EXTRA filter again.
+        self.search = SupportSearch::default();
         self.servants_placed.clear();
         self.battle = BattleState::new();
     }
@@ -289,7 +281,7 @@ impl Runner {
             runtime.missing_count = runtime.missing_count.saturating_add(1);
             runtime.reset_stability();
             if runtime.missing_count >= REQUIRED_MISSING_OBSERVATIONS {
-                if self.completed_mission_runs > 0 {
+                if self.run.completed_runs() > 0 {
                     self.emit("RankUpQuest", "所选强化任务已完成");
                     self.transition_lifecycle(RunnerLifecycleEvent::Finished);
                 } else {
@@ -309,7 +301,7 @@ impl Runner {
             runtime.missing_count = runtime.missing_count.saturating_add(1);
             runtime.reset_stability();
             if runtime.missing_count >= REQUIRED_MISSING_OBSERVATIONS {
-                if self.completed_mission_runs > 0 {
+                if self.run.completed_runs() > 0 {
                     self.emit("RankUpQuest", "所选强化任务已完成");
                     self.transition_lifecycle(RunnerLifecycleEvent::Finished);
                 } else {

@@ -108,12 +108,20 @@ pub fn is_supported_stream_resolution(width: u32, height: u32) -> bool {
 }
 
 pub fn stream_resolution_error(width: u32, height: u32) -> String {
+    let size = |(w, h)| format!("{w}×{h}");
+    let minimum = size(STREAM_MIN_SIZE);
     let cause = if width.max(height) < STREAM_MIN_SIZE.0 || width.min(height) < STREAM_MIN_SIZE.1 {
-        "低于最低支持尺寸 1280×720"
+        format!("低于最低支持尺寸 {minimum}")
     } else {
-        "暂不支持该尺寸"
+        "暂不支持该尺寸".to_string()
     };
+    let [_, rounded_down, recommended, rounded_up] = STREAM_LOW_SIZES;
     format!(
-        "当前视频流分辨率为 {width}×{height}，{cause}。请将模拟器或设备调整为 1280×720、1600×900 或至少 1920×1080 后重试。900p 编码后的 1600×896 和 1600×904 也受支持。"
+        "当前视频流分辨率为 {width}×{height}，{cause}。请将模拟器或设备调整为 {minimum}、{} 或至少 {} 后重试。{}p 编码后的 {} 和 {} 也受支持。",
+        size(recommended),
+        size(STREAM_UNRESTRICTED_SIZE),
+        recommended.1,
+        size(rounded_down),
+        size(rounded_up),
     )
 }

@@ -18,6 +18,8 @@ use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
 pub struct SidecarClient {
+    #[cfg(test)]
+    script: Option<tests::SidecarScript>,
     transport: Arc<Mutex<SidecarTransport>>,
     touch_settings: Arc<Mutex<TouchControlSettings>>,
     stream: Option<StreamSession>,
@@ -183,6 +185,8 @@ impl SidecarClient {
         });
 
         let mut client = Self {
+            #[cfg(test)]
+            script: None,
             transport: Arc::new(Mutex::new(SidecarTransport {
                 child: Some(child),
                 line_rx,
@@ -369,6 +373,12 @@ impl SidecarClient {
         request: &serde_json::Value,
         timeout: Duration,
     ) -> Result<serde_json::Value, CvError> {
+        #[cfg(test)]
+        if let Some(script) = &mut self.script {
+            let response = script.reply(request)?;
+            self.check_response(&response)?;
+            return Ok(response);
+        }
         let response = self
             .transport
             .lock()
@@ -696,9 +706,93 @@ mod tests {
     use super::*;
     use crate::automation_error::{AutomationError, AutomationResult, AutomationResultExt};
 
+    pub(super) struct SidecarScript {
+        replies: std::collections::VecDeque<serde_json::Value>,
+        requests: Vec<serde_json::Value>,
+    }
+
+    impl SidecarScript {
+        pub(super) fn reply(
+            &mut self,
+            request: &serde_json::Value,
+        ) -> Result<serde_json::Value, CvError> {
+            self.requests.push(request.clone());
+            self.replies
+                .pop_front()
+                .ok_or_else(|| format!("unexpected sidecar request: {request}").into())
+        }
+    }
+
+    impl SidecarClient {
+        pub(crate) fn scripted(replies: impl IntoIterator<Item = serde_json::Value>) -> Self {
+            let mut client = client_without_process();
+            client.script = Some(SidecarScript {
+                replies: replies.into_iter().collect(),
+                requests: Vec::new(),
+            });
+            client
+        }
+
+        pub(crate) fn scripted_requests(&self) -> &[serde_json::Value] {
+            &self.script.as_ref().unwrap().requests
+        }
+
+        pub(crate) fn set_scripted_stream(
+            &mut self,
+            serial: &str,
+            display_id: u32,
+            size: (u32, u32),
+            control_mode: TouchControlMode,
+        ) {
+            self.stream = Some(StreamSession {
+                size,
+                device: Some((serial.into(), display_id)),
+                control_mode,
+                control: None,
+            });
+        }
+    }
+
+    #[test]
+    fn only_a_cleaned_up_sidecar_is_returned_to_the_cache() {
+        use serde_json::json;
+
+        for (stop_ok, release_ok) in [(true, true), (true, false), (false, true)] {
+            let cache = Mutex::new(None);
+            let mut client = SidecarClient::scripted([
+                json!({"ok": stop_ok, "running": false}),
+                json!({"ok": release_ok}),
+                json!({"ok": true}),
+            ]);
+            client.set_scripted_stream("device", 2, (1600, 896), TouchControlMode::Scrcpy);
+            client.use_battle_detection();
+            client.diagnostic_enabled = true;
+            client.return_to_cache(Some(&cache));
+            let cached = cache.lock().unwrap().take();
+            if stop_ok && release_ok {
+                let mut recovered = cached.expect("the next run can take the same client");
+                assert_eq!(recovered.stream_size(), None);
+                assert!(recovered.detection_screens.is_none());
+                assert!(!recovered.diagnostic_enabled);
+                assert_eq!(
+                    recovered.scripted_requests(),
+                    &[json!({"cmd":"stop_stream"}), json!({"cmd":"release_ocr"})]
+                );
+                recovered.set_digit_recognition_mode("shadow").unwrap();
+                assert_eq!(
+                    recovered.scripted_requests()[2],
+                    json!({"cmd":"set_digit_recognition_mode","mode":"shadow"})
+                );
+            } else {
+                assert!(cached.is_none());
+            }
+        }
+    }
+
     fn client_without_process() -> SidecarClient {
         let (_, line_rx) = mpsc::channel();
         SidecarClient {
+            script: None,
             transport: Arc::new(Mutex::new(SidecarTransport {
                 child: None,
                 line_rx,
@@ -780,11 +874,17 @@ mod tests {
             ((1600, 905), false),
             ((1366, 768), false),
             ((1600, 898), false),
+            ((1280, 720), true),
             ((1600, 896), true),
             ((1600, 900), true),
             ((1600, 904), true),
+            ((1920, 1080), true),
+            ((1920, 1200), true),
+            ((2400, 1080), true),
         ] {
             first.stream.as_mut().unwrap().size = size;
+            assert_eq!(first.can_reuse_stream(Some("first"), 0), accepted);
+            first.stream.as_mut().unwrap().size = (size.1, size.0);
             assert_eq!(first.can_reuse_stream(Some("first"), 0), accepted);
             assert_eq!(second.stream_size(), Some((1920, 1080)));
             assert_eq!(second.recognition_context["stream"]["height"], 1080);

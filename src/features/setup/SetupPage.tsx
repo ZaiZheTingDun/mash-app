@@ -33,16 +33,15 @@ function StandalonePanel(props: ResourceManagementPanelProps) {
 function ResourcePanel({
   mode = "setup", onBack, onReady, onExitBlockedChange, embedded = false, status, shared,
 }: ResourceManagementPanelProps & { status: ReturnType<typeof useResourceStatus>; shared?: boolean }) {
-  const { runtimeStatus, assetStatus, checking, error, refresh, ready } = status;
+  const {
+    runtimeStatus, assetStatus, checking, error, refresh, refreshAssets, ready,
+    assetsBusy, setAssetsBusy,
+  } = status;
   const [runtimeBusy, setRuntimeBusy] = useState(false);
-  const [assetsBusy, setAssetsBusy] = useState(false);
 
   useEffect(() => {
     if (shared && mode === "manage") void refresh();
   }, [mode, refresh, shared]);
-  useEffect(() => {
-    if (mode === "setup" && ready) onReady?.();
-  }, [mode, ready, onReady]);
 
   const retry = error && (
     <Flex align="center" gap="2">
@@ -65,7 +64,12 @@ function ResourcePanel({
   const runtimeReady = runtimeStatus?.installed ?? false;
   const assetsReady = assetStatus?.installed ?? false;
   const resourceBusy = runtimeBusy || assetsBusy;
+  const setupReady = mode === "setup" && !checking && !resourceBusy && !error && ready;
   const exitBlocked = checking || resourceBusy || assetStatus?.updateAvailable === true;
+
+  useEffect(() => {
+    if (setupReady) onReady?.();
+  }, [setupReady, onReady]);
 
   useEffect(() => {
     onExitBlockedChange?.(exitBlocked);
@@ -87,6 +91,7 @@ function ResourcePanel({
             layout="settings"
             status={assetStatus}
             onImported={() => void refresh(true)}
+            onRefresh={refreshAssets}
             onBusyChange={setAssetsBusy}
           />
           {checking && <FooterNote role="status"><Spinner size="1" /> 正在检查本地安装状态…</FooterNote>}
@@ -160,13 +165,16 @@ function ResourcePanel({
             ? `已导入从者 ${assetStatus?.servantFiles ?? 0} 个文件，礼装 ${
                 assetStatus?.craftEssenceFiles ?? 0
               } 个文件`
-            : assetStatus?.updateAvailable && assetStatus.targetVersion != null
-              ? `需要更新素材包 v${assetStatus.currentVersion} → v${assetStatus.targetVersion}`
-              : "需要下载包含 assets/servants 和 assets/ces 的素材包"}
+            : assetStatus?.updatePlan === "force-base"
+              ? "需要重新安装完整素材包"
+              : assetStatus?.updateAvailable && assetStatus.targetVersion != null
+                ? `需要更新素材包 v${assetStatus.currentVersion} → v${assetStatus.targetVersion}`
+                : "需要下载包含 assets/servants 和 assets/ces 的素材包"}
         </Text>
         <AssetBundleButton
           status={assetStatus}
           onImported={() => void refresh(true)}
+          onRefresh={refreshAssets}
           onBusyChange={setAssetsBusy}
         />
       </Box>

@@ -1,6 +1,6 @@
 # 战斗场景检测
 
-`read_battle_scene` 读取 HUD 的 `m/n`，用于选择场次配置并避免重复执行技能。识别入口为 [cv.py](../sidecar/cv-code/mash_cv/cv.py) 的 `_read_battle_scene`，Rust 状态转换位于 [runner/state.rs](../src-tauri/src/runner/state.rs)。
+`read_battle_scene` 读取 HUD 的 `m/n`，用于选择场次配置并避免重复执行技能。识别入口为 [scene.py](../sidecar/cv-code/mash_cv/battle/scene.py) 的 `_read_battle_scene`，Rust 状态转换位于 [runner/state.rs](../src-tauri/src/runner/state.rs)。
 
 ## 模板识别
 
@@ -27,7 +27,7 @@ Beta 和开发版的「设置 → 应用 → 应用调试」提供「图像识�
 | 打开 | 使用模型结果，保留置信度与合法范围校验 |
 | 影子模式 | 保留基线结果并比较模型；任何不一致，包括仅一方识别成功，都会报错并停止 |
 
-单数字模型利用标签右侧区域识别数字并分割。CNN-CTC 在当前基线上读取完整数字区域，仍经过标签探针入口，避免非战斗区域误读。启用或影子模式要求启动时成功加载模型，不静默降级。选择与数值解释见 [battle_digit_policy.py](../sidecar/cv-code/mash_cv/battle_digit_policy.py)。
+单数字模型利用标签右侧区域识别数字并分割。CNN-CTC 在当前基线上读取完整数字区域，仍经过标签探针入口，避免非战斗区域误读。启用或影子模式要求启动时成功加载模型，不静默降级。选择与数值解释见 [battle/digit_policy.py](../sidecar/cv-code/mash_cv/battle/digit_policy.py)。
 
 ## 场次与回合
 
@@ -67,7 +67,7 @@ Beta 和开发版的「设置 → 应用 → 应用调试」提供「图像识�
 
 ```bash
 cd sidecar/cv-code
-poetry -P ../cv-runtime run pytest tests/test_cv.py::TestReadBattleScene tests/test_battle_digit_policy.py tests/test_digit_classifier.py tests/test_sequence_classifier.py
+poetry -P ../cv-runtime run pytest tests/battle/test_scene.py::TestReadBattleScene tests/battle/test_digit_policy.py tests/digits/test_classifier.py tests/digits/test_sequence_classifier.py
 cd ../..
 cargo test --manifest-path src-tauri/Cargo.toml tick_scene_state
 ```

@@ -29,6 +29,20 @@ function mockInvoke(handler: Parameters<typeof commandEditorDevBridge>[0]) {
   vi.mocked(invoke).mockImplementation(((command:string,args:Record<string,unknown>)=> command === "load_command_editor" || command === "mutate_command_editor" ? adapted(command,args) : handler(command,args)) as typeof invoke);
 }
 
+// Deliver the event to every listener, just like Tauri.
+function mockResourceEvents() {
+  const handlers = new Map<string, Set<Parameters<typeof listen>[1]>>();
+  vi.mocked(listen).mockImplementation(async (event, handler) => {
+    const listeners = handlers.get(event) ?? new Set<Parameters<typeof listen>[1]>();
+    listeners.add(handler);
+    handlers.set(event, listeners);
+    return () => { listeners.delete(handler); };
+  });
+  return (event: "resource-manager-requested" | "catalogs-updated", id: number) => {
+    handlers.get(event)?.forEach((handler) => handler({ event, id, payload: null }));
+  };
+}
+
 const projects: Project[] = [
   {
     id: "project-1",
@@ -523,28 +537,67 @@ describe("App active project restore", () => {
     expect(screen.getByRole("button", { name: "指令设置" })).toBeInTheDocument();
   });
 
-  it("loads catalogs when resources are installed through settings while setup is incomplete", async () => {
-    const options = { resourcesInstalled: false };
-    installAppMock("project-1", options);
-    let updated: Parameters<typeof listen>[1] | undefined;
-    let openResources: Parameters<typeof listen>[1] | undefined;
-    vi.mocked(listen).mockImplementation(async (event, handler) => {
-      if (event === "catalogs-updated") updated = handler;
-      if (event === "resource-manager-requested") openResources = handler;
-      return () => {};
+  it("keeps the repair panel mounted when rechecking after a runtime failure", async () => {
+    installAppMock("project-1", { assetVersion: 19 });
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    const emitResourceEvent = mockResourceEvents();
+    let recoverRuntime!: () => void;
+    const retry = new Promise<void>((resolve) => { recoverRuntime = resolve; });
+    let runtimeChecks = 0;
+    let repairRequired = false;
+    mockInvoke(async (command, args) => {
+      if (command === "get_runtime_status") {
+        if (++runtimeChecks <= 2) throw "运行时检查中断";
+        await retry;
+      }
+      if (command === "pick_asset_bundle") return ["/tmp/update.zip"];
+      if (command === "import_asset_bundle") {
+        repairRequired = true;
+        emitResourceEvent("catalogs-updated", 2);
+        throw "回滚失败，备份保留在 /tmp/assets-backup";
+      }
+      if (command === "get_asset_bundle_status" && repairRequired) {
+        return { installed: false, updatePlan: "force-base" };
+      }
+      return base(command, args);
     });
+    const user = userEvent.setup();
+    renderWithTheme(<App theme="dark" themePreference="dark" onThemeChange={vi.fn()} />);
+    await screen.findByText("检查失败：运行时检查中断");
+    await act(async () => emitResourceEvent("resource-manager-requested", 1));
+    const assets = within(screen.getByRole("region", { name: "素材包" }));
+    await user.click(assets.getByRole("button", { name: "从本地导入" }));
+    expect(await assets.findByText("需要重新安装")).toBeVisible();
+    const backup = assets.getByText(/备份保留在 \/tmp\/assets-backup/);
+
+    await user.click(screen.getByRole("button", { name: "重新检查" }));
+    expect(screen.getByRole("button", { name: "关闭设置" })).toBeDisabled();
+    expect(backup).toBeVisible();
+    await act(async () => recoverRuntime());
+    expect(screen.queryByText("检查失败：运行时检查中断")).toBeNull();
+    expect(assets.getByRole("button", { name: "重新下载" })).toBeEnabled();
+    expect(backup).toBeVisible();
+  });
+
+  it("loads catalogs when resources are installed through settings while setup is incomplete", async () => {
+    const options: { resourcesInstalled: boolean; assetVersion?: number } = { resourcesInstalled: false };
+    installAppMock("project-1", options);
+    const emitResourceEvent = mockResourceEvents();
     const user = userEvent.setup();
     renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
     await screen.findByText("资源管理");
     await act(async () => {
-      openResources?.({ event: "resource-manager-requested", id: 1, payload: null });
+      emitResourceEvent("resource-manager-requested", 1);
     });
     await screen.findByRole("main", { name: "设置" });
 
     options.resourcesInstalled = true;
+    options.assetVersion = 19;
     await act(async () => {
-      updated?.({ event: "catalogs-updated", id: 2, payload: null });
+      emitResourceEvent("catalogs-updated", 2);
     });
+    const assets = within(screen.getByRole("region", { name: "素材包" }));
+    expect(await assets.findByText("已安装 · v19")).toBeInTheDocument();
     expect(invoke).toHaveBeenCalledWith("get_servants");
     expect(invoke).toHaveBeenCalledWith("get_craft_essences");
     await user.click(await screen.findByRole("button", { name: "关闭设置" }));
@@ -555,22 +608,16 @@ describe("App active project restore", () => {
     const options = { resourcesInstalled: true, runtimeInstalled: true, assetVersion: 19 };
     installAppMock("project-1", options);
     const baseInvoke = vi.mocked(invoke).getMockImplementation()!;
-    let updated: Parameters<typeof listen>[1] | undefined;
-    let openResources: Parameters<typeof listen>[1] | undefined;
+    const emitResourceEvent = mockResourceEvents();
     let nextVersion = 18;
     let finishImport!: () => void;
-    vi.mocked(listen).mockImplementation(async (event, handler) => {
-      if (event === "catalogs-updated") updated = handler;
-      if (event === "resource-manager-requested") openResources = handler;
-      return () => {};
-    });
     mockInvoke(async (command, args) => {
       if (command === "pick_asset_bundle") return [`/tmp/assets-v${nextVersion}.zip`];
       if (command === "import_asset_bundle") {
         options.assetVersion = nextVersion;
         options.resourcesInstalled = nextVersion >= 19;
         // The backend notifies before its import command returns to the picker.
-        updated?.({ event: "catalogs-updated", id: nextVersion, payload: null });
+        emitResourceEvent("catalogs-updated", nextVersion);
         return new Promise((resolve) => {
           finishImport = () => resolve({ installedVersion: nextVersion });
         });
@@ -581,7 +628,7 @@ describe("App active project restore", () => {
     renderWithTheme(<App theme={theme} themePreference={theme} onThemeChange={vi.fn()} />);
     await screen.findByText("第一套");
     await act(async () => {
-      openResources?.({ event: "resource-manager-requested", id: 1, payload: null });
+      emitResourceEvent("resource-manager-requested", 1);
     });
     const settings = await screen.findByRole("main", { name: "设置" });
     const assets = within(within(settings).getByRole("region", { name: "素材包" }));
@@ -601,7 +648,7 @@ describe("App active project restore", () => {
     expect(settings.closest(".app-container .main-content")).not.toBeNull();
     await expectNavigationLocked();
     await act(async () => {
-      openResources?.({ event: "resource-manager-requested", id: 3, payload: null });
+      emitResourceEvent("resource-manager-requested", 3);
     });
     await user.keyboard("{Escape}");
     expect(screen.getByRole("main", { name: "设置" })).toBe(settings);

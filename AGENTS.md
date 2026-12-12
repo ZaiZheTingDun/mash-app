@@ -37,8 +37,8 @@ src-tauri/                        # Tauri / Rust backend
       catalog/                    # CE catalog, servant metadata, and skill helpers
       debug/                      # Session/capture plus battle/NP/support/enhancement diagnostics
       assets/, projects/, runtime/ # Download, persistence, and runtime-resolution helpers
-    adb.rs                        # ADB device connection, tap, swipe
-    screen.rs, screen/            # Sidecar client, protocol, CV DTOs, and operation groups
+    adb/                          # ADB device connection, tap, swipe
+    screen/                       # Sidecar client, protocol, CV DTOs, and operation groups
       operations/                 # Battle/support/enhancement/template-matching IPC
     runner/                       # Battle automation runner modules and shared tests
       actions/                    # Skill/action helper functions
@@ -59,7 +59,12 @@ src-tauri/                        # Tauri / Rust backend
   tauri.conf.json                 # Tauri app configuration
   Cargo.toml                      # Rust dependencies
 sidecar/cv-code/                  # App-bundled Python business code
-  mash_cv/                        # Package source (cv.py REPL, stream.py, region_tool.py)
+  mash_cv/                        # Sidecar entry point (cv.py) and recognition packages
+    protocol/, commands/          # JSON-line REPL, dispatch and handlers
+    battle/, support/, team/      # Combat, support selection and party verification
+    detection/, quests/, enhancement/ # Screen, quest and enhancement recognition
+    core/, digits/, ocr/          # Session resources, image operations and text recognition
+    streaming/, host/, tools/     # scrcpy, platform adapters and region CLI
   tests/                          # pytest suite + sample screenshots/templates
   build_code.py                   # Internal code candidate ZIP
 sidecar/cv-runtime/               # Independently versioned native runtime
@@ -149,6 +154,10 @@ The Rust backend is the single source of truth for all application state. The fr
 - **User actions dispatch to the backend.** When the user interacts with the UI (click, drag, input), the frontend calls an `invoke()` command that performs the mutation in Rust, then re-fetches or receives the updated state to re-render.
 - **No business logic in React.** Validation, defaults, computed values, and side effects belong in Rust. React components should contain only presentation logic (conditional rendering, formatting, layout).
 - **React local state is only for transient UI concerns** — dialog open/close, input field drafts before submission, animation flags, hover/focus tracking. These are never persisted or shared across components via prop drilling as a substitute for backend state.
+
+## CV Sidecar Architecture
+
+Keep the `mash_cv/` package root for entry points. Route requests through `protocol/` and `commands/` to the owning recognition domain. Follow [the sidecar architecture rules](sidecar/cv-code/AGENTS.md#architecture) for dependency direction, session resources and test placement.
 
 ## Cross-Layer Conventions
 

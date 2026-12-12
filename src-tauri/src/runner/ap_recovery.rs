@@ -305,8 +305,8 @@ impl Runner {
 
     pub(crate) fn resolve_pending_ap_recovery(&mut self, screen: Screen) {
         let (pending, confirmed) =
-            resolve_pending_ap_recovery_item(self.pending_ap_recovery_item, screen);
-        self.pending_ap_recovery_item = pending;
+            resolve_pending_ap_recovery_item(self.statistics.pending_ap_recovery_item, screen);
+        self.statistics.pending_ap_recovery_item = pending;
         if let Some(item) = confirmed {
             self.record_ap_recovery_usage(item);
         }
@@ -315,7 +315,7 @@ impl Runner {
     fn finish_ap_recovery_attempt(&mut self, item: ApRecoveryItem, outcome: ApRecoveryUseOutcome) {
         match outcome {
             ApRecoveryUseOutcome::Confirmed => self.record_ap_recovery_usage(item),
-            ApRecoveryUseOutcome::Pending => self.pending_ap_recovery_item = Some(item),
+            ApRecoveryUseOutcome::Pending => self.statistics.pending_ap_recovery_item = Some(item),
             ApRecoveryUseOutcome::Failed => {}
         }
     }
@@ -346,7 +346,7 @@ impl Runner {
         let available = self.run.prepare_ap_recovery(
             &self.config.ap_recovery_items,
             self.config.ap_recovery_limits,
-            &self.ap_recovery_usage,
+            &self.run.progress_snapshot().ap_recovery_usage,
             |message| self.emit("APRecovery", message),
         );
         if available.is_empty() {

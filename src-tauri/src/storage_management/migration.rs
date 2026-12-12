@@ -1,5 +1,8 @@
 use super::{Location, Snapshot, StorageKind, MARKER};
-use crate::commands::{assets::ASSET_DIRS, runtime::sha256_file};
+use crate::commands::{
+    assets::{ASSET_DIRS, ASSET_INCOMPLETE_MARKER, ASSET_VERSION_FILE},
+    runtime::sha256_file,
+};
 use crate::storage::write_json_atomic;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -52,7 +55,10 @@ pub(super) fn io_error(path: &Path, error: io::Error) -> String {
 
 fn managed(kind: StorageKind, name: &str) -> bool {
     match kind {
-        StorageKind::Assets => ASSET_DIRS.contains(&name) || name == "assets-version.json",
+        StorageKind::Assets => {
+            ASSET_DIRS.contains(&name)
+                || matches!(name, ASSET_VERSION_FILE | ASSET_INCOMPLETE_MARKER)
+        }
         StorageKind::Captures => {
             name == "index.json"
                 || name
