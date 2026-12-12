@@ -45,5 +45,16 @@ export const SkillMode: Story = {
   },
 };
 
-export const LongOption: Story = { name: "长选项", args: { defaultValue: "simple" } };
+export const LongOption: Story = {
+  name: "长选项",
+  args: { defaultValue: "simple" },
+  play: async ({ canvasElement, args }) => {
+    const trigger = within(canvasElement).getByRole("combobox", { name: args.label });
+    const label = await within(trigger).findByText(args.defaultValue === "simple" ? modes.simple : modes.guided);
+    await canvasElement.ownerDocument.fonts.ready;
+    const slot = label.parentElement!;
+    await expect(slot.scrollWidth).toBeLessThanOrEqual(slot.clientWidth);
+  },
+};
+
 export const Disabled: Story = { name: "保存中禁用", args: { disabled: true } };

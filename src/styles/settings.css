@@ -450,6 +450,16 @@
   min-height: var(--mash-size-select-height);
 }
 
+@media (width > 600px) {
+  .settings-basic .basic-setting-row:has(.mash-select:only-child) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .settings-basic .basic-setting-control > .mash-select:only-child {
+    min-width: max-content;
+  }
+}
+
 :is(.mash-select.rt-SelectTrigger, .settings-basic .recognition-mode-select) {
   position: relative;
   box-sizing: border-box;
