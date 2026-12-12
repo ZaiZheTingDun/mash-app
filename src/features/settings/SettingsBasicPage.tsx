@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Box,
   Flex,
@@ -21,8 +21,8 @@ import {
   type MysticCodeGender,
 } from "../../types/appUiSettings";
 import type { RecognitionSettings } from "../../types/recognition";
-import { APP_FONT_SCALES, isAppColorTheme, isAppFontScale, type AppColorTheme } from "../../types/theme";
-import { AppFontScaleContext } from "./useAppFontScale";
+import { isAppColorTheme, type AppColorTheme } from "../../types/theme";
+import { FontScaleSetting } from "./FontScaleSetting";
 import { normalizeRecognitionSettings } from "./recognitionSettingsModel";
 
 export function SettingsBasicPage({
@@ -60,7 +60,6 @@ export function SettingsBasicPage({
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [savingGender, setSavingGender] = useState(false);
   const [savingColorTheme, setSavingColorTheme] = useState(false);
-  const fontScale = useContext(AppFontScaleContext);
 
   const saveColorTheme = async (value: string) => {
     if (!isAppColorTheme(value) || !onColorThemeChange) return;
@@ -241,30 +240,7 @@ export function SettingsBasicPage({
               <SettingsResourceAction onClick={() => void onColorThemeReload()}>重试</SettingsResourceAction>
             )}
           </SettingsRow>
-          <SettingsRow label="字号" description="调整当前账号配置的界面文字大小"
-            help={fontScale?.error && (
-              <Flex align="center" gap="2" wrap="wrap">
-                <Text size="1" color="red" role="alert">{fontScale.error}</Text>
-                {!fontScale.value && (
-                  <SettingsResourceAction onClick={() => void fontScale.request()}>重试读取</SettingsResourceAction>
-                )}
-              </Flex>
-            )}>
-            <MashSelect
-              label="字号"
-              placeholder={fontScale?.error ? "读取失败" : "选择字号"}
-              value={fontScale?.value?.toString() ?? ""}
-              disabled={!fontScale || fontScale.pending}
-              onValueChange={raw => {
-                const scale = Number(raw);
-                if (isAppFontScale(scale)) void fontScale?.request(scale);
-              }}
-            >
-              {APP_FONT_SCALES.map(scale => (
-                <MashSelect.Item key={scale} value={String(scale)}>{scale}%</MashSelect.Item>
-              ))}
-            </MashSelect>
-          </SettingsRow>
+          <FontScaleSetting />
           <SettingsRow label="技能设置" description="可切换经典模式或简易模式（Chaldea 模式）">
             <MashSelect label="技能设置" value={skillEditorLayout} onValueChange={value => void saveSkillEditorLayout(value as SkillEditorLayout)} disabled={saving}>
               <MashSelect.Item value="guided">经典模式</MashSelect.Item>
