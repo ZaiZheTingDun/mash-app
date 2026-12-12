@@ -2,15 +2,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-import mash_cv
+from mash_cv import cv as mash_cv
 from .cv_helpers import (
     _make_bgr_image,
 )
 
-pytestmark = pytest.mark.usefixtures("clean_cv")
-
-
-def _load_rank_up_quest_assets():
+def _load_rank_up_quest_assets(cv_session):
     test_data_dir = Path(__file__).with_name("test_data")
     template_dir = test_data_dir / "templates" / "rank-up-quest"
     for key, filename in (
@@ -20,9 +17,9 @@ def _load_rank_up_quest_assets():
     ):
         template = cv2.imread(str(template_dir / filename), cv2.IMREAD_GRAYSCALE)
         assert template is not None
-        mash_cv.templates[key] = template
+        cv_session.store.templates[key] = template
         from mash_cv import cv as cv_module
-        cv_module.static_template_keys.add(key)
+        cv_session.store.static_template_keys.add(key)
 
 
 def _rank_up_quest_fixture(filename: str) -> np.ndarray:
@@ -38,9 +35,9 @@ def _rank_up_quest_fixture(filename: str) -> np.ndarray:
 
 
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080)))
-def test_detect_rank_up_quest_page_at_supported_sizes(size):
-    _load_rank_up_quest_assets()
-    mash_cv._set_config(
+def test_detect_rank_up_quest_page_at_supported_sizes(cv_session, size):
+    _load_rank_up_quest_assets(cv_session)
+    cv_session.settings.config = (
         {
             "screens": {
                 "RankUpQuest": {
@@ -57,7 +54,7 @@ def test_detect_rank_up_quest_page_at_supported_sizes(size):
     if (image.shape[1], image.shape[0]) != size:
         image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
-    result = mash_cv._detect_screen(image)
+    result = mash_cv._detect_screen(cv_session.settings, cv_session.store, image)
 
     assert result["screen"] == "RankUpQuest"
     assert result["score"] >= 0.8
@@ -67,33 +64,33 @@ def test_detect_rank_up_quest_page_at_supported_sizes(size):
     "bright-cn.png", "dark-cn.png", "shifted-after-run-cn.png",
 ))
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080)))
-def test_cn_unscoped_detection_recognizes_rank_up_quest_with_bundled_config(filename, size):
+def test_cn_unscoped_detection_recognizes_rank_up_quest_with_bundled_config(cv_session, filename, size):
     """The capture command classifies against all merged production screens."""
     resources = Path(__file__).resolve().parents[3] / "src-tauri/resources/servers"
-    mash_cv._load_templates(str(resources / "shared/templates"), key_prefix="shared")
-    mash_cv._load_templates(str(resources / "cn/templates"), append=True)
-    mash_cv._load_config(str(resources / "shared/cv.json"))
-    mash_cv._load_config(str(resources / "cn/cv.json"), merge=True)
+    cv_session.store.load_templates(str(resources / "shared/templates"), key_prefix="shared")
+    cv_session.store.load_templates(str(resources / "cn/templates"), append=True)
+    cv_session.settings.load_config(str(resources / "shared/cv.json"))
+    cv_session.settings.load_config(str(resources / "cn/cv.json"), merge=True)
     image = _rank_up_quest_fixture(filename)
     if (image.shape[1], image.shape[0]) != size:
         image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
-    result = mash_cv._detect_screen(image)
+    result = mash_cv._detect_screen(cv_session.settings, cv_session.store, image)
 
     assert result["screen"] == "RankUpQuest"
     assert result["score"] >= 0.8
 
 
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080)))
-def test_find_rank_up_quest_rows_detects_bright_rows_at_supported_sizes(size):
+def test_find_rank_up_quest_rows_detects_bright_rows_at_supported_sizes(cv_session, size):
     from mash_cv import cv as cv_module
 
-    _load_rank_up_quest_assets()
+    _load_rank_up_quest_assets(cv_session)
     image = _rank_up_quest_fixture("bright-cn.png")
     if (image.shape[1], image.shape[0]) != size:
         image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
-    result = cv_module._find_rank_up_quest_rows(image)
+    result = cv_module._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)
 
     assert len(result["rows"]) == 3
     assert all(row["rankUpAnchor"] is not None for row in result["rows"])
@@ -104,15 +101,15 @@ def test_find_rank_up_quest_rows_detects_bright_rows_at_supported_sizes(size):
 
 
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080)))
-def test_find_rank_up_quest_rows_keeps_dark_rows_but_disables_them(size):
+def test_find_rank_up_quest_rows_keeps_dark_rows_but_disables_them(cv_session, size):
     from mash_cv import cv as cv_module
 
-    _load_rank_up_quest_assets()
+    _load_rank_up_quest_assets(cv_session)
     image = _rank_up_quest_fixture("dark-cn.png")
     if (image.shape[1], image.shape[0]) != size:
         image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
-    result = cv_module._find_rank_up_quest_rows(image)
+    result = cv_module._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)
 
     assert len(result["rows"]) == 3
     assert all(not row["actionable"] for row in result["rows"])
@@ -121,7 +118,7 @@ def test_find_rank_up_quest_rows_keeps_dark_rows_but_disables_them(size):
 
 @pytest.mark.parametrize("width_scales", [(1.0,), (0.8, 1.0, 1.2)])
 @pytest.mark.parametrize("alignment,expected_x", [(None, 0.55), ("center", 0.55), ("left", 0.62)])
-def test_rank_up_anchor_pair_alignment_is_independent_of_width_scales(
+def test_rank_up_anchor_pair_alignment_is_independent_of_width_scales(cv_session,
     monkeypatch, width_scales, alignment, expected_x,
 ):
     from mash_cv import cv as cv_module
@@ -129,7 +126,7 @@ def test_rank_up_anchor_pair_alignment_is_independent_of_width_scales(
     row_config = {"anchorWidthScales": width_scales}
     if alignment is not None:
         row_config["anchorPairAlignment"] = alignment
-    mash_cv._set_config({"screens": {"RankUpQuest": {"rowDetection": row_config}}})
+    cv_session.settings.config = ({"screens": {"RankUpQuest": {"rowDetection": row_config}}})
     image = _make_bgr_image(2560, 1440, bgr=(160, 160, 160))
     # One title shares the cost label's left edge; the other shares its center.
     rank_anchors = [
@@ -140,18 +137,18 @@ def test_rank_up_anchor_pair_alignment_is_independent_of_width_scales(
         {"x": 0.62, "y": 0.368, "w": 0.04, "h": 0.03, "score": 0.9},
     ]
 
-    def fake_matches(_image, key, _region, _threshold, **_options):
+    def fake_matches(_store, _image, key, _region, _threshold, **_options):
         return rank_anchors if key == cv_module.RANK_UP_QUEST_ROW_TEMPLATE else cost_anchors
 
     monkeypatch.setattr(cv_module, "_find_all_template_matches", fake_matches)
-    rows = cv_module._find_rank_up_quest_rows(image)["rows"]
+    rows = cv_module._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)["rows"]
 
     assert len(rows) == 1
     assert rows[0]["actionable"] is True
     assert rows[0]["rankUpAnchor"]["x"] == pytest.approx(expected_x)
 
 
-def test_find_rank_up_quest_rows_does_not_pair_anchors_from_other_rows(monkeypatch):
+def test_find_rank_up_quest_rows_does_not_pair_anchors_from_other_rows(cv_session, monkeypatch):
     from mash_cv import cv as cv_module
 
     image = _make_bgr_image(2560, 1440, bgr=(160, 160, 160))
@@ -162,20 +159,20 @@ def test_find_rank_up_quest_rows_does_not_pair_anchors_from_other_rows(monkeypat
         {"x": 0.62, "y": 0.40, "w": 0.04, "h": 0.03, "score": 0.9},
     ]
 
-    def fake_matches(_image, key, _region, _threshold, **_options):
+    def fake_matches(_store, _image, key, _region, _threshold, **_options):
         if key == cv_module.RANK_UP_QUEST_ROW_TEMPLATE:
             return rank_anchors
         return cost_anchors
 
     monkeypatch.setattr(cv_module, "_find_all_template_matches", fake_matches)
-    result = cv_module._find_rank_up_quest_rows(image)
+    result = cv_module._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)
 
     assert len(result["rows"]) == 1
     assert result["rows"][0]["rankUpAnchor"] is None
     assert result["rows"][0]["actionable"] is False
 
 
-def test_find_rank_up_quest_rows_drops_top_and_bottom_clipped_rows(monkeypatch):
+def test_find_rank_up_quest_rows_drops_top_and_bottom_clipped_rows(cv_session, monkeypatch):
     from mash_cv import cv as cv_module
 
     image = _make_bgr_image(2560, 1440, bgr=(160, 160, 160))
@@ -185,21 +182,21 @@ def test_find_rank_up_quest_rows_drops_top_and_bottom_clipped_rows(monkeypatch):
         {"x": 0.62, "y": 0.90, "w": 0.04, "h": 0.03, "score": 0.9},
     ]
 
-    def fake_matches(_image, key, _region, _threshold, **_options):
+    def fake_matches(_store, _image, key, _region, _threshold, **_options):
         return [] if key == cv_module.RANK_UP_QUEST_ROW_TEMPLATE else cost_anchors
 
     monkeypatch.setattr(cv_module, "_find_all_template_matches", fake_matches)
-    result = cv_module._find_rank_up_quest_rows(image)
+    result = cv_module._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)
 
     assert len(result["rows"]) == 1
     assert result["rows"][0]["region"]["y"] == pytest.approx(0.316)
 
 
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080)))
-def test_rank_up_quest_signature_tracks_selected_row_after_list_shift(size, tmp_path):
+def test_rank_up_quest_signature_tracks_selected_row_after_list_shift(cv_session, size, tmp_path):
     from mash_cv import cv as cv_module
 
-    _load_rank_up_quest_assets()
+    _load_rank_up_quest_assets(cv_session)
     test_data_dir = Path(__file__).with_name("test_data")
     reference_path = (
         test_data_dir / "screenshots" / "rank-up-quest" / "bright-cn.png"
@@ -219,8 +216,8 @@ def test_rank_up_quest_signature_tracks_selected_row_after_list_shift(size, tmp_
     else:
         current_path = shifted_path
 
-    reference_rows = cv_module._find_rank_up_quest_rows(reference)["rows"]
-    current_rows = cv_module._find_rank_up_quest_rows(shifted)["rows"]
+    reference_rows = cv_module._find_rank_up_quest_rows(cv_session.settings, cv_session.store, reference)["rows"]
+    current_rows = cv_module._find_rank_up_quest_rows(cv_session.settings, cv_session.store, shifted)["rows"]
     assert len(reference_rows) == 3
     assert len(current_rows) == 3
 
@@ -234,7 +231,7 @@ def test_rank_up_quest_signature_tracks_selected_row_after_list_shift(size, tmp_
         for region, template_crop, weight in zip(
             row["signatureRegions"], selected["signatureRegions"], weights
         ):
-            match = cv_module._handle_find_region_command(
+            match = cv_module._handle_find_region_command(cv_session.frames, cv_session.store,
                 {
                     "imagePath": str(current_path),
                     "templatePath": str(reference_path),

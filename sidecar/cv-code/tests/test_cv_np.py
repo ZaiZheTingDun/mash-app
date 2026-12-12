@@ -1,15 +1,12 @@
 import os
 import cv2
 import pytest
-import mash_cv
+from mash_cv import cv as mash_cv
 from .cv_helpers import (
     _PROD_CN_TEMPLATES_DIR,
     _TEST_SCREENSHOTS_DIR,
     _make_bgr_image,
 )
-
-pytestmark = pytest.mark.usefixtures("clean_cv")
-
 
 class TestFindNoblePhantasms:
     """Exercise the NP readiness detector.
@@ -19,15 +16,15 @@ class TestFindNoblePhantasms:
     not participate in the current ready flag.
     """
 
-    def test_shadow_mode_reports_np_hundreds_disagreement(self, monkeypatch):
+    def test_shadow_mode_reports_np_hundreds_disagreement(self, cv_session, monkeypatch):
         from mash_cv import cv as _cv_module
         from mash_cv.digit_classifier import DigitPrediction
 
-        monkeypatch.setattr(_cv_module, "_digit_recognition_mode", "shadow")
+        monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "shadow")
         monkeypatch.setattr(
             _cv_module,
             "_np_gauge_hundreds_slot_visible_legacy",
-            lambda _img, _region: True,
+            lambda _store, _img, _region: True,
         )
         monkeypatch.setattr(
             _cv_module,
@@ -48,7 +45,7 @@ class TestFindNoblePhantasms:
             lambda _img: "4",
         )
 
-        result = _cv_module._find_noble_phantasms(
+        result = _cv_module._find_noble_phantasms(cv_session.digits, cv_session.store,
             _make_bgr_image(1920, 1080),
             list(_cv_module.DEFAULT_NP_CARD_SLOTS),
         )
@@ -58,15 +55,15 @@ class TestFindNoblePhantasms:
         assert "影子模式数字验证：回合=4" in result["error"]
         assert "宝具1[百=未识别 十=未识别 个=未识别]" in result["error"]
 
-    def test_shadow_mode_returns_all_three_np_model_digits(self, monkeypatch):
+    def test_shadow_mode_returns_all_three_np_model_digits(self, cv_session, monkeypatch):
         from mash_cv import cv as _cv_module
         from mash_cv.digit_classifier import DigitPrediction
 
-        monkeypatch.setattr(_cv_module, "_digit_recognition_mode", "shadow")
+        monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "shadow")
         monkeypatch.setattr(
             _cv_module,
             "_np_gauge_hundreds_slot_visible_legacy",
-            lambda _img, _region: True,
+            lambda _store, _img, _region: True,
         )
         predictions = iter(
             [
@@ -101,7 +98,7 @@ class TestFindNoblePhantasms:
             lambda _img: "4",
         )
 
-        result = _cv_module._find_noble_phantasms(
+        result = _cv_module._find_noble_phantasms(cv_session.digits, cv_session.store,
             _make_bgr_image(1920, 1080),
             list(_cv_module.DEFAULT_NP_CARD_SLOTS),
         )
@@ -114,16 +111,16 @@ class TestFindNoblePhantasms:
         assert {slot["turnCountModelLabel"] for slot in result["slots"]} == {"4"}
 
     def test_debug_request_reads_all_model_digits_while_runtime_mode_is_disabled(
-        self, monkeypatch
+        self, cv_session, monkeypatch
     ):
         from mash_cv import cv as _cv_module
         from mash_cv.digit_classifier import DigitPrediction
 
-        monkeypatch.setattr(_cv_module, "_digit_recognition_mode", "disabled")
+        monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "disabled")
         monkeypatch.setattr(
             _cv_module,
             "_np_gauge_hundreds_slot_visible_legacy",
-            lambda _img, _region: False,
+            lambda _store, _img, _region: False,
         )
         labels = iter(("1", "0", "0", "2", "6", "0", "3", "9", "0"))
         monkeypatch.setattr(
@@ -137,7 +134,7 @@ class TestFindNoblePhantasms:
             lambda _img: "4",
         )
 
-        result = _cv_module._find_noble_phantasms(
+        result = _cv_module._find_noble_phantasms(cv_session.digits, cv_session.store,
             _make_bgr_image(1920, 1080),
             list(_cv_module.DEFAULT_NP_CARD_SLOTS),
             include_digit_model_debug=True,
@@ -155,34 +152,34 @@ class TestFindNoblePhantasms:
             False,
         ]
 
-    def test_model_mode_keeps_low_confidence_hundreds_unknown(self, monkeypatch):
+    def test_model_mode_keeps_low_confidence_hundreds_unknown(self, cv_session, monkeypatch):
         from mash_cv import cv as _cv_module
         from mash_cv.digit_classifier import DigitPrediction
 
-        monkeypatch.setattr(_cv_module, "_digit_recognition_mode", "enabled")
+        monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "enabled")
         monkeypatch.setattr(
             _cv_module,
             "_predict_digit_in_region",
             lambda _img, _region: DigitPrediction("1", 0.55, 0.10, False),
         )
 
-        visible = _cv_module._np_gauge_hundreds_slot_visible(
+        visible = _cv_module._np_gauge_hundreds_slot_visible(cv_session.digits, cv_session.store,
             _make_bgr_image(1920, 1080),
             {"x": 0.1, "y": 0.1, "w": 0.02, "h": 0.03},
         )
 
         assert visible is None
 
-    def test_returns_empty_when_no_regions(self):
+    def test_returns_empty_when_no_regions(self, cv_session):
         img = _make_bgr_image(2560, 1440)
-        result = mash_cv._find_noble_phantasms(img, [])
+        result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store, img, [])
         assert result["slots"] == []
         assert result["edgeThreshold"] == pytest.approx(0.0)
 
-    def test_blank_image_marks_all_not_ready(self):
+    def test_blank_image_marks_all_not_ready(self, cv_session):
         """A flat-colour image has a dark glow cap and is not ready."""
         img = _make_bgr_image(2560, 1440, bgr=(20, 20, 20))
-        result = mash_cv._find_noble_phantasms(
+        result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
             img, list(mash_cv.DEFAULT_NP_CARD_SLOTS)
         )
         assert len(result["slots"]) == 3
@@ -196,10 +193,10 @@ class TestFindNoblePhantasms:
             assert s["edgeFrac"] == pytest.approx(0.0, abs=1e-6)
             assert s["stdBgr"] == pytest.approx(0.0, abs=1e-6)
 
-    def test_custom_regions_passthrough(self):
+    def test_custom_regions_passthrough(self, cv_session):
         img = _make_bgr_image(2560, 1440)
         custom = [{"x": 0.10, "y": 0.20, "w": 0.05, "h": 0.05}]
-        result = mash_cv._find_noble_phantasms(img, custom)
+        result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store, img, custom)
         assert len(result["slots"]) == 1
         box = result["slots"][0]["cardRegion"]
         # Snap to integer pixel boundaries so allow a tiny tolerance.
@@ -262,7 +259,7 @@ class TestFindNoblePhantasms:
         assert _cv_module._np_gauge_digit_slot_visible(img, hundreds) is False
 
     def test_fixed_hundreds_slot_accepts_low_contrast_valid_digit(
-        self, monkeypatch
+        self, cv_session, monkeypatch
     ):
         from mash_cv import cv as _cv_module
 
@@ -275,7 +272,7 @@ class TestFindNoblePhantasms:
             _cv_module, "_np_gauge_digit_slot_visible", lambda _img, _region: True
         )
         monkeypatch.setattr(
-            _cv_module, "_load_crit_digit_templates", lambda _prefix, _suffix: {}
+            _cv_module, "_load_crit_digit_templates", lambda _store, _prefix, _suffix: {}
         )
         monkeypatch.setattr(
             _cv_module,
@@ -283,10 +280,10 @@ class TestFindNoblePhantasms:
             lambda _img, _region, _refs, **_kwargs: (2, 0.23),
         )
 
-        assert _cv_module._np_gauge_hundreds_slot_visible(img, hundreds) is True
+        assert _cv_module._np_gauge_hundreds_slot_visible(cv_session.digits, cv_session.store, img, hundreds) is True
 
     @pytest.mark.parametrize("width", (1920, 2560))
-    def test_fixed_hundreds_slot_reads_200_in_dimmed_gauge(self, width):
+    def test_fixed_hundreds_slot_reads_200_in_dimmed_gauge(self, cv_session, width):
         from mash_cv import cv as _cv_module
 
         screenshot = os.path.join(
@@ -296,9 +293,9 @@ class TestFindNoblePhantasms:
         assert img is not None
         if width != img.shape[1]:
             img = cv2.resize(img, (width, width * 9 // 16), interpolation=cv2.INTER_CUBIC)
-        _cv_module._load_templates(_PROD_CN_TEMPLATES_DIR)
+        cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR)
 
-        result = _cv_module._find_noble_phantasms(img, list(_cv_module.DEFAULT_NP_CARD_SLOTS))
+        result = _cv_module._find_noble_phantasms(cv_session.digits, cv_session.store, img, list(_cv_module.DEFAULT_NP_CARD_SLOTS))
         assert [slot["gaugeHundredsVisible"] for slot in result["slots"]] == [False, False, True]
 
     @pytest.mark.parametrize(
@@ -313,7 +310,7 @@ class TestFindNoblePhantasms:
             ("battle_np_gauge_cn_120_60_90_label_occluded.jpg", [3, 3, 2]),
         ],
     )
-    def test_cn_bottom_np_glow_drives_readiness(self, filename, expected_counts):
+    def test_cn_bottom_np_glow_drives_readiness(self, cv_session, filename, expected_counts):
         screenshot = os.path.join(_TEST_SCREENSHOTS_DIR, filename)
         if not os.path.isfile(screenshot):
             pytest.skip(f"{filename} fixture not available")
@@ -322,9 +319,9 @@ class TestFindNoblePhantasms:
         assert img is not None
 
         if os.path.isdir(_PROD_CN_TEMPLATES_DIR):
-            mash_cv._load_templates(_PROD_CN_TEMPLATES_DIR)
+            cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR)
 
-        result = mash_cv._find_noble_phantasms(
+        result = mash_cv._find_noble_phantasms(cv_session.digits, cv_session.store,
             img,
             list(mash_cv.DEFAULT_NP_CARD_SLOTS),
         )

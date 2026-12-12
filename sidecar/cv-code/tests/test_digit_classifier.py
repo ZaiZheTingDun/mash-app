@@ -1,3 +1,4 @@
+from mash_cv.core import digits as digit_settings
 from pathlib import Path
 
 import cv2
@@ -42,19 +43,19 @@ def test_bundled_digit_classifier_loads_with_expected_contract():
     assert classifier.minimum_margin == 0.20
 
 
-def test_digit_recognition_mode_validates_model_before_enabling(monkeypatch):
-    monkeypatch.setattr(mash_cv, "_digit_recognition_mode", "disabled")
+def test_digit_recognition_mode_validates_model_before_enabling(cv_session, monkeypatch):
+    monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "disabled")
     monkeypatch.setattr(
-        mash_cv,
+        digit_settings,
         "get_digit_classifier",
         lambda: (_ for _ in ()).throw(RuntimeError("model missing")),
     )
 
-    result = mash_cv._set_digit_recognition_mode("enabled")
+    result = cv_session.digits.set_digit_recognition_mode("enabled")
 
     assert result["ok"] is False
     assert "model missing" in result["error"]
-    assert mash_cv._digit_recognition_mode == "disabled"
+    assert cv_session.digits.digit_recognition_mode == "disabled"
 
 
 def test_bundled_model_reads_real_np_hundreds_digit():

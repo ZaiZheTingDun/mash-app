@@ -12,9 +12,6 @@ from .cv_helpers import (
     _save_image,
 )
 
-pytestmark = pytest.mark.usefixtures("clean_cv")
-
-
 class TestREPL:
     """Spin up mash_cv as a subprocess and exercise the JSON-line protocol."""
 

@@ -2,25 +2,22 @@ import json
 import cv2
 import numpy as np
 import pytest
-import mash_cv
+from mash_cv import cv as mash_cv
 from mash_cv.cv import TemplateLoadError
 from .cv_helpers import (
     _make_bgr_image,
 )
 
-pytestmark = pytest.mark.usefixtures("clean_cv")
-
-
 class TestLoadTemplates:
     @pytest.mark.parametrize("append", [False, True])
-    def test_unreadable_png_returns_template_key_and_path(self, tmp_path, append):
+    def test_unreadable_png_returns_template_key_and_path(self, cv_session, tmp_path, append):
         nested = tmp_path / "battle"
         nested.mkdir()
         broken = nested / "attack.png"
         broken.write_bytes(b"not a PNG")
 
         with pytest.raises(TemplateLoadError) as caught:
-            mash_cv._load_templates(str(tmp_path), append=append, key_prefix="shared")
+            cv_session.store.load_templates(str(tmp_path), append=append, key_prefix="shared")
         result = caught.value.response
         assert result["errorCode"] == "template_load_failed"
         assert result["templateKey"] == "shared/battle/attack"
@@ -28,14 +25,14 @@ class TestLoadTemplates:
         assert "shared/battle/attack" in result["error"]
         assert str(broken) in result["error"]
 
-    def test_missing_directory(self):
+    def test_missing_directory(self, cv_session):
         with pytest.raises(TemplateLoadError) as caught:
-            mash_cv._load_templates("/nonexistent/path")
+            cv_session.store.load_templates("/nonexistent/path")
         assert caught.value.response["templatePath"] == "/nonexistent/path"
 
 
 class TestOcrRegion:
-    def test_returns_fragments_and_joined_text(self, monkeypatch):
+    def test_returns_fragments_and_joined_text(self, cv_session, monkeypatch):
         img = _make_bgr_image(200, 100, bgr=(255, 255, 255))
 
         class FakeOcr:
@@ -58,55 +55,55 @@ class TestOcrRegion:
 
         from mash_cv import cv as _cv_module
 
-        monkeypatch.setattr(_cv_module, "_get_ocr", lambda: FakeOcr())
-        result = mash_cv._ocr_region(
+        monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: FakeOcr())
+        result = mash_cv._ocr_region(cv_session.ocr_service,
             img, {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
         )
         assert result["fullText"] == "MENU\n強化"
         assert len(result["fragments"]) == 2
         assert result["fragments"][0]["text"] == "MENU"
 
-    def test_loads_png_files(self, tmp_path):
+    def test_loads_png_files(self, cv_session, tmp_path):
         tmpl = np.zeros((20, 30), dtype=np.uint8)
         cv2.imwrite(str(tmp_path / "btn_ok.png"), tmpl)
         cv2.imwrite(str(tmp_path / "btn_cancel.png"), tmpl)
 
-        result = mash_cv._load_templates(str(tmp_path))
+        result = cv_session.store.load_templates(str(tmp_path))
         assert result == {"ok": True, "count": 2}
-        assert "btn_ok" in mash_cv.templates
-        assert "btn_cancel" in mash_cv.templates
+        assert "btn_ok" in cv_session.store.templates
+        assert "btn_cancel" in cv_session.store.templates
 
-    def test_ignores_non_png(self, tmp_path):
+    def test_ignores_non_png(self, cv_session, tmp_path):
         (tmp_path / "readme.txt").write_text("hello")
         tmpl = np.zeros((20, 30), dtype=np.uint8)
         cv2.imwrite(str(tmp_path / "icon.png"), tmpl)
 
-        result = mash_cv._load_templates(str(tmp_path))
+        result = cv_session.store.load_templates(str(tmp_path))
         assert result["count"] == 1
 
-    def test_loads_subdirectory_templates_by_configured_relative_key(self, tmp_path):
+    def test_loads_subdirectory_templates_by_configured_relative_key(self, cv_session, tmp_path):
         sub = tmp_path / "sub"
         sub.mkdir()
         tmpl = np.zeros((10, 10), dtype=np.uint8)
         cv2.imwrite(str(sub / "deep.png"), tmpl)
 
-        result = mash_cv._load_templates(str(tmp_path))
+        result = cv_session.store.load_templates(str(tmp_path))
         assert result["count"] == 1
-        assert "deep" not in mash_cv.templates
-        assert "sub/deep" in mash_cv.templates
+        assert "deep" not in cv_session.store.templates
+        assert "sub/deep" in cv_session.store.templates
 
-        loaded = mash_cv._get_template("sub/deep")
+        loaded = cv_session.store.get_template("sub/deep")
         assert loaded is not None
-        assert "sub/deep" in mash_cv.templates
+        assert "sub/deep" in cv_session.store.templates
 
 
 class TestLoadConfig:
-    def test_missing_file(self):
-        result = mash_cv._load_config("/nonexistent/cv.json")
+    def test_missing_file(self, cv_session):
+        result = cv_session.settings.load_config("/nonexistent/cv.json")
         assert result["ok"] is False
         assert "failed to load config" in result["error"]
 
-    def test_loads_valid_config(self, tmp_path):
+    def test_loads_valid_config(self, cv_session, tmp_path):
         cfg = {
             "screens": {
                 "Foo": {"detect": {"template": "t"}},
@@ -116,9 +113,9 @@ class TestLoadConfig:
         path = tmp_path / "cv.json"
         path.write_text(json.dumps(cfg))
 
-        result = mash_cv._load_config(str(path))
+        result = cv_session.settings.load_config(str(path))
         assert result == {"ok": True, "screens": 2}
-        assert mash_cv._get_config() == cfg
+        assert cv_session.settings.config == cfg
 
 
 def test_crop_template_uses_normalized_template_region():
@@ -148,46 +145,39 @@ class TestSetServer:
     rec model.
     """
 
-    def setup_method(self):
-        from mash_cv import cv as _cv_module
-        # Pin to JP at the top of every test so case-by-case
-        # transitions are easy to reason about.
-        _cv_module._current_server = "JP"
-        _cv_module._ocr_engine = None
-
-    def test_set_server_to_cn_normalizes_and_resets_ocr(self):
+    def test_set_server_to_cn_normalizes_and_resets_ocr(self, cv_session):
         from mash_cv import cv as _cv_module
 
         # Pretend an OCR engine was already built — flipping servers
         # must drop it so the next call rebuilds against the new model.
         sentinel = object()
-        _cv_module._ocr_engine = sentinel
+        cv_session.ocr_service.ocr_engine = sentinel
 
-        resp = _cv_module._set_server("cn")
+        resp = cv_session.ocr_service.set_server("cn")
         assert resp == {"ok": True, "server": "CN", "ocrReset": True}
-        assert _cv_module._current_server == "CN"
-        assert _cv_module._ocr_engine is None
+        assert cv_session.ocr_service.current_server == "CN"
+        assert cv_session.ocr_service.ocr_engine is None
 
-    def test_set_server_no_op_keeps_ocr_cache(self):
+    def test_set_server_no_op_keeps_ocr_cache(self, cv_session):
         from mash_cv import cv as _cv_module
         sentinel = object()
-        _cv_module._ocr_engine = sentinel
+        cv_session.ocr_service.ocr_engine = sentinel
 
         # Same server -> ocrReset=False, cached engine survives.
-        resp = _cv_module._set_server("JP")
+        resp = cv_session.ocr_service.set_server("JP")
         assert resp == {"ok": True, "server": "JP", "ocrReset": False}
-        assert _cv_module._ocr_engine is sentinel
+        assert cv_session.ocr_service.ocr_engine is sentinel
 
-    def test_set_server_unknown_value_falls_back_to_jp(self):
+    def test_set_server_unknown_value_falls_back_to_jp(self, cv_session):
         from mash_cv import cv as _cv_module
         # An older Rust build that sends "us" should not crash the
         # sidecar; we coerce to JP and keep going.
-        resp = _cv_module._set_server("us")
+        resp = cv_session.ocr_service.set_server("us")
         assert resp["ok"] is True
         assert resp["server"] == "JP"
-        assert _cv_module._current_server == "JP"
+        assert cv_session.ocr_service.current_server == "JP"
 
-    def test_set_server_closes_worker_before_reset(self):
+    def test_set_server_closes_worker_before_reset(self, cv_session):
         from mash_cv import cv as _cv_module
 
         class Worker:
@@ -197,9 +187,9 @@ class TestSetServer:
                 self.reason = reason
 
         worker = Worker()
-        _cv_module._ocr_engine = worker
+        cv_session.ocr_service.ocr_engine = worker
 
-        _cv_module._set_server("CN")
+        cv_session.ocr_service.set_server("CN")
 
         assert worker.reason == "server-changed"
-        assert _cv_module._ocr_engine is None
+        assert cv_session.ocr_service.ocr_engine is None

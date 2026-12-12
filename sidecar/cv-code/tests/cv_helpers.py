@@ -69,14 +69,14 @@ _PROD_CN_TEMPLATES_DIR = os.path.normpath(
 )
 
 
-def _load_cn_support_templates():
+def _load_cn_support_templates(cv_session):
     from mash_cv import cv
 
-    cv._load_templates(
+    cv_session.store.load_templates(
         os.path.join(_REPO_ROOT, "src-tauri/resources/servers/shared/templates"),
         key_prefix="shared",
     )
-    cv._load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
+    cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
 
 
 # Per-servant face/portrait/CE assets. Used by the command-card identifier

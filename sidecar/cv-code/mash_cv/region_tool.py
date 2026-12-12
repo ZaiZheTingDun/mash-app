@@ -7,7 +7,7 @@ from typing import Any
 
 import cv2
 
-from .cv import _match_template_region, _read_template_image, TemplateLoadError
+from .core.templates import TemplateStore, _read_template_image, TemplateLoadError
 from .host.io import read_image
 
 
@@ -83,7 +83,7 @@ def main() -> None:
         print(json.dumps({"found": False, **error.response}))
         sys.exit(2)
 
-    result = _match_template_region(
+    result = TemplateStore().match_template_region(
         screenshot,
         template,
         {"x": args.x, "y": args.y, "w": args.w, "h": args.h},

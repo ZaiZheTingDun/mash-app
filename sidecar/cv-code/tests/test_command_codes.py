@@ -16,14 +16,12 @@ SHARED_TEMPLATES = Path(__file__).resolve().parents[3] / "src-tauri/resources/se
 
 
 @pytest.fixture(autouse=True)
-def card_templates(monkeypatch):
-    for name in ("templates", "template_masks", "_template_source_paths", "_icon_color_sig"):
-        monkeypatch.setattr(cv, name, {})
-    monkeypatch.setattr(cv, "template_dirs", [])
-    monkeypatch.setattr(cv, "templates_dir", None)
-    monkeypatch.setattr(cv, "static_template_keys", set())
-    cv._load_templates(str(SHARED_TEMPLATES / "battle"), key_prefix="shared/battle")
-    cv._load_templates(str(SHARED_TEMPLATES.parents[1] / "jp/templates/battle"),
+def card_templates(cv_session, monkeypatch):
+    monkeypatch.setattr(cv_session.store, "template_dirs", [])
+    monkeypatch.setattr(cv_session.store, "templates_dir", None)
+    monkeypatch.setattr(cv_session.store, "static_template_keys", set())
+    cv_session.store.load_templates(str(SHARED_TEMPLATES / "battle"), key_prefix="shared/battle")
+    cv_session.store.load_templates(str(SHARED_TEMPLATES.parents[1] / "jp/templates/battle"),
                        append=True, key_prefix="battle")
 
 
@@ -67,7 +65,7 @@ def gallery(directory, revision="first"):
     ],
 )
 @pytest.mark.parametrize("size", [(1280, 720), (1600, 896), (1920, 1080), (2560, 1440)])
-def test_matches_each_card_independently(tmp_path, region, filename, slots, size):
+def test_matches_each_card_independently(cv_session, tmp_path, region, filename, slots, size):
     directory = tmp_path / region
     first = make_icon(1)
     second = make_icon(2)
@@ -78,7 +76,7 @@ def test_matches_each_card_independently(tmp_path, region, filename, slots, size
     place_icon(frame, slots[1], second)
     image = cv2.resize(frame, size)
 
-    response = cv._find_command_cards(
+    response = cv._find_command_cards(cv_session.store,
         image, list(cv.DEFAULT_COMMAND_CARD_SLOTS), [], None,
         include_critical_chance=False, command_codes=gallery(directory),
     )
@@ -93,8 +91,8 @@ def test_matches_each_card_independently(tmp_path, region, filename, slots, size
 
 
 @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
-def test_support_banner_overlaps_bottom_of_command_code(tmp_path, size):
-    cv._load_templates(str(SHARED_TEMPLATES.parents[1] / "cn/templates/battle"),
+def test_support_banner_overlaps_bottom_of_command_code(cv_session, tmp_path, size):
+    cv_session.store.load_templates(str(SHARED_TEMPLATES.parents[1] / "cn/templates/battle"),
                        append=True, key_prefix="battle")
     frame = cv2.resize(cv2.imread(str(SCREENSHOTS / "battle_command_cn_100_crit.jpg")),
                        (960, 540), interpolation=cv2.INTER_AREA)
@@ -106,7 +104,7 @@ def test_support_banner_overlaps_bottom_of_command_code(tmp_path, size):
         place_icon(frame, slot, icon, y=269, size=46)
     frame[306:326] = banner
 
-    response = cv._find_command_cards(
+    response = cv._find_command_cards(cv_session.store,
         cv2.resize(frame, size), list(cv.DEFAULT_COMMAND_CARD_SLOTS), [], None,
         include_critical_chance=False, command_codes=gallery(tmp_path),
     )
@@ -153,7 +151,7 @@ def test_empty_and_turning_slots_do_not_match(tmp_path):
     assert result == [None] * 5
 
 
-def test_missing_gallery_recovers_and_same_version_refresh_reloads(tmp_path):
+def test_missing_gallery_recovers_and_same_version_refresh_reloads(cv_session, tmp_path):
     directory = tmp_path / "国服"
     other_directory = tmp_path / "日服"
     first = make_icon(1)
@@ -181,27 +179,27 @@ def test_missing_gallery_recovers_and_same_version_refresh_reloads(tmp_path):
     assert command_codes.match_command_codes(frame, regions, gallery(directory))[0][0]["id"] == 8400120
     assert command_codes.match_command_codes(frame, regions, gallery(directory, "reinstalled"))[0][0] is None
 
-    no_gallery = cv._find_command_cards(frame, regions, [], None, include_critical_chance=False)
+    no_gallery = cv._find_command_cards(cv_session.store, frame, regions, [], None, include_critical_chance=False)
     assert "loadedCommandCodeIds" not in no_gallery
     assert all("commandCode" not in row for row in no_gallery["cards"])
 
 
-def test_optional_match_error_preserves_base_cards(monkeypatch, tmp_path):
+def test_optional_match_error_preserves_base_cards(cv_session, monkeypatch, tmp_path):
     def fail(*args, **kwargs):
         raise cv2.error("unreadable template")
 
     monkeypatch.setattr(cv, "match_command_codes", fail)
     frame = cv2.imread(str(SCREENSHOTS / "battle_command_morgan.png"))
     args = (frame, list(cv.DEFAULT_COMMAND_CARD_SLOTS), [], None)
-    base = cv._find_command_cards(*args, include_critical_chance=False)
-    read = cv._find_command_cards(*args, include_critical_chance=False,
+    base = cv._find_command_cards(cv_session.store, *args, include_critical_chance=False)
+    read = cv._find_command_cards(cv_session.store, *args, include_critical_chance=False,
                                   command_codes=gallery(tmp_path))
     assert read["cards"] == base["cards"]
     assert "unreadable template" in read["commandCodeError"]
     assert not read.get("loadedCommandCodeIds")
 
 
-def test_repl_rereads_command_code_slots_on_the_next_attack(tmp_path, monkeypatch, capsys):
+def test_repl_rereads_command_code_slots_on_the_next_attack(cv_session, tmp_path, monkeypatch, capsys):
     first, second = make_icon(1), make_icon(2)
     write_icon(tmp_path / "8400120.png", first)
     write_icon(tmp_path / "8400140.png", second)
@@ -218,7 +216,7 @@ def test_repl_rereads_command_code_slots_on_the_next_attack(tmp_path, monkeypatc
         })
 
     monkeypatch.setattr(cv.sys, "stdin", io.StringIO("\n".join(map(json.dumps, requests))))
-    cv._main_repl()
+    cv._main_repl(cv_session)
     responses = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [reply["id"] for reply in responses] == [1, 2]
     assert [

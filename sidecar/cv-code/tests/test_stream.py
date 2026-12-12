@@ -57,20 +57,20 @@ def test_parallel_streams_use_distinct_adb_assigned_ports_and_remove_only_their_
     ]
 
 
-def test_stop_stream_detaches_cached_frames_when_forward_removal_times_out(monkeypatch, capsys):
+def test_stop_stream_detaches_cached_frames_when_forward_removal_times_out(cv_session, monkeypatch, capsys):
     candidate = ScrcpyStream("unused", serial="device")
     candidate.port = 47101
     candidate._publish_frame(np.zeros((2, 2, 3), dtype=np.uint8))
-    monkeypatch.setattr(cv, "stream", candidate)
+    monkeypatch.setattr(cv_session.frames, "stream", candidate)
 
     def time_out(args, *, timeout):
         assert args[-3:] == ["forward", "--remove", "tcp:47101"]
         raise subprocess.TimeoutExpired(args, timeout)
 
     monkeypatch.setattr(stream_module, "_run_adb", time_out)
-    assert cv._get_frame({"waitSeconds": 0})["ok"]
-    assert cv._stop_stream() == {"ok": True, "running": False}
-    assert cv._get_frame({"waitSeconds": 0}) == {"ok": False, "error": "stream not started"}
+    assert cv_session.frames.get_frame({"waitSeconds": 0})["ok"]
+    assert cv_session.frames.stop_stream() == {"ok": True, "running": False}
+    assert cv_session.frames.get_frame({"waitSeconds": 0}) == {"ok": False, "error": "stream not started"}
     assert candidate.port is None
     assert "could not remove ADB forward tcp:47101" in capsys.readouterr().err
 
@@ -168,7 +168,7 @@ def test_frame_conversion_does_not_mask_other_failures(error_number, pixel_forma
     assert (frame.colorspace, frame.color_primaries, frame.color_trc) == metadata
 
 
-def test_get_latest_png_preserves_frame_pixels(monkeypatch):
+def test_get_latest_png_preserves_frame_pixels(cv_session, monkeypatch):
     stream = ScrcpyStream(
         jar_path="/tmp/scrcpy-server.jar",
         adb_path="/opt/platform-tools/adb",
@@ -183,23 +183,23 @@ def test_get_latest_png_preserves_frame_pixels(monkeypatch):
     )
     monkeypatch.setattr(stream, "get_latest_bgr", lambda: frame.copy())
 
-    monkeypatch.setattr(cv, "stream", stream)
-    encoded = base64.b64decode(cv._get_frame({"format": "png", "waitSeconds": 0})["pngB64"])
+    monkeypatch.setattr(cv_session.frames, "stream", stream)
+    encoded = base64.b64decode(cv_session.frames.get_frame({"format": "png", "waitSeconds": 0})["pngB64"])
     decoded = cv2.imdecode(np.frombuffer(encoded, dtype=np.uint8), cv2.IMREAD_COLOR)
 
     assert np.array_equal(decoded, frame)
 
 
-def test_get_frame_supports_png_and_keeps_jpeg_as_default(monkeypatch):
+def test_get_frame_supports_png_and_keeps_jpeg_as_default(cv_session, monkeypatch):
     stream = ScrcpyStream("unused")
     stream.width, stream.height = 1920, 1080
-    monkeypatch.setattr(cv, "stream", stream)
+    monkeypatch.setattr(cv_session.frames, "stream", stream)
     for height, options, field in [
         (896, {"format": "png"}, "pngB64"),
         (904, {"quality": 91}, "jpegB64"),
     ]:
         stream._publish_frame(np.zeros((height, 1600, 3), dtype=np.uint8))
-        result = cv._get_frame(options)
+        result = cv_session.frames.get_frame(options)
         data = np.frombuffer(base64.b64decode(result[field]), dtype=np.uint8)
         assert cv2.imdecode(data, cv2.IMREAD_COLOR).shape[:2] == (height, 1600)
         assert (result["width"], result["height"]) == (1600, height)
@@ -216,7 +216,7 @@ def test_first_decoded_size_survives_new_frames_before_startup_returns():
     assert stream.get_latest_bgr().shape[:2] == (896, 1600)
 
 
-def test_start_stream_forwards_max_fps(monkeypatch, tmp_path):
+def test_start_stream_forwards_max_fps(cv_session, monkeypatch, tmp_path):
     captured = {}
 
     class FakeScrcpyStream:
@@ -238,9 +238,9 @@ def test_start_stream_forwards_max_fps(monkeypatch, tmp_path):
     jar_path = tmp_path / "scrcpy-server.jar"
     jar_path.write_bytes(b"")
     monkeypatch.setattr(stream_module, "ScrcpyStream", FakeScrcpyStream)
-    monkeypatch.setattr(cv, "stream", None)
+    monkeypatch.setattr(cv_session.frames, "stream", None)
 
-    result = cv._start_stream(
+    result = cv_session.frames.start_stream(
         {
             "jarPath": str(jar_path),
             "adbPath": "/opt/platform-tools/adb",
@@ -307,7 +307,7 @@ def test_stream_connects_control_after_video_dummy_before_metadata(monkeypatch):
     assert order.count("close") == 2
 
 
-def test_control_startup_failure_retries_video_only(monkeypatch, tmp_path):
+def test_control_startup_failure_retries_video_only(cv_session, monkeypatch, tmp_path):
     attempts = []
     stopped = []
 
@@ -339,8 +339,8 @@ def test_control_startup_failure_retries_video_only(monkeypatch, tmp_path):
     jar.touch()
     monkeypatch.setattr(stream_module, "ScrcpyStream", FakeScrcpyStream)
     monkeypatch.setattr(stream_startup, "_log_device_diagnostics", lambda *args: None)
-    monkeypatch.setattr(cv, "stream", None)
-    result = cv._start_stream({"jarPath": str(jar), "serial": "device", "displayId": 2, "control": True})
+    monkeypatch.setattr(cv_session.frames, "stream", None)
+    result = cv_session.frames.start_stream({"jarPath": str(jar), "serial": "device", "displayId": 2, "control": True})
     assert result == {"ok": True, "width": 1920, "height": 1080, "displayId": 2, "control": None}
     assert [attempt["control"] for attempt in attempts] == [True, False]
     assert all(attempt["display_id"] == 2 and attempt["serial"] == "device" for attempt in attempts)
@@ -348,7 +348,7 @@ def test_control_startup_failure_retries_video_only(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("retry", [False, True])
-def test_repl_waits_for_retry_decision_before_starting_again(monkeypatch, tmp_path, capsys, retry):
+def test_repl_waits_for_retry_decision_before_starting_again(cv_session, monkeypatch, tmp_path, capsys, retry):
     attempts = []
     stopped = []
 
@@ -381,9 +381,9 @@ def test_repl_waits_for_retry_decision_before_starting_again(monkeypatch, tmp_pa
     monkeypatch.setattr(stream_module, "ScrcpyStream", FirstHandshakeFails)
     monkeypatch.setattr(stream_startup.time, "sleep", lambda _: None)
     monkeypatch.setattr(stream_startup, "_log_device_diagnostics", lambda *args: None)
-    monkeypatch.setattr(cv, "stream", None)
+    monkeypatch.setattr(cv_session.frames, "stream", None)
 
-    cv._main_repl()
+    cv._main_repl(cv_session)
 
     pending, result, ping = map(json.loads, capsys.readouterr().out.splitlines())
     assert pending == {"id": 1, "retryReady": True}
@@ -391,12 +391,12 @@ def test_repl_waits_for_retry_decision_before_starting_again(monkeypatch, tmp_pa
     assert result.get("cancelled", False) is not retry
     assert attempts == ([True, False] if retry else [True])
     assert stopped == [True]
-    assert (cv.stream is not None) is retry
+    assert (cv_session.frames.stream is not None) is retry
     assert ping["id"] == 2 and ping["ok"]
 
 
 @pytest.mark.parametrize("failure", ["push", "crash", "permission"])
-def test_startup_retry_preserves_device_and_reports_actual_failure(monkeypatch, tmp_path, capsys, failure):
+def test_startup_retry_preserves_device_and_reports_actual_failure(cv_session, monkeypatch, tmp_path, capsys, failure):
     attempts = []
     stopped = []
     diagnostics = []
@@ -431,7 +431,7 @@ def test_startup_retry_preserves_device_and_reports_actual_failure(monkeypatch, 
     jar.touch()
     monkeypatch.setattr(stream_module, "ScrcpyStream", FailingStream)
     monkeypatch.setattr(stream_startup.time, "sleep", lambda _: None)
-    monkeypatch.setattr(cv, "stream", None)
+    monkeypatch.setattr(cv_session.frames, "stream", None)
     monkeypatch.setattr(stream_startup, "_probe", lambda _: {"error": "diagnostic wait timed out"})
 
     def collect_diagnostics(options, emulator, mash_version, collect_crash):
@@ -439,19 +439,19 @@ def test_startup_retry_preserves_device_and_reports_actual_failure(monkeypatch, 
         raise OSError("diagnostic unavailable")
 
     monkeypatch.setattr(stream_startup, "_log_device_diagnostics", collect_diagnostics)
-    result = cv._start_stream({"jarPath": str(jar), "serial": "emulator-5554", "displayId": 2,
+    result = cv_session.frames.start_stream({"jarPath": str(jar), "serial": "emulator-5554", "displayId": 2,
                                "control": True, "emulatorName": "MuMu", "mashVersion": "0.0.1"})
     logs = capsys.readouterr().err
     assert attempts == [("emulator-5554", 2, True)] * (1 if failure == "permission" else 2)
     assert diagnostics == [("emulator-5554", "MuMu", "0.0.1", failure == "crash")]
     assert "diagnostic unavailable" in logs
     if failure == "push":
-        assert result["ok"] and cv.stream is not None
+        assert result["ok"] and cv_session.frames.stream is not None
         assert stopped == ["adb_push"]
         assert "failed to read stat response" in logs and "recovered" in logs
         assert "diagnostic wait timed out" in logs
     elif failure == "crash":
-        assert not result["ok"] and cv.stream is None
+        assert not result["ok"] and cv_session.frames.stream is None
         assert "Segmentation fault" in result["error"] and "已自动重试 1 次" in result["error"]
         assert "15" not in result["error"]
         assert '"serverExitCode": 139' in logs and "scrcpy socket closed" in logs
@@ -466,7 +466,7 @@ def test_startup_retry_preserves_device_and_reports_actual_failure(monkeypatch, 
     [("video_handshake", "decoder"), ("video_handshake", "server"),
      ("adb_push", "server"), ("video_handshake", None)],
 )
-def test_retry_checks_stream_liveness_after_diagnostics(
+def test_retry_checks_stream_liveness_after_diagnostics(cv_session,
     monkeypatch, tmp_path, capsys, first_failure, exit_during_probe,
 ):
     attempts = []
@@ -515,23 +515,23 @@ def test_retry_checks_stream_liveness_after_diagnostics(
     monkeypatch.setattr(stream_startup.time, "sleep", lambda _: None)
     monkeypatch.setattr(stream_startup, "_probe", probe)
     monkeypatch.setattr(stream_startup, "_log_device_diagnostics", collect_diagnostics)
-    monkeypatch.setattr(cv, "stream", None)
+    monkeypatch.setattr(cv_session.frames, "stream", None)
 
-    result = cv._start_stream({"jarPath": str(jar), "serial": "device"})
+    result = cv_session.frames.start_stream({"jarPath": str(jar), "serial": "device"})
     assert len(attempts) == 2
     assert diagnostics == [first_failure != "adb_push"]
     assert crash_probes == ([["adb", "-s", "device"]] if first_failure == "adb_push" else [])
     logs = capsys.readouterr().err
     if exit_during_probe is None:
         assert result["ok"] is True
-        assert cv._get_frame({"waitSeconds": 0})["ok"] is True
+        assert cv_session.frames.get_frame({"waitSeconds": 0})["ok"] is True
         assert stopped == attempts[:1]
         assert "[scrcpy-startup] recovered" in logs
     else:
         assert result["ok"] is False
         assert "中断" in result["error"] or "已结束" in result["error"]
         assert "已自动重试 1 次" in result["error"]
-        assert cv._get_frame({"waitSeconds": 0}) == {"ok": False, "error": "stream not started"}
+        assert cv_session.frames.get_frame({"waitSeconds": 0}) == {"ok": False, "error": "stream not started"}
         assert stopped == attempts
         assert '"attempt": 2' in logs and "attemptFailed" in logs
         assert "[scrcpy-startup] recovered" not in logs

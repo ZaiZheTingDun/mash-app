@@ -5,9 +5,6 @@ from .cv_helpers import (
     _TEST_SCREENSHOTS_DIR,
 )
 
-pytestmark = pytest.mark.usefixtures("clean_cv")
-
-
 _RAPIDOCR_AVAILABLE = True
 
 
@@ -57,8 +54,8 @@ class TestFindSupports:
             SUPPORT_ROW_PAIR_DY,
         )
 
-    def _call(self, name, np_names):
-        from mash_cv.cv import _find_supports, _load_templates
+    def _call(self, cv_session, name, np_names):
+        from mash_cv.cv import _find_supports
 
         resources = os.path.join(
             os.path.dirname(__file__),
@@ -69,16 +66,16 @@ class TestFindSupports:
             "resources",
             "servers",
         )
-        _load_templates(
+        cv_session.store.load_templates(
             os.path.join(resources, "shared", "templates"),
             key_prefix="shared",
         )
-        _load_templates(os.path.join(resources, "jp", "templates"), append=True)
+        cv_session.store.load_templates(os.path.join(resources, "jp", "templates"), append=True)
         img, region, nt, npt, dy = self._img()
-        return _find_supports(img, region, name, list(np_names), nt, npt, dy)
+        return _find_supports(cv_session.ocr_service, cv_session.store, img, region, name, list(np_names), nt, npt, dy)
 
-    def test_altria_caster_pairs_first_row(self):
-        result = self._call(self.EXPECTED_NAME_ALTRIA, [self.EXPECTED_NP_ALTRIA])
+    def test_altria_caster_pairs_first_row(self, cv_session):
+        result = self._call(cv_session, self.EXPECTED_NAME_ALTRIA, [self.EXPECTED_NP_ALTRIA])
         # Only the topmost Altria row has both name AND NP visible — the
         # bottom row (third on screen) has its name but its NP is below
         # the viewport, so it must NOT match (proves we require the pair).
@@ -93,29 +90,29 @@ class TestFindSupports:
         assert diag["fragmentCount"] > 0
         assert len(diag["nameCandidates"]) >= 2
 
-    def test_marlin_pairs_middle_row(self):
-        result = self._call(self.EXPECTED_NAME_MARLIN, [self.EXPECTED_NP_MARLIN])
+    def test_marlin_pairs_middle_row(self, cv_session):
+        result = self._call(cv_session, self.EXPECTED_NAME_MARLIN, [self.EXPECTED_NP_MARLIN])
         assert len(result["supports"]) == 1
         row = result["supports"][0]
         # Marlin sits between the two Altria rows (~y=0.67).
         assert 0.5 < row["rowRegion"]["y"] < 0.85
 
-    def test_cross_paired_name_and_np_yields_no_match(self):
+    def test_cross_paired_name_and_np_yields_no_match(self, cv_session):
         # Pairing Altria's name with Marlin's NP must yield zero matches:
         # they sit on different rows, and proximity pairing should reject
         # the cross combination even though both fragments are detected.
-        result = self._call(
+        result = self._call(cv_session,
             self.EXPECTED_NAME_ALTRIA, [self.EXPECTED_NP_MARLIN]
         )
         assert result["supports"] == []
 
-    def test_unknown_servant_yields_no_match(self):
+    def test_unknown_servant_yields_no_match(self, cv_session):
         # Confirm that fuzzy matching doesn't admit completely unrelated
         # text under our default thresholds.
-        result = self._call("ジャンヌ・ダルク", ["紅蓮の聖女"])
+        result = self._call(cv_session, "ジャンヌ・ダルク", ["紅蓮の聖女"])
         assert result["supports"] == []
 
-    def test_empty_np_names_falls_back_to_name_only_mode(self):
+    def test_empty_np_names_falls_back_to_name_only_mode(self, cv_session):
         # CN servants whose Atlas JP NP names didn't survive the JP→CN
         # translation step land here with an empty ``expectedNpNames``.
         # In that case we can't pair name + NP, so each above-threshold
@@ -124,7 +121,7 @@ class TestFindSupports:
         # full row + bottom partial row) — both name candidates must
         # surface as standalone rows even though only the top row had a
         # paired NP in the strict-pairing test above.
-        result = self._call(self.EXPECTED_NAME_ALTRIA, [])
+        result = self._call(cv_session, self.EXPECTED_NAME_ALTRIA, [])
         rows = result["supports"]
         assert len(rows) >= 1
         # Every name-only row carries the name fields from the OCR fragment
@@ -148,7 +145,7 @@ class TestFindSupports:
         assert diag["nameOnlyFallback"] is True
         assert diag["nameOnlyReason"] == "noNpExpected"
 
-    def test_unmatched_np_falls_back_to_name_only_mode(self):
+    def test_unmatched_np_falls_back_to_name_only_mode(self, cv_session):
         # The "Morgan + 业已无法抵达的理想乡" scenario: caller supplies an
         # NP name that the OCR fragments don't match closely enough
         # (because the in-game CN string differs from the mooncell
@@ -156,7 +153,7 @@ class TestFindSupports:
         # graceful fallback should still emit name-only rows so the
         # runner doesn't refresh forever — and the diagnostics must
         # advertise the degraded path so the operator can spot bad data.
-        result = self._call(
+        result = self._call(cv_session,
             self.EXPECTED_NAME_ALTRIA, ["完全に無関係な架空宝具"]
         )
         rows = result["supports"]
@@ -174,25 +171,25 @@ class TestFindSupports:
         assert diag["npCandidates"] == []
         assert len(diag["fragments"]) > 0
 
-    def test_no_name_match_returns_empty_without_fallback(self):
+    def test_no_name_match_returns_empty_without_fallback(self, cv_session):
         # Last sanity check: if the name itself doesn't match (e.g. wrong
         # servant id supplied), the fallback must NOT kick in — there's
         # nothing to fall back *to*. Returning rows here would let the
         # runner tap a stranger's row.
-        result = self._call("完全に存在しないサーヴァント", ["何かの宝具"])
+        result = self._call(cv_session, "完全に存在しないサーヴァント", ["何かの宝具"])
         assert result["supports"] == []
         diag = result["diagnostics"]
         assert diag["nameOnlyFallback"] is False
         assert diag["nameOnlyReason"] == ""
 
-    def test_diagnostics_fragments_carries_subthreshold_text(self):
+    def test_diagnostics_fragments_carries_subthreshold_text(self, cv_session):
         # The whole point of the new `fragments` array is to surface
         # OCR text that DIDN'T clear the fuzzy threshold — typically the
         # only feedback path for diagnosing a 0-row CN run. Pass a
         # deliberately wrong NP and confirm at least one fragment shows
         # a non-zero best-NP score (proving we're scoring every fragment,
         # not just the ones above threshold).
-        result = self._call(
+        result = self._call(cv_session,
             self.EXPECTED_NAME_ALTRIA, ["完全に無関係な架空宝具"]
         )
         diag = result["diagnostics"]
@@ -222,12 +219,12 @@ class TestFindSupports:
         assert max_name >= 0.5, f"expected to find Altria's name; max name score = {max_name}"
         assert max_np < 0.65, f"made-up NP unexpectedly matched; max np score = {max_np}"
 
-    def test_diagnostics_fragments_empty_np_list_keeps_zero_np_scores(self):
+    def test_diagnostics_fragments_empty_np_list_keeps_zero_np_scores(self, cv_session):
         # When the caller passes no expected NPs, every fragment's
         # ``bestNpScore`` / ``bestNpName`` should be 0.0 / "" — there's
         # nothing to score against, but the array shape must stay stable
         # so frontend renderers don't have to special-case the field.
-        result = self._call(self.EXPECTED_NAME_ALTRIA, [])
+        result = self._call(cv_session, self.EXPECTED_NAME_ALTRIA, [])
         for f in result["diagnostics"]["fragments"]:
             assert f["bestNpScore"] == 0.0
             assert f["bestNpName"] == ""

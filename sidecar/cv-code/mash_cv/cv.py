@@ -115,7 +115,33 @@ if TYPE_CHECKING:
     from mash_cv.stream import ScrcpyStream
 
 
-from mash_cv.core import matching
+from mash_cv.core.templates import (
+    TemplateLoadError,
+    TemplateStore,
+    _normalize_template_key_prefix,
+    _read_template_image,
+    _read_template_png,
+    _template_load_error,
+)
+from mash_cv.core.config import (
+    ScreenConfig,
+    _deep_merge_dict,
+)
+from mash_cv.core.ocr import (
+    OcrService,
+)
+from mash_cv.core.digits import (
+    DIGIT_RECOGNITION_MODES,
+    DigitSettings,
+)
+from mash_cv.core.frames import (
+    FrameSource,
+)
+from mash_cv.core.catalog import (
+    ServantCatalog,
+    _servants_json_path,
+)
+from mash_cv.core.session import CvSession
 from mash_cv.core.geometry import (
     DIGIT_REFERENCE_HEIGHT,
     DIGIT_REFERENCE_WIDTH,
@@ -143,85 +169,14 @@ from mash_cv.core.matching import (
 )
 
 
-def _effective_template_reference_width(*args, **kwargs):
-    return matching._effective_template_reference_width(*args, static_template_keys=static_template_keys, **kwargs)
-
-
-def _scale_static_template_for_image(*args, **kwargs):
-    return matching._scale_static_template_for_image(*args, static_template_keys=static_template_keys, **kwargs)
-
-
-def _match_template_region(*args, **kwargs):
-    return matching._match_template_region(*args, static_template_keys=static_template_keys, **kwargs)
-
-
-def _score_template_region(*args, **kwargs):
-    return matching._score_template_region(*args, static_template_keys=static_template_keys, template_masks=template_masks, **kwargs)
-
 # ---------------------------------------------------------------------------
 # State
 # ---------------------------------------------------------------------------
-
-recognition_diagnostics = RecognitionDiagnostics()
-
-templates: dict[str, np.ndarray] = {}
-# Per-template alpha mask. Only populated for templates whose source PNG has a
-# non-fully-opaque alpha channel (e.g. ``icon_mlb_mark``, ``icon_grand_bond_ce``,
-# ``icon_grand_bond_ce_np``). When present, ``_score_template_region`` passes
-# the mask to ``cv2.matchTemplate`` so transparent corners no longer count as
-# black pixels — that mismatch otherwise sinks the MLB-star score whenever the
-# star sits on a busy / non-dark background (e.g. character art).
-template_masks: dict[str, np.ndarray] = {}
-static_template_keys: set[str] = set()
-# Last directory passed to ``_load_templates``. Used by ``_ensure_icon_cache``
-# to re-read RGBA icons with their alpha mask preserved.
-templates_dir: Optional[str] = None
-template_dirs: list[str] = []
-# Exact source for each loaded key, including keyPrefix namespaces. Diagnostic
-# export must use the loader's mapping rather than rebuilding a path from a key.
-_template_source_paths: dict[str, str] = {}
-config: dict = {"screens": {}}
-_servant_catalog_cache: Optional[list[dict]] = None
-# Populated once start_stream succeeds. The stream module is imported lazily
-# inside _start_stream so commands that never touch live video don't load
-# PyAV's FFmpeg stack.
-stream: Optional["ScrcpyStream"] = None
-
-DIGIT_RECOGNITION_MODES = frozenset(("disabled", "enabled", "shadow"))
-_digit_recognition_mode = "disabled"
-_sequence_recognition_mode = "disabled"
 
 
 class DigitRecognitionMismatch(RuntimeError):
     """Raised when shadow inference disagrees with the legacy reader."""
 
-
-def _set_digit_recognition_mode(mode: str) -> dict:
-    global _digit_recognition_mode
-    normalized = str(mode).strip().lower()
-    if normalized not in DIGIT_RECOGNITION_MODES:
-        return {"ok": False, "error": f"unsupported digit recognition mode: {mode}"}
-    if normalized != "disabled":
-        try:
-            get_digit_classifier()
-        except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "error": f"failed to load digit classifier: {exc}"}
-    _digit_recognition_mode = normalized
-    return {"ok": True, "mode": normalized}
-
-
-def _set_sequence_recognition_mode(mode: str) -> dict:
-    global _sequence_recognition_mode
-    normalized = str(mode).strip().lower()
-    if normalized not in DIGIT_RECOGNITION_MODES:
-        return {"ok": False, "error": f"unsupported sequence recognition mode: {mode}"}
-    if normalized != "disabled":
-        try:
-            get_sequence_classifier()
-        except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "error": f"failed to load sequence classifier: {exc}"}
-    _sequence_recognition_mode = normalized
-    return {"ok": True, "mode": normalized}
 
 DEFAULT_REGION = {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
 
@@ -689,15 +644,16 @@ def _probe_order_change_selection(
 
 
 def _probe_skill_use_dialog(
+    store: TemplateStore,
     img: np.ndarray,
     template_key: str,
     dialog_region: dict,
     dialog_threshold: float,
     confirm_region: dict,
 ) -> dict:
-    tmpl = _get_template(template_key)
+    tmpl = store.get_template(template_key)
 
-    match = _match_template_region(
+    match = store.match_template_region(
         img,
         tmpl,
         dialog_region,
@@ -720,85 +676,6 @@ def _probe_skill_use_dialog(
         "region": match.get("region"),
         "lumaRegion": luma.get("region"),
     }
-
-
-def _template_path_for_key(template_key: str) -> Optional[str]:
-    if not template_dirs:
-        return None
-    key = str(template_key).replace("\\", "/").strip("/")
-    if not key or key.startswith(".") or "/../" in f"/{key}/":
-        return None
-    for directory in reversed(template_dirs):
-        path = os.path.normpath(os.path.join(directory, f"{key}.png"))
-        root = os.path.abspath(directory)
-        full = os.path.abspath(path)
-        if os.path.commonpath([root, full]) != root:
-            continue
-        if os.path.isfile(full):
-            return full
-    return None
-
-
-def _template_source_path_for_key(template_key: str) -> Optional[str]:
-    """Locate diagnostic source files without confusing logical keys with paths."""
-    return _template_source_paths.get(template_key) or _template_path_for_key(template_key)
-
-
-def _template_load_error(
-    template_key: Optional[str] = None,
-    template_path: Optional[str] = None,
-) -> dict:
-    target = template_key or template_path or "unknown"
-    detail = f"template load failed: {target}"
-    if template_key and template_path:
-        detail += f" ({template_path})"
-    result = {"errorCode": "template_load_failed", "error": detail}
-    if template_key is not None:
-        result["templateKey"] = template_key
-    if template_path is not None:
-        result["templatePath"] = template_path
-    return result
-
-
-class TemplateLoadError(RuntimeError):
-    """A template required by the current runtime request cannot be loaded."""
-
-    def __init__(self, template_key: Optional[str] = None, template_path: Optional[str] = None):
-        self.response = _template_load_error(template_key, template_path)
-        super().__init__(self.response["error"])
-
-
-def _read_template_image(
-    path: str,
-    flags: int = cv2.IMREAD_UNCHANGED,
-    template_key: Optional[str] = None,
-) -> np.ndarray:
-    """Read a selected template. Missing/corrupt templates always fail."""
-    image = read_image(path, flags)
-    if image is None:
-        raise TemplateLoadError(template_key, path)
-    return image
-
-
-def _available_template_key(*keys: str) -> str:
-    """Resolve an explicitly supported alias before loading the selected key."""
-    return next((key for key in keys if key in templates or _template_path_for_key(key)), keys[0])
-
-
-def _get_template(template_key: str) -> np.ndarray:
-    tmpl = templates.get(template_key)
-    if tmpl is not None:
-        return tmpl
-    path = _template_path_for_key(template_key)
-    if path is None:
-        raise TemplateLoadError(template_key)
-    gray, mask = _read_template_png(path, template_key)
-    _template_source_paths[template_key] = path
-    templates[template_key] = gray
-    if mask is not None:
-        template_masks[template_key] = mask
-    static_template_keys.add(template_key)
-    return gray
 
 
 ITEM_GRID_DEFAULT_ANCHOR_TEMPLATE = "text_servant_avatar_bottom_line"
@@ -836,6 +713,7 @@ CE_MAIN_LEVEL_OCR_MIN_CONFIDENCE = 0.80
 
 
 def _detect_item_grid_anchors(
+    store: TemplateStore,
     img: np.ndarray,
     anchor_template_key: str,
     region: dict,
@@ -843,7 +721,7 @@ def _detect_item_grid_anchors(
     gray_threshold: float,
     template_reference_width: Optional[float] = None,
 ) -> tuple[list[dict], Optional[str]]:
-    tmpl = _get_template(anchor_template_key)
+    tmpl = store.get_template(anchor_template_key)
 
     h, w = img.shape[:2]
     rx = max(0, int(round(region["x"] * w)))
@@ -856,7 +734,7 @@ def _detect_item_grid_anchors(
 
     gray_roi = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
     tgray = tmpl if len(tmpl.shape) == 2 else cv2.cvtColor(tmpl, cv2.COLOR_BGR2GRAY)
-    tgray = _scale_static_template_for_image(
+    tgray = store.scale_static_template_for_image(
         tgray, img, anchor_template_key, template_reference_width
     )
     th, tw = tgray.shape[:2]
@@ -954,7 +832,7 @@ def _infer_item_grid_cells(anchors: list[dict], region: dict, img_w: int, img_h:
     return cells, ref_out, None
 
 
-def _find_item_grid(img: np.ndarray, cmd: dict) -> dict:
+def _find_item_grid(store: TemplateStore, img: np.ndarray, cmd: dict) -> dict:
     """Detect a seven-column inventory grid from a caller-provided row anchor."""
     region = cmd.get("region", ITEM_GRID_DEFAULT_REGION)
     anchor_key = str(cmd.get("anchorTemplateKey", ITEM_GRID_DEFAULT_ANCHOR_TEMPLATE))
@@ -963,7 +841,7 @@ def _find_item_grid(img: np.ndarray, cmd: dict) -> dict:
     reference_width = cmd.get("anchorTemplateReferenceWidth")
 
     h, w = img.shape[:2]
-    anchors, anchor_error = _detect_item_grid_anchors(
+    anchors, anchor_error = _detect_item_grid_anchors(store,
         img,
         anchor_key,
         region,
@@ -1097,15 +975,15 @@ def _parse_ce_main_cap_only_text(text: str) -> Optional[int]:
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
-def _read_craft_essence_main_target(img: np.ndarray) -> dict:
+def _read_craft_essence_main_target(ocr_service: OcrService, img: np.ndarray) -> dict:
     region = {"x": 0.34, "y": 0.61, "w": 0.12, "h": 0.07}
     default_text = ""
     cap_only_evidence: dict[int, str] = {}
     for scale in (1.0, 1.5, 2.5):
         ocr = (
-            _ocr_region(img, region)
+            _ocr_region(ocr_service, img, region)
             if scale == 1.0
-            else _ocr_region(img, region, scale=scale)
+            else _ocr_region(ocr_service, img, region, scale=scale)
         )
         if scale == 1.0:
             default_text = str(ocr.get("fullText", ""))
@@ -1131,7 +1009,7 @@ def _read_craft_essence_main_target(img: np.ndarray) -> dict:
 
     # Detection can miss narrow current-level digits (11/50 -> 150). Read the
     # entire fixed level ROI directly so those digits reach the recognizer.
-    recognizer = getattr(_get_ocr(), "text_recognizer", None)
+    recognizer = getattr(ocr_service.get_ocr(), "text_recognizer", None)
     if callable(recognizer) and img.size:
         h, w = img.shape[:2]
         x, y, rw, rh = _slot_to_pixels(region, w, h)
@@ -1223,7 +1101,7 @@ def _best_ce_level_read(ocr: dict) -> tuple[Optional[tuple[int, int]], float, st
     return level_read, level_confidence, level_text
 
 
-def _recognize_ce_cell_levels(img: np.ndarray, cells: list[dict]) -> dict:
+def _recognize_ce_cell_levels(ocr_service: OcrService, img: np.ndarray, cells: list[dict]) -> dict:
     """Read whole fixed labels without detector splits losing narrow digits.
 
     PP-OCRv6 can split ``11/55`` into overlapping ``级11`` and ``1/55``
@@ -1233,7 +1111,7 @@ def _recognize_ce_cell_levels(img: np.ndarray, cells: list[dict]) -> dict:
     """
     if not cells or not img.size:
         return {}
-    recognizer = getattr(_get_ocr(), "text_recognizer", None)
+    recognizer = getattr(ocr_service.get_ocr(), "text_recognizer", None)
     if not callable(recognizer):
         return {}
     h, w = img.shape[:2]
@@ -1430,10 +1308,10 @@ def _ce_scrollbar_thumb_y(img: np.ndarray) -> Optional[float]:
     return _ce_scrollbar_thumb_geometry(img)[0]
 
 
-def _read_craft_essence_grid(img: np.ndarray, cmd: dict) -> dict:
+def _read_craft_essence_grid(ocr_service: OcrService, store: TemplateStore, img: np.ndarray, cmd: dict) -> dict:
     """Read safety-critical metadata for each visible CE inventory cell."""
 
-    grid = _find_item_grid(img, cmd)
+    grid = _find_item_grid(store, img, cmd)
     anchors = list(grid.get("anchors", []))
     list_region = cmd.get("region", ITEM_GRID_DEFAULT_REGION)
     cells = [
@@ -1442,9 +1320,9 @@ def _read_craft_essence_grid(img: np.ndarray, cmd: dict) -> dict:
         if _ce_cell_has_anchor(cell, anchors)
         and _ce_cell_fully_visible(cell, list_region)
     ]
-    lock_template = _get_template(CE_GRID_LOCK_TEMPLATE)
-    grid_ocr = _ocr_region(img, list_region)
-    direct_levels = _recognize_ce_cell_levels(img, cells)
+    lock_template = store.get_template(CE_GRID_LOCK_TEMPLATE)
+    grid_ocr = _ocr_region(ocr_service, img, list_region)
+    direct_levels = _recognize_ce_cell_levels(ocr_service, img, cells)
     output_cells: list[dict] = []
     invalid_cells = 0
 
@@ -1454,12 +1332,12 @@ def _read_craft_essence_grid(img: np.ndarray, cmd: dict) -> dict:
         if index in direct_levels:
             level_read, level_confidence, level_text = direct_levels[index]
         else:
-            ocr = _ocr_region(img, level_region)
+            ocr = _ocr_region(ocr_service, img, level_region)
             level_read, level_confidence, level_text = _best_ce_level_read(ocr)
         if level_read is None:
             fallback_region = _ce_cell_level_fallback_region(region)
             for scale in (1.5, 2.5):
-                fallback_ocr = _ocr_region(img, fallback_region, scale=scale)
+                fallback_ocr = _ocr_region(ocr_service, img, fallback_region, scale=scale)
                 level_read, level_confidence, level_text = _best_ce_level_read(
                     fallback_ocr
                 )
@@ -1491,7 +1369,7 @@ def _read_craft_essence_grid(img: np.ndarray, cmd: dict) -> dict:
 
         lock_score = 0.0
         if lock_template is not None:
-            lock_match = _score_template_region(
+            lock_match = store.score_template_region(
                 img,
                 lock_template,
                 _ce_cell_lock_region(region),
@@ -1574,7 +1452,7 @@ def _read_craft_essence_grid(img: np.ndarray, cmd: dict) -> dict:
     }
 
 
-def _find_enhancement_servant_grid(img: np.ndarray, cmd: dict) -> dict:
+def _find_enhancement_servant_grid(store: TemplateStore, img: np.ndarray, cmd: dict) -> dict:
     region = cmd.get("region", ITEM_GRID_DEFAULT_REGION)
     anchor_key = str(cmd.get("anchorTemplateKey", ITEM_GRID_DEFAULT_ANCHOR_TEMPLATE))
     edge_threshold = float(cmd.get("anchorEdgeThreshold", 0.50))
@@ -1584,7 +1462,7 @@ def _find_enhancement_servant_grid(img: np.ndarray, cmd: dict) -> dict:
     template_size = cmd.get("templateSize")
     template_crop = cmd.get("templateCrop")
 
-    grid = _find_item_grid(img, cmd)
+    grid = _find_item_grid(store, img, cmd)
     anchors = grid["anchors"]
     cells = grid["gridCells"]
     reference_anchor = grid["referenceAnchor"]
@@ -1598,7 +1476,7 @@ def _find_enhancement_servant_grid(img: np.ndarray, cmd: dict) -> dict:
             tmpl = _resize_template(raw, template_size)
             tmpl = _crop_template(tmpl, template_crop)
             for cell in cells:
-                scored = _score_template_region(img, tmpl, cell["region"], face_threshold)
+                scored = store.score_template_region(img, tmpl, cell["region"], face_threshold)
                 item = {
                     "template": os.path.basename(template_path),
                     "templatePath": template_path,
@@ -1654,6 +1532,7 @@ def _find_enhancement_servant_grid(img: np.ndarray, cmd: dict) -> dict:
 
 
 def _find_element(
+    store: TemplateStore,
     img: np.ndarray,
     template_key: str,
     region: dict,
@@ -1661,8 +1540,8 @@ def _find_element(
     require_ap_recovery_enabled: bool = False,
     template_reference_width: Optional[float] = None,
 ) -> dict:
-    tmpl = _get_template(template_key)
-    result = _match_template_region(
+    tmpl = store.get_template(template_key)
+    result = store.match_template_region(
         img,
         tmpl,
         region,
@@ -1679,6 +1558,7 @@ def _find_element(
 
 
 def _find_all_template_matches(
+    store: TemplateStore,
     img: np.ndarray,
     template_key: str,
     region: dict,
@@ -1687,8 +1567,8 @@ def _find_all_template_matches(
     template_reference_width: Optional[float] = None,
 ) -> list[dict]:
     """Return vertically distinct matches for one static UI label."""
-    tmpl = _get_template(template_key)
-    tmpl = _scale_static_template_for_image(tmpl, img, template_key, template_reference_width)
+    tmpl = store.get_template(template_key)
+    tmpl = store.scale_static_template_for_image(tmpl, img, template_key, template_reference_width)
     h, w = img.shape[:2]
     rx = max(0, int(round(float(region["x"]) * w)))
     ry = max(0, int(round(float(region["y"]) * h)))
@@ -1756,18 +1636,18 @@ def _rank_up_quest_row_color_stats(img: np.ndarray, row: dict) -> tuple[float, f
     return float(gray.mean()), float(hsv[:, :, 1].mean()), float(hsv[:, :, 2].mean())
 
 
-def _find_rank_up_quest_rows(img: np.ndarray) -> dict:
-    row_config = config.get("screens", {}).get("RankUpQuest", {}).get("rowDetection", {})
+def _find_rank_up_quest_rows(settings: ScreenConfig, store: TemplateStore, img: np.ndarray) -> dict:
+    row_config = settings.config.get("screens", {}).get("RankUpQuest", {}).get("rowDetection", {})
     width_scales = tuple(row_config.get("anchorWidthScales", (1.0,)))
     pair_by_left_edge = row_config.get("anchorPairAlignment", "center") == "left"
-    rank_anchors = _find_all_template_matches(
+    rank_anchors = _find_all_template_matches(store,
         img,
         RANK_UP_QUEST_ROW_TEMPLATE,
         RANK_UP_QUEST_LIST_REGION,
         RANK_UP_QUEST_ANCHOR_THRESHOLD,
         width_scales=width_scales,
     )
-    cost_anchors = _find_all_template_matches(
+    cost_anchors = _find_all_template_matches(store,
         img,
         RANK_UP_QUEST_COST_TEMPLATE,
         RANK_UP_QUEST_LIST_REGION,
@@ -1855,15 +1735,15 @@ def _find_rank_up_quest_rows(img: np.ndarray) -> dict:
     }
 
 
-def _find_interlude_rows(img: np.ndarray, screen: str) -> dict:
+def _find_interlude_rows(store: TemplateStore, img: np.ndarray, screen: str) -> dict:
     return find_interlude_rows(
         img,
         screen,
         find_matches=partial(
-            _find_all_template_matches, template_reference_width=INTERLUDE_REFERENCE_WIDTH,
+            partial(_find_all_template_matches, store), template_reference_width=INTERLUDE_REFERENCE_WIDTH,
         ),
         find_element=partial(
-            _find_element, template_reference_width=INTERLUDE_REFERENCE_WIDTH,
+            partial(_find_element, store), template_reference_width=INTERLUDE_REFERENCE_WIDTH,
         ),
     )
 
@@ -1907,11 +1787,12 @@ def _find_named_target(screen: dict, element_name: str) -> dict | None:
 
 
 def _find_element_by_name(
+    ocr_service: OcrService, settings: ScreenConfig, store: TemplateStore,
     img: np.ndarray,
     screen_name: str,
     element_name: str,
 ) -> dict:
-    screen = config.get("screens", {}).get(screen_name)
+    screen = settings.config.get("screens", {}).get(screen_name)
     if not screen:
         return {"found": False, "error": f"unknown screen: {screen_name}"}
     element = _find_named_target(screen, element_name)
@@ -1921,7 +1802,7 @@ def _find_element_by_name(
             "error": f"unknown element: {screen_name}.{element_name}",
         }
     if pattern := element.get("textPattern"):
-        fragments = _ocr_region(img, element["region"]).get("fragments", [])
+        fragments = _ocr_region(ocr_service, img, element["region"]).get("fragments", [])
         for fragment in fragments:
             content = re.sub(r"\s+", "", fragment["text"])
             score = fragment["ocrConfidence"]
@@ -1939,8 +1820,8 @@ def _find_element_by_name(
     if not template_key:
         return {"found": False, "error": "element missing 'template'"}
     if element.get("masked"):
-        tmpl = _get_template(template_key)
-        return _score_template_region(
+        tmpl = store.get_template(template_key)
+        return store.score_template_region(
             img,
             tmpl,
             element.get("region", DEFAULT_REGION),
@@ -1949,7 +1830,7 @@ def _find_element_by_name(
             template_scale=float(element.get("templateScale", 1.0)),
             template_reference_width=element.get("templateReferenceWidth"),
         )
-    return _find_element(
+    return _find_element(store,
         img,
         template_key,
         element.get("region", DEFAULT_REGION),
@@ -1964,13 +1845,14 @@ def _find_element_by_name(
 
 
 def _detect_screen(
+    settings: ScreenConfig, store: TemplateStore,
     img: np.ndarray,
     screen_names: Optional[list[str]] = None,
 ) -> dict:
     best_name = "Unknown"
     best_score = 0.0
     best_priority = 0
-    for screen_name, spec in config.get("screens", {}).items():
+    for screen_name, spec in settings.config.get("screens", {}).items():
         if screen_names is not None and screen_name not in screen_names:
             continue
         det = spec.get("detect")
@@ -1989,9 +1871,9 @@ def _detect_screen(
                 if not isinstance(option, dict) or not option.get("template"):
                     continue
                 key = str(option["template"])
-                tmpl = _get_template(key)
+                tmpl = store.get_template(key)
                 if option.get("masked"):
-                    result = _score_template_region(
+                    result = store.score_template_region(
                         img,
                         tmpl,
                         option.get("region", region),
@@ -2001,7 +1883,7 @@ def _detect_screen(
                         template_reference_width=option.get("templateReferenceWidth"),
                     )
                 else:
-                    result = _match_template_region(
+                    result = store.match_template_region(
                         img,
                         tmpl,
                         option.get("region", region),
@@ -2028,8 +1910,8 @@ def _detect_screen(
                 if not key:
                     required_scores = []
                     break
-                tmpl = _get_template(str(key))
-                result = _match_template_region(
+                tmpl = store.get_template(str(key))
+                result = store.match_template_region(
                     img,
                     tmpl,
                     required.get("region", DEFAULT_REGION),
@@ -2056,8 +1938,8 @@ def _detect_screen(
                 keys = [str(det["template"])]
             screen_score = 0.0
             for key in keys:
-                tmpl = _get_template(key)
-                result = _match_template_region(
+                tmpl = store.get_template(key)
+                result = store.match_template_region(
                     img,
                     tmpl,
                     region,
@@ -2114,11 +1996,11 @@ def _digit_template_key(digit: int, prefix: str, suffix: str) -> str:
     return f"{prefix}{digit}{suffix}"
 
 
-def _load_digit_template_masks(prefix: str, suffix: str) -> tuple[list[tuple[int, np.ndarray]], list[int]]:
+def _load_digit_template_masks(store: TemplateStore, prefix: str, suffix: str) -> tuple[list[tuple[int, np.ndarray]], list[int]]:
     loaded: list[tuple[int, np.ndarray]] = []
     missing: list[int] = []
     for digit in range(10):
-        tmpl = _get_template(_digit_template_key(digit, prefix, suffix))
+        tmpl = store.get_template(_digit_template_key(digit, prefix, suffix))
         _, mask = cv2.threshold(tmpl, 10, 255, cv2.THRESH_BINARY)
         if mask.size == 0:
             missing.append(digit)
@@ -2149,6 +2031,7 @@ def _needs_low_resolution_compensation(frame_shape: tuple[int, int]) -> bool:
 
 
 def _read_level_digits(
+    store: TemplateStore,
     img: np.ndarray,
     region: dict,
     debug: bool = False,
@@ -2198,7 +2081,7 @@ def _read_level_digits(
             out["diagnostics"] = diag
         return out
 
-    refs, missing = _load_digit_template_masks(prefix, suffix)
+    refs, missing = _load_digit_template_masks(store, prefix, suffix)
     diag["missingDigitTemplates"] = missing
     if missing:
         return _wrap(False, fail="missing_digit_templates")
@@ -2321,6 +2204,7 @@ def _read_level_digits(
 
 
 def _read_integer_digits(
+    store: TemplateStore,
     img: np.ndarray,
     region: dict,
     *,
@@ -2334,9 +2218,9 @@ def _read_integer_digits(
     Used for support skill levels, where the game renders only ``1``..``10``
     on top of the skill icon rather than a ``current/max`` pair.
     """
-    refs, missing = _load_digit_template_masks(prefix, suffix)
+    refs, missing = _load_digit_template_masks(store, prefix, suffix)
     if missing:
-        refs, missing = _load_digit_template_masks("digit/digit_", "")
+        refs, missing = _load_digit_template_masks(store, "digit/digit_", "")
         if missing:
             return None
     h, w = img.shape[:2]
@@ -2383,8 +2267,8 @@ def _read_integer_digits(
     return value
 
 
-def _bond_level_read_config() -> Optional[dict]:
-    screen = config.get("screens", {}).get(BOND_LEVEL_UP_SCREEN)
+def _bond_level_read_config(settings: ScreenConfig) -> Optional[dict]:
+    screen = settings.config.get("screens", {}).get(BOND_LEVEL_UP_SCREEN)
     if not isinstance(screen, dict):
         return None
     read = screen.get("read")
@@ -2400,11 +2284,11 @@ def _bond_search_image(
     return _crop_aligned_reference_region(img, region), origin
 
 
-def _bond_level_digit_candidates(img: np.ndarray, region: dict) -> tuple[list[dict], list[int]]:
+def _bond_level_digit_candidates(store: TemplateStore, img: np.ndarray, region: dict) -> tuple[list[dict], list[int]]:
     refs: list[tuple[int, np.ndarray]] = []
     missing: list[int] = []
     for digit in range(10):
-        tmpl = _get_template(f"{BOND_LEVEL_DIGIT_TEMPLATE_PREFIX}{digit}")
+        tmpl = store.get_template(f"{BOND_LEVEL_DIGIT_TEMPLATE_PREFIX}{digit}")
         if tmpl is None:
             missing.append(digit)
         else:
@@ -2454,8 +2338,8 @@ def _bond_level_digit_candidates(img: np.ndarray, region: dict) -> tuple[list[di
     return candidates, []
 
 
-def _read_bond_level_after(img: np.ndarray, region: dict, debug: bool) -> dict:
-    candidates, missing = _bond_level_digit_candidates(img, region)
+def _read_bond_level_after(store: TemplateStore, img: np.ndarray, region: dict, debug: bool) -> dict:
+    candidates, missing = _bond_level_digit_candidates(store, img, region)
     diag = {
         "region": dict(region),
         "missingDigitTemplates": missing,
@@ -2491,32 +2375,6 @@ def _read_bond_level_after(img: np.ndarray, region: dict, debug: bool) -> dict:
     if debug:
         result["diagnostics"] = diag
     return result
-
-
-def _servants_json_path() -> Optional[str]:
-    env_path = os.environ.get("MASH_CV_SERVANTS_JSON_PATH")
-    if env_path and os.path.isfile(env_path):
-        return env_path
-    return None
-
-
-def _load_servant_catalog() -> list[dict]:
-    global _servant_catalog_cache
-    if _servant_catalog_cache is not None:
-        return _servant_catalog_cache
-    path = _servants_json_path()
-    if not path:
-        _servant_catalog_cache = []
-        return _servant_catalog_cache
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            loaded = json.load(f)
-    except Exception as exc:  # noqa: BLE001
-        print(f"[mash-cv] failed to load servants.json: {exc}", file=sys.stderr)
-        _servant_catalog_cache = []
-        return _servant_catalog_cache
-    _servant_catalog_cache = loaded if isinstance(loaded, list) else []
-    return _servant_catalog_cache
 
 
 def _bond_normalize_text(text: str) -> str:
@@ -2563,8 +2421,8 @@ def _extract_bond_servant_name(row_text: str, keywords: list[str]) -> str:
     return text.strip()
 
 
-def _best_servant_match(candidate_text: str, name_field: str) -> dict:
-    catalog = _load_servant_catalog()
+def _best_servant_match(catalogs: ServantCatalog, candidate_text: str, name_field: str) -> dict:
+    catalog = catalogs.load_servant_catalog()
     best = {"name": "", "id": None, "collectionNo": None, "score": 0.0}
     candidate = _bond_normalize_text(candidate_text)
     if not candidate:
@@ -2596,15 +2454,15 @@ def _best_servant_match(candidate_text: str, name_field: str) -> dict:
     return best
 
 
-def _read_bond_level_up(img: np.ndarray, debug: bool = False) -> dict:
-    read = _bond_level_read_config()
+def _read_bond_level_up(catalogs: ServantCatalog, ocr_service: OcrService, settings: ScreenConfig, store: TemplateStore, img: np.ndarray, debug: bool = False) -> dict:
+    read = _bond_level_read_config(settings)
     diag: dict = {"failReason": None}
     if read is None:
         return {"ok": False, "reason": "missing_read_config", **({"diagnostics": diag} if debug else {})}
 
     anchor_cfg = read.get("anchor") or {}
     anchor_key = str(anchor_cfg.get("template", ""))
-    anchor_tmpl = _get_template(anchor_key)
+    anchor_tmpl = store.get_template(anchor_key)
     anchor_region = anchor_cfg.get("region", DEFAULT_REGION)
     anchor_img, origin = _bond_search_image(img, anchor_region)
     anchor = _match_template_region_multiscale(
@@ -2626,7 +2484,7 @@ def _read_bond_level_up(img: np.ndarray, debug: bool = False) -> dict:
         "w": float(after_cfg.get("w", 0.073)),
         "h": float(after_cfg.get("h", 0.13)),
     })
-    level = _read_bond_level_after(img, after_region, debug)
+    level = _read_bond_level_after(store, img, after_region, debug)
     diag["afterLevelRegion"] = after_region
     if debug and "diagnostics" in level:
         diag["bondLevelAfter"] = level["diagnostics"]
@@ -2647,7 +2505,7 @@ def _read_bond_level_up(img: np.ndarray, debug: bool = False) -> dict:
         },
     }
 
-    ocr = _ocr_region(img, read.get("servantOcrRegion", DEFAULT_REGION))
+    ocr = _ocr_region(ocr_service, img, read.get("servantOcrRegion", DEFAULT_REGION))
     diag["ocr"] = ocr
     keywords = [str(k) for k in read.get("servantCoinKeywords", []) if k]
     name_field = str(read.get("servantNameField", "nameJP"))
@@ -2663,7 +2521,7 @@ def _read_bond_level_up(img: np.ndarray, debug: bool = False) -> dict:
     best_candidate: Optional[dict] = None
     for row in coin_rows:
         raw_name = _extract_bond_servant_name(str(row.get("text", "")), keywords)
-        match = _best_servant_match(raw_name, name_field)
+        match = _best_servant_match(catalogs, raw_name, name_field)
         candidate = {
             "rowText": row.get("text", ""),
             "rawName": raw_name,
@@ -2694,15 +2552,16 @@ def _read_bond_level_up(img: np.ndarray, debug: bool = False) -> dict:
 
 
 def _load_crit_digit_templates(
+    store: TemplateStore,
     prefix: str, suffix: str
 ) -> list[tuple[int, np.ndarray, Optional[np.ndarray]]]:
     """Load all 10 required crit-digit templates with their alpha masks."""
     refs: list[tuple[int, np.ndarray, Optional[np.ndarray]]] = []
     for digit in range(10):
         key = _digit_template_key(digit, prefix, suffix)
-        tmpl = _get_template(key)
+        tmpl = store.get_template(key)
         mask: Optional[np.ndarray] = None
-        path = _template_path_for_key(key)
+        path = store.template_path_for_key(key)
         if path:
             raw = _read_template_image(path, cv2.IMREAD_UNCHANGED)
             if raw.ndim == 3 and raw.shape[2] == 4:
@@ -2771,6 +2630,7 @@ def _best_crit_digit_in_region(
 
 
 def _read_crit_digits(
+    store: TemplateStore,
     img: np.ndarray,
     slot_regions: list[dict],
     *,
@@ -2800,7 +2660,7 @@ def _read_crit_digits(
     empty_reads = [{"digit": None, "score": 0.0, "kept": False} for _ in slot_regions]
     if len(slot_regions) != 3:
         return None, empty_reads
-    template_refs = _load_crit_digit_templates(prefix, suffix)
+    template_refs = _load_crit_digit_templates(store, prefix, suffix)
 
     reads: list[dict] = []
     kept_digits: list[Optional[int]] = []
@@ -2833,6 +2693,7 @@ def _read_crit_digits(
 
 
 def _read_battle_scene_legacy(
+    store: TemplateStore,
     img: np.ndarray, region: dict, debug: bool = False
 ) -> dict:
     """Recognize the ``BATTLE m/n`` indicator drawn inside ``region``.
@@ -2887,10 +2748,10 @@ def _read_battle_scene_legacy(
         return _wrap(None, None, fail="empty_region")
     gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
 
-    label_key = _available_template_key("battle/text_battle_label", "text_battle_label")
-    label = _get_template(label_key)
+    label_key = store.available_template_key("battle/text_battle_label", "text_battle_label")
+    label = store.get_template(label_key)
     diag["labelTemplateLoaded"] = True
-    label = _scale_static_template_for_image(label, img, label_key)
+    label = store.scale_static_template_for_image(label, img, label_key)
 
     if label.shape[0] > gray.shape[0] or label.shape[1] > gray.shape[1]:
         return _wrap(None, None, fail="region_smaller_than_label")
@@ -2920,9 +2781,9 @@ def _read_battle_scene_legacy(
     cands: list[_BattleDigitMatch] = []
     # (x, digit, score, w, h, y)
     for d in range(10):
-        template_key = _available_template_key(f"digit/digit_{d}", f"digit_{d}")
-        tmpl = _get_template(template_key)
-        tmpl = _scale_static_template_for_image(tmpl, img, template_key)
+        template_key = store.available_template_key(f"digit/digit_{d}", f"digit_{d}")
+        tmpl = store.get_template(template_key)
+        tmpl = store.scale_static_template_for_image(tmpl, img, template_key)
         th, tw = tmpl.shape[:2]
         if tw > strip.shape[1] or th > strip.shape[0]:
             continue
@@ -3242,12 +3103,13 @@ def _format_optional_scene(value: Optional[tuple[int, int]]) -> str:
 
 
 def _read_battle_scene_digit(
+    digits: DigitSettings, store: TemplateStore,
     img: np.ndarray, region: dict, debug: bool = False
 ) -> dict:
-    if _digit_recognition_mode == "disabled":
-        return _read_battle_scene_legacy(img, region, debug)
+    if digits.digit_recognition_mode == "disabled":
+        return _read_battle_scene_legacy(store, img, region, debug)
 
-    legacy = _read_battle_scene_legacy(img, region, True)
+    legacy = _read_battle_scene_legacy(store, img, region, True)
     legacy_value = (
         (int(legacy["scene"]), int(legacy["total"]))
         if legacy.get("scene") is not None and legacy.get("total") is not None
@@ -3256,7 +3118,7 @@ def _read_battle_scene_digit(
     strip_region = (legacy.get("diagnostics") or {}).get("stripRegion")
     model_value, model_diagnostics = _read_battle_scene_model(img, strip_region)
 
-    choice = select_recognition(legacy_value, model_value, _digit_recognition_mode)
+    choice = select_recognition(legacy_value, model_value, digits.digit_recognition_mode)
     if choice.mismatch:
         message = (
             "图像识别影子模式不一致：战斗场次 "
@@ -3273,17 +3135,18 @@ def _read_battle_scene_digit(
     if debug:
         result["diagnostics"] = legacy.get("diagnostics")
         result["modelDiagnostics"] = model_diagnostics
-        result["digitRecognitionMode"] = _digit_recognition_mode
+        result["digitRecognitionMode"] = digits.digit_recognition_mode
     return result
 
 
 def _read_battle_scene(
+    digits: DigitSettings, store: TemplateStore,
     img: np.ndarray, region: dict, debug: bool = False
 ) -> dict:
-    if _sequence_recognition_mode == "disabled":
-        return _read_battle_scene_digit(img, region, debug)
+    if digits.sequence_recognition_mode == "disabled":
+        return _read_battle_scene_digit(digits, store, img, region, debug)
 
-    baseline = _read_battle_scene_digit(img, region, True)
+    baseline = _read_battle_scene_digit(digits, store, img, region, True)
     # A sequence crop outside Battle can still look like digits. Keep the
     # existing BATTLE anchor as the screen-presence gate.
     diagnostics = baseline.get("diagnostics") or {}
@@ -3302,7 +3165,7 @@ def _read_battle_scene(
         if baseline.get("scene") is not None and baseline.get("total") is not None
         else None
     )
-    choice = select_recognition(baseline_value, value, _sequence_recognition_mode)
+    choice = select_recognition(baseline_value, value, digits.sequence_recognition_mode)
     if choice.mismatch:
         result = {
             "scene": None,
@@ -3329,7 +3192,7 @@ def _read_battle_scene(
             "confidence": prediction.confidence,
             "accepted": prediction.accepted,
         }
-        result["sequenceRecognitionMode"] = _sequence_recognition_mode
+        result["sequenceRecognitionMode"] = digits.sequence_recognition_mode
     return result
 
 
@@ -3337,23 +3200,8 @@ def _read_battle_scene(
 # Command-card detection
 # ---------------------------------------------------------------------------
 
-# Cache: maps (path, target_size) -> grayscale ndarray. Populated lazily on
-# the first servant-id lookup so a 300-servant assets dir doesn't pay any
-# cost upfront. Resized variants are cached separately because the on-screen
-# face size is derived from the icon match and varies slightly between
-# devices.
-_face_cache: dict[
-    tuple[str, int, float, float], tuple[np.ndarray, Optional[np.ndarray]]
-] = {}
 
-# Per-suit BGR signature: mean color of the opaque template pixels.
-# Populated by ``_ensure_icon_color_sigs`` from the RGBA icon PNGs and
-# consumed by ``_classify_suit_in_slot``. Cosine similarity against the
-# slot's saturation-weighted mean BGR picks the suit.
-_icon_color_sig: dict[str, np.ndarray] = {}
-
-
-def _ensure_icon_color_sigs(templates_dir_hint: Optional[str] = None) -> None:
+def _ensure_icon_color_sigs(store: TemplateStore, templates_dir_hint: Optional[str] = None) -> None:
     """Populate :data:`_icon_color_sig` from the RGBA suit-icon templates.
 
     ``_load_templates`` stores grayscale versions and discards alpha + color,
@@ -3361,7 +3209,7 @@ def _ensure_icon_color_sigs(templates_dir_hint: Optional[str] = None) -> None:
     ``IMREAD_UNCHANGED`` once and remember the mean BGR of every opaque
     pixel for each suit.
     """
-    if all(suit in _icon_color_sig for suit in COMMAND_CARD_SUITS):
+    if all(suit in store.icon_color_sig for suit in COMMAND_CARD_SUITS):
         return
 
     candidate_dirs: list[str] = []
@@ -3369,7 +3217,7 @@ def _ensure_icon_color_sigs(templates_dir_hint: Optional[str] = None) -> None:
         candidate_dirs.append(templates_dir_hint)
     candidate_dirs.extend(
         directory
-        for directory in reversed(template_dirs)
+        for directory in reversed(store.template_dirs)
         if directory not in candidate_dirs and os.path.isdir(directory)
     )
     candidate_dirs.extend(
@@ -3379,7 +3227,7 @@ def _ensure_icon_color_sigs(templates_dir_hint: Optional[str] = None) -> None:
     )
 
     for suit in COMMAND_CARD_SUITS:
-        if suit in _icon_color_sig:
+        if suit in store.icon_color_sig:
             continue
         path = None
         for d in candidate_dirs:
@@ -3401,7 +3249,7 @@ def _ensure_icon_color_sigs(templates_dir_hint: Optional[str] = None) -> None:
             continue
         if not opaque.any():
             continue
-        _icon_color_sig[suit] = bgr[opaque].mean(axis=0).astype(np.float32)
+        store.icon_color_sig[suit] = bgr[opaque].mean(axis=0).astype(np.float32)
 
 
 def _list_servant_face_files(assets_dir: str, servant_id: int) -> list[str]:
@@ -3419,6 +3267,7 @@ def _list_servant_face_files(assets_dir: str, servant_id: int) -> list[str]:
 
 
 def _load_face_template_pair(
+    store: TemplateStore,
     path: str,
     target_w: int,
     crop_y0_rel: float = 0.0,
@@ -3435,7 +3284,7 @@ def _load_face_template_pair(
     crop_y0_rel = max(0.0, min(crop_y0_rel, 0.99))
     crop_y1_rel = max(crop_y0_rel + 0.01, min(crop_y1_rel, 1.0))
     key = (path, target_w, crop_y0_rel, crop_y1_rel)
-    cached = _face_cache.get(key)
+    cached = store.face_cache.get(key)
     if cached is not None:
         return cached
 
@@ -3467,17 +3316,17 @@ def _load_face_template_pair(
         if not mask.any() or mask.all():
             mask = None
 
-    _face_cache[key] = (gray, mask)
+    store.face_cache[key] = (gray, mask)
     return gray, mask
 
 
-def _load_face_template(path: str, target_w: int) -> np.ndarray:
+def _load_face_template(store: TemplateStore, path: str, target_w: int) -> np.ndarray:
     """Load, top-crop, and grayscale-resize a servant face PNG.
 
     Kept as a thin compatibility wrapper for tests and callers that only
     need the grayscale template.
     """
-    pair = _load_face_template_pair(path, target_w)
+    pair = _load_face_template_pair(store, path, target_w)
     gray, _ = pair
     return gray
 
@@ -3500,6 +3349,7 @@ def _suit_sample_bbox(
 
 
 def _classify_suit_in_slot(
+    store: TemplateStore,
     bgr_img: np.ndarray,
     slot_px: tuple[int, int, int, int],
     offset_x_screen: float = 0.0,
@@ -3517,7 +3367,7 @@ def _classify_suit_in_slot(
     Returns ``(suit, score, sample_bbox)`` or ``None`` if no signatures
     were loaded or the sample area is empty / colorless.
     """
-    if not _icon_color_sig:
+    if not store.icon_color_sig:
         return None
 
     sample_bbox = _suit_sample_bbox(
@@ -3548,7 +3398,7 @@ def _classify_suit_in_slot(
 
     best: Optional[tuple[str, float]] = None
     for suit in COMMAND_CARD_SUITS:
-        sig = _icon_color_sig.get(suit)
+        sig = store.icon_color_sig.get(suit)
         if sig is None:
             continue
         denom = norm_w * float(np.linalg.norm(sig)) + 1e-9
@@ -3635,13 +3485,14 @@ def _command_card_stun_region_bbox(
 
 
 def _command_card_is_stunned(
+    store: TemplateStore,
     img: np.ndarray,
     region: dict,
 ) -> bool:
     """Whether any shared unable-to-act marker appears in ``region``."""
     for template_key in COMMAND_CARD_STUN_TEMPLATE_KEYS:
-        tmpl = _get_template(template_key)
-        if _score_template_region(
+        tmpl = store.get_template(template_key)
+        if store.score_template_region(
             img,
             tmpl,
             region,
@@ -3674,6 +3525,7 @@ def _resize_command_card_support_template(
 
 
 def _identify_servant_in_slot(
+    store: TemplateStore,
     gray_img: np.ndarray,
     slot_px: tuple[int, int, int, int],
     servant_ids: list[int],
@@ -3700,7 +3552,7 @@ def _identify_servant_in_slot(
         best: Optional[dict] = None
         for sid in servant_ids:
             for path in _list_servant_face_files(assets_dir, sid):
-                pair = _load_face_template_pair(path, target_w, crop_y0_rel, crop_y1_rel)
+                pair = _load_face_template_pair(store, path, target_w, crop_y0_rel, crop_y1_rel)
                 tmpl, mask = pair
                 if tmpl.shape[0] > roi.shape[0] or tmpl.shape[1] > roi.shape[1]:
                     continue
@@ -3746,6 +3598,7 @@ def _ascension_from_filename(name: str) -> Optional[int]:
 
 
 def _find_command_cards(
+    store: TemplateStore,
     img: np.ndarray,
     card_regions: list[dict],
     servant_ids: list[int],
@@ -3775,7 +3628,7 @@ def _find_command_cards(
         return {"cards": []}
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
-    _ensure_icon_color_sigs(templates_dir)
+    _ensure_icon_color_sigs(store, store.templates_dir)
 
     can_identify = bool(servant_ids) and bool(assets_dir) and os.path.isdir(assets_dir)
 
@@ -3810,9 +3663,9 @@ def _find_command_cards(
             w,
             h,
         )
-        record["isStunned"] = _command_card_is_stunned(img, stun_region)
+        record["isStunned"] = _command_card_is_stunned(store, img, stun_region)
 
-        suit_match = _classify_suit_in_slot(img, slot_px, subregion_x_offset)
+        suit_match = _classify_suit_in_slot(store, img, slot_px, subregion_x_offset)
         if suit_match is not None:
             suit, sscore, sample_bbox = suit_match
             bx, by, bw, bh = sample_bbox
@@ -3848,18 +3701,18 @@ def _find_command_cards(
                 for digit_rel in COMMAND_CARD_CRIT_DIGIT_REGIONS
             ]
             record["critDigitRegions"] = crit_digit_regions
-            crit_value, crit_reads = _read_crit_digits(img, crit_digit_regions)
+            crit_value, crit_reads = _read_crit_digits(store, img, crit_digit_regions)
             record["critDigitReads"] = crit_reads
             if crit_value is not None:
                 record["critChance"] = int(crit_value)
 
-        support_tmpl = _get_template(COMMAND_CARD_SUPPORT_ICON_TEMPLATE)
+        support_tmpl = store.get_template(COMMAND_CARD_SUPPORT_ICON_TEMPLATE)
         if support_tmpl is not None:
             support_tmpl = _resize_command_card_support_template(support_tmpl, img)
             support_region = _norm_rect_from_pixels(
                 _command_card_support_icon_region_bbox(slot_px, w, h), w, h
             )
-            support_match = _score_template_region(
+            support_match = store.score_template_region(
                 img,
                 support_tmpl,
                 support_region,
@@ -3882,7 +3735,7 @@ def _find_command_cards(
         cards.append(record)
 
     def match_slot(slot_px):
-        return _identify_servant_in_slot(gray, slot_px, servant_ids, assets_dir, face_threshold)
+        return _identify_servant_in_slot(store, gray, slot_px, servant_ids, assets_dir, face_threshold)
 
     worker_count = min(3, len(pending_faces), os.cpu_count() or 1)
     slots = [slot_px for _, slot_px in pending_faces]
@@ -3994,11 +3847,11 @@ def _np_gauge_digit_slot_visible(img: np.ndarray, region: dict) -> bool:
     return False
 
 
-def _np_gauge_hundreds_slot_visible_legacy(img: np.ndarray, region: dict) -> bool:
+def _np_gauge_hundreds_slot_visible_legacy(store: TemplateStore, img: np.ndarray, region: dict) -> bool:
     if not _np_gauge_digit_slot_visible(img, region):
         return False
 
-    template_refs = _load_crit_digit_templates("digit/digit_", "")
+    template_refs = _load_crit_digit_templates(store, "digit/digit_", "")
 
     digit, score = _best_crit_digit_in_region(
         img, region, template_refs,
@@ -4116,23 +3969,25 @@ def _np_gauge_hundreds_slot_visible_model(
 
 
 def _np_gauge_hundreds_slot_visible(
+    digits: DigitSettings, store: TemplateStore,
     img: np.ndarray, region: dict
 ) -> Optional[bool]:
-    visible, _prediction, mismatch = _np_gauge_hundreds_slot_read(img, region)
+    visible, _prediction, mismatch = _np_gauge_hundreds_slot_read(digits, store, img, region)
     if mismatch is not None:
         raise DigitRecognitionMismatch(mismatch)
     return visible
 
 
 def _np_gauge_hundreds_slot_read(
+    digits: DigitSettings, store: TemplateStore,
     img: np.ndarray, region: dict
 ) -> tuple[Optional[bool], Optional[DigitPrediction], Optional[str]]:
-    legacy = _np_gauge_hundreds_slot_visible_legacy(img, region)
-    if _digit_recognition_mode == "disabled":
+    legacy = _np_gauge_hundreds_slot_visible_legacy(store, img, region)
+    if digits.digit_recognition_mode == "disabled":
         return legacy, None, None
 
     model, prediction = _np_gauge_hundreds_slot_visible_model(img, region)
-    if _digit_recognition_mode == "shadow" and model != legacy:
+    if digits.digit_recognition_mode == "shadow" and model != legacy:
         return model, prediction, (
             "图像识别影子模式不一致：宝具百位 "
             f"现有={'有' if legacy else '无'}，"
@@ -4225,6 +4080,7 @@ def _decide_np_card_ready(
 
 
 def _find_noble_phantasms(
+    digits: DigitSettings, store: TemplateStore,
     img: np.ndarray,
     np_regions: list[dict],
     np_gauge_regions: Optional[list[dict]] = None,
@@ -4266,15 +4122,15 @@ def _find_noble_phantasms(
         edge_fracs, std_bgrs, bright_fracs, None
     )
 
-    sequence_mode = _sequence_recognition_mode if include_sequence_recognition else "disabled"
+    sequence_mode = digits.sequence_recognition_mode if include_sequence_recognition else "disabled"
     sequence_debug = sequence_mode != "disabled" or include_digit_model_debug
     prefer_sequence = (
         include_sequence_recognition
         and sequence_mode == "disabled"
-        and _digit_recognition_mode == "disabled"
+        and digits.digit_recognition_mode == "disabled"
     )
     collect_model_digits = (
-        _digit_recognition_mode == "shadow"
+        digits.digit_recognition_mode == "shadow"
         or sequence_mode == "shadow"
         or include_digit_model_debug
     )
@@ -4325,7 +4181,7 @@ def _find_noble_phantasms(
                     for digit_region in DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS
                 ]
                 gauge_hundreds_visible, prediction, mismatch = (
-                    _np_gauge_hundreds_slot_read(img, digit_regions[0])
+                    _np_gauge_hundreds_slot_read(digits, store, img, digit_regions[0])
                 )
                 if collect_model_digits:
                     if prediction is None:
@@ -4434,67 +4290,6 @@ def _find_noble_phantasms(
 # ---------------------------------------------------------------------------
 # Support-select OCR detector
 # ---------------------------------------------------------------------------
-
-# Lazy proxy to a disposable OCR worker. RapidOCR/ONNX is never imported in
-# this long-running process; recycling the worker releases its native arenas.
-_ocr_engine: Any = None
-
-# Active game server. Drives which OCR model `_get_ocr()` pins.
-# Updated by the `set_server` REPL command (sent by the Rust side after
-# `load_templates` / `load_config`). Defaults to "JP" so older Rust
-# binaries that don't issue `set_server` keep their original behaviour.
-_current_server: str = "JP"
-
-
-def _set_server(server: str) -> dict:
-    """REPL handler for ``{"cmd":"set_server","server":"JP"|"CN"|"TW"}``.
-
-    Normalizes the value, drops the cached OCR engine so the next
-    ``find_supports`` rebuilds against the matching rec model, and
-    returns the resolved server in the response so the Rust side can log
-    what stuck. Unknown values are coerced to ``"JP"`` rather than
-    erroring — keeping the sidecar boot-resilient against a future Rust
-    binary sending a server token this build doesn't know about.
-    """
-    global _current_server, _ocr_engine
-    requested = (server or "").strip().upper()
-    resolved = requested if requested in ("JP", "CN", "TW") else "JP"
-    changed = resolved != _current_server
-    _current_server = resolved
-    if changed:
-        close = getattr(_ocr_engine, "close", None)
-        if callable(close):
-            close("server-changed")
-        _ocr_engine = None
-    print(
-        f"[mash-cv] set_server -> {resolved} (requested={requested!r}, "
-        f"ocr_reset={changed})",
-        file=sys.stderr,
-    )
-    return {"ok": True, "server": resolved, "ocrReset": changed}
-
-
-def _release_ocr(reason: str = "released") -> dict:
-    """Stop the disposable OCR worker while keeping stream/template state."""
-    global _ocr_engine
-    worker = _ocr_engine
-    _ocr_engine = None
-    close = getattr(worker, "close", None)
-    if callable(close):
-        close(reason)
-        return {"ok": True, "released": True}
-    return {"ok": True, "released": False}
-
-
-def _get_ocr() -> Optional[Any]:
-    """Return a lazy RapidOCR-compatible proxy backed by a child process."""
-    global _ocr_engine
-    if _ocr_engine is not None:
-        return _ocr_engine
-    from mash_cv.ocr_client import OcrWorkerClient
-
-    _ocr_engine = OcrWorkerClient(_current_server)
-    return _ocr_engine
 
 
 def _normalize_jp_text(s: str) -> str:
@@ -4632,7 +4427,7 @@ def _poly_to_norm_rect(box: Any, img_w: int, img_h: int) -> dict:
     }
 
 
-def _ocr_region(img: np.ndarray, region: dict, *, scale: float = 1.0) -> dict:
+def _ocr_region(ocr_service: OcrService, img: np.ndarray, region: dict, *, scale: float = 1.0) -> dict:
     """Run OCR inside ``region`` and return raw fragments + joined text."""
     h, w = img.shape[:2]
     if h == 0 or w == 0:
@@ -4646,7 +4441,7 @@ def _ocr_region(img: np.ndarray, region: dict, *, scale: float = 1.0) -> dict:
     if crop.size == 0:
         return {"fragments": [], "fullText": ""}
 
-    ocr = _get_ocr()
+    ocr = ocr_service.get_ocr()
     if ocr is None:
         return {
             "fragments": [],
@@ -4899,6 +4694,7 @@ def _support_full_list_ocr(ocr: Any, crop: np.ndarray):
 
 
 def _find_supports(
+    ocr_service: OcrService, store: TemplateStore,
     img: np.ndarray,
     list_region: dict,
     expected_name: str,
@@ -4989,7 +4785,7 @@ def _find_supports(
     # Detect confirm-button anchors up front so they're always reported
     # in diagnostics (even on the "no name match" paths the runner uses
     # to decide whether and how far to scroll).
-    confirm_anchors = _support_find_confirm_button_anchors(img)
+    confirm_anchors = _support_find_confirm_button_anchors(store, img)
     diag["confirmButtonAnchors"] = [
         {
             "x": float(a["x"]),
@@ -4999,7 +4795,7 @@ def _find_supports(
         }
         for a in confirm_anchors
     ]
-    grand_scores = _support_grand_badge_scores_per_anchor(img, confirm_anchors)
+    grand_scores = _support_grand_badge_scores_per_anchor(store, img, confirm_anchors)
     diag["isGrandSectionVisible"] = _support_grand_section_visible_from_scores(
         grand_scores
     )
@@ -5013,7 +4809,7 @@ def _find_supports(
     if crop.size == 0:
         return {"supports": [], "diagnostics": diag}
 
-    ocr = _get_ocr()
+    ocr = ocr_service.get_ocr()
     if ocr is None:
         return {
             "supports": [],
@@ -5059,7 +4855,7 @@ def _find_supports(
             and used_anchor_row_ocr
             and not result["supports"]
         ):
-            return _find_supports(
+            return _find_supports(ocr_service, store,
                 img,
                 list_region,
                 expected_name,
@@ -5236,9 +5032,9 @@ def _find_supports(
                 }
             )
         rows.sort(key=lambda row: row["rowRegion"]["y"])
-        _support_attach_score_anchors(img, rows, confirm_anchors)
+        _support_attach_score_anchors(store, img, rows, confirm_anchors)
         if include_support_details:
-            _support_add_details(img, rows, fragments)
+            _support_add_details(ocr_service, store, img, rows, fragments)
         return {"supports": rows, "diagnostics": diag}
 
     # Name-only fallback. We synthesize one row per above-threshold name
@@ -5305,9 +5101,9 @@ def _find_supports(
                 }
             )
         rows.sort(key=lambda s: s["rowRegion"]["y"])
-        _support_attach_score_anchors(img, rows, confirm_anchors)
+        _support_attach_score_anchors(store, img, rows, confirm_anchors)
         if include_support_details:
-            _support_add_details(img, rows, fragments)
+            _support_add_details(ocr_service, store, img, rows, fragments)
         return {"supports": rows, "diagnostics": diag}
 
     # Greedy proximity pairing. Sort name candidates strongest-first so the
@@ -5375,9 +5171,9 @@ def _find_supports(
 
     # Stable order: top-down so the runner can pick "first visible match".
     supports.sort(key=lambda s: s["rowRegion"]["y"])
-    _support_attach_score_anchors(img, supports, confirm_anchors)
+    _support_attach_score_anchors(store, img, supports, confirm_anchors)
     if include_support_details:
-        _support_add_details(img, supports, fragments)
+        _support_add_details(ocr_service, store, img, supports, fragments)
     return fallback_to_full_list({"supports": supports, "diagnostics": diag})
 
 
@@ -5423,9 +5219,9 @@ def _support_parse_servant_level_text(text: str) -> Optional[int]:
     return level if 1 <= level <= SUPPORT_SERVANT_LEVEL_MAX else None
 
 
-def _support_extract_servant_level(img: np.ndarray, row_region: dict) -> Optional[int]:
+def _support_extract_servant_level(ocr_service: OcrService, img: np.ndarray, row_region: dict) -> Optional[int]:
     """OCR the level label above the portrait for one matched support row."""
-    ocr = _get_ocr()
+    ocr = ocr_service.get_ocr()
     if ocr is None:
         return None
     h, w = img.shape[:2]
@@ -5607,13 +5403,13 @@ def _pick_confirm_button_anchor_for_row(
     return best
 
 
-def _support_find_confirm_button_template_anchors(img: np.ndarray) -> list[dict]:
+def _support_find_confirm_button_template_anchors(store: TemplateStore, img: np.ndarray) -> list[dict]:
     """Locate the right-side "助战编队确认" buttons by template match."""
-    tmpl = _get_template(SUPPORT_CONFIRM_BUTTON_TEMPLATE)
+    tmpl = store.get_template(SUPPORT_CONFIRM_BUTTON_TEMPLATE)
     h, w = img.shape[:2]
     if h == 0 or w == 0:
         return []
-    tmpl = _scale_static_template_for_image(tmpl, img, SUPPORT_CONFIRM_BUTTON_TEMPLATE)
+    tmpl = store.scale_static_template_for_image(tmpl, img, SUPPORT_CONFIRM_BUTTON_TEMPLATE)
     region = SUPPORT_ROW_ANCHOR_REGION
     sx = max(0, int(round(region["x"] * w)))
     sy = max(0, int(round(region["y"] * h)))
@@ -5709,8 +5505,8 @@ def _support_find_confirm_button_shape_anchors(img: np.ndarray) -> list[dict]:
     return _dedupe_support_anchors(candidates)
 
 
-def _support_find_confirm_button_anchors(img: np.ndarray) -> list[dict]:
-    anchors = _support_find_confirm_button_template_anchors(img)
+def _support_find_confirm_button_anchors(store: TemplateStore, img: np.ndarray) -> list[dict]:
+    anchors = _support_find_confirm_button_template_anchors(store, img)
     if anchors:
         return anchors
     return _support_find_confirm_button_shape_anchors(img)
@@ -5794,8 +5590,8 @@ def _support_find_panel_anchors(img: np.ndarray) -> list[dict]:
     return _dedupe_support_anchors(candidates)
 
 
-def _support_find_row_anchors(img: np.ndarray) -> list[dict]:
-    buttons = _support_find_confirm_button_anchors(img)
+def _support_find_row_anchors(store: TemplateStore, img: np.ndarray) -> list[dict]:
+    buttons = _support_find_confirm_button_anchors(store, img)
     panels = _support_find_panel_anchors(img)
     return _dedupe_support_anchors(
         sorted(buttons + panels, key=lambda c: (c["y"], c["x"]))
@@ -5803,6 +5599,7 @@ def _support_find_row_anchors(img: np.ndarray) -> list[dict]:
 
 
 def _support_grand_badge_scores_per_anchor(
+    store: TemplateStore,
     img: np.ndarray, button_anchors: list[dict]
 ) -> list[Optional[float]]:
     """Per-row scores for the Grand layout's red craft-essence icon.
@@ -5818,7 +5615,7 @@ def _support_grand_badge_scores_per_anchor(
     scores: list[Optional[float]] = [None] * len(button_anchors)
     if h == 0 or w == 0 or not button_anchors:
         return scores
-    template = _get_template(SUPPORT_GRAND_BADGE_TEMPLATE)
+    template = store.get_template(SUPPORT_GRAND_BADGE_TEMPLATE)
     target_tw = max(1, int(round(SUPPORT_GRAND_BADGE_W * w)))
     target_th = max(1, int(round(SUPPORT_GRAND_BADGE_H * h)))
     if target_tw <= 1 or target_th <= 1:
@@ -5960,7 +5757,7 @@ def _support_read_grand_score_segments(
         return None, None
 
 
-def _support_read_score_info(img: np.ndarray, row_anchor: dict) -> dict:
+def _support_read_score_info(ocr_service: OcrService, img: np.ndarray, row_anchor: dict) -> dict:
     """Read the concrete support score(s) projected from a row button anchor."""
     region = _support_score_anchor_from_row_anchor(row_anchor)
     crop = _support_crop(img, region)
@@ -5980,7 +5777,7 @@ def _support_read_score_info(img: np.ndarray, row_anchor: dict) -> dict:
     if value_crop.size == 0:
         return info
 
-    ocr = _get_ocr()
+    ocr = ocr_service.get_ocr()
     if ocr is None:
         return info
     try:
@@ -6047,7 +5844,7 @@ def _support_panel_kind_from_anchor(
     return None
 
 
-def _support_find_skill_slots(img: np.ndarray, row_region: dict) -> list[dict]:
+def _support_find_skill_slots(store: TemplateStore, img: np.ndarray, row_region: dict) -> list[dict]:
     """Derive skill-icon slot rectangles for ``row_region`` by anchoring
     on the row's right-side "助战编队确认" button, then projecting the
     fixed score-badge / skill-icon coordinates from that button top.
@@ -6055,7 +5852,7 @@ def _support_find_skill_slots(img: np.ndarray, row_region: dict) -> list[dict]:
     that as "skills not recognised" rather than falling back to fixed
     coordinates.
     """
-    anchors = _support_find_confirm_button_anchors(img)
+    anchors = _support_find_confirm_button_anchors(store, img)
     row_anchor = _pick_confirm_button_anchor_for_row(anchors, row_region, img.shape[:2])
     if row_anchor is None:
         return []
@@ -6065,13 +5862,14 @@ def _support_find_skill_slots(img: np.ndarray, row_region: dict) -> list[dict]:
 
 
 def _support_attach_score_anchors(
+    store: TemplateStore,
     img: np.ndarray,
     rows: list[dict],
     anchors: Optional[list[dict]] = None,
 ) -> None:
     # Both public row anchors and skill slots require a visible confirm button.
     if anchors is None:
-        anchors = _support_find_confirm_button_anchors(img)
+        anchors = _support_find_confirm_button_anchors(store, img)
     if not anchors:
         return
     for row in rows:
@@ -6081,19 +5879,19 @@ def _support_attach_score_anchors(
             row["scoreAnchor"] = anchor
 
 
-def _support_level_template_refs() -> list[tuple[int, np.ndarray]]:
+def _support_level_template_refs(store: TemplateStore) -> list[tuple[int, np.ndarray]]:
     refs: list[tuple[int, np.ndarray]] = []
     for digit in range(1, 10):
-        tmpl = _get_template(_digit_template_key(digit, "digit/digit_", ""))
+        tmpl = store.get_template(_digit_template_key(digit, "digit/digit_", ""))
         _, mask = cv2.threshold(tmpl, 180, 255, cv2.THRESH_BINARY)
         refs.append((digit, mask))
     return refs
 
 
-def _support_dedicated_level_template_refs() -> list[tuple[int, np.ndarray]]:
+def _support_dedicated_level_template_refs(store: TemplateStore) -> list[tuple[int, np.ndarray]]:
     refs: list[tuple[int, np.ndarray]] = []
     for level in range(1, 10):
-        tmpl = _get_template(f"digit-type-3/{level}")
+        tmpl = store.get_template(f"digit-type-3/{level}")
         if len(tmpl.shape) == 3:
             tmpl = cv2.cvtColor(tmpl, cv2.COLOR_BGR2GRAY)
         _, mask = cv2.threshold(tmpl, 180, 255, cv2.THRESH_BINARY)
@@ -6101,16 +5899,16 @@ def _support_dedicated_level_template_refs() -> list[tuple[int, np.ndarray]]:
     return refs
 
 
-def _support_dedicated_digit_template(digit: int) -> Optional[np.ndarray]:
-    tmpl = _get_template(f"digit-type-3/{digit}")
+def _support_dedicated_digit_template(store: TemplateStore, digit: int) -> Optional[np.ndarray]:
+    tmpl = store.get_template(f"digit-type-3/{digit}")
     if len(tmpl.shape) == 3:
         tmpl = cv2.cvtColor(tmpl, cv2.COLOR_BGR2GRAY)
     _, mask = cv2.threshold(tmpl, 180, 255, cv2.THRESH_BINARY)
     return mask
 
 
-def _support_digit_template_mask(digit: int) -> Optional[np.ndarray]:
-    tmpl = _get_template(_digit_template_key(digit, "digit/digit_", ""))
+def _support_digit_template_mask(store: TemplateStore, digit: int) -> Optional[np.ndarray]:
+    tmpl = store.get_template(_digit_template_key(digit, "digit/digit_", ""))
     _, mask = cv2.threshold(tmpl, 180, 255, cv2.THRESH_BINARY)
     return mask
 
@@ -6170,9 +5968,9 @@ def _support_match_level_refs(
     return best_level, float(best_score), float(second_score)
 
 
-def _support_ten_template_score(glyph: np.ndarray) -> float:
-    one = _support_digit_template_mask(1)
-    zero = _support_digit_template_mask(0)
+def _support_ten_template_score(store: TemplateStore, glyph: np.ndarray) -> float:
+    one = _support_digit_template_mask(store, 1)
+    zero = _support_digit_template_mask(store, 0)
     if one is None or zero is None:
         return 0.0
     h = max(one.shape[0], zero.shape[0])
@@ -6197,15 +5995,15 @@ def _support_has_zero_component(mask: np.ndarray) -> bool:
     return False
 
 
-def _read_support_skill_level_info_from_icon(icon: np.ndarray) -> dict:
+def _read_support_skill_level_info_from_icon(store: TemplateStore, icon: np.ndarray) -> dict:
     info = {"level": None, "score": 0.0, "source": ""}
     if icon.size == 0:
         return info
 
     glyph = _support_skill_level_glyph(icon, SUPPORT_SKILL_LEVEL_DIGIT_ROI)
-    dedicated_refs = _support_dedicated_level_template_refs()
+    dedicated_refs = _support_dedicated_level_template_refs(store)
 
-    zero_ref = _support_dedicated_digit_template(0)
+    zero_ref = _support_dedicated_digit_template(store, 0)
     zero_glyphs = [
         _support_skill_level_glyph(icon, SUPPORT_SKILL_LEVEL_ZERO_ROI),
         _support_skill_level_glyph(icon, SUPPORT_SKILL_LEVEL_ZERO_WIDE_ROI),
@@ -6240,12 +6038,12 @@ def _read_support_skill_level_info_from_icon(icon: np.ndarray) -> dict:
         ):
             return {"level": level, "score": float(score), "source": "support_template"}
 
-    ten_score = _support_ten_template_score(glyph)
+    ten_score = _support_ten_template_score(store, glyph)
     if ten_score >= SUPPORT_SKILL_LEVEL_TEN_MIN_SCORE and _support_has_zero_component(glyph):
         return {"level": 10, "score": float(ten_score), "source": "template10"}
 
     best_digit, best_score, second_score = _support_match_level_refs(
-        glyph, _support_level_template_refs()
+        glyph, _support_level_template_refs(store)
     )
     if (
         best_digit is not None
@@ -6256,12 +6054,12 @@ def _read_support_skill_level_info_from_icon(icon: np.ndarray) -> dict:
     return {"level": None, "score": float(best_score), "source": "template"}
 
 
-def _support_read_skill_level_info(img: np.ndarray, slot_region: dict) -> dict:
+def _support_read_skill_level_info(store: TemplateStore, img: np.ndarray, slot_region: dict) -> dict:
     icon = _support_crop(img, slot_region)
-    info = _read_support_skill_level_info_from_icon(icon)
+    info = _read_support_skill_level_info_from_icon(store, icon)
     if _needs_low_resolution_compensation(img.shape[:2]) and icon.size and info["level"] in (None, 1):
         enlarged = cv2.resize(icon, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-        retry = _read_support_skill_level_info_from_icon(enlarged)
+        retry = _read_support_skill_level_info_from_icon(store, enlarged)
         # Both ten matchers require independent evidence for the trailing zero.
         if retry["level"] == 10 or (info["level"] is None and retry["level"] is not None):
             info = {**retry, "source": retry["source"] + "_2x"}
@@ -6273,15 +6071,16 @@ def _support_read_skill_level_info(img: np.ndarray, slot_region: dict) -> dict:
     }
 
 
-def _support_extract_skill_details(img: np.ndarray, row_region: dict) -> tuple[Optional[str], list[Optional[int]], list[Optional[int]]]:
-    panel, skill_levels, append_levels, _diagnostics = _support_extract_skill_details_with_diagnostics(img, row_region)
+def _support_extract_skill_details(store: TemplateStore, img: np.ndarray, row_region: dict) -> tuple[Optional[str], list[Optional[int]], list[Optional[int]]]:
+    panel, skill_levels, append_levels, _diagnostics = _support_extract_skill_details_with_diagnostics(store, img, row_region)
     return panel, skill_levels, append_levels
 
 
 def _support_extract_skill_details_with_diagnostics(
+    store: TemplateStore,
     img: np.ndarray, row_region: dict
 ) -> tuple[Optional[str], list[Optional[int]], list[Optional[int]], list[dict]]:
-    slots = _support_find_skill_slots(img, row_region)
+    slots = _support_find_skill_slots(store, img, row_region)
     if not slots:
         return None, [], [], []
     # ``_support_find_skill_slots`` already resolved the panel kind via
@@ -6293,7 +6092,7 @@ def _support_extract_skill_details_with_diagnostics(
     panel = "append" if len(slots) == 5 else "owned"
 
     expected = 5 if panel == "append" else 3
-    infos = [_support_read_skill_level_info(img, slot) for slot in slots[:expected]]
+    infos = [_support_read_skill_level_info(store, img, slot) for slot in slots[:expected]]
     while len(infos) < expected:
         infos.append({"level": None, "score": 0.0, "source": "missing", "region": {}})
     levels = [info["level"] for info in infos]
@@ -6302,18 +6101,18 @@ def _support_extract_skill_details_with_diagnostics(
     return "owned", levels, [], infos
 
 
-def _support_add_details(img: np.ndarray, rows: list[dict], fragments: list[dict]) -> None:
+def _support_add_details(ocr_service: OcrService, store: TemplateStore, img: np.ndarray, rows: list[dict], fragments: list[dict]) -> None:
     for row in rows:
         row_region = row.get("rowRegion") or {}
         score_anchor = row.get("scoreAnchor")
         if score_anchor:
-            row.update(_support_read_score_info(img, score_anchor))
+            row.update(_support_read_score_info(ocr_service, img, score_anchor))
         row["npLevel"] = _support_extract_np_level(
             fragments, row_region, str(row.get("npText", ""))
         )
-        row["servantLevel"] = _support_extract_servant_level(img, row_region)
+        row["servantLevel"] = _support_extract_servant_level(ocr_service, img, row_region)
         panel, skill_levels, append_levels, skill_diagnostics = (
-            _support_extract_skill_details_with_diagnostics(img, row_region)
+            _support_extract_skill_details_with_diagnostics(store, img, row_region)
         )
         row["skillPanel"] = panel
         row["skillLevels"] = skill_levels
@@ -6331,10 +6130,6 @@ def _support_add_details(img: np.ndarray, rows: list[dict], fragments: list[dict
 # ``assets/ces/{ce_id}/card_ce.png`` and are loaded on demand — we never
 # bundle the full CE catalog into the sidecar.
 
-# Cache: (template_path, target_w, target_h) -> grayscale ndarray. Mirrors
-# the face template cache (``_face_cache``) — verifying multiple rows in
-# one call resizes the template once and reuses it for every row.
-_ce_template_cache: dict[tuple[str, int, int], np.ndarray] = {}
 
 # The bundled card_ce.png assets (under ``assets/ces/{id}/``) are a uniform
 # 150x68 with a decorative top/bottom frame and a right-side gradient that
@@ -6406,6 +6201,7 @@ BOND_CE_ARTWORK_THRESHOLD = 0.65
 
 
 def _load_ce_template(
+    store: TemplateStore,
     path: str, target_w: int, target_h: int
 ) -> np.ndarray:
     """Load a CE icon template, drop alpha, grayscale, trim the framed
@@ -6415,7 +6211,7 @@ def _load_ce_template(
     ``(path, target_w, target_h)`` so repeated row checks pay the
     read/resize cost only once."""
     key = (path, target_w, target_h)
-    cached = _ce_template_cache.get(key)
+    cached = store.ce_template_cache.get(key)
     if cached is not None:
         return cached
 
@@ -6452,7 +6248,7 @@ def _load_ce_template(
             gray, (target_w, target_h), interpolation=cv2.INTER_AREA
         )
 
-    _ce_template_cache[key] = gray
+    store.ce_template_cache[key] = gray
     return gray
 
 
@@ -6510,6 +6306,7 @@ def _ce_artwork_match_templates(tmpl: np.ndarray) -> list[tuple[str, np.ndarray]
 
 
 def _verify_support_ce(
+    store: TemplateStore,
     img: np.ndarray,
     region: dict,
     template_path: str,
@@ -6571,7 +6368,7 @@ def _verify_support_ce(
     # ratio mismatch between the cropped template and the rendered icon.
     target_w = max(8, int(round(CE_ICON_W_FRAC * w)))
     target_h = max(8, int(round(CE_ICON_H_FRAC * h)))
-    tmpl = _load_ce_template(template_path, target_w, target_h)
+    tmpl = _load_ce_template(store, template_path, target_w, target_h)
 
     # Relax the base artwork threshold for bond slots only; see the
     # ``BOND_CE_ARTWORK_THRESHOLD`` comment for the rationale. Take the
@@ -6719,7 +6516,7 @@ def _verify_support_ce(
 
     if mlb_required:
         icon_checks.append(
-            _verify_ce_decoration_icon(
+            _verify_ce_decoration_icon(store,
                 img,
                 region,
                 CE_MLB_ICON_TEMPLATE,
@@ -6731,7 +6528,7 @@ def _verify_support_ce(
 
     if mode == "bond":
         icon_checks.append(
-            _verify_ce_decoration_icon(
+            _verify_ce_decoration_icon(store,
                 img,
                 region,
                 CE_GRAND_BOND_TEMPLATE,
@@ -6742,7 +6539,7 @@ def _verify_support_ce(
         )
     elif mode == "bondNp":
         icon_checks.append(
-            _verify_ce_decoration_icon(
+            _verify_ce_decoration_icon(store,
                 img,
                 region,
                 CE_GRAND_BOND_NP_TEMPLATE,
@@ -6766,6 +6563,7 @@ def _verify_support_ce(
 
 
 def _verify_ce_decoration_icon(
+    store: TemplateStore,
     img: np.ndarray,
     ce_region: dict,
     template_key: str,
@@ -6781,8 +6579,8 @@ def _verify_ce_decoration_icon(
         "h": float(rel_region["h"]) * float(ce_region["h"]),
     }
     abs_region = _clamp_norm_rect(abs_region)
-    tmpl = _get_template(template_key)
-    match = _score_template_region(
+    tmpl = store.get_template(template_key)
+    match = store.score_template_region(
         img,
         tmpl,
         abs_region,
@@ -6802,112 +6600,6 @@ def _verify_ce_decoration_icon(
 # ---------------------------------------------------------------------------
 # Template / config loading
 # ---------------------------------------------------------------------------
-
-
-def _normalize_template_key_prefix(prefix: str) -> str:
-    prefix = str(prefix or "").replace("\\", "/").strip("/")
-    return f"{prefix}/" if prefix else ""
-
-
-def _load_templates(directory: str, append: bool = False, key_prefix: str = "") -> dict:
-    global templates_dir
-    key_prefix = _normalize_template_key_prefix(key_prefix)
-    if not append:
-        templates.clear()
-        template_masks.clear()
-        static_template_keys.clear()
-        template_dirs.clear()
-        _template_source_paths.clear()
-        _icon_color_sig.clear()
-    count = 0
-    if not os.path.isdir(directory):
-        raise TemplateLoadError(template_path=directory)
-    directory = os.path.abspath(directory)
-    for root, _, files in os.walk(directory):
-        for fname in files:
-            if not fname.lower().endswith(".png"):
-                continue
-            path = os.path.join(root, fname)
-            relative = os.path.relpath(path, directory).replace(os.sep, "/")
-            key = f"{key_prefix}{os.path.splitext(relative)[0]}"
-            gray, mask = _read_template_png(path, key)
-            _template_source_paths[key] = path
-            templates[key] = gray
-            if mask is not None:
-                template_masks[key] = mask
-            else:
-                template_masks.pop(key, None)
-            static_template_keys.add(key)
-            count += 1
-    templates_dir = directory
-    if directory in template_dirs:
-        template_dirs.remove(directory)
-    template_dirs.append(directory)
-    response = {"ok": True, "count": count}
-    if append:
-        response["append"] = True
-    if key_prefix:
-        response["keyPrefix"] = key_prefix
-    return response
-
-
-def _read_template_png(
-    path: str, template_key: Optional[str] = None,
-) -> tuple[np.ndarray, Optional[np.ndarray]]:
-    """Load a template PNG into a (grayscale, alpha_mask) pair.
-
-    The mask is returned only when the PNG's alpha channel has at least one
-    non-fully-opaque pixel — fully opaque alpha is equivalent to no mask, so
-    we save the memory and let callers run the cheaper unmasked path. The
-    grayscale matrix is BGR→GRAY of the colour channels (alpha is **not**
-    pre-multiplied into the gray, since pre-multiplication onto black is
-    exactly the bug we are working around — the transparent corners would
-    otherwise be baked into the template and dragged the score down for any
-    on-screen instance whose surroundings were not also black).
-    """
-    raw = _read_template_image(path, cv2.IMREAD_UNCHANGED, template_key)
-    if raw.ndim == 2:
-        return raw, None
-    if raw.ndim != 3:
-        raise TemplateLoadError(template_key, path)
-    if raw.shape[2] == 4:
-        bgr = raw[:, :, :3]
-        alpha = raw[:, :, 3]
-        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-        mask = alpha if (alpha < 255).any() else None
-        return gray, mask
-    if raw.shape[2] == 3:
-        return cv2.cvtColor(raw, cv2.COLOR_BGR2GRAY), None
-    raise TemplateLoadError(template_key, path)
-
-
-def _deep_merge_dict(base: dict, override: dict) -> dict:
-    merged = dict(base)
-    for key, value in override.items():
-        existing = merged.get(key)
-        if isinstance(existing, dict) and isinstance(value, dict):
-            merged[key] = _deep_merge_dict(existing, value)
-        else:
-            merged[key] = value
-    return merged
-
-
-def _load_config(path: str, merge: bool = False) -> dict:
-    global config
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            loaded = json.load(f)
-    except Exception as exc:
-        return {"ok": False, "error": f"failed to load config: {exc}"}
-    if merge:
-        config = _deep_merge_dict(config, loaded)
-    else:
-        config = loaded
-    screens = len(config.get("screens", {}))
-    response = {"ok": True, "screens": screens}
-    if merge:
-        response["merge"] = True
-    return response
 
 
 def _respond(obj: dict) -> None:
@@ -6930,36 +6622,12 @@ def _reply(req_id, obj: dict) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _load_frame(cmd: dict) -> tuple[Optional[np.ndarray], Optional[str]]:
-    image_path = cmd.get("imagePath")
-    if image_path:
-        img = read_image(image_path)
-        if img is None:
-            return None, f"failed to read image: {image_path}"
-        return img, None
-
-    if stream is None:
-        return None, "no frame available: stream not started and no imagePath provided"
-
-    # First frame can take several seconds after start_stream while the
-    # device-side encoder warms up, especially on emulators. Wait briefly
-    # instead of failing the CV call immediately.
-    frame = stream.wait_for_frame(timeout=float(cmd.get("waitSeconds", 5.0)))
-    if frame is None:
-        # Distinguish "decoder thread died" from "no frame yet" so the runner
-        # can fail fast instead of silently grinding on a dead stream.
-        if not stream.is_decoder_alive():
-            return None, "scrcpy decoder thread stopped (stream is dead)"
-        return None, "no frame available yet from scrcpy stream"
-    return frame, None
-
-
-def _load_command_card_frame(cmd: dict, regions: list[dict]) -> tuple[Optional[np.ndarray], Optional[str]]:
-    if cmd.get("imagePath") or not cmd.get("awaitCardPresentation") or stream is None:
-        return _load_frame(cmd)
-    frame, info = stream.get_latest_snapshot()
+def _load_command_card_frame(frames: FrameSource, cmd: dict, regions: list[dict]) -> tuple[Optional[np.ndarray], Optional[str]]:
+    if cmd.get("imagePath") or not cmd.get("awaitCardPresentation") or frames.stream is None:
+        return frames.load_frame(cmd)
+    frame, info = frames.stream.get_latest_snapshot()
     if frame is None or info is None:
-        return _load_frame(cmd)
+        return frames.load_frame(cmd)
 
     deadline = time.monotonic() + CARD_PRESENTATION_TIMEOUT
     upright_ms = None
@@ -6976,7 +6644,7 @@ def _load_command_card_frame(cmd: dict, regions: list[dict]) -> tuple[Optional[n
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
-        newer, new_info = stream.wait_for_new_snapshot(info["frameId"], remaining)
+        newer, new_info = frames.stream.wait_for_new_snapshot(info["frameId"], remaining)
         if newer is None or new_info is None:
             break
         frame, info = newer, new_info
@@ -6998,121 +6666,14 @@ def _stream_retry_allowed(req_id) -> bool:
     return isinstance(decision, dict) and decision.get("id") == req_id and decision.get("retry") is True
 
 
-def _start_stream(cmd: dict) -> dict:
-    global stream
-
-    jar_path = cmd.get("jarPath")
-    if not jar_path:
-        return {"ok": False, "error": "missing 'jarPath'"}
-    if not os.path.exists(jar_path):
-        return {"ok": False, "error": f"jar not found: {jar_path}"}
-
-    adb_path = cmd.get("adbPath") or "adb"
-
-    if stream is not None:
-        try:
-            stream.stop()
-        except Exception as exc:  # noqa: BLE001
-            print(f"[mash-cv] previous stream stop error: {exc}", file=sys.stderr)
-        stream = None
-
-    try:
-        from mash_cv.stream_startup import start_with_retry
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"failed to import stream module: {exc}"}
-
-    serial = cmd.get("serial") or None
-    max_size = int(cmd.get("maxSize", 0))
-    bit_rate = int(cmd.get("bitRate", 8_000_000))
-    max_fps = int(cmd.get("maxFps", 0))
-    display_id = int(cmd.get("displayId", 0))
-
-    stream_options = dict(
-        adb_path=adb_path,
-        jar_path=jar_path,
-        serial=serial,
-        max_size=max_size,
-        bit_rate=bit_rate,
-        max_fps=max_fps,
-        display_id=display_id,
-    )
-    req_id = cmd.get("id")
-    retry_allowed = None
-    if cmd.get("confirmRetry") is True and type(req_id) is int:
-        retry_allowed = lambda: _stream_retry_allowed(req_id)
-    stream, result = start_with_retry(
-        stream_options, cmd.get("control") is True, float(cmd.get("warmupSeconds", 15.0)),
-        cmd.get("emulatorName"), cmd.get("mashVersion"), retry_allowed,
-    )
-    return result
-
-
-def _scrcpy_touch(cmd: dict) -> dict:
-    if stream is None:
-        return {"ok": False, "error": "stream not started"}
-    try:
-        stream.send_touch(cmd)
-    except (ValueError, RuntimeError, OSError) as exc:
-        # Rejected input must not tear down the shared video/recognition process.
-        # Do not replay: a socket failure may have delivered part of the gesture.
-        return {"ok": False, "error": str(exc)}
-    return {"ok": True}
-
-
-def _stop_stream() -> dict:
-    global stream
-    recognition_diagnostics.reset()
-    if stream is None:
-        return {"ok": True, "running": False}
-    stopped, stream = stream, None
-    try:
-        stopped.stop()
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "running": False, "error": str(exc)}
-    return {"ok": True, "running": False}
-
-
-def _get_frame(cmd: dict) -> dict:
-    if stream is None:
-        return {"ok": False, "error": "stream not started"}
-    wait = float(cmd.get("waitSeconds", 10.0))
-    image_format = str(cmd.get("format", "jpeg")).lower()
-    if image_format == "png":
-        extension, params = ".png", []
-        encoded_field = "pngB64"
-    elif image_format in ("jpeg", "jpg"):
-        quality = int(cmd.get("quality", 85))
-        extension, params = ".jpg", [cv2.IMWRITE_JPEG_QUALITY, quality]
-        encoded_field = "jpegB64"
-    else:
-        return {"ok": False, "error": f"unsupported frame format: {image_format}"}
-    frame = stream.wait_for_frame(timeout=wait) if wait > 0 else stream.get_latest_bgr()
-    if frame is None:
-        if not stream.is_decoder_alive():
-            return {
-                "ok": False,
-                "error": "scrcpy decoder thread stopped (stream is dead)",
-            }
-        return {"ok": False, "error": "no frame available yet"}
-    ok, encoded = cv2.imencode(extension, frame, params)
-    if not ok:
-        return {"ok": False, "error": "frame encoding failed"}
-    return {
-        "ok": True,
-        encoded_field: base64.b64encode(encoded).decode("ascii"),
-        "width": frame.shape[1],
-        "height": frame.shape[0],
-    }
-
-
 # ---------------------------------------------------------------------------
 # Main REPL
 # ---------------------------------------------------------------------------
 
 
-def _handle_find_region_command(cmd: dict) -> dict:
+def _handle_find_region_command(frames: FrameSource, store: TemplateStore, cmd: dict) -> dict:
     """Handle the configurable debug/template matcher outside the REPL loop."""
-    img, err = _load_frame(cmd)
+    img, err = frames.load_frame(cmd)
     if img is None:
         return {"found": False, "error": err}
 
@@ -7168,7 +6729,7 @@ def _handle_find_region_command(cmd: dict) -> dict:
     matcher = (
         _match_template_region_multiscale
         if isinstance(raw_scales, list)
-        else _match_template_region
+        else store.match_template_region
     )
     kwargs = {"scales": scales} if matcher is _match_template_region_multiscale else {}
     if matcher is _match_template_region_multiscale and alpha_mask is not None:
@@ -7190,7 +6751,7 @@ def _template_request(cmd: dict):
         _reply(cmd.get("id"), exc.response)
 
 
-def _main_repl() -> None:
+def _main_repl(session: CvSession) -> None:
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -7207,70 +6768,70 @@ def _main_repl() -> None:
             action = cmd.get("cmd")
 
             if action == "quit":
-                if stream is not None:
+                if session.frames.stream is not None:
                     try:
-                        stream.stop()
+                        session.frames.stream.stop()
                     except Exception:  # noqa: BLE001
                         pass
                 break
             elif action == "ping":
                 _reply(req_id, {"ok": True, "recognitionDiagnosticsVersion": 1})
             elif action == "configure_recognition_diagnostics":
-                recognition_diagnostics.reset(int(cmd.get("timeoutCount", 100)))
+                session.diagnostics.reset(int(cmd.get("timeoutCount", 100)))
                 _reply(req_id, {"ok": True})
             elif action == "get_recognition_diagnostics":
-                _reply(req_id, recognition_diagnostics.export(config, _template_source_path_for_key))
+                _reply(req_id, session.diagnostics.export(session.settings.config, session.store.template_source_path_for_key))
             elif action == "load_templates":
                 _reply(
                     req_id,
-                    _load_templates(
+                    session.store.load_templates(
                         cmd["dir"],
                         bool(cmd.get("append", False)),
                         str(cmd.get("keyPrefix", "")),
                     ),
                 )
             elif action == "load_config":
-                _reply(req_id, _load_config(cmd["path"], bool(cmd.get("merge", False))))
+                _reply(req_id, session.settings.load_config(cmd["path"], bool(cmd.get("merge", False))))
             elif action == "set_server":
-                _reply(req_id, _set_server(str(cmd.get("server", ""))))
+                _reply(req_id, session.ocr_service.set_server(str(cmd.get("server", ""))))
             elif action == "set_digit_recognition_mode":
-                _reply(req_id, _set_digit_recognition_mode(str(cmd.get("mode", ""))))
+                _reply(req_id, session.digits.set_digit_recognition_mode(str(cmd.get("mode", ""))))
             elif action == "set_sequence_recognition_mode":
-                _reply(req_id, _set_sequence_recognition_mode(str(cmd.get("mode", ""))))
+                _reply(req_id, session.digits.set_sequence_recognition_mode(str(cmd.get("mode", ""))))
             elif action == "start_stream":
-                _reply(req_id, _start_stream(cmd))
+                _reply(req_id, session.frames.start_stream(cmd, _stream_retry_allowed))
             elif action == "scrcpy_touch":
-                _reply(req_id, _scrcpy_touch(cmd))
+                _reply(req_id, session.frames.scrcpy_touch(cmd))
             elif action == "stop_stream":
-                _reply(req_id, _stop_stream())
+                _reply(req_id, session.frames.stop_stream())
             elif action == "release_ocr":
-                _reply(req_id, _release_ocr())
+                _reply(req_id, session.ocr_service.release_ocr())
             elif action == "get_frame":
-                _reply(req_id, _get_frame(cmd))
+                _reply(req_id, session.frames.get_frame(cmd))
             elif action == "detect":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 metadata = None
                 if img is not None and cmd.get("diagnostics"):
-                    if not cmd.get("imagePath") and stream is not None:
-                        img, metadata = stream.get_latest_snapshot()
+                    if not cmd.get("imagePath") and session.frames.stream is not None:
+                        img, metadata = session.frames.stream.get_latest_snapshot()
                     else:
                         metadata = {"source": "image", "width": img.shape[1], "height": img.shape[0]}
                 if img is None:
                     if cmd.get("diagnostics"):
-                        recognition_diagnostics.no_frame(err or "frame unavailable")
+                        session.diagnostics.no_frame(err or "frame unavailable")
                     _reply(req_id, {"screen": "Unknown", "score": 0.0, "error": err or "frame unavailable"})
                 elif cmd.get("diagnostics"):
-                    _reply(req_id, recognition_diagnostics.detect(img, metadata, _detect_screen, cmd.get("screenNames")))
+                    _reply(req_id, session.diagnostics.detect(img, metadata, partial(_detect_screen, session.settings, session.store), cmd.get("screenNames")))
                 else:
-                    _reply(req_id, _detect_screen(img, cmd.get("screenNames")))
+                    _reply(req_id, _detect_screen(session.settings, session.store, img, cmd.get("screenNames")))
             elif action == "find_element":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(req_id, {"found": False, "error": err})
                 else:
                     _reply(
                         req_id,
-                        _find_element(
+                        _find_element(session.store,
                             img,
                             cmd["templateKey"],
                             cmd.get("region", DEFAULT_REGION),
@@ -7280,20 +6841,20 @@ def _main_repl() -> None:
                         ),
                     )
             elif action == "find_element_by_name":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(req_id, {"found": False, "error": err})
                 else:
                     _reply(
                         req_id,
-                        _find_element_by_name(
+                        _find_element_by_name(session.ocr_service, session.settings, session.store,
                             img,
                             cmd["screen"],
                             cmd["element"],
                         ),
                     )
             elif action == "find_rank_up_quest_rows":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(
                         req_id,
@@ -7308,15 +6869,15 @@ def _main_repl() -> None:
                         },
                     )
                 else:
-                    _reply(req_id, _find_rank_up_quest_rows(img))
+                    _reply(req_id, _find_rank_up_quest_rows(session.settings, session.store, img))
             elif action == "find_interlude_rows":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(req_id, {"error": err})
                 else:
-                    _reply(req_id, _find_interlude_rows(img, cmd["screen"]))
+                    _reply(req_id, _find_interlude_rows(session.store, img, cmd["screen"]))
             elif action == "read_region_luma":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(
                         req_id,
@@ -7331,7 +6892,7 @@ def _main_repl() -> None:
                 else:
                     _reply(req_id, _read_region_luma(img, cmd.get("region", DEFAULT_REGION)))
             elif action == "probe_order_change_selection":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(
                         req_id,
@@ -7354,13 +6915,13 @@ def _main_repl() -> None:
                         ),
                     )
             elif action == "probe_skill_use_dialog":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(req_id, {"found": False, "score": 0.0, "meanLuma": 0.0, "error": err})
                 else:
                     _reply(
                         req_id,
-                        _probe_skill_use_dialog(
+                        _probe_skill_use_dialog(session.store,
                             img,
                             cmd["templateKey"],
                             cmd.get("dialogRegion", DEFAULT_REGION),
@@ -7369,13 +6930,13 @@ def _main_repl() -> None:
                         ),
                     )
             elif action == "read_battle_scene":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(req_id, {"scene": None, "total": None, "error": err})
                 else:
                     _reply(
                         req_id,
-                        _read_battle_scene(
+                        _read_battle_scene(session.digits, session.store,
                             img,
                             cmd.get("region", DEFAULT_REGION),
                             debug=bool(cmd.get("debug", False)),
@@ -7383,13 +6944,13 @@ def _main_repl() -> None:
                     )
             elif action == "find_command_cards":
                 regions = cmd.get("cardRegions") or list(DEFAULT_COMMAND_CARD_SLOTS)
-                img, err = _load_command_card_frame(cmd, regions)
+                img, err = _load_command_card_frame(session.frames, cmd, regions)
                 if img is None:
                     _reply(req_id, {"cards": [], "error": err})
                 else:
                     _reply(
                         req_id,
-                        _find_command_cards(
+                        _find_command_cards(session.store,
                             img,
                             regions,
                             [int(s) for s in cmd.get("servantIds", []) if s is not None],
@@ -7400,7 +6961,7 @@ def _main_repl() -> None:
                         ),
                     )
             elif action == "find_noble_phantasms":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(req_id, {"slots": [], "error": err})
                 else:
@@ -7410,7 +6971,7 @@ def _main_repl() -> None:
                     gauge_regions = cmd.get("npGaugeRegions")
                     _reply(
                         req_id,
-                        _find_noble_phantasms(
+                        _find_noble_phantasms(session.digits, session.store,
                             img,
                             regions,
                             gauge_regions,
@@ -7419,7 +6980,7 @@ def _main_repl() -> None:
                         ),
                     )
             elif action == "find_supports":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(
                         req_id,
@@ -7442,7 +7003,7 @@ def _main_repl() -> None:
                 else:
                     _reply(
                         req_id,
-                        _find_supports(
+                        _find_supports(session.ocr_service, session.store,
                             img,
                             cmd.get("listRegion") or SUPPORT_LIST_REGION,
                             str(cmd.get("expectedName", "")),
@@ -7460,25 +7021,25 @@ def _main_repl() -> None:
                         ),
                     )
             elif action == "ocr_region":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(req_id, {"fragments": [], "fullText": "", "error": err})
                 else:
-                    _reply(req_id, _ocr_region(img, cmd.get("region", DEFAULT_REGION)))
+                    _reply(req_id, _ocr_region(session.ocr_service, img, cmd.get("region", DEFAULT_REGION)))
             elif action == "read_bond_level_up":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(req_id, {"ok": False, "reason": "frame_unavailable", "error": err})
                 else:
-                    _reply(req_id, _read_bond_level_up(img, bool(cmd.get("debug", False))))
+                    _reply(req_id, _read_bond_level_up(session.catalogs, session.ocr_service, session.settings, session.store, img, bool(cmd.get("debug", False))))
             elif action == "read_level_digits":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(req_id, {"found": False, "current": None, "max": None, "text": "", "error": err})
                 else:
                     _reply(
                         req_id,
-                        _read_level_digits(
+                        _read_level_digits(session.store,
                             img,
                             cmd.get("region", DEFAULT_REGION),
                             bool(cmd.get("debug", False)),
@@ -7490,14 +7051,14 @@ def _main_repl() -> None:
                     )
             elif action == "verify_team_slots":
                 from mash_cv.team_verification import verify_team_slots
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(req_id, {"error": err})
                 else:
                     _reply(req_id, verify_team_slots(img, cmd.get("targets", [])))
             elif action == "recognize_owned_grand_ce":
                 from mash_cv.owned_grand_ce import EMPTY_SLOT_NAMES, recognize_owned_grand_ce
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(req_id, {"error": err})
                 else:
@@ -7507,17 +7068,17 @@ def _main_repl() -> None:
                         empty_templates = []
                         for name in EMPTY_SLOT_NAMES:
                             try:
-                                empty_templates.append(_get_template(f"team_grand_ce/{name}"))
+                                empty_templates.append(session.store.get_template(f"team_grand_ce/{name}"))
                             except TemplateLoadError:
                                 empty_templates.append(None)
                     _reply(req_id, recognize_owned_grand_ce(
                         img, slots,
-                        _get_template("team_grand_ce/title"),
-                        _get_template("shared/button_dialog"),
+                        session.store.get_template("team_grand_ce/title"),
+                        session.store.get_template("shared/button_dialog"),
                         empty_templates,
                     ))
             elif action == "verify_support_ce":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(req_id, {"score": 0.0, "passed": False, "error": err})
                     continue
@@ -7530,7 +7091,7 @@ def _main_repl() -> None:
                     continue
                 _reply(
                     req_id,
-                    _verify_support_ce(
+                    _verify_support_ce(session.store,
                         img,
                         cmd.get("region", DEFAULT_REGION),
                         template_path,
@@ -7543,7 +7104,7 @@ def _main_repl() -> None:
                     ),
                 )
             elif action == "find_region":
-                _reply(req_id, _handle_find_region_command(cmd))
+                _reply(req_id, _handle_find_region_command(session.frames, session.store, cmd))
             elif action in (
                 "find_item_grid",
                 "find_enhancement_servant_grid",
@@ -7554,17 +7115,17 @@ def _main_repl() -> None:
                 attempts = 0
                 last_result: Optional[dict] = None
                 while True:
-                    img, err = _load_frame(cmd)
+                    img, err = session.frames.load_frame(cmd)
                     attempts += 1
                     if img is None:
                         _reply(req_id, {"found": False, "error": err})
                         break
                     if action == "find_item_grid":
-                        last_result = _find_item_grid(img, cmd)
+                        last_result = _find_item_grid(session.store, img, cmd)
                     elif action == "read_craft_essence_grid":
-                        last_result = _read_craft_essence_grid(img, cmd)
+                        last_result = _read_craft_essence_grid(session.ocr_service, session.store, img, cmd)
                     else:
-                        last_result = _find_enhancement_servant_grid(img, cmd)
+                        last_result = _find_enhancement_servant_grid(session.store, img, cmd)
                     last_result["diagnostics"]["attempts"] = attempts
                     if last_result["diagnostics"].get("anchorCount", 0) > 0:
                         _reply(req_id, last_result)
@@ -7574,11 +7135,11 @@ def _main_repl() -> None:
                         break
                     time.sleep(max(0.02, interval))
             elif action == "read_craft_essence_main_target":
-                img, err = _load_frame(cmd)
+                img, err = session.frames.load_frame(cmd)
                 if img is None:
                     _reply(req_id, {"found": False, "error": err})
                     continue
-                _reply(req_id, _read_craft_essence_main_target(img))
+                _reply(req_id, _read_craft_essence_main_target(session.ocr_service, img))
             else:
                 _reply(req_id, {"error": f"unknown command: {action}"})
 
@@ -7591,12 +7152,8 @@ def main() -> None:
         ocr_worker_main()
         return
 
+    session = CvSession()
     try:
-        _main_repl()
+        _main_repl(session)
     finally:
-        _release_ocr()
-        if stream is not None:
-            try:
-                stream.stop()
-            except Exception:  # noqa: BLE001 - process is already exiting
-                pass
+        session.close()

@@ -11,15 +11,15 @@ from mash_cv import cv
 
 
 @pytest.fixture(autouse=True)
-def isolated_ocr(monkeypatch):
-    cv._release_ocr()
-    monkeypatch.setattr(cv, "_current_server", "CN")
+def isolated_ocr(cv_session, monkeypatch):
+    cv_session.ocr_service.release_ocr()
+    monkeypatch.setattr(cv_session.ocr_service, "current_server", "CN")
     yield
-    cv._release_ocr()
+    cv_session.ocr_service.release_ocr()
 
 
 @pytest.mark.parametrize("width", (1920, 1280, 2560))
-def test_main_target_recovers_current_level_missed_by_detector(width):
+def test_main_target_recovers_current_level_missed_by_detector(cv_session, width):
     path = (
         Path(__file__).with_name("test_data")
         / "screenshots/enhancement_ce/enhancement_ce_main_level_11_detection_miss.png"
@@ -33,7 +33,7 @@ def test_main_target_recovers_current_level_missed_by_detector(width):
             interpolation=cv2.INTER_AREA,
         )
 
-    result = cv._read_craft_essence_main_target(image)
+    result = cv._read_craft_essence_main_target(cv_session.ocr_service, image)
 
     assert result["found"] is True
     assert result["level"] == 11
@@ -55,7 +55,7 @@ def test_main_target_recovers_current_level_missed_by_detector(width):
         ("11/50", 0.99, "", 11),
     ),
 )
-def test_main_target_fallback_requires_confident_consistent_level(
+def test_main_target_fallback_requires_confident_consistent_level(cv_session,
     monkeypatch, text, confidence, detected, expected_level
 ):
     monkeypatch.setattr(
@@ -64,14 +64,14 @@ def test_main_target_fallback_requires_confident_consistent_level(
         lambda *_args, **_kwargs: {"fullText": detected, "fragments": []},
     )
     monkeypatch.setattr(
-        cv,
-        "_get_ocr",
+        cv_session.ocr_service,
+        "get_ocr",
         lambda: SimpleNamespace(
             text_recognizer=lambda _images: ([(text, confidence)], 0.0)
         ),
     )
 
-    result = cv._read_craft_essence_main_target(
+    result = cv._read_craft_essence_main_target(cv_session.ocr_service,
         np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 
@@ -80,7 +80,7 @@ def test_main_target_fallback_requires_confident_consistent_level(
     assert result["levelCap"] == (None if detected == "120 150" else 50)
 
 
-def test_main_target_keeps_cap_evidence_if_recognition_fails(monkeypatch):
+def test_main_target_keeps_cap_evidence_if_recognition_fails(cv_session, monkeypatch):
     monkeypatch.setattr(
         cv,
         "_ocr_region",
@@ -91,12 +91,12 @@ def test_main_target_keeps_cap_evidence_if_recognition_fails(monkeypatch):
         raise RuntimeError("OCR worker unavailable")
 
     monkeypatch.setattr(
-        cv,
-        "_get_ocr",
+        cv_session.ocr_service,
+        "get_ocr",
         lambda: SimpleNamespace(text_recognizer=fail_recognition),
     )
 
-    result = cv._read_craft_essence_main_target(
+    result = cv._read_craft_essence_main_target(cv_session.ocr_service,
         np.zeros((1080, 1920, 3), dtype=np.uint8)
     )
 

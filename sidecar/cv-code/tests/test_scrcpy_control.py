@@ -150,7 +150,7 @@ def test_stream_rejects_stale_session_and_changed_dimensions_before_sending(monk
     ("invalid_events", "expected a complete scrcpy gesture"),
     ("broken_socket", "test disconnect"),
 ])
-def test_repl_touch_failure_preserves_stream_and_handles_following_requests(
+def test_repl_touch_failure_preserves_stream_and_handles_following_requests(cv_session,
     monkeypatch, capsys, failure, error,
 ):
     stream = ScrcpyStream("unused", control=True)
@@ -173,10 +173,10 @@ def test_repl_touch_failure_preserves_stream_and_handles_following_requests(
         command["events"] = []
     commands = [command, {"cmd": "ping", "id": 42},
                 {"cmd": "get_frame", "format": "png", "id": 43}]
-    monkeypatch.setattr(cv, "stream", stream)
+    monkeypatch.setattr(cv_session.frames, "stream", stream)
     monkeypatch.setattr(cv.sys, "stdin", io.StringIO("\n".join(json.dumps(c) for c in commands)))
 
-    cv._main_repl()
+    cv._main_repl(cv_session)
 
     responses = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert responses[0] == {"ok": False, "error": error, "id": 41}
@@ -184,7 +184,7 @@ def test_repl_touch_failure_preserves_stream_and_handles_following_requests(
     assert responses[2]["id"] == 43
     assert responses[2]["ok"] is True
     assert responses[2]["pngB64"]
-    assert cv.stream is stream
+    assert cv_session.frames.stream is stream
     assert not stream._stop_event.is_set()
     if failure == "broken_socket":
         assert [packet[1] for packet in sock.packets] == [0, 1]
@@ -192,7 +192,7 @@ def test_repl_touch_failure_preserves_stream_and_handles_following_requests(
         assert not sock.packets
 
 
-def test_repl_touch_success_preserves_request_id(monkeypatch, capsys):
+def test_repl_touch_success_preserves_request_id(cv_session, monkeypatch, capsys):
     stream = ScrcpyStream("unused", control=True)
     sock = RecordingSocket()
     stream._control = ScrcpyControl(sock)
@@ -205,10 +205,10 @@ def test_repl_touch_success_preserves_request_id(monkeypatch, capsys):
         "width": 1600, "height": 896, "events": gesture(),
     }
     monkeypatch.setattr(scrcpy_control.time, "sleep", lambda _: None)
-    monkeypatch.setattr(cv, "stream", stream)
+    monkeypatch.setattr(cv_session.frames, "stream", stream)
     monkeypatch.setattr(cv.sys, "stdin", io.StringIO(json.dumps(command)))
 
-    cv._main_repl()
+    cv._main_repl(cv_session)
 
     assert json.loads(capsys.readouterr().out) == {"ok": True, "id": 41}
     assert [packet[1] for packet in sock.packets] == [0, 2, 2, 1]

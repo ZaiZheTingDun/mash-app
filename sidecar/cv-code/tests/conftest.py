@@ -16,23 +16,9 @@ def source_pythonpath(monkeypatch):
 
 
 @pytest.fixture
-def clean_cv():
-    """Isolate cached assets and workers for direct recognition tests."""
-    from mash_cv import cv
+def cv_session():
+    from mash_cv.core.session import CvSession
 
-    def reset():
-        cv._release_ocr()
-        cv._current_server = "JP"
-        cv.config = {"screens": {}}
-        cv.templates_dir = None
-        cv._servant_catalog_cache = None
-        for cache in (
-            cv.templates, cv.template_masks, cv.static_template_keys,
-            cv.template_dirs, cv._template_source_paths, cv._face_cache,
-            cv._icon_color_sig, cv._ce_template_cache,
-        ):
-            cache.clear()
-
-    reset()
-    yield
-    reset()
+    session = CvSession()
+    yield session
+    session.close()

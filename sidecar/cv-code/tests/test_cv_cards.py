@@ -1,7 +1,7 @@
 import os
 import cv2
 import pytest
-import mash_cv
+from mash_cv import cv as mash_cv
 from mash_cv.cv import TemplateLoadError
 from .cv_helpers import (
     _PROD_CN_TEMPLATES_DIR,
@@ -12,9 +12,6 @@ from .cv_helpers import (
     _gradient_patch,
     _make_bgr_image,
 )
-
-pytestmark = pytest.mark.usefixtures("clean_cv")
-
 
 @pytest.mark.parametrize(
     "template_key",
@@ -27,17 +24,17 @@ pytestmark = pytest.mark.usefixtures("clean_cv")
     ),
 )
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080)))
-def test_command_card_stun_templates_mark_only_the_matching_slot(template_key, size):
+def test_command_card_stun_templates_mark_only_the_matching_slot(cv_session, template_key, size):
     """Shared unable-to-act templates work at both reference resolutions."""
     from mash_cv import cv as cv_module
 
     shared_templates = os.path.join(
         _REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates"
     )
-    assert mash_cv._load_templates(shared_templates, key_prefix="shared")["ok"] is True
-    assert template_key in mash_cv.templates
+    assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
+    assert template_key in cv_session.store.templates
 
-    mash_cv._load_templates(_PROD_TEMPLATES_DIR, append=True)
+    cv_session.store.load_templates(_PROD_TEMPLATES_DIR, append=True)
     width, height = size
     img = _make_bgr_image(width, height)
     slot_px = mash_cv._slot_to_pixels(
@@ -45,8 +42,8 @@ def test_command_card_stun_templates_mark_only_the_matching_slot(template_key, s
     )
     bbox = cv_module._command_card_stun_region_bbox(slot_px, width, height)
     x, y, region_w, region_h = bbox
-    tmpl = cv_module._scale_static_template_for_image(
-        mash_cv.templates[template_key], img, template_key
+    tmpl = cv_session.store.scale_static_template_for_image(
+        cv_session.store.templates[template_key], img, template_key
     )
     template_scale = cv_module.COMMAND_CARD_STATUS_TEMPLATE_SCALES.get(
         template_key, 1.0
@@ -68,7 +65,7 @@ def test_command_card_stun_templates_mark_only_the_matching_slot(template_key, s
         tmpl, cv2.COLOR_GRAY2BGR
     )
 
-    result = mash_cv._find_command_cards(
+    result = mash_cv._find_command_cards(cv_session.store,
         img, list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS), [], None
     )
 
@@ -81,37 +78,37 @@ def test_command_card_stun_templates_mark_only_the_matching_slot(template_key, s
     ]
 
 
-def test_command_cards_fail_when_required_color_templates_are_unavailable():
-    mash_cv._load_templates(_PROD_TEMPLATES_DIR)
+def test_command_cards_fail_when_required_color_templates_are_unavailable(cv_session):
+    cv_session.store.load_templates(_PROD_TEMPLATES_DIR)
     img = _make_bgr_image(2560, 1440)
     with pytest.raises(TemplateLoadError, match="shared/battle/command_icon_"):
-        mash_cv._find_command_cards(img, list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS), [], None)
+        mash_cv._find_command_cards(cv_session.store, img, list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS), [], None)
 
 
-def test_command_cards_fail_when_required_status_templates_are_unavailable():
+def test_command_cards_fail_when_required_status_templates_are_unavailable(cv_session):
     from mash_cv import cv as cv_module
 
-    mash_cv._load_templates(_PROD_TEMPLATES_DIR)
-    mash_cv._load_templates(
+    cv_session.store.load_templates(_PROD_TEMPLATES_DIR)
+    cv_session.store.load_templates(
         os.path.join(_REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates"),
         append=True, key_prefix="shared",
     )
-    mash_cv._ensure_icon_color_sigs()
+    mash_cv._ensure_icon_color_sigs(cv_session.store)
     for key in cv_module.COMMAND_CARD_STUN_TEMPLATE_KEYS:
-        mash_cv.templates.pop(key, None)
-    cv_module.template_dirs.clear()
+        cv_session.store.templates.pop(key, None)
+    cv_session.store.template_dirs.clear()
     with pytest.raises(TemplateLoadError, match="shared/battle"):
-        mash_cv._find_command_cards(
+        mash_cv._find_command_cards(cv_session.store,
             _make_bgr_image(2560, 1440), list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS), [], None
         )
 
 
-def test_stunned_command_cards_skip_servant_identification(monkeypatch, tmp_path):
+def test_stunned_command_cards_skip_servant_identification(cv_session, monkeypatch, tmp_path):
     """Unable-to-act cards do not need an owner and must not trigger retries."""
     from mash_cv import cv as cv_module
 
-    mash_cv._load_templates(_PROD_TEMPLATES_DIR, append=True)
-    mash_cv._load_templates(
+    cv_session.store.load_templates(_PROD_TEMPLATES_DIR, append=True)
+    cv_session.store.load_templates(
         os.path.join(_REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates"),
         append=True, key_prefix="shared",
     )
@@ -121,16 +118,16 @@ def test_stunned_command_cards_skip_servant_identification(monkeypatch, tmp_path
     monkeypatch.setattr(
         cv_module,
         "_command_card_is_stunned",
-        lambda _img, region: region["x"] < 0.2,
+        lambda _store, _img, region: region["x"] < 0.2,
     )
 
-    def identify(_gray, slot_px, _servant_ids, _assets_dir, _threshold):
+    def identify(_store, _gray, slot_px, _servant_ids, _assets_dir, _threshold):
         identified_slots.append(slot_px)
         return {"servantId": 1, "ascension": 1, "faceScore": 1.0}
 
     monkeypatch.setattr(cv_module, "_identify_servant_in_slot", identify)
 
-    result = mash_cv._find_command_cards(
+    result = mash_cv._find_command_cards(cv_session.store,
         img,
         list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS),
         [1],
@@ -150,33 +147,33 @@ def test_stunned_command_cards_skip_servant_identification(monkeypatch, tmp_path
         ("battle_command_cn_sleep.png", [True, True, False, True, False]),
     ),
 )
-def test_detects_cn_command_card_unable_to_act_markers(
+def test_detects_cn_command_card_unable_to_act_markers(cv_session,
     fixture_name, expected_stunned
 ):
     """Resource-extracted unable-to-act icons match real CN card overlays."""
     shared_templates = os.path.join(
         _REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates"
     )
-    assert mash_cv._load_templates(shared_templates, key_prefix="shared")["ok"] is True
-    assert mash_cv._load_templates(_PROD_CN_TEMPLATES_DIR, append=True)["ok"] is True
+    assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
+    assert cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR, append=True)["ok"] is True
     img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, fixture_name))
     assert img is not None
 
-    result = mash_cv._find_command_cards(
+    result = mash_cv._find_command_cards(cv_session.store,
         img, list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS), [], None
     )
 
     assert [card["isStunned"] for card in result["cards"]] == expected_stunned
 
 
-def test_cn_stun_template_marks_the_stunned_card_not_the_sleep_template():
+def test_cn_stun_template_marks_the_stunned_card_not_the_sleep_template(cv_session):
     """The combined fixture pins the distinct stun icon on the second card."""
     from mash_cv import cv as cv_module
 
     shared_templates = os.path.join(
         _REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates"
     )
-    assert mash_cv._load_templates(shared_templates, key_prefix="shared")["ok"] is True
+    assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
     img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_sleep.png"))
     assert img is not None
 
@@ -197,9 +194,9 @@ def test_cn_stun_template_marks_the_stunned_card_not_the_sleep_template():
     )
 
     def marker_found(template_key):
-        return cv_module._score_template_region(
+        return cv_session.store.score_template_region(
             img,
-            mash_cv.templates[template_key],
+            cv_session.store.templates[template_key],
             region,
             cv_module.COMMAND_CARD_STUN_THRESHOLD,
             template_key=template_key,
@@ -214,18 +211,18 @@ def test_cn_stun_template_marks_the_stunned_card_not_the_sleep_template():
 
 @pytest.mark.parametrize("server", ("cn", "jp"))
 @pytest.mark.parametrize("width", (1920, 2560))
-def test_cannot_use_np_dialog_matches_shared_close_button(server, width):
+def test_cannot_use_np_dialog_matches_shared_close_button(cv_session, server, width):
     shared = os.path.join(
         _REPO_ROOT, "src-tauri", "resources", "servers", "shared"
     )
     server_root = os.path.join(
         _REPO_ROOT, "src-tauri", "resources", "servers", server
     )
-    assert mash_cv._load_templates(
+    assert cv_session.store.load_templates(
         os.path.join(shared, "templates"), key_prefix="shared"
     )["ok"] is True
-    assert mash_cv._load_config(os.path.join(shared, "cv.json"))["ok"] is True
-    assert mash_cv._load_config(
+    assert cv_session.settings.load_config(os.path.join(shared, "cv.json"))["ok"] is True
+    assert cv_session.settings.load_config(
         os.path.join(server_root, "cv.json"), merge=True
     )["ok"] is True
 
@@ -236,7 +233,7 @@ def test_cannot_use_np_dialog_matches_shared_close_button(server, width):
     if img.shape[1] != width:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
-    result = mash_cv._find_element_by_name(
+    result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         img,
         "Attack",
         "cannot_use_np_close_button",
@@ -254,7 +251,7 @@ def test_cannot_use_np_dialog_matches_shared_close_button(server, width):
             normal_img,
             (width, int(normal_img.shape[0] * width / normal_img.shape[1])),
         )
-    normal_result = mash_cv._find_element_by_name(
+    normal_result = mash_cv._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         normal_img,
         "Attack",
         "cannot_use_np_close_button",
@@ -272,28 +269,28 @@ class TestFindCommandCards:
     captures. We use the *production* templates (RGBA with alpha masks)
     because the alpha channel is critical for icon matching."""
 
-    def _load(self):
+    def _load(self, cv_session):
         shared_templates = os.path.join(
             _REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates"
         )
-        result = mash_cv._load_templates(shared_templates, key_prefix="shared")
-        mash_cv._load_templates(_PROD_TEMPLATES_DIR, append=True)
+        result = cv_session.store.load_templates(shared_templates, key_prefix="shared")
+        cv_session.store.load_templates(_PROD_TEMPLATES_DIR, append=True)
         assert result["ok"] is True
         for suit in ("a", "b", "q"):
-            assert f"shared/battle/command_icon_{suit}" in mash_cv.templates
+            assert f"shared/battle/command_icon_{suit}" in cv_session.store.templates
 
-    def test_returns_empty_when_no_regions(self):
-        self._load()
+    def test_returns_empty_when_no_regions(self, cv_session):
+        self._load(cv_session)
         img = _make_bgr_image(2560, 1440)
-        result = mash_cv._find_command_cards(img, [], [], None)
+        result = mash_cv._find_command_cards(cv_session.store, img, [], [], None)
         assert result == {"cards": []}
 
-    def test_blank_image_returns_one_record_per_slot(self):
+    def test_blank_image_returns_one_record_per_slot(self, cv_session):
         """A blank image still produces one card record per slot — the
         slots are fixed positions, suit/face just won't populate cleanly."""
-        self._load()
+        self._load(cv_session)
         img = _make_bgr_image(2560, 1440)
-        result = mash_cv._find_command_cards(
+        result = mash_cv._find_command_cards(cv_session.store,
             img, list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS), [], None
         )
         assert len(result["cards"]) == 5
@@ -304,14 +301,14 @@ class TestFindCommandCards:
             assert "servantId" not in c
 
     @pytest.mark.parametrize("size", [None, (1280, 720), (1600, 896)])
-    def test_detects_five_cards_in_battle_command(self, size):
-        self._load()
+    def test_detects_five_cards_in_battle_command(self, cv_session, size):
+        self._load(cv_session)
         img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command.png"))
         assert img is not None
         if size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
-        result = mash_cv._find_command_cards(
+        result = mash_cv._find_command_cards(cv_session.store,
             img, list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS), [], None
         )
         cards = result["cards"]
@@ -368,21 +365,21 @@ class TestFindCommandCards:
                 prev_right = crit["x"] + crit["w"]
             assert "servantId" not in c
 
-    def test_servant_identification_skipped_without_assets_dir(self):
-        self._load()
+    def test_servant_identification_skipped_without_assets_dir(self, cv_session):
+        self._load(cv_session)
         img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command.png"))
-        result = mash_cv._find_command_cards(
+        result = mash_cv._find_command_cards(cv_session.store,
             img, list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS), [284], None
         )
         for c in result["cards"]:
             assert "servantId" not in c
 
     def test_servant_identification_skipped_when_id_folder_missing(
-        self, tmp_path
+        self, cv_session, tmp_path
     ):
-        self._load()
+        self._load(cv_session)
         img = cv2.imread(os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command.png"))
-        result = mash_cv._find_command_cards(
+        result = mash_cv._find_command_cards(cv_session.store,
             img,
             list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS),
             [99999],
@@ -391,13 +388,13 @@ class TestFindCommandCards:
         for c in result["cards"]:
             assert "servantId" not in c
 
-    def test_detects_command_card_support_icon_in_slot(self):
-        self._load()
+    def test_detects_command_card_support_icon_in_slot(self, cv_session):
+        self._load(cv_session)
         from mash_cv import cv as _cv_module
 
         img = _make_bgr_image(1920, 1080)
         tmpl = _gradient_patch(18)
-        mash_cv.templates["battle/icon_support"] = tmpl
+        cv_session.store.templates["battle/icon_support"] = tmpl
         rendered_tmpl = _cv_module._resize_command_card_support_template(tmpl, img)
 
         slot_px = _cv_module._slot_to_pixels(
@@ -411,7 +408,7 @@ class TestFindCommandCards:
             [rendered_tmpl, rendered_tmpl, rendered_tmpl]
         )
 
-        result = mash_cv._find_command_cards(
+        result = mash_cv._find_command_cards(cv_session.store,
             img,
             list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS),
             [],
@@ -439,12 +436,12 @@ class TestFindCommandCards:
         assert at_1080p.shape == (36, 50)
         assert at_1440p.shape == (48, 67)
 
-    def test_reports_support_icon_region_even_when_match_misses(self):
-        self._load()
+    def test_reports_support_icon_region_even_when_match_misses(self, cv_session):
+        self._load(cv_session)
         img = _make_bgr_image(2560, 1440)
-        mash_cv.templates["battle/icon_support"] = _gradient_patch(18)
+        cv_session.store.templates["battle/icon_support"] = _gradient_patch(18)
 
-        result = mash_cv._find_command_cards(
+        result = mash_cv._find_command_cards(cv_session.store,
             img,
             list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS),
             [],
@@ -460,7 +457,7 @@ class TestFindCommandCards:
         not os.path.isdir(_PROD_SERVANTS_DIR),
         reason="production servants assets dir not available",
     )
-    def test_identifies_morgan_team_from_real_assets(self):
+    def test_identifies_morgan_team_from_real_assets(self, cv_session):
         """End-to-end identification on a real CN-server attack-screen
         capture. The on-screen team is アーラシュ (id=16) + 諸葛孔明
         (id=37) + モルガン (id=309), drawn 1 own + 4 support cards. With
@@ -470,13 +467,13 @@ class TestFindCommandCards:
         saves us from silently regressing the face-cropping / threshold
         code paths.
         """
-        self._load()
+        self._load(cv_session)
         img = cv2.imread(
             os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_morgan.png")
         )
         assert img is not None, "battle_command_morgan.png fixture missing"
 
-        result = mash_cv._find_command_cards(
+        result = mash_cv._find_command_cards(cv_session.store,
             img,
             list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS),
             [16, 37, 309],
@@ -500,21 +497,21 @@ class TestFindCommandCards:
         or not os.path.isdir(_PROD_SERVANTS_DIR),
         reason="production CN templates or servants assets dir not available",
     )
-    def test_identifies_cn_no_np_attack_screen_from_real_assets(self):
+    def test_identifies_cn_no_np_attack_screen_from_real_assets(self, cv_session):
         """Regression for a CN attack screen where transparent portrait
         corners used to suppress Arash/Habetrot face scores."""
         shared_templates = os.path.join(
             _REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates"
         )
-        assert mash_cv._load_templates(shared_templates, key_prefix="shared")["ok"] is True
-        result = mash_cv._load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
+        assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
+        result = cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
         assert result["ok"] is True
         img = cv2.imread(
             os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_no_np.jpg")
         )
         assert img is not None, "battle_command_cn_no_np.jpg fixture missing"
 
-        result = mash_cv._find_command_cards(
+        result = mash_cv._find_command_cards(cv_session.store,
             img,
             list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS),
             [16, 315, 284],
@@ -531,15 +528,15 @@ class TestFindCommandCards:
         or not os.path.isdir(_PROD_SERVANTS_DIR),
         reason="production CN templates or servants assets dir not available",
     )
-    def test_identifies_merlin_card_with_top_buff_occlusion(self):
+    def test_identifies_merlin_card_with_top_buff_occlusion(self, cv_session):
         """Regression for Merlin's command card when the upper portrait is
         covered by buff icons and NP/card text. The fallback crop matches
         the middle face band instead of lowering the global threshold."""
         shared_templates = os.path.join(
             _REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates"
         )
-        assert mash_cv._load_templates(shared_templates, key_prefix="shared")["ok"] is True
-        result = mash_cv._load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
+        assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
+        result = cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
         assert result["ok"] is True
         img = cv2.imread(
             os.path.join(
@@ -548,7 +545,7 @@ class TestFindCommandCards:
         )
         assert img is not None, "battle_command_cn_merlin_buff.png fixture missing"
 
-        result = mash_cv._find_command_cards(
+        result = mash_cv._find_command_cards(cv_session.store,
             img,
             list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS),
             [37, 150, 309],
@@ -566,19 +563,19 @@ class TestFindCommandCards:
         or not os.path.isdir(_PROD_SERVANTS_DIR),
         reason="production CN templates or servants assets dir not available",
     )
-    def test_reads_cn_command_card_crit_chances(self):
+    def test_reads_cn_command_card_crit_chances(self, cv_session):
         shared_templates = os.path.join(
             _REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates"
         )
-        assert mash_cv._load_templates(shared_templates, key_prefix="shared")["ok"] is True
-        result = mash_cv._load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
+        assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
+        result = cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
         assert result["ok"] is True
         img = cv2.imread(
             os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_crit.jpg")
         )
         assert img is not None, "battle_command_cn_crit.jpg fixture missing"
 
-        result = mash_cv._find_command_cards(
+        result = mash_cv._find_command_cards(cv_session.store,
             img,
             list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS),
             [315, 211, 284],
@@ -612,9 +609,9 @@ class TestFindCommandCards:
         reason="production CN templates dir not available",
     )
     @pytest.mark.parametrize("size", [None, (1280, 720), (1600, 896)])
-    def test_reads_cn_command_card_mixed_crit_chances(self, size):
-        self._load()
-        result = mash_cv._load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
+    def test_reads_cn_command_card_mixed_crit_chances(self, cv_session, size):
+        self._load(cv_session)
+        result = cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
         assert result["ok"] is True
         img = cv2.imread(
             os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_mixed_crit.png")
@@ -623,7 +620,7 @@ class TestFindCommandCards:
         if size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
-        result = mash_cv._find_command_cards(
+        result = mash_cv._find_command_cards(cv_session.store,
             img,
             list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS),
             [315, 211, 284],
@@ -638,9 +635,9 @@ class TestFindCommandCards:
         reason="production CN templates dir not available",
     )
     @pytest.mark.parametrize("size", [None, (1280, 720), (1600, 904)])
-    def test_reads_cn_command_card_100_crit_chance(self, size):
-        self._load()
-        result = mash_cv._load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
+    def test_reads_cn_command_card_100_crit_chance(self, cv_session, size):
+        self._load(cv_session)
+        result = cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
         assert result["ok"] is True
         img = cv2.imread(
             os.path.join(_TEST_SCREENSHOTS_DIR, "battle_command_cn_100_crit.jpg")
@@ -649,7 +646,7 @@ class TestFindCommandCards:
         if size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
-        result = mash_cv._find_command_cards(
+        result = mash_cv._find_command_cards(cv_session.store,
             img,
             list(mash_cv.DEFAULT_COMMAND_CARD_SLOTS),
             [315, 211, 284],
@@ -668,7 +665,7 @@ class TestFindCommandCards:
             reads_empty = cards[empty_idx]["critDigitReads"]
             assert all(not r["kept"] for r in reads_empty), reads_empty
 
-    def test_face_template_caching(self, tmp_path):
+    def test_face_template_caching(self, cv_session, tmp_path):
         # Build a minimal assets dir with a synthetic 256x256 face.
         sid = 12345
         folder = tmp_path / str(sid)
@@ -679,8 +676,8 @@ class TestFindCommandCards:
         # First load goes through cv2.imread; second hits the cache.
         from mash_cv import cv as _cv_module
         path = str(folder / "card_servant_1.png")
-        a = _cv_module._load_face_template(path, 64)
-        b = _cv_module._load_face_template(path, 64)
+        a = _cv_module._load_face_template(cv_session.store, path, 64)
+        b = _cv_module._load_face_template(cv_session.store, path, 64)
         assert a is b
         # Templates are cropped to the top FACE_CROP_REL_H of the source
         # before being resized to target_w (preserving crop aspect ratio),
@@ -689,7 +686,7 @@ class TestFindCommandCards:
         assert a.shape == (expected_h, 64)
 
         # Different target_w = different cache entry.
-        c = _cv_module._load_face_template(path, 80)
+        c = _cv_module._load_face_template(cv_session.store, path, 80)
         assert c is not a
         expected_h2 = max(1, int(round(80 * _cv_module.FACE_CROP_REL_H)))
         assert c.shape == (expected_h2, 80)

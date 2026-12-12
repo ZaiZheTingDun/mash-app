@@ -109,7 +109,7 @@ def test_session_configuration_and_reload(tmp_path):
     assert replies[13]["ok"] and replies[13]["id"] == 13
 
 
-def test_release_ocr_keeps_frame_and_templates(monkeypatch):
+def test_release_ocr_keeps_frame_and_templates(cv_session, monkeypatch):
     from mash_cv import cv
 
     frame = np.ones((4, 4, 3), np.uint8)
@@ -118,12 +118,12 @@ def test_release_ocr_keeps_frame_and_templates(monkeypatch):
         def wait_for_frame(self, timeout):
             return frame
 
-    monkeypatch.setattr(cv, "stream", Stream())
-    monkeypatch.setitem(cv.templates, "example", frame)
-    first = cv._get_ocr()
-    assert cv._get_ocr() is first
-    assert cv._release_ocr()["released"]
-    assert cv._load_frame({})[0] is frame
-    assert cv._get_template("example") is frame
-    assert cv._get_ocr() is not first
-    cv._release_ocr()
+    monkeypatch.setattr(cv_session.frames, "stream", Stream())
+    monkeypatch.setitem(cv_session.store.templates, "example", frame)
+    first = cv_session.ocr_service.get_ocr()
+    assert cv_session.ocr_service.get_ocr() is first
+    assert cv_session.ocr_service.release_ocr()["released"]
+    assert cv_session.frames.load_frame({})[0] is frame
+    assert cv_session.store.get_template("example") is frame
+    assert cv_session.ocr_service.get_ocr() is not first
+    cv_session.ocr_service.release_ocr()

@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
-import mash_cv
+from mash_cv import cv as mash_cv
 from mash_cv import cv as cv_module
 
 
@@ -17,24 +17,24 @@ CONFIRMATION_ELEMENT = "dialog_grand_summon_friends_point_confirmation"
 
 
 @pytest.fixture(autouse=True)
-def _clear_cv_template_state():
+def _clear_cv_template_state(cv_session):
     """Keep production config/template mutations isolated from other modules."""
-    mash_cv.templates.clear()
-    mash_cv._set_config({"screens": {}})
-    cv_module.static_template_keys.clear()
-    cv_module.template_dirs.clear()
-    cv_module.templates_dir = None
+    cv_session.store.templates.clear()
+    cv_session.settings.config = ({"screens": {}})
+    cv_session.store.static_template_keys.clear()
+    cv_session.store.template_dirs.clear()
+    cv_session.store.templates_dir = None
     yield
-    mash_cv.templates.clear()
-    mash_cv._set_config({"screens": {}})
-    cv_module.static_template_keys.clear()
-    cv_module.template_dirs.clear()
-    cv_module.templates_dir = None
+    cv_session.store.templates.clear()
+    cv_session.settings.config = ({"screens": {}})
+    cv_session.store.static_template_keys.clear()
+    cv_session.store.template_dirs.clear()
+    cv_session.store.templates_dir = None
 
 
-def _load_cn_resources():
-    assert mash_cv._load_templates(str(CN_RESOURCES / "templates"))["ok"]
-    assert mash_cv._load_config(str(CN_RESOURCES / "cv.json"))["ok"]
+def _load_cn_resources(cv_session):
+    assert cv_session.store.load_templates(str(CN_RESOURCES / "templates"))["ok"]
+    assert cv_session.settings.load_config(str(CN_RESOURCES / "cv.json"))["ok"]
 
 
 def _fill_normalized_rect(image, rect, value=0):
@@ -50,7 +50,7 @@ def _fill_normalized_rect(image, rect, value=0):
 @pytest.mark.parametrize(
     "change", ["balance_and_date", "other_banner", "other_title", "covered"]
 )
-def test_task_home_reference_matches_identity_not_dynamic_fields(tmp_path, scale, change):
+def test_task_home_reference_matches_identity_not_dynamic_fields(cv_session, tmp_path, scale, change):
     source = FIXTURES / "home_limited.png"
     frame = cv2.imread(str(source))
     assert frame is not None
@@ -72,7 +72,7 @@ def test_task_home_reference_matches_identity_not_dynamic_fields(tmp_path, scale
 
     matches = []
     for x, y, w, h in regions:
-        result = cv_module._handle_find_region_command(
+        result = cv_module._handle_find_region_command(cv_session.frames, cv_session.store,
             {
                 "imagePath": str(image),
                 "templatePath": str(reference),
@@ -116,12 +116,12 @@ def test_task_home_reference_matches_identity_not_dynamic_fields(tmp_path, scale
         ),
     ],
 )
-def test_friend_point_summon_elements_use_padded_roi_across_resolutions(
+def test_friend_point_summon_elements_use_padded_roi_across_resolutions(cv_session,
     element, raw_roi, padded_roi
 ):
-    _load_cn_resources()
+    _load_cn_resources(cv_session)
     spec = cv_module._find_named_target(
-        cv_module.config["screens"]["FriendPointSummon"],
+        cv_session.settings.config["screens"]["FriendPointSummon"],
         element,
     )
     assert spec is not None
@@ -133,7 +133,7 @@ def test_friend_point_summon_elements_use_padded_roi_across_resolutions(
     }
     assert spec["templateReferenceWidth"] == 1920
 
-    template = cv_module._get_template(spec["template"])
+    template = cv_session.store.get_template(spec["template"])
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     x = round(raw_roi[0] * 1920)
     y = round(raw_roi[1] * 1080)
@@ -145,7 +145,7 @@ def test_friend_point_summon_elements_use_padded_roi_across_resolutions(
         cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA),
         cv2.resize(frame, (1600, 896), interpolation=cv2.INTER_AREA),
     ):
-        result = cv_module._find_element_by_name(
+        result = cv_module._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
             candidate,
             "FriendPointSummon",
             element,
@@ -156,9 +156,9 @@ def test_friend_point_summon_elements_use_padded_roi_across_resolutions(
 @pytest.mark.parametrize("variant", ["limited", "regular"])
 @pytest.mark.parametrize("scale", [1.0, 5 / 6, 2 / 3])
 @pytest.mark.parametrize("remove_text", [False, True])
-def test_friend_point_confirmation_uses_auto_burn_button(variant, scale, remove_text):
+def test_friend_point_confirmation_uses_auto_burn_button(cv_session, variant, scale, remove_text):
     """Production config identifies full dialogs without depending on changing text."""
-    _load_cn_resources()
+    _load_cn_resources(cv_session)
     frame = cv2.imread(str(FIXTURES / f"confirmation_{variant}.png"))
     assert frame is not None
     assert frame.shape[:2] == (1080, 1920)
@@ -171,7 +171,7 @@ def test_friend_point_confirmation_uses_auto_burn_button(variant, scale, remove_
         (round(1920 * scale), round(1080 * scale)),
         interpolation=cv2.INTER_AREA,
     )
-    result = cv_module._find_element_by_name(
+    result = cv_module._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         candidate, "FriendPointSummon", CONFIRMATION_ELEMENT
     )
     assert result["found"], (variant, scale, remove_text, result)
@@ -183,7 +183,7 @@ def test_friend_point_confirmation_uses_auto_burn_button(variant, scale, remove_
         (round(1920 * scale), round(1080 * scale)),
         interpolation=cv2.INTER_AREA,
     )
-    result = cv_module._find_element_by_name(
+    result = cv_module._find_element_by_name(cv_session.ocr_service, cv_session.settings, cv_session.store,
         candidate, "FriendPointSummon", CONFIRMATION_ELEMENT
     )
     assert not result["found"], (variant, scale, result)
