@@ -1,6 +1,6 @@
 import type { Preview } from "@storybook/react-vite";
-import { APP_FONT_SCALES, isAppColorTheme } from "../src/types/theme";
-import { MashPreview } from "./MashPreview";
+import { APP_FONT_SCALES, isAppColorTheme, isAppFontScale } from "../src/types/theme";
+import { MashTheme } from "../src/components/common/MashTheme";
 import { resetPreviewSettings } from "./tauri";
 import "../src/styles/index.css";
 import "./preview.css";
@@ -38,15 +38,21 @@ const preview: Preview = {
   },
   initialGlobals: { appearance: "light", palette: "violet", fontScale: "100" },
   decorators: [
-    (Story, { globals }) => (
-      <MashPreview
-        appearance={globals.appearance === "dark" ? "dark" : "light"}
-        palette={isAppColorTheme(globals.palette) ? globals.palette : "violet"}
-        fontScale={fontSizes.includes(String(globals.fontScale)) ? String(globals.fontScale) : "100"}
-      >
-        <Story />
-      </MashPreview>
-    ),
+    (Story, { globals }) => {
+      const appearance = globals.appearance === "dark" ? "dark" : "light";
+      const scale = Number(globals.fontScale);
+      return (
+        <MashTheme
+          appearance={appearance}
+          palette={isAppColorTheme(globals.palette) ? globals.palette : "violet"}
+          fontScale={isAppFontScale(scale) ? scale : 100}
+        >
+          <div className="app-root mash-preview" data-theme={appearance}>
+            <div className="mash-preview-content"><Story /></div>
+          </div>
+        </MashTheme>
+      );
+    },
   ],
   parameters: {
     layout: "fullscreen",

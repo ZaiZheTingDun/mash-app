@@ -1,19 +1,19 @@
 import { useLayoutEffect, type ReactNode } from "react";
 import { Theme } from "@radix-ui/themes";
-import type { AppColorTheme, AppTheme } from "../src/types/theme";
+import type { AppColorTheme, AppFontScale, AppTheme } from "../../types/theme";
 
-export function MashPreview({ appearance, palette, fontScale, children }: {
+export function MashTheme({ appearance, palette, fontScale, children }: {
   appearance: AppTheme;
-  palette: AppColorTheme;
-  fontScale: string;
+  palette?: AppColorTheme;
+  fontScale?: AppFontScale;
   children: ReactNode;
 }) {
-  // Root tokens and Radix portals live outside the story's React subtree.
+  // Root tokens and Radix portals live outside the application shell.
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = appearance;
-    root.dataset.colorTheme = palette;
-    root.style.setProperty("--mash-font-scale", String(Number(fontScale) / 100));
+    if (palette) root.dataset.colorTheme = palette;
+    if (fontScale !== undefined) root.style.setProperty("--mash-font-scale", String(fontScale / 100));
     return () => {
       delete root.dataset.theme;
       delete root.dataset.colorTheme;
@@ -24,9 +24,7 @@ export function MashPreview({ appearance, palette, fontScale, children }: {
   return (
     <Theme appearance={appearance} accentColor="blue" data-color-theme={palette}
       grayColor="slate" panelBackground="translucent" radius="medium">
-      <div className="app-root mash-preview" data-theme={appearance}>
-        <div className="mash-preview-content">{children}</div>
-      </div>
+      {children}
     </Theme>
   );
 }

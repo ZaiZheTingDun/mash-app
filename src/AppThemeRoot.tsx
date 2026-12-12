@@ -1,5 +1,5 @@
 import React from "react";
-import { Theme } from "@radix-ui/themes";
+import { MashTheme } from "./components/common/MashTheme";
 import App from "./App";
 import { WindowTitlebar } from "./features/window/WindowTitlebar";
 import { AppFontScaleContext, useAppFontScale } from "./features/settings/useAppFontScale";
@@ -92,14 +92,6 @@ export function AppThemeRoot({ isDebugCanvas }: AppThemeRootProps) {
   }, []);
 
   React.useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
-
-  React.useEffect(() => {
-    if (colorTheme) document.documentElement.dataset.colorTheme = colorTheme;
-  }, [colorTheme]);
-
-  React.useEffect(() => {
     const media = window.matchMedia?.("(prefers-color-scheme: dark)");
     if (!media) return;
     const handleSystemThemeChange = () => {
@@ -143,14 +135,7 @@ export function AppThemeRoot({ isDebugCanvas }: AppThemeRootProps) {
   }, [isDebugCanvas]);
 
   return (
-    <Theme
-      appearance={theme}
-      accentColor="blue"
-      data-color-theme={colorTheme}
-      grayColor="slate"
-      panelBackground="translucent"
-      radius="medium"
-    >
+    <MashTheme appearance={theme} palette={colorTheme} fontScale={fontScale.value}>
       {isDebugCanvas ? (
         <React.Suspense fallback={null}>
           <DebugCanvasWindow />
@@ -176,6 +161,6 @@ export function AppThemeRoot({ isDebugCanvas }: AppThemeRootProps) {
           </AppFontScaleContext.Provider>
         </div>
       )}
-    </Theme>
+    </MashTheme>
   );
 }

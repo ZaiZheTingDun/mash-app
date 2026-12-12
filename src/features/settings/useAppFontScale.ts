@@ -1,4 +1,4 @@
-import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import { invoke, listen, type UnlistenFn } from "../../tauri";
 import { isAppFontScale, type AppFontScale } from "../../types/theme";
 
@@ -58,14 +58,6 @@ export function useAppFontScale(isDebugCanvas: boolean) {
       unlisten?.();
     };
   }, [isDebugCanvas, request]);
-
-  useLayoutEffect(() => {
-    if (value === undefined) return;
-    // Radix portals sit outside the window shell, so scale the document tokens once.
-    const style = document.documentElement.style;
-    style.setProperty("--mash-font-scale", String(value / 100));
-    return () => { style.removeProperty("--mash-font-scale"); };
-  }, [value]);
 
   return { value, pending, error, request };
 }

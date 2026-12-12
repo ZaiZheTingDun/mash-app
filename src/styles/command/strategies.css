@@ -2,7 +2,7 @@
 
 .command-workspace .battle-section-heading .rt-Text {
   font-size: var(--mash-text-caption-size);
-  line-height: calc(16.5px * var(--mash-font-scale));
+  line-height: var(--mash-leading-normal);
 }
 
 .command-workspace .battle-section-heading > .rt-Flex {

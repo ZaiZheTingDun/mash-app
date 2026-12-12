@@ -131,7 +131,7 @@
 .formation-slot-number {
   font-size: var(--mash-font-size-15);
   font-weight: var(--mash-weight-regular);
-  line-height: calc(22.5px * var(--mash-font-scale));
+  line-height: var(--mash-leading-normal);
   flex: 0 0 19.5px;
   color: var(--gray-12);
 }

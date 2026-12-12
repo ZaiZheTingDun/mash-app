@@ -157,14 +157,18 @@
   margin-bottom: 34.5px;
 }
 
+.command-scene-controls strong,
+.command-phase-header strong {
+  font-size: var(--mash-font-size-18);
+  font-weight: var(--mash-weight-bold);
+  line-height: var(--mash-leading-normal);
+}
+
 .command-scene-controls strong {
   box-sizing: border-box;
   min-width: 30px;
   white-space: nowrap;
   padding-right: var(--mash-space-4);
-  font-size: var(--mash-font-size-18);
-  font-weight: var(--mash-weight-bold);
-  line-height: calc(27px * var(--mash-font-scale));
 }
 
 .command-scene-controls > span {
@@ -317,12 +321,9 @@
 .command-phase-header strong {
   align-self: flex-start;
   margin-top: 1.5px;
-  font-size: var(--mash-font-size-18);
-  font-weight: var(--mash-weight-bold);
   width: 36px;
   border-right: 0;
   flex: 0 0 36px;
-  line-height: calc(27px * var(--mash-font-scale));
   position: relative;
 }
 
