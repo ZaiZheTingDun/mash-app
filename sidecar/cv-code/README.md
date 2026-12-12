@@ -71,7 +71,7 @@ Outputs JSON with `found`, `score`, the normalized center `x` / `y`, matched `re
 poetry -P ../cv-runtime run pytest
 ```
 
-For focused runs, pass a test path such as `tests/test_cv.py`. Keep fixtures under `tests/test_data/`; routine tests need no ADB device or running stream. Tests of packaged runtimes additionally require the built artifacts.
+For focused runs, pass a test path such as `tests/test_cv_cards.py tests/test_integration.py`. Keep fixtures under `tests/test_data/`; routine tests need no ADB device or running stream. Tests of packaged runtimes additionally require the built artifacts.
 
 New template probes should include a 1920×1080 downscaled fixture to check resolution independence. See [sidecar conventions](AGENTS.md).
 

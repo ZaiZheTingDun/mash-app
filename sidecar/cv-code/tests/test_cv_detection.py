@@ -1,0 +1,1161 @@
+import json
+import os
+from pathlib import Path
+import cv2
+import numpy as np
+import pytest
+import mash_cv
+from mash_cv.cv import TemplateLoadError
+from .cv_helpers import (
+    _gradient_patch,
+    _make_bgr_image,
+    _save_image,
+)
+
+pytestmark = pytest.mark.usefixtures("clean_cv")
+
+
+def _load_friend_request_assets():
+    resources = Path(__file__).resolve().parents[3] / "src-tauri/resources/servers"
+    mash_cv._load_templates(str(resources / "shared/templates"), key_prefix="shared")
+    mash_cv._load_templates(str(resources / "cn/templates"), append=True)
+    mash_cv._load_config(str(resources / "shared/cv.json"))
+    mash_cv._load_config(str(resources / "cn/cv.json"), merge=True)
+
+
+@pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080), (1280, 720)))
+def test_friend_limit_dialog_is_detected_over_the_friend_request_page(size):
+    _load_friend_request_assets()
+    from mash_cv import cv as cv_module
+    fixture = Path(__file__).with_name("test_data") / "screenshots/battle_result_friend_limit_cn.png"
+    image = cv2.imread(str(fixture))
+    assert image is not None
+    # Only the three relevant regions of the real capture are retained; player data is omitted.
+    image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+
+    assert cv_module._detect_screen(image)["screen"] == "BattleResultFriendRequest"
+    limit = cv_module._find_element_by_name(image, "BattleResultFriendRequest", "friend_limit_reached")
+    close = cv_module._find_element_by_name(image, "BattleResultFriendRequest", "friend_limit_close")
+    assert limit["found"]
+    assert close["found"]
+    assert close["x"] == pytest.approx(0.5, abs=0.01)
+    assert close["y"] == pytest.approx(0.78, abs=0.01)
+
+
+@pytest.mark.parametrize("filename", (
+    "battle_result_friend_request.png",
+    "battle_result_exp_level_up_cn.png",
+    "battle_result_bond_level_up_cn_level_6.png",
+))
+def test_friend_limit_probe_does_not_match_other_result_pages(filename):
+    _load_friend_request_assets()
+    from mash_cv import cv as cv_module
+    fixture = Path(__file__).with_name("test_data") / "screenshots" / filename
+    image = cv2.imread(str(fixture))
+    assert image is not None
+    assert not cv_module._find_element_by_name(
+        image, "BattleResultFriendRequest", "friend_limit_reached"
+    )["found"]
+
+
+def test_friend_limit_message_and_close_button_are_independent_probes():
+    _load_friend_request_assets()
+    from mash_cv import cv as cv_module
+    fixture = Path(__file__).with_name("test_data") / "screenshots/battle_result_friend_limit_cn.png"
+    image = cv2.imread(str(fixture))
+    assert image is not None
+    without_close = image.copy()
+    without_close[777:908, 729:1191] = 0
+    assert cv_module._find_element_by_name(
+        without_close, "BattleResultFriendRequest", "friend_limit_reached"
+    )["found"]
+    assert not cv_module._find_element_by_name(
+        without_close, "BattleResultFriendRequest", "friend_limit_close"
+    )["found"]
+    without_limit = image.copy()
+    without_limit[464:551, 768:1152] = 0
+    assert not cv_module._find_element_by_name(
+        without_limit, "BattleResultFriendRequest", "friend_limit_reached"
+    )["found"]
+    assert cv_module._find_element_by_name(
+        without_limit, "BattleResultFriendRequest", "friend_limit_close"
+    )["found"]
+
+
+def test_five_star_ce_drop_template_hits_expected_loot_cells():
+    test_data_dir = Path(__file__).with_name("test_data")
+    cases = [
+        (
+            test_data_dir / "screenshots" / "five_star_ce_drop_one_cell.jpg",
+            [(0, 1)],
+        ),
+    ]
+    template_path = test_data_dir / "templates" / "stars_5.png"
+    tmpl = cv2.imread(str(template_path), cv2.IMREAD_GRAYSCALE)
+    assert tmpl is not None
+
+    tmpl = cv2.resize(tmpl, (88, 20), interpolation=cv2.INTER_AREA)
+    cell_w, cell_h = 177, 194
+    x0, y0 = 232, 131
+    x_gaps = [29, 29, 30, 29, 29, 29]
+    row_gap = 19
+    search = {"x": 0.435, "y": 0.737, "w": 0.548, "h": 0.160}
+    cols = [x0]
+    for gap in x_gaps:
+        cols.append(cols[-1] + cell_w + gap)
+
+    for screenshot_path, expected_hits in cases:
+        img = cv2.imread(str(screenshot_path), cv2.IMREAD_COLOR)
+        assert img is not None
+
+        hits: list[tuple[int, int]] = []
+        for row in range(2):
+            cell_y = y0 + row * (cell_h + row_gap)
+            for col, cell_x in enumerate(cols):
+                region = {
+                    "x": (cell_x + cell_w * search["x"]) / 1920,
+                    "y": (cell_y + cell_h * search["y"]) / 1080,
+                    "w": cell_w * search["w"] / 1920,
+                    "h": cell_h * search["h"] / 1080,
+                }
+                match = mash_cv._match_template_region(img, tmpl, region, 0.55)
+                if match["found"]:
+                    hits.append((row, col))
+
+        assert hits == expected_hits
+
+
+class TestDetectScreen:
+    @pytest.mark.parametrize("detect", [
+        {"template": "missing"},
+        {"templates": ["missing"]},
+        {"templateOptions": [{"template": "missing"}]},
+        {"requiredTemplates": [{"template": "missing"}]},
+    ])
+    def test_runtime_detection_reports_missing_template(self, detect):
+        mash_cv._set_config({"screens": {"Battle": {"detect": detect}}})
+        with pytest.raises(TemplateLoadError) as caught:
+            mash_cv._detect_screen(_make_bgr_image(200, 200), ["Battle"])
+        assert caught.value.response["errorCode"] == "template_load_failed"
+        assert caught.value.response["templateKey"] == "missing"
+
+    def test_runtime_detection_ignores_other_workflows(self):
+        patch = _gradient_patch(20)
+        mash_cv.templates["battle"] = patch
+        image = _make_bgr_image(200, 200)
+        image[10:30, 10:30] = cv2.merge([patch, patch, patch])
+        mash_cv._set_config({"screens": {
+            "Main": {"detect": {"template": "missing"}},
+            "Battle": {"detect": {"template": "battle"}},
+        }})
+        result = mash_cv._detect_screen(image, ["Battle"])
+        assert result["screen"] == "Battle"
+        assert "error" not in result
+
+    def test_unknown_when_config_empty(self):
+        img = _make_bgr_image(200, 200)
+        assert mash_cv._detect_screen(img) == {"screen": "Unknown", "score": 0.0}
+
+    def test_missing_template_raises_loading_error(self):
+        mash_cv._set_config({
+            "screens": {
+                "Foo": {
+                    "detect": {
+                        "template": "missing_template",
+                        "region": {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
+                        "threshold": 0.5,
+                    }
+                }
+            }
+        })
+        img = _make_bgr_image(200, 200)
+        with pytest.raises(TemplateLoadError, match="missing_template"):
+            mash_cv._detect_screen(img)
+
+    def test_picks_matching_screen(self):
+        patch = _gradient_patch(20)
+        patch_3ch = cv2.merge([patch, patch, patch])
+        img = _make_bgr_image(200, 200, bgr=(200, 200, 200))
+        img[10:30, 10:30] = patch_3ch
+
+        mash_cv.templates["tmpl_foo"] = patch.copy()
+        mash_cv._set_config({
+            "screens": {
+                "Foo": {
+                    "detect": {
+                        "template": "tmpl_foo",
+                        "region": {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
+                        "threshold": 0.8,
+                    }
+                }
+            }
+        })
+        result = mash_cv._detect_screen(img)
+        assert result["screen"] == "Foo"
+        assert result["score"] >= 0.8
+
+    def test_best_score_wins(self):
+        """When multiple screens match, the one with the highest score wins."""
+        patch = _gradient_patch(20)
+        patch_3ch = cv2.merge([patch, patch, patch])
+        img = _make_bgr_image(200, 200, bgr=(200, 200, 200))
+        img[10:30, 10:30] = patch_3ch
+
+        noisy_patch = patch.copy()
+        noisy_patch[0, 0] = 250
+
+        mash_cv.templates["exact"] = patch.copy()
+        mash_cv.templates["noisy"] = noisy_patch
+        mash_cv._set_config({
+            "screens": {
+                "Noisy": {
+                    "detect": {
+                        "template": "noisy",
+                        "region": {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
+                        "threshold": 0.5,
+                    }
+                },
+                "Exact": {
+                    "detect": {
+                        "template": "exact",
+                        "region": {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
+                        "threshold": 0.5,
+                    }
+                },
+            }
+        })
+        result = mash_cv._detect_screen(img)
+        assert result["screen"] == "Exact"
+
+    def test_priority_wins_over_higher_score(self):
+        """Higher-priority screens should win once their own threshold
+        passes, even if a lower-priority template scores slightly higher.
+
+        This covers FGO's attack-card page: the BATTLE label remains
+        visible and can score higher than the card-page speed button, but
+        the runner must dispatch the frame to ``Screen::Attack``.
+        """
+        exact = _gradient_patch(20)
+        weaker = exact.copy()
+        weaker[0, 0] = 250
+        img = _make_bgr_image(200, 200, bgr=(200, 200, 200))
+        img[10:30, 10:30] = cv2.merge([exact, exact, exact])
+
+        mash_cv.templates["battle"] = exact.copy()
+        mash_cv.templates["attack"] = weaker
+        mash_cv._set_config({
+            "screens": {
+                "Battle": {
+                    "detect": {
+                        "template": "battle",
+                        "region": {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
+                        "threshold": 0.5,
+                    }
+                },
+                "Attack": {
+                    "detect": {
+                        "template": "attack",
+                        "region": {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
+                        "threshold": 0.5,
+                        "priority": 10,
+                    }
+                },
+            }
+        })
+
+        result = mash_cv._detect_screen(img)
+        assert result["screen"] == "Attack"
+
+    def test_cn_speed_one_card_screen_detects_as_attack(self):
+        repo_root = Path(__file__).resolve().parents[3]
+        templates_dir = repo_root / "src-tauri/resources/servers/cn/templates"
+        cv_json = repo_root / "src-tauri/resources/servers/cn/cv.json"
+        screenshot = (
+            Path(__file__).parent
+            / "test_data/screenshots/battle_speed_1_cn.png"
+        )
+
+        mash_cv._load_templates(str(templates_dir))
+        mash_cv._load_config(str(cv_json))
+        img = cv2.imread(str(screenshot))
+        assert img is not None
+
+        for frame in (
+            img,
+            cv2.resize(img, (2560, 1440), interpolation=cv2.INTER_CUBIC),
+        ):
+            result = mash_cv._detect_screen(frame, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
+            assert result["screen"] == "Attack"
+            assert result["score"] >= 0.30
+
+    def test_battle_speed_templates_probe_level_two_before_level_one(self):
+        screenshots = Path(__file__).parent / "test_data/screenshots"
+        speed_one = cv2.imread(str(screenshots / "battle_speed_1_cn.png"))
+        speed_two = cv2.imread(str(screenshots / "battle_command.png"))
+        assert speed_one is not None
+        assert speed_two is not None
+
+        repo_root = Path(__file__).resolve().parents[3]
+        cn_resources = repo_root / "src-tauri/resources/servers/cn"
+        mash_cv._load_templates(str(cn_resources / "templates"))
+        mash_cv._load_config(str(cn_resources / "cv.json"))
+        assert not mash_cv._find_element_by_name(
+            speed_one, "Attack", "battle_speed_2"
+        )["found"]
+        assert mash_cv._find_element_by_name(
+            speed_one, "Attack", "battle_speed_1"
+        )["found"]
+
+        jp_resources = repo_root / "src-tauri/resources/servers/jp"
+        mash_cv._load_templates(str(jp_resources / "templates"))
+        mash_cv._load_config(str(jp_resources / "cv.json"))
+        assert mash_cv._find_element_by_name(
+            speed_two, "Attack", "battle_speed_2"
+        )["found"]
+        assert mash_cv._detect_screen(speed_two)["screen"] == "Attack"
+
+    @pytest.mark.parametrize(
+        ("server", "screenshot_name", "level", "optimal_scale"),
+        [
+            ("cn", "battle_speed_1_cn.png", 1, 1.82),
+            ("jp", "battle_command.png", 2, 1.86),
+        ],
+    )
+    def test_battle_speed_template_scale_is_best_across_resolutions(
+        self, server, screenshot_name, level, optimal_scale
+    ):
+        from mash_cv import cv as cv_module
+
+        repo_root = Path(__file__).resolve().parents[3]
+        resources = repo_root / "src-tauri/resources/servers" / server
+        mash_cv._load_templates(str(resources / "templates"))
+        key = f"battle/button_battle_speed_{level}"
+        template = mash_cv.templates[key]
+        region = (
+            {"x": 0.873, "y": 0.056, "w": 0.026, "h": 0.060}
+            if level == 1
+            else {"x": 0.862, "y": 0.056, "w": 0.050, "h": 0.060}
+        )
+        screenshot = Path(__file__).parent / "test_data/screenshots" / screenshot_name
+        original = cv2.imread(str(screenshot))
+        assert original is not None
+        alternate_size = (2560, 1440) if original.shape[1] == 1920 else (1920, 1080)
+        interpolation = cv2.INTER_CUBIC if alternate_size[0] > original.shape[1] else cv2.INTER_AREA
+        alternate = cv2.resize(original, alternate_size, interpolation=interpolation)
+
+        candidate_scales = [1.0, 1.5, 1.7, 1.8, optimal_scale, 1.9, 2.0]
+        minimum_scores = {}
+        for scale in candidate_scales:
+            minimum_scores[scale] = min(
+                cv_module._score_template_region(
+                    frame,
+                    template,
+                    region,
+                    0.0,
+                    key,
+                    template_scale=scale,
+                )["score"]
+                for frame in (original, alternate)
+            )
+
+        assert max(minimum_scores, key=minimum_scores.get) == optimal_scale
+        assert minimum_scores[optimal_scale] >= 0.97
+
+    def test_templates_list_takes_best_variant(self):
+        """A screen carrying multiple variant templates should match when
+        *any* variant is present in the frame, and the reported score
+        should be the best-matching variant's score.
+
+        Mirrors the production layout where ``BattleResultFriendRequest``
+        on CN ships both a light-background and a dark-background skin
+        of the friend-request prompt under the same screen name."""
+        patch = _gradient_patch(20)
+        patch_3ch = cv2.merge([patch, patch, patch])
+        img = _make_bgr_image(200, 200, bgr=(200, 200, 200))
+        img[10:30, 10:30] = patch_3ch
+
+        # ``light`` doesn't appear in ``img``; ``dark`` does. The detector
+        # should still flag the screen because ``dark`` is a variant of
+        # the same screen.
+        light_only = _gradient_patch(20)
+        light_only[:] = 0  # solid black, won't correlate with the patch
+        mash_cv.templates["light"] = light_only
+        mash_cv.templates["dark"] = patch.copy()
+        mash_cv._set_config({
+            "screens": {
+                "FriendRequest": {
+                    "detect": {
+                        "templates": ["light", "dark"],
+                        "region": {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
+                        "threshold": 0.8,
+                    }
+                }
+            }
+        })
+        result = mash_cv._detect_screen(img)
+        assert result["screen"] == "FriendRequest"
+        assert result["score"] >= 0.8
+
+    def test_templates_list_skips_when_no_variant_matches(self):
+        """If none of the listed variants are in the frame, the screen
+        must stay Unknown — variants are alternatives, not 'either-or-also'."""
+        # The frame contains a horizontal gradient; the variant templates
+        # are inverted / vertical gradients, both with non-trivial
+        # variance but anti-correlated with the patch in the frame.
+        horizontal = _gradient_patch(20)
+        vertical = horizontal.T.copy()
+        inverted = (255 - horizontal).copy()
+        mash_cv.templates["light"] = vertical
+        mash_cv.templates["dark"] = inverted
+
+        patch_3ch = cv2.merge([horizontal, horizontal, horizontal])
+        img = _make_bgr_image(200, 200, bgr=(200, 200, 200))
+        img[10:30, 10:30] = patch_3ch
+
+        mash_cv._set_config({
+            "screens": {
+                "FriendRequest": {
+                    "detect": {
+                        "templates": ["light", "dark"],
+                        "region": {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
+                        "threshold": 0.95,
+                    }
+                }
+            }
+        })
+        result = mash_cv._detect_screen(img)
+        assert result["screen"] == "Unknown"
+
+    def test_required_templates_all_must_match(self):
+        """requiredTemplates are an AND condition for a single screen."""
+        first = _gradient_patch(20)
+        second = _gradient_patch(12)
+        second = (255 - second).copy()
+        img = _make_bgr_image(200, 200, bgr=(200, 200, 200))
+        img[10:30, 10:30] = cv2.merge([first, first, first])
+        img[80:92, 120:132] = cv2.merge([second, second, second])
+
+        mash_cv.templates["left_anchor"] = first.copy()
+        mash_cv.templates["refresh_button"] = second.copy()
+        mash_cv._set_config({
+            "screens": {
+                "SupportSelect": {
+                    "detect": {
+                        "requiredTemplates": [
+                            {
+                                "template": "left_anchor",
+                                "region": {"x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5},
+                                "threshold": 0.8,
+                            },
+                            {
+                                "template": "refresh_button",
+                                "region": {"x": 0.5, "y": 0.3, "w": 0.4, "h": 0.4},
+                                "threshold": 0.8,
+                            },
+                        ]
+                    }
+                }
+            }
+        })
+
+        result = mash_cv._detect_screen(img)
+        assert result["screen"] == "SupportSelect"
+        assert result["score"] >= 0.8
+
+    def test_required_templates_skip_when_any_probe_misses(self):
+        """A partial requiredTemplates match must not identify the screen."""
+        patch = _gradient_patch(20)
+        missing = (255 - patch).copy()
+        img = _make_bgr_image(200, 200, bgr=(200, 200, 200))
+        img[10:30, 10:30] = cv2.merge([patch, patch, patch])
+
+        mash_cv.templates["left_anchor"] = patch.copy()
+        mash_cv.templates["refresh_button"] = missing
+        mash_cv._set_config({
+            "screens": {
+                "SupportSelect": {
+                    "detect": {
+                        "requiredTemplates": [
+                            {
+                                "template": "left_anchor",
+                                "region": {"x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5},
+                                "threshold": 0.8,
+                            },
+                            {
+                                "template": "refresh_button",
+                                "region": {"x": 0.5, "y": 0.5, "w": 0.5, "h": 0.5},
+                                "threshold": 0.8,
+                            },
+                        ]
+                    }
+                }
+            }
+        })
+
+        result = mash_cv._detect_screen(img)
+        assert result["screen"] == "Unknown"
+
+    def test_templates_list_falls_back_to_legacy_template_key(self):
+        """``template`` (singular) keeps working when ``templates`` is
+        absent — the new schema is purely additive."""
+        patch = _gradient_patch(20)
+        patch_3ch = cv2.merge([patch, patch, patch])
+        img = _make_bgr_image(200, 200, bgr=(200, 200, 200))
+        img[10:30, 10:30] = patch_3ch
+
+        mash_cv.templates["legacy"] = patch.copy()
+        mash_cv._set_config({
+            "screens": {
+                "Legacy": {
+                    "detect": {
+                        "template": "legacy",
+                        "region": {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
+                        "threshold": 0.8,
+                    }
+                }
+            }
+        })
+        result = mash_cv._detect_screen(img)
+        assert result["screen"] == "Legacy"
+        assert result["score"] >= 0.8
+
+    def test_load_templates_can_append_with_key_prefix(self, tmp_path):
+        shared_dir = tmp_path / "shared"
+        server_dir = tmp_path / "server"
+        shared_dir.mkdir()
+        server_dir.mkdir()
+
+        shared_patch = _gradient_patch(20)
+        server_patch = (255 - shared_patch).copy()
+        _save_image(shared_patch, str(shared_dir / "screen_support_select.png"))
+        _save_image(server_patch, str(server_dir / "screen_support_select.png"))
+
+        result = mash_cv._load_templates(str(shared_dir), key_prefix="shared")
+        assert result["ok"] is True
+        assert "shared/screen_support_select" in mash_cv.templates
+
+        result = mash_cv._load_templates(str(server_dir), append=True)
+        assert result["ok"] is True
+        assert "screen_support_select" in mash_cv.templates
+        assert "shared/screen_support_select" in mash_cv.templates
+        assert not np.array_equal(
+            mash_cv.templates["screen_support_select"],
+            mash_cv.templates["shared/screen_support_select"],
+        )
+
+    def test_load_config_can_merge_shared_and_server_screens(self, tmp_path):
+        shared_path = tmp_path / "shared.json"
+        server_path = tmp_path / "server.json"
+        shared_path.write_text(
+            json.dumps({
+                "screens": {
+                    "SupportSelect": {
+                        "detect": {
+                            "requiredTemplates": [
+                                {
+                                    "template": "shared/screen_support_select",
+                                    "region": {"x": 0, "y": 0, "w": 0.045, "h": 0.233},
+                                    "threshold": 0.75,
+                                }
+                            ]
+                        }
+                    }
+                }
+            }),
+            encoding="utf-8",
+        )
+        server_path.write_text(
+            json.dumps({
+                "screens": {
+                    "SupportSelect": {
+                        "variants": {
+                            "main": {
+                                "elements": {
+                                    "support_scroll_end": {
+                                        "template": "support_scroll_end"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }),
+            encoding="utf-8",
+        )
+
+        assert mash_cv._load_config(str(shared_path))["ok"] is True
+        assert mash_cv._load_config(str(server_path), merge=True)["ok"] is True
+
+        support = mash_cv._get_config()["screens"]["SupportSelect"]
+        assert "requiredTemplates" in support["detect"]
+        assert "variants" in support
+
+    def test_cn_friend_request_dark_template_is_bundled(self):
+        """The dark-skin friend-request template must ship in the CN
+        templates dir and be referenced in cn/cv.json — otherwise the
+        dark prompt slips through and the runner stops tapping skip."""
+        repo_root = os.path.normpath(
+            os.path.join(os.path.dirname(__file__), "..", "..", "..")
+        )
+        cn_templates = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "cn", "templates"
+        )
+        cn_cv_json = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "cn", "cv.json"
+        )
+        if not (os.path.isdir(cn_templates) and os.path.isfile(cn_cv_json)):
+            pytest.skip("CN server resources not available in this checkout")
+
+        light_path = os.path.join(
+            cn_templates, "battle-result/text_battle_result_friend_request.png"
+        )
+        dark_path = os.path.join(
+            cn_templates, "battle-result/text_battle_result_friend_request_dark.png"
+        )
+        assert os.path.isfile(light_path), light_path
+        assert os.path.isfile(dark_path), dark_path
+
+        with open(cn_cv_json, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        detect = cfg["screens"]["BattleResultFriendRequest"]["detect"]
+        keys = detect.get("templates") or [detect.get("template")]
+        assert "battle-result/text_battle_result_friend_request" in keys
+        assert "battle-result/text_battle_result_friend_request_dark" in keys
+
+    @pytest.mark.parametrize("server", ["cn", "jp"])
+    def test_battle_result_bond_level_up_template_is_bundled(self, server):
+        """Bond level-up overlays hide the normal bond label, so each
+        server must ship a separate screen with its own search region."""
+        repo_root = os.path.normpath(
+            os.path.join(os.path.dirname(__file__), "..", "..", "..")
+        )
+        templates_dir = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", server, "templates"
+        )
+        cv_json = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", server, "cv.json"
+        )
+        if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json)):
+            pytest.skip(f"{server} server resources not available in this checkout")
+
+        normal_path = os.path.join(templates_dir, "battle-result/text_battle_result_bond.png")
+        level_up_path = os.path.join(
+            templates_dir, "battle-result/text_battle_result_bond_level_up.png"
+        )
+        assert os.path.isfile(normal_path), normal_path
+        assert os.path.isfile(level_up_path), level_up_path
+
+        with open(cv_json, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        bond_detect = cfg["screens"]["BattleResultBond"]["detect"]
+        bond_keys = bond_detect.get("templates") or [bond_detect.get("template")]
+        assert "battle-result/text_battle_result_bond" in bond_keys
+
+        level_up_detect = cfg["screens"]["BattleResultBondLevelUp"]["detect"]
+        level_up_keys = level_up_detect.get("templates") or [
+            level_up_detect.get("template")
+        ]
+        assert "battle-result/text_battle_result_bond_level_up" in level_up_keys
+        assert level_up_detect["priority"] > 0
+
+    @pytest.mark.parametrize(
+        ("server", "expected_keyword", "expected_name_field", "expected_anchor_threshold"),
+        [
+            ("cn", "从者币", "nameCN", 0.82),
+            ("jp", "サーヴァントコイン", "nameJP", 0.9),
+        ],
+    )
+    def test_battle_result_bond_level_up_read_config_is_bundled(
+        self, server, expected_keyword, expected_name_field, expected_anchor_threshold
+    ):
+        repo_root = os.path.normpath(
+            os.path.join(os.path.dirname(__file__), "..", "..", "..")
+        )
+        templates_dir = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", server, "templates"
+        )
+        cv_json = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", server, "cv.json"
+        )
+        if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json)):
+            pytest.skip(f"{server} server resources not available in this checkout")
+
+        anchor_path = os.path.join(
+            templates_dir, "battle-result/text_battle_result_bond_level_up_anchor.png"
+        )
+        assert os.path.isfile(anchor_path), anchor_path
+
+        with open(cv_json, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        read = cfg["screens"]["BattleResultBondLevelUp"]["read"]
+        assert read["anchor"]["template"] == "battle-result/text_battle_result_bond_level_up_anchor"
+        assert read["anchor"]["threshold"] == expected_anchor_threshold
+        assert read["servantOcrRegion"] == {
+            "x": 0.497,
+            "y": 0.526,
+            "w": 0.481,
+            "h": 0.342,
+        }
+        assert read["afterLevelRegion"] == {
+            "x": 0.84,
+            "yOffsetFromAnchor": -0.065,
+            "w": 0.073,
+            "h": 0.13,
+        }
+        assert expected_keyword in read["servantCoinKeywords"]
+        assert read["servantNameField"] == expected_name_field
+
+    @pytest.mark.parametrize("expected_level", [1, 10, 11])
+    @pytest.mark.parametrize("width", [1920, 2560])
+    def test_bond_level_reader_distinguishes_repeated_digits_in_real_captures(
+        self, monkeypatch, expected_level, width
+    ):
+        resources = Path(__file__).resolve().parents[3] / "src-tauri/resources/servers/cn"
+        mash_cv._load_templates(str(resources / "templates"))
+        mash_cv._load_config(str(resources / "cv.json"))
+        screenshot = Path(__file__).with_name("test_data") / "screenshots" / (
+            f"battle_result_bond_level_up_cn_level_{expected_level}.jpg"
+        )
+        image = cv2.imread(str(screenshot))
+        assert image is not None
+        if image.shape[1] != width:
+            image = cv2.resize(image, (width, width * 9 // 16), interpolation=cv2.INTER_CUBIC)
+        monkeypatch.setattr(
+            mash_cv.cv, "_ocr_region", lambda _img, _region: {"fragments": [], "fullText": ""}
+        )
+
+        detected = mash_cv._detect_screen(
+            image, ["Battle", "BattleResultBond", "BattleResultBondLevelUp"]
+        )
+        result = mash_cv._read_bond_level_up(image, debug=True)
+
+        assert detected["screen"] == "BattleResultBondLevelUp"
+        assert result["ok"] is True, result.get("diagnostics")
+        assert result["bondLevelAfter"] == expected_level, result.get("diagnostics")
+        assert result["confidence"]["bondLevelAfter"] >= 0.85
+
+    @pytest.mark.parametrize("server", ["cn", "jp"])
+    @pytest.mark.parametrize("level", [1, 9, 10, 11, 12, 13, 14, 15])
+    @pytest.mark.parametrize("width", [1920, 2560])
+    def test_bond_level_digits_preserve_one_and_two_digit_levels(self, server, level, width):
+        resources = Path(__file__).resolve().parents[3] / "src-tauri/resources/servers" / server
+        mash_cv._load_templates(str(resources / "templates"))
+        image = _make_bgr_image(1920, 1080)
+        region = {"x": 0.84, "y": 0.40, "w": 0.073, "h": 0.13}
+        x = round(region["x"] * 1920) + 5
+        y = round(region["y"] * 1080) + 10
+        for digit in str(level):
+            template = mash_cv._get_template(f"digit/digit_{digit}")
+            glyph = cv2.resize(template, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+            h, w = glyph.shape[:2]
+            image[y:y + h, x:x + w] = cv2.cvtColor(glyph, cv2.COLOR_GRAY2BGR)
+            x += w + 8
+        if width != 1920:
+            image = cv2.resize(image, (width, width * 9 // 16), interpolation=cv2.INTER_CUBIC)
+
+        result = mash_cv.cv._read_bond_level_after(image, region, debug=True)
+
+        assert result["found"] is True, result.get("diagnostics")
+        assert result["value"] == level, result.get("diagnostics")
+
+    @pytest.mark.parametrize(
+        ("server", "screenshot_rel", "expected_level", "expected_name"),
+        [
+            (
+                "cn",
+                ("test_data", "screenshots", "battle_result_bond_level_up_cn_level_2_jalter_santa_lily.png"),
+                2,
+                "贞德·Alter·Santa·Lily",
+            ),
+            (
+                "cn",
+                ("test_data", "screenshots", "battle_result_bond_level_up_cn_level_6.png"),
+                6,
+                "歌果",
+            ),
+            (
+                "cn",
+                (
+                    "test_data",
+                    "screenshots",
+                    "battle_result_bond_level_up_cn_multi_level.png",
+                ),
+                5,
+                "赫费斯提翁",
+            ),
+            (
+                "jp",
+                ("test_data", "screenshots", "battle_result_bond_level_up_jp_level_2_spartacus.png"),
+                2,
+                "スパルタクス",
+            ),
+        ],
+    )
+    def test_battle_result_bond_level_up_reader_real_captures(
+        self, server, screenshot_rel, expected_level, expected_name
+    ):
+        repo_root = os.path.normpath(
+            os.path.join(os.path.dirname(__file__), "..", "..", "..")
+        )
+        templates_dir = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", server, "templates"
+        )
+        cv_json = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", server, "cv.json"
+        )
+        screenshot = os.path.join(os.path.dirname(__file__), *screenshot_rel)
+        if not (
+            os.path.isdir(templates_dir)
+            and os.path.isfile(cv_json)
+            and os.path.isfile(screenshot)
+        ):
+            pytest.skip(f"{server} resources or bond-level screenshot not available")
+
+        mash_cv._load_templates(templates_dir)
+        mash_cv._load_config(cv_json)
+        from mash_cv import cv as _cv_module
+        _cv_module._set_server(server.upper())
+        img = cv2.imread(screenshot)
+        assert img is not None
+
+        result = mash_cv._read_bond_level_up(img, debug=True)
+        assert result["ok"] is True, result.get("diagnostics")
+        assert result["bondLevelAfter"] == expected_level
+        assert result["servantNameMatched"] == expected_name
+        assert result["confidence"]["anchor"] >= 0.9
+        assert result["confidence"]["bondLevelAfter"] >= 0.85
+        assert result["servantMatchScore"] >= 0.72
+
+    def test_cn_bond_level_reader_tolerates_soft_1080p_anchor(self, monkeypatch):
+        """Small CN anchor text varies enough at 1080p to fall below 0.9.
+
+        Keep accepting a softened level-up overlay while proving that an
+        ordinary bond result still cannot clear the relaxed anchor threshold.
+        """
+        repo_root = os.path.normpath(
+            os.path.join(os.path.dirname(__file__), "..", "..", "..")
+        )
+        templates_dir = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "cn", "templates"
+        )
+        cv_json = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "cn", "cv.json"
+        )
+        screenshots_dir = os.path.join(os.path.dirname(__file__), "test_data", "screenshots")
+        level_up_path = os.path.join(screenshots_dir, "battle_result_bond_level_up_cn.jpg")
+        normal_bond_path = os.path.join(screenshots_dir, "battle_result_bond.png")
+        if not all(
+            os.path.exists(path)
+            for path in (templates_dir, cv_json, level_up_path, normal_bond_path)
+        ):
+            pytest.skip("CN production resources or bond-result fixtures not available")
+
+        mash_cv._load_templates(templates_dir)
+        mash_cv._load_config(cv_json)
+        from mash_cv import cv as _cv_module
+
+        monkeypatch.setattr(
+            _cv_module,
+            "_ocr_region",
+            lambda _img, _region: {"fragments": [], "fullText": ""},
+        )
+        level_up = cv2.imread(level_up_path)
+        assert level_up is not None
+        softened = cv2.GaussianBlur(level_up, (7, 7), 0)
+
+        result = mash_cv._read_bond_level_up(softened, debug=True)
+
+        anchor_threshold = _cv_module.config["screens"]["BattleResultBondLevelUp"]["read"][
+            "anchor"
+        ]["threshold"]
+        assert result["ok"] is True, result.get("diagnostics")
+        assert result["bondLevelAfter"] == 6
+        assert anchor_threshold <= result["confidence"]["anchor"] < 0.9
+        assert result["confidence"]["bondLevelAfter"] >= 0.85
+
+        normal_bond = cv2.imread(normal_bond_path)
+        assert normal_bond is not None
+        normal_result = mash_cv._read_bond_level_up(normal_bond, debug=True)
+        assert normal_result["ok"] is False
+        assert normal_result["reason"] == "anchor_not_found"
+
+    def test_bond_level_reader_keeps_level_when_servant_ocr_is_not_ready(self, monkeypatch):
+        """Delayed coin-row reveal must not discard a correctly read level."""
+        repo_root = os.path.normpath(
+            os.path.join(os.path.dirname(__file__), "..", "..", "..")
+        )
+        templates_dir = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "cn", "templates"
+        )
+        cv_json = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "cn", "cv.json"
+        )
+        screenshot = os.path.join(
+            os.path.dirname(__file__),
+            "test_data",
+            "screenshots",
+            "battle_result_bond_level_up_cn_level_6.png",
+        )
+        if not (
+            os.path.isdir(templates_dir)
+            and os.path.isfile(cv_json)
+            and os.path.isfile(screenshot)
+        ):
+            pytest.skip("CN production resources or fixture not available")
+
+        mash_cv._load_templates(templates_dir)
+        mash_cv._load_config(cv_json)
+        img = cv2.imread(screenshot)
+        assert img is not None
+        monkeypatch.setattr(
+            mash_cv.cv,
+            "_ocr_region",
+            lambda _img, _region: {"fragments": [], "fullText": ""},
+        )
+
+        result = mash_cv._read_bond_level_up(img, debug=True)
+
+        assert result["ok"] is True, result.get("diagnostics")
+        assert result["bondLevelAfter"] == 6
+        assert result.get("servantNameMatched") is None
+        assert result["diagnostics"]["servantReadReason"] == "servant_coin_row_not_found"
+
+    @pytest.mark.parametrize(
+        "screenshot_name",
+        [
+            "battle_result_bond_level_up_cn.jpg",
+            "battle_result_bond_level_up_cn_multi_level.png",
+        ],
+    )
+    def test_cn_battle_result_bond_level_up_detects_real_capture(
+        self, screenshot_name
+    ):
+        """Both compact and multi-level overlays must beat the battle HUD."""
+        repo_root = os.path.normpath(
+            os.path.join(os.path.dirname(__file__), "..", "..", "..")
+        )
+        templates_dir = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "cn", "templates"
+        )
+        cv_json = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "cn", "cv.json"
+        )
+        screenshot = os.path.join(
+            os.path.dirname(__file__),
+            "test_data",
+            "screenshots",
+            screenshot_name,
+        )
+        if not (
+            os.path.isdir(templates_dir)
+            and os.path.isfile(cv_json)
+            and os.path.isfile(screenshot)
+        ):
+            pytest.skip("CN production resources or fixture not available")
+
+        mash_cv._load_templates(templates_dir)
+        mash_cv._load_config(cv_json)
+        img = cv2.imread(screenshot)
+        assert img is not None
+
+        result = mash_cv._detect_screen(img, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
+        assert result["screen"] == "BattleResultBondLevelUp"
+        assert result["score"] >= 0.85
+
+    def test_jp_battle_result_bond_level_up_detects_real_capture(self):
+        """JP bond level-up text sits higher than CN, while the battle HUD
+        remains visible; the dedicated result screen must still win."""
+        repo_root = os.path.normpath(
+            os.path.join(os.path.dirname(__file__), "..", "..", "..")
+        )
+        templates_dir = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "jp", "templates"
+        )
+        cv_json = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "jp", "cv.json"
+        )
+        screenshot = os.path.join(
+            os.path.dirname(__file__),
+            "test_data",
+            "screenshots",
+            "battle_result_bond_level_up_jp_level_2_spartacus.png",
+        )
+        if not (
+            os.path.isdir(templates_dir)
+            and os.path.isfile(cv_json)
+            and os.path.isfile(screenshot)
+        ):
+            pytest.skip("JP production resources or fixture not available")
+
+        mash_cv._load_templates(templates_dir)
+        mash_cv._load_config(cv_json)
+        img = cv2.imread(screenshot)
+        assert img is not None
+
+        result = mash_cv._detect_screen(img)
+        assert result["screen"] == "BattleResultBondLevelUp"
+        assert result["score"] >= 0.85
+
+    def test_cn_battle_result_exp_level_up_detects_real_capture(self):
+        """The EXP level-up overlay leaves the battle HUD visible, so the
+        dedicated result screen must beat the base Battle screen."""
+        repo_root = os.path.normpath(
+            os.path.join(os.path.dirname(__file__), "..", "..", "..")
+        )
+        templates_dir = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "cn", "templates"
+        )
+        cv_json = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "cn", "cv.json"
+        )
+        screenshot = os.path.join(
+            os.path.dirname(__file__),
+            "test_data",
+            "screenshots",
+            "battle_result_exp_level_up_cn.png",
+        )
+        if not (
+            os.path.isdir(templates_dir)
+            and os.path.isfile(cv_json)
+            and os.path.isfile(screenshot)
+        ):
+            pytest.skip("CN production resources or fixture not available")
+
+        mash_cv._load_templates(templates_dir)
+        mash_cv._load_config(cv_json)
+        img = cv2.imread(screenshot)
+        assert img is not None
+
+        result = mash_cv._detect_screen(img, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
+        assert result["screen"] == "BattleResultExpLevelUp"
+        assert result["score"] >= 0.85
+
+    def test_jp_battle_result_master_level_up_detects_real_capture(self):
+        """The JP master-level template comes from a 1920-wide capture and
+        must detect at both its native size and a 2560-wide stream."""
+        repo_root = os.path.normpath(
+            os.path.join(os.path.dirname(__file__), "..", "..", "..")
+        )
+        templates_dir = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "jp", "templates"
+        )
+        cv_json = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "jp", "cv.json"
+        )
+        screenshot = os.path.join(
+            os.path.dirname(__file__),
+            "test_data",
+            "screenshots",
+            "battle_result_master_level_up_jp.png",
+        )
+        if not (
+            os.path.isdir(templates_dir)
+            and os.path.isfile(cv_json)
+            and os.path.isfile(screenshot)
+        ):
+            pytest.skip("JP production resources or fixture not available")
+
+        mash_cv._load_templates(templates_dir)
+        mash_cv._load_config(cv_json)
+        img = cv2.imread(screenshot)
+        assert img is not None
+
+        for frame in (
+            img,
+            cv2.resize(img, (2560, 1440), interpolation=cv2.INTER_CUBIC),
+        ):
+            result = mash_cv._detect_screen(frame)
+            assert result["screen"] == "BattleResultMasterLevelUp"
+            assert result["score"] >= 0.85
+
+    def test_cn_battle_result_loot_event_detects_real_capture(self):
+        """CN events can insert a rewards page after the normal loot page.
+
+        It uses a different label position, so it has its own CV screen and
+        Rust maps that screen back to the normal BattleResultLoot handler.
+        """
+        repo_root = os.path.normpath(
+            os.path.join(os.path.dirname(__file__), "..", "..", "..")
+        )
+        templates_dir = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "cn", "templates"
+        )
+        cv_json = os.path.join(
+            repo_root, "src-tauri", "resources", "servers", "cn", "cv.json"
+        )
+        screenshot = os.path.join(
+            os.path.dirname(__file__),
+            "test_data",
+            "screenshots",
+            "battle_result_loot_event_cn.png",
+        )
+        if not (
+            os.path.isdir(templates_dir)
+            and os.path.isfile(cv_json)
+            and os.path.isfile(screenshot)
+        ):
+            pytest.skip("CN production resources or loot-event fixture not available")
+
+        mash_cv._load_templates(templates_dir)
+        mash_cv._load_config(cv_json)
+        img = cv2.imread(screenshot)
+        assert img is not None
+
+        for frame in (
+            img,
+            cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA),
+        ):
+            result = mash_cv._detect_screen(frame, ["Battle", "Attack", "BattleResultBond", "BattleResultBondLevelUp", "BattleResultExp", "BattleResultExpLevelUp", "BattleResultMasterLevelUp", "BattleResultLoot", "BattleResultLootEvent"])
+            assert result["screen"] == "BattleResultLootEvent"
+            assert result["score"] >= 0.85
+
+    def test_jp_battle_result_loot_event_detects_real_capture(self):
+        """JP event rewards use a localized label and search region."""
+        repo_root = Path(__file__).resolve().parents[3]
+        templates_dir = (
+            repo_root
+            / "src-tauri"
+            / "resources"
+            / "servers"
+            / "jp"
+            / "templates"
+        )
+        cv_json = (
+            repo_root
+            / "src-tauri"
+            / "resources"
+            / "servers"
+            / "jp"
+            / "cv.json"
+        )
+        template = templates_dir / "battle-result/text_battle_result_loot_event.png"
+        screenshot = (
+            Path(__file__).resolve().parent
+            / "test_data"
+            / "screenshots"
+            / "battle_result_loot_event_jp.png"
+        )
+
+        assert template.is_file(), template
+        with cv_json.open(encoding="utf-8") as f:
+            detect = json.load(f)["screens"]["BattleResultLootEvent"]["detect"]
+        assert detect == {
+            "template": "battle-result/text_battle_result_loot_event",
+            "region": {"x": 0.12, "y": 0.681, "w": 0.282, "h": 0.091},
+            "threshold": 0.85,
+        }
+
+        assert screenshot.is_file(), screenshot
+
+        mash_cv._load_templates(str(templates_dir))
+        mash_cv._load_config(str(cv_json))
+        img = cv2.imread(str(screenshot))
+        assert img is not None
+
+        for frame in (
+            img,
+            cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA),
+        ):
+            result = mash_cv._detect_screen(frame)
+            assert result["screen"] == "BattleResultLootEvent"
+            assert result["score"] >= 0.85

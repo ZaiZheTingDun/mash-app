@@ -12,6 +12,6 @@
 
 ## Testing
 
-pytest under `sidecar/cv-code/tests/`. See `tests/test_cv.py` for both pure unit tests and end-to-end REPL tests that spin up `python -m mash_cv` as a subprocess. Tests run entirely offline — no ADB device, scrcpy stream, or PyInstaller bundle needed.
+pytest under `sidecar/cv-code/tests/`. See `tests/test_cv_*.py` for both pure unit tests and end-to-end REPL tests that spin up `python -m mash_cv` as a subprocess. Tests run entirely offline — no ADB device, scrcpy stream, or PyInstaller bundle needed.
 
 Run from this directory with `poetry -P ../cv-runtime run pytest`, or run both business and native tooling tests with `cd ../cv-runtime && poetry run pytest`. OCR models live in `../cv-runtime/models/`; keep lightweight business classifiers under `mash_cv/assets/`.
