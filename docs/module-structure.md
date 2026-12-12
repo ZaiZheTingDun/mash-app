@@ -23,7 +23,7 @@
 | `runner/` | 战斗状态机及技能、选卡、阵容、助战、冠位策略 |
 | `enhancement_runner/` | 从者强化 |
 | `craft_essence_enhancement_runner/` | 礼装强化策略与材料选择 |
-| `friend_point_summon_runner.rs` | 友情点召唤 |
+| `friend_point_summon_runner/` | 友情点召唤流程、任务生命周期、页面识别和主页特征比对 |
 | `screen/` | Python 子进程、JSON-line 协议、CV 类型和识别操作 |
 | `models/` | 项目、队伍、高级战斗规则等共享数据结构 |
 | `formation_share/` | 离线分享协议：短字段、版本／能力、身份转换、有界 Gzip 与标准 Base64 |
