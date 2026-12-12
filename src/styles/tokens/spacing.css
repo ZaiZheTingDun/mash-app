@@ -1,0 +1,25 @@
+/* Inset and gap steps in CSS pixels. Artwork offsets stay with their component. */
+:root {
+  --mash-space-2: 2px;
+  --mash-space-3: 3px;
+  --mash-space-4: 4px;
+  --mash-space-5: 5px;
+  --mash-space-6: 6px;
+  --mash-space-7: 7px;
+  --mash-space-8: 8px;
+  --mash-space-9: 9px;
+  --mash-space-10: 10px;
+  --mash-space-12: 12px;
+  --mash-space-14: 14px;
+  --mash-space-16: 16px;
+  --mash-space-18: 18px;
+  --mash-space-20: 20px;
+  --mash-space-21: 21px;
+  --mash-space-22: 22px;
+  --mash-space-24: 24px;
+  --mash-space-26: 26px;
+  --mash-space-28: 28px;
+  --mash-space-32: 32px;
+
+  --mash-space-task-copy: 7.5px;
+}

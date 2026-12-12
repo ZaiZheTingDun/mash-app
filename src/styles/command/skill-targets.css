@@ -2,7 +2,7 @@
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: repeat(var(--target-option-count), minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--mash-space-12);
   width: 100%;
   min-width: 0;
 }
@@ -61,7 +61,7 @@
   height: 33px;
   flex: 0 0 33px;
   object-fit: contain;
-  border-radius: 3px;
+  border-radius: var(--mash-radius-3);
 }
 
 .command-target-options + .battle-targeting-mode-hint {

@@ -34,19 +34,19 @@
 .window-titlebar-drag {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--mash-space-9);
   flex: 1;
   min-width: 0;
   align-self: stretch;
-  padding-inline: 14px;
+  padding-inline: var(--mash-space-14);
 }
 
 .window-titlebar-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--mash-text-label-size);
+  font-weight: var(--mash-weight-medium);
   letter-spacing: .04em;
 }
 

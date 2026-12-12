@@ -1,0 +1,17 @@
+/* The device LED and its glow share channels in both appearances. */
+:root {
+  --mash-device-connected-rgb: 34 197 94;
+  --mash-device-disconnected-rgb: 239 68 68;
+}
+
+/* Radix supplies these scales on the theme container. Keep task actions,
+   diagnostic text and setup indicators independent of card colors. */
+.radix-themes {
+  --mash-color-task-stop: var(--red-9);
+  --mash-color-task-stop-disabled: var(--red-6);
+  --mash-color-task-stop-hover: var(--red-a3);
+  --mash-color-message-warning: var(--amber-11);
+  --mash-color-message-error: var(--red-11);
+  --mash-color-setup-ready-border: var(--green-7);
+  --mash-color-setup-missing-border: var(--amber-7);
+}

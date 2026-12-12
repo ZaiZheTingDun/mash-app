@@ -1,0 +1,103 @@
+/* Semantic roles from Penpot: color.*. All components share the same roles.
+   Color theme and light/dark appearance change values, never geometry. */
+:root,
+.radix-themes:where(.light, .light-theme) {
+  --mash-base-blue-rgb: 8 127 232;
+  --mash-accent-rgb: 120 82 199;
+  --mash-opacity-background-ambient: .02;
+  --mash-opacity-background-fade: .18;
+  --mash-color-background-base: #FBFCFE;
+  --mash-color-background-subtle: #F5F8FC;
+  --mash-color-background-elevated: #FFFFFF;
+  --mash-color-surface-default: #FFFFFF;
+  --mash-color-surface-subtle: #F7F9FC;
+  --mash-color-surface-hover: rgb(var(--mash-accent-rgb) / 0.04);
+  --mash-color-surface-pressed: rgb(var(--mash-accent-rgb) / 0.09);
+  --mash-color-surface-selected: rgb(var(--mash-accent-rgb) / 0.07);
+  --mash-color-surface-disabled: #F0F2F5;
+  --mash-color-text-primary: #1F2933;
+  --mash-color-text-secondary: #4B5563;
+  --mash-color-text-muted: #647180;
+  --mash-color-text-disabled: #7D8792;
+  --mash-color-text-inverse: #FFFFFF;
+  --mash-color-accent-default: #7852C7;
+  --mash-color-accent-hover: #6843B6;
+  --mash-color-accent-pressed: #58369E;
+  --mash-color-accent-muted: rgb(var(--mash-accent-rgb) / 0.7);
+  --mash-color-accent-subtle: rgb(var(--mash-accent-rgb) / 0.06);
+  --mash-color-accent-foreground: #6843B6;
+  --mash-color-accent-label: #6843B6;
+  --mash-color-border-default: #E1E5EA;
+  --mash-color-border-subtle: #F0F2F5;
+  --mash-color-border-strong: #C6CDD6;
+  --mash-color-border-focus: var(--mash-color-state-focus);
+  --mash-color-axis-default: rgb(var(--mash-accent-rgb) / 0.3);
+  --mash-color-axis-subtle: rgb(var(--mash-accent-rgb) / 0.2);
+  --mash-color-axis-hover: rgb(var(--mash-accent-rgb) / 0.55);
+  --mash-color-node-default: rgb(var(--mash-accent-rgb) / 0.7);
+  --mash-color-node-active: var(--mash-color-accent-default);
+  --mash-color-node-subtle: rgb(var(--mash-accent-rgb) / 0.4);
+  --mash-color-grid-minor: rgb(var(--mash-accent-rgb) / 0.035);
+  --mash-color-grid-major: rgb(var(--mash-accent-rgb) / 0.065);
+  --mash-color-geometry-background: rgb(var(--mash-accent-rgb) / 0.05);
+  --mash-color-geometry-node: rgb(var(--mash-accent-rgb) / 0.12);
+  --mash-color-state-selected: var(--mash-color-accent-default);
+  --mash-color-state-focus: var(--mash-color-accent-default);
+  --mash-color-state-disabled: var(--mash-color-text-disabled);
+  --mash-color-status-success: #247A50;
+  --mash-color-status-warning: #985A13;
+  --mash-color-status-danger: #C43E48;
+  --mash-color-status-info: var(--mash-color-accent-default);
+  --mash-color-overlay-scrim: rgba(23,32,42,0.22);
+}
+
+:root[data-theme="dark"],
+.radix-themes:is(.dark, .dark-theme) {
+  --mash-base-blue-rgb: 61 156 255;
+  --mash-accent-rgb: 167 139 250;
+  --mash-opacity-background-ambient: .04;
+  --mash-opacity-background-fade: .08;
+  --mash-color-background-base: #121316;
+  --mash-color-background-subtle: #16181C;
+  --mash-color-background-elevated: #272A30;
+  --mash-color-surface-default: #1A1C21;
+  --mash-color-surface-subtle: #202329;
+  --mash-color-surface-disabled: #181B20;
+  --mash-color-text-primary: #F0F2F5;
+  --mash-color-text-secondary: #B6BEC9;
+  --mash-color-text-muted: #969FAB;
+  --mash-color-text-disabled: #68717F;
+  --mash-color-text-inverse: var(--mash-color-background-base);
+  --mash-color-accent-label: var(--mash-color-text-muted);
+  --mash-color-border-default: rgba(255,255,255,0.09);
+  --mash-color-border-subtle: rgba(255,255,255,0.05);
+  --mash-color-border-strong: rgba(255,255,255,0.18);
+  --mash-color-state-disabled: var(--mash-color-text-disabled);
+  --mash-color-status-success: #69C49A;
+  --mash-color-status-warning: #DDA65B;
+  --mash-color-status-danger: #EE8187;
+  --mash-color-overlay-scrim: rgba(3,4,6,0.48);
+  --mash-color-surface-hover: rgb(var(--mash-accent-rgb) / 0.04);
+  --mash-color-surface-pressed: rgb(var(--mash-accent-rgb) / 0.09);
+  --mash-color-surface-selected: rgb(var(--mash-accent-rgb) / 0.06);
+  --mash-color-accent-default: #A78BFA;
+  --mash-color-accent-hover: #BEA7FF;
+  --mash-color-accent-pressed: #8F6AE6;
+  --mash-color-accent-muted: rgb(var(--mash-accent-rgb) / 0.7);
+  --mash-color-accent-subtle: rgb(var(--mash-accent-rgb) / 0.08);
+  --mash-color-accent-foreground: var(--mash-color-accent-default);
+  --mash-color-axis-default: rgb(var(--mash-accent-rgb) / 0.25);
+  --mash-color-axis-subtle: rgb(var(--mash-accent-rgb) / 0.15);
+  --mash-color-axis-hover: rgb(var(--mash-accent-rgb) / 0.55);
+  --mash-color-node-default: rgb(var(--mash-accent-rgb) / 0.45);
+  --mash-color-node-active: var(--mash-color-accent-default);
+  --mash-color-node-subtle: rgb(var(--mash-accent-rgb) / 0.35);
+  --mash-color-grid-minor: rgb(var(--mash-accent-rgb) / 0.04);
+  --mash-color-grid-major: rgb(var(--mash-accent-rgb) / 0.07);
+  --mash-color-geometry-background: rgb(var(--mash-accent-rgb) / 0.06);
+  --mash-color-geometry-node: rgb(var(--mash-accent-rgb) / 0.1);
+  --mash-color-border-focus: var(--mash-color-state-focus);
+  --mash-color-state-selected: var(--mash-color-accent-default);
+  --mash-color-state-focus: var(--mash-color-accent-default);
+  --mash-color-status-info: var(--mash-color-accent-default);
+}

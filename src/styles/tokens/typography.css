@@ -1,0 +1,57 @@
+:root {
+  /* Set on the document root so the app and portals resolve the same lengths. */
+  --mash-font-scale: 1;
+
+  --mash-font-size-8: calc(8px * var(--mash-font-scale));
+  --mash-font-size-9: calc(9px * var(--mash-font-scale));
+  --mash-font-size-10: calc(10px * var(--mash-font-scale));
+  --mash-font-size-11: calc(11px * var(--mash-font-scale));
+  --mash-font-size-12: calc(12px * var(--mash-font-scale));
+  --mash-font-size-13: calc(13px * var(--mash-font-scale));
+  --mash-font-size-14: calc(14px * var(--mash-font-scale));
+  --mash-font-size-15: calc(15px * var(--mash-font-scale));
+  --mash-font-size-16: calc(16px * var(--mash-font-scale));
+  --mash-font-size-18: calc(18px * var(--mash-font-scale));
+  --mash-font-size-20: calc(20px * var(--mash-font-scale));
+  --mash-font-size-24: calc(24px * var(--mash-font-scale));
+  --mash-font-size-task-caption: calc(8.25px * var(--mash-font-scale));
+
+  --mash-weight-regular: 400;
+  --mash-weight-medium: 500;
+  --mash-weight-semibold: 600;
+  --mash-weight-bold: 700;
+  --mash-weight-extrabold: 800;
+
+  --mash-line-12: calc(12px * var(--mash-font-scale));
+  --mash-line-14: calc(14px * var(--mash-font-scale));
+  --mash-line-15: calc(15px * var(--mash-font-scale));
+  --mash-line-16: calc(16px * var(--mash-font-scale));
+  --mash-line-18: calc(18px * var(--mash-font-scale));
+  --mash-line-21: calc(21px * var(--mash-font-scale));
+  --mash-line-22: calc(22px * var(--mash-font-scale));
+  --mash-line-24: calc(24px * var(--mash-font-scale));
+
+  --mash-leading-single: 1;
+  --mash-leading-tight: 1.2;
+  --mash-leading-compact: 1.4;
+  --mash-leading-normal: 1.5;
+  --mash-leading-relaxed: 1.6;
+  --mash-leading-loose: 1.7;
+
+  /* Shared text roles. Compact controls can inherit their own line box and weight. */
+  --mash-text-micro-size: var(--mash-font-size-9);
+  --mash-text-meta-size: var(--mash-font-size-10);
+  --mash-text-meta-line: var(--mash-line-12);
+  --mash-text-caption-size: var(--mash-font-size-11);
+  --mash-text-caption-line: var(--mash-line-16);
+  --mash-text-label-size: var(--mash-font-size-12);
+  --mash-text-body-size: var(--mash-font-size-13);
+  --mash-text-body-line: var(--mash-line-18);
+  --mash-text-body-strong-weight: var(--mash-weight-semibold);
+  --mash-text-subtitle-size: var(--mash-font-size-15);
+  --mash-text-subtitle-line: var(--mash-line-22);
+  --mash-text-heading-size: var(--mash-font-size-18);
+  --mash-text-heading-line: var(--mash-line-22);
+  --mash-text-title-size: var(--mash-font-size-24);
+  --mash-text-title-line: calc(33px * var(--mash-font-scale));
+}

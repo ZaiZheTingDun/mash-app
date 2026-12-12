@@ -8,29 +8,29 @@
 .lottery-draw-instructions-label {
   margin-bottom: clamp(18px, 2.4vw, 36px);
   color: var(--mash-color-accent-foreground);
-  font-size: clamp(12px, 1.1vw, 16px);
-  font-weight: 600;
+  font-size: calc(clamp(12px, 1.1vw, 16px) * var(--mash-font-scale));
+  font-weight: var(--mash-weight-semibold);
   letter-spacing: 0.48em;
-  line-height: 1.4;
+  line-height: var(--mash-leading-compact);
   padding-inline-start: 0.48em;
 }
 
 .lottery-draw-instructions-title {
   margin: 0;
   color: var(--mash-color-text-primary);
-  font-size: clamp(20px, 2.1vw, 32px);
-  font-weight: 600;
+  font-size: calc(clamp(20px, 2.1vw, 32px) * var(--mash-font-scale));
+  font-weight: var(--mash-weight-semibold);
   letter-spacing: 0.18em;
-  line-height: 1.5;
+  line-height: var(--mash-leading-normal);
 }
 
 .lottery-draw-instructions-note {
   margin: clamp(10px, 1.4vw, 20px) 0 0;
   color: var(--mash-color-text-muted);
-  font-size: clamp(14px, 1.3vw, 20px);
-  font-weight: 500;
+  font-size: calc(clamp(14px, 1.3vw, 20px) * var(--mash-font-scale));
+  font-weight: var(--mash-weight-medium);
   letter-spacing: 0.1em;
-  line-height: 1.6;
+  line-height: var(--mash-leading-relaxed);
 }
 
 .lottery-position-preview {

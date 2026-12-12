@@ -5,13 +5,13 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 10px 12px 10px 0;
+  padding: var(--mash-space-10) var(--mash-space-12) var(--mash-space-10) 0;
 }
 
 .battle-scene-editor {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--mash-space-12);
 }
 
 .battle-phase {
@@ -21,7 +21,7 @@
   background: var(--fgo-surface);
   box-shadow: 0 14px 38px var(--fgo-shadow);
   backdrop-filter: blur(14px);
-  padding: 14px 116px 14px 14px;
+  padding: var(--mash-space-14) 116px var(--mash-space-14) var(--mash-space-14);
   min-height: 84px;
 }
 
@@ -30,8 +30,8 @@
   right: 18px;
   top: 18px;
   color: var(--gray-12);
-  font-size: 18px;
-  font-weight: 700;
+  font-size: var(--mash-text-heading-size);
+  font-weight: var(--mash-weight-bold);
 }
 
 .battle-attack-phase {
@@ -44,7 +44,7 @@
   right: 18px;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--mash-space-14);
   z-index: 2;
 }
 
@@ -60,14 +60,14 @@
 .critical-strategy-editor {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--mash-space-12);
   min-width: 0;
 }
 
 .critical-priority-row {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--mash-space-14);
   min-width: 0;
 }
 
@@ -80,7 +80,7 @@
 .critical-priority-items {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--mash-space-9);
   min-width: 0;
   flex-wrap: wrap;
 }
@@ -100,7 +100,7 @@
 .critical-priority-member {
   width: 54px;
   height: 54px;
-  padding: 3px;
+  padding: var(--mash-space-3);
   display: inline-grid;
   place-items: center;
 }
@@ -108,12 +108,12 @@
 .critical-priority-chain {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--mash-space-6);
   min-height: 38px;
   padding: 0 13px;
   font: inherit;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--mash-font-size-13);
+  font-weight: var(--mash-weight-bold);
 }
 
 .critical-priority-icon {
@@ -170,19 +170,19 @@
 
 @media (max-width: 820px) {
   .battle-attack-phase {
-    padding-right: 14px;
+    padding-right: var(--mash-space-14);
   }
 
   .battle-attack-heading {
     position: static;
     justify-content: flex-end;
-    margin-bottom: 12px;
+    margin-bottom: var(--mash-space-12);
   }
 
   .critical-priority-row {
     align-items: flex-start;
     flex-direction: column;
-    gap: 7px;
+    gap: var(--mash-space-7);
   }
 
   .critical-priority-label {
@@ -193,7 +193,7 @@
 .battle-action-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--mash-space-8);
   min-width: 0;
 }
 
@@ -202,7 +202,7 @@
   min-height: 54px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--mash-space-12);
   min-width: 0;
 }
 
@@ -219,7 +219,7 @@
 .battle-action-summary {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--mash-space-10);
   min-width: 0;
 }
 
@@ -234,8 +234,8 @@
 
 .battle-action-to {
   color: var(--gray-10);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--mash-font-size-12);
+  font-weight: var(--mash-weight-bold);
 }
 
 .battle-inline-face,
@@ -271,9 +271,9 @@
 }
 
 .battle-inline-square {
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 14px;
+  font-size: var(--mash-font-size-12);
+  font-weight: var(--mash-weight-bold);
+  line-height: var(--mash-line-14);
   text-align: center;
 }
 
@@ -301,7 +301,7 @@
   border-radius: var(--radius-1);
   overflow: hidden;
   flex: 0 0 auto;
-  margin-left: 4px;
+  margin-left: var(--mash-space-4);
 }
 
 .battle-action-delete {
@@ -386,8 +386,8 @@
 
 .battle-attack-slot-label {
   color: var(--gray-10);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--mash-text-label-size);
+  font-weight: var(--mash-weight-bold);
   width: 64px;
   flex: 0 0 auto;
 }
@@ -433,8 +433,8 @@
   position: relative;
   padding: 0;
   overflow: hidden;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--mash-font-size-13);
+  font-weight: var(--mash-weight-bold);
 }
 
 .battle-face-btn img {
@@ -450,8 +450,8 @@
   /* Overlap the border so the badge appears "attached" to the corner of the face button. */
   right: -1px;
   z-index: 2;
-  font-size: 9px;
-  line-height: 1;
+  font-size: var(--mash-font-size-9);
+  line-height: var(--mash-leading-single);
   pointer-events: none;
   user-select: none;
 }
@@ -459,17 +459,17 @@
 .battle-square-btn {
   width: 58px;
   height: 52px;
-  font-size: 13px;
-  line-height: 17px;
+  font-size: var(--mash-font-size-13);
+  line-height: calc(17px * var(--mash-font-scale));
   text-align: center;
 }
 
 .battle-option-btn {
   min-width: 58px;
   height: 52px;
-  padding: 0 14px;
-  font-size: 14px;
-  font-weight: 700;
+  padding: 0 var(--mash-space-14);
+  font-size: var(--mash-font-size-14);
+  font-weight: var(--mash-weight-bold);
 }
 
 .battle-face-btn:hover,
@@ -499,7 +499,7 @@
 .battle-enemy-target-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--mash-space-12);
   flex-wrap: wrap;
 }
 
@@ -507,8 +507,8 @@
   display: grid;
   grid-template-columns: repeat(7, 23px);
   grid-template-rows: repeat(2, 39px);
-  column-gap: 7px;
-  row-gap: 2px;
+  column-gap: var(--mash-space-7);
+  row-gap: var(--mash-space-2);
   align-items: center;
 }
 
@@ -561,9 +561,9 @@
 
 .battle-enemy-target span {
   transform: rotate(-45deg);
-  font-size: 14px;
-  font-weight: 800;
-  line-height: 1;
+  font-size: var(--mash-font-size-14);
+  font-weight: var(--mash-weight-extrabold);
+  line-height: var(--mash-leading-single);
 }
 
 .battle-enemy-target:hover {
@@ -588,7 +588,7 @@
 .battle-option-group {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--mash-space-10);
   min-width: 0;
   flex-wrap: wrap;
 }
@@ -607,7 +607,7 @@
 }
 
 .battle-option-btn.skill-icon {
-  padding: 5px;
+  padding: var(--mash-space-5);
   display: flex;
   align-items: center;
   justify-content: center;
