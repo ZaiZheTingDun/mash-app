@@ -2,16 +2,14 @@ import { useState } from "react";
 import { Text } from "@radix-ui/themes";
 import { Cross2Icon, PlusIcon } from "@radix-ui/react-icons";
 import type React from "react";
-import type { CraftEssence } from "../../types/craftEssence";
+import { singleCraftEssenceToClear, type EquippedCraftEssence } from "./contentGridTypes";
 import type {
   SupportGrandBondCeMode,
   SupportGrandCraftEssenceMlbRequired,
 } from "../../types/project";
 
 interface CraftEssenceOverlayProps {
-  craftEssence: CraftEssence | null;
-  cardSrc: string | null | undefined;
-  craftEssences: CraftEssence[];
+  craftEssences: EquippedCraftEssence[];
   cardSrcs: (string | null | undefined)[];
   mlbRequired: boolean;
   mlbIconSrc: string | null | undefined;
@@ -22,7 +20,7 @@ interface CraftEssenceOverlayProps {
 }
 
 interface GrandCraftEssenceOverlayProps {
-  craftEssenceGroups: CraftEssence[][];
+  craftEssenceGroups: EquippedCraftEssence[][];
   cardSrcGroups: (string | null | undefined)[][];
   savedCraftEssenceIds?: readonly (number | null | undefined)[];
   mlbRequired?: SupportGrandCraftEssenceMlbRequired;
@@ -42,9 +40,7 @@ interface GrandCraftEssenceOverlayProps {
  * natural CE card aspect (`--ce-card-aspect` in CSS).
  */
 export function CraftEssenceOverlay({
-  craftEssence,
-  cardSrc,
-  craftEssences,
+  craftEssences: selected,
   cardSrcs,
   mlbRequired,
   mlbIconSrc,
@@ -53,11 +49,7 @@ export function CraftEssenceOverlay({
   onManage,
   onClear,
 }: CraftEssenceOverlayProps) {
-  const selected = craftEssences.length
-    ? craftEssences
-    : craftEssence
-      ? [craftEssence]
-      : [];
+  const cardSrc = cardSrcs[0];
   const primary = selected[0] ?? null;
   const isStack = selected.length > 1;
   const visibleStackSize = Math.min(selected.length, 4);
@@ -154,7 +146,7 @@ export function CraftEssenceOverlay({
           <button
             type="button"
             className="ce-overlay-clear"
-            aria-label={isStack ? "清除全部礼装" : "清除礼装"}
+            aria-label={singleCraftEssenceToClear(selected) ? "清除礼装" : "清除全部礼装"}
             onClick={(e) => {
               e.stopPropagation();
               onClear();

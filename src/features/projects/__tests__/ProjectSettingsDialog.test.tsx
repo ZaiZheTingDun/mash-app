@@ -36,7 +36,18 @@ function StatefulSettings({ initialProject, onSave }: {
   const [project, setProject] = useState(initialProject);
   return <ProjectSettingsDialog onSaveThreshold={saveThreshold}
     open project={project} onOpenChange={vi.fn()}
-    onUpdateProject={async (next) => { await onSave(next); setProject(next); }}
+    onUpdateProject={async (_, patch) => {
+      const next = {
+        ...project,
+        recognitionSettings: {
+          ...project.recognitionSettings,
+          ...patch.recognitionSettings,
+          verifySkillActivation: patch.recognitionSettings?.verifySkillActivation ?? undefined,
+        },
+      };
+      await onSave(next);
+      setProject(next);
+    }}
   />;
 }
 
@@ -207,8 +218,7 @@ describe("ProjectSettingsDialog", () => {
     await user.click(await screen.findByRole("option", { name: "开启" }));
 
     await waitFor(() => {
-      expect(onUpdateProject).toHaveBeenCalledWith({
-        ...project,
+      expect(onUpdateProject).toHaveBeenCalledWith(project.id, {
         recognitionSettings: {
           verifySkillActivation: true,
         },
@@ -240,8 +250,7 @@ describe("ProjectSettingsDialog", () => {
     await user.click(await screen.findByRole("option", { name: "开启" }));
 
     await waitFor(() => {
-      expect(onUpdateProject).toHaveBeenCalledWith({
-        ...project,
+      expect(onUpdateProject).toHaveBeenCalledWith(project.id, {
         disableAutoSkillTargetRecognition: true,
       });
     });
@@ -268,8 +277,7 @@ describe("ProjectSettingsDialog", () => {
     await user.click(preference);
 
     await waitFor(() => {
-      expect(onUpdateProject).toHaveBeenCalledWith({
-        ...project,
+      expect(onUpdateProject).toHaveBeenCalledWith(project.id, {
         preferHigherCriticalChance: true,
       });
     });
@@ -296,8 +304,7 @@ describe("ProjectSettingsDialog", () => {
     await user.click(extraFilter);
 
     await waitFor(() => {
-      expect(onUpdateProject).toHaveBeenCalledWith({
-        ...project,
+      expect(onUpdateProject).toHaveBeenCalledWith(project.id, {
         recognitionSettings: {
           enableExtraClassFilter: false,
         },

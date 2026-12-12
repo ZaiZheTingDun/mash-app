@@ -1,17 +1,17 @@
 import { Button, Dialog, Flex, IconButton, Text } from "@radix-ui/themes";
 import { Cross2Icon } from "@radix-ui/react-icons";
-import type { CraftEssence } from "../../types/craftEssence";
+import type { EquippedCraftEssence } from "./contentGridTypes";
 import { AddRowTrigger } from "../../components/common/AddRowTrigger";
 import { useCeCards } from "./contentGridAssets";
 
 interface CraftEssenceManageDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  craftEssences: CraftEssence[];
+  craftEssences: EquippedCraftEssence[];
   maxSelections?: number;
   onAdd: () => void;
-  onRemove: (craftEssence: CraftEssence) => void;
-  onReplace: (craftEssence: CraftEssence) => void;
+  onRemove: (craftEssence: EquippedCraftEssence) => void;
+  onReplace: (craftEssence: EquippedCraftEssence) => void;
 }
 
 export function CraftEssenceManageDialog({
@@ -23,7 +23,7 @@ export function CraftEssenceManageDialog({
   onRemove,
   onReplace,
 }: CraftEssenceManageDialogProps) {
-  const cardSrcById = useCeCards(craftEssences.map((ce) => ce.id));
+  const cardSrcById = useCeCards(craftEssences.filter(ce => !ce.unavailable).map(ce => ce.id));
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -42,7 +42,7 @@ export function CraftEssenceManageDialog({
 
         <div className="ce-manage-list" aria-label="已选择的礼装">
           {craftEssences.map((ce) => {
-            const cardSrc = cardSrcById[ce.id];
+            const cardSrc = !ce.unavailable && cardSrcById[ce.id];
             return (
               <div className="ce-manage-row" key={ce.id}>
                 <IconButton
@@ -65,7 +65,7 @@ export function CraftEssenceManageDialog({
                     #{ce.id}
                   </Text>
                   <Text size="2" weight="medium" truncate>
-                    {ce.name}
+                    {ce.unavailable ? "当前服区未收录" : ce.name}
                   </Text>
                   {cardSrc && <img src={cardSrc} alt="" />}
                 </button>

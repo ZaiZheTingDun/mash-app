@@ -15,6 +15,25 @@ pub(crate) fn read_config_snapshot_from_root(
     root: &Path,
     project_id: &str,
 ) -> Result<ConfigExportEntry, String> {
+    read_snapshot(root, project_id, |root, id| {
+        config_transfer::read_battle_scenes_snapshot(root, id).map(|(scenes, _)| scenes)
+    })
+}
+
+/// Desktop starts retain the legacy turns.json migration. Integration reads
+/// (including MCP) use a read-only snapshot and never migrate files.
+pub(crate) fn read_desktop_snapshot_from_root(
+    root: &Path,
+    project_id: &str,
+) -> Result<ConfigExportEntry, String> {
+    read_snapshot(root, project_id, load_battle_scenes_from_root)
+}
+
+fn read_snapshot(
+    root: &Path,
+    project_id: &str,
+    read_scenes: impl FnOnce(&Path, &str) -> Result<Vec<BattleScene>, String>,
+) -> Result<ConfigExportEntry, String> {
     let project = read_projects_from_path(&root.join("projects.json"))?
         .into_iter()
         .find(|project| project.id == project_id)
@@ -31,10 +50,7 @@ pub(crate) fn read_config_snapshot_from_root(
             load_advanced_battle_scenes_from_root(root, &project.id)?,
         )
     } else {
-        (
-            config_transfer::read_battle_scenes_snapshot(root, &project.id)?.0,
-            Vec::new(),
-        )
+        (read_scenes(root, &project.id)?, Vec::new())
     };
     Ok(ConfigExportEntry {
         project,
@@ -102,8 +118,16 @@ mod tests {
             snapshot.battle_scenes[0].turns[0].enemy_target.as_deref(),
             Some("enemy_1")
         );
-        assert_eq!(fs::read(legacy).unwrap(), original);
+        assert_eq!(fs::read(&legacy).unwrap(), original);
         assert!(!current.exists());
+
+        let desktop = read_desktop_snapshot_from_root(dir.path(), &project.id).unwrap();
+        assert_eq!(
+            desktop.battle_scenes[0].turns[0].enemy_target.as_deref(),
+            Some("enemy_1")
+        );
+        assert!(current.exists());
+        assert!(!legacy.exists());
     }
 
     #[test]

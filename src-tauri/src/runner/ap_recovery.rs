@@ -131,18 +131,10 @@ pub(crate) fn ap_recovery_candidates_for_page(
     configured: &[ApRecoveryItem],
     page: ApRecoveryPage,
 ) -> Vec<ApRecoveryTemplate> {
-    [
-        ApRecoveryItem::Gold,
-        ApRecoveryItem::Silver,
-        ApRecoveryItem::Bronze,
-        ApRecoveryItem::Copper,
-        ApRecoveryItem::Rainbow,
-    ]
-    .into_iter()
-    .filter(|item| configured.contains(item))
-    .map(ap_recovery_template)
-    .filter(|template| template.page == page)
-    .collect()
+    ApRecoveryItem::ordered(configured)
+        .map(ap_recovery_template)
+        .filter(|template| template.page == page)
+        .collect()
 }
 
 pub(crate) fn available_ap_recovery_items(

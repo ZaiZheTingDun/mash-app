@@ -116,7 +116,7 @@ const RECOMMEND_FILTERS: [RecommendFilter; 7] = [
     RecommendFilter::fixed("已强化", false, 0.363, 0.580, 0.025, 0.040),
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum CraftEssenceEnhancementMode {
     QpEfficient,
@@ -187,21 +187,48 @@ pub(crate) fn lifecycle_transition(
 pub struct CraftEssenceEnhancementAutomationEvent {
     pub state: String,
     pub status: &'static str,
+    pub(crate) mode: CraftEssenceEnhancementMode,
     pub current_screen: String,
     pub message: String,
     pub level: LogLevel,
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CraftEssenceEnhancementStatus {
+    #[serde(flatten)]
+    state: CraftEssenceEnhancementRunnerState,
+    mode: CraftEssenceEnhancementMode,
+}
+
+#[derive(Clone)]
 pub struct CraftEssenceEnhancementRunnerHandle {
     pub state: Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
     pub cancel: Arc<AtomicBool>,
+    pub(crate) mode: CraftEssenceEnhancementMode,
 }
 
 impl CraftEssenceEnhancementRunnerHandle {
     pub fn new_idle() -> Self {
+        Self::new(CraftEssenceEnhancementRunnerState::Idle, Default::default())
+    }
+
+    pub(crate) fn starting(mode: CraftEssenceEnhancementMode) -> Self {
+        Self::new(CraftEssenceEnhancementRunnerState::Starting, mode)
+    }
+
+    fn new(state: CraftEssenceEnhancementRunnerState, mode: CraftEssenceEnhancementMode) -> Self {
         Self {
-            state: Arc::new(Mutex::new(CraftEssenceEnhancementRunnerState::Idle)),
+            state: Arc::new(Mutex::new(state)),
             cancel: Arc::new(AtomicBool::new(false)),
+            mode,
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> CraftEssenceEnhancementStatus {
+        CraftEssenceEnhancementStatus {
+            state: self.state.lock().unwrap().clone(),
+            mode: self.mode,
         }
     }
 }

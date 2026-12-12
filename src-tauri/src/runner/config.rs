@@ -79,7 +79,7 @@ pub(crate) struct GrandServantRuntimeConfig {
     pub(crate) role: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ApRecoveryItem {
     Rainbow,
@@ -87,6 +87,20 @@ pub enum ApRecoveryItem {
     Silver,
     Bronze,
     Copper,
+}
+
+impl ApRecoveryItem {
+    pub(crate) fn ordered(configured: &[Self]) -> impl Iterator<Item = Self> + '_ {
+        [
+            Self::Gold,
+            Self::Silver,
+            Self::Bronze,
+            Self::Copper,
+            Self::Rainbow,
+        ]
+        .into_iter()
+        .filter(|item| configured.contains(item))
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -99,7 +113,22 @@ pub struct ApRecoveryLimits {
     pub copper: Option<u32>,
 }
 
+/// Legacy zero values represent an unset repeat count or an unlimited item.
+pub(crate) fn positive_run_count(value: Option<u32>) -> Option<u32> {
+    value.filter(|count| *count > 0)
+}
+
 impl ApRecoveryLimits {
+    pub(crate) fn normalized(self) -> Self {
+        Self {
+            rainbow: positive_run_count(self.rainbow),
+            gold: positive_run_count(self.gold),
+            silver: positive_run_count(self.silver),
+            bronze: positive_run_count(self.bronze),
+            copper: positive_run_count(self.copper),
+        }
+    }
+
     pub(crate) fn get(self, item: ApRecoveryItem) -> Option<u32> {
         match item {
             ApRecoveryItem::Rainbow => self.rainbow,
@@ -349,13 +378,9 @@ impl RunConfig {
         let stop_on_five_star_ce_drop = recognition.stop_on_five_star_ce_drop == Some(true);
         let (repeat_mission, max_mission_runs) = match project.repeat_mode.as_ref() {
             Some(ProjectRepeatMode::Infinite) => (true, None),
-            Some(ProjectRepeatMode::Count) => {
-                (false, project.repeat_count.filter(|count| *count > 0))
-            }
+            Some(ProjectRepeatMode::Count) => (false, positive_run_count(project.repeat_count)),
             _ => (false, None),
         };
-        let limits = project.ap_recovery_limits;
-        let positive = |limit: Option<u32>| limit.filter(|value| *value > 0);
         Self {
             project_id: project.id.clone(),
             rank_up_quest: None,
@@ -412,14 +437,8 @@ impl RunConfig {
             max_support_scrolls: 3,
             repeat_mission,
             max_mission_runs,
-            ap_recovery_items: project.ap_recovery_items.clone(),
-            ap_recovery_limits: ApRecoveryLimits {
-                rainbow: positive(limits.rainbow),
-                gold: positive(limits.gold),
-                silver: positive(limits.silver),
-                bronze: positive(limits.bronze),
-                copper: positive(limits.copper),
-            },
+            ap_recovery_items: ApRecoveryItem::ordered(&project.ap_recovery_items).collect(),
+            ap_recovery_limits: project.ap_recovery_limits.normalized(),
             stop_on_five_star_ce_drop,
             five_star_ce_drop_target_count: if stop_on_five_star_ce_drop {
                 recognition

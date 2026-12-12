@@ -2,88 +2,76 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { currentWindowLabel, emitToWindow, invoke, listen } from "../../tauri";
 import type { DebugCanvasState } from "./DebugCanvas";
-import {
-  DEBUG_CANVAS_REQUEST_EVENT,
-  DEBUG_CANVAS_STATE_EVENT,
-} from "./DebugCanvasWindow";
+import { canvasLabel, DEBUG_CANVAS_REQUEST_EVENT, DEBUG_CANVAS_STATE_EVENT } from "./debugCanvasEvents";
+import type { DebugLog } from "./debugTypes";
 
-type DebugLog = (message: string, level?: "info" | "warn" | "error") => void;
-
-/**
- * Keeps the standalone debug canvas window in sync with DebugPage state.
- * The popout renders only the canvas route and asks the host page for a
- * state snapshot over Tauri events when it mounts.
- */
-export function useDebugCanvasPopout(
-  canvasState: DebugCanvasState,
-  log: DebugLog
-) {
-  const accountWindow = currentWindowLabel();
-  const canvasWindow = accountWindow === "main" ? "debug-canvas" : `debug-canvas-${accountWindow}`;
-  const [popoutOpen, setPopoutOpen] = useState(false);
+export function useDebugCanvasPopout(canvasState: DebugCanvasState, log: DebugLog) {
+  const canvasWindow = canvasLabel(currentWindowLabel());
+  const [popout, setPopout] = useState<WebviewWindow | null>(null);
   const canvasStateRef = useRef(canvasState);
 
   useEffect(() => {
     canvasStateRef.current = canvasState;
-    if (popoutOpen) {
-      emitToWindow(canvasWindow, DEBUG_CANVAS_STATE_EVENT, canvasState).catch((err) => {
-        console.warn("[DebugPage] emit canvas state failed", err);
-      });
+    if (popout) {
+      void emitToWindow(canvasWindow, DEBUG_CANVAS_STATE_EVENT, canvasState).catch(console.warn);
     }
-  }, [canvasState, canvasWindow, popoutOpen]);
+  }, [canvasState, canvasWindow, popout]);
 
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    listen(DEBUG_CANVAS_REQUEST_EVENT, () => {
-      emitToWindow(canvasWindow, DEBUG_CANVAS_STATE_EVENT, canvasStateRef.current).catch(() => {});
-    })
-      .then((fn) => {
-        unlisten = fn;
-      })
-      .catch((err) => {
-        console.warn("[DebugPage] listen canvas request failed", err);
-      });
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listen(DEBUG_CANVAS_REQUEST_EVENT, () => {
+      if (active) {
+        void emitToWindow(canvasWindow, DEBUG_CANVAS_STATE_EVENT, canvasStateRef.current).catch(console.warn);
+      }
+    }).then((release) => {
+      if (active) unlisten = release;
+      else release();
+    }).catch(console.warn);
+
+    // Reattach if the user left the popout open while navigating elsewhere.
+    void WebviewWindow.getByLabel(canvasWindow).then((existing) => {
+      if (active && existing) setPopout(existing);
+    }).catch(() => {});
     return () => {
-      if (unlisten) unlisten();
+      active = false;
+      unlisten?.();
     };
   }, [canvasWindow]);
 
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    (async () => {
-      const win = await WebviewWindow.getByLabel(canvasWindow);
-      if (!win) return;
-      setPopoutOpen(true);
-      unlisten = await win.once("tauri://destroyed", () => {
-        setPopoutOpen(false);
-      });
-    })().catch(() => {});
+    if (!popout) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void popout.once("tauri://destroyed", () => {
+      if (!active) return;
+      setPopout(null);
+      log("弹出画面已关闭");
+    }).then((release) => {
+      if (active) unlisten = release;
+      else release();
+    }).catch(console.warn);
     return () => {
-      if (unlisten) unlisten();
+      active = false;
+      unlisten?.();
     };
-  }, [canvasWindow]);
+  }, [popout, log]);
 
   const openPopout = useCallback(async () => {
     try {
-      const existing = await WebviewWindow.getByLabel(canvasWindow);
       await invoke("open_debug_canvas");
-      if (existing) {
+      if (popout) {
         log("已聚焦弹出画面");
         return;
       }
       const win = await WebviewWindow.getByLabel(canvasWindow);
       if (!win) return;
-      setPopoutOpen(true);
-      await win.once("tauri://destroyed", () => {
-        setPopoutOpen(false);
-        log("弹出画面已关闭");
-      });
-      await emitToWindow(canvasWindow, DEBUG_CANVAS_STATE_EVENT, canvasStateRef.current);
+      setPopout(win);
       log("弹出画面已打开");
     } catch (err) {
       log(`弹出画面失败: ${err}`, "error");
     }
-  }, [canvasWindow, log]);
+  }, [canvasWindow, log, popout]);
 
-  return { popoutOpen, openPopout };
+  return { popoutOpen: popout != null, openPopout };
 }

@@ -32,7 +32,6 @@ interface CommandEditorProps {
   grandClass?: GrandClass;
   grandClassDefinition?: GrandClassDefinition;
   grandCardStrategy?: GrandCardStrategy;
-  grandCardPriorityEnabled?: boolean;
   turnAttackModesEnabled?: boolean;
   onGrandServantsChange?: (grandServants: GrandServantConfig[]) => void;
 }
@@ -51,7 +50,6 @@ export function CommandEditor({
   grandServants = [],
   grandClassDefinition,
   grandCardStrategy,
-  grandCardPriorityEnabled = false,
   turnAttackModesEnabled = false,
   onGrandServantsChange,
 }: CommandEditorProps) {
@@ -77,7 +75,6 @@ export function CommandEditor({
         grandServants={grandServants}
         grandClassDefinition={grandClassDefinition}
         grandCardStrategy={grandCardStrategy}
-        grandCardPriorityEnabled={grandCardPriorityEnabled}
         onGrandServantsChange={onGrandServantsChange}
       />
     );
@@ -99,7 +96,7 @@ export function CommandEditor({
     onAddTurn={() => void editor.mutate({ type: "addTurn" })} onDeleteTurn={() => void editor.mutate({ type: "deleteTurn" })}
     configuredWave={activeScene.turns.some(configured)} configuredTurn={configured(activeTurn)}
   >
-    <BattleSceneBlock key={`${activeScene.id}:${activeTurn.id}:${step}`} scene={activeTurn}
+    <BattleSceneBlock key={`${projectId}:${activeScene.id}:${activeTurn.id}:${step}`} scene={activeTurn}
       previousSkillUsage={skillEditorLayout === "simple" ? preparationSkillUsageBeforeTurn(initialPartyMembers, scenes, activeIndex, activeTurnIndex) : undefined}
       partyServants={partyMembersToServants(activePartyMembers)} partyMembers={activePartyMembers}
       disableAutoSkillTargetRecognition={disableAutoSkillTargetRecognition} mysticCode={mysticCode} homeMasterCode={homeMasterCode} mysticCodeGender={mysticCodeGender}

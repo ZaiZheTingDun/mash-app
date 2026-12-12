@@ -340,6 +340,46 @@ mod tests {
         }
     }
     #[test]
+    fn deleting_grand_turn_keeps_surviving_actions_members_and_command_codes() {
+        let scene = json!({
+            "id": "grand",
+            "controlActions": [{"type":"equipment","id":"control","skill":"skill_1"}],
+            "turns": [
+                {"id":"first", "actions":[{"type":"enemyTarget","id":"old","target":"enemy_1"}]},
+                {"id":"second","actions":[{
+                    "type":"equipment","id":"kept","skill":"skill_2","target":"servant_2",
+                    "targetMemberId":"support","targetServantId":444,"targetIsSupport":true
+                }],"grandCardStrategy":{"customRules":[{"id":"rule","slots":[{
+                    "kind":"command","color":"arts","commandCodeId":8400120,
+                    "memberId":"owned","servantId":444,"slotIndex":0,"isSupport":false
+                }]}]}},
+                {"id":"third","actions":[]}
+            ]
+        });
+        let scenes = normalize_documents(vec![scene], true).unwrap();
+        let original = &scenes[0];
+        let result = mutate_document(
+            scenes.clone(),
+            true,
+            CommandEditorMutation::DeleteTurn,
+            0,
+            0,
+        )
+        .unwrap();
+        assert_eq!(result.turn, 0);
+        let reopened = normalize_documents(result.scenes, true).unwrap();
+        assert_eq!(reopened[0]["controlActions"], original["controlActions"]);
+        assert_eq!(
+            reopened[0]["turns"],
+            json!([original["turns"][1], original["turns"][2]])
+        );
+        let stale = CommandEditorMutation::UpdateTurn {
+            turn: original["turns"][0].clone(),
+        };
+        assert!(mutate_document(reopened, true, stale, 0, 0).is_err());
+    }
+
+    #[test]
     fn deletes_first_or_last_turn_and_preserves_other_configuration() {
         let first = normalize_documents(vec![], false).unwrap();
         let first_id = first[0]["turns"][0]["id"].clone();

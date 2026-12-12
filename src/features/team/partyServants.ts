@@ -13,10 +13,14 @@ import type {
 import type { Servant } from "../../types/servant";
 import changeOrderRulesJson from "../../../src-tauri/src/resources/change_order_servants.json";
 
-export interface PartyMember {
+interface MemberIdentity {
   memberId?: string | null;
-  servant: Servant | null;
+  servant: Pick<Servant, "id"> | null;
   isSupport: boolean;
+}
+
+export interface PartyMember extends MemberIdentity {
+  servant: Servant | null;
 }
 
 type ChangeOrderRule = {
@@ -100,7 +104,7 @@ function parseServantPosition(value: string | null | undefined): number | null {
 }
 
 export function memberRefAt(
-  members: PartyMember[],
+  members: MemberIdentity[],
   value: string | null | undefined
 ): { memberId: string | null; servantId: number | null; isSupport: boolean } {
   const index = parseServantPosition(value);
@@ -113,7 +117,7 @@ export function memberRefAt(
 }
 
 export function resolveMemberRefIndex(
-  members: PartyMember[],
+  members: MemberIdentity[],
   fallbackValue: string | null | undefined,
   memberId: string | null | undefined,
   servantId: number | null | undefined,
@@ -142,34 +146,6 @@ function resolveActionSlot(
 ): string | null {
   const index = resolveMemberRefIndex(members, fallbackValue, memberId, servantId, isSupport);
   return index == null ? fallbackValue ?? null : `servant_${index + 1}`;
-}
-
-function slotStringForMemberRef(
-  previousMembers: PartyMember[],
-  nextMembers: PartyMember[],
-  fallbackValue: string | null | undefined,
-  memberId: string | null | undefined,
-  servantId: number | null | undefined,
-  isSupport: boolean | null | undefined,
-  maxIndex: number
-): { value: string | null; memberId: string | null; servantId: number | null; isSupport: boolean } {
-  const fallbackRef = memberRefAt(previousMembers, fallbackValue);
-  const resolvedMemberId = memberId ?? fallbackRef.memberId;
-  const resolvedServantId = servantId ?? fallbackRef.servantId;
-  const resolvedIsSupport = isSupport ?? fallbackRef.isSupport;
-  const index = resolveMemberRefIndex(
-    nextMembers,
-    fallbackValue,
-    resolvedMemberId,
-    resolvedServantId,
-    resolvedIsSupport
-  );
-  return {
-    value: index != null && index < maxIndex ? `servant_${index + 1}` : fallbackValue ?? null,
-    memberId: resolvedMemberId,
-    servantId: resolvedServantId,
-    isSupport: resolvedIsSupport,
-  };
 }
 
 export function resolvePreparationAction(action: PreparationAction, members: PartyMember[]): PreparationAction {
@@ -239,12 +215,13 @@ export function resolvePreparationAction(action: PreparationAction, members: Par
 }
 
 function relocateMemberRef(
-  previousMembers: PartyMember[],
-  nextMembers: PartyMember[],
+  previousMembers: MemberIdentity[],
+  nextMembers: MemberIdentity[],
   fallbackValue: string | null | undefined,
   memberId: string | null | undefined,
   servantId: number | null | undefined,
-  isSupport: boolean | null | undefined
+  isSupport: boolean | null | undefined,
+  maxIndex = nextMembers.length,
 ): {
   value: string | null;
   memberId: string | null;
@@ -265,20 +242,20 @@ function relocateMemberRef(
   const nextMember = index == null ? null : nextMembers[index] ?? null;
 
   return {
-    value: index == null ? fallbackValue ?? null : `servant_${index + 1}`,
+    value: index != null && index < maxIndex ? `servant_${index + 1}` : fallbackValue ?? null,
     // A stable slot/member can keep its memberId while its servant changes.
     // Refresh all identity fields from the next lineup so logs and later
     // runtime resolution do not retain the replaced servant's id.
     memberId: nextMember?.memberId ?? resolvedMemberId,
-    servantId: nextMember?.servant?.id ?? resolvedServantId,
+    servantId: nextMember ? nextMember.servant?.id ?? null : resolvedServantId,
     isSupport: nextMember?.isSupport ?? resolvedIsSupport,
   };
 }
 
 export function relocatePreparationActionMembers(
   action: PreparationAction,
-  previousMembers: PartyMember[],
-  nextMembers: PartyMember[]
+  previousMembers: MemberIdentity[],
+  nextMembers: MemberIdentity[]
 ): PreparationAction {
   if (action.type === "servant") {
     const sourceRef = relocateMemberRef(
@@ -381,12 +358,12 @@ export function relocatePreparationActionMembers(
 
 export function relocateAdvancedBattleSceneMembers(
   scene: AdvancedBattleScene,
-  previousMembers: PartyMember[],
-  nextMembers: PartyMember[]
+  previousMembers: MemberIdentity[],
+  nextMembers: MemberIdentity[]
 ): AdvancedBattleScene {
   const mainOutput = scene.mainOutput
     ? (() => {
-        const ref = slotStringForMemberRef(
+        const ref = relocateMemberRef(
           previousMembers,
           nextMembers,
           scene.mainOutput?.servant,
@@ -451,18 +428,18 @@ export function relocateAdvancedBattleSceneMembers(
 
 function relocateAdvancedAttackActionMembers(
   action: AdvancedAttackAction,
-  previousMembers: PartyMember[],
-  nextMembers: PartyMember[]
+  previousMembers: MemberIdentity[],
+  nextMembers: MemberIdentity[]
 ): AdvancedAttackAction {
   return relocateAttackCardMembers(action, previousMembers, nextMembers) as AdvancedAttackAction;
 }
 
 function relocateAdvancedNpSlotCondition(
   condition: AdvancedNpSlotCondition,
-  previousMembers: PartyMember[],
-  nextMembers: PartyMember[]
+  previousMembers: MemberIdentity[],
+  nextMembers: MemberIdentity[]
 ): AdvancedNpSlotCondition {
-  const ref = slotStringForMemberRef(
+  const ref = relocateMemberRef(
     previousMembers,
     nextMembers,
     condition.servant,
@@ -482,11 +459,11 @@ function relocateAdvancedNpSlotCondition(
 
 function relocateAdvancedCommandCardCondition(
   condition: AdvancedCommandCardCondition,
-  previousMembers: PartyMember[],
-  nextMembers: PartyMember[]
+  previousMembers: MemberIdentity[],
+  nextMembers: MemberIdentity[]
 ): AdvancedCommandCardCondition {
   if (condition.servant === "any") return condition;
-  const ref = slotStringForMemberRef(
+  const ref = relocateMemberRef(
     previousMembers,
     nextMembers,
     condition.servant,
@@ -506,12 +483,12 @@ function relocateAdvancedCommandCardCondition(
 
 function relocateAttackCardMembers(
   card: AttackCard,
-  previousMembers: PartyMember[],
-  nextMembers: PartyMember[]
+  previousMembers: MemberIdentity[],
+  nextMembers: MemberIdentity[]
 ): AttackCard {
   const match = card.card?.match(/^(servant_[1-6])_(.+)$/);
   if (!match) return card;
-  const ref = slotStringForMemberRef(
+  const ref = relocateMemberRef(
     previousMembers,
     nextMembers,
     match[1],
@@ -536,8 +513,8 @@ function relocateTurnMemberRef<T extends {
   isSupport?: boolean;
 }>(
   ref: T,
-  previousMembers: PartyMember[],
-  nextMembers: PartyMember[]
+  previousMembers: MemberIdentity[],
+  nextMembers: MemberIdentity[]
 ): T {
   const previous = ref.slotIndex == null ? null : previousMembers[ref.slotIndex] ?? null;
   const memberId = ref.memberId ?? previous?.memberId ?? null;
@@ -555,15 +532,15 @@ function relocateTurnMemberRef<T extends {
     ...ref,
     memberId: next?.memberId ?? memberId,
     slotIndex: nextIndex ?? ref.slotIndex,
-    servantId: next?.servant?.id ?? servantId,
+    servantId: next ? next.servant?.id ?? null : servantId,
     isSupport: next?.isSupport ?? isSupport,
   };
 }
 
 function relocateCriticalMemberPriority(
   priority: NonNullable<BattleTurn["criticalStrategy"]>["memberPriority"],
-  previousMembers: PartyMember[],
-  nextMembers: PartyMember[]
+  previousMembers: MemberIdentity[],
+  nextMembers: MemberIdentity[]
 ): NonNullable<BattleTurn["criticalStrategy"]>["memberPriority"] {
   const relocated = priority.flatMap((item) => {
     const previous = previousMembers[item.slotIndex] ?? null;
@@ -605,8 +582,8 @@ function relocateCriticalMemberPriority(
 
 function relocateBattleTurnMembers(
   turn: BattleTurn,
-  previousMembers: PartyMember[],
-  nextMembers: PartyMember[]
+  previousMembers: MemberIdentity[],
+  nextMembers: MemberIdentity[]
 ): BattleTurn {
   return {
     ...turn,
@@ -652,8 +629,8 @@ function relocateBattleTurnMembers(
 
 export function relocateBattleSceneMembers(
   scene: BattleScene,
-  previousMembers: PartyMember[],
-  nextMembers: PartyMember[]
+  previousMembers: MemberIdentity[],
+  nextMembers: MemberIdentity[]
 ): BattleScene {
   return {
     ...scene,

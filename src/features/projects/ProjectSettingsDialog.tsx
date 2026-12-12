@@ -12,8 +12,8 @@ import { RecognitionThresholdSettings } from "../settings/SettingsRecognitionPag
 import { ProjectRunSettings } from "./ProjectRunSettings";
 import { DiamondSwitch } from "../../components/common/DiamondSwitch";
 import { SettingsRow } from "../settings/SettingsRow";
-import type { Project } from "../../types/project";
-import type { ProjectRecognitionSettings, RecognitionSettings } from "../../types/recognition";
+import type { Project, ProjectPatch } from "../../types/project";
+import type { RecognitionSettings } from "../../types/recognition";
 
 type ProjectSettingsSection = "basic" | "advanced" | "recognition";
 
@@ -21,12 +21,8 @@ interface ProjectSettingsDialogProps {
   open: boolean;
   project: Project | null;
   onOpenChange: (open: boolean) => void;
-  onUpdateProject: (project: Project) => Promise<void>;
+  onUpdateProject: (projectId: string, patch: ProjectPatch) => Promise<void>;
   onSaveThreshold: (projectId: string, key: ThresholdKey, value: number | null) => Promise<void>;
-}
-
-function hasRecognitionOverrides(settings: ProjectRecognitionSettings) {
-  return Object.values(settings).some((value) => value != null);
 }
 
 export function ProjectSettingsDialog({
@@ -92,17 +88,8 @@ export function ProjectSettingsDialog({
   const saveVerifySkillActivationOverride = useCallback(
     async (value: string) => {
       if (!project) return;
-      const recognitionSettings = { ...(project.recognitionSettings ?? {}) };
-      if (value === "inherit") {
-        delete recognitionSettings.verifySkillActivation;
-      } else {
-        recognitionSettings.verifySkillActivation = value === "enabled";
-      }
-      await onUpdateProject({
-        ...project,
-        recognitionSettings: hasRecognitionOverrides(recognitionSettings)
-          ? recognitionSettings
-          : null,
+      await onUpdateProject(project.id, {
+        recognitionSettings: { verifySkillActivation: value === "inherit" ? null : value === "enabled" },
       });
     },
     [onUpdateProject, project]
@@ -119,8 +106,7 @@ export function ProjectSettingsDialog({
   const saveAutoSkillTargetRecognition = useCallback(
     async (value: string) => {
       if (!project) return;
-      await onUpdateProject({
-        ...project,
+      await onUpdateProject(project.id, {
         disableAutoSkillTargetRecognition: value === "disabled",
       });
     },
@@ -130,10 +116,8 @@ export function ProjectSettingsDialog({
   const saveExtraClassFilter = useCallback(
     async (enabled: boolean) => {
       if (!project) return;
-      await onUpdateProject({
-        ...project,
+      await onUpdateProject(project.id, {
         recognitionSettings: {
-          ...(project.recognitionSettings ?? {}),
           enableExtraClassFilter: enabled,
         },
       });
@@ -144,8 +128,7 @@ export function ProjectSettingsDialog({
   const savePreferHigherCriticalChance = useCallback(
     async (enabled: boolean) => {
       if (!project) return;
-      await onUpdateProject({
-        ...project,
+      await onUpdateProject(project.id, {
         preferHigherCriticalChance: enabled,
       });
     },

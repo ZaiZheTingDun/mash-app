@@ -20,7 +20,6 @@ import { useCeCards, usePortraits } from "./contentGridAssets";
 import { SortableSlot } from "./ContentGridSlot";
 import { SupportSettingsDialog } from "./SupportSettingsDialog";
 import { PortraitSelectDialog } from "./PortraitSelectDialog";
-import { invoke } from "../../tauri";
 import {
   grandClassToServantClass,
   normalizeSupportAppendSkillLevels,
@@ -29,11 +28,14 @@ import {
   normalizeSupportGrandCraftEssenceMlbRequired,
   normalizeSupportSkillLevels,
 } from "./supportSettingsModel";
-import type { SlotItem } from "./contentGridTypes";
+import { singleCraftEssenceToClear, type EquippedCraftEssence, type SlotItem } from "./contentGridTypes";
 import type { Servant } from "../../types/servant";
 import type { CraftEssence } from "../../types/craftEssence";
+import { DUPLICATE_OWNED_SERVANT } from "../../types/project";
 import type {
   Project,
+  ProjectPatch,
+  FormationChange,
   OwnedGrandSlotChange,
   SupportGrandBondCeMode,
   SupportGrandCraftEssenceIdLists,
@@ -62,7 +64,7 @@ interface ContentGridProps {
   servants: Servant[];
   craftEssences: CraftEssence[];
   slots: SlotItem[];
-  onSlotsChange: (slots: SlotItem[]) => void;
+  onFormationChange: (change: FormationChange | { type: "deleteServant"; slotId: string }) => Promise<void>;
   /**
    * Active project, the source of truth for the pinned support servant.
    * When `null`, the support slot still renders but selecting a servant
@@ -70,7 +72,7 @@ interface ContentGridProps {
   */
   activeProject: Project | null;
   grandClassDefinitions?: GrandClassDefinition[];
-  onUpdateActiveProject: (next: Project) => Promise<void> | void;
+  onUpdateActiveProject: (patch: ProjectPatch) => Promise<void>;
   onUpdateOwnedGrandSlot: (
     projectId: string, slotId: string, servantId: number, change: OwnedGrandSlotChange,
   ) => Promise<void>;
@@ -80,7 +82,7 @@ export function ContentGrid({
   servants,
   craftEssences,
   slots,
-  onSlotsChange,
+  onFormationChange,
   activeProject,
   grandClassDefinitions = [],
   onUpdateActiveProject,
@@ -104,6 +106,7 @@ export function ContentGrid({
   const [clearAllCeConfirmOpen, setClearAllCeConfirmOpen] = useState(false);
   const [portraitSlotId, setPortraitSlotId] = useState<string | null>(null);
   const [portraitRefreshKey, setPortraitRefreshKey] = useState(0);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [ownedGrandError, setOwnedGrandError] = useState<{ projectId: string; message: string } | null>(null);
 
   const sensors = useSensors(
@@ -153,13 +156,26 @@ export function ContentGrid({
       .filter((id): id is number => id != null)
   );
 
+  const save = async (request: Promise<void>) => {
+    try {
+      await request;
+      setSaveError(null);
+    } catch (error) {
+      setSaveError(error === DUPLICATE_OWNED_SERVANT
+        ? "该从者已在其他自有位置，请选择其他从者。"
+        : `保存编队失败，请重试。${String(error)}`);
+    }
+  };
+
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
 
     const oldIndex = slots.findIndex((s) => s.id === active.id);
     const newIndex = slots.findIndex((s) => s.id === over.id);
-    onSlotsChange(arrayMove(slots, oldIndex, newIndex));
+    void save(onFormationChange({
+      type: "reorder", slotIds: arrayMove(slotIds, oldIndex, newIndex),
+    }));
   };
 
   const handleSlotClick = (slot: SlotItem) => {
@@ -185,14 +201,6 @@ export function ContentGrid({
     activeProject?.supportGrandCraftEssenceIdLists,
     supportGrandCeIds,
   );
-  const supportGrandCraftEssenceGroups = supportGrandCeIdLists.map((ids) =>
-    ids
-      .map((id) => craftEssences.find((ce) => ce.id === id) ?? null)
-      .filter((ce): ce is CraftEssence => ce != null)
-  );
-  const supportGrandCeCardSrcGroups = supportGrandCraftEssenceGroups.map((group) =>
-    group.map((ce) => ceCardMap[ce.id])
-  );
   const supportGrandCeMlbRequired = normalizeSupportGrandCraftEssenceMlbRequired(
     activeProject?.supportGrandCraftEssenceMlbRequired,
   );
@@ -204,14 +212,7 @@ export function ContentGrid({
 
   const handleGrandModeToggle = () => {
     if (!activeProject) return;
-    void onUpdateActiveProject({
-      ...activeProject,
-      supportGrandMode: !(activeProject.supportGrandMode ?? false),
-      supportGrandCraftEssenceIds: supportGrandCeIds,
-      supportGrandCraftEssenceIdLists: supportGrandCeIdLists,
-      supportGrandCraftEssenceMlbRequired: supportGrandCeMlbRequired,
-      supportGrandBondCeMode,
-    });
+    void save(onUpdateActiveProject({ supportGrandMode: !activeProject.supportGrandMode }));
   };
 
   const saveOwnedGrand = (slotId: string, servantId: number, change: OwnedGrandSlotChange) => {
@@ -239,59 +240,49 @@ export function ContentGrid({
         : [];
   };
 
-  const updateSlotCraftEssences = (slotId: string, selected: CraftEssence[]) => {
-    const unique = Array.from(
-      new Map(selected.map((ce) => [ce.id, ce])).values()
-    ).slice(0, 10);
-    onSlotsChange(
-      slots.map((slot) =>
-        slot.id === slotId
-          ? {
-              ...slot,
-              craftEssence: unique[0] ?? null,
-              craftEssences: unique,
-              craftEssenceMultiSelect: slot.type === "support" && unique.length > 1,
-              craftEssenceMlbRequired: slot.craftEssenceMlbRequired ?? true,
-            }
-          : slot
-      )
-    );
+  // Use one row per saved alternative, including unavailable CEs, for both
+  // overlays and management. The visible catalog alone cannot tell us capacity.
+  const supportSelection = (ids: number[]): EquippedCraftEssence[] => ids.map(id =>
+    craftEssences.find(ce => ce.id === id) ?? { id, name: `未识别 #${id}`, unavailable: true }
+  );
+  const supportSlot = displaySlots.find(slot => slot.type === "support");
+  const savedSupport = activeProject?.slots.find(slot => slot.type === "support");
+  const supportCraftEssences = savedSupport?.craftEssenceIds?.length
+    ? supportSelection(savedSupport.craftEssenceIds)
+    : savedSupport?.craftEssenceId != null
+      ? supportSelection([savedSupport.craftEssenceId])
+      : supportSlot ? slotCraftEssences(supportSlot.id) : [];
+  const supportGrandCraftEssenceGroups = supportGrandCeIdLists.map(supportSelection);
+  const cardSources = (group: EquippedCraftEssence[]) =>
+    group.map(ce => ce.unavailable ? null : ceCardMap[ce.id]);
+  const supportGrandCeCardSrcGroups = supportGrandCraftEssenceGroups.map(cardSources);
+
+  const selectedForTarget = (target: ManagedCeTarget | null): EquippedCraftEssence[] => {
+    if (!target) return [];
+    if (target.type === "grand") return supportGrandCraftEssenceGroups[target.index];
+    return target.slotId === supportSlot?.id ? supportCraftEssences : slotCraftEssences(target.slotId);
   };
 
-  const updateGrandCraftEssences = (index: number, selected: CraftEssence[]) => {
+  const updateTargetCraftEssences = (target: ManagedCeTarget, selected: number[]) => {
     if (!activeProject) return;
-    const limit = index === 1 ? 1 : 10;
-    const ids = Array.from(new Set(selected.map((ce) => ce.id))).slice(0, limit);
+    if (target.type === "slot") {
+      void save(onFormationChange({
+        type: "setCraftEssences", slotId: target.slotId, craftEssenceIds: selected,
+      }));
+      return;
+    }
+    const index = target.index;
+    const ids = Array.from(new Set(selected)).slice(0, index === 1 ? 1 : 10);
     const nextLists = supportGrandCeIdLists.map((list) => [...list]) as
       SupportGrandCraftEssenceIdLists;
     const nextIds = [...supportGrandCeIds] as SupportGrandCraftEssenceIds;
     nextLists[index] = ids;
     nextIds[index] = ids[0] ?? null;
-    void onUpdateActiveProject({
-      ...activeProject,
+    void save(onUpdateActiveProject({
       supportGrandCraftEssenceIds: nextIds,
       supportGrandCraftEssenceIdLists: nextLists,
-      supportGrandCraftEssenceMlbRequired: supportGrandCeMlbRequired,
-      supportGrandBondCeMode:
-        index === 1 && ids.length === 0 ? "any" : supportGrandBondCeMode,
-    });
-  };
-
-  const selectedForTarget = (
-    target: ManagedCeTarget | null
-  ): CraftEssence[] => {
-    if (!target) return [];
-    return target.type === "slot"
-      ? slotCraftEssences(target.slotId)
-      : supportGrandCraftEssenceGroups[target.index];
-  };
-
-  const updateTargetCraftEssences = (
-    target: ManagedCeTarget,
-    selected: CraftEssence[]
-  ) => {
-    if (target.type === "slot") updateSlotCraftEssences(target.slotId, selected);
-    else updateGrandCraftEssences(target.index, selected);
+      ...(index === 1 && ids.length === 0 ? { supportGrandBondCeMode: "any" } : {}),
+    }));
   };
 
   const handleCeSelect = (ce: CraftEssence) => {
@@ -302,13 +293,13 @@ export function ContentGrid({
       });
       return;
     }
-    const current = selectedForTarget(activeCeTarget);
+    const current = selectedForTarget(activeCeTarget).map(item => item.id);
     const next =
       cePickerMode === "add"
-        ? [...current, ce]
+        ? [...current, ce.id]
         : cePickerMode === "replace" && ceReplaceId != null
-          ? current.map((item) => (item.id === ceReplaceId ? ce : item))
-          : [ce];
+          ? current.map((id) => (id === ceReplaceId ? ce.id : id))
+          : [ce.id];
     updateTargetCraftEssences(activeCeTarget, next);
   };
 
@@ -319,68 +310,38 @@ export function ContentGrid({
 
   const handleCeClear = (target: NonNullable<typeof clearAllCeTarget>) => {
     const selected = selectedForTarget(target);
-    if (selected.length > 1) {
+    const single = singleCraftEssenceToClear(selected);
+    if (!single && selected.length > 1) {
       setClearAllCeTarget(target);
       setClearAllCeConfirmOpen(true);
     } else {
-      updateTargetCraftEssences(target, []);
+      const remaining = selected.filter(item => item.id !== single?.id).map(item => item.id);
+      updateTargetCraftEssences(target, remaining);
     }
   };
 
   const handleCeMlbRequiredChange = (required: boolean) => {
     if (!activeCeTarget || activeCeTarget.type === "ownedGrand") return;
     if (activeCeTarget.type === "slot") {
-      onSlotsChange(
-        slots.map((s) =>
-          s.id === activeCeTarget.slotId
-            ? { ...s, craftEssenceMlbRequired: required }
-            : s
-        )
-      );
+      void save(onFormationChange({ type: "setMlbRequired", slotId: activeCeTarget.slotId, required }));
       return;
     }
     if (!activeProject) return;
     const nextMlb = [...supportGrandCeMlbRequired] as SupportGrandCraftEssenceMlbRequired;
     nextMlb[activeCeTarget.index] = required;
-    void onUpdateActiveProject({
-      ...activeProject,
-      supportGrandCraftEssenceIds: supportGrandCeIds,
-      supportGrandCraftEssenceIdLists: supportGrandCeIdLists,
-      supportGrandCraftEssenceMlbRequired: nextMlb,
-      supportGrandBondCeMode,
-    });
+    void save(onUpdateActiveProject({ supportGrandCraftEssenceMlbRequired: nextMlb }));
   };
 
   const handleGrandBondCeModeChange = (mode: SupportGrandBondCeMode) => {
-    if (!activeProject) return;
-    void onUpdateActiveProject({
-      ...activeProject,
-      supportGrandCraftEssenceIds: supportGrandCeIds,
-      supportGrandCraftEssenceIdLists: supportGrandCeIdLists,
-      supportGrandCraftEssenceMlbRequired: supportGrandCeMlbRequired,
-      supportGrandBondCeMode: mode,
-    });
+    if (activeProject) void save(onUpdateActiveProject({ supportGrandBondCeMode: mode }));
   };
 
   const handleSelect = (servant: Servant) => {
-    const target = slots.find((s) => s.id === activeSlotId);
-    if (!target) return;
-    if (target.type === "support") {
-      // Persist the pin on the project so the runner can read it via
-      // `RunConfig::support_servant_id`. Leave `slots` untouched for the
-      // support row — the support visual derives from the project.
-      if (activeProject) {
-        void onUpdateActiveProject({
-          ...activeProject,
-          supportServantId: servant.id,
-          supportServantVariantKey: servant.variantKey,
-        });
-      }
-      return;
-    }
-    onSlotsChange(
-      slots.map((s) => (s.id === activeSlotId ? { ...s, servant } : s))
-    );
+    if (!activeProject || !activeSlotId) return;
+    void save(onFormationChange({
+      type: "setServant", slotId: activeSlotId, servantId: servant.id,
+      servantVariantKey: servant.variantKey ?? null,
+    }));
   };
 
   // Disallow picking the same servant into two non-support slots. The
@@ -441,8 +402,7 @@ export function ContentGrid({
     appendSkillLevels: SupportAppendSkillLevelMins;
   }) => {
     if (!activeProject) return;
-    void onUpdateActiveProject({
-      ...activeProject,
+    void save(onUpdateActiveProject({
       supportGrandMode: next.grandMode,
       supportServantLevelMin: next.servantLevel,
       supportStarMapScoreMin: next.starMapScore,
@@ -450,7 +410,7 @@ export function ContentGrid({
       supportNoblePhantasmLevelMin: next.npLevel,
       supportSkillLevelMins: next.skillLevels,
       supportAppendSkillLevelMins: next.appendSkillLevels,
-    });
+    }));
   };
 
   const handleDeleteRequest = (slot: SlotItem) => {
@@ -462,14 +422,7 @@ export function ContentGrid({
 
   const handleDeleteConfirm = (slotId: string) => {
     if (!activeProject) return Promise.resolve();
-    return invoke<{ project: Project }>("delete_slot_servant", {
-      projectId: activeProject.id,
-      slotId,
-    })
-      .then(({ project }) => {
-        void onUpdateActiveProject(project);
-      })
-      .catch(() => {});
+    return save(onFormationChange({ type: "deleteServant", slotId }));
   };
 
   const handlePortraitSettingsOpen = (slot: SlotItem) => {
@@ -494,6 +447,7 @@ export function ContentGrid({
       ...ownedExtraCeIds.map((id) => craftEssences.find((ce) => ce.id === id)),
     ].map((ce) => ce ? [ce] : []);
     const ceTarget = { type: "slot", slotId: slot.id } as const;
+    const equipped = selectedForTarget(ceTarget);
     const targetForOwnedCe = (index: number, servantId: number): OwnedGrandCeTarget => ({
       type: "ownedGrand", slotId: slot.id, servantId,
       position: index === 1 ? "bondCraftEssence" : "grandCraftEssence",
@@ -506,20 +460,8 @@ export function ContentGrid({
       slot={slot}
       slotIndex={displaySlots.findIndex(item => item.id === slot.id)}
       portraitSrc={slot.servant ? portraitMap[slot.servant.variantKey] : null}
-      ceCardSrc={slot.craftEssence ? ceCardMap[slot.craftEssence.id] : null}
-      craftEssences={
-        slot.craftEssences?.length
-          ? slot.craftEssences
-          : slot.craftEssence
-            ? [slot.craftEssence]
-            : []
-      }
-      ceCardSrcs={(slot.craftEssences?.length
-        ? slot.craftEssences
-        : slot.craftEssence
-          ? [slot.craftEssence]
-          : []
-      ).map((ce) => ceCardMap[ce.id])}
+      craftEssences={equipped}
+      ceCardSrcs={cardSources(equipped)}
       supportGrandMode={activeProject?.supportGrandMode ?? false}
       supportGrandCraftEssenceGroups={supportGrandCraftEssenceGroups}
       supportGrandCeCardSrcGroups={supportGrandCeCardSrcGroups}
@@ -549,13 +491,13 @@ export function ContentGrid({
       supportSkillLevels={supportSkillLevels}
       supportAppendSkillLevels={supportAppendSkillLevels}
       onSelect={() => handleSlotClick(slot)}
-      onCeSelect={() => openCePicker({ type: "slot", slotId: slot.id }, "single")}
+      onCeSelect={() => openCePicker(ceTarget, slot.type === "support" ? "add" : "single")}
       onCeAdd={() => openCePicker({ type: "slot", slotId: slot.id }, "add")}
       onCeManage={() => openCeManager({ type: "slot", slotId: slot.id })}
       onCeClear={() => handleCeClear({ type: "slot", slotId: slot.id })}
       onGrandModeToggle={slot.type === "support" ? handleGrandModeToggle : toggleOwnedGrand}
       onGrandCeSelect={(index) =>
-        openCePicker({ type: "grand", index }, "single")
+        openCePicker({ type: "grand", index }, index === 1 ? "single" : "add")
       }
       onGrandCeAdd={(index) =>
         openCePicker({ type: "grand", index }, "add")
@@ -572,6 +514,7 @@ export function ContentGrid({
 
   return (
     <>
+      {saveError && <Text as="p" size="2" color="red" role="alert">{saveError}</Text>}
       {ownedGrandError && ownedGrandError.projectId === activeProject?.id && (
         <Text as="p" size="2" color="red" role="alert">保存冠位设置失败：{ownedGrandError.message}</Text>
       )}
@@ -631,6 +574,7 @@ export function ContentGrid({
           if (!open) setCeManageTarget(null);
         }}
         craftEssences={managedCraftEssences}
+        maxSelections={ceManageTarget?.type === "grand" && ceManageTarget.index === 1 ? 1 : 10}
         onAdd={() => {
           if (ceManageTarget) openCePicker(ceManageTarget, "add");
         }}
@@ -638,7 +582,7 @@ export function ContentGrid({
           if (!ceManageTarget) return;
           updateTargetCraftEssences(
             ceManageTarget,
-            managedCraftEssences.filter((item) => item.id !== ce.id)
+            managedCraftEssences.filter(item => item.id !== ce.id).map(item => item.id)
           );
         }}
         onReplace={(ce) => {
@@ -654,17 +598,12 @@ export function ContentGrid({
           portraitSrc={supportPinned ? portraitMap[supportPinned.variantKey] : null}
           slotNumber={displaySlots.findIndex(slot => slot.type === "support") + 1}
           craftEssenceGroups={[
-            (() => {
-              const slot = displaySlots.find(item => item.type === "support");
-              const ces = slot?.craftEssences?.length ? slot.craftEssences : slot?.craftEssence ? [slot.craftEssence] : [];
-              return { count: ces.length, images: ces.map(ce => ceCardMap[ce.id]) };
-            })(),
+            { count: supportCraftEssences.length, images: cardSources(supportCraftEssences) },
             ...supportGrandCraftEssenceGroups.map((group, index) => ({ count: group.length, images: supportGrandCeCardSrcGroups[index] })),
           ]}
           onCraftEssenceOpen={(index, grandMode) => {
-            const slot = displaySlots.find(item => item.type === "support");
             if (grandMode) openCeManager({ type: "grand", index });
-            else if (slot) openCeManager({ type: "slot", slotId: slot.id });
+            else if (supportSlot) openCeManager({ type: "slot", slotId: supportSlot.id });
           }}
           onOpenChange={setSupportSettingsOpen}
           onConfirm={handleSupportSettingsConfirm}

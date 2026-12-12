@@ -1,7 +1,8 @@
 import { PageHeader } from "../../components/common/PageHeader";
+import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
 import { StopAfterRoundButton } from "../../components/common/StopAfterRoundButton";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import {
   AlertDialog,
   Box,
@@ -27,7 +28,7 @@ import copperFruitImage from "../../../src-tauri/resources/images/item_fruit_bro
 import saintQuartzImage from "../../../src-tauri/resources/images/item_saint_quartz.png";
 import type {
   BattleApRecoveryItem,
-  BattleApRecoveryLimits,
+  RunSettingsPatch,
   BattleRepeatMode,
   GrandClass,
   GrandClassDefinition,
@@ -40,7 +41,7 @@ import {
   validateGrandServants as grandServantsAreValid,
 } from "../advanced/grandClassModel";
 import { isBattleRunActive, type BattleRunStatus } from "../../types/battleRunStatus";
-import { buildProjectRunConfig } from "./projectRunConfig";
+import type { RunSettingsSaveError } from "./usePendingRunSettings";
 
 const AP_RECOVERY_OPTIONS: {
   value: BattleApRecoveryItem;
@@ -79,17 +80,14 @@ const AP_RECOVERY_OPTIONS: {
       imageSrc: saintQuartzImage,
     },
   ];
-const EMPTY_AP_RECOVERY_ITEMS: BattleApRecoveryItem[] = [];
-const UNLIMITED_AP_RECOVERY_LIMITS: BattleApRecoveryLimits = {
-  rainbow: null,
-  gold: null,
-  silver: null,
-  bronze: null,
-  copper: null,
-};
 const MAX_AP_RECOVERY_LIMIT = 4_294_967_295;
 const AP_RECOVERY_HELP_TEXT =
   "选中恢复道具后默认为无限使用；点击无限图标可设置本次运行的使用数量。某种道具达到上限后会继续尝试其他已选道具，全部达到上限后停止。";
+
+type BattleStartRequest = {
+  projectId: string;
+  overrides: Required<RunSettingsPatch>;
+};
 
 interface BattlePageProps {
   projects: Project[];
@@ -116,68 +114,14 @@ interface BattlePageProps {
   onOpenProjectSettings: () => void;
   beforeShare?: (projectId: string) => Promise<void>;
   onFormationImported?: (project: Project) => void;
-  onUpdateProject: (project: Project) => Promise<void>;
+  onUpdateProject: (projectId: string, patch: RunSettingsPatch) => Promise<void>;
+  runSettingsSaveError: RunSettingsSaveError | null;
   onBack: () => void;
   onOpenHome?: () => void;
   onAutomationStart?: (maxRuns: number | null) => void;
   onAutomationStartFailed?: () => void;
   onLogEntry?: (message: string) => void;
   battleRunStatus?: BattleRunStatus | null;
-}
-
-interface BattleProjectDraft {
-  projectId: string;
-  repeatMode: BattleRepeatMode;
-  repeatCount: number | null;
-  apRecoveryItems: BattleApRecoveryItem[];
-  apRecoveryLimits: BattleApRecoveryLimits;
-}
-
-function projectRepeatMode(project: Project | null | undefined): BattleRepeatMode {
-  if (project?.repeatMode === "infinite" || project?.repeatMode === "count") {
-    return project.repeatMode;
-  }
-  if (project?.repeatMission) {
-    return "infinite";
-  }
-  return "single";
-}
-
-function projectRepeatCount(project: Project | null | undefined): number | null {
-  const count = project?.repeatCount;
-  return typeof count === "number" && Number.isInteger(count) && count > 0 ? count : null;
-}
-
-function orderedApRecoveryItems(project: Project | null | undefined): BattleApRecoveryItem[] {
-  const configured = project?.apRecoveryItems ?? [];
-  return AP_RECOVERY_OPTIONS.map((option) => option.value).filter((value) =>
-    configured.includes(value)
-  );
-}
-
-function projectApRecoveryLimits(project: Project | null | undefined): BattleApRecoveryLimits {
-  const configured = project?.apRecoveryLimits;
-  return AP_RECOVERY_OPTIONS.reduce<BattleApRecoveryLimits>(
-    (limits, option) => {
-      const value = configured?.[option.value];
-      limits[option.value] =
-        typeof value === "number" && Number.isInteger(value) && value > 0
-          ? Math.min(value, MAX_AP_RECOVERY_LIMIT)
-          : null;
-      return limits;
-    },
-    { ...UNLIMITED_AP_RECOVERY_LIMITS }
-  );
-}
-
-function projectDraftFromProject(project: Project): BattleProjectDraft {
-  return {
-    projectId: project.id,
-    repeatMode: projectRepeatMode(project),
-    repeatCount: projectRepeatCount(project),
-    apRecoveryItems: orderedApRecoveryItems(project),
-    apRecoveryLimits: projectApRecoveryLimits(project),
-  };
 }
 
 export function BattlePage({
@@ -200,6 +144,7 @@ export function BattlePage({
   beforeShare,
   onFormationImported,
   onUpdateProject,
+  runSettingsSaveError,
   onBack,
   onOpenHome,
   onAutomationStart,
@@ -208,37 +153,23 @@ export function BattlePage({
   battleRunStatus = null,
 }: BattlePageProps) {
   const running = isBattleRunActive(battleRunStatus);
-  const [rainbowConfirmOpen, setRainbowConfirmOpen] = useState(false);
+  const [pendingStart, setPendingStart] = useState<BattleStartRequest | null>(null);
   const [stopAfterCurrentRun, setStopAfterCurrentRun] = useState<number | null>(null);
   const activeRunStartedAt = battleRunStatus?.startedAtMs;
   const stopAfterCurrentRequested = running && stopAfterCurrentRun === activeRunStartedAt;
-  const [draft, setDraft] = useState<BattleProjectDraft | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
-  const draftRef = useRef<BattleProjectDraft | null>(null);
-
   const selectedProject = projects.find((project) => project.id === activeProjectId) ?? null;
-  const projectDraft = useMemo(
-    () => (selectedProject ? projectDraftFromProject(selectedProject) : null),
-    [selectedProject]
-  );
-  const activeDraft =
-    selectedProject && draft?.projectId === selectedProject.id
-      ? draft
-      : projectDraft;
-  const repeatMode = activeDraft?.repeatMode ?? "single";
-  const repeatCount = activeDraft?.repeatCount ?? null;
-  const apRecoveryItems = activeDraft?.apRecoveryItems ?? EMPTY_AP_RECOVERY_ITEMS;
-  const apRecoveryLimits =
-    activeDraft?.apRecoveryLimits ?? UNLIMITED_AP_RECOVERY_LIMITS;
+  const repeatMode = selectedProject?.repeatMode ?? "single";
+  const repeatCount = selectedProject?.repeatCount ?? null;
+  const apRecoveryItems = selectedProject?.apRecoveryItems ?? [];
+  const apRecoveryLimits = selectedProject?.apRecoveryLimits ?? {};
 
-  const saveProject = useCallback(
-    (nextProject: Project) => {
-      onUpdateProject(nextProject).catch(console.error);
-    },
-    [onUpdateProject]
-  );
+  const updateSelectedProject = (patch: RunSettingsPatch) => {
+    if (!selectedProject || running) return;
+    void onUpdateProject(selectedProject.id, patch);
+  };
 
-  const validateGrandServants = useCallback(() => {
+  const validateGrandServants = () => {
     if (selectedProject?.advancedMode !== true) return true;
     const definition = grandClassDefinition(grandClassDefinitions, selectedProject.grandClass);
     if (!definition || !grandServantsAreValid(selectedProject.grandServants ?? [], definition)) {
@@ -246,59 +177,28 @@ export function BattlePage({
       return false;
     }
     return true;
-  }, [grandClassDefinitions, selectedProject]);
+  };
 
-  const updateSelectedProject = useCallback(
-    (updater: (project: Project) => Project) => {
-      if (!selectedProject) return;
-      const nextProject = updater(selectedProject);
-      const nextDraft = projectDraftFromProject(nextProject);
-      draftRef.current = nextDraft;
-      setDraft(nextDraft);
-      saveProject(nextProject);
-    },
-    [saveProject, selectedProject]
-  );
-
-  const startAutomation = useCallback(() => {
-    if (!selectedProject) return;
-    if (!validateGrandServants()) return;
-    const latestDraft =
-      draftRef.current?.projectId === selectedProject.id
-        ? draftRef.current
-        : projectDraftFromProject(selectedProject);
-    const maxMissionRuns =
-      latestDraft.repeatMode === "count" ? latestDraft.repeatCount : null;
-    onAutomationStart?.(maxMissionRuns);
-
-    const config = buildProjectRunConfig(selectedProject, {
-      repeatMission: latestDraft.repeatMode === "infinite",
-      maxMissionRuns,
-      apRecoveryItems: latestDraft.apRecoveryItems,
-      apRecoveryLimits: latestDraft.apRecoveryLimits,
-    });
-
-    invoke("start_automation", { config }).catch((err) => {
+  const startAutomation = (request: BattleStartRequest) => {
+    const { repeatMode, repeatCount } = request.overrides;
+    onAutomationStart?.(repeatMode === "count" ? repeatCount : null);
+    invoke("start_automation", request).catch((err) => {
       onLogEntry?.(`启动失败: ${String(err)}`);
       onAutomationStartFailed?.();
     });
-  }, [
-    onAutomationStart,
-    onAutomationStartFailed,
-    onLogEntry,
-    selectedProject,
-    validateGrandServants,
-  ]);
+  };
 
-  const handleStart = useCallback(() => {
-    if (!selectedProject) return;
-    if (!validateGrandServants()) return;
-    if (apRecoveryItems.includes("rainbow")) {
-      setRainbowConfirmOpen(true);
-      return;
-    }
-    startAutomation();
-  }, [apRecoveryItems, selectedProject, startAutomation, validateGrandServants]);
+  const handleStart = () => {
+    if (!selectedProject || !validateGrandServants()) return;
+    // A project refresh or save response while the dialog is open must not
+    // change the run the user is confirming.
+    const request = {
+      projectId: selectedProject.id,
+      overrides: { repeatMode, repeatCount, apRecoveryItems, apRecoveryLimits },
+    };
+    if (apRecoveryItems.includes("rainbow")) setPendingStart(request);
+    else startAutomation(request);
+  };
 
   const handleStop = useCallback(() => {
     invoke("stop_automation")
@@ -318,106 +218,47 @@ export function BattlePage({
       .catch(console.error);
   }, [activeRunStartedAt, onLogEntry]);
 
-  const handleRepeatModeChange = useCallback(
-    (nextMode: BattleRepeatMode) => {
-      if (!selectedProject || running) return;
-      if (nextMode === "count") {
-        updateSelectedProject((project) => ({
-          ...project,
-          repeatMission: true,
-          repeatMode: "count",
-          repeatCount: repeatCount ?? 1,
-        }));
-        return;
-      }
-      updateSelectedProject((project) => ({
-        ...project,
-        repeatMission: nextMode !== "single",
-        repeatMode: nextMode,
-        repeatCount: null,
-      }));
-    },
-    [repeatCount, running, selectedProject, updateSelectedProject]
-  );
+  const handleRepeatModeChange = (nextMode: BattleRepeatMode) => {
+    updateSelectedProject({
+      repeatMode: nextMode,
+      repeatCount: nextMode === "count" ? repeatCount ?? 1 : null,
+    });
+  };
 
-  const setRepeatCountValue = useCallback(
-    (nextCount: number) => {
-      if (!selectedProject || running) return;
-      const normalized = Math.max(1, Math.floor(nextCount));
-      updateSelectedProject((project) => ({
-        ...project,
-        repeatMission: true,
-        repeatMode: "count",
-        repeatCount: normalized,
-      }));
-    },
-    [running, selectedProject, updateSelectedProject]
-  );
+  const setRepeatCountValue = (nextCount: number) => {
+    updateSelectedProject({ repeatMode: "count", repeatCount: Math.max(1, Math.floor(nextCount)) });
+  };
 
-  const handleRepeatCountStep = useCallback(
-    (delta: number) => {
-      setRepeatCountValue((repeatCount ?? 1) + delta);
-    },
-    [repeatCount, setRepeatCountValue]
-  );
+  const handleRepeatCountStep = (delta: number) => {
+    setRepeatCountValue((repeatCount ?? 1) + delta);
+  };
 
-  const handleRepeatCountInput = useCallback(
-    (value: string) => {
-      if (!value.trim()) return;
-      const parsed = Number(value);
-      if (!Number.isInteger(parsed) || parsed <= 0) return;
-      setRepeatCountValue(parsed);
-    },
-    [setRepeatCountValue]
-  );
+  const handleRepeatCountInput = (value: string) => {
+    if (!value.trim()) return;
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed <= 0) return;
+    setRepeatCountValue(parsed);
+  };
 
-  const enableRepeatCount = useCallback(() => {
-    if (!selectedProject || running) return;
-    updateSelectedProject((project) => ({
-      ...project,
-      repeatMission: true,
-      repeatMode: "count",
-      repeatCount: repeatCount ?? 1,
-    }));
-  }, [repeatCount, running, selectedProject, updateSelectedProject]);
-
-  const setApRecoveryItems = useCallback(
-    (items: BattleApRecoveryItem[]) => {
-      updateSelectedProject((project) => ({
-        ...project,
-        apRecoveryItems: AP_RECOVERY_OPTIONS.map((option) => option.value).filter((value) =>
-          items.includes(value)
-        ),
-        apRecoveryLimits,
-      }));
-    },
-    [apRecoveryLimits, updateSelectedProject]
-  );
-
-  const setApRecoveryLimit = useCallback(
-    (item: BattleApRecoveryItem, limit: number | null) => {
-      if (!selectedProject || running) return;
-      const normalized =
-        limit == null
-          ? null
-          : Math.min(MAX_AP_RECOVERY_LIMIT, Math.max(1, Math.floor(limit)));
-      updateSelectedProject((project) => ({
-        ...project,
-        apRecoveryItems,
-        apRecoveryLimits: {
-          ...apRecoveryLimits,
-          [item]: normalized,
-        },
-      }));
-    },
-    [apRecoveryItems, apRecoveryLimits, running, selectedProject, updateSelectedProject]
-  );
+  const setApRecoveryLimit = (item: BattleApRecoveryItem, limit: number | null) => {
+    const normalized = limit == null
+      ? null
+      : Math.min(MAX_AP_RECOVERY_LIMIT, Math.max(1, Math.floor(limit)));
+    updateSelectedProject({ apRecoveryLimits: { [item]: normalized } });
+  };
 
   const displayedRepeatCount = repeatCount ?? 1;
   const runProgressText =
     running && repeatMode === "count"
       ? `${battleRunStatus?.completedRuns ?? 0}/${battleRunStatus?.maxRuns ?? displayedRepeatCount}`
       : null;
+
+  const saveErrorNotice = runSettingsSaveError && (
+    <Flex align="center" gap="2" minWidth="0" mr="auto">
+      <FooterNote role="alert">运行设置保存失败，已保留输入。{runSettingsSaveError.message}</FooterNote>
+      <Button type="button" size="1" variant="soft" onClick={runSettingsSaveError.retry}>重试保存</Button>
+    </Flex>
+  );
 
   return (
     <Flex direction="column" className="battle-page workspace-page">
@@ -472,7 +313,6 @@ export function BattlePage({
                 title: "设置次数",
                 description: "按指定次数执行任务",
                 className: "battle-repeat-card-count",
-                onSelect: enableRepeatCount,
                 accessory: (
                   <div className="battle-repeat-counter" aria-label="重复次数">
                     <Button
@@ -542,7 +382,7 @@ export function BattlePage({
             value={apRecoveryItems}
             className="battle-recovery-cards"
             disabled={running || !selectedProject}
-            onValueChange={(items) => setApRecoveryItems(items as BattleApRecoveryItem[])}
+            onValueChange={(items) => updateSelectedProject({ apRecoveryItems: items as BattleApRecoveryItem[] })}
           >
             {AP_RECOVERY_OPTIONS.map((option) => {
               const checked = apRecoveryItems.includes(option.value);
@@ -630,6 +470,7 @@ export function BattlePage({
       </Flex>
 
       <Flex justify="end" align="center" className="battle-footer" gap="3">
+        {!pendingStart && saveErrorNotice}
         <Flex align="center" justify="end" className="battle-task-actions">
           {running && (
             <>
@@ -641,12 +482,15 @@ export function BattlePage({
         </Flex>
       </Flex>
 
-      <AlertDialog.Root open={rainbowConfirmOpen} onOpenChange={setRainbowConfirmOpen}>
+      <AlertDialog.Root open={pendingStart != null} onOpenChange={(open) => {
+        if (!open) setPendingStart(null);
+      }}>
         <AlertDialog.Content maxWidth="420px">
           <AlertDialog.Title>确认开始任务</AlertDialog.Title>
           <AlertDialog.Description size="2">
             当前已勾选圣晶石。开始后若行动力不足，自动化可能会消耗圣晶石补充行动力。确认继续开始吗？
           </AlertDialog.Description>
+          {saveErrorNotice}
           <Flex justify="end" gap="3" mt="4">
             <AlertDialog.Cancel>
               <Button type="button" variant="soft" color="gray">
@@ -657,10 +501,7 @@ export function BattlePage({
               <Button
                 type="button"
                 color="red"
-                onClick={() => {
-                  setRainbowConfirmOpen(false);
-                  startAutomation();
-                }}
+                onClick={() => { if (pendingStart) startAutomation(pendingStart); }}
               >
                 确认开始
               </Button>

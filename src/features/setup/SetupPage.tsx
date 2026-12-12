@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { Box, Button, Flex, Spinner, Text } from "@radix-ui/themes";
 import { FooterNote } from "../../components/common/FooterNote";
 import { AssetBundleButton } from "../settings/AssetBundleButton";
 import { RuntimeBundleButton } from "../settings/RuntimeBundleButton";
 import { invoke } from "../../tauri";
-import type { AssetBundleStatus } from "../../types/assets";
-import type { RuntimeStatus } from "../../types/runtime";
+import { ResourceStatusContext, useResourceStatus } from "./useResourceStatus";
+import { SettingsResourceAction } from "../settings/SettingsResourceRow";
 
 interface SetupPageProps {
   mode?: "setup" | "manage";
@@ -14,51 +14,42 @@ interface SetupPageProps {
   onExitBlockedChange?: (blocked: boolean) => void;
 }
 
-interface ResourceManagementPanelProps {
-  mode?: "setup" | "manage";
-  onBack?: () => void;
-  onReady?: () => void;
-  onExitBlockedChange?: (blocked: boolean) => void;
+interface ResourceManagementPanelProps extends SetupPageProps {
   embedded?: boolean;
 }
 
-export function ResourceManagementPanel({
-  mode = "setup",
-  onBack,
-  onReady,
-  onExitBlockedChange,
-  embedded = false,
-}: ResourceManagementPanelProps) {
-  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
-  const [assetStatus, setAssetStatus] = useState<AssetBundleStatus | null>(null);
-  const [checking, setChecking] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+export function ResourceManagementPanel(props: ResourceManagementPanelProps) {
+  const shared = useContext(ResourceStatusContext);
+  return shared
+    ? <ResourcePanel {...props} status={shared} shared />
+    : <StandalonePanel {...props} />;
+}
+
+function StandalonePanel(props: ResourceManagementPanelProps) {
+  const status = useResourceStatus();
+  return <ResourcePanel {...props} status={status} />;
+}
+
+function ResourcePanel({
+  mode = "setup", onBack, onReady, onExitBlockedChange, embedded = false, status, shared,
+}: ResourceManagementPanelProps & { status: ReturnType<typeof useResourceStatus>; shared?: boolean }) {
+  const { runtimeStatus, assetStatus, checking, error, refresh, ready } = status;
   const [runtimeBusy, setRuntimeBusy] = useState(false);
   const [assetsBusy, setAssetsBusy] = useState(false);
 
-  const refresh = useCallback(async () => {
-    setChecking(true);
-    setError(null);
-    try {
-      const [runtime, assets] = await Promise.all([
-        invoke<RuntimeStatus>("get_runtime_status"),
-        invoke<AssetBundleStatus>("get_asset_bundle_status"),
-      ]);
-      setRuntimeStatus(runtime);
-      setAssetStatus(assets);
-      if (mode === "setup" && runtime.installed && assets.installed) {
-        onReady?.();
-      }
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setChecking(false);
-    }
-  }, [mode, onReady]);
-
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (shared && mode === "manage") void refresh();
+  }, [mode, refresh, shared]);
+  useEffect(() => {
+    if (mode === "setup" && ready) onReady?.();
+  }, [mode, ready, onReady]);
+
+  const retry = error && (
+    <Flex align="center" gap="2">
+      <FooterNote role="alert">检查失败：{error}</FooterNote>
+      <SettingsResourceAction onClick={() => void refresh()}>重新检查</SettingsResourceAction>
+    </Flex>
+  );
 
   const handleCancel = useCallback(async () => {
     await invoke("cancel_resource_downloads").catch((err) => {
@@ -95,11 +86,11 @@ export function ResourceManagementPanel({
           <AssetBundleButton
             layout="settings"
             status={assetStatus}
-            onImported={refresh}
+            onImported={() => void refresh(true)}
             onBusyChange={setAssetsBusy}
           />
           {checking && <FooterNote role="status"><Spinner size="1" /> 正在检查本地安装状态…</FooterNote>}
-          {error && <FooterNote role="alert">检查失败：{error}</FooterNote>}
+          {retry}
         </Flex>
       </Flex>
     );
@@ -116,11 +107,7 @@ export function ResourceManagementPanel({
         </Flex>
       )}
 
-      {error && (
-        <Text size="2" color="red">
-          检查失败：{error}
-        </Text>
-      )}
+      {retry}
     </>
   );
 
@@ -179,7 +166,7 @@ export function ResourceManagementPanel({
         </Text>
         <AssetBundleButton
           status={assetStatus}
-          onImported={refresh}
+          onImported={() => void refresh(true)}
           onBusyChange={setAssetsBusy}
         />
       </Box>

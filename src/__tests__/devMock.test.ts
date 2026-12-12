@@ -3,6 +3,28 @@ import { invokeDevMock } from "../devMock";
 import type { GrandClassDefinition, Project, ProjectCatalog } from "../types/project";
 import type { CaptureHistoryState, PacketCaptureWorkspace } from "../types/packetCapture";
 
+it.each(["lottery_draw", "friend_point_summon_automation"])(
+  "restores the preview state of %s without repeating its start command", async task => {
+    const read = () => invokeDevMock(`get_${task}_status`);
+    expect(await read()).toEqual({ status: "idle" });
+    await invokeDevMock(`start_${task}`);
+    expect(await read()).toEqual({ status: "running" });
+    await invokeDevMock(`stop_${task}`);
+    expect(await read()).toEqual({ status: "idle" });
+  },
+);
+
+it("reports the selected strategy when returning to CE enhancement in preview", async () => {
+  const read = () => invokeDevMock("get_craft_essence_enhancement_automation_status");
+  expect(await read()).toMatchObject({ status: "idle" });
+  for (const mode of ["fast", "qpEfficient"]) {
+    await invokeDevMock("start_craft_essence_enhancement_automation", { mode });
+    expect(await read()).toEqual({ status: "running", mode });
+    await invokeDevMock("stop_craft_essence_enhancement_automation");
+    expect(await read()).toMatchObject({ status: "idle" });
+  }
+});
+
 it("requires the desktop runtime for packet capture device operations", async () => {
   for (const command of ["install_capture_certificate", "configure_packet_capture", "setup_packet_capture", "start_packet_capture", "stop_packet_capture"]) {
     await expect(invokeDevMock(command)).rejects.toThrow("请在 Mash 桌面端连接设备后执行此操作");
@@ -40,16 +62,97 @@ describe("invokeDevMock manual ADB connections", () => {
 });
 
 describe("invokeDevMock project catalog", () => {
+  it("saves equipment by slot through reorders and project patches", async () => {
+    const project = await invokeDevMock<Project>("create_project", { name: "换位测试" });
+    const projectId = project.id;
+    const slotId = project.slots[0].id;
+    const slotIds = project.slots.map((slot) => slot.id).reverse();
+    await invokeDevMock("mutate_formation", { projectId, change: { type: "setCraftEssences", slotId, craftEssenceIds: [2509] } });
+    await invokeDevMock("mutate_formation", { projectId, change: { type: "reorder", slotIds } });
+    const saved = await invokeDevMock<Project>("patch_project", { projectId, patch: { name: "改名" } });
+    expect(saved.slots[5]).toMatchObject({ id: slotId, craftEssenceId: 2509 });
+    await invokeDevMock("delete_project", { id: projectId });
+  });
+
+  it("moves same-name owned and borrowed members with their commands and clears only the deleted member", async () => {
+    const { id: projectId, slots } = await invokeDevMock<Project>("create_project", { name: "同名助战" });
+    const owned = slots[0].id;
+    const support = slots[2].id;
+    const change = (change: unknown) => invokeDevMock<Project>("mutate_formation", { projectId, change });
+    const remove = (slotId: string) => invokeDevMock<{ project: Project }>("delete_slot_servant", { projectId, slotId });
+    try {
+      for (const slotId of [owned, support]) {
+        await change({ type: "setServant", slotId, servantId: 2, servantVariantKey: "2:1" });
+        await change({ type: "setCraftEssences", slotId, craftEssenceIds: slotId === support ? [2509, 34] : [1001] });
+      }
+      await change({ type: "setMlbRequired", slotId: support, required: false });
+      await invokeDevMock("update_owned_grand_slot", {
+        projectId, slotId: owned, servantId: 2, change: { type: "mode", enabled: true },
+      });
+      await invokeDevMock("patch_project", {
+        projectId, patch: {
+          grandServants: [{ slotIndex: 0 }],
+          supportGrandMode: true, supportServantLevelMin: 100,
+          supportGrandCraftEssenceIds: [null, 191, null],
+          supportGrandCraftEssenceIdLists: [[], [191], []], supportGrandBondCeMode: "bond",
+        },
+      });
+      await invokeDevMock("save_battle_scenes", {
+        projectId, scenes: [{ id: "wave", turns: [{ id: "turn", attackPriority: [], preparationActions: [
+          { type: "servant", id: "skill", servant: "servant_1", skill: "skill_1", target: "servant_3" },
+        ] }] }],
+      });
+      await invokeDevMock("save_advanced_battle_scenes", {
+        projectId, scenes: [{ id: "grand", rules: [], turns: [{ id: "turn", actions: [],
+          grandCardStrategy: { customRules: [{ id: "rule", slots: [
+            { memberId: support, servantId: 2, slotIndex: 2, isSupport: true, kind: "command", color: "arts" },
+          ] }] },
+        }] }],
+      });
+      const ids = slots.map(slot => slot.id);
+      [ids[2], ids[0]] = [ids[0], ids[2]];
+      const moved = await change({ type: "reorder", slotIds: ids });
+      expect(moved.grandServants).toMatchObject([{ memberId: owned, slotIndex: 2, isSupport: false }]);
+      expect(await invokeDevMock("load_battle_scenes", { projectId })).toMatchObject([{ turns: [{
+        preparationActions: [{ servant: "servant_3", servantMemberId: owned, target: "servant_1", targetMemberId: support }],
+      }] }]);
+      expect(await invokeDevMock("load_advanced_battle_scenes", { projectId })).toMatchObject([{ turns: [{
+        grandCardStrategy: { customRules: [{ slots: [{ memberId: support, slotIndex: 0, isSupport: true }] }] },
+      }] }]);
+
+      const { project } = await remove(support);
+      expect(project).toMatchObject({
+        supportServantId: null, supportServantLevelMin: null, supportGrandMode: false,
+        supportGrandCraftEssenceIdLists: [[], [], []], supportGrandBondCeMode: "any",
+      });
+      expect(project.slots[0]).toMatchObject({
+        craftEssenceId: null, craftEssenceIds: [], craftEssenceMultiSelect: false, craftEssenceMlbRequired: true,
+      });
+      expect(await invokeDevMock("load_battle_scenes", { projectId })).toMatchObject([{ turns: [{
+        preparationActions: [{ servantId: 2, targetMemberId: support, targetServantId: null }],
+      }] }]);
+      expect(await invokeDevMock("load_advanced_battle_scenes", { projectId })).toMatchObject([{ turns: [{
+        grandCardStrategy: { customRules: [{ slots: [{ memberId: support, slotIndex: 0, servantId: null }] }] },
+      }] }]);
+      expect(project.slots[2]).toMatchObject({ servantId: 2, craftEssenceId: 1001, ownedGrandMode: true });
+      expect((await remove(owned)).project.slots[2]).toMatchObject({
+        servantId: null, craftEssenceId: null, craftEssenceIds: [], ownedGrandMode: false,
+      });
+    } finally {
+      await invokeDevMock("delete_project", { id: projectId });
+    }
+  });
+
   it("keeps recent battle history while hidden and removes deleted teams", async () => {
     const { id } = await invokeDevMock<Project>("create_project", { name: "最近出战" });
     const copy = await invokeDevMock<Project>("duplicate_project", { sourceId: id, name: "副本" });
-    await invokeDevMock("update_project", { project: { ...copy, name: "改名" } });
+    await invokeDevMock("patch_project", { projectId: copy.id, patch: { name: "改名" } });
     await invokeDevMock("set_active_project_id", { activeProjectId: copy.id });
     await invokeDevMock("ensure_default_project");
     const read = () => invokeDevMock("get_recent_battle_projects", { availableProjectIds: [id, copy.id] });
     expect(await read()).toEqual({ limit: 5, projectIds: [] });
     await invokeDevMock("set_recent_battle_project_limit", { limit: 0 });
-    await invokeDevMock("start_automation", { config: { projectId: id } });
+    await invokeDevMock("start_automation", { projectId: id, overrides: {} });
     expect(await read()).toEqual({ limit: 0, projectIds: [] });
     await invokeDevMock("set_recent_battle_project_limit", { limit: 5 });
     expect(await read()).toEqual({ limit: 5, projectIds: [id] });

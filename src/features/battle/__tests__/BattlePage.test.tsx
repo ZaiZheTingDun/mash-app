@@ -8,7 +8,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { renderWithTheme } from "../../../test/renderWithTheme";
 import { BattlePage } from "../BattlePage";
-import type { Project } from "../../../types/project";
+import type { Project, RunSettingsPatch } from "../../../types/project";
+import { usePendingRunSettings } from "../usePendingRunSettings";
 import type { GrandClassDefinition } from "../../../types/project";
 import { EMPTY_AP_RECOVERY_USAGE, type BattleRunStatus } from "../../../types/battleRunStatus";
 
@@ -81,13 +82,17 @@ const PROJECT: Project = {
 };
 
 function mockProjectCommands() {
-  vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
-    const typedArgs = args as { project?: Project } | undefined;
-    if (cmd === "update_project") {
-      return typedArgs?.project ?? null;
-    }
-    return null;
-  });
+  vi.mocked(invoke).mockResolvedValue(null);
+}
+
+function holdSaves() {
+  const saves: Array<(error?: string) => void> = [];
+  vi.mocked(invoke).mockImplementation((cmd) => cmd === "patch_project"
+    ? new Promise<void>((resolve, reject) => {
+        saves.push((error) => error ? reject(error) : resolve());
+      })
+    : Promise.resolve(null));
+  return (error?: string) => act(async () => { saves.shift()!(error); });
 }
 
 function renderBattlePage(
@@ -95,6 +100,7 @@ function renderBattlePage(
   servants: Servant[] = [SABER, BERSERKER, CASTER],
   battleRunStatus: BattleRunStatus | null = null,
   appearance: "light" | "dark" = "light",
+  otherTeams: Project[] = [],
 ) {
   const callbacks = {
     onCreateProject: vi.fn(),
@@ -114,23 +120,29 @@ function renderBattlePage(
   };
 
   let finishRun: (phase?: "stopped" | "finished" | "error") => void;
+  let refreshProjects: (projects: Project[]) => void;
   function Harness() {
     const [runStatus, setRunStatus] = useState(battleRunStatus);
+    const [projects, setProjects] = useState<Project[]>([initialProject, ...otherTeams]);
     useEffect(() => {
+      refreshProjects = setProjects;
       finishRun = (phase = "stopped") => {
         setRunStatus((status) => status && { ...status, phase, endedAtMs: Date.now() });
       };
     }, []);
-    const [projects, setProjects] = useState<Project[]>([initialProject]);
     const [activeProjectId, setActiveProjectId] = useState<string | null>(initialProject.id);
-    const handleUpdateProject = async (project: Project) => {
-      const saved = await invoke<Project>("update_project", { project });
-      setProjects((prev) => prev.map((item) => (item.id === saved.id ? saved : item)));
+    const handleUpdateProject = async (projectId: string, patch: RunSettingsPatch) => {
+      await invoke("patch_project", { projectId, patch });
+      setProjects((prev) => prev.map((item) => item.id === projectId ? {
+        ...item, ...patch, apRecoveryLimits: { ...item.apRecoveryLimits, ...patch.apRecoveryLimits },
+      } : item));
     };
+    const { runProjects, updateRunSettings, runSettingsSaveError } =
+      usePendingRunSettings(projects, handleUpdateProject, activeProjectId);
 
     return (
       <BattlePage
-        projects={projects}
+        projects={runProjects}
         projectCatalog={{
           schemaVersion: 1,
           groups: [],
@@ -151,7 +163,8 @@ function renderBattlePage(
         onReorderProjectGroups={callbacks.onReorderProjectGroups}
         onReorderProjectsInGroup={callbacks.onReorderProjectsInGroup}
         onOpenProjectSettings={callbacks.onOpenProjectSettings}
-        onUpdateProject={handleUpdateProject}
+        onUpdateProject={updateRunSettings}
+        runSettingsSaveError={runSettingsSaveError}
         onBack={callbacks.onBack}
         onAutomationStart={(maxRuns) => {
           callbacks.onAutomationStart(maxRuns);
@@ -172,10 +185,67 @@ function renderBattlePage(
   }
 
   renderWithTheme(appearance === "dark" ? <Theme appearance="dark"><Harness /></Theme> : <Harness />);
-  return { ...callbacks, finishRun: (phase?: "stopped" | "finished" | "error") => finishRun(phase) };
+  return {
+    ...callbacks,
+    finishRun: (phase?: "stopped" | "finished" | "error") => finishRun(phase),
+    refreshProjects: (projects: Project[]) => refreshProjects(projects),
+  };
 }
 
 describe("BattlePage", () => {
+  it("keeps the gold limit when count is changed before either save returns", async () => {
+    const user = userEvent.setup();
+    const saveNext = holdSaves();
+    const { finishRun } = renderBattlePage({
+      ...PROJECT, repeatMode: "count", repeatCount: 2, apRecoveryItems: ["gold"],
+    });
+
+    await user.click(screen.getByRole("button", { name: "黄金果实当前无限使用，点击设置数量" }));
+    await user.click(screen.getByRole("button", { name: "增加重复次数" }));
+    expect(screen.getByRole("spinbutton", { name: "黄金果实使用数量" })).toHaveValue(1);
+    expect(screen.getByRole("spinbutton", { name: "重复次数" })).toHaveValue(3);
+    const start = async () => {
+      await user.click(screen.getByRole("button", { name: "开始任务" }));
+      expect(invoke).toHaveBeenLastCalledWith("start_automation", {
+        projectId: PROJECT.id,
+        overrides: { repeatMode: "count", repeatCount: 3, apRecoveryItems: ["gold"], apRecoveryLimits: { gold: 1 } },
+      });
+    };
+    await start();
+    await saveNext();
+    await saveNext();
+    act(() => finishRun());
+    await start();
+  });
+
+  it("keeps the pending count when gold is selected before saving", async () => {
+    const user = userEvent.setup();
+    const saveNext = holdSaves();
+    renderBattlePage({ ...PROJECT, repeatMode: "count", repeatCount: 2 });
+    await user.click(screen.getByRole("button", { name: "增加重复次数" }));
+    await user.click(screen.getByRole("checkbox", { name: /黄金果实/ }));
+    expect(screen.getByRole("spinbutton", { name: "重复次数" })).toHaveValue(3);
+    expect(screen.getByRole("checkbox", { name: /黄金果实/ })).toBeChecked();
+    await saveNext();
+    await saveNext();
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    expect(invoke).toHaveBeenLastCalledWith("start_automation", {
+      projectId: PROJECT.id,
+      overrides: expect.objectContaining({ repeatCount: 3, apRecoveryItems: ["gold"] }),
+    });
+  });
+
+  it.each(["标题", "单选控件"])("commits count mode exactly once through %s", async (entry) => {
+    const user = userEvent.setup();
+    mockProjectCommands();
+    renderBattlePage(PROJECT);
+    await user.click(entry === "标题" ? screen.getByText("设置次数") : screen.getByRole("radio", { name: /设置次数/ }));
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "patch_project")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "增加重复次数" }));
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "patch_project")).toHaveLength(2);
+    expect(screen.getByRole("spinbutton", { name: "重复次数" })).toHaveValue(2);
+  });
+
   it.each(["light", "dark"] as const)("reopens the picker after a battle and applies the saved limit in %s mode", async (appearance) => {
     const user = userEvent.setup();
     const project = await invokeDevMock<Project>("create_project", { name: "最近出战测试" });
@@ -222,7 +292,7 @@ describe("BattlePage", () => {
     );
   });
 
-  it("starts automation with ordered apples and repeat count", async () => {
+  it("passes the selected apples and repeat count without rebuilding the saved team", async () => {
     const user = userEvent.setup();
     const project = {
       ...PROJECT,
@@ -240,18 +310,13 @@ describe("BattlePage", () => {
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("start_automation", {
-        config: expect.objectContaining({
-          projectId: "project-1",
-          repeatMission: false,
-          maxMissionRuns: 100,
-          apRecoveryItems: ["gold", "copper", "rainbow"],
-          apRecoveryLimits: expect.objectContaining({
-            gold: 2,
-            copper: null,
-            rainbow: 3,
-          }),
-          supportCraftEssenceIds: [1485],
-        }),
+        projectId: PROJECT.id,
+        overrides: {
+          repeatMode: "count",
+          repeatCount: 100,
+          apRecoveryItems: project.apRecoveryItems,
+          apRecoveryLimits: project.apRecoveryLimits,
+        },
       });
     });
   });
@@ -277,96 +342,6 @@ describe("BattlePage", () => {
     act(() => finishRun("error"));
 
     expect(screen.getByRole("button", { name: "开始任务" })).toBeEnabled();
-  });
-
-  it("passes support score, skill, and NP requirements to automation", async () => {
-    const user = userEvent.setup();
-    mockProjectCommands();
-    renderBattlePage({
-      ...PROJECT,
-      supportStarMapScoreMin: 62,
-      supportGrandStarMapScoreMin: 16,
-      supportNoblePhantasmLevelMin: 2,
-      supportSkillLevelMins: [10, null, 9],
-      supportAppendSkillLevelMins: [null, 10, null, null, 6],
-    });
-
-    await user.click(await screen.findByRole("button", { name: "开始任务" }));
-
-    await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("start_automation", {
-        config: expect.objectContaining({
-          supportStarMapScoreMin: 62,
-          supportGrandStarMapScoreMin: 16,
-          supportNoblePhantasmLevelMin: 2,
-          supportSkillLevelMins: [10, null, 9],
-          supportAppendSkillLevelMins: [null, 10, null, null, 6],
-        }),
-      });
-    });
-  });
-
-  it("passes the command-card critical chance preference to automation", async () => {
-    const user = userEvent.setup();
-    mockProjectCommands();
-    renderBattlePage({
-      ...PROJECT,
-      preferHigherCriticalChance: true,
-    });
-
-    await user.click(await screen.findByRole("button", { name: "开始任务" }));
-
-    await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("start_automation", {
-        config: expect.objectContaining({
-          preferHigherCriticalChance: true,
-        }),
-      });
-    });
-  });
-
-  it("passes the selected support servant variant to automation", async () => {
-    const user = userEvent.setup();
-    mockProjectCommands();
-    renderBattlePage({
-      ...PROJECT,
-      supportServantId: 444,
-      supportServantVariantKey: "444:1",
-    });
-
-    await user.click(await screen.findByRole("button", { name: "开始任务" }));
-
-    await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("start_automation", {
-        config: expect.objectContaining({
-          supportServantId: 444,
-          supportServantVariantKey: "444:1",
-        }),
-      });
-    });
-  });
-
-  it("passes grand support craft essence requirements to automation", async () => {
-    const user = userEvent.setup();
-    mockProjectCommands();
-    renderBattlePage({
-      ...PROJECT,
-      supportGrandMode: true,
-      supportGrandCraftEssenceIds: [1001, null, 1003],
-      supportGrandCraftEssenceIdLists: [[1001, 1002], [], [1003]],
-    });
-
-    await user.click(await screen.findByRole("button", { name: "开始任务" }));
-
-    await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("start_automation", {
-        config: expect.objectContaining({
-          supportGrandMode: true,
-          supportGrandCraftEssenceIds: [1001, null, 1003],
-          supportGrandCraftEssenceIdLists: [[1001, 1002], [], [1003]],
-        }),
-      });
-    });
   });
 
   it("blocks grand battle start until at least one grand servant is selected", async () => {
@@ -425,10 +400,8 @@ describe("BattlePage", () => {
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("start_automation", {
-        config: expect.objectContaining({
-          grandClass: "saber",
-          grandServants: [{ slotIndex: 0, npCard: "auto", priority: "damage" }],
-        }),
+        projectId: PROJECT.id,
+        overrides: expect.objectContaining({ repeatMode: "single" }),
       });
     });
   });
@@ -455,10 +428,8 @@ describe("BattlePage", () => {
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("start_automation", {
-        config: expect.objectContaining({
-          grandClass: "berserker",
-          grandServants: [{ slotIndex: 0, npCard: "auto", priority: "damage" }],
-        }),
+        projectId: PROJECT.id,
+        overrides: expect.objectContaining({ repeatMode: "single" }),
       });
     });
   });
@@ -486,10 +457,8 @@ describe("BattlePage", () => {
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("start_automation", {
-        config: expect.objectContaining({
-          grandClass: "berserker",
-          grandServants: [{ slotIndex: 0, npCard: "auto", priority: "damage" }],
-        }),
+        projectId: PROJECT.id,
+        overrides: expect.objectContaining({ repeatMode: "single" }),
       });
     });
   });
@@ -507,10 +476,9 @@ describe("BattlePage", () => {
     await user.click(await screen.findByRole("button", { name: "增加重复次数" }));
 
     await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("update_project", {
-        project: expect.objectContaining({
-          id: "project-1",
-          repeatMission: true,
+      expect(invoke).toHaveBeenCalledWith("patch_project", {
+        projectId: PROJECT.id,
+        patch: expect.objectContaining({
           repeatMode: "count",
           repeatCount: 12,
         }),
@@ -551,61 +519,6 @@ describe("BattlePage", () => {
     expect(screen.queryByRole("button", { name: "高级设置" })).not.toBeInTheDocument();
   });
 
-  it.each(["correspondingClass", "allClasses", "both"] as const)(
-    "passes the saved support class filter mode %s to automation",
-    async (supportClassFilterMode) => {
-      const user = userEvent.setup();
-      mockProjectCommands();
-      renderBattlePage({ ...PROJECT, recognitionSettings: { supportClassFilterMode } });
-      await user.click(await screen.findByRole("button", { name: "开始任务" }));
-      await waitFor(() => {
-        expect(invoke).toHaveBeenCalledWith("start_automation", {
-          config: expect.objectContaining({ supportClassFilterMode }),
-        });
-      });
-    },
-  );
-
-  it("passes enabled five-star CE drop stop settings to automation", async () => {
-    const user = userEvent.setup();
-    mockProjectCommands();
-    renderBattlePage({
-      ...PROJECT,
-      recognitionSettings: {
-        stopOnFiveStarCeDrop: true,
-        fiveStarCeDropTargetCount: 3,
-      },
-    });
-
-    await user.click(await screen.findByRole("button", { name: "开始任务" }));
-
-    await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("start_automation", {
-        config: expect.objectContaining({
-          stopOnFiveStarCeDrop: true,
-          fiveStarCeDropTargetCount: 3,
-        }),
-      });
-    });
-  });
-
-  it("passes disabled five-star CE drop stop settings to automation by default", async () => {
-    const user = userEvent.setup();
-    mockProjectCommands();
-    renderBattlePage(PROJECT);
-
-    await user.click(await screen.findByRole("button", { name: "开始任务" }));
-
-    await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("start_automation", {
-        config: expect.objectContaining({
-          stopOnFiveStarCeDrop: false,
-          fiveStarCeDropTargetCount: 1,
-        }),
-      });
-    });
-  });
-
   it("saves saint quartz on switch toggle and warns before start", async () => {
     const user = userEvent.setup();
     mockProjectCommands();
@@ -614,9 +527,9 @@ describe("BattlePage", () => {
     await user.click(await screen.findByRole("checkbox", { name: /圣晶石/ }));
 
     await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("update_project", {
-        project: expect.objectContaining({
-          id: "project-1",
+      expect(invoke).toHaveBeenCalledWith("patch_project", {
+        projectId: PROJECT.id,
+        patch: expect.objectContaining({
           apRecoveryItems: ["rainbow"],
         }),
       });
@@ -627,14 +540,107 @@ describe("BattlePage", () => {
     expect(screen.getByText("确认开始任务")).toBeInTheDocument();
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "start_automation")).toBe(false);
 
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(invoke).not.toHaveBeenCalledWith("start_automation", expect.anything());
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
     await user.click(screen.getByRole("button", { name: "确认开始" }));
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("start_automation", {
-        config: expect.objectContaining({
+        projectId: PROJECT.id,
+        overrides: expect.objectContaining({
           apRecoveryItems: ["rainbow"],
         }),
       });
+    });
+  });
+
+  it.each(["light", "dark"] as const)("keeps the quartz cap when saving fails during confirmation in %s mode", async (appearance) => {
+    const user = userEvent.setup();
+    const saveNext = holdSaves();
+    renderBattlePage({
+      ...PROJECT, repeatMode: "infinite", repeatMission: true, apRecoveryItems: ["rainbow"],
+      apRecoveryLimits: { rainbow: null },
+    }, [], null, appearance);
+
+    await user.click(screen.getByRole("button", { name: "圣晶石当前无限使用，点击设置数量" }));
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    await saveNext("替换项目失败");
+    const dialog = within(screen.getByRole("alertdialog"));
+    expect(dialog.getByRole("alert")).toHaveTextContent("替换项目失败");
+    expect(invoke).not.toHaveBeenCalledWith("start_automation", expect.anything());
+    await user.click(dialog.getByRole("button", { name: "确认开始" }));
+    expect(invoke).toHaveBeenCalledWith("start_automation", {
+      projectId: PROJECT.id,
+      overrides: {
+        repeatMode: "infinite", repeatCount: null, apRecoveryItems: ["rainbow"],
+        apRecoveryLimits: { rainbow: 1 },
+      },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("替换项目失败");
+    await user.click(screen.getByRole("button", { name: "重试保存" }));
+    expect(invoke).toHaveBeenLastCalledWith("patch_project", {
+      projectId: PROJECT.id, patch: { apRecoveryLimits: { rainbow: 1 } },
+    });
+    await saveNext();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("spinbutton", { name: "圣晶石使用数量" })).toHaveValue(1);
+    expect(screen.getByRole("button", { name: "停止任务" })).toBeEnabled();
+  });
+
+  it("uses the settings shown when opening quartz confirmation even after a project refresh", async () => {
+    const user = userEvent.setup();
+    mockProjectCommands();
+    const project: Project = {
+      ...PROJECT, repeatMode: "count", repeatCount: 3, apRecoveryItems: ["rainbow"],
+      apRecoveryLimits: { rainbow: 1 },
+    };
+    const page = renderBattlePage(project);
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    act(() => page.refreshProjects([{ ...project, repeatCount: 10, apRecoveryLimits: { rainbow: null } }]));
+    await user.click(screen.getByRole("button", { name: "确认开始" }));
+    expect(page.onAutomationStart).toHaveBeenCalledWith(3);
+    expect(invoke).toHaveBeenCalledWith("start_automation", {
+      projectId: project.id,
+      overrides: {
+        repeatMode: "count", repeatCount: 3, apRecoveryItems: ["rainbow"], apRecoveryLimits: { rainbow: 1 },
+      },
+    });
+  });
+
+  it("keeps a failed cap on its team after cancellation and retries only outstanding changes", async () => {
+    const user = userEvent.setup();
+    const saveNext = holdSaves();
+    const other = { ...PROJECT, id: "team-2", name: "other team" };
+    renderBattlePage({ ...PROJECT, apRecoveryItems: ["rainbow", "gold"] }, [], null, "light", [other]);
+    await user.click(screen.getByRole("button", { name: "圣晶石当前无限使用，点击设置数量" }));
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    await saveNext("无法保存限额");
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(invoke).not.toHaveBeenCalledWith("start_automation", expect.anything());
+    await user.click(screen.getByRole("button", { name: "黄金果实当前无限使用，点击设置数量" }));
+    await saveNext();
+    await user.click(screen.getByRole("button", { name: /project 1/ }));
+    await user.click(await screen.findByText("other team"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: /圣晶石/ })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: /other team/ }));
+    await user.click(await screen.findByText("project 1"));
+    expect(screen.getByRole("spinbutton", { name: "圣晶石使用数量" })).toHaveValue(1);
+    expect(screen.getByRole("alert")).toHaveTextContent("无法保存限额");
+    await user.click(screen.getByRole("button", { name: "重试保存" }));
+    expect(invoke).toHaveBeenLastCalledWith("patch_project", {
+      projectId: PROJECT.id, patch: { apRecoveryLimits: { rainbow: 1 } },
+    });
+    await user.click(screen.getByRole("button", { name: "增加圣晶石使用数量" }));
+    await saveNext("旧限额重试失败");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await saveNext();
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    await user.click(screen.getByRole("button", { name: "确认开始" }));
+    expect(invoke).toHaveBeenCalledWith("start_automation", {
+      projectId: PROJECT.id,
+      overrides: expect.objectContaining({ apRecoveryLimits: { gold: 1, rainbow: 2 } }),
     });
   });
 
@@ -658,8 +664,9 @@ describe("BattlePage", () => {
     await user.click(unlimited);
 
     await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("update_project", {
-        project: expect.objectContaining({
+      expect(invoke).toHaveBeenCalledWith("patch_project", {
+        projectId: PROJECT.id,
+        patch: expect.objectContaining({
           apRecoveryLimits: expect.objectContaining({ gold: 1 }),
         }),
       });
@@ -677,8 +684,9 @@ describe("BattlePage", () => {
     await user.click(screen.getByRole("button", { name: "增加黄金果实使用数量" }));
 
     await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("update_project", {
-        project: expect.objectContaining({
+      expect(invoke).toHaveBeenCalledWith("patch_project", {
+        projectId: PROJECT.id,
+        patch: expect.objectContaining({
           apRecoveryLimits: expect.objectContaining({ gold: 2 }),
         }),
       });
@@ -686,54 +694,55 @@ describe("BattlePage", () => {
     expect(quantity).toHaveValue(2);
   });
 
-  it("starts with pending local draft before project save resolves", async () => {
+  it("keeps only the latest count and an explicit unlimited override across saves", async () => {
     const user = userEvent.setup();
-    const pendingUpdates: Array<(project: Project) => void> = [];
-    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
-      const typedArgs = args as { project?: Project } | undefined;
-      if (cmd === "update_project") {
-        return new Promise<Project>((resolve) => {
-          pendingUpdates.push(resolve);
-          void typedArgs;
-        });
-      }
-      return null;
-    });
+    const saveNext = holdSaves();
     renderBattlePage({
-      ...PROJECT,
-      repeatMission: true,
-      repeatMode: "count",
-      repeatCount: 2,
+      ...PROJECT, repeatMode: "count", repeatCount: 2,
+      apRecoveryItems: ["gold"], apRecoveryLimits: { gold: 1, silver: 2 },
     });
-
-    await user.click(await screen.findByRole("button", { name: "增加重复次数" }));
+    await user.click(screen.getByRole("button", { name: "黄金果实当前限量使用，点击改为无限" }));
+    await user.click(screen.getByRole("button", { name: "增加重复次数" }));
+    await user.click(screen.getByRole("button", { name: "增加重复次数" }));
+    await saveNext();
+    await saveNext();
+    expect(screen.getByRole("spinbutton", { name: "重复次数" })).toHaveValue(4);
     await user.click(screen.getByRole("button", { name: "开始任务" }));
-
-    await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("start_automation", {
-        config: expect.objectContaining({
-          maxMissionRuns: 3,
-        }),
-      });
+    expect(invoke).toHaveBeenCalledWith("start_automation", {
+      projectId: PROJECT.id,
+      overrides: {
+        repeatMode: "count", repeatCount: 4, apRecoveryItems: ["gold"], apRecoveryLimits: { gold: null, silver: 2 },
+      },
     });
+    await saveNext();
+  });
 
-    pendingUpdates[0]?.({
-      ...PROJECT,
-      repeatMission: true,
-      repeatMode: "count",
-      repeatCount: 3,
+  it("keeps pending settings attached to their team when switching before a save returns", async () => {
+    const user = userEvent.setup();
+    const saveNext = holdSaves();
+    const second = { ...PROJECT, id: "team-2", name: "other team" };
+    const { finishRun } = renderBattlePage(
+      { ...PROJECT, repeatMode: "count", repeatCount: 2 }, [], null, "light", [second],
+    );
+    await user.click(screen.getByRole("button", { name: "增加重复次数" }));
+    await user.click(screen.getByRole("button", { name: /project 1/ }));
+    await user.click(await screen.findByText("other team"));
+    await saveNext();
+    expect(screen.getByRole("radio", { name: "不重复" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    expect(invoke).toHaveBeenCalledWith("start_automation", {
+      projectId: second.id,
+      overrides: expect.objectContaining({ repeatMode: "single", repeatCount: null }),
     });
+    act(() => finishRun());
+    await user.click(screen.getByRole("button", { name: /other team/ }));
+    await user.click(await screen.findByText("project 1"));
+    expect(screen.getByRole("spinbutton", { name: "重复次数" })).toHaveValue(3);
   });
 
   it("shows stop-after-current only while running and selects it after a successful request", async () => {
     const user = userEvent.setup();
-    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
-      const typedArgs = args as { project?: Project } | undefined;
-      if (cmd === "update_project") {
-        return typedArgs?.project ?? null;
-      }
-      return null;
-    });
+    mockProjectCommands();
     const { finishRun } = renderBattlePage(PROJECT);
 
     expect(screen.queryByRole("button", { name: "运行完当前轮次后停止" })).not.toBeInTheDocument();

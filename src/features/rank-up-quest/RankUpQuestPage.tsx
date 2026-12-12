@@ -6,7 +6,8 @@ import { PageHeader } from "../../components/common/PageHeader";
 import { SectionHeading } from "../../components/common/SectionHeading";
 import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
-import { convertFileSrc, invoke, listen } from "../../tauri";
+import { convertFileSrc, invoke } from "../../tauri";
+import { useTaskStatus } from "../status/useWindowTasks";
 import { ProjectBar } from "../projects/ProjectBar";
 import type { Server } from "../../types/server";
 import type {
@@ -15,14 +16,7 @@ import type {
   RankUpQuestCaptureResult,
   RankUpQuestMode,
 } from "../../types/rankUpQuest";
-import { isAutomationTerminal, type AutomationStatus } from "../../types/automation";
-import { buildProjectRunConfig } from "../battle/projectRunConfig";
-
-interface AutomationEvent {
-  status: AutomationStatus;
-  currentScreen: string;
-  message: string;
-}
+import type { RunSettingsPatch } from "../../types/project";
 
 interface RankUpQuestPageProps extends Omit<ComponentProps<typeof ProjectBar>, "disabled" | "headerStyle"> {
   server: Server | null;
@@ -63,9 +57,11 @@ function RankUpQuestServerPage({
   const [capture, setCapture] = useState<RankUpQuestCaptureResult | InterludeCaptureResult | null>(null);
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
-  const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [currentScreen, setCurrentScreen] = useState("");
+  const { snapshot, starting, busy, start, initiator, refresh } = useTaskStatus().battle;
+  const startCommand = interlude ? "start_interlude_automation" : "start_rank_up_quest_automation";
+  const running = initiator === startCommand && (starting || busy);
+  const currentScreen = !starting && snapshot?.currentScreen;
   const captureRequest = useRef(0);
   const title = interlude ? "幕间物语" : "强化任务";
   const selectableLabel = interlude ? "选择幕间物语" : "选择可强化任务";
@@ -77,18 +73,6 @@ function RankUpQuestServerPage({
     () => projects.find((project) => project.id === activeProjectId) ?? null,
     [activeProjectId, projects],
   );
-
-  useEffect(() => {
-    const unlisten = listen<AutomationEvent>("automation-status", (event) => {
-      setCurrentScreen(event.payload.currentScreen);
-      if (isAutomationTerminal(event.payload)) {
-        setRunning(false);
-      }
-    });
-    return () => {
-      void unlisten.then((fn) => fn());
-    };
-  }, []);
 
   const capturePage = useCallback(() => {
     const request = ++captureRequest.current;
@@ -122,37 +106,36 @@ function RankUpQuestServerPage({
     }
 
     setError(null);
-    setRunning(true);
-    setCurrentScreen("");
     onAutomationStart?.();
-    const config = buildProjectRunConfig(selectedProject, {
-      repeatMission: false,
-      maxMissionRuns: null,
-    });
-    invoke(interlude ? "start_interlude_automation" : "start_rank_up_quest_automation", {
-      config,
+    const overrides: RunSettingsPatch = {
+      apRecoveryItems: selectedProject.apRecoveryItems ?? [],
+      apRecoveryLimits: selectedProject.apRecoveryLimits,
+    };
+    void start(() => invoke(startCommand, {
+      projectId: selectedProject.id,
+      overrides,
       workflow: {
         mode,
         captureId: mode === "single" ? capture?.captureId ?? null : null,
         candidateId: mode === "single" ? selectedCandidateId : null,
       },
-    }).catch((value) => {
+    }), startCommand).catch((value) => {
       const message = `启动失败: ${String(value)}`;
       setError(message);
-      setRunning(false);
       onLogEntry?.(message);
       onAutomationStartFailed?.();
     });
   }, [
     capture,
     canUseServer,
-    interlude,
     mode,
     onAutomationStart,
     onAutomationStartFailed,
     onLogEntry,
     selectedCandidateId,
     selectedProject,
+    start,
+    startCommand,
     title,
   ]);
 
@@ -262,7 +245,7 @@ function RankUpQuestServerPage({
           {statusMessage}
         </FooterNote>
         <TaskActionButton label={running ? "停止" : `开始${title}`} running={running} disabled={!running && !canStart}
-          onClick={running ? () => void invoke("stop_automation") : handleStart} />
+          onClick={running ? () => void invoke("stop_automation").then(refresh) : handleStart} />
       </Flex>
     </main>
   );

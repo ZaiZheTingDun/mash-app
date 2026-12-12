@@ -4,7 +4,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type Event } from "@tauri-apps/api/event";
-import { renderWithTheme } from "../../../test/renderWithTheme";
+import { renderTaskWindow } from "../../../test/renderTaskWindow";
 import type { Project } from "../../../types/project";
 import { RankUpQuestPage } from "../RankUpQuestPage";
 
@@ -90,7 +90,7 @@ function renderPage(overrides: Partial<ComponentProps<typeof RankUpQuestPage>> =
     onAutomationStartFailed: vi.fn(),
     onLogEntry: vi.fn(),
   };
-  const view = renderWithTheme(
+  const view = renderTaskWindow(
     <RankUpQuestPage
       server="CN"
       projects={[PROJECT]}
@@ -195,13 +195,11 @@ describe("RankUpQuestPage", () => {
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("start_rank_up_quest_automation", {
-        config: expect.objectContaining({
-          projectId: "team-1",
-          repeatMission: false,
-          maxMissionRuns: null,
+        projectId: "team-1",
+        overrides: {
           apRecoveryItems: ["gold"],
-          apRecoveryLimits: expect.objectContaining({ gold: 2 }),
-        }),
+          apRecoveryLimits: { gold: 2 },
+        },
         workflow: {
           mode: "single",
           captureId: "capture-1",
@@ -216,6 +214,30 @@ describe("RankUpQuestPage", () => {
     expect(call?.[1]).not.toHaveProperty("workflow.region");
     expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "返回" })).toBeDisabled();
+  });
+
+  it.each([false, true])("confirms the current quartz selection before starting, interlude=%s", async (interlude) => {
+    mockCommands();
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const title = interlude ? "幕间物语" : "强化任务";
+    const command = interlude ? "start_interlude_automation" : "start_rank_up_quest_automation";
+    try {
+      renderPage({ interlude, projects: [{ ...PROJECT, apRecoveryItems: ["rainbow"] }] });
+      await user.click(screen.getByRole("radio", { name: "按顺序完成所有" + title }));
+      const start = screen.getByRole("button", { name: "开始" + title });
+      await user.click(start);
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining("圣晶石"));
+      expect(invoke).not.toHaveBeenCalledWith(command, expect.anything());
+      await user.click(start);
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith(command, {
+        projectId: PROJECT.id,
+        overrides: { apRecoveryItems: ["rainbow"], apRecoveryLimits: { gold: 2 } },
+        workflow: { mode: "all", captureId: null, candidateId: null },
+      }));
+    } finally {
+      confirm.mockRestore();
+    }
   });
 
   it("allows all mode to start without capturing or selecting a row", async () => {
@@ -309,6 +331,15 @@ describe("RankUpQuestPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("设备未连接");
     expect(screen.getByRole("button", { name: "截取游戏画面" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "开始强化任务" })).toBeDisabled();
+  });
+
+  it("does not claim an unrelated running battle when opening the quest page", async () => {
+    vi.mocked(invoke).mockImplementation(async command =>
+      command === "get_automation_status" ? { status: "running" } : null);
+    renderPage();
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_automation_status"));
+    expect(screen.getByRole("button", { name: "返回" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
   });
 
   it("shows running status and restores controls after stopping", async () => {

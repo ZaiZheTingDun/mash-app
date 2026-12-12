@@ -4,7 +4,7 @@ use crate::commands::settings::AdbDeviceSettings;
 use crate::device_operation::DeviceOperationCoordinator;
 use crate::paths::profile_data_dir;
 use crate::profiles::shared_resources::ProfileWork;
-use crate::runner::{InterludeWorkflowConfig, RankUpQuestMode, RankUpQuestStartRequest, RunConfig};
+use crate::runner::{InterludeWorkflowConfig, RankUpQuestMode, RankUpQuestStartRequest};
 use crate::screen::{InterludeRow, Screen};
 use crate::server::Server;
 use std::fs;
@@ -80,12 +80,11 @@ pub(crate) fn capture_interlude_page(
     Ok(capture)
 }
 
-pub(crate) fn apply_interlude_workflow(
-    config: &mut RunConfig,
+pub(crate) fn resolve_interlude_workflow(
     request: RankUpQuestStartRequest,
     state: &InterludeCaptureState,
     server: Server,
-) -> Result<(), String> {
+) -> Result<InterludeWorkflowConfig, String> {
     let capture = state.0.lock().unwrap();
     let workflow = match request.mode {
         RankUpQuestMode::All => InterludeWorkflowConfig::All,
@@ -111,10 +110,7 @@ pub(crate) fn apply_interlude_workflow(
             InterludeWorkflowConfig::Single(row.identity)
         }
     };
-    config.repeat_mission = false;
-    config.max_mission_runs = None;
-    config.interlude = Some(workflow);
-    Ok(())
+    Ok(workflow)
 }
 
 #[cfg(test)]
@@ -142,35 +138,16 @@ mod tests {
             capture_id: Some("cn-capture".into()),
             candidate_id: Some("row-0".into()),
         };
-        let mut config: RunConfig = serde_json::from_value(serde_json::json!({
-            "projectId": "team",
-            "partyOrder": null,
-            "supportClassFilter": null,
-            "supportServantName": null,
-            "servantSelections": [],
-            "maxSupportScrolls": 5
-        }))
-        .unwrap();
-
-        assert!(apply_interlude_workflow(&mut config, request(), &state, Server::Jp).is_err());
-        assert!(config.interlude.is_none());
-        assert!(apply_interlude_workflow(&mut config, request(), &state, Server::Cn).is_ok());
+        assert!(resolve_interlude_workflow(request(), &state, Server::Jp).is_err());
         assert!(matches!(
-            config.interlude,
-            Some(InterludeWorkflowConfig::Single(identity)) if identity.title == [5, 6, 7, 8]
+            resolve_interlude_workflow(request(), &state, Server::Cn).unwrap(),
+            InterludeWorkflowConfig::Single(identity) if identity.title == [5, 6, 7, 8]
         ));
 
         let all = serde_json::from_str(r#"{"mode":"all"}"#).unwrap();
-        assert!(apply_interlude_workflow(
-            &mut config,
-            all,
-            &InterludeCaptureState::default(),
-            Server::Cn
-        )
-        .is_ok());
         assert!(matches!(
-            config.interlude,
-            Some(InterludeWorkflowConfig::All)
+            resolve_interlude_workflow(all, &InterludeCaptureState::default(), Server::Cn).unwrap(),
+            InterludeWorkflowConfig::All
         ));
     }
 }

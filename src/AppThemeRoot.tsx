@@ -1,7 +1,6 @@
 import React from "react";
 import { Theme } from "@radix-ui/themes";
 import App from "./App";
-import { DebugCanvasWindow } from "./features/debug/DebugCanvasWindow";
 import { WindowTitlebar } from "./features/window/WindowTitlebar";
 import { invoke } from "./tauri";
 import { isAppColorTheme, type AppColorTheme, type AppTheme, type AppThemePreference } from "./types/theme";
@@ -10,6 +9,10 @@ import {
   normalizeMysticCodeGender,
   type MysticCodeGender,
 } from "./types/appUiSettings";
+
+const DebugCanvasWindow = React.lazy(async () => ({
+  default: (await import("./features/debug/DebugCanvasWindow")).DebugCanvasWindow,
+}));
 
 interface AppThemeRootProps {
   isDebugCanvas: boolean;
@@ -147,7 +150,9 @@ export function AppThemeRoot({ isDebugCanvas }: AppThemeRootProps) {
       radius="medium"
     >
       {isDebugCanvas ? (
-        <DebugCanvasWindow />
+        <React.Suspense fallback={null}>
+          <DebugCanvasWindow />
+        </React.Suspense>
       ) : (
         <div className="window-shell">
           <WindowTitlebar ready={startupReady} />
