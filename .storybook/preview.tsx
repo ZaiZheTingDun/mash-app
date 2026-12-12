@@ -2,6 +2,7 @@ import type { Preview } from "@storybook/react-vite";
 import { APP_FONT_SCALES, isAppColorTheme, isAppFontScale } from "../src/types/theme";
 import { MashTheme } from "../src/components/common/MashTheme";
 import { resetPreviewSettings } from "./tauri";
+import { viewportOptions } from "./viewports";
 import "../src/styles/index.css";
 import "./preview.css";
 
@@ -57,13 +58,7 @@ const preview: Preview = {
   parameters: {
     layout: "fullscreen",
     backgrounds: { disable: true },
-    viewport: {
-      options: {
-        desktop: { name: "默认窗口", styles: { width: "1100px", height: "702px" } },
-        compact: { name: "紧凑窗口", styles: { width: "850px", height: "702px" } },
-        narrow: { name: "窄窗口", styles: { width: "600px", height: "702px" } },
-      },
-    },
+    viewport: { options: viewportOptions },
   },
 };
 

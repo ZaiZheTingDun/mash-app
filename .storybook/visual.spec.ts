@@ -1,37 +1,73 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { StoryFinishedPayload } from "storybook/internal/core-events";
+import type { AppColorTheme, AppFontScale, AppTheme } from "../src/types/theme";
+import { viewports } from "./viewports";
 
-const desktop = { width: 1100, appearance: "light", palette: "violet", fontScale: 100 };
-const large = { width: 1100, appearance: "light", palette: "gold", fontScale: 150 };
-const narrow = { width: 600, appearance: "dark", palette: "gold", fontScale: 150 };
-const compact = { width: 850, appearance: "light", palette: "blue", fontScale: 125 };
-const medium = { width: 850, appearance: "dark", palette: "blue", fontScale: 110 };
+interface View {
+  width: number;
+  height: number;
+  appearance: AppTheme;
+  palette: AppColorTheme;
+  fontScale: AppFontScale;
+}
+
+const desktop: View = { ...viewports.desktop, appearance: "light", palette: "violet", fontScale: 100 };
+const large: View = { ...viewports.desktop, appearance: "light", palette: "gold", fontScale: 150 };
+const narrow: View = { ...viewports.narrow, appearance: "dark", palette: "gold", fontScale: 150 };
+const compact: View = { ...viewports.compact, appearance: "light", palette: "blue", fontScale: 125 };
+const medium: View = { ...viewports.compact, appearance: "dark", palette: "blue", fontScale: 110 };
+
+interface Snapshot {
+  views: View[];
+  target?: (page: Page) => Locator;
+  prepare?: (context: { page: Page; view: View; target: Locator }) => Promise<void>;
+}
+
+const statusBar = (page: Page) => page.locator(".status-bar");
 
 // Keep the critical cases explicit so a deleted or renamed story fails the check.
-const snapshots = {
-  "design-tokens--typography": [desktop, narrow],
-  "公共组件-pageheader--with-party": [desktop, narrow],
-  "公共组件-optioncardradiogroup--quest-modes": [desktop, narrow],
-  "command-cards--startup": [desktop, compact, medium, narrow],
-  "command-cards--narrow": [narrow],
-  "command-cards--workspace": [large, narrow],
-  "font-scale-setting--read-error": [desktop, narrow],
-  "formation-cards--support": [desktop, narrow],
-  "basic-settings--retry": [desktop, compact, medium, narrow],
-  "status-bar--running": [desktop, narrow],
-  "status-bar--installing": [narrow],
+const snapshots: Record<string, Snapshot> = {
+  "design-tokens--typography": {
+    views: [desktop, narrow],
+    prepare: async ({ page, view }) => {
+      // Capture all rows of the scrolling reference at the same width.
+      const height = await page.locator(".mash-preview").evaluate(el => el.scrollHeight);
+      await page.setViewportSize({ width: view.width, height });
+    },
+  },
+  "公共组件-pageheader--with-party": { views: [desktop, narrow] },
+  "公共组件-optioncardradiogroup--quest-modes": { views: [desktop, narrow] },
+  "command-cards--startup": { views: [desktop, compact, medium, narrow] },
+  "command-cards--narrow": { views: [narrow] },
+  "command-cards--workspace": {
+    views: [large, narrow],
+    target: page => page.getByRole("complementary", { name: "指令导航" }),
+    prepare: async ({ target }) => {
+      const numbers = target.locator("strong");
+      await expect(numbers).toHaveCount(2);
+      await expectTextFits(numbers);
+    },
+  },
+  "font-scale-setting--read-error": { views: [desktop, narrow] },
+  "formation-cards--support": { views: [desktop, narrow] },
+  "basic-settings--retry": {
+    views: [desktop, compact, medium, narrow],
+    target: page => page.getByRole("region", { name: "外观" }),
+  },
+  "status-bar--running": { views: [desktop, narrow], target: statusBar },
+  "status-bar--installing": { views: [narrow], target: statusBar },
 };
 
-async function renderStory(page: Page, id: string, view: typeof desktop) {
+async function renderStory(page: Page, id: string, view: View) {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => {
     if (message.type() === "error") errors.push(message.text());
   });
-  const { width, appearance, palette, fontScale } = view;
+  const { width, height, appearance, palette, fontScale } = view;
   const globals = `appearance:${appearance};palette:${palette};fontScale:${fontScale}`;
-  await page.setViewportSize({ width, height: 702 });
+  await page.setViewportSize({ width, height });
   await page.goto("/iframe.html?" + new URLSearchParams({ id, viewMode: "story", globals }));
 
   // Storybook can report a failed play assertion to the console even if the
@@ -147,25 +183,13 @@ for (const view of [large, compact, narrow]) {
   });
 }
 
-for (const [id, views] of Object.entries(snapshots)) {
-  for (const view of views) {
-    const name = `${id}-${view.width}-${view.fontScale}`;
+for (const [id, snapshot] of Object.entries(snapshots)) {
+  for (const view of snapshot.views) {
+    const name = `${id}-${view.width}-${view.fontScale}-${view.appearance}-${view.palette}`;
     test(name, async ({ page }) => {
       await renderStory(page, id, view);
-      if (id === "design-tokens--typography") {
-        // The type scale is a scrolling reference. Capture all rows at the same width.
-        const height = await page.locator(".mash-preview").evaluate(el => el.scrollHeight);
-        await page.setViewportSize({ width: view.width, height });
-      }
-      if (id === "command-cards--workspace") {
-        const numbers = page.getByRole("complementary", { name: "指令导航" }).locator("strong");
-        await expect(numbers).toHaveCount(2);
-        await expectTextFits(numbers);
-      }
-      const target = id.startsWith("status-bar--") ? page.locator(".status-bar")
-        : id === "command-cards--workspace" ? page.getByRole("complementary", { name: "指令导航" })
-        : id === "basic-settings--retry" ? page.getByRole("region", { name: "外观" })
-        : page.locator(".mash-preview-content");
+      const target = snapshot.target?.(page) ?? page.locator(".mash-preview-content");
+      await snapshot.prepare?.({ page, view, target });
       await expect(target).toBeVisible();
       await expect(target).toHaveScreenshot(name + ".png");
     });
