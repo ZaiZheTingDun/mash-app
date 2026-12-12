@@ -110,5 +110,5 @@
   .rank-up-quest-footer { flex-wrap: wrap; }
   .rank-up-quest-footer .task-status { flex-basis: 100%; }
   .rank-up-quest-footer .task-action-button { margin-left: auto; }
-  .workspace-page > .rank-up-quest-footer { flex-basis: auto; }
+  .workspace-page > .page-footer.rank-up-quest-footer { flex-basis: auto; }
 }

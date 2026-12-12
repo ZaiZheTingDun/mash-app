@@ -632,12 +632,14 @@
   }
 
   .settings-page-nav-label {
-    padding-inline: var(--mash-space-10);
+    padding-left: var(--mash-space-10);
+    padding-right: 0;
     font-size: var(--mash-text-micro-size);
   }
 
   .settings-page-nav-button.rt-Button {
     padding-left: var(--mash-space-14);
+    padding-right: var(--mash-space-8);
     font-size: var(--mash-text-label-size);
   }
 

@@ -136,14 +136,10 @@
 .mash-page-title {
   width: 255px;
   min-height: var(--mash-size-page-header-height);
+  min-width: max-content;
   max-width: 32%;
   flex-shrink: 0;
   color: var(--blue-9);
-}
-
-/* Without a project picker, long bilingual titles can use the space on the left. */
-.mash-page-project:empty + .mash-page-title {
-  min-width: max-content;
 }
 
 .mash-page-identity {
