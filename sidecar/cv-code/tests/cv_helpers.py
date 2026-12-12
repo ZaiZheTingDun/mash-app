@@ -93,7 +93,7 @@ _PROD_SERVANTS_DIR = os.path.normpath(
 
 def _ce_target_pixel_size(img_w: int, img_h: int) -> tuple[int, int]:
     """Mirror the target-size math inside ``_verify_support_ce``."""
-    from mash_cv.cv import CE_ICON_W_FRAC, CE_ICON_H_FRAC
+    from mash_cv.support.craft_essence import CE_ICON_W_FRAC, CE_ICON_H_FRAC
 
     target_w = max(8, int(round(CE_ICON_W_FRAC * img_w)))
     target_h = max(8, int(round(CE_ICON_H_FRAC * img_h)))
@@ -128,7 +128,7 @@ def _build_template_png(
     Returns the icon BGR array so callers can stamp the same pixels into
     a synthetic screenshot.
     """
-    from mash_cv.cv import CE_TEMPLATE_TOP_CROP, CE_TEMPLATE_BOTTOM_CROP
+    from mash_cv.support.craft_essence import CE_TEMPLATE_TOP_CROP, CE_TEMPLATE_BOTTOM_CROP
 
     icon_bgr = _make_ce_icon(target_w, target_h)
     inner_h = 68 - CE_TEMPLATE_TOP_CROP - CE_TEMPLATE_BOTTOM_CROP

@@ -1,0 +1,483 @@
+import cv2
+import numpy as np
+
+from mash_cv.core.geometry import _clamp_norm_rect
+from mash_cv.core.templates import TemplateStore, _read_template_image
+
+
+# The bundled card_ce.png assets (under ``assets/ces/{id}/``) are a uniform
+# 150x68 with a decorative top/bottom frame and a right-side gradient that
+# the support-select screen crops away when it renders the CE overlay on a
+# face card. Drop the same strips before matching so the template covers
+# only the inner art that actually appears on screen, otherwise
+# matchTemplate has to find the inner art inside the framed template and
+# the score collapses.
+CE_TEMPLATE_TOP_CROP = 13
+CE_TEMPLATE_BOTTOM_CROP = 13
+CE_TEMPLATE_RIGHT_CROP = 0
+
+
+# On-screen size of the support-row CE icon, expressed as fractions of the
+# full screenshot dimensions. Reference data point: at 2560×1440 the icon
+# renders at 312×88 px (312/2560 ≈ 0.122, 88/1440 ≈ 0.061). FGO scales
+# the support UI proportionally, so these fractions hold across the
+# common emulator/native resolutions and we resize the template to
+# exactly this pixel size before running ``cv2.matchTemplate``. Doing
+# this also implicitly corrects the small (~3%) aspect-ratio mismatch
+# between the cropped template (150/42 = 3.571) and the on-screen icon
+# (312/88 = 3.545).
+CE_ICON_W_FRAC = 312.0 / 2560.0
+CE_ICON_H_FRAC = 88.0 / 1440.0
+CE_MLB_ICON_TEMPLATE = "shared/icon_mlb_mark"
+
+
+CE_GRAND_BOND_TEMPLATE = "shared/icon_grand_bond_ce"
+
+
+CE_GRAND_BOND_NP_TEMPLATE = "shared/icon_grand_bond_ce_np"
+
+
+CE_DECORATION_ICON_THRESHOLD = 0.70
+
+
+# Partial artwork crops provide a fallback for additional occlusion. They
+# still require the full artwork's sanity gate so a small similar patch
+# cannot match a different CE by itself.
+CE_OCCLUSION_CENTER_LEFT_CROP_PX = 26
+CE_OCCLUSION_CENTER_RIGHT_CROP_PX = 30
+CE_OCCLUSION_TOP_RIGHT_LEFT_CROP_PX = 26
+CE_OCCLUSION_TOP_RIGHT_BOTTOM_CROP_PX = 22
+CE_OCCLUSION_SAFE_MIN_FULL_SCORE = 0.60
+
+
+# Ordinary CE strips carry an event badge / bonus text at bottom-left and
+# the MLB star at bottom-right. Ignore only those corners in the full
+# artwork check, keeping about 75% of the picture for the sanity gate.
+# Fractions are relative to the resized template, independent of frame size.
+CE_FULL_ARTWORK_OCCLUSIONS = (
+    {"x": 0.0, "y": 0.60, "w": 0.40, "h": 0.40},
+    {"x": 0.82, "y": 0.50, "w": 0.18, "h": 0.50},
+)
+
+
+# In Grand Saber rows the bond / bondNp slot renders the CE artwork at the
+# asset's native ~2.2:1 aspect ratio centered inside the wider 3.45:1 slot
+# rect (~317×92 px at 2560-wide). The side margins (~57 px each, ≈18% of
+# the slot width) carry decorative overlays — the orb / throne icon at the
+# left and the MLB star at the right. Including those margins in the
+# artwork search drives ``cv2.matchTemplate`` against bright outliers that
+# don't exist in ``card_ce.png`` and the correlation collapses to ~0.05
+# even when the asset and the on-screen thumbnail come from the same
+# source image. Bond mode searches the inset using both a smaller template
+# for narrow thumbnails and a crop at the original scale for full-width
+# thumbnails. Icon checks use the original slot so they can see the overlays.
+BOND_CE_ARTWORK_INSET_FRAC = 0.18
+
+
+# Even after the inset, the bond CE artwork match runs over a narrower
+# search area with the dim, low-feature dark-sky backgrounds typical of
+# bond CEs. Empirically the *correct* asset on Iori's row scores ~0.71
+# while the next-best competitor sits around ~0.69, so the standard 0.70
+# threshold can flip with sub-pixel rendering jitter even when the right
+# CE is on screen. Relax the artwork threshold to 0.65 only for bond
+# slots; the decoration-icon check (≥0.97 on a hit) still carries the
+# main confidence signal, and 0.65 leaves a comfortable headroom above
+# the typical right-asset score.
+BOND_CE_ARTWORK_THRESHOLD = 0.65
+
+
+def _load_ce_template(
+    store: TemplateStore,
+    path: str, target_w: int, target_h: int
+) -> np.ndarray:
+    """Load a CE icon template, drop alpha, grayscale, trim the framed
+    top/bottom + right strips, and resize to **exactly** ``target_w`` x
+    ``target_h`` (no aspect-ratio preservation — both axes are forced so
+    the template matches the on-screen icon dimensions). Cached per
+    ``(path, target_w, target_h)`` so repeated row checks pay the
+    read/resize cost only once."""
+    key = (path, target_w, target_h)
+    cached = store.ce_template_cache.get(key)
+    if cached is not None:
+        return cached
+
+    raw = _read_template_image(path, cv2.IMREAD_UNCHANGED)
+    if raw.ndim == 3 and raw.shape[2] == 4:
+        bgr = raw[:, :, :3]
+        alpha = raw[:, :, 3:4].astype(np.float32) / 255.0
+        composed = (bgr.astype(np.float32) * alpha).astype(np.uint8)
+        gray = cv2.cvtColor(composed, cv2.COLOR_BGR2GRAY)
+    elif raw.ndim == 3:
+        gray = cv2.cvtColor(raw, cv2.COLOR_BGR2GRAY)
+    else:
+        gray = raw
+
+    # Trim the decorative frame (top/bottom) and the right-side gradient.
+    # Each strip is clamped to a third of its respective dimension so we
+    # never over-crop a non-standard template (defensive — the bundled
+    # assets are uniformly 150x68 today).
+    h_full, w_full = gray.shape[:2]
+    max_v_strip = max(0, h_full // 3)
+    top = min(CE_TEMPLATE_TOP_CROP, max_v_strip)
+    bot = min(CE_TEMPLATE_BOTTOM_CROP, max_v_strip)
+    max_h_strip = max(0, w_full // 3)
+    right = min(CE_TEMPLATE_RIGHT_CROP, max_h_strip)
+    new_h = h_full - top - bot
+    new_w = w_full - right
+    if new_h > 0 and new_w > 0 and (top + bot + right) > 0:
+        gray = gray[top : h_full - bot, : w_full - right]
+
+    if target_w > 0 and target_h > 0 and (
+        gray.shape[1] != target_w or gray.shape[0] != target_h
+    ):
+        gray = cv2.resize(
+            gray, (target_w, target_h), interpolation=cv2.INTER_AREA
+        )
+
+    store.ce_template_cache[key] = gray
+    return gray
+
+
+def _ce_full_artwork_mask(tmpl: np.ndarray) -> np.ndarray:
+    """Exclude UI decorations without dropping the full-width artwork context."""
+    h, w = tmpl.shape[:2]
+    mask = np.full((h, w), 255, dtype=np.uint8)
+    for region in CE_FULL_ARTWORK_OCCLUSIONS:
+        x0 = int(round(region["x"] * w))
+        y0 = int(round(region["y"] * h))
+        x1 = int(round((region["x"] + region["w"]) * w))
+        y1 = int(round((region["y"] + region["h"]) * h))
+        mask[y0:y1, x0:x1] = 0
+    return mask
+
+
+def _ce_artwork_match_templates(tmpl: np.ndarray) -> list[tuple[str, np.ndarray]]:
+    """Return full and occlusion-safe CE artwork templates.
+
+    The full template stays first for the normal path. Later variants crop
+    the template to regions that avoid the event-bonus badge in the lower-left
+    corner, while staying large enough to preserve CE-specific artwork.
+    """
+    h, w = tmpl.shape[:2]
+    variants = [("full", tmpl)]
+
+    min_w = max(8, int(round(w * 0.45)))
+    min_h = max(8, int(round(h * 0.45)))
+
+    center_left = min(CE_OCCLUSION_CENTER_LEFT_CROP_PX, max(0, w - 1))
+    center_right = min(
+        CE_OCCLUSION_CENTER_RIGHT_CROP_PX, max(0, w - center_left - 1)
+    )
+    center_x1 = w - center_right
+    if center_x1 - center_left >= min_w:
+        variants.append(
+            (
+                "center",
+                tmpl[:, center_left:center_x1],
+            )
+        )
+
+    top_right_left = min(CE_OCCLUSION_TOP_RIGHT_LEFT_CROP_PX, max(0, w - 1))
+    top_right_bottom = min(CE_OCCLUSION_TOP_RIGHT_BOTTOM_CROP_PX, max(0, h - 1))
+    top_right_y1 = h - top_right_bottom
+    if w - top_right_left >= min_w and top_right_y1 >= min_h:
+        variants.append(
+            (
+                "top_right",
+                tmpl[:top_right_y1, top_right_left:],
+            )
+        )
+
+    return variants
+
+
+def _verify_support_ce(
+    store: TemplateStore,
+    img: np.ndarray,
+    region: dict,
+    template_path: str,
+    threshold: float,
+    mlb_required: bool = False,
+    grand_bond_ce_mode: str | None = None,
+    full_gate_threshold: float = CE_OCCLUSION_SAFE_MIN_FULL_SCORE,
+    mlb_icon_threshold: float = CE_DECORATION_ICON_THRESHOLD,
+    bond_icon_threshold: float = CE_DECORATION_ICON_THRESHOLD,
+) -> dict:
+    """Score a row's CE icon against ``template_path``.
+
+    ``region`` is the absolute search window projected from a row anchor.
+    Match grayscale artwork at the frame's icon scale, masking ordinary
+    full-template corners occupied by UI decorations. Bond slots retain
+    their separate inset/full artwork geometry.
+
+    Returns ``{"score": float, "passed": bool}``. An empty crop yields
+    ``score=0.0, passed=False``. An unreadable template raises
+    ``TemplateLoadError``.
+    """
+    h, w = img.shape[:2]
+    if h == 0 or w == 0:
+        return {"score": 0.0, "passed": False, "error": "empty image", "iconChecks": []}
+
+    mode = (grand_bond_ce_mode or "any").strip()
+    bond_mode_active = mode in ("bond", "bondNp")
+
+    # Bond CE thumbnails in some Grand Saber rows render the artwork at its
+    # native ~2.2:1 aspect ratio centered within the wider 3.45:1 slot
+    # rect; the side margins carry decorative overlays (the orb / throne
+    # icon at the left, the MLB star at the right). Including those
+    # margins in the artwork search drives ``cv2.matchTemplate`` against
+    # large bright outliers that aren't in ``card_ce.png`` and the
+    # correlation collapses (~0.05 even when the asset and the on-screen
+    # thumbnail come from the same source image — see
+    # ``src-tauri/assets/ces/1972/card_ce.png`` vs Iori's slot 1). For
+    # bond rows we also search an inset artwork box that excludes these
+    # margins. Some Grand-link rows render artwork across the whole slot,
+    # so the inset must also be checked at the full-slot template scale.
+    if bond_mode_active:
+        inset_artwork_region = {
+            "x": float(region["x"]) + float(region["w"]) * BOND_CE_ARTWORK_INSET_FRAC,
+            "y": float(region["y"]),
+            "w": float(region["w"]) * (1.0 - 2.0 * BOND_CE_ARTWORK_INSET_FRAC),
+            "h": float(region["h"]),
+        }
+        artwork_regions = [
+            ("inset_scaled", inset_artwork_region),
+            ("full", region),
+            ("inset", inset_artwork_region),
+        ]
+    else:
+        artwork_regions = [("full", region)]
+
+    # Resize the template to match the on-screen icon's pixel size in the
+    # **full** screenshot (not the crop), since the crop is sliced at
+    # native scale. Forcing both axes also corrects the small aspect-
+    # ratio mismatch between the cropped template and the rendered icon.
+    target_w = max(8, int(round(CE_ICON_W_FRAC * w)))
+    target_h = max(8, int(round(CE_ICON_H_FRAC * h)))
+    tmpl = _load_ce_template(store, template_path, target_w, target_h)
+
+    # Relax the base artwork threshold for bond slots only; see the
+    # ``BOND_CE_ARTWORK_THRESHOLD`` comment for the rationale. Take the
+    # ``min`` so callers passing an *already* lower threshold (tests,
+    # tuning runs) keep their tighter constraint.
+    effective_base_threshold = (
+        min(float(threshold), BOND_CE_ARTWORK_THRESHOLD)
+        if bond_mode_active
+        else float(threshold)
+    )
+
+    artwork_checks: list[dict] = []
+    last_error = "empty crop"
+    complete_artwork_scores: dict[str, float] = {}
+    effective_full_gate_threshold = float(full_gate_threshold)
+    artwork_templates = _ce_artwork_match_templates(tmpl)
+    for region_kind, artwork_region in artwork_regions:
+        rx = max(0, int(round(float(artwork_region["x"]) * w)))
+        ry = max(0, int(round(float(artwork_region["y"]) * h)))
+        rw = max(1, min(int(round(float(artwork_region["w"]) * w)), w - rx))
+        rh = max(1, min(int(round(float(artwork_region["h"]) * h)), h - ry))
+        crop = img[ry : ry + rh, rx : rx + rw]
+        if crop.size == 0:
+            continue
+
+        crop_gray = (
+            cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+        )
+
+        region_templates = artwork_templates
+        if region_kind == "inset":
+            # Trim the same horizontal margins from the template as from the
+            # search box. Matching can still slide by the original slot's
+            # extra pixels, and the artwork keeps its rendered scale.
+            full_x = max(0, int(round(float(region["x"]) * w)))
+            full_w = max(1, min(int(round(float(region["w"]) * w)), w - full_x))
+            left = rx - full_x
+            right = full_x + full_w - (rx + rw)
+            end = tmpl.shape[1] - right
+            if left < 0 or right < 0 or end - left < 8:
+                continue
+            region_templates = [("center", tmpl[:, left:end])]
+
+        for variant, base_tmpl in region_templates:
+            attempt_tmpl = base_tmpl
+            attempt_threshold = effective_base_threshold
+
+            # If the search window is too small for the icon (caller misconfigured
+            # SUPPORT_CE_OFFSET_IN_ROW), shrink the template proportionally so
+            # matchTemplate can still run instead of failing outright. The score
+            # will be lower in that case, surfacing the bad calibration.
+            if region_kind != "inset" and (
+                attempt_tmpl.shape[0] > crop_gray.shape[0]
+                or attempt_tmpl.shape[1] > crop_gray.shape[1]
+            ):
+                scale = min(
+                    crop_gray.shape[0] / attempt_tmpl.shape[0],
+                    crop_gray.shape[1] / attempt_tmpl.shape[1],
+                )
+                new_w = max(8, int(round(attempt_tmpl.shape[1] * scale)))
+                new_h = max(8, int(round(attempt_tmpl.shape[0] * scale)))
+                attempt_tmpl = cv2.resize(
+                    attempt_tmpl, (new_w, new_h), interpolation=cv2.INTER_AREA
+                )
+
+            if (
+                attempt_tmpl.shape[0] > crop_gray.shape[0]
+                or attempt_tmpl.shape[1] > crop_gray.shape[1]
+            ):
+                last_error = "template larger than crop"
+                artwork_checks.append(
+                    {
+                        "variant": variant,
+                        "regionKind": region_kind,
+                        "score": 0.0,
+                        "threshold": attempt_threshold,
+                        "passed": False,
+                        "selected": False,
+                        "error": last_error,
+                    }
+                )
+                continue
+
+            if variant == "full" and not bond_mode_active:
+                res = cv2.matchTemplate(
+                    crop_gray,
+                    attempt_tmpl,
+                    cv2.TM_CCOEFF_NORMED,
+                    mask=_ce_full_artwork_mask(attempt_tmpl),
+                )
+                # A constant masked patch has no defined correlation. OpenCV
+                # can return NaN/inf there; it must never become a match.
+                res = np.where(np.isfinite(res), res, -1.0)
+            else:
+                res = cv2.matchTemplate(crop_gray, attempt_tmpl, cv2.TM_CCOEFF_NORMED)
+            _, max_val, _, _ = cv2.minMaxLoc(res)
+            score_candidate = float(max_val)
+            if variant == "full":
+                complete_artwork_scores[region_kind] = score_candidate
+            artwork_checks.append(
+                {
+                    "variant": variant,
+                    "regionKind": region_kind,
+                    "score": score_candidate,
+                    "threshold": attempt_threshold,
+                    "passed": score_candidate >= attempt_threshold,
+                    "selected": False,
+                }
+            )
+    selected_check = None
+    full_gate_score = 0.0
+    full_gate_passed = False
+    for check in artwork_checks:
+        if "error" in check:
+            continue
+        is_inset = check["regionKind"] == "inset"
+        # The unscaled inset is part of the full-width artwork. Other
+        # partial templates use the complete artwork at their own scale.
+        gate_region = "full" if is_inset else check["regionKind"]
+        gate_score = complete_artwork_scores.get(gate_region, 0.0)
+        gate_passed = (
+            check["variant"] == "full" or gate_score >= effective_full_gate_threshold
+        )
+        if is_inset and not gate_passed:
+            continue
+        if selected_check is None or check["score"] > selected_check["score"]:
+            selected_check = check
+            full_gate_score = gate_score
+            full_gate_passed = gate_passed
+
+    if selected_check is None:
+        return {
+            "score": 0.0,
+            "passed": False,
+            "error": last_error,
+            "iconChecks": [],
+            "artworkChecks": artwork_checks,
+        }
+
+    score = selected_check["score"]
+    selected_check["selected"] = True
+    icon_checks: list[dict] = []
+    effective_threshold = selected_check["threshold"]
+    ce_passed = selected_check["passed"] and full_gate_passed
+
+    if mlb_required:
+        icon_checks.append(
+            _verify_ce_decoration_icon(store,
+                img,
+                region,
+                CE_MLB_ICON_TEMPLATE,
+                "mlb",
+                {"x": 0.55, "y": 0.30, "w": 0.45, "h": 0.70},
+                float(mlb_icon_threshold),
+            )
+        )
+
+    if mode == "bond":
+        icon_checks.append(
+            _verify_ce_decoration_icon(store,
+                img,
+                region,
+                CE_GRAND_BOND_TEMPLATE,
+                "grandBond",
+                {"x": -0.05, "y": -0.35, "w": 0.58, "h": 1.05},
+                float(bond_icon_threshold),
+            )
+        )
+    elif mode == "bondNp":
+        icon_checks.append(
+            _verify_ce_decoration_icon(store,
+                img,
+                region,
+                CE_GRAND_BOND_NP_TEMPLATE,
+                "grandBondNp",
+                {"x": -0.08, "y": -0.45, "w": 0.66, "h": 1.20},
+                float(bond_icon_threshold),
+            )
+        )
+
+    passed = ce_passed and all(check.get("passed") is True for check in icon_checks)
+    return {
+        "score": score,
+        "passed": passed,
+        "threshold": effective_threshold,
+        "fullGateScore": full_gate_score,
+        "fullGateThreshold": effective_full_gate_threshold,
+        "fullGatePassed": full_gate_passed,
+        "iconChecks": icon_checks,
+        "artworkChecks": artwork_checks,
+    }
+
+
+def _verify_ce_decoration_icon(
+    store: TemplateStore,
+    img: np.ndarray,
+    ce_region: dict,
+    template_key: str,
+    kind: str,
+    rel_region: dict,
+    threshold: float = CE_DECORATION_ICON_THRESHOLD,
+) -> dict:
+    """Match an optional CE decoration icon inside a CE-relative search box."""
+    abs_region = {
+        "x": float(ce_region["x"]) + float(rel_region["x"]) * float(ce_region["w"]),
+        "y": float(ce_region["y"]) + float(rel_region["y"]) * float(ce_region["h"]),
+        "w": float(rel_region["w"]) * float(ce_region["w"]),
+        "h": float(rel_region["h"]) * float(ce_region["h"]),
+    }
+    abs_region = _clamp_norm_rect(abs_region)
+    tmpl = store.get_template(template_key)
+    match = store.score_template_region(
+        img,
+        tmpl,
+        abs_region,
+        threshold,
+        template_key,
+    )
+    return {
+        "kind": kind,
+        "templateKey": template_key,
+        "region": match.get("region") or abs_region,
+        "score": float(match.get("score", 0.0)),
+        "passed": bool(match.get("found", False)),
+        "threshold": threshold,
+    }

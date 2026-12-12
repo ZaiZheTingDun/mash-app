@@ -1,3 +1,4 @@
+import mash_cv.support.craft_essence as cv_craft_essence
 import os
 import cv2
 import numpy as np
@@ -19,7 +20,7 @@ class TestVerifySupportCE:
 
     @pytest.mark.parametrize("size", [(2560, 1440), (1920, 1080), (1280, 720)])
     def test_full_match_ignores_event_bonus_and_mlb_on_real_jp_ce(self, cv_session, size):
-        from mash_cv.cv import _load_ce_template, _verify_support_ce
+        from mash_cv.support.craft_essence import _load_ce_template, _verify_support_ce
         from mash_cv.support.crop import _support_crop
 
         # Retain only the CE search window from the user's screenshot;
@@ -50,7 +51,7 @@ class TestVerifySupportCE:
     @pytest.mark.parametrize("size", [(2560, 1440), (1920, 1080)])
     @pytest.mark.parametrize("wrong_ce", [48, 910])
     def test_masked_full_match_still_rejects_other_ce_artwork(self, cv_session, size, wrong_ce):
-        from mash_cv.cv import _verify_support_ce
+        from mash_cv.support.craft_essence import _verify_support_ce
 
         img = _make_bgr_image(1920, 1080)
         img[791:877, 58:336] = cv2.imread(os.path.join(
@@ -67,7 +68,7 @@ class TestVerifySupportCE:
 
     @pytest.mark.parametrize("background", [0, 128, 255])
     def test_masked_full_match_rejects_constant_search_window(self, cv_session, background):
-        from mash_cv.cv import _verify_support_ce
+        from mash_cv.support.craft_essence import _verify_support_ce
 
         result = _verify_support_ce(cv_session.store,
             _make_bgr_image(1920, 1080, (background,) * 3),
@@ -80,7 +81,7 @@ class TestVerifySupportCE:
         assert result["passed"] is False, result
 
     def test_returns_zero_for_empty_image(self, cv_session):
-        from mash_cv.cv import _verify_support_ce
+        from mash_cv.support.craft_essence import _verify_support_ce
 
         img = np.zeros((0, 0, 3), dtype=np.uint8)
         result = _verify_support_ce(cv_session.store,
@@ -91,14 +92,14 @@ class TestVerifySupportCE:
         assert "empty image" in result["error"]
 
     def test_returns_error_when_template_missing(self, cv_session):
-        from mash_cv.cv import _verify_support_ce
+        from mash_cv.support.craft_essence import _verify_support_ce
         img = _make_bgr_image(2560, 1440, bgr=(80, 80, 80))
         with pytest.raises(TemplateLoadError) as caught:
             _verify_support_ce(cv_session.store, img, {"x": 0.0, "y": 0.0, "w": 0.2, "h": 0.2}, "/nonexistent/template.png", 0.7)
         assert caught.value.response["templatePath"] == "/nonexistent/template.png"
 
     def test_passes_when_template_embedded_in_region(self, cv_session, tmp_path):
-        from mash_cv.cv import _verify_support_ce
+        from mash_cv.support.craft_essence import _verify_support_ce
 
         img_w, img_h = 2560, 1440
         target_w, target_h = _ce_target_pixel_size(img_w, img_h)
@@ -123,7 +124,7 @@ class TestVerifySupportCE:
         assert result["score"] > 0.95, result
 
     def test_passes_when_event_bonus_badge_obscures_lower_left(self, cv_session, tmp_path):
-        from mash_cv.cv import _load_ce_template, _verify_support_ce
+        from mash_cv.support.craft_essence import _load_ce_template, _verify_support_ce
 
         img_w, img_h = 2560, 1440
         target_w, target_h = _ce_target_pixel_size(img_w, img_h)
@@ -177,7 +178,7 @@ class TestVerifySupportCE:
         assert selected[0]["score"] == result["score"]
 
     def test_rejects_occlusion_variant_when_full_score_is_too_low(self, cv_session, tmp_path):
-        from mash_cv.cv import CE_OCCLUSION_SAFE_MIN_FULL_SCORE, _verify_support_ce
+        from mash_cv.support.craft_essence import CE_OCCLUSION_SAFE_MIN_FULL_SCORE, _verify_support_ce
 
         img_w, img_h = 2560, 1440
         target_w, target_h = _ce_target_pixel_size(img_w, img_h)
@@ -228,8 +229,8 @@ class TestVerifySupportCE:
         assert relaxed["passed"] is True, relaxed
 
     def test_requires_mlb_icon_when_requested(self, cv_session, tmp_path):
-        import mash_cv.cv as cv
-        from mash_cv.cv import _verify_support_ce
+
+        from mash_cv.support.craft_essence import _verify_support_ce
 
         img_w, img_h = 2560, 1440
         target_w, target_h = _ce_target_pixel_size(img_w, img_h)
@@ -249,7 +250,7 @@ class TestVerifySupportCE:
 
         mlb = np.zeros((16, 16), dtype=np.uint8)
         cv2.rectangle(mlb, (2, 2), (13, 13), 255, 2)
-        cv_session.store.templates[cv.CE_MLB_ICON_TEMPLATE] = mlb
+        cv_session.store.templates[cv_craft_essence.CE_MLB_ICON_TEMPLATE] = mlb
         try:
             missing = _verify_support_ce(cv_session.store, img, region, tmpl_path, 0.7, True)
             assert missing["passed"] is False, missing
@@ -276,10 +277,10 @@ class TestVerifySupportCE:
             assert too_strict["iconChecks"][0]["threshold"] == 1.01
             assert too_strict["iconChecks"][0]["passed"] is False
         finally:
-            cv_session.store.templates.pop(cv.CE_MLB_ICON_TEMPLATE, None)
+            cv_session.store.templates.pop(cv_craft_essence.CE_MLB_ICON_TEMPLATE, None)
 
     def test_fails_when_template_mismatched(self, cv_session, tmp_path):
-        from mash_cv.cv import _verify_support_ce
+        from mash_cv.support.craft_essence import _verify_support_ce
 
         img_w, img_h = 2560, 1440
         target_w, target_h = _ce_target_pixel_size(img_w, img_h)
@@ -298,7 +299,7 @@ class TestVerifySupportCE:
 
 class TestLoadCETemplate:
     def test_caches_by_path_and_size(self, cv_session, tmp_path):
-        from mash_cv.cv import _load_ce_template
+        from mash_cv.support.craft_essence import _load_ce_template
 
         path = str(tmp_path / "ce.png")
         _build_template_png(path, 100, 30)
@@ -313,7 +314,7 @@ class TestLoadCETemplate:
         assert c.shape == (30, 120)
 
     def test_drops_alpha_and_crops_frame(self, cv_session, tmp_path):
-        from mash_cv.cv import _load_ce_template, CE_TEMPLATE_TOP_CROP, CE_TEMPLATE_BOTTOM_CROP
+        from mash_cv.support.craft_essence import _load_ce_template, CE_TEMPLATE_TOP_CROP, CE_TEMPLATE_BOTTOM_CROP
 
         path = str(tmp_path / "ce_rgba.png")
         _build_template_png(path, 100, 30, alpha=True)
@@ -373,7 +374,7 @@ class TestGrandBondDecorationIcons:
 
     @pytest.fixture(autouse=True)
     def _load_cn_templates(self, cv_session):
-        from mash_cv.cv import CE_GRAND_BOND_TEMPLATE, CE_GRAND_BOND_NP_TEMPLATE
+        from mash_cv.support.craft_essence import CE_GRAND_BOND_TEMPLATE, CE_GRAND_BOND_NP_TEMPLATE
 
         cv_session.store.templates.clear()
         cv_session.store.template_masks.clear()
@@ -397,7 +398,7 @@ class TestGrandBondDecorationIcons:
         """Top (partial) row of the fixture has its CE-1 slot decorated
         with the Grand-Bond orb. With a correctly sized template the
         decoration check returns ``passed=True`` at ~0.88."""
-        from mash_cv.cv import CE_GRAND_BOND_TEMPLATE, _verify_ce_decoration_icon
+        from mash_cv.support.craft_essence import CE_GRAND_BOND_TEMPLATE, _verify_ce_decoration_icon
 
         img = cv2.imread(self.FIXTURE, cv2.IMREAD_COLOR)
         assert img is not None, f"missing fixture: {self.FIXTURE}"
@@ -429,7 +430,7 @@ class TestGrandBondDecorationIcons:
         """Iori's CE-1 slot in the fixture is decorated with the
         Grand-Bond-NP orange sword/throne. The fix's load-bearing
         regression: at the old 97×105 template size this scored ~0.01."""
-        from mash_cv.cv import CE_GRAND_BOND_NP_TEMPLATE, _verify_ce_decoration_icon
+        from mash_cv.support.craft_essence import CE_GRAND_BOND_NP_TEMPLATE, _verify_ce_decoration_icon
 
         img = cv2.imread(self.FIXTURE, cv2.IMREAD_COLOR)
         assert img is not None
@@ -450,7 +451,7 @@ class TestGrandBondDecorationIcons:
         orb decoration check must fail there — exercising the negative
         side stops a future template change from passing the orb check
         on every CE slot."""
-        from mash_cv.cv import CE_GRAND_BOND_TEMPLATE, _verify_ce_decoration_icon
+        from mash_cv.support.craft_essence import CE_GRAND_BOND_TEMPLATE, _verify_ce_decoration_icon
 
         img = cv2.imread(self.FIXTURE, cv2.IMREAD_COLOR)
         assert img is not None
@@ -471,7 +472,7 @@ class TestGrandBondDecorationIcons:
         materially larger would put the template out of scale with the
         runner's frames and drop the CCOEFF score below threshold —
         which is exactly the bug this regression guards against."""
-        from mash_cv.cv import CE_GRAND_BOND_TEMPLATE, CE_GRAND_BOND_NP_TEMPLATE, CE_MLB_ICON_TEMPLATE
+        from mash_cv.support.craft_essence import CE_GRAND_BOND_TEMPLATE, CE_GRAND_BOND_NP_TEMPLATE, CE_MLB_ICON_TEMPLATE
 
         # Allow a small ± slack so the test doesn't pin pixel-perfect
         # crops; the goal is to catch templates that are ~50–100% too
@@ -497,7 +498,7 @@ class TestGrandBondDecorationIcons:
         composited onto black and ``cv2.matchTemplate`` only matches
         when the on-screen surroundings are also dark (clean dark-blue
         bond panels) — it collapses on character-art backgrounds."""
-        from mash_cv.cv import CE_GRAND_BOND_TEMPLATE, CE_GRAND_BOND_NP_TEMPLATE, CE_MLB_ICON_TEMPLATE
+        from mash_cv.support.craft_essence import CE_GRAND_BOND_TEMPLATE, CE_GRAND_BOND_NP_TEMPLATE, CE_MLB_ICON_TEMPLATE
 
         for key in (
             CE_GRAND_BOND_TEMPLATE,
@@ -535,7 +536,7 @@ class TestGrandBondDecorationIcons:
         behind them) and the runner therefore reported "满破图标不匹配"
         on a row that *is* MLB'd. With alpha-aware matching the score
         must comfortably clear the 0.70 decoration threshold."""
-        from mash_cv.cv import CE_MLB_ICON_TEMPLATE, _verify_ce_decoration_icon
+        from mash_cv.support.craft_essence import CE_MLB_ICON_TEMPLATE, _verify_ce_decoration_icon
 
         img = cv2.imread(self.FIXTURE, cv2.IMREAD_COLOR)
         assert img is not None
@@ -587,7 +588,7 @@ class TestGrandBondDecorationIcons:
         identical to the on-screen artwork so the match should
         succeed exactly when (and only when) the inset excludes the
         bright margins."""
-        from mash_cv.cv import _verify_support_ce, BOND_CE_ARTWORK_INSET_FRAC
+        from mash_cv.support.craft_essence import _verify_support_ce, BOND_CE_ARTWORK_INSET_FRAC
 
         H, W = 1440, 2560
         img = np.full((H, W, 3), 8, dtype=np.uint8)  # global dim background
@@ -666,7 +667,7 @@ class TestGrandBondDecorationIcons:
 
     @pytest.mark.parametrize("frame_size", [(1920, 1080), (2560, 1440)])
     def test_inset_matches_full_width_bond_artwork_at_rendered_scale(self, cv_session, frame_size):
-        from mash_cv.cv import _verify_support_ce
+        from mash_cv.support.craft_essence import _verify_support_ce
 
         frame_w, frame_h = frame_size
         slot = cv2.imread(os.path.join(_SUPPORT_FIXTURES_DIR, "ce_1893_grand_slot_cn.png"))
@@ -726,7 +727,7 @@ class TestGrandBondDecorationIcons:
         Bond mode must not force the narrow-region score when the full region
         is the one aligned with the asset; the link icon check is still what
         distinguishes the connected row."""
-        from mash_cv.cv import _verify_support_ce, CE_GRAND_BOND_NP_TEMPLATE, CE_TEMPLATE_TOP_CROP, CE_TEMPLATE_BOTTOM_CROP
+        from mash_cv.support.craft_essence import _verify_support_ce, CE_GRAND_BOND_NP_TEMPLATE, CE_TEMPLATE_TOP_CROP, CE_TEMPLATE_BOTTOM_CROP
 
         H, W = 1440, 2560
         img = np.full((H, W, 3), 8, dtype=np.uint8)
@@ -748,7 +749,7 @@ class TestGrandBondDecorationIcons:
         cv2.imwrite(str(asset_path), asset)
 
         # Synthetic Grand-link marker inside the bondNp search window.
-        from mash_cv import cv
+
 
         marker = np.zeros((18, 18), dtype=np.uint8)
         cv2.line(marker, (2, 2), (15, 15), 255, 3)
@@ -784,7 +785,7 @@ class TestGrandBondDecorationIcons:
         only and surfaces the effective threshold in the response so
         the runner log and the debug overlay can display the value
         actually applied."""
-        from mash_cv.cv import _verify_support_ce, BOND_CE_ARTWORK_THRESHOLD
+        from mash_cv.support.craft_essence import _verify_support_ce, BOND_CE_ARTWORK_THRESHOLD
 
         # Pin the relaxed-threshold constant so future tuning is loud.
         assert 0.60 <= BOND_CE_ARTWORK_THRESHOLD <= 0.70
@@ -885,7 +886,7 @@ class TestGrandBondDecorationIcons:
         the bond-aware narrow-region fix the same call should pass
         the row, and a wrong CE asset on the same slot must still
         fail."""
-        from mash_cv.cv import _verify_support_ce
+        from mash_cv.support.craft_essence import _verify_support_ce
 
         img = cv2.imread(self.FIXTURE, cv2.IMREAD_COLOR)
         assert img is not None
