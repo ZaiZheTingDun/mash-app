@@ -41,8 +41,6 @@ import type {
   SupportGrandCraftEssenceIdLists,
   SupportGrandCraftEssenceIds,
   SupportGrandCraftEssenceMlbRequired,
-  SupportAppendSkillLevelMins,
-  SupportSkillLevelMins,
   GrandClassDefinition,
 } from "../../types/project";
 import mlbIconSrc from "../../../src-tauri/resources/images/icon_mlb_mark.png";
@@ -71,6 +69,7 @@ interface ContentGridProps {
    * is a no-op until a project is created/selected.
   */
   activeProject: Project | null;
+  needsProjectFieldRetry?: (projectId: string, field: string) => boolean;
   grandClassDefinitions?: GrandClassDefinition[];
   onUpdateActiveProject: (patch: ProjectPatch) => Promise<void>;
   onUpdateOwnedGrandSlot: (
@@ -84,6 +83,7 @@ export function ContentGrid({
   slots,
   onFormationChange,
   activeProject,
+  needsProjectFieldRetry,
   grandClassDefinitions = [],
   onUpdateActiveProject,
   onUpdateOwnedGrandSlot,
@@ -392,27 +392,6 @@ export function ContentGrid({
     activeProject?.supportAppendSkillLevelMins,
   );
 
-  const handleSupportSettingsConfirm = (next: {
-    grandMode: boolean;
-    servantLevel: number | null;
-    starMapScore: number | null;
-    grandStarMapScore: number | null;
-    npLevel: number | null;
-    skillLevels: SupportSkillLevelMins;
-    appendSkillLevels: SupportAppendSkillLevelMins;
-  }) => {
-    if (!activeProject) return;
-    void save(onUpdateActiveProject({
-      supportGrandMode: next.grandMode,
-      supportServantLevelMin: next.servantLevel,
-      supportStarMapScoreMin: next.starMapScore,
-      supportGrandStarMapScoreMin: next.grandStarMapScore,
-      supportNoblePhantasmLevelMin: next.npLevel,
-      supportSkillLevelMins: next.skillLevels,
-      supportAppendSkillLevelMins: next.appendSkillLevels,
-    }));
-  };
-
   const handleDeleteRequest = (slot: SlotItem) => {
     if (!slot.servant && slot.type !== "support") return;
     if (slot.type === "support" && !activeProject?.supportServantId) return;
@@ -594,6 +573,7 @@ export function ContentGrid({
         <SupportSettingsDialog
           open={supportSettingsOpen}
           project={activeProject}
+          needsProjectFieldRetry={needsProjectFieldRetry}
           servant={supportPinned}
           portraitSrc={supportPinned ? portraitMap[supportPinned.variantKey] : null}
           slotNumber={displaySlots.findIndex(slot => slot.type === "support") + 1}
@@ -606,7 +586,9 @@ export function ContentGrid({
             else if (supportSlot) openCeManager({ type: "slot", slotId: supportSlot.id });
           }}
           onOpenChange={setSupportSettingsOpen}
-          onConfirm={handleSupportSettingsConfirm}
+          onConfirm={patch => {
+            if (activeProject && Object.keys(patch).length) void save(onUpdateActiveProject(patch));
+          }}
         />
       )}
 

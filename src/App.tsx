@@ -134,7 +134,7 @@ function App({
   const [projectSettingsOpen, setProjectSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("basic");
   const {
-    activeProject, projectProps, handleUpdateProject, handleSaveProjectThreshold,
+    activeProject, projectProps, handleUpdateProject, handleSaveProjectThreshold, needsProjectFieldRetry,
     handleUpdateOwnedGrandSlot, handleFormationChange, acceptProject,
     handleProjectsImported, importFormation,
   } = useProjects(startupReady);
@@ -723,6 +723,7 @@ function App({
                         key={activeProjectId}
                         onFormationChange={handleFormationChange}
                         activeProject={activeProject}
+                        needsProjectFieldRetry={needsProjectFieldRetry}
                         grandClassDefinitions={grandClassDefinitions}
                         onUpdateActiveProject={(patch) => activeProject ? handleUpdateProject(activeProject.id, patch) : Promise.resolve()}
                         onUpdateOwnedGrandSlot={handleUpdateOwnedGrandSlot}

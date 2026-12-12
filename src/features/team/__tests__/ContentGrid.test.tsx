@@ -841,16 +841,35 @@ describe("ContentGrid", () => {
     await user.click(screen.getByRole("button", { name: "确认" }));
     await user.click(screen.getByRole("button", { name: "应用并关闭" }));
 
-    expect(onUpdateActiveProject).toHaveBeenCalledWith(
-      expect.objectContaining({
-        supportServantLevelMin: 120,
-        supportStarMapScoreMin: 40,
-        supportGrandStarMapScoreMin: null,
-        supportNoblePhantasmLevelMin: 2,
-        supportSkillLevelMins: [10, null, null],
-        supportAppendSkillLevelMins: [null, null, null, null, null],
-      })
+    expect(onUpdateActiveProject).toHaveBeenCalledWith({
+      supportServantLevelMin: 120,
+      supportStarMapScoreMin: 40,
+      supportNoblePhantasmLevelMin: 2,
+      supportSkillLevelMins: [10, null, null],
+    });
+  });
+
+  it("explicitly clears previously saved filters without changing grand mode", async () => {
+    const user = userEvent.setup();
+    const onUpdateActiveProject = vi.fn();
+    renderWithTheme(
+      <ContentGrid
+        servants={SERVANTS} craftEssences={CES} slots={buildSlots()} onFormationChange={vi.fn()}
+        activeProject={{
+          ...PROJECT, supportGrandMode: true, supportServantLevelMin: 120, supportGrandStarMapScoreMin: 16,
+          supportSkillLevelMins: [10, 8, null], supportAppendSkillLevelMins: [null, 5, null, null, 10],
+        }}
+        onUpdateActiveProject={onUpdateActiveProject}
+      />
     );
+    await user.click(screen.getByLabelText("编辑助战筛选设置"));
+    await user.click(screen.getByRole("button", { name: "清空配置" }));
+    await user.click(screen.getByRole("button", { name: "应用并关闭" }));
+    expect(onUpdateActiveProject).toHaveBeenCalledWith({
+      supportServantLevelMin: null, supportStarMapScoreMin: null,
+      supportGrandStarMapScoreMin: null, supportNoblePhantasmLevelMin: null,
+      supportSkillLevelMins: [null, null, null], supportAppendSkillLevelMins: [null, null, null, null, null],
+    });
   });
 
   it("shows and persists both score thresholds for grand support", async () => {

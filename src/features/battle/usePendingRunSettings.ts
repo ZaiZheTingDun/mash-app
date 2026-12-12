@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import type { Project, ProjectPatch, RunSettingsPatch } from "../../types/project";
-import { projectPatchKey } from "../projects/pendingProjectWrites";
+import { projectPatchFields } from "../projects/pendingProjectWrites";
 
 interface PendingEdit {
   projectId: string;
@@ -25,7 +25,7 @@ export function usePendingRunSettings(
   const updateRunSettings = useCallback(async (projectId: string, patch: RunSettingsPatch) => {
     // Every control writes one group (repeat mode + count, selected items or
     // one item limit). Only the latest input in each group can be retried.
-    const edit = { projectId, key: projectPatchKey(patch), patch };
+    const edit = { projectId, key: projectPatchFields(patch).sort().join(","), patch };
     setPending((entries) => [
       ...entries.filter((entry) => entry.projectId !== projectId || entry.key !== edit.key),
       edit,

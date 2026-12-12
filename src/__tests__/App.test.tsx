@@ -235,6 +235,97 @@ describe("App active project restore", () => {
     expect(invoke).toHaveBeenCalledWith("create_formation_share", { projectId: project.id });
   });
 
+  it.each(["toggle", "filters"])("shares after retrying a failed grand mode edit from the other control (%s first)", async firstControl => {
+    const user = userEvent.setup();
+    const project = projects[0];
+    installAppMock(project.id);
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    let first = true;
+    mockInvoke(async (command, args) => {
+      if (command === "patch_project") {
+        if (first) {
+          first = false;
+          throw new Error("暂时写入失败");
+        }
+        return { ...project, ...args.patch as Partial<Project> };
+      }
+      if (command === "create_formation_share") return { code: "MASH", characters: 4, copied: true };
+      return base(command, args);
+    });
+    const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+    renderWithTheme(<App theme="dark" themePreference="dark" onThemeChange={vi.fn()} />);
+    const toggle = () => click("开启冠位模式");
+    const filters = async () => {
+      await click("助战筛选设置");
+      await user.click(await screen.findByLabelText("冠位从者"));
+      if (firstControl === "toggle") {
+        await user.type(screen.getByRole("spinbutton", { name: "从者等级" }), "120");
+      }
+      await click("应用并关闭");
+    };
+    const [initial, retry] = firstControl === "toggle" ? [toggle, filters] : [filters, toggle];
+    await initial();
+    expect(await screen.findByRole("alert")).toHaveTextContent("暂时写入失败");
+    await retry();
+    expect(await screen.findByRole("button", { name: "关闭冠位模式" })).toBeVisible();
+    await click("队伍操作");
+    await user.click(await screen.findByRole("menuitem", { name: "分享编队" }));
+    expect(await screen.findByLabelText("可手动复制的分享码")).toHaveValue("MASH");
+  });
+
+  it.each([
+    { field: "level", status: "pending" },
+    { field: "level", status: "failed" },
+    { field: "grand mode", status: "failed" },
+    { field: "grand mode", status: "retrying" },
+  ])("clears and shares support filters while the $field save is $status", async ({ field, status }) => {
+    const user = userEvent.setup();
+    let saved: Project = { ...projects[0], supportServantLevelMin: null };
+    installAppMock(saved.id, { projectList: [saved] });
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let first = true;
+    mockInvoke(async (command, args) => {
+      if (command === "patch_project") {
+        if (first) {
+          first = false;
+          if (status !== "pending") throw new Error("写入失败");
+        }
+        await pending;
+        saved = { ...saved, ...args.patch as Partial<Project> };
+        return saved;
+      }
+      if (command === "create_formation_share") return { code: "MASH", characters: 4, copied: true };
+      return base(command, args);
+    });
+    const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+    const theme = field === "level" ? "light" : "dark";
+    renderWithTheme(<App theme={theme} themePreference={theme} onThemeChange={vi.fn()} />);
+    await click("助战筛选设置");
+    if (field === "grand mode") {
+      await user.click(screen.getByRole("switch", { name: "冠位从者" }));
+    } else {
+      await user.type(screen.getByRole("spinbutton", { name: "从者等级" }), "120");
+    }
+    await click("应用并关闭");
+    if (status !== "pending") expect(await screen.findByRole("alert")).toHaveTextContent("写入失败");
+    if (status === "retrying") await click("开启冠位模式");
+    await click("助战筛选设置");
+    await click("清空配置");
+    if (status !== "failed") {
+      await user.type(screen.getByRole("spinbutton", { name: "星图分值" }), "40");
+    }
+    await click("应用并关闭");
+    await act(async () => release());
+    await click("队伍操作");
+    await user.click(await screen.findByRole("menuitem", { name: "分享编队" }));
+    expect(await screen.findByLabelText("可手动复制的分享码")).toHaveValue("MASH");
+    expect(saved.supportServantLevelMin).toBeNull();
+    expect(saved.supportGrandMode ?? false).toBe(status === "retrying");
+    if (status !== "failed") expect(saved.supportStarMapScoreMin).toBe(40);
+  });
+
   it("waits for resource installation before requesting catalogs", async () => {
     installAppMock(null, { resourcesInstalled: false });
     renderWithTheme(
@@ -882,6 +973,67 @@ describe("App active project restore", () => {
     expect(project.apRecoveryLimits).toEqual({ gold: 1, rainbow: 1 });
     await share();
     expect(await screen.findByLabelText("可手动复制的分享码")).toHaveValue("MASH");
+  });
+
+  it.each([false, true])("includes a queued fruit cap in the duplicate and its launch settings, retry=%s", async retry => {
+    const user = userEvent.setup();
+    let source: Project = {
+      ...projects[0], repeatMode: "count", repeatCount: 2,
+      apRecoveryItems: ["gold"], apRecoveryLimits: { gold: null },
+    };
+    installAppMock(source.id, { projectList: [source], battleStartPanel: "none" });
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    let failCap = retry;
+    mockInvoke(async (command, args) => {
+      if (command === "patch_project") {
+        const patch = args.patch as Partial<Project>;
+        if (failCap && patch.apRecoveryLimits) {
+          failCap = false;
+          throw new Error("写入失败");
+        }
+        source = { ...source, ...patch };
+        await pending;
+        return source;
+      }
+      if (command === "duplicate_project") return { ...source, id: "copy", name: args.name };
+      if (command === "get_project_catalog") {
+        return { schemaVersion: 1, groups: [], ungroupedProjectIds: [source.id, "copy"] };
+      }
+      return base(command, args);
+    });
+    const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+    const theme = retry ? "dark" : "light";
+    renderWithTheme(<App theme={theme} themePreference={theme} onThemeChange={vi.fn()} />);
+    await screen.findByText(source.name);
+    await click("指令设置");
+    await click("运行设置");
+    await click("增加重复次数");
+    await click("黄金果实当前无限使用，点击设置数量");
+    expect(screen.getByRole("spinbutton", { name: "黄金果实使用数量" })).toHaveValue(1);
+    const duplicate = async () => {
+      await click("队伍操作");
+      await user.click(await screen.findByRole("menuitem", { name: "复制当前队伍" }));
+      await click("复制");
+    };
+    await duplicate();
+    expect(invoke).not.toHaveBeenCalledWith("duplicate_project", expect.anything());
+    await act(async () => release());
+    if (retry) {
+      const dialog = within(screen.getByRole("dialog", { name: "复制队伍" }));
+      expect(await dialog.findByRole("alert")).toHaveTextContent("运行设置保存失败");
+      expect(invoke).not.toHaveBeenCalledWith("duplicate_project", expect.anything());
+      await click("取消");
+      await click("重试保存");
+      await duplicate();
+    }
+    await screen.findByText("第一套 副本");
+    await click("开始任务");
+    expect(invoke).toHaveBeenCalledWith("start_automation", {
+      projectId: "copy",
+      overrides: expect.objectContaining({ repeatCount: 3, apRecoveryLimits: { gold: 1 } }),
+    });
   });
 
   it.each(["start", "switch", "rename"])("keeps pending run inputs scoped to their team across %s", async (action) => {

@@ -103,7 +103,7 @@ interface BattlePageProps {
     groupId?: string | null,
   ) => void;
   onRenameProject: (id: string, name: string) => void;
-  onDuplicateProject: (id: string, name: string) => void;
+  onDuplicateProject: (id: string, name: string) => Promise<void>;
   onDeleteProject: (id: string) => void;
   onCreateProjectGroup: (name: string) => Promise<void>;
   onRenameProjectGroup: (groupId: string, name: string) => Promise<void>;

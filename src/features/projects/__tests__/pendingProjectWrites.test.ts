@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PendingProjectWrites } from "../pendingProjectWrites";
+import { PendingProjectWrites, projectPatchFields } from "../pendingProjectWrites";
 import { DUPLICATE_OWNED_SERVANT } from "../../../types/project";
 
 function deferred() {
@@ -63,5 +63,36 @@ describe("pending project writes", () => {
     await expect(writes.wait("p1")).rejects.toThrow("保存失败");
     await pick(() => Promise.resolve());
     await expect(writes.wait("p1")).resolves.toBeUndefined();
+  });
+
+  it("only acknowledges the fields that were actually saved, including nested settings", async () => {
+    const writes = new PendingProjectWrites();
+    const fields = projectPatchFields({
+      supportGrandMode: true, supportServantLevelMin: 120,
+      recognitionSettings: { verifySkillActivation: null },
+    });
+    await expect(writes.track("a", fields, async () => { throw new Error("写入失败"); })).rejects.toThrow();
+    await writes.track("a", projectPatchFields({
+      supportGrandMode: true, recognitionSettings: { enableExtraClassFilter: true },
+    }), async () => {});
+    await expect(writes.wait("a")).rejects.toThrow("保存失败");
+    await writes.track("a", projectPatchFields({ supportServantLevelMin: 120 }), async () => {});
+    await expect(writes.wait("a")).rejects.toThrow("保存失败");
+    await writes.track("a", projectPatchFields({ recognitionSettings: { verifySkillActivation: null } }), async () => {});
+    await expect(writes.wait("a")).resolves.toBeUndefined();
+  });
+
+  it("only holds up copying for run inputs that still differ from the saved team", async () => {
+    const writes = new PendingProjectWrites();
+    const fail = async () => { throw new Error("写入失败"); };
+    await expect(writes.track("a", "name", fail)).rejects.toThrow();
+    await expect(writes.wait("a", "duplicate")).resolves.toBeUndefined();
+    const gold = projectPatchFields({ apRecoveryLimits: { gold: 1 } });
+    await expect(writes.track("a", gold, fail)).rejects.toThrow();
+    await writes.track("a", projectPatchFields({ apRecoveryLimits: { rainbow: 1 } }), async () => {});
+    await expect(writes.wait("a", "duplicate")).rejects.toThrow("运行设置");
+    await writes.track("a", gold, async () => {});
+    await expect(writes.wait("a", "duplicate")).resolves.toBeUndefined();
+    await expect(writes.wait("a")).rejects.toThrow("保存失败");
   });
 });

@@ -3,13 +3,15 @@ import { invoke, listen } from "../../tauri";
 import type { FormationChange, GrandClass, GrandClassDefinition, OwnedGrandSlotChange, Project, ProjectCatalog, ProjectPatch } from "../../types/project";
 import { projectThresholdScope, waitForThresholdWrites } from "../settings/recognitionThresholdQueue";
 import type { ThresholdKey } from "../settings/recognitionSettingsModel";
-import { PendingProjectWrites, projectPatchKey } from "./pendingProjectWrites";
+import { PendingProjectWrites, projectPatchFields } from "./pendingProjectWrites";
 
 export function useProjects(startupReady: boolean) {
   const projectWrites = useRef(new PendingProjectWrites());
-  const beforeFormationShare = useCallback(async (projectId: string) => {
+  const needsProjectFieldRetry = useCallback((id: string, field: string) =>
+    projectWrites.current.needsRetry(id, field), []);
+  const waitForProjectWrites = useCallback(async (projectId: string, purpose?: "duplicate") => {
     await waitForThresholdWrites(projectThresholdScope(projectId));
-    await projectWrites.current.wait(projectId);
+    await projectWrites.current.wait(projectId, purpose);
   }, []);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const activeProjectIdRef = useRef<string | null>(null);
@@ -98,13 +100,13 @@ export function useProjects(startupReady: boolean) {
     setProjects((current) => current.map((p) => p.id === saved.id ? saved : p));
   }, []);
 
-  const write = useCallback((id: string, operation: string, request: () => Promise<Project>) =>
+  const write = useCallback((id: string, operation: string | string[], request: () => Promise<Project>) =>
     projectWrites.current.track(id, operation, async () => {
       acceptProject(await request());
     }), [acceptProject]);
 
   const handleUpdateProject = useCallback((projectId: string, patch: ProjectPatch) =>
-    write(projectId, projectPatchKey(patch), () =>
+    write(projectId, projectPatchFields(patch), () =>
       invoke<Project>("patch_project", { projectId, patch })), [write]);
 
   const handleSaveProjectThreshold = useCallback((projectId: string, key: ThresholdKey, value: number | null) =>
@@ -160,15 +162,14 @@ export function useProjects(startupReady: boolean) {
     [handleUpdateProject]
   );
 
-  const handleDuplicateProject = useCallback((id: string, name: string) => {
-    invoke<Project>("duplicate_project", { sourceId: id, name })
-      .then((p) => {
-        setProjects((prev) => [...prev, p]);
-        handleProjectSelect(p.id);
-        void refreshProjectCatalog();
-      })
-      .catch(console.error);
-  }, [handleProjectSelect, refreshProjectCatalog]);
+  const handleDuplicateProject = useCallback(async (id: string, name: string) => {
+    // Rust copies the saved snapshot, including the source team's item caps.
+    await waitForProjectWrites(id, "duplicate");
+    const copy = await invoke<Project>("duplicate_project", { sourceId: id, name });
+    setProjects((prev) => [...prev, copy]);
+    handleProjectSelect(copy.id);
+    void refreshProjectCatalog().catch(console.error);
+  }, [handleProjectSelect, refreshProjectCatalog, waitForProjectWrites]);
 
   const handleDeleteProject = useCallback(
     (id: string) => {
@@ -249,12 +250,12 @@ export function useProjects(startupReady: boolean) {
   }, [handleProjectSelect, refreshProjectCatalog]);
 
   return {
-    activeProject, handleUpdateProject, handleSaveProjectThreshold,
+    activeProject, handleUpdateProject, handleSaveProjectThreshold, needsProjectFieldRetry,
     handleUpdateOwnedGrandSlot, handleFormationChange, acceptProject,
     handleProjectsImported, importFormation,
     projectProps: {
       projects, projectCatalog, grandClassDefinitions, activeProjectId,
-      beforeShare: beforeFormationShare,
+      beforeShare: waitForProjectWrites,
       onProjectSelect: handleProjectSelect,
       onCreateProject: handleCreateProject,
       onRenameProject: handleRenameProject,
