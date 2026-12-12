@@ -183,35 +183,37 @@ def test_get_latest_png_preserves_frame_pixels(monkeypatch):
     )
     monkeypatch.setattr(stream, "get_latest_bgr", lambda: frame.copy())
 
-    encoded = stream.get_latest_png()
+    monkeypatch.setattr(cv, "stream", stream)
+    encoded = base64.b64decode(cv._get_frame({"format": "png", "waitSeconds": 0})["pngB64"])
     decoded = cv2.imdecode(np.frombuffer(encoded, dtype=np.uint8), cv2.IMREAD_COLOR)
 
     assert np.array_equal(decoded, frame)
 
 
 def test_get_frame_supports_png_and_keeps_jpeg_as_default(monkeypatch):
-    class FakeStream:
-        width = 1920
-        height = 1080
+    stream = ScrcpyStream("unused")
+    stream.width, stream.height = 1920, 1080
+    monkeypatch.setattr(cv, "stream", stream)
+    for height, options, field in [
+        (896, {"format": "png"}, "pngB64"),
+        (904, {"quality": 91}, "jpegB64"),
+    ]:
+        stream._publish_frame(np.zeros((height, 1600, 3), dtype=np.uint8))
+        result = cv._get_frame(options)
+        data = np.frombuffer(base64.b64decode(result[field]), dtype=np.uint8)
+        assert cv2.imdecode(data, cv2.IMREAD_COLOR).shape[:2] == (height, 1600)
+        assert (result["width"], result["height"]) == (1600, height)
+        assert set(result) == {"ok", "width", "height", field}
 
-        def get_latest_png(self, wait):
-            assert wait == 0.25
-            return b"png-frame"
 
-        def get_latest_jpeg(self, quality, wait):
-            assert quality == 91
-            assert wait == 0.5
-            return b"jpeg-frame"
-
-    monkeypatch.setattr(cv, "stream", FakeStream())
-
-    png_result = cv._get_frame({"format": "png", "waitSeconds": 0.25})
-    jpeg_result = cv._get_frame({"quality": 91, "waitSeconds": 0.5})
-
-    assert base64.b64decode(png_result["pngB64"]) == b"png-frame"
-    assert "jpegB64" not in png_result
-    assert base64.b64decode(jpeg_result["jpegB64"]) == b"jpeg-frame"
-    assert "pngB64" not in jpeg_result
+def test_first_decoded_size_survives_new_frames_before_startup_returns():
+    stream = ScrcpyStream("unused")
+    stream._startup_deadline = time.monotonic() + 10
+    stream.width, stream.height = 1920, 1080
+    stream._publish_frame(np.zeros((720, 1280, 3), dtype=np.uint8))
+    stream._publish_frame(np.zeros((896, 1600, 3), dtype=np.uint8))
+    assert stream.wait_for_first_frame(1) == (1280, 720)
+    assert stream.get_latest_bgr().shape[:2] == (896, 1600)
 
 
 def test_start_stream_forwards_max_fps(monkeypatch, tmp_path):
@@ -225,7 +227,7 @@ def test_start_stream_forwards_max_fps(monkeypatch, tmp_path):
             return 1920, 1080
 
         def wait_for_first_frame(self, timeout):
-            return True
+            return 1280, 720
 
         def is_running(self):
             return True
@@ -249,7 +251,7 @@ def test_start_stream_forwards_max_fps(monkeypatch, tmp_path):
         }
     )
 
-    assert result == {"ok": True, "width": 1920, "height": 1080, "displayId": 2}
+    assert result == {"ok": True, "width": 1280, "height": 720, "displayId": 2}
     assert captured["max_fps"] == 15
     assert captured["display_id"] == 2
 
@@ -325,7 +327,7 @@ def test_control_startup_failure_retries_video_only(monkeypatch, tmp_path):
             stopped.append(self.options["control"])
 
         def wait_for_first_frame(self, timeout):
-            return True
+            return 1920, 1080
 
         def is_running(self):
             return True
@@ -362,7 +364,7 @@ def test_repl_waits_for_retry_decision_before_starting_again(monkeypatch, tmp_pa
             stopped.append(self.control_enabled)
 
         def wait_for_first_frame(self, timeout):
-            return True
+            return 1920, 1080
 
         def is_running(self):
             return True
@@ -416,8 +418,8 @@ def test_startup_retry_preserves_device_and_reports_actual_failure(monkeypatch, 
                 self._server_proc = SimpleNamespace(poll=lambda: 139)
                 self._server_log.append("Segmentation fault")
                 self._decode_exit = "reading video packet header: scrcpy socket closed"
-                return False
-            return True
+                return None
+            return 1920, 1080
 
         def is_running(self):
             return failure == "push"
@@ -488,7 +490,7 @@ def test_retry_checks_stream_liveness_after_diagnostics(
 
         def wait_for_first_frame(self, timeout):
             assert self.get_latest_bgr() is not None
-            return True
+            return 2, 2
 
         def stop(self):
             stopped.append(self)

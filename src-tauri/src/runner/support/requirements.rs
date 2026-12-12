@@ -300,3 +300,23 @@ pub(crate) fn support_found_debug_detail(name: &str, row: &SupportRowMatch) -> S
         support_skill_diag_message(row),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::support_first_level_mismatch;
+
+    #[test]
+    fn support_skill_minimum_accepts_exact_levels_and_rejects_missing_or_lower() {
+        let levels = [Some(6), Some(10), Some(10)];
+        assert_eq!(support_first_level_mismatch(&levels, &levels), None);
+        let higher = [Some(7), Some(10), Some(10)];
+        assert_eq!(
+            support_first_level_mismatch(&levels, &higher),
+            Some((0, Some(6), 7))
+        );
+        assert_eq!(
+            support_first_level_mismatch(&[None], &levels),
+            Some((0, None, 6))
+        );
+    }
+}

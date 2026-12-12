@@ -46,7 +46,7 @@ def _fill_normalized_rect(image, rect, value=0):
     ] = value
 
 
-@pytest.mark.parametrize("scale", [1.0, 2 / 3])
+@pytest.mark.parametrize("scale", [1.0, 5 / 6, 2 / 3])
 @pytest.mark.parametrize(
     "change", ["balance_and_date", "other_banner", "other_title", "covered"]
 )
@@ -133,7 +133,7 @@ def test_friend_point_summon_elements_use_padded_roi_across_resolutions(
     }
     assert spec["templateReferenceWidth"] == 1920
 
-    template = mash_cv.templates[spec["template"]]
+    template = cv_module._get_template(spec["template"])
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     x = round(raw_roi[0] * 1920)
     y = round(raw_roi[1] * 1080)
@@ -143,6 +143,7 @@ def test_friend_point_summon_elements_use_padded_roi_across_resolutions(
     for candidate in (
         frame,
         cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA),
+        cv2.resize(frame, (1600, 896), interpolation=cv2.INTER_AREA),
     ):
         result = cv_module._find_element_by_name(
             candidate,
@@ -153,7 +154,7 @@ def test_friend_point_summon_elements_use_padded_roi_across_resolutions(
 
 
 @pytest.mark.parametrize("variant", ["limited", "regular"])
-@pytest.mark.parametrize("scale", [1.0, 2 / 3])
+@pytest.mark.parametrize("scale", [1.0, 5 / 6, 2 / 3])
 @pytest.mark.parametrize("remove_text", [False, True])
 def test_friend_point_confirmation_uses_auto_burn_button(variant, scale, remove_text):
     """Production config identifies full dialogs without depending on changing text."""

@@ -9,7 +9,7 @@ import pytest
 from mash_cv import cv
 
 
-@pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440)])
+@pytest.mark.parametrize("size", [(1280, 720), (1600, 896), (1920, 1080), (2560, 1440)])
 def test_waits_for_upright_cards_and_noble_phantasm_reveal(monkeypatch, size):
     width, height = size
     regions = cv.DEFAULT_COMMAND_CARD_SLOTS
