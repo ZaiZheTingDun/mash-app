@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Box, Flex, Text, TextField } from "@radix-ui/themes";
+import { Box, Checkbox, Flex, Text, TextField } from "@radix-ui/themes";
 import { DiamondSwitch } from "../../components/common/DiamondSwitch";
 import { OptionCardRadioGroup } from "../../components/common/OptionCardRadioGroup";
 import type { FriendPointSummonOptions } from "../../types/friendPointSummon";
@@ -27,6 +27,7 @@ interface FriendPointSummonPageProps {
 
 const SCREEN_LABELS: Record<string, string> = {
   Inventory: "库存清理",
+  InventorySale: "灵基变还",
   Crafting: "搓丸子",
   FriendPointSummonMain: "友情点召唤主页",
   FriendPointSummonConfirmation: "召唤确认",
@@ -41,6 +42,8 @@ export function FriendPointSummonPage({
 }: FriendPointSummonPageProps) {
   const [cleanupOnly, setCleanupOnly] = useState(false);
   const [limit, setLimit] = useState("");
+  const [sellServants, setSellServants] = useState(false);
+  const [emberStars, setEmberStars] = useState<number[]>([]);
   const [craftMode, setCraftMode] = useState<FriendPointSummonOptions["craftMode"]>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -78,7 +81,7 @@ export function FriendPointSummonPage({
     setRunning(true);
     onAutomationStart?.();
     const options: FriendPointSummonOptions = {
-      cleanupOnly, craftMode,
+      cleanupOnly, sellServants, emberStars, craftMode,
       batchLimit: cleanupOnly || limit === "" ? null : Number(limit),
     };
     invoke("start_friend_point_summon_automation", { options }).catch((error) => {
@@ -87,7 +90,7 @@ export function FriendPointSummonPage({
       onLogEntry?.(message);
       setRunning(false);
     });
-  }, [cleanupOnly, limit, craftMode, onAutomationStart, onLogEntry]);
+  }, [cleanupOnly, limit, sellServants, emberStars, craftMode, onAutomationStart, onLogEntry]);
 
   const handleStop = useCallback(() => {
     invoke("stop_friend_point_summon_automation").catch(console.error);
@@ -126,8 +129,8 @@ export function FriendPointSummonPage({
               </Flex>
             )}
             <Text as="p" size="2" color="gray" className="friend-point-summon-note">
-              {cleanupOnly ? "从游戏菜单或概念礼装强化主页启动。" :
-                "请先进入目标友情池，确认已显示百连。礼装满仓时按设置处理，清理后返回原池。"}
+              {cleanupOnly ? "从游戏菜单、灵基变还或概念礼装强化主页启动。" :
+                "请先进入目标友情池，确认已显示百连。满仓时只处理对应类别，清理后返回原池。"}
             </Text>
           </section>
         </Box>
@@ -136,6 +139,30 @@ export function FriendPointSummonPage({
           <section aria-label="库存清理">
             <SectionHeading rail stacked english="INVENTORY">{cleanupOnly ? "清理项目" : "满仓处理"}</SectionHeading>
             <Flex direction="column" gap="3">
+              <Flex align="center" wrap="wrap" gap="3">
+                <Text as="label" size="2" weight="medium" htmlFor="sell-servants">出售从者</Text>
+                <DiamondSwitch id="sell-servants" checked={sellServants} disabled={running} onCheckedChange={setSellServants} />
+                <Text color="gray" size="2">★1–3 剑、弓、枪、骑、术、杀、狂</Text>
+              </Flex>
+              <Flex align="center" wrap="wrap" gap="3">
+                <Text size="2" weight="medium">出售狗粮</Text>
+                {[2, 3, 4, 5].map((star) => (
+                  <Text as="label" size="2" key={star}>
+                    <Flex as="span" align="center" gap="1">
+                      <Checkbox aria-label={`出售 ${star} 星狗粮`} disabled={running}
+                        checked={emberStars.includes(star)}
+                        onCheckedChange={(checked) => setEmberStars((prev) =>
+                          checked === true ? [...prev, star] : prev.filter((value) => value !== star)
+                        )}
+                      />
+                      ★{star}
+                    </Flex>
+                  </Text>
+                ))}
+              </Flex>
+              <Text size="2" color={sellServants || emberStars.length ? "red" : "gray"}>
+                变还会永久出售筛选范围内可选的卡，不会保留最后一张。请先锁定要保留的卡。游戏内自动变还设置不变。
+              </Text>
               <Flex align="center" wrap="wrap" gap="3">
                 <Text as="label" size="2" weight="medium" htmlFor="craft-bombs">搓丸子</Text>
                 <DiamondSwitch id="craft-bombs" checked={craftMode !== null} disabled={running}

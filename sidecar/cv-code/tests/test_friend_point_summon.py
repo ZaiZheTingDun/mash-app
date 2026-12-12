@@ -201,10 +201,70 @@ def test_inventory_observations(height):
     def read(name):
         return read_inventory(frame(name), cv_module._get_template)
 
-    for source, page in (("menu", "navigation"), ("upgrade", "enhance"),
+    for source, page in (("menu", "navigation"), ("shop", "shop"), ("upgrade", "enhance"),
                          ("cemain", "ce"), ("fp", "notice"), ("fphome", "pool")):
         assert read(source)["page"] == page
     assert read("fphome")["free"]
+    assert read("sell")["clear"] and not read("sell")["selected"]
+    assert read("selected")["selected"] and not read("selected")["clear"]
+    assert read("filtered")["filtered"] and read("filtered")["empty"]
+    assert not read("sell")["filtered"]
+    assert read("filter_on")["stars"] == [True, False, False, False, False]
+    assert read("filter_on")["classes"] == [False] * 15
+    assert read("filter_type_on")["kinds"] == [False, True, False]
+    assert read("warn") == dict(page="confirm", gold=True, warning=False)
+    extra = frame("warn")
+    extra[round(height*.73):round(height*.76), round(height*.65):round(height*.7)] = (0, 0, 255)
+    assert read_inventory(extra, cv_module._get_template)["warning"]
+    # A partial dialog must never be enough to authorize a sale.
+    extra[round(height*.82):] = 0
+    assert read_inventory(extra, cv_module._get_template)["page"] != "confirm"
+    # Dialog alignment at 16:9 is independent of the width of the HUD.
+    center = frame("filter_type_on")
+    pad = round((center.shape[1] - height * 16 / 9) / 2)
+    assert read_inventory(center[:, pad:-pad], cv_module._get_template)["kinds"] == [False, True, False]
+
+
+@pytest.mark.parametrize("height", [1080, 900, 864, 720])
+def test_servant_sale_list_with_lower_decide_button(height):
+    _load_cn_resources()
+    source = cv2.imread(str(FIXTURES / "inventory_sale_16x9.jpg"))
+
+    def read(image):
+        frame = cv2.resize(image, (round(height * 16 / 9), height), interpolation=cv2.INTER_AREA)
+        return cv_module.read_inventory(frame, cv_module._get_template)
+
+    view = read(source)
+    assert view["page"] == "sale"
+    assert view["filtered"] and view["clear"] and not view["selected"]
+    assert view["button"]["x"] == pytest.approx(1472 / 1920, abs=.01)
+    assert view["decide"]["x"] == pytest.approx(1732 / 1920, abs=.01)
+    assert view["decide"]["y"] == pytest.approx(1002 / 1080, abs=.006)
+
+    missing_decide = source.copy()
+    missing_decide[935:, 1540:] = 0
+    assert read(missing_decide)["page"] == "unknown"  # Retry, not a wrong-tab error.
+    for region in (np.s_[330:470, :101], np.s_[:125, 1530:]):
+        obscured = source.copy()
+        obscured[region] = 0
+        assert read(obscured)["page"] != "sale"
+
+    # A disabled button by itself is insufficient to establish an empty selection.
+    source[135:245, 1200:1370] = 0
+    unreadable = read(source)
+    assert not unreadable["clear"] and not unreadable["selected"]
+
+
+@pytest.mark.parametrize("height", [1080, 900, 864, 720])
+def test_sale_selection_distinguishes_zero_from_similar_counts(height):
+    _load_cn_resources()
+    # 6/999 shares most pixels with 0/999 and 10/999 contains it as a suffix.
+    for count, selected in [("16x9", False), ("one", True), ("six", True), ("ten", True), ("seventy", True)]:
+        image = cv2.imread(str(FIXTURES / f"inventory_sale_{count}.jpg"))
+        frame = cv2.resize(image, (round(height * 16 / 9), height), interpolation=cv2.INTER_AREA)
+        view = cv_module.read_inventory(frame, cv_module._get_template)
+        assert view["page"] == "sale" and view["filtered"]
+        assert view["selected"] == selected and view["clear"] != selected
 
 
 @pytest.mark.parametrize("height", [1080, 864, 720])
@@ -272,7 +332,7 @@ def test_hundred_summon_uses_button_center_and_excludes_free_ten(height):
 
 
 @pytest.mark.parametrize("height", [1080, 720])
-def test_resized_enhancement_menu(height):
+def test_servant_filters_and_clipped_selection_controls(height):
     _load_cn_resources()
 
     def inventory(name):
@@ -282,4 +342,11 @@ def test_resized_enhancement_menu(height):
             cv2.resize(frame, size, interpolation=cv2.INTER_AREA), cv_module._get_template
         )
 
+    top = inventory("servants")
+    assert top["stars"] == [True, True, True, False, False]
+    assert top["classes"] == [True] * 7 + [False] * 8
+    kind = inventory("servant_kind")
+    assert kind["kinds"] == [True, False, False]
+    assert kind["kindY"] == pytest.approx(671/1080, abs=.01)
+    assert inventory("clipped_sale")["page"] != "sale"
     assert inventory("resized_menu")["page"] == "enhance"

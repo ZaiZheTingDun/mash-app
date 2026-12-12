@@ -962,13 +962,30 @@ impl FromStr for Screen {
     }
 }
 
+/// All sale controls and selection indicators must come from a single video frame.
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FriendInventory {
+    pub decide: Option<Point>,
     pub page: String,
     pub button: Option<Point>,
     pub menu: Option<Point>,
     pub close: Option<Point>,
+    pub thumb: Option<f64>,
+    pub kind_y: Option<f64>,
+    pub stars: Option<[bool; 5]>,
+    pub classes: Option<[bool; 15]>,
+    pub kinds: Option<[bool; 3]>,
+    #[serde(default)]
+    pub clear: bool,
+    #[serde(default)]
+    pub selected: bool,
+    #[serde(default)]
+    pub filtered: bool,
+    #[serde(default)]
+    pub empty: bool,
+    pub warning: Option<bool>,
+    pub gold: Option<bool>,
     #[serde(default)]
     pub free: bool,
 }

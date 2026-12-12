@@ -5,11 +5,15 @@ use crate::craft_essence_enhancement_runner::{
 };
 use crate::screen::{FriendInventory, OcrRegionResult};
 
+mod sale;
+
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SummonOptions {
     pub(super) cleanup_only: bool,
     batch_limit: Option<u32>,
+    sell_servants: bool,
+    ember_stars: Vec<u8>,
     craft_mode: Option<CraftEssenceEnhancementMode>,
 }
 
@@ -24,7 +28,13 @@ impl SummonOptions {
         if !self.cleanup_only && self.batch_limit == Some(0) {
             return Err("请填写正整数批次，留空表示不限批次".into());
         }
-        if self.cleanup_only && !self.enabled(Capacity::CraftEssences) {
+        if self.ember_stars.iter().any(|star| !(2..=5).contains(star)) {
+            return Err("出售狗粮仅支持选择 2 至 5 星".into());
+        }
+        if self.cleanup_only
+            && !self.enabled(Capacity::Servants)
+            && !self.enabled(Capacity::CraftEssences)
+        {
             return Err("单独清理时请至少选择一项清理操作".into());
         }
         Ok(())
@@ -36,7 +46,7 @@ impl SummonOptions {
 
     fn enabled(&self, kind: Capacity) -> bool {
         match kind {
-            Capacity::Servants => false,
+            Capacity::Servants => self.sell_servants || !self.ember_stars.is_empty(),
             Capacity::CraftEssences => self.craft_mode.is_some(),
         }
     }
@@ -87,6 +97,11 @@ fn button(ocr: &OcrRegionResult, labels: &[&str]) -> Option<Point> {
     })
 }
 
+fn navigation_ready(view: &FriendInventory) -> bool {
+    // The sale title can match before the active tab and selection mode light up.
+    !matches!(view.page.as_str(), "unknown" | "otherTab")
+}
+
 #[derive(Debug)]
 enum PoolReturnAction {
     Arrived,
@@ -131,14 +146,21 @@ impl FriendPointSummonRunner {
         description: &str,
         accept: impl Fn(&FriendInventory) -> bool,
     ) -> AutomationResult<FriendInventory> {
+        let mut last_page = None;
         for _ in 0..15 {
             self.guard()?;
             if let Ok(view) = self.sidecar().read_friend_inventory().recoverable()? {
                 if accept(&view) {
                     return Ok(view);
                 }
+                if view.page != "unknown" {
+                    last_page = Some(view.page);
+                }
             }
             thread::sleep(Duration::from_millis(300));
+        }
+        if last_page.as_deref() == Some("otherTab") {
+            return Err("未能确认灵基变还的从者页、选择对象模式和筛选按钮，请检查后重试".into());
         }
         Err(format!("未能确认{description}，请检查游戏画面后重试").into())
     }
@@ -156,7 +178,8 @@ impl FriendPointSummonRunner {
     }
 
     pub(super) fn handle_capacity(&mut self) -> AutomationResult<Option<WorkflowState>> {
-        if !self.options.enabled(Capacity::CraftEssences)
+        if (!self.options.enabled(Capacity::Servants)
+            && !self.options.enabled(Capacity::CraftEssences))
             || Instant::now() < self.next_capacity_check
         {
             return Ok(None);
@@ -181,7 +204,10 @@ impl FriendPointSummonRunner {
         if self.cleaned.contains(&kind) {
             return Err("清理后同一仓库仍然已满，请手动整理后重试".into());
         }
-        let actions: &[&str] = &["概念礼装强化", "强化", "关闭", "取消"];
+        let actions: &[&str] = match kind {
+            Capacity::Servants => &["灵基变还", "变还", "出售", "关闭", "取消"],
+            Capacity::CraftEssences => &["概念礼装强化", "强化", "关闭", "取消"],
+        };
         let target = button(&first, actions)
             .zip(button(&second, actions))
             .filter(|(a, b)| (a.x - b.x).abs() < 0.025 && (a.y - b.y).abs() < 0.025)
@@ -200,6 +226,19 @@ impl FriendPointSummonRunner {
     }
 
     pub(super) fn cleanup(&mut self, full: Option<Capacity>) -> AutomationResult<()> {
+        if full != Some(Capacity::CraftEssences) && self.options.enabled(Capacity::Servants) {
+            self.navigate("sale")?;
+            let mut sales = 0;
+            if self.options.sell_servants {
+                sales += self.sell(sale::Filter::servants())?;
+            }
+            if !self.options.ember_stars.is_empty() {
+                sales += self.sell(sale::Filter::embers(&self.options.ember_stars))?;
+            }
+            if full.is_some() && sales == 0 {
+                return Err("未能出售符合条件的卡，请检查锁定状态和筛选范围".into());
+            }
+        }
         if full != Some(Capacity::Servants) {
             if let Some(mode) = self.options.craft_mode {
                 self.navigate("ce")?;
@@ -243,6 +282,7 @@ impl FriendPointSummonRunner {
 
     fn navigate(&mut self, target: &str) -> AutomationResult<()> {
         let (dx, message) = match target {
+            "sale" => (252., "前往灵基变还"),
             "ce" => (-252., "前往概念礼装强化"),
             "pool" => (0., "返回本次启动的友情池"),
             _ => unreachable!(),
@@ -257,7 +297,7 @@ impl FriendPointSummonRunner {
             if started.elapsed() > Duration::from_secs(90) || repeats >= 3 {
                 return Err(format!("{message}未成功，请手动定位后重试").into());
             }
-            let view = self.wait_inventory(message, |v| v.page != "unknown")?;
+            let view = self.wait_inventory(message, navigation_ready)?;
             if view.page == target && target != "pool" {
                 return Ok(());
             }
@@ -292,8 +332,12 @@ impl FriendPointSummonRunner {
                     }
                 }
                 "notice" => view.button,
-                "ce" => view.close,
+                "sale" if !view.clear => {
+                    return Err("已有选卡或无法确认选择为空，请清空后重试".into())
+                }
+                "sale" | "ce" => view.close,
                 "navigation" => Some(self.centered(dx, 907.)),
+                "shop" if target == "sale" => view.button,
                 "enhance" if target == "ce" => view.button,
                 _ => view.menu,
             };
@@ -310,7 +354,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn returning_from_cleanup_waits_for_the_animated_arrow_then_stops_on_the_original_pool() {
+    fn returning_from_sale_waits_for_the_animated_arrow_then_stops_on_the_original_pool() {
         use PoolReturnAction::*;
         let arrow = Point::new(76.5 / 1920., 539.5 / 1080.);
         assert!(matches!(
@@ -344,6 +388,27 @@ mod tests {
     }
 
     #[test]
+    fn sale_entry_waits_for_the_lit_tab_instead_of_stopping_on_a_transition() {
+        let frames =
+            ["unknown", "otherTab", "otherTab", "unknown", "sale"].map(|page| FriendInventory {
+                page: page.into(),
+                ..Default::default()
+            });
+        let first = frames.into_iter().find(navigation_ready).unwrap();
+        assert_eq!(first.page, "sale");
+    }
+
+    #[test]
+    fn unconfirmed_sale_mode_never_supplies_a_navigation_action() {
+        let view = FriendInventory {
+            page: "otherTab".into(),
+            close: Some(Point::new(0.08, 0.06)),
+            ..Default::default()
+        };
+        assert!(!navigation_ready(&view));
+    }
+
+    #[test]
     fn legacy_start_never_cleans_or_limits_summons() {
         let options: SummonOptions = serde_json::from_str("{}").unwrap();
         assert!(!options.cleanup_only && !options.reached(100));
@@ -360,7 +425,16 @@ mod tests {
         assert!(options.enabled(Capacity::CraftEssences));
         assert!(!options.reached(1));
         assert!(options.reached(2));
-        for invalid in [r#"{"cleanupOnly":true}"#, r#"{"batchLimit":0}"#] {
+        let embers: SummonOptions =
+            serde_json::from_str(r#"{"cleanupOnly":true,"emberStars":[2,5]}"#).unwrap();
+        embers.validate().unwrap();
+        assert!(embers.enabled(Capacity::Servants) && !embers.sell_servants);
+        assert!(!embers.enabled(Capacity::CraftEssences));
+        for invalid in [
+            r#"{"cleanupOnly":true}"#,
+            r#"{"batchLimit":0}"#,
+            r#"{"emberStars":[1]}"#,
+        ] {
             assert!(serde_json::from_str::<SummonOptions>(invalid)
                 .unwrap()
                 .validate()

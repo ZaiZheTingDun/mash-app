@@ -1,7 +1,7 @@
 //! Gesture generation for the pinned scrcpy control protocol.
 //! Coordinates on the wire belong to the video, not the physical display.
 
-use super::{TouchBackend, TouchTiming};
+use super::{DragPath, TouchBackend, TouchTiming};
 use crate::screen::{ScrcpyControl, ScrcpyTouchEvent};
 
 const DRAG_PRESS_MS: u32 = 80;
@@ -61,9 +61,66 @@ impl TouchBackend for ScrcpyTouchBackend {
         self.gesture(from, to, swipe_ms, settle_ms)
     }
 
+    fn drag_path(&mut self, path: DragPath) -> Result<(), String> {
+        let events = drag_events(path, self.screen_size, self.control.size)?;
+        self.control.send(&events)
+    }
+
     fn name(&self) -> &'static str {
         "scrcpy"
     }
+}
+
+fn video_projection(
+    screen: (u32, u32),
+    video: (u32, u32),
+) -> Result<impl Fn((u32, u32)) -> (u32, u32), String> {
+    if screen.0 == 0 || screen.1 == 0 || video.0 == 0 || video.1 == 0 {
+        return Err("scrcpy gesture requires nonzero dimensions".into());
+    }
+    let project = move |point: (u32, u32)| -> (u32, u32) {
+        let scale = |value: u32, source: u32, target: u32| {
+            ((u64::from(value.min(source - 1)) * u64::from(target) / u64::from(source)) as u32)
+                .min(target - 1)
+        };
+        (
+            scale(point.0, screen.0, video.0),
+            scale(point.1, screen.1, video.1),
+        )
+    };
+    Ok(project)
+}
+
+fn drag_events(
+    path: DragPath,
+    screen: (u32, u32),
+    video: (u32, u32),
+) -> Result<Vec<ScrcpyTouchEvent>, String> {
+    let project = video_projection(screen, video)?;
+    let mut events = Vec::with_capacity(path.moves.len() + 2);
+    let mut at_ms = 0u32;
+    let mut append = |action, point, delay| -> Result<(), String> {
+        at_ms = at_ms
+            .checked_add(delay)
+            .filter(|ms| *ms <= 60_000)
+            .ok_or("scrcpy gesture exceeds 60 seconds")?;
+        let (x, y) = project(point);
+        events.push(ScrcpyTouchEvent {
+            action,
+            x,
+            y,
+            at_ms,
+        });
+        Ok(())
+    };
+    let mut point = path.start;
+    append(0, point, 0)?;
+    for step in path.moves {
+        point = step.point;
+        append(2, point, step.after_ms)?;
+    }
+    append(1, point, path.release_after_ms)?;
+    Ok(events)
 }
 
 fn gesture_events(
@@ -86,19 +143,7 @@ fn gesture_events(
         .and_then(|duration| duration.checked_add(press_ms))
         .filter(|duration| *duration <= 60_000)
         .ok_or_else(|| "scrcpy gesture exceeds 60 seconds".to_string())?;
-    if screen.0 == 0 || screen.1 == 0 || video.0 == 0 || video.1 == 0 {
-        return Err("scrcpy gesture requires nonzero dimensions".into());
-    }
-    let project = |point: (u32, u32)| -> (u32, u32) {
-        let scale = |value: u32, source: u32, target: u32| {
-            ((u64::from(value.min(source - 1)) * u64::from(target) / u64::from(source)) as u32)
-                .min(target - 1)
-        };
-        (
-            scale(point.0, screen.0, video.0),
-            scale(point.1, screen.1, video.1),
-        )
-    };
+    let project = video_projection(screen, video)?;
     let from = project(from);
     let to = project(to);
     let event = |action, point: (u32, u32), at_ms| ScrcpyTouchEvent {
@@ -145,6 +190,28 @@ fn gesture_events(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drag_keeps_one_contact_across_a_pause_and_change_of_direction() {
+        let mut path = DragPath::new((200, 360), 50);
+        path.push((200, 1040), 1800);
+        path.push((200, 1040), 8500);
+        path.push((1400, 960), 480);
+        let events = drag_events(path, (1920, 1080), (960, 540)).unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .map(|e| (e.action, e.x, e.y, e.at_ms))
+                .collect::<Vec<_>>(),
+            [
+                (0, 100, 180, 0),
+                (2, 100, 520, 1800),
+                (2, 100, 520, 10300),
+                (2, 700, 480, 10780),
+                (1, 700, 480, 10830)
+            ]
+        );
+    }
 
     #[test]
     fn encoder_rounding_projects_taps_and_swipes_into_the_current_video() {

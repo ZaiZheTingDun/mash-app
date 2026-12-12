@@ -25,6 +25,33 @@ pub enum TouchTiming {
     Streamed,
 }
 
+/// A single contact. Each MOVE waits relative to the previous event, so a
+/// repeated point can hold an edge while the game scrolls underneath it.
+pub struct DragPath {
+    pub start: (u32, u32),
+    pub moves: Vec<DragMove>,
+    pub release_after_ms: u32,
+}
+
+pub struct DragMove {
+    pub point: (u32, u32),
+    pub after_ms: u32,
+}
+
+impl DragPath {
+    pub fn new(start: (u32, u32), release_after_ms: u32) -> Self {
+        Self {
+            start,
+            moves: Vec::new(),
+            release_after_ms,
+        }
+    }
+
+    pub fn push(&mut self, point: (u32, u32), after_ms: u32) {
+        self.moves.push(DragMove { point, after_ms });
+    }
+}
+
 /// Unified touch-injection contract. See module docs for the
 /// motivation; implementors live in this module's submodules.
 pub trait TouchBackend: Send {
@@ -58,6 +85,9 @@ pub trait TouchBackend: Send {
         swipe_ms: u32,
         settle_ms: u32,
     ) -> Result<(), String>;
+
+    /// Hold, move and change direction without lifting between segments.
+    fn drag_path(&mut self, path: DragPath) -> Result<(), String>;
 
     /// Stable human-readable identifier for logging. Surfaces in the
     /// status-bar debug log alongside scroll diagnostics so an operator
@@ -156,6 +186,15 @@ impl TouchBackend for HumanizedTouch {
         )
     }
 
+    fn drag_path(&mut self, mut path: DragPath) -> Result<(), String> {
+        let offset = jitter_offset();
+        path.start = self.jittered(path.start, offset);
+        for step in &mut path.moves {
+            step.point = self.jittered(step.point, offset);
+        }
+        self.inner.drag_path(path)
+    }
+
     fn name(&self) -> &'static str {
         self.inner.name()
     }
@@ -221,6 +260,9 @@ mod tests {
                 _: u32,
                 _: u32,
             ) -> Result<(), String> {
+                Ok(())
+            }
+            fn drag_path(&mut self, _: DragPath) -> Result<(), String> {
                 Ok(())
             }
             fn name(&self) -> &'static str {
