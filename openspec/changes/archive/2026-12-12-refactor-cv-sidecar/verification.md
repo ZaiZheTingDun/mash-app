@@ -56,7 +56,7 @@ cmp /tmp/mash-before.json /tmp/mash-after.json
 - Python 全量 1,225 通过，7 跳过。P5 的模型缺失用例已通过。5 项仓库缺图用例在临时目录关联本机已安装的从者和礼装素材后单独补跑全部通过。最后整理编队命令导入后，协议、流、编队、自有冠位礼装和战斗专项 224 项通过。Rust 1,266 通过、11 忽略，前端 82 个文件共 933 项通过。
 - 源码回放输出和 macOS 打包回放输出分别与 P0 字节一致，未发现识别差异。动态路径、入口哈希按含义单测，计时单独写入 stderr。源码启动至 ping 为 107 ms，detect 中位数 38.12 ms，OCR 两次分别为 1,046 和 603 ms。两次请求仅启动一个 Worker，释放时记录 2 次识别。缓存、模板覆盖与会话隔离测试通过。
 - 在 cv-runtime 运行 `poetry run python ../cv-code/build_code.py`。对照源文件检查候选 ZIP 全部 85 个条目，包括新包、2 个 ONNX 分类器、对应元数据和 screenshot-regions-v1.json。macOS arm64 使用已安装的 0.2.0 runtime 加载该候选目录，完成启动、模板加载、36 组回放、重复 OCR、释放和退出。启动 463 ms，detect 中位数 41.98 ms，单个 Worker 两次 OCR 分别为 1,296 和 664 ms。耗时仅作记录。
-- **8.4 待验证**。当前机器为 macOS arm64，没有可运行测试的 Windows x64 环境。Windows 的源码和打包版 2 项冻结运行时测试仍跳过，未触发远端 CI。可在 Windows x64 使用对应平台的 runtime 运行同一批回放，再核对模板、OCR 和退出。
+- **8.4 部分完成**。本机 macOS 无法运行 Windows 的两项冻结运行时测试。归档时已补查 Windows CI，实际覆盖及剩余缺口见文末。
 
 ### 回放代码目录复验
 
@@ -75,3 +75,11 @@ poetry run python ../cv-code/tests/replay.py --runtime "$RUNTIME_EXE" --source .
 共移动或重命名 182 张图片。全部 234 张图片的 SHA-256 保持不变，模板相对路径未变。`tests/test_data/cases.json` 仅调整截图路径。回放结果以素材路径和分辨率为键，跨目录版本比较时需使用同一份 `tests/replay.py` 和素材目录，分别指定两个 `--source`。将旧结果的路径换成对应新路径后，36 组识别及启动、两次 OCR、释放共 40 项结果均一致。macOS arm64 原生 runtime 0.2.0 使用新路径的回放输出与源码逐字节一致。
 
 两阶段最终各有 1,244 项通过、7 项跳过。素材迁移首次运行发现礼装强化自动设定截图的动态文件名仍保留旧前缀，修正后 1920 和 2560 宽度专项以及完整复跑均通过。分别使用本机已安装素材补跑 5 项均通过，剩余 2 项需要 Windows 冻结运行时。
+
+### 归档复核（2026-12-12）
+
+[PR #225](https://github.com/ZaiZheTingDun/mash-app/pull/225) 的提交 `e8d48e88` 通过了 [CV 工作流](https://github.com/ZaiZheTingDun/mash-app/actions/runs/49002138280)。[Windows 源码测试](https://github.com/ZaiZheTingDun/mash-app/actions/runs/49002138280/job/150721189969) 1,242 项通过、7 项跳过，[macOS 源码测试](https://github.com/ZaiZheTingDun/mash-app/actions/runs/49002138280/job/150721190088) 1,244 项通过、5 项跳过。两个源码任务均排除了单独运行的 Windows 冻结运行时测试。
+
+- **业务代码包与 macOS**。重新构建候选 ZIP，逐项核对全部 89 个文件，包括两个 ONNX 分类器和共享区域配置。业务代码包的 SHA-256 为 `37c72b92fb38b7363eba863df3495da42f440100d675fc3a10d255932a00112f`，与 Windows CI 产物一致。macOS Apple Silicon 已安装的 0.2.0 运行时加载解包后的候选代码，国服、日服和台服共 40 项回放结果与源码逐字节一致。
+- **Windows x64**。[打包与集成任务](https://github.com/ZaiZheTingDun/mash-app/actions/runs/49002138280/job/150724318867) 的两项冻结运行时测试均通过，分别加载源码和打包后的业务代码，覆盖启动、模板加载、空白图与日服截图 OCR、退出。Rust 安装并检查两个 ZIP 就绪状态的测试也通过了。
+- **8.4 保留未勾选**。Windows CI 使用本次构建的 0.2.0 运行时，ZIP 的 SHA-256 以 `b16423f5` 开头，已发布包在 `src-tauri/resources/runtime-manifest.json` 中的值以 `28be9af2` 开头。冻结运行时测试没有调用 `detect`。仍需在 Windows x64 上使用清单指定的已发布运行时，按上方回放命令加载候选代码并核对截图识别结果。
