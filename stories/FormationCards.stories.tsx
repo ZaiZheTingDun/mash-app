@@ -32,6 +32,7 @@ function formation(empty: boolean, support: boolean) {
     }),
     supportServantId: support ? servants[2].id : null,
     supportServantLevelMin: support ? 90 : null,
+    supportNoblePhantasmLevelMin: support ? 5 : null,
     supportSkillLevelMins: support ? [10, 10, 10] : [null, null, null],
   };
   return { slots, activeProject };

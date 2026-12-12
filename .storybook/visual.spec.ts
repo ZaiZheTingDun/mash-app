@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { StoryFinishedPayload } from "storybook/internal/core-events";
 
 const desktop = { width: 1100, appearance: "light", palette: "violet", fontScale: 100 };
+const large = { width: 1100, appearance: "light", palette: "gold", fontScale: 150 };
 const narrow = { width: 600, appearance: "dark", palette: "gold", fontScale: 150 };
 const compact = { width: 850, appearance: "light", palette: "blue", fontScale: 125 };
 const medium = { width: 850, appearance: "dark", palette: "blue", fontScale: 110 };
@@ -14,6 +15,7 @@ const snapshots = {
   "公共组件-optioncardradiogroup--quest-modes": [desktop, narrow],
   "command-cards--startup": [desktop, compact, medium, narrow],
   "command-cards--narrow": [narrow],
+  "command-cards--workspace": [large, narrow],
   "font-scale-setting--read-error": [desktop, narrow],
   "formation-cards--support": [desktop, narrow],
   "basic-settings--retry": [desktop, compact, medium, narrow],
@@ -52,6 +54,74 @@ async function renderStory(page: Page, id: string, view: typeof desktop) {
   expect(errors).toEqual([]);
 }
 
+async function expectTextFits(labels: Locator, singleLine = true) {
+  await expect(labels.first()).toBeVisible();
+  const clipped = await labels.evaluateAll((elements, oneLine) => {
+    const range = document.createRange();
+    return elements.filter(el => {
+      range.selectNodeContents(el);
+      // Chinese labels and interpolated numbers can occupy separate text nodes on one line.
+      const fragments = Array.from(range.getClientRects());
+      const wrapped = fragments.some(rect => rect.top >= fragments[0].bottom);
+      return (oneLine && wrapped)
+        || el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
+    }).map(el => el.textContent);
+  }, singleLine);
+  expect.soft(clipped).toEqual([]);
+}
+
+for (const view of [large, narrow]) {
+  test(`rule interaction ${view.width}`, async ({ page }) => {
+    await renderStory(page, "command-cards--workspace", view);
+    const card = page.getByRole("button", { name: "第 2 张，任意从者，指令卡，蓝" });
+    const accent = await page.locator(".command-rail-label .section-rail-icon").first()
+      .evaluate(el => getComputedStyle(el).color);
+    const stripe = () => card.evaluate(el => getComputedStyle(el, "::before").backgroundColor);
+    const blue = await stripe();
+    expect(blue).not.toBe(accent);
+    await expect(card).not.toHaveCSS("border-bottom-color", accent);
+    const checkHighlight = async () => {
+      await expect(card).toHaveCSS("border-bottom-style", "solid");
+      await expect(card).not.toHaveCSS("border-bottom-width", "0px");
+      await expect(card).toHaveCSS("border-bottom-color", accent);
+      expect(await stripe()).toBe(blue);
+    };
+    await card.hover();
+    await checkHighlight();
+    await card.click();
+    await page.mouse.move(0, 0);
+    await expect(card).toHaveAttribute("aria-expanded", "true");
+    await checkHighlight();
+  });
+
+  for (const picker of ["从者", "礼装"]) {
+    test(`${picker}筛选 ${view.width}`, async ({ page }) => {
+      await renderStory(page, "formation-cards--empty", view);
+      if (picker === "从者") await page.getByText("选择从者", { exact: true }).first().click();
+      else await page.getByLabel("选择礼装", { exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      const rarity = dialog.getByRole("group", { name: picker === "从者" ? "稀有度筛选" : "礼装星级筛选" });
+      await expect(rarity).toBeVisible();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await expectTextFits(rarity.getByRole("button"));
+      if (picker === "礼装") {
+        await expectTextFits(dialog.getByRole("group", { name: "礼装类型筛选" }).getByRole("button"), false);
+      }
+    });
+  }
+}
+
+for (const view of [large, compact, narrow]) {
+  test(`support summary ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--support", view);
+    const summary = page.getByRole("button", { name: "编辑助战筛选设置", exact: true });
+    await expectTextFits(summary.getByText("SKILL"));
+    await expectTextFits(summary.getByLabel("宝具至少 5 级"));
+    await summary.click();
+    await expectTextFits(page.getByRole("dialog").getByText("支援", { exact: true }));
+  });
+}
+
 for (const [id, views] of Object.entries(snapshots)) {
   for (const view of views) {
     const name = `${id}-${view.width}-${view.fontScale}`;
@@ -62,7 +132,13 @@ for (const [id, views] of Object.entries(snapshots)) {
         const height = await page.locator(".mash-preview").evaluate(el => el.scrollHeight);
         await page.setViewportSize({ width: view.width, height });
       }
+      if (id === "command-cards--workspace") {
+        const numbers = page.getByRole("complementary", { name: "指令导航" }).locator("strong");
+        await expect(numbers).toHaveCount(2);
+        await expectTextFits(numbers);
+      }
       const target = id.startsWith("status-bar--") ? page.locator(".status-bar")
+        : id === "command-cards--workspace" ? page.getByRole("complementary", { name: "指令导航" })
         : id === "basic-settings--retry" ? page.getByRole("region", { name: "外观" })
         : page.locator(".mash-preview-content");
       await expect(target).toBeVisible();

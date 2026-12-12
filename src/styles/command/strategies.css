@@ -285,6 +285,7 @@
   height: auto;
   padding: 0 0 0 var(--mash-space-12);
   border: 0;
+  border-bottom: 1px solid transparent;
   border-radius: 0;
   background: none;
   background-image: none !important;
@@ -315,6 +316,7 @@
 .command-workspace .grand-rule-card:hover,
 .command-workspace .grand-rule-card.is-editing {
   background: var(--blue-a2);
+  border-bottom-color: var(--mash-color-state-selected);
 }
 
 .command-workspace .grand-rule-card-face,

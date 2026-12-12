@@ -232,12 +232,14 @@ button.formation-levels {
 
 .formation-levels-skills {
   display: grid;
-  grid-template-columns: 33px repeat(3,minmax(0,1fr));
+  grid-template-columns: minmax(33px, max-content) repeat(3, minmax(0, 1fr));
   gap: 1.5px;
   align-items: center;
 }
 
 .formation-levels-skills small {
+  white-space: nowrap;
+  padding-right: var(--mash-space-3);
   font-size: var(--mash-font-size-10);
   font-weight: var(--mash-weight-medium);
   line-height: var(--mash-line-24);
@@ -267,11 +269,12 @@ button.formation-levels {
 }
 
 .formation-levels .np {
+  box-sizing: border-box;
   background: var(--amber-9);
   color: var(--amber-contrast);
-  width: 36.75px;
-  padding: 0;
-  height: 17.25px;
+  min-width: 36.75px;
+  padding: 0 var(--mash-space-4);
+  height: auto;
   min-height: 17.25px;
   margin-left: auto;
 }

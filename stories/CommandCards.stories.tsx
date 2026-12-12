@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn } from "storybook/test";
 import { SectionHeading } from "../src/components/common/SectionHeading";
+import { CommandWorkspace } from "../src/features/battle/CommandWorkspace";
 import { AdvancedCommandCardButton } from "../src/features/advanced/AdvancedCommandCardButton";
 import { GrandCardStrategyPanel } from "../src/features/advanced/AdvancedGrandStrategyPanel";
 import { defaultCommandCard, defaultRuleSlot, RULE_COLOR_OPTIONS } from "../src/features/advanced/advancedCommandModel";
@@ -12,9 +13,14 @@ import type { GrandCardRuleSlotConfig, GrandCardStrategy, GrandRuleColor } from 
 const meta = {
   id: "command-cards",
   title: "业务组件/指令卡",
-  // Keep the command-body container queries without mounting the navigation sidebar.
   decorators: [
-    (Story, { parameters }) => (
+    (Story, { parameters }) => parameters.withSidebar ? (
+      <CommandWorkspace wave={0} waveCount={3} turn={0} turns={[{ id: "1" }, { id: "2" }]}
+        step="attack" onStep={fn()} onTurn={fn()} onWave={fn()}
+        onAddWave={fn()} onDeleteWave={fn()} onAddTurn={fn()} onDeleteTurn={fn()}>
+        <Story />
+      </CommandWorkspace>
+    ) : (
       <div className="command-workspace is-grand command-preview" style={{ maxWidth: parameters.commandWidth }}>
         <div className="command-content">
           <div className="command-scroll-region">
@@ -97,6 +103,12 @@ export const Rules: StoryObj<typeof RulePanel> = {
   name: "规则排序 · 宝具与长名称",
   args: { onChange: fn() },
   render: (args) => <RulePanel {...args} />,
+};
+
+export const Workspace: StoryObj<typeof RulePanel> = {
+  ...Rules,
+  name: "指令导航与出卡规则",
+  parameters: { withSidebar: true },
 };
 
 export const Narrow: StoryObj<typeof RulePanel> = {

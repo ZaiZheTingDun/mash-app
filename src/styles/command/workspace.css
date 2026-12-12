@@ -147,7 +147,7 @@
 
 .command-scene-controls {
   display: grid;
-  grid-template-columns: 30px minmax(30px, 1fr) 30px 30px 24px;
+  grid-template-columns: max-content 1fr repeat(2, minmax(24px, 30px)) 24px;
   align-items: center;
   margin: 0 0 27px var(--mash-space-21);
   min-height: 27px;
@@ -158,6 +158,10 @@
 }
 
 .command-scene-controls strong {
+  box-sizing: border-box;
+  min-width: 30px;
+  white-space: nowrap;
+  padding-right: var(--mash-space-4);
   font-size: var(--mash-font-size-18);
   font-weight: var(--mash-weight-bold);
   line-height: calc(27px * var(--mash-font-scale));
@@ -805,10 +809,7 @@
   }
 
   .command-scene-controls {
-    display: flex;
-    gap: var(--mash-space-4);
     margin-left: var(--mash-space-14);
-    flex-wrap: wrap;
   }
 
   .command-step-copy {
@@ -949,8 +950,8 @@
 @media (max-width:680px) {
 
   .command-scene-controls {
-    display: grid;
     grid-template-columns: repeat(3,1fr);
+    gap: var(--mash-space-4);
     margin-left: var(--mash-space-12);
   }
 

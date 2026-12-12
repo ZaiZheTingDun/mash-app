@@ -72,18 +72,21 @@
   opacity: 1;
 }
 
-.servant-rarity-filter-grid {
-  flex: 0 0 112px;
+.servant-rarity-filter-grid,
+.ce-rarity-filter-grid {
+  flex: 0 0 max-content;
+  min-width: 112px;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(3, 1fr);
   gap: var(--mash-space-4);
+  white-space: nowrap;
 }
 
 .servant-rarity-filter-button,
 .ce-filter-button {
   appearance: none;
   min-width: 0;
-  height: 38px;
+  min-height: 38px;
   padding: 0 var(--mash-space-2);
   border: 1px solid var(--gray-6);
   border-radius: var(--radius-2);
@@ -91,6 +94,7 @@
   color: var(--gray-11);
   font: inherit;
   font-size: var(--mash-text-caption-size);
+  line-height: var(--mash-text-caption-line);
   font-weight: var(--mash-weight-semibold);
   cursor: pointer;
   transition:
@@ -137,20 +141,17 @@
   align-items: stretch;
 }
 
-.ce-category-filter-grid,
-.ce-rarity-filter-grid {
+.ce-category-filter-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--mash-space-4);
-}
-
-.ce-category-filter-grid {
   flex: 1;
   min-width: 0;
 }
 
-.ce-rarity-filter-grid {
-  flex: 0 0 112px;
+.ce-category-filter-grid .ce-filter-button {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .servant-option {

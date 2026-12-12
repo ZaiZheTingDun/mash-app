@@ -74,7 +74,6 @@
 
 .support-settings-badge {
   width: 49.5px;
-  height: 18px;
   border-radius: var(--mash-radius-4);
   background: var(--blue-9);
   color: var(--accent-contrast);
