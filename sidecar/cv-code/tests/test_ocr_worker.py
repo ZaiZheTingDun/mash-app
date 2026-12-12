@@ -1,10 +1,11 @@
+import mash_cv.support.recognition as cv_recognition
 import io
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 
-from mash_cv import cv
+
 from mash_cv import ocr_client as ocr_client_module
 from mash_cv.ocr_client import OcrWorkerClient, _prepare_images
 from mash_cv.ocr_protocol import read_message, write_message
@@ -121,7 +122,7 @@ def test_full_list_ocr_reuses_current_support_search_worker() -> None:
 
     ocr = Ocr()
 
-    assert cv._support_full_list_ocr(ocr, np.zeros((2, 2, 3), dtype=np.uint8)) == (
+    assert cv_recognition._support_full_list_ocr(ocr, np.zeros((2, 2, 3), dtype=np.uint8)) == (
         [],
         0.0,
     )
