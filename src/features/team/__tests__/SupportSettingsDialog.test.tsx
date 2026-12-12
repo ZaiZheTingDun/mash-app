@@ -57,7 +57,7 @@ describe("SupportSettingsDialog", () => {
     await user.type(screen.getByRole("spinbutton", { name: "冠位星图分值" }), "16");
     expect(onConfirm).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "应用并关闭" }));
-    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ grandMode: true, grandStarMapScore: 16, skillLevels: [5, null, 10] }));
+    expect(onConfirm).toHaveBeenCalledWith({ supportGrandMode: true, supportGrandStarMapScoreMin: 16 });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -71,7 +71,9 @@ describe("SupportSettingsDialog", () => {
     expect(screen.getByRole("button", { name: "持有技能 2" })).toHaveTextContent("—");
     await user.click(screen.getByRole("button", { name: "提高追加技能 1等级" }));
     await user.click(screen.getByRole("button", { name: "应用并关闭" }));
-    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ skillLevels: [5, null, 10], appendSkillLevels: [1, 10, null, null, null] }));
+    expect(onConfirm).toHaveBeenCalledWith({
+      supportSkillLevelMins: [5, null, 10], supportAppendSkillLevelMins: [1, 10, null, null, null],
+    });
   });
 
   it("clears filter drafts only when applied", async () => {
@@ -80,7 +82,12 @@ describe("SupportSettingsDialog", () => {
     expect(onConfirm).not.toHaveBeenCalled();
     expect(screen.getByRole("spinbutton", { name: "从者等级" })).toHaveValue(null);
     await user.click(screen.getByRole("button", { name: "应用并关闭" }));
-    expect(onConfirm).toHaveBeenCalledWith({ grandMode: true, servantLevel: null, starMapScore: null, grandStarMapScore: null, npLevel: null, skillLevels: [null, null, null], appendSkillLevels: [null, null, null, null, null] });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onConfirm).toHaveBeenCalledWith({
+      supportServantLevelMin: null, supportStarMapScoreMin: null,
+      supportGrandStarMapScoreMin: null, supportNoblePhantasmLevelMin: null,
+      supportSkillLevelMins: [null, null, null], supportAppendSkillLevelMins: [null, null, null, null, null],
+    });
   });
 
   it("opens the selected grand CE group from the combined summary", async () => {

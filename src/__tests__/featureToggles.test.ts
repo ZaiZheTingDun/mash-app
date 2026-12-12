@@ -15,12 +15,10 @@ describe("feature toggles", () => {
 
   it("enables unfinished tools by default during development", () => {
     expect(createFeatureToggles({ DEV: true })).toEqual({
-      servantEnhancement: true,
       craftEssenceEnhancement: true,
       friendPointSummon: true,
       rankUpQuest: true,
       cvDebug: true,
-      grandCardPriority: true,
       turnAttackModes: true,
       settingsDebug: true,
       tiltedStarOrbitsBackground: true,
@@ -29,12 +27,10 @@ describe("feature toggles", () => {
 
   it("keeps released tools available in production builds", () => {
     expect(createFeatureToggles({ DEV: false })).toEqual({
-      servantEnhancement: false,
       craftEssenceEnhancement: true,
       friendPointSummon: true,
       rankUpQuest: true,
       cvDebug: false,
-      grandCardPriority: false,
       turnAttackModes: true,
       settingsDebug: false,
       tiltedStarOrbitsBackground: true,
@@ -70,37 +66,20 @@ describe("feature toggles", () => {
     expect(
       createFeatureToggles({
         DEV: false,
-        VITE_FEATURE_SERVANT_ENHANCEMENT: "true",
         VITE_FEATURE_CRAFT_ESSENCE_ENHANCEMENT: "yes",
         VITE_FEATURE_FRIEND_POINT_SUMMON: "enabled",
         VITE_FEATURE_RANK_UP_QUEST: "true",
         VITE_FEATURE_CV_DEBUG: "1",
-        VITE_FEATURE_GRAND_CARD_PRIORITY: "on",
         VITE_FEATURE_TURN_ATTACK_MODES: "true",
       })
     ).toEqual({
-      servantEnhancement: true,
       craftEssenceEnhancement: true,
       friendPointSummon: true,
       rankUpQuest: true,
       cvDebug: true,
-      grandCardPriority: true,
       turnAttackModes: true,
       settingsDebug: false,
       tiltedStarOrbitsBackground: true,
-    });
-  });
-
-  it("keeps craft essence enhancement independent from servant enhancement", () => {
-    expect(
-      createFeatureToggles({
-        DEV: false,
-        VITE_FEATURE_SERVANT_ENHANCEMENT: "false",
-        VITE_FEATURE_CRAFT_ESSENCE_ENHANCEMENT: "true",
-      })
-    ).toMatchObject({
-      servantEnhancement: false,
-      craftEssenceEnhancement: true,
     });
   });
 

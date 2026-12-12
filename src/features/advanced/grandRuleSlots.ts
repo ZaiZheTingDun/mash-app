@@ -1,5 +1,6 @@
-import type { SlotItem } from "../team/ContentGrid";
-import type { GrandCardRuleSlotConfig, GrandCardStrategy, GrandServantConfig } from "../../types/project";
+import type { GrandCardRuleSlotConfig, GrandCardStrategy, GrandServantConfig, ProjectSlot } from "../../types/project";
+
+type SlotItem = Pick<ProjectSlot, "id" | "type"> & { servant: { id: number } | null };
 
 function slotServantId(slot: SlotItem, supportServantId: number | null | undefined): number | null {
   return slot.type === "support" ? supportServantId ?? null : slot.servant?.id ?? null;
@@ -52,7 +53,7 @@ export function relocateGrandRuleSlot(
     ...slot,
     slotIndex: nextSlotIndex >= 0 ? nextSlotIndex : slot.slotIndex,
     memberId: metadata?.memberId ?? slot.memberId ?? null,
-    servantId: metadata?.servantId ?? slot.servantId,
+    servantId: metadata ? metadata.servantId : slot.servantId,
     isSupport: metadata?.isSupport ?? slot.isSupport === true,
   };
 }
@@ -71,7 +72,7 @@ export function relocateGrandServants(
       ...config,
       slotIndex: nextSlotIndex >= 0 ? nextSlotIndex : config.slotIndex,
       memberId: metadata?.memberId ?? config.memberId ?? null,
-      servantId: metadata?.servantId ?? config.servantId ?? null,
+      servantId: metadata ? metadata.servantId : config.servantId ?? null,
       isSupport: metadata?.isSupport ?? config.isSupport === true,
     };
   });

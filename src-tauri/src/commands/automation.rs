@@ -11,10 +11,10 @@ use crate::battle_statistics::BattleRunRecorder;
 use crate::commands::catalog::load_enhancement_target;
 use crate::commands::debug;
 use crate::commands::projects::{
-    load_advanced_battle_scenes_from_root, load_battle_scenes_from_root,
-    read_config_snapshot_from_root, read_projects_from_path, ConfigExportEntry, ProjectStoreLock,
+    read_config_snapshot_from_root, read_desktop_snapshot_from_root, ConfigExportEntry,
+    ProjectStoreLock, RunSettingsPatch,
 };
-use crate::commands::rank_up_quest::{apply_rank_up_quest_workflow, RankUpQuestCaptureState};
+use crate::commands::rank_up_quest::{resolve_rank_up_quest_workflow, RankUpQuestCaptureState};
 use crate::commands::runtime::{
     resolve_ce_assets_dir, resolve_mystic_code_assets_dir, resolve_scrcpy_jar,
     resolve_servant_assets_dir,
@@ -44,8 +44,8 @@ use crate::models::ProjectRecognitionSettings;
 use crate::operation_log::{self, DebugSource};
 use crate::runner::{
     build_team_check_targets, grand_strategy, AutomationEvent, BattlePlan, BattleResources,
-    BattleRunHandle, LogLevel,
-    RankUpQuestStartRequest, RunConfig, Runner, RunnerHandle, RunnerLifecycleEvent, RunnerState,
+    BattleRunHandle, InterludeWorkflowConfig, LogLevel, RankUpQuestStartRequest,
+    RankUpQuestWorkflowConfig, RunConfig, Runner, RunnerHandle, RunnerLifecycleEvent, RunnerState,
     TeamVerificationDecision, TeamVerificationReport,
 };
 use crate::screen;
@@ -219,37 +219,82 @@ pub(crate) fn effective_recognition_settings(
 }
 
 #[tauri::command]
-pub(crate) fn start_automation(app: crate::ProfileApp, config: RunConfig) -> Result<(), String> {
-    start_battle(&app, BattleStart::Desktop(config)).map(|_| ())
+pub(crate) fn start_automation(
+    app: crate::ProfileApp,
+    project_id: String,
+    overrides: RunSettingsPatch,
+) -> Result<(), String> {
+    start_desktop_battle(&app, project_id, overrides, DesktopWorkflow::Battle)
 }
 
 #[tauri::command]
 pub(crate) fn start_rank_up_quest_automation(
     app: crate::ProfileApp,
-    mut config: RunConfig,
+    project_id: String,
+    overrides: RunSettingsPatch,
     workflow: RankUpQuestStartRequest,
     capture_state: crate::ProfileState<RankUpQuestCaptureState>,
 ) -> Result<(), String> {
     let server = *app.state::<Mutex<Server>>().lock().unwrap();
-    apply_rank_up_quest_workflow(&mut config, workflow, &capture_state, server)?;
-    start_battle(&app, BattleStart::Desktop(config)).map(|_| ())
+    let workflow = resolve_rank_up_quest_workflow(workflow, &capture_state, server)?;
+    start_desktop_battle(
+        &app,
+        project_id,
+        overrides,
+        DesktopWorkflow::RankUpQuest(workflow),
+    )
 }
 
 #[tauri::command]
 pub(crate) fn start_interlude_automation(
     app: crate::ProfileApp,
-    mut config: RunConfig,
+    project_id: String,
+    overrides: RunSettingsPatch,
     workflow: RankUpQuestStartRequest,
     capture_state: crate::ProfileState<super::interlude::InterludeCaptureState>,
 ) -> Result<(), String> {
     let server = *app.state::<Mutex<Server>>().lock().unwrap();
-    super::interlude::apply_interlude_workflow(&mut config, workflow, &capture_state, server)?;
-    start_battle(&app, BattleStart::Desktop(config)).map(|_| ())
+    let workflow = super::interlude::resolve_interlude_workflow(workflow, &capture_state, server)?;
+    start_desktop_battle(
+        &app,
+        project_id,
+        overrides,
+        DesktopWorkflow::Interlude(workflow),
+    )
+}
+
+pub(crate) enum DesktopWorkflow {
+    Battle,
+    RankUpQuest(RankUpQuestWorkflowConfig),
+    Interlude(InterludeWorkflowConfig),
 }
 
 pub(crate) enum BattleStart {
-    Desktop(RunConfig),
-    Mcp { project_id: String },
+    Desktop {
+        project_id: String,
+        overrides: RunSettingsPatch,
+        workflow: DesktopWorkflow,
+    },
+    Mcp {
+        project_id: String,
+    },
+}
+
+fn start_desktop_battle(
+    app: &crate::ProfileApp,
+    project_id: String,
+    overrides: RunSettingsPatch,
+    workflow: DesktopWorkflow,
+) -> Result<(), String> {
+    start_battle(
+        app,
+        BattleStart::Desktop {
+            project_id,
+            overrides,
+            workflow,
+        },
+    )
+    .map(|_| ())
 }
 
 fn validate_grand_lineup(config: &mut RunConfig) -> Result<(), String> {
@@ -263,45 +308,40 @@ fn prepare_battle_start(
     start: BattleStart,
     account_settings: RecognitionSettings,
 ) -> Result<(RunConfig, ConfigExportEntry), String> {
-    let (mut config, snapshot) = match start {
-        BattleStart::Desktop(mut config) => {
-            let project = read_projects_from_path(&root.join("projects.json"))?
-                .into_iter()
-                .find(|project| project.id == config.project_id)
-                .ok_or("未找到当前编队项目")?;
-            let (scenes, advanced_scenes) = if project.advanced_mode {
-                validate_grand_lineup(&mut config)?;
-                (
-                    Vec::new(),
-                    load_advanced_battle_scenes_from_root(root, &config.project_id)?,
-                )
-            } else {
-                (
-                    load_battle_scenes_from_root(root, &config.project_id)?,
-                    Vec::new(),
-                )
-            };
-            (
-                config,
-                ConfigExportEntry {
-                    project,
-                    battle_scenes: scenes,
-                    advanced_battle_scenes: advanced_scenes,
-                },
-            )
+    let (snapshot, workflow) = match start {
+        BattleStart::Desktop {
+            project_id,
+            overrides,
+            workflow,
+        } => {
+            let mut snapshot = read_desktop_snapshot_from_root(root, &project_id)?;
+            // This run sees the launch-time inputs even if their writes have
+            // not completed. Never write these overrides back to the store.
+            overrides.apply_to(&mut snapshot.project);
+            (snapshot, workflow)
         }
-        BattleStart::Mcp { project_id } => {
-            let snapshot = read_config_snapshot_from_root(root, &project_id)?;
-            let mut config = RunConfig::from_project(&snapshot.project);
-            if snapshot.project.advanced_mode {
-                validate_grand_lineup(&mut config)?;
-            }
-            (config, snapshot)
-        }
+        BattleStart::Mcp { project_id } => (
+            read_config_snapshot_from_root(root, &project_id)?,
+            DesktopWorkflow::Battle,
+        ),
     };
+    let mut config = RunConfig::from_project(&snapshot.project);
+    if snapshot.project.advanced_mode {
+        validate_grand_lineup(&mut config)?;
+    }
+    if !matches!(workflow, DesktopWorkflow::Battle) {
+        config.repeat_mission = false;
+        config.max_mission_runs = None;
+    }
+    match workflow {
+        DesktopWorkflow::Battle => {}
+        DesktopWorkflow::RankUpQuest(rank) => config.rank_up_quest = Some(rank),
+        DesktopWorkflow::Interlude(interlude) => config.interlude = Some(interlude),
+    }
     let project = &snapshot.project;
     let recognition_settings =
         effective_recognition_settings(account_settings, project.recognition_settings);
+    config.prefer_higher_critical_chance = project.prefer_higher_critical_chance;
     config.support_ce_threshold = recognition_settings.support_ce_threshold;
     config.support_ce_full_gate_threshold = recognition_settings.support_ce_full_gate_threshold;
     config.support_mlb_icon_threshold = recognition_settings.support_mlb_icon_threshold;
@@ -362,7 +402,6 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     config.auto_capture_skill_use_probe = debug_settings.auto_capture_skill_use_probe;
     config.auto_capture_unrecognized_critical_chance =
         debug_settings.auto_capture_unrecognized_critical_chance;
-    config.prefer_higher_critical_chance = project.prefer_higher_critical_chance;
     let mystic_code_item_templates = config
         .mystic_code_id
         .and_then(|id| {
@@ -566,6 +605,8 @@ pub(crate) use startup::AutomationSession;
 use startup::{prepare_automation_session, StartupFeedback};
 
 #[cfg(test)]
+mod project_start_tests;
+#[cfg(test)]
 mod recent_battle_tests;
 
 #[cfg(test)]
@@ -592,14 +633,12 @@ mod tests {
                 .unwrap();
             }
             let settings = load_recognition_settings(root).unwrap();
-            let mut desktop = RunConfig::from_project(&project);
-            desktop.command_code_mode = if expected == CommandCodeMode::Strict {
-                CommandCodeMode::Prefer
-            } else {
-                CommandCodeMode::Strict
-            };
             for start in [
-                BattleStart::Desktop(desktop),
+                BattleStart::Desktop {
+                    project_id: project.id.clone(),
+                    overrides: Default::default(),
+                    workflow: DesktopWorkflow::Battle,
+                },
                 BattleStart::Mcp {
                     project_id: project.id.clone(),
                 },
@@ -637,7 +676,11 @@ mod tests {
             .unwrap();
             let account = load_recognition_settings(root).unwrap();
             for start in [
-                BattleStart::Desktop(RunConfig::from_project(&project)),
+                BattleStart::Desktop {
+                    project_id: project.id.clone(),
+                    overrides: Default::default(),
+                    workflow: DesktopWorkflow::Battle,
+                },
                 BattleStart::Mcp {
                     project_id: project.id.clone(),
                 },

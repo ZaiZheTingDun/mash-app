@@ -7,7 +7,7 @@ import { renderWithTheme } from "../../../test/renderWithTheme";
 import { GrandCardStrategyPanel } from "../AdvancedGrandStrategyPanel";
 import { defaultRuleSlot } from "../advancedCommandModel";
 import type { GrandCardStrategy } from "../../../types/project";
-import type { PartyMember } from "../../team/partyServants";
+import { deriveMembersAfterPreparationActions, type PartyMember } from "../../team/partyServants";
 
 const members: PartyMember[] = Array.from({ length: 6 }, (_, index) => ({
   memberId: `member-${index}`,
@@ -22,6 +22,45 @@ function Harness({ onChange, empty = false, embedded = true }: { onChange: (stra
 }
 
 describe("GrandCardStrategyPanel", () => {
+  it("previews the swapped-in member and NP color after a formation edit restores the original slot index", () => {
+    const lineup = [...members];
+    lineup[3] = { ...members[3], servant: { ...members[3].servant!, noblePhantasmCard: "arts" } };
+    const afterSwap = deriveMembersAfterPreparationActions(lineup, [{
+      type: "equipment", id: "swap", skill: "skill_3", target: null,
+      orderChange: { front: "servant_1", back: "servant_4" },
+    }]);
+    const strategy: GrandCardStrategy = {
+      customRules: [{
+        id: "rule", name: "换人后的宝具",
+        slots: [
+          { ...defaultRuleSlot(), memberId: "member-3", slotIndex: 3, servantId: 4, kind: "np" },
+          defaultRuleSlot(),
+          defaultRuleSlot(),
+        ],
+      }],
+    };
+    renderWithTheme(<GrandCardStrategyPanel strategy={strategy} partyMembers={afterSwap} faces={{}} embedded allowGrandServant={false} />);
+    expect(screen.getByRole("button", { name: "第 1 张，从者 4，宝具，蓝" })).toBeVisible();
+  });
+
+  it("keeps legacy slot, support and Grand servant previews distinct", () => {
+    const strategy: GrandCardStrategy = {
+      customRules: [{
+        id: "rule", name: "兼容旧规则",
+        slots: [
+          { ...defaultRuleSlot(), slotIndex: 0 },
+          { ...defaultRuleSlot(), servantId: 1, isSupport: true },
+          { ...defaultRuleSlot(), grandServant: true },
+        ],
+      }],
+    };
+    renderWithTheme(<GrandCardStrategyPanel strategy={strategy} partyMembers={members} faces={{}} embedded />);
+    expect(screen.getByRole("button", { name: /第 1 张，从者 1/ })).toBeVisible();
+    const support = screen.getByRole("button", { name: /第 2 张，从者 6/ });
+    expect(within(support).getByLabelText("助战")).toBeVisible();
+    expect(screen.getByRole("button", { name: /第 3 张，冠位从者/ })).toBeVisible();
+  });
+
   it("highlights only the edited slot until switching, cancelling, or saving", async () => {
     const user = userEvent.setup();
     renderWithTheme(<Harness onChange={vi.fn()} />);

@@ -220,31 +220,21 @@ pub(crate) fn duplicate_project(
     Ok(project)
 }
 
-/// Replace the stored project entry whose ``id`` matches ``project.id`` with
-/// the supplied value. Used by the team-builder support slot to persist the
-/// pinned servant id without a dedicated single-field setter (so future
-/// project-level fields don't each need their own command).
-#[tauri::command]
-pub(crate) fn update_project(app: crate::ProfileApp, project: Project) -> Result<Project, String> {
-    let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-    let mut projects = read_projects(&app)?;
-    let Some(index) = projects.iter().position(|item| item.id == project.id) else {
-        return Err(format!("project not found: {}", project.id));
-    };
-    projects[index] = update_preserving_slot_equipment(&projects[index], project);
-    let project = &mut projects[index];
+fn check_grand_bond_selection(app: &crate::ProfileApp, project: &mut Project) -> Result<(), String> {
     if project.support_grand_craft_essence_ids[1].is_some() {
-        let server = *app.state::<Mutex<Server>>().lock().unwrap();
+        let server = *app
+            .state::<Mutex<Server>>()
+            .lock()
+            .map_err(|error| error.to_string())?;
         let picker = crate::commands::catalog::craft_essence_picker_data(
-            &app,
+            app,
             server,
             true,
             project.support_servant_id,
         )?;
         normalize_grand_bond_selection(project, picker.craft_essences.first().map(|ce| ce.id));
     }
-    write_projects(&app, &projects)?;
-    Ok(projects[index].clone())
+    Ok(())
 }
 
 fn update_preserving_slot_equipment(previous: &Project, project: Project) -> Project {
@@ -258,8 +248,7 @@ fn update_preserving_slot_equipment(previous: &Project, project: Project) -> Pro
                     && old.craft_essence_id == slot.craft_essence_id
             })
             .and_then(|old| old.owned_craft_essence_mlb);
-        // The per-slot command owns these fields. Whole-project writes can carry
-        // an older snapshot, for example when changing the order of the team.
+        // A replacement keeps the ordinary CE but resets the old servant's Grand equipment.
         if let Some(old) = previous_slot.filter(|old| {
             slot.kind == "servant" && old.kind == "servant"
                 && old.servant_id == slot.servant_id && slot.servant_id.is_some()
@@ -383,6 +372,10 @@ mod recognition;
 pub(crate) use recognition::*;
 
 mod member_references;
+mod formation;
+pub(crate) use formation::*;
+mod project_patch;
+pub(crate) use project_patch::*;
 
 mod command_editor;
 pub(crate) use command_editor::*;
@@ -403,7 +396,9 @@ mod import_commit;
 mod owned_grand;
 mod snapshots;
 pub(crate) use owned_grand::*;
-pub(crate) use snapshots::{read_config_snapshot, read_config_snapshot_from_root, save_new_config};
+pub(crate) use snapshots::{
+    read_config_snapshot, read_config_snapshot_from_root, read_desktop_snapshot_from_root, save_new_config,
+};
 pub(crate) use formation_share::*;
 
 // ---------------------------------------------------------------------------
@@ -417,26 +412,13 @@ pub(crate) struct DeleteSlotServantResult {
 }
 
 #[tauri::command]
-pub(crate) fn delete_slot_servant(
+pub(crate) async fn delete_slot_servant(
     app: crate::ProfileApp,
     project_id: String,
     slot_id: String,
 ) -> Result<DeleteSlotServantResult, String> {
-    let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-    let mut projects = read_projects(&app)?;
-    let idx = projects
-        .iter()
-        .position(|p| p.id == project_id)
-        .ok_or_else(|| format!("project not found: {project_id}"))?;
-    clear_project_slot_servant(&mut projects[idx], &slot_id)?;
-
-    let saved_project = normalize_project(projects[idx].clone());
-    projects[idx] = saved_project.clone();
-    write_projects(&app, &projects)?;
-
-    Ok(DeleteSlotServantResult {
-        project: saved_project,
-    })
+    let project = mutate_formation(app, project_id, FormationChange::ClearServant { slot_id }).await?;
+    Ok(DeleteSlotServantResult { project })
 }
 
 pub(crate) fn clear_project_slot_servant(

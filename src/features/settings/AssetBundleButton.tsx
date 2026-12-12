@@ -163,10 +163,6 @@ export function AssetBundleButton({
   }, [usesControlledStatus, onRefresh]);
 
   useEffect(() => {
-    onBusyChange?.(busy);
-  }, [busy, onBusyChange]);
-
-  useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
     listen<AssetDownloadProgress>("asset-download-progress", (event) => {
@@ -187,12 +183,14 @@ export function AssetBundleButton({
   }, []);
 
   useEffect(() => {
+    // Controlled panels share their window's resource subscription.
+    if (usesControlledStatus) return;
     let disposed = false;
     const unlisten = listen("catalogs-updated", () => {
       // A local operation always queries the final state, including after a partial update.
       if (!disposed && !operationActive.current) void refreshStatus();
     }).catch((err) => console.warn("监听素材更新失败", err));
-    if (!usesControlledStatus) void refreshStatus();
+    void refreshStatus();
     return () => {
       disposed = true;
       statusRequest.current = null;
@@ -200,13 +198,23 @@ export function AssetBundleButton({
     };
   }, [refreshStatus, usesControlledStatus]);
 
+  const startOperation = useCallback((action: "import" | "download") => {
+    operationActive.current = true;
+    onBusyChange?.(true);
+    setBusyAction(action);
+    setCancelling(false);
+    setStatus(null);
+    setDownloadProgress(null);
+  }, [onBusyChange]);
+
   const finishOperation = useCallback((completed: boolean) => {
     operationActive.current = false;
+    onBusyChange?.(false);
     setBusyAction(null);
     setCancelling(false);
     if (completed) onImported?.();
     if (!completed || !usesControlledStatus || !onImported) void refreshStatus();
-  }, [onImported, refreshStatus, usesControlledStatus]);
+  }, [onBusyChange, onImported, refreshStatus, usesControlledStatus]);
 
   const handleDownload = useCallback(async () => {
     if (forceBase) {
@@ -218,11 +226,7 @@ export function AssetBundleButton({
       }
     }
 
-    operationActive.current = true;
-    setBusyAction("download");
-    setCancelling(false);
-    setStatus(null);
-    setDownloadProgress(null);
+    startOperation("download");
     try {
       const result = forceBase
         ? await invoke<AssetDownloadInstallResult>("download_asset_bundles", {
@@ -243,7 +247,7 @@ export function AssetBundleButton({
       setStatus(isCancelledError(err) ? "在线更新已取消。" : `下载失败：${String(err)}`);
       finishOperation(false);
     }
-  }, [forceBase, finishOperation]);
+  }, [forceBase, startOperation, finishOperation]);
 
   const handleImport = useCallback(async () => {
     const zipPaths = await invoke<string[] | null>("pick_asset_bundle").catch((err) => {
@@ -252,11 +256,7 @@ export function AssetBundleButton({
     });
     if (!zipPaths?.length) return;
 
-    operationActive.current = true;
-    setBusyAction("import");
-    setCancelling(false);
-    setStatus(null);
-    setDownloadProgress(null);
+    startOperation("import");
     try {
       const result = await invoke<AssetBundleImportResult>("import_asset_bundle", { zipPaths });
       setStatus(`导入完成：素材包 v${result.installedVersion}`);
@@ -265,7 +265,7 @@ export function AssetBundleButton({
       setStatus(isCancelledError(err) ? "导入已取消。" : `导入失败：${String(err)}`);
       finishOperation(false);
     }
-  }, [finishOperation]);
+  }, [startOperation, finishOperation]);
 
   const handleCancel = useCallback(async () => {
     setCancelling(true);

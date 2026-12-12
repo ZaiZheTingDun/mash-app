@@ -1,8 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import { Theme } from "@radix-ui/themes";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { renderWithTheme } from "../../../test/renderWithTheme";
+import { invokeDevMock } from "../../../devMock";
+import { ProjectBar } from "../../projects/ProjectBar";
+import { useProjects } from "../../projects/useProjects";
 import { ContentGrid as ActualContentGrid, type SlotItem } from "../ContentGrid";
 import type { ComponentProps } from "react";
 import { createInitialProjectSlots } from "../projectSlots";
@@ -10,6 +14,20 @@ import type { Servant } from "../../../types/servant";
 import type { CraftEssence } from "../../../types/craftEssence";
 import type { GrandClassDefinition, Project } from "../../../types/project";
 import { useCraftEssencePickerData } from "../useCraftEssencePickerData";
+
+// jsdom has no layout for dnd-kit's collision detection. Supply the two
+// resolved slot ids and keep the grid's real drop handler.
+vi.mock("@dnd-kit/core", async (importOriginal) => {
+  const dnd = await importOriginal<typeof import("@dnd-kit/core")>();
+  return { ...dnd, DndContext: (props: ComponentProps<typeof dnd.DndContext>) => (
+    <dnd.DndContext {...props}>
+      <button onClick={() => props.onDragEnd?.({
+        active: { id: "slot-2" }, over: { id: "slot-0" },
+      } as import("@dnd-kit/core").DragEndEvent)}>将助战拖到首位</button>
+      {props.children}
+    </dnd.DndContext>
+  ) };
+});
 
 vi.mock("../useCraftEssencePickerData", () => ({
   useCraftEssencePickerData: vi.fn((catalog: CraftEssence[], grandBondOnly: boolean, servantId: number | null) => ({
@@ -134,7 +152,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={PROJECT}
         onUpdateActiveProject={vi.fn()}
       />
@@ -159,7 +177,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={slots}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{ ...PROJECT, supportSkillLevelMins: [10, 8, null], supportAppendSkillLevelMins: [null, 5, null, null, 10] }}
         onUpdateActiveProject={vi.fn()}
       />
@@ -188,7 +206,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={PROJECT}
         onUpdateActiveProject={vi.fn()}
       />
@@ -216,7 +234,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={slots}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={PROJECT}
         onUpdateActiveProject={vi.fn()}
       />
@@ -254,7 +272,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={slots}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={PROJECT}
         onUpdateActiveProject={vi.fn()}
       />
@@ -267,9 +285,92 @@ describe("ContentGrid", () => {
     );
   });
 
-  it("clearing a pinned CE calls onSlotsChange with the slot's CE nulled", async () => {
+  it("moves the support instance before a matching owned servant using only slot identities", async () => {
+    const slots = buildSlots();
+    slots[0].servant = MASH;
+    const onFormationChange = vi.fn();
+    renderWithTheme(<ContentGrid servants={SERVANTS} craftEssences={CES} slots={slots}
+      activeProject={{ ...PROJECT, supportServantId: MASH.id }}
+      onFormationChange={onFormationChange} onUpdateActiveProject={vi.fn()} />);
+    await userEvent.setup().click(screen.getByText("将助战拖到首位"));
+    expect(onFormationChange).toHaveBeenCalledWith({
+      type: "reorder", slotIds: ["slot-2", "slot-0", "slot-1", "slot-3", "slot-4", "slot-5"],
+    });
+  });
+
+  it.each([MASH, ALTRIA_CASTER])("checks a second owned pick of $name_cn made before the first save returns", async (second) => {
     const user = userEvent.setup();
-    const onSlotsChange = vi.fn();
+    const project = await invokeDevMock<Project>("create_project", { name: "连续选择" });
+    let finish!: () => void;
+    const delay = new Promise<void>((resolve) => { finish = resolve; });
+    function GridWithProjects() {
+      const { activeProject, handleFormationChange, projectProps } = useProjects(true);
+      if (!activeProject) return null;
+      const slots = buildSlots().map((slot, index) => ({
+        ...slot,
+        servant: SERVANTS.find((item) => item.id === activeProject.slots[index].servantId) ?? null,
+      }));
+      return <>
+        <ProjectBar {...projectProps} onOpenProjectSettings={vi.fn()} />
+        <ContentGrid servants={SERVANTS} craftEssences={CES} slots={slots}
+          activeProject={activeProject} onFormationChange={handleFormationChange} onUpdateActiveProject={vi.fn()} />
+      </>;
+    }
+
+    try {
+      await vi.mocked(invoke).withImplementation(async (command, args) => {
+        if (command === "mutate_formation") await delay;
+        if (command === "create_formation_share") return { code: "MASH", characters: 4, copied: true };
+        return invokeDevMock(command, args as Record<string, unknown>);
+      }, async () => {
+        renderWithTheme(<GridWithProjects />);
+        const pick = async (index: number, servant: Servant) => {
+          await user.click((await screen.findAllByText("选择从者"))[index]);
+          const dialog = within(await screen.findByRole("dialog"));
+          await user.click(await dialog.findByText(servant.name_cn));
+        };
+        await pick(0, MASH);
+        await pick(1, second);
+        await act(async () => finish());
+        if (second.id === MASH.id) {
+          expect(await screen.findByRole("alert")).toHaveTextContent("已在其他自有位置");
+          expect(screen.getAllByText(MASH.name_cn)).toHaveLength(1);
+          // A refused selection left the second slot empty. Sharing that
+          // saved team must not require filling the slot with another member.
+          await user.click(screen.getByRole("button", { name: "队伍操作" }));
+          await user.click(await screen.findByRole("menuitem", { name: "分享编队" }));
+          expect(await screen.findByLabelText("可手动复制的分享码")).toHaveValue("MASH");
+          await user.keyboard("{Escape}");
+          await pick(0, ALTRIA_CASTER);
+        }
+        expect(await screen.findByText(ALTRIA_CASTER.name_cn)).toBeVisible();
+        expect(screen.queryByRole("alert")).toBeNull();
+        const teams = await invokeDevMock<Project[]>("list_projects");
+        const saved = teams.find((team) => team.id === project.id)!;
+        expect(saved.slots.slice(0, 2).map((slot) => slot.servantId)).toEqual([MASH.id, ALTRIA_CASTER.id]);
+      });
+    } finally {
+      await invokeDevMock("delete_project", { id: project.id });
+    }
+  });
+
+  it("clears only slot 2 when TW cannot display the CN equipment in slot 1", async () => {
+    const onFormationChange = vi.fn();
+    const raw = createInitialProjectSlots();
+    Object.assign(raw[0], { craftEssenceId: 2509, craftEssenceIds: [2509] });
+    Object.assign(raw[1], { craftEssenceId: 34, craftEssenceIds: [34] });
+    const slots = buildSlots();
+    const visible = { ...CES[0], id: 34 };
+    slots[1].craftEssence = visible;
+    renderWithTheme(<ContentGrid servants={SERVANTS} craftEssences={[visible]} slots={slots}
+      activeProject={{ ...PROJECT, slots: raw }} onFormationChange={onFormationChange} onUpdateActiveProject={vi.fn()} />);
+    await userEvent.setup().click(screen.getByLabelText("清除礼装"));
+    expect(onFormationChange).toHaveBeenCalledWith({ type: "setCraftEssences", slotId: "slot-1", craftEssenceIds: [] });
+  });
+
+  it("clearing a pinned CE calls onFormationChange with the slot's CE nulled", async () => {
+    const user = userEvent.setup();
+    const onFormationChange = vi.fn();
     const slots = buildSlots();
     slots[0] = { ...slots[0], craftEssence: CES[0] };
 
@@ -278,7 +379,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={slots}
-        onSlotsChange={onSlotsChange}
+        onFormationChange={onFormationChange}
         activeProject={PROJECT}
         onUpdateActiveProject={vi.fn()}
       />
@@ -286,18 +387,46 @@ describe("ContentGrid", () => {
 
     await user.click(screen.getByLabelText("清除礼装"));
 
-    expect(onSlotsChange).toHaveBeenCalledTimes(1);
-    const next = onSlotsChange.mock.calls[0][0] as SlotItem[];
-    expect(next[0].craftEssence).toBeNull();
-    // Other slots untouched.
-    for (let i = 1; i < next.length; i++) {
-      expect(next[i].craftEssence).toBeNull();
-    }
+    expect(onFormationChange).toHaveBeenCalledTimes(1);
+    expect(onFormationChange).toHaveBeenCalledWith({ type: "setCraftEssences", slotId: "slot-0", craftEssenceIds: [] });
+  });
+
+  it("preserves unavailable alternatives when editing the visible support CE", async () => {
+    const user = userEvent.setup();
+    const raw = createInitialProjectSlots();
+    const slots = buildSlots();
+    Object.assign(raw[2], {
+      craftEssenceId: 2509, craftEssenceIds: [2509, CES[0].id],
+      craftEssenceMultiSelect: true, craftEssenceMlbRequired: false,
+    });
+    slots[2].craftEssence = CES[0];
+    const onFormationChange = vi.fn();
+    renderWithTheme(<ContentGrid servants={SERVANTS} craftEssences={CES} slots={slots}
+      activeProject={{ ...PROJECT, slots: raw }} onFormationChange={onFormationChange} onUpdateActiveProject={vi.fn()} />);
+    await user.click(screen.getByLabelText("清除礼装"));
+    expect(onFormationChange).toHaveBeenCalledWith({
+      type: "setCraftEssences", slotId: "slot-2", craftEssenceIds: [2509],
+    });
+  });
+
+  it("keeps unavailable support CEs when adding the first visible alternative", async () => {
+    const user = userEvent.setup();
+    const raw = createInitialProjectSlots();
+    Object.assign(raw[2], { craftEssenceId: 2509, craftEssenceIds: [2509] });
+    const onFormationChange = vi.fn();
+    renderWithTheme(<ContentGrid servants={SERVANTS} craftEssences={CES} slots={buildSlots()}
+      activeProject={{ ...PROJECT, slots: raw }} onFormationChange={onFormationChange} onUpdateActiveProject={vi.fn()} />);
+    expect(screen.getByLabelText("礼装：未识别 #2509")).toBeVisible();
+    await user.click(screen.getByLabelText("新增礼装"));
+    await user.click(await screen.findByText("Black Grail"));
+    expect(onFormationChange).toHaveBeenCalledWith({
+      type: "setCraftEssences", slotId: "slot-2", craftEssenceIds: [2509, CES[1].id],
+    });
   });
 
   it("adds another support CE from the external plus button without a multi-select toggle", async () => {
     const user = userEvent.setup();
-    const onSlotsChange = vi.fn();
+    const onFormationChange = vi.fn();
     const slots = buildSlots();
     slots[2] = { ...slots[2], craftEssence: CES[0], craftEssences: [CES[0]] };
     renderWithTheme(
@@ -305,7 +434,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={slots}
-        onSlotsChange={onSlotsChange}
+        onFormationChange={onFormationChange}
         activeProject={PROJECT}
         onUpdateActiveProject={vi.fn()}
       />
@@ -319,18 +448,12 @@ describe("ContentGrid", () => {
     ).toBeDisabled();
     await user.click(within(dialog).getByText("Black Grail"));
 
-    const lastCall = onSlotsChange.mock.calls[onSlotsChange.mock.calls.length - 1];
-    const next = lastCall[0] as SlotItem[];
-    expect(next[2]).toMatchObject({
-      craftEssence: CES[0],
-      craftEssences: CES,
-      craftEssenceMultiSelect: true,
-    });
+    expect(onFormationChange).toHaveBeenCalledWith({ type: "setCraftEssences", slotId: "slot-2", craftEssenceIds: CES.map((ce) => ce.id) });
   });
 
   it("opens the management page from a configured CE and supports delete and replace", async () => {
     const user = userEvent.setup();
-    const onSlotsChange = vi.fn();
+    const onFormationChange = vi.fn();
     const thirdCe: CraftEssence = {
       id: 3,
       rarity: 4,
@@ -349,7 +472,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={[...CES, thirdCe]}
         slots={slots}
-        onSlotsChange={onSlotsChange}
+        onFormationChange={onFormationChange}
         activeProject={PROJECT}
         onUpdateActiveProject={vi.fn()}
       />
@@ -370,9 +493,7 @@ describe("ContentGrid", () => {
     );
     const picker = await screen.findByRole("dialog", { name: "选择礼装" });
     await user.click(within(picker).getByText("Imaginary Element"));
-    const replaceCall = onSlotsChange.mock.calls[onSlotsChange.mock.calls.length - 1];
-    const replaced = replaceCall[0] as SlotItem[];
-    expect(replaced[2].craftEssences).toEqual([CES[0], thirdCe]);
+    expect(onFormationChange).toHaveBeenCalledWith({ type: "setCraftEssences", slotId: "slot-2", craftEssenceIds: [CES[0].id, thirdCe.id] });
   });
 
   it("hides the management add row after reaching the CE selection limit", async () => {
@@ -395,7 +516,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={selectedCraftEssences}
         slots={slots}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={PROJECT}
         onUpdateActiveProject={vi.fn()}
       />
@@ -410,9 +531,65 @@ describe("ContentGrid", () => {
     ).not.toBeInTheDocument();
   });
 
+  describe.each([
+    { position: "ordinary", grandIndex: null, label: "礼装" },
+    { position: "grand first", grandIndex: 0, label: "冠位礼装 1" },
+    { position: "grand third", grandIndex: 2, label: "冠位礼装 3" },
+  ])("support CEs missing from the server catalog ($position)", ({ grandIndex, label }) => {
+    function renderSelection(total: number, appearance: "light" | "dark") {
+      const catalog = Array.from({ length: 10 }, (_, index) => ({
+        ...CES[0], id: index + 1, name: `CE ${index + 1}`,
+      }));
+      const visible = catalog.slice(0, total - 1);
+      const saved = [2509, ...visible.map(ce => ce.id)];
+      const slots = buildSlots();
+      const project: Project = { ...PROJECT, slots: createInitialProjectSlots() };
+      if (grandIndex == null) {
+        Object.assign(project.slots[2], {
+          craftEssenceId: 2509, craftEssenceIds: saved, craftEssenceMultiSelect: true,
+        });
+        Object.assign(slots[2], { craftEssence: visible[0], craftEssences: visible });
+      } else {
+        project.supportGrandMode = true;
+        project.supportGrandCraftEssenceIdLists = [[], [], []];
+        project.supportGrandCraftEssenceIdLists[grandIndex] = saved;
+      }
+      const update = vi.fn();
+      renderWithTheme(<Theme appearance={appearance}>
+        <ContentGrid servants={SERVANTS} craftEssences={catalog} slots={slots}
+          activeProject={project} onFormationChange={update} onUpdateActiveProject={update} />
+      </Theme>);
+      const submitted = () => {
+        const [change] = update.mock.lastCall!;
+        return grandIndex == null ? change.craftEssenceIds : change.supportGrandCraftEssenceIdLists[grandIndex];
+      };
+      return { user: userEvent.setup(), saved, submitted };
+    }
+
+    it.each(["删除", "更改"])("counts unavailable IDs toward the limit and permits %s", async (action) => {
+      const { user, saved, submitted } = renderSelection(10, "dark");
+      expect(screen.queryByLabelText(`新增${label}`)).toBeNull();
+      await user.click(screen.getByLabelText(new RegExp(`^${label}：.*等 10 张$`)));
+      const manager = within(await screen.findByRole("dialog", { name: "管理礼装" }));
+      expect(manager.getByText("10/10")).toBeVisible();
+      expect(manager.queryByRole("button", { name: "添加礼装" })).toBeNull();
+      expect(manager.getByText("当前服区未收录")).toBeVisible();
+      await user.click(manager.getByRole("button", { name: `${action}礼装 未识别 #2509` }));
+      if (action === "更改") await user.click(await screen.findByText("CE 10"));
+      expect(submitted()).toEqual(action === "更改" ? [10, ...saved.slice(1)] : saved.slice(1));
+    });
+
+    it("can add one more CE when nine are saved including an unavailable ID", async () => {
+      const { user, saved, submitted } = renderSelection(9, "light");
+      await user.click(screen.getByLabelText(`新增${label}`));
+      await user.click(await screen.findByText("CE 10"));
+      expect(submitted()).toEqual([...saved, 10]);
+    });
+  });
+
   it("renders selected support CEs as a stack and confirms before clearing all", async () => {
     const user = userEvent.setup();
-    const onSlotsChange = vi.fn();
+    const onFormationChange = vi.fn();
     const slots = buildSlots();
     slots[2] = {
       ...slots[2],
@@ -425,7 +602,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={slots}
-        onSlotsChange={onSlotsChange}
+        onFormationChange={onFormationChange}
         activeProject={PROJECT}
         onUpdateActiveProject={vi.fn()}
       />
@@ -435,59 +612,11 @@ describe("ContentGrid", () => {
     expect(screen.getByText("2", { selector: ".ce-overlay-count" })).toBeInTheDocument();
     await user.click(screen.getByLabelText("清除全部礼装"));
 
-    expect(onSlotsChange).not.toHaveBeenCalled();
+    expect(onFormationChange).not.toHaveBeenCalled();
     expect(screen.getByText("确认清空礼装")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "删除全部" }));
 
-    const next = onSlotsChange.mock.calls[0][0] as SlotItem[];
-    expect(next[2]).toMatchObject({
-      craftEssence: null,
-      craftEssences: [],
-      craftEssenceMultiSelect: false,
-    });
-  });
-
-  // --- Portrait rendering -------------------------------------------
-
-  it("renders an <img> with the resolved portrait when the resolver returns a path", async () => {
-    // Override the default "no portrait" stub for `get_servant_portrait_path`
-    // so the Mash slot resolves to a real on-disk path. `convertFileSrc`
-    // (mocked to return `asset://...`) wraps it for use as `<img src>`.
-    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
-      if (cmd === "get_servant_portrait_path") {
-        const { servantId, faceId } = (args ?? {}) as {
-          servantId?: number;
-          faceId?: number | null;
-        };
-        expect(faceId).toBeNull();
-        return servantId === 1
-          ? "/abs/src-tauri/assets/servants/1/narrow_servant_4.png"
-          : null;
-      }
-      return null;
-    });
-
-    const slots = buildSlots();
-    slots[0] = { ...slots[0], servant: MASH };
-
-    renderWithTheme(
-      <ContentGrid
-        servants={SERVANTS}
-        craftEssences={CES}
-        slots={slots}
-        onSlotsChange={vi.fn()}
-        activeProject={PROJECT}
-        onUpdateActiveProject={vi.fn()}
-      />
-    );
-
-    // The portrait <img> uses the servant's Chinese name as alt text.
-    const img = await screen.findByAltText("玛修");
-    expect(img).toBeInTheDocument();
-    expect(img.tagName).toBe("IMG");
-    expect(img.getAttribute("src")).toBe(
-      "asset:///abs/src-tauri/assets/servants/1/narrow_servant_4.png"
-    );
+    expect(onFormationChange).toHaveBeenCalledWith({ type: "setCraftEssences", slotId: "slot-2", craftEssenceIds: [] });
   });
 
   it("requests variant portraits by the variant asset id", async () => {
@@ -512,7 +641,7 @@ describe("ContentGrid", () => {
         servants={[MASH_VARIANT, ALTRIA_CASTER]}
         craftEssences={CES}
         slots={slots}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={PROJECT}
         onUpdateActiveProject={vi.fn()}
       />
@@ -541,7 +670,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={slots}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={PROJECT}
         onUpdateActiveProject={vi.fn()}
       />
@@ -557,30 +686,13 @@ describe("ContentGrid", () => {
     const onUpdateActiveProject = vi.fn();
     const slots = buildSlots();
     slots[0] = { ...slots[0], servant: MASH, craftEssence: CES[0] };
-    const savedProject: Project = {
-      ...PROJECT,
-      slots: PROJECT.slots.map((slot) =>
-        slot.id === "slot-0"
-          ? {
-              ...slot,
-              servantId: null,
-              servantVariantKey: null,
-              craftEssenceId: null,
-            }
-          : slot
-      ),
-    };
-    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
-      if (cmd === "delete_slot_servant") return { project: savedProject };
-      return null;
-    });
-
+    const onFormationChange = vi.fn();
     renderWithTheme(
       <ContentGrid
         servants={SERVANTS}
         craftEssences={CES}
         slots={slots}
-        onSlotsChange={vi.fn()}
+        onFormationChange={onFormationChange}
         activeProject={PROJECT}
         onUpdateActiveProject={onUpdateActiveProject}
       />
@@ -590,19 +702,10 @@ describe("ContentGrid", () => {
     await user.click(await screen.findByRole("menuitem", { name: "删除" }));
 
     expect(screen.getByText("确认删除从者")).toBeInTheDocument();
-    expect(
-      vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "delete_slot_servant")
-    ).toBe(false);
-
+    expect(onFormationChange).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "确认" }));
-
-    await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("delete_slot_servant", {
-        projectId: PROJECT.id,
-        slotId: "slot-0",
-      });
-      expect(onUpdateActiveProject).toHaveBeenCalledWith(savedProject);
-    });
+    expect(onFormationChange).toHaveBeenCalledWith({ type: "deleteServant", slotId: "slot-0" });
+    expect(onUpdateActiveProject).not.toHaveBeenCalled();
   });
 
   it("defaults servant selection filter to Saber in default grand battle projects", async () => {
@@ -612,7 +715,7 @@ describe("ContentGrid", () => {
         servants={GRAND_SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{ ...PROJECT, advancedMode: true }}
         onUpdateActiveProject={vi.fn()}
       />
@@ -643,7 +746,7 @@ describe("ContentGrid", () => {
         servants={GRAND_SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{ ...PROJECT, advancedMode: true, grandClass: "berserker" }}
         onUpdateActiveProject={vi.fn()}
       />
@@ -675,7 +778,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={PROJECT}
         onUpdateActiveProject={vi.fn()}
       />
@@ -697,7 +800,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={projectWithSupport}
         onUpdateActiveProject={vi.fn()}
       />
@@ -715,7 +818,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={PROJECT}
         onUpdateActiveProject={onUpdateActiveProject}
       />
@@ -738,16 +841,35 @@ describe("ContentGrid", () => {
     await user.click(screen.getByRole("button", { name: "确认" }));
     await user.click(screen.getByRole("button", { name: "应用并关闭" }));
 
-    expect(onUpdateActiveProject).toHaveBeenCalledWith(
-      expect.objectContaining({
-        supportServantLevelMin: 120,
-        supportStarMapScoreMin: 40,
-        supportGrandStarMapScoreMin: null,
-        supportNoblePhantasmLevelMin: 2,
-        supportSkillLevelMins: [10, null, null],
-        supportAppendSkillLevelMins: [null, null, null, null, null],
-      })
+    expect(onUpdateActiveProject).toHaveBeenCalledWith({
+      supportServantLevelMin: 120,
+      supportStarMapScoreMin: 40,
+      supportNoblePhantasmLevelMin: 2,
+      supportSkillLevelMins: [10, null, null],
+    });
+  });
+
+  it("explicitly clears previously saved filters without changing grand mode", async () => {
+    const user = userEvent.setup();
+    const onUpdateActiveProject = vi.fn();
+    renderWithTheme(
+      <ContentGrid
+        servants={SERVANTS} craftEssences={CES} slots={buildSlots()} onFormationChange={vi.fn()}
+        activeProject={{
+          ...PROJECT, supportGrandMode: true, supportServantLevelMin: 120, supportGrandStarMapScoreMin: 16,
+          supportSkillLevelMins: [10, 8, null], supportAppendSkillLevelMins: [null, 5, null, null, 10],
+        }}
+        onUpdateActiveProject={onUpdateActiveProject}
+      />
     );
+    await user.click(screen.getByLabelText("编辑助战筛选设置"));
+    await user.click(screen.getByRole("button", { name: "清空配置" }));
+    await user.click(screen.getByRole("button", { name: "应用并关闭" }));
+    expect(onUpdateActiveProject).toHaveBeenCalledWith({
+      supportServantLevelMin: null, supportStarMapScoreMin: null,
+      supportGrandStarMapScoreMin: null, supportNoblePhantasmLevelMin: null,
+      supportSkillLevelMins: [null, null, null], supportAppendSkillLevelMins: [null, null, null, null, null],
+    });
   });
 
   it("shows and persists both score thresholds for grand support", async () => {
@@ -758,7 +880,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{ ...PROJECT, supportGrandMode: true }}
         onUpdateActiveProject={onUpdateActiveProject}
       />
@@ -784,7 +906,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{
           ...PROJECT,
           supportNoblePhantasmLevelMin: 2,
@@ -812,7 +934,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{
           ...PROJECT,
           supportGrandMode: true,
@@ -835,7 +957,7 @@ describe("ContentGrid", () => {
 
   it.each([false, true])("shows grand score filters only while grand mode is %s", (grandMode) => {
     renderWithTheme(<ContentGrid servants={SERVANTS} craftEssences={CES} slots={buildSlots()}
-      onSlotsChange={vi.fn()} activeProject={{ ...PROJECT, supportGrandMode: grandMode, supportGrandStarMapScoreMin: 16 }}
+      onFormationChange={vi.fn()} activeProject={{ ...PROJECT, supportGrandMode: grandMode, supportGrandStarMapScoreMin: 16 }}
       onUpdateActiveProject={vi.fn()} />);
     if (grandMode) {
       expect(screen.getByLabelText("冠位至少 16")).toBeInTheDocument();
@@ -855,7 +977,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={PROJECT}
         onUpdateActiveProject={onUpdateActiveProject}
       />
@@ -866,7 +988,6 @@ describe("ContentGrid", () => {
     expect(onUpdateActiveProject).toHaveBeenCalledWith(
       expect.objectContaining({
         supportGrandMode: true,
-        supportGrandCraftEssenceIds: [null, null, null],
       })
     );
   });
@@ -879,7 +1000,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{
           ...PROJECT,
           supportServantId: ALTRIA_CASTER.id,
@@ -920,7 +1041,7 @@ describe("ContentGrid", () => {
     slots[0] = { ...slots[0], servant: MASH, craftEssence: CES[0] };
     const grid = (enabled: boolean) => <ContentGrid
       servants={SERVANTS} craftEssences={CES} slots={slots}
-      onSlotsChange={vi.fn()} onUpdateActiveProject={vi.fn()} onUpdateOwnedGrandSlot={onUpdateOwnedGrandSlot}
+      onFormationChange={vi.fn()} onUpdateActiveProject={vi.fn()} onUpdateOwnedGrandSlot={onUpdateOwnedGrandSlot}
       activeProject={{ ...PROJECT, slots: PROJECT.slots.map((slot, index) => index === 0 ? {
         ...slot, servantId: MASH.id, ownedGrandMode: enabled,
         ownedGrandBondCraftEssenceId: 2, ownedGrandCraftEssenceId: 1,
@@ -947,11 +1068,11 @@ describe("ContentGrid", () => {
   it("selects and clears owned Grand CEs independently without support filters or alternatives", async () => {
     const user = userEvent.setup();
     const onUpdateOwnedGrandSlot = vi.fn().mockResolvedValue(undefined);
-    const onSlotsChange = vi.fn();
+    const onFormationChange = vi.fn();
     const slots = buildSlots();
     slots[0] = { ...slots[0], servant: MASH, craftEssence: CES[0] };
     const { container } = renderWithTheme(<ContentGrid
-      servants={SERVANTS} craftEssences={CES} slots={slots} onSlotsChange={onSlotsChange}
+      servants={SERVANTS} craftEssences={CES} slots={slots} onFormationChange={onFormationChange}
       onUpdateActiveProject={vi.fn()} onUpdateOwnedGrandSlot={onUpdateOwnedGrandSlot}
       activeProject={{ ...PROJECT, supportServantId: ALTRIA_CASTER.id, slots: PROJECT.slots.map((slot, index) =>
         index === 0 ? { ...slot, servantId: MASH.id, ownedGrandMode: true, ownedGrandCraftEssenceId: 1 } : slot,
@@ -982,7 +1103,7 @@ describe("ContentGrid", () => {
     await user.click(owned.getByLabelText("普通礼装：Kaleidoscope"));
     dialog = screen.getByRole("dialog", { name: "选择礼装" });
     await user.click(within(dialog).getByText("Black Grail"));
-    expect(onSlotsChange.mock.lastCall?.[0][0]).toMatchObject({ craftEssence: CES[1], craftEssences: [CES[1]] });
+    expect(onFormationChange).toHaveBeenCalledWith({ type: "setCraftEssences", slotId: "slot-0", craftEssenceIds: [CES[1].id] });
     expect(onUpdateOwnedGrandSlot).toHaveBeenCalledTimes(3);
   });
 
@@ -1003,7 +1124,7 @@ describe("ContentGrid", () => {
     ];
     const grid = (catalog: CraftEssence[]) => <ContentGrid
       servants={[ALTRIA_SABER]} craftEssences={catalog} slots={slots}
-      onSlotsChange={vi.fn()} onUpdateActiveProject={vi.fn()}
+      onFormationChange={vi.fn()} onUpdateActiveProject={vi.fn()}
       onUpdateOwnedGrandSlot={onUpdateOwnedGrandSlot} activeProject={project}
     />;
     const { container, rerender } = renderWithTheme(grid(regionalCatalog));
@@ -1030,7 +1151,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{
           ...PROJECT,
           supportGrandMode: true,
@@ -1059,7 +1180,7 @@ describe("ContentGrid", () => {
   it("requires a pinned servant before offering a grand second-slot CE", async () => {
     const user = userEvent.setup();
     renderWithTheme(<ContentGrid servants={SERVANTS} craftEssences={CES} slots={buildSlots()}
-      onSlotsChange={vi.fn()} activeProject={{ ...PROJECT, supportGrandMode: true }}
+      onFormationChange={vi.fn()} activeProject={{ ...PROJECT, supportGrandMode: true }}
       onUpdateActiveProject={vi.fn()} />);
     await user.click(screen.getByLabelText("选择冠位礼装 2"));
     expect(screen.getByText("请先选择冠位从者")).toBeInTheDocument();
@@ -1080,7 +1201,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{
           ...PROJECT,
           supportGrandMode: true,
@@ -1114,7 +1235,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{
           ...PROJECT,
           supportSkillLevelMins: [null, null, 5],
@@ -1143,7 +1264,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{
           ...PROJECT,
           supportNoblePhantasmLevelMin: 5,
@@ -1170,7 +1291,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{
           ...PROJECT,
           supportNoblePhantasmLevelMin: 4,
@@ -1193,7 +1314,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{
           ...PROJECT,
           supportSkillLevelMins: [5, null, null],
@@ -1219,7 +1340,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{
           ...PROJECT,
           supportNoblePhantasmLevelMin: 3,
@@ -1247,7 +1368,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={buildSlots()}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={{
           ...PROJECT,
           supportNoblePhantasmLevelMin: 3,
@@ -1275,7 +1396,7 @@ describe("ContentGrid", () => {
     const user = userEvent.setup();
     const onUpdateActiveProject = vi.fn();
     renderWithTheme(<ContentGrid servants={SERVANTS} craftEssences={CES} slots={buildSlots()}
-      onSlotsChange={vi.fn()} activeProject={PROJECT} onUpdateActiveProject={onUpdateActiveProject} />);
+      onFormationChange={vi.fn()} activeProject={PROJECT} onUpdateActiveProject={onUpdateActiveProject} />);
     await user.click(screen.getByRole("button", { name: "助战筛选设置" }));
     await user.type(screen.getByRole("spinbutton", { name: "从者等级" }), "120");
     await user.click(screen.getByRole("button", { name: "配置助战礼装" }));
@@ -1303,7 +1424,7 @@ describe("ContentGrid", () => {
         servants={SERVANTS}
         craftEssences={CES}
         slots={slots}
-        onSlotsChange={vi.fn()}
+        onFormationChange={vi.fn()}
         activeProject={PROJECT}
         onUpdateActiveProject={vi.fn()}
       />

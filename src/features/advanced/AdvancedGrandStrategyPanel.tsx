@@ -46,6 +46,7 @@ import {
 } from "./advancedCommandModel";
 import {
   partyMembersToServants,
+  resolveMemberRefIndex,
   type PartyMember,
 } from "../team/partyServants";
 import type {
@@ -67,6 +68,13 @@ function ruleCardLabel(slot: GrandCardRuleSlotConfig, servant: Servant | null, s
   return `第 ${slotIndex + 1} 张，${servantText}，${kindText}，${colorText}`;
 }
 
+function ruleMemberIndex(slot: GrandCardRuleSlotConfig, members: PartyMember[]): number {
+  if (slot.grandServant) return -1;
+  // A formation edit records the original slot, but this lineup includes Order Change.
+  if (slot.memberId != null) return members.findIndex(member => member.memberId === slot.memberId);
+  return slot.slotIndex ?? resolveMemberRefIndex(members, null, null, slot.servantId, slot.isSupport) ?? -1;
+}
+
 function GrandRuleCardButton({
   slot,
   slotIndex,
@@ -82,14 +90,8 @@ function GrandRuleCardButton({
   isEditing: boolean;
   onClick: () => void;
 }) {
-  const partyLineup = partyMembersToServants(partyMembers);
-  const memberIndex =
-    slot.slotIndex != null
-      ? slot.slotIndex
-      : slot.servantId == null
-        ? -1
-        : partyLineup.findIndex((servant) => servant?.id === slot.servantId);
-  const member = memberIndex >= 0 ? partyMembers[memberIndex] : null;
+  const memberIndex = ruleMemberIndex(slot, partyMembers);
+  const member = partyMembers[memberIndex];
   const servant = member?.servant ?? null;
   const usesGrandServant = slot.grandServant === true;
   const color = slot.kind === "np" && servant?.noblePhantasmCard ? servant.noblePhantasmCard : slot.color;

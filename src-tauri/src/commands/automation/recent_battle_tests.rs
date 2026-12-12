@@ -139,7 +139,11 @@ fn recent_battle_skips_rejected_failed_and_cancelled_starts_and_tolerates_io_fai
     let config = RunConfig::from_project(&project);
     assert!(prepare_battle_start(
         root.path(),
-        BattleStart::Desktop(config.clone()),
+        BattleStart::Desktop {
+            project_id: config.project_id.clone(),
+            overrides: Default::default(),
+            workflow: DesktopWorkflow::Battle,
+        },
         Default::default()
     )
     .is_err());
@@ -185,17 +189,16 @@ fn recent_battle_shares_one_account_history_across_all_battle_entries() {
     let profile = tempfile::tempdir().unwrap();
     let root = profile.path();
     let path = root.join("app_ui_settings.json");
-    let projects = ["普通", "戴冠", "强化", "幕间", "MCP"]
+    let mut projects = ["普通", "戴冠", "强化", "幕间", "MCP"]
         .map(|name| new_project(name.into(), name == "戴冠", GrandClass::Saber));
-    write_projects_to_path(&root.join("projects.json"), &projects).unwrap();
     let settings = Mutex::new(AppUiSettings::default());
     let all = || RankUpQuestStartRequest {
         mode: RankUpQuestMode::All,
         capture_id: None,
         candidate_id: None,
     };
-    let mut grand = RunConfig::from_project(&projects[1]);
-    grand.grand_servants.push(GrandServantConfig {
+    projects[1].slots[0].servant_id = Some(1);
+    projects[1].grand_servants.push(GrandServantConfig {
         member_id: None,
         slot_index: 0,
         servant_id: Some(1),
@@ -205,21 +208,24 @@ fn recent_battle_shares_one_account_history_across_all_battle_entries() {
         role: Some("main".into()),
         lancer_role: None,
     });
-    let mut rank = RunConfig::from_project(&projects[2]);
-    apply_rank_up_quest_workflow(&mut rank, all(), &Default::default(), Server::Cn).unwrap();
-    let mut interlude = RunConfig::from_project(&projects[3]);
-    crate::commands::interlude::apply_interlude_workflow(
-        &mut interlude,
+    write_projects_to_path(&root.join("projects.json"), &projects).unwrap();
+    let rank = resolve_rank_up_quest_workflow(all(), &Default::default(), Server::Cn).unwrap();
+    let interlude = crate::commands::interlude::resolve_interlude_workflow(
         all(),
         &Default::default(),
         Server::Jp,
     )
     .unwrap();
+    let desktop = |index: usize, workflow| BattleStart::Desktop {
+        project_id: projects[index].id.clone(),
+        overrides: Default::default(),
+        workflow,
+    };
     for start in [
-        BattleStart::Desktop(RunConfig::from_project(&projects[0])),
-        BattleStart::Desktop(grand),
-        BattleStart::Desktop(rank),
-        BattleStart::Desktop(interlude),
+        desktop(0, DesktopWorkflow::Battle),
+        desktop(1, DesktopWorkflow::Battle),
+        desktop(2, DesktopWorkflow::RankUpQuest(rank)),
+        desktop(3, DesktopWorkflow::Interlude(interlude)),
         BattleStart::Mcp {
             project_id: projects[4].id.clone(),
         },

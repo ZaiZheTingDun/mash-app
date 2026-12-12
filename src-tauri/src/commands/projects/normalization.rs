@@ -56,9 +56,12 @@ pub(crate) fn normalize_project(mut project: Project) -> Project {
     };
     project.repeat_mission = !matches!(repeat_mode, ProjectRepeatMode::Single);
     project.repeat_mode = Some(repeat_mode);
-    if !matches!(project.repeat_mode, Some(ProjectRepeatMode::Count)) {
-        project.repeat_count = None;
-    }
+    project.repeat_count = if matches!(project.repeat_mode, Some(ProjectRepeatMode::Count)) {
+        crate::runner::positive_run_count(project.repeat_count)
+    } else {
+        None
+    };
+    project.ap_recovery_limits = project.ap_recovery_limits.normalized();
     project.support_star_map_score_min = project
         .support_star_map_score_min
         .map(|score| score.min(62));
@@ -114,29 +117,20 @@ fn normalize_grand_card_rule_slots(project: &mut Project) {
                 slot.slot_index = None;
                 continue;
             }
+            // A stable member keeps its rule after replacement. Only legacy
+            // rules without a resolvable member need position/servant hints.
             let valid_slot = slot
                 .member_id
-                .as_deref()
-                .and_then(|member_id| {
-                    slots
-                        .iter()
-                        .enumerate()
-                        .find(|(_, project_slot)| project_slot.id == member_id)
-                        .map(|(index, project_slot)| (index as u32, project_slot))
-                })
+                .as_ref()
+                .and_then(|id| slots.iter().position(|candidate| candidate.id == *id))
+                .map(|index| index as u32)
                 .or_else(|| {
-                    slot.slot_index.and_then(|index| {
-                        slots
-                            .get(index as usize)
-                            .map(|project_slot| (index, project_slot))
-                    })
-                })
-                .and_then(|(index, project_slot)| {
-                    let (_member_id, actual_id, is_support) =
+                    let index = slot.slot_index?;
+                    let project_slot = slots.get(index as usize)?;
+                    let (_, actual_id, is_support) =
                         slot_member_metadata(project_slot, support_servant_id);
-                    (is_support == slot.is_support
-                        && actual_id.is_some()
-                        && actual_id == slot.servant_id)
+                    (slot.servant_id.is_none()
+                        || (is_support == slot.is_support && actual_id == slot.servant_id))
                         .then_some(index)
                 });
             let resolved_slot = valid_slot.or_else(|| {

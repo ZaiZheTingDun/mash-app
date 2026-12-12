@@ -4,7 +4,7 @@ use crate::commands::settings::AdbDeviceSettings;
 use crate::device_operation::DeviceOperationCoordinator;
 use crate::paths::profile_data_dir;
 use crate::profiles::shared_resources::ProfileWork;
-use crate::runner::{RankUpQuestMode, RankUpQuestStartRequest, RankUpQuestTarget, RunConfig};
+use crate::runner::{RankUpQuestMode, RankUpQuestStartRequest, RankUpQuestTarget};
 use crate::screen::{RankUpQuestRow, Screen};
 use crate::server::Server;
 use std::fs;
@@ -131,22 +131,6 @@ pub(crate) fn resolve_rank_up_quest_workflow(
             ))
         }
     }
-}
-
-pub(crate) fn apply_rank_up_quest_workflow(
-    config: &mut RunConfig,
-    request: RankUpQuestStartRequest,
-    capture_state: &RankUpQuestCaptureState,
-    server: Server,
-) -> Result<(), String> {
-    config.repeat_mission = false;
-    config.max_mission_runs = None;
-    config.rank_up_quest = Some(resolve_rank_up_quest_workflow(
-        request,
-        capture_state,
-        server,
-    )?);
-    Ok(())
 }
 
 #[cfg(test)]

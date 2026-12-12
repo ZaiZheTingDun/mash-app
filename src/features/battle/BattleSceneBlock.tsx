@@ -6,9 +6,9 @@ import { useCommandSpellSkillIcons, type CommandSpellSkillIcons } from "./useCom
 import { CommandSpellChoice } from "../../components/common/CommandSpellChoice";
 import { SimplePreparationPanel } from "./SimplePreparationPanel";
 import { collectPreparationSkillUsage, type PreparationSkillUsage } from "./preparationSkillUsage";
-import { makePreparationAction, makeOrderChangeAction, startPreparationSkill, selectPreparationSkillOption, type PreparationResult } from "./preparationActions";
+import { usePreparationEditor } from "./usePreparationEditor";
 import type { MysticCodeGender, SkillEditorLayout } from "../../types/appUiSettings";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import type React from "react";
 import { Text } from "@radix-ui/themes";
 import { Cross2Icon } from "@radix-ui/react-icons";
@@ -34,7 +34,6 @@ import { CriticalStrategyEditor } from "./CriticalStrategyEditor";
 import { GrandCardStrategyPanel } from "../advanced/AdvancedGrandStrategyPanel";
 import {
   deriveMembersAfterAttackCards,
-  deriveMembersAfterPreparationActions,
   memberRefAt,
   partyMembersToServants,
   resolveMemberRefIndex,
@@ -55,9 +54,7 @@ import {
   type AttackSource,
   type EnemyTarget,
   type PartySlot,
-  preparationEditDraft,
   preparationDraftTitle,
-  type PrepDraft,
   type PrepSource,
 } from "./battleSceneModel";
 import type {
@@ -486,26 +483,16 @@ export function BattleSceneBlock({
   step,
   onChange,
 }: BattleSceneBlockProps) {
-  const preparationDraftRef = useRef<HTMLDivElement>(null);
-  const [editingPrepIndex, setEditingPrepIndex] = useState<number | null>(null);
-  const [prepDraft, setPrepDraft] = useState<PrepDraft | null>(null);
   const [attackDraft, setAttackDraft] = useState<AttackDraft | null>(null);
-  const hasDraft = Boolean(prepDraft || attackDraft);
   useEffect(() => {
-    if (!hasDraft) return;
+    if (!attackDraft) return;
+    document.querySelector(".command-content .command-attack-draft")?.scrollIntoView({ block: "nearest" });
     const cancel = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setPrepDraft(null);
-      setEditingPrepIndex(null);
-      setAttackDraft(null);
+      if (event.key === "Escape") setAttackDraft(null);
     };
     document.addEventListener("keydown", cancel);
     return () => document.removeEventListener("keydown", cancel);
-  }, [hasDraft]);
-  useEffect(() => {
-    const draft = prepDraft ? preparationDraftRef.current : attackDraft ? document.querySelector(".command-content .command-attack-draft") : null;
-    draft?.scrollIntoView({ block: "nearest" });
-  }, [prepDraft, attackDraft, editingPrepIndex]);
+  }, [attackDraft]);
   const initialPartyMembers = useMemo(
     () => partyMembers ?? toPartyMembers(partyServants),
     [partyMembers, partyServants]
@@ -539,28 +526,22 @@ export function BattleSceneBlock({
       scene.servantActions,
     ]
   );
-  const preparationActionLineups = useMemo(() => {
-    const lineups: PartyMember[][] = [];
-    let lineup = initialPartyMembers;
-    for (const action of preparationActions) {
-      lineups.push(lineup);
-      lineup = deriveMembersAfterPreparationActions(lineup, [action]);
-    }
-    return lineups;
-  }, [initialPartyMembers, preparationActions]);
-  const currentPartyMembers = useMemo(
-    () => deriveMembersAfterPreparationActions(initialPartyMembers, preparationActions),
-    [initialPartyMembers, preparationActions]
+  const prep = usePreparationEditor(
+    preparationActions,
+    { members: initialPartyMembers, mysticCode, disableAutoSkillTargetRecognition, skillTargetStatus, skillSelection },
+    next => onChange(emptyLegacyFields({ ...scene, preparationActions: next })),
   );
+  const {
+    scrollToDraft: prepDraftRef,
+    draft: prepDraft,
+    setDraft: setPrepDraft,
+    draftMembers: draftPartyMembers,
+    currentMembers: currentPartyMembers,
+  } = prep;
   const usedSkills = useMemo(
     () => collectPreparationSkillUsage(initialPartyMembers, preparationActions, previousSkillUsage),
     [initialPartyMembers, preparationActions, previousSkillUsage]
   );
-  const draftPartyMembers = editingPrepIndex == null ? currentPartyMembers : preparationActionLineups[editingPrepIndex] ?? initialPartyMembers;
-  const commitPrep = (action: PreparationAction) => {
-    updatePreparationActions(editingPrepIndex == null ? [...preparationActions, action] : preparationActions.map((existing,index) => index === editingPrepIndex ? {...action,id:existing.id} : existing));
-    setPrepDraft(null); setEditingPrepIndex(null);
-  };
   const attackPriority = useMemo(
     () => normalizeAttackPriority(scene.attackPriority ?? []),
     [scene.attackPriority]
@@ -579,10 +560,6 @@ export function BattleSceneBlock({
     () => deriveMembersAfterAttackCards(currentPartyMembers, attackPriority),
     [attackPriority, currentPartyMembers]
   );
-  const updatePreparationActions = (next: PreparationAction[]) => {
-    onChange(emptyLegacyFields({ ...scene, preparationActions: next }));
-  };
-
   const updateAttackPriority = (next: AttackCard[]) => {
     onChange(emptyLegacyFields({ ...scene, attackPriority: next }));
   };
@@ -594,25 +571,6 @@ export function BattleSceneBlock({
 
   const updateEnemyTarget = (enemyTarget: EnemyTarget | null) => {
     onChange(emptyLegacyFields({ ...scene, enemyTarget }));
-  };
-
-  const preparationContext = { members: draftPartyMembers, mysticCode, disableAutoSkillTargetRecognition, skillTargetStatus, skillSelection };
-  const applyPreparationResult = (result: PreparationResult) => {
-    if (result.type === "action") commitPrep(result.action);
-    else setPrepDraft(result.draft);
-  };
-  const finishPrepAction = (draft: Extract<PrepDraft, { step: "target" }>, target: string | null) => {
-    commitPrep(makePreparationAction(draft, target, draftPartyMembers));
-  };
-  const selectPrepSkill = (source: PrepSource, skill: string) => {
-    applyPreparationResult(startPreparationSkill(preparationContext, source, skill));
-  };
-  const finishSkillSelection = (draft: Extract<PrepDraft, { step: "skillSelection" }>, option: { index: number; label: string }) => {
-    applyPreparationResult(selectPreparationSkillOption(preparationContext, draft, option));
-  };
-  const finishOrderChangeAction = (draft: Extract<PrepDraft, { step: "orderChange" }>, back: PartySlot) => {
-    const action = makeOrderChangeAction(draft, back, draftPartyMembers);
-    if (action) commitPrep(action);
   };
 
   const finishAttackAction = (source: AttackSource, option: string, commandCodeId: number | null) => {
@@ -658,8 +616,8 @@ export function BattleSceneBlock({
   );
 
   const preparationDraftEditor = (
-    <div ref={preparationDraftRef} className={`battle-add-row${prepDraft ? " command-inline-draft" : ""}`}>
-      {prepDraft && <CommandDraftHeading title={preparationDraftTitle(prepDraft, editingPrepIndex != null)} hint={prepDraft.step === "source" ? "选择前排从者或御主礼装" : prepDraft.step === "option" ? "选择技能" : prepDraft.step === "target" ? "选择目标" : prepDraft.step === "orderChange" ? "从前排和后排各选择一名从者" : "选择技能选项"} onReselect={prepDraft.step === "option" && prepDraft.source !== "commandSpell" ? () => setPrepDraft({ step: "source" }) : undefined} onCancel={() => {setPrepDraft(null);setEditingPrepIndex(null);}} />}
+    <div ref={prepDraftRef} className={`battle-add-row${prepDraft ? " command-inline-draft" : ""}`}>
+      {prepDraft && <CommandDraftHeading title={preparationDraftTitle(prepDraft, prep.actionId != null)} {...prep.heading} />}
       {!prepDraft ? (
         skillEditorLayout === "simple" ? null : <div className="command-entry-actions">
           <AddRowTrigger iconSize={16} transparentIconBackground onClick={() => setPrepDraft({ step: "source" })}>添加技能指令</AddRowTrigger>
@@ -727,7 +685,7 @@ export function BattleSceneBlock({
                   }
                   skillIcons={skillIcons}
                   entries={prepDraft.source === "equipment" ? mysticSkillEntries : undefined}
-                  onSelect={(skill) => selectPrepSkill(prepDraft.source, skill)}
+                  onSelect={(skill) => prep.selectSkill(prepDraft.source, skill)}
                 />
               )}
           </div>
@@ -740,7 +698,7 @@ export function BattleSceneBlock({
                 type="button"
                 key={option.index}
                 className="battle-option-btn"
-                onClick={() => finishSkillSelection(prepDraft, option)}
+                onClick={() => prep.finishSkillSelection(prepDraft, option)}
               >
                 {option.label}
               </button>
@@ -753,13 +711,13 @@ export function BattleSceneBlock({
             <EnemyTargetButtons
               ariaLabel="选择敌方目标"
               onChange={(target) => {
-                if (target) finishPrepAction(prepDraft, target);
+                if (target) prep.finishTarget(prepDraft, target);
               }}
             />
           ) : <>
             <SkillTargetChoices
               allowNoTarget={prepDraft.allowNoTarget !== false}
-              onNoTarget={() => finishPrepAction(prepDraft, null)}
+              onNoTarget={() => prep.finishTarget(prepDraft, null)}
               onOrderChange={
                 prepDraft.source === "equipment" &&
                 (disableAutoSkillTargetRecognition ||
@@ -783,7 +741,7 @@ export function BattleSceneBlock({
                     index={index}
                     faceSrc={servant ? faces[servant.variantKey] : null}
                     isSupport={member.isSupport}
-                    onClick={() => finishPrepAction(prepDraft, `servant_${index + 1}`)}
+                    onClick={() => prep.finishTarget(prepDraft, `servant_${index + 1}`)}
                   />
                 );
               })}
@@ -819,7 +777,7 @@ export function BattleSceneBlock({
                   if (needsFront) {
                     setPrepDraft({ ...prepDraft, front: slot });
                   } else {
-                    finishOrderChangeAction(prepDraft, slot);
+                    prep.finishOrderChange(prepDraft, slot);
                   }
                 }}
               />
@@ -836,35 +794,31 @@ export function BattleSceneBlock({
   return (
     <div className="battle-scene-editor">
       {(step == null || step === "prep") && <section className="battle-phase">
-        <SimplePreparationPanel usedSkills={usedSkills} actionCount={preparationActions.length} enabled={skillEditorLayout === "simple"} members={currentPartyMembers} faces={faces} skillIcons={skillIcons} mysticCode={mysticCode} gender={mysticCodeGender} disableAutoSkillTargetRecognition={disableAutoSkillTargetRecognition} skillTargetStatus={skillTargetStatus} skillSelection={skillSelection} isSkillLoading={servant => skillTargetStatus.isLoading(servant) || skillSelection.isLoading(servant)} disabled={prepDraft != null} onAction={commitPrep}>
+        <SimplePreparationPanel usedSkills={usedSkills} actionCount={preparationActions.length} enabled={skillEditorLayout === "simple"} members={currentPartyMembers} faces={faces} skillIcons={skillIcons} mysticCode={mysticCode} gender={mysticCodeGender} disableAutoSkillTargetRecognition={disableAutoSkillTargetRecognition} skillTargetStatus={skillTargetStatus} skillSelection={skillSelection} isSkillLoading={servant => skillTargetStatus.isLoading(servant) || skillSelection.isLoading(servant)} disabled={prepDraft != null} onAction={prep.commit}>
         <div className="battle-action-list">
           {preparationActions.map((action, index) => (
             <Fragment key={action.id}>
             <div className="battle-action-row committed">
               <ActionDeleteButton
                 disabled={prepDraft != null}
-                onClick={() =>
-                  updatePreparationActions(
-                    preparationActions.filter((_, i) => i !== index)
-                  )
-                }
+                onClick={() => prep.remove(index)}
               />
               <ActionRowControls index={index} count={preparationActions.length} disabled={prepDraft != null}
-                onEdit={() => {setEditingPrepIndex(index);setPrepDraft(preparationEditDraft(action));}}
-                onMove={direction => {const next=[...preparationActions];[next[index],next[index+direction]]=[next[index+direction],next[index]];updatePreparationActions(next);}} />
+                onEdit={() => prep.edit(action)}
+                onMove={direction => prep.move(index, direction)} />
               <PreparationActionSummary
                 action={action}
-                partyMembers={preparationActionLineups[index] ?? initialPartyMembers}
+                partyMembers={prep.lineups[index] ?? initialPartyMembers}
                 faces={faces}
                 skillIcons={skillIcons}
                 commandSpellIcons={commandSpellIcons}
                 mysticCode={mysticCode} homeMasterCode={homeMasterCode} mysticCodeGender={mysticCodeGender}
               />
             </div>
-            {editingPrepIndex === index && preparationDraftEditor}
+            {prep.actionId === action.id && preparationDraftEditor}
             </Fragment>
           ))}
-          {editingPrepIndex == null && preparationDraftEditor}
+          {prep.actionId == null && preparationDraftEditor}
         </div>
         </SimplePreparationPanel>
       </section>}

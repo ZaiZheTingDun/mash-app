@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button, Flex } from "@radix-ui/themes";
 import { FooterNote } from "../../components/common/FooterNote";
 import { PageHeader } from "../../components/common/PageHeader";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
-import { invoke, listen } from "../../tauri";
+import { invoke } from "../../tauri";
+import { usePageTask } from "../status/useWindowTasks";
 import type { LotteryDrawStatus } from "../../types/lotteryDraw";
 import { LotteryDrawPositionDialog } from "./LotteryDrawPositionDialog";
 
@@ -17,42 +18,12 @@ const STATUS_LABELS: Record<LotteryDrawStatus["status"], string> = {
 };
 
 export function LotteryDrawPage({ onBack }: { onBack: () => void }) {
-  const [state, setState] = useState<LotteryDrawStatus | null>(null);
+  const { snapshot: state, readError, refresh, busy: running } = usePageTask("lottery");
   const [pending, setPending] = useState(false);
   const [commandError, setCommandError] = useState("");
-  const [statusError, setStatusError] = useState("");
-  const [statusAttempt, setStatusAttempt] = useState(0);
-
-  useEffect(() => {
-    let active = true;
-    let eventReceived = false;
-    const unlisten = listen<LotteryDrawStatus>("lottery-draw-status", ({ payload }) => {
-      if (!active) return;
-      eventReceived = true;
-      setState(payload);
-      setStatusError("");
-    });
-
-    void unlisten
-      .then(async () => {
-        if (active) return invoke<LotteryDrawStatus>("get_lottery_draw_status");
-      })
-      .then((status) => {
-        if (active && !eventReceived && status) setState(status);
-      })
-      .catch((error: unknown) => {
-        if (active && !eventReceived) setStatusError(`读取抽取状态失败：${String(error)}`);
-      });
-
-    return () => {
-      active = false;
-      void unlisten.then((dispose) => dispose(), () => {});
-    };
-  }, [statusAttempt]);
-
+  const statusError = readError ? `读取抽取状态失败：${readError}` : "";
   const status = state?.status;
   const stopping = status === "stopping";
-  const running = status === "starting" || status === "running" || stopping;
   const error = statusError || commandError || (state?.status === "error" ? state.message : "");
 
   async function handleAction() {
@@ -60,6 +31,7 @@ export function LotteryDrawPage({ onBack }: { onBack: () => void }) {
     setCommandError("");
     try {
       await invoke(running ? "stop_lottery_draw" : "start_lottery_draw");
+      refresh();
     } catch (error) {
       setCommandError(`${running ? "停止" : "启动"}失败：${String(error)}`);
     } finally {
@@ -81,12 +53,8 @@ export function LotteryDrawPage({ onBack }: { onBack: () => void }) {
         <FooterNote className="task-status" role={error ? "alert" : "status"}>
           {error || (status ? STATUS_LABELS[status] : "正在读取抽取状态…")}
         </FooterNote>
-        {statusError ? (
-          <Button variant="soft" onClick={() => {
-            setStatusError("");
-            setStatusAttempt((attempt) => attempt + 1);
-          }}>重新读取</Button>
-        ) : (
+        {statusError && <Button variant="soft" onClick={refresh}>重新读取</Button>}
+        {(!statusError || state) && (
           <Flex gap={{ initial: "2", sm: "5" }} align="end">
             <LotteryDrawPositionDialog />
             <TaskActionButton
