@@ -176,7 +176,7 @@ export function FriendPointSummonPage({
                   onValueChange={(value) => setCraftMode(value as FriendPointSummonOptions["craftMode"])}
                   options={[
                     { value: "qpEfficient", title: "节省 QP 策略", description: "先制作经验包" },
-                    { value: "fast", title: "快速策略", description: "直接使用推荐素材" },
+                    { value: "fast", title: "快速策略", description: "连续制作至素材耗尽" },
                   ]}
                 />
               )}

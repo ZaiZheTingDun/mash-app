@@ -72,6 +72,7 @@ const ORDER_DIRECTION_BUTTON: Point = Point::new(0.9748, 0.1833);
 const RECOMMEND_INIT_BUTTON: Point = Point::new(0.1755, 0.8815);
 const RECOMMEND_AUTO_CONFIG_BUTTON: Point = Point::new(0.6245, 0.733);
 const RECOMMEND_EXECUTE_BUTTON: Point = Point::new(0.8295, 0.8815);
+const RECOMMEND_CLOSE_BUTTON: Point = Point::new(0.641, 0.8815);
 const RECOMMEND_EMPTY_CLOSE_BUTTON: Point = Point::new(0.482, 0.78);
 const RECOMMEND_AUTO_CONFIG_REGION: NormRect = NormRect {
     x: 0.601,
@@ -362,6 +363,7 @@ pub struct CraftEssenceEnhancementRunner {
     enhance_open_attempts: u8,
     awaiting_enhancement_return: bool,
     pending_enhancement_stage: Option<StrategyStage>,
+    pending_exp_overflow: bool,
     enhancement_left_main: bool,
     enhancement_return_waits: u8,
     enhancement_main_return_checks: u8,
@@ -443,6 +445,7 @@ impl CraftEssenceEnhancementRunner {
             enhance_open_attempts: 0,
             awaiting_enhancement_return: false,
             pending_enhancement_stage: None,
+            pending_exp_overflow: false,
             enhancement_left_main: false,
             enhancement_return_waits: 0,
             enhancement_main_return_checks: 0,
@@ -602,7 +605,7 @@ impl CraftEssenceEnhancementRunner {
                     }
                 }
                 Screen::RecommendMaterialEmptyDialog => {
-                    if !self.handle_recommend_material_empty_dialog() {
+                    if !self.handle_recommend_material_empty_dialog()? {
                         return Ok(());
                     }
                 }

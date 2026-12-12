@@ -83,8 +83,32 @@ pub(super) fn stage_after_bomb_selection(mode: CraftEssenceEnhancementMode) -> S
     }
 }
 
-pub(super) fn stage_after_missing_bomb() -> StrategyStage {
-    StrategyStage::SelectBombBase
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BombSearchAction {
+    BuildBase,
+    FinishFast,
+    Other,
+}
+
+pub(super) fn exhausted_bomb_search(
+    mode: CraftEssenceEnhancementMode,
+    stage: StrategyStage,
+) -> BombSearchAction {
+    match (mode, stage) {
+        (_, StrategyStage::SelectBomb) => BombSearchAction::BuildBase,
+        (CraftEssenceEnhancementMode::Fast, StrategyStage::SelectBombBase) => {
+            BombSearchAction::FinishFast
+        }
+        _ => BombSearchAction::Other,
+    }
+}
+
+pub(super) fn fast_cleanup_close_button(screen: Screen) -> Option<super::Point> {
+    match screen {
+        Screen::CraftEssenceSelect { .. } => Some(super::TARGET_LIST_CLOSE_BUTTON),
+        Screen::RecommendMaterialDialog => Some(super::RECOMMEND_CLOSE_BUTTON),
+        _ => None,
+    }
 }
 
 pub(super) fn fast_bomb_is_complete(target: &ReadCraftEssenceMainTargetResult) -> bool {
@@ -227,6 +251,44 @@ pub(super) fn next_packet_stage_after_enhancement(
         }
         _ => None,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FastReturnEvidence {
+    LevelOnly,
+    ExpOverflow,
+    RecheckedSlot(Screen, Screen),
+}
+
+pub(super) const EMPTY_TARGET_MAIN: Screen = Screen::Main {
+    target_selected: false,
+    ready: false,
+};
+
+/// Recheck the locked-card list without assuming the missing target reached 50.
+/// An unreadable level alone cannot settle a feed.
+pub(super) fn advance_completed_fast_bomb(
+    pending: &mut Option<StrategyStage>,
+    evidence: FastReturnEvidence,
+    target: &ReadCraftEssenceMainTargetResult,
+) -> Option<StrategyStage> {
+    if *pending != Some(StrategyStage::FastAutoFeedPending) {
+        return None;
+    }
+    let missing_level = !target.found && target.level.is_none();
+    let can_reselect = match evidence {
+        FastReturnEvidence::ExpOverflow => matches!(target.level_cap, None | Some(50)),
+        FastReturnEvidence::RecheckedSlot(EMPTY_TARGET_MAIN, EMPTY_TARGET_MAIN) => {
+            target.level_cap.is_none()
+        }
+        _ => false,
+    };
+    let reached_cap = target.found && fast_bomb_is_complete(target);
+    if !reached_cap && !(missing_level && can_reselect) {
+        return None;
+    }
+    *pending = None;
+    Some(StrategyStage::SelectBomb)
 }
 
 pub(super) fn complete_pending_enhancement(

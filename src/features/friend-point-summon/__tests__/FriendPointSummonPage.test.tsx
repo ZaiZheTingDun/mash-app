@@ -53,6 +53,7 @@ describe("FriendPointSummonPage", () => {
     fireEvent.change(screen.getByLabelText("召唤批次"), { target: { value: "3" } });
     fireEvent.click(screen.getByLabelText("出售 4 星狗粮"));
     fireEvent.click(screen.getByLabelText("搓丸子"));
+    expect(screen.getByText("连续制作至素材耗尽")).toBeInTheDocument();
     fireEvent.click(screen.getByText("快速策略"));
     fireEvent.click(screen.getByRole("button", { name: "开始" }));
     expect(invoke).toHaveBeenCalledWith("start_friend_point_summon_automation", {

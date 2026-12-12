@@ -253,14 +253,19 @@ impl CraftEssenceEnhancementRunner {
                 );
                 return Ok(true);
             }
+            if strategy == AutoFeedStrategy::FastBomb {
+                return Ok(self.finish_fast_cleanup(
+                    Screen::Main {
+                        target_selected: true,
+                        ready: false,
+                    },
+                    "没有可用的 1 星、2 星未强化素材",
+                ));
+            }
             self.transition(LifecycleEvent::Finished);
             self.emit(
                 "CraftEssenceEnhancement",
-                if strategy == AutoFeedStrategy::FastBomb {
-                    "没有可用的 1 星、2 星未强化素材，快速策略结束"
-                } else {
-                    "一星和二星推荐素材均已耗尽，丸子制作结束"
-                },
+                "一星和二星推荐素材均已耗尽，丸子制作结束",
             );
             return Ok(false);
         }
@@ -294,8 +299,29 @@ impl CraftEssenceEnhancementRunner {
         Ok(true)
     }
 
-    pub(super) fn open_target_select(&mut self, message: &str) -> bool {
-        self.emit("CraftEssenceEnhancement", message);
+    pub(super) fn finish_fast_cleanup(&mut self, screen: Screen, reason: &str) -> bool {
+        if let Some(close) = fast_cleanup_close_button(screen) {
+            self.emit(
+                "CraftEssenceEnhancement",
+                "关闭当前列表或推荐窗口，返回强化主页",
+            );
+            if !self.tap_at("CraftEssenceEnhancement", close) {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(850));
+        }
+        self.transition(LifecycleEvent::Finished);
+        self.emit(
+            "CraftEssenceEnhancement",
+            &format!(
+                "{reason}，快速策略结束（共完成 {} 次强化）",
+                self.completed_enhancements
+            ),
+        );
+        false
+    }
+
+    pub(super) fn reset_target_selection(&mut self) {
         self.target_tapped = false;
         self.target_return_waits = 0;
         self.target_scrolls = 0;
@@ -304,6 +330,11 @@ impl CraftEssenceEnhancementRunner {
         self.target_grid_read_failures = 0;
         self.filter_two_star_enabled = None;
         self.filter_configured = false;
+    }
+
+    pub(super) fn open_target_select(&mut self, message: &str) -> bool {
+        self.emit("CraftEssenceEnhancement", message);
+        self.reset_target_selection();
         if !self.tap_at("CraftEssenceEnhancement", TARGET_RESELECT_BUTTON) {
             return false;
         }
