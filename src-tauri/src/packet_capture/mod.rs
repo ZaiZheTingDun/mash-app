@@ -20,6 +20,7 @@ mod lifecycle;
 mod onboarding;
 mod picture_in_picture;
 mod response;
+mod setup_error;
 mod stop;
 mod target;
 mod version;
@@ -30,6 +31,7 @@ pub(crate) use history::{AutofillSource, CaptureHistoryState, CaptureRecord, His
 pub(crate) use import::{CaptureImportPreview, CaptureImportResult, CaptureImports};
 pub(crate) use lifecycle::{stop_task, StopIntent};
 pub(crate) use response::{ResponseStatus, ResponseStore};
+use setup_error::SetupError;
 pub(crate) use target::{CaptureAppList, CaptureClientContext, CaptureTargetStore};
 #[cfg(test)]
 mod root_tests;
@@ -69,6 +71,7 @@ pub(crate) fn install(
         &mut |_, _| {},
         cancellation,
     )
+    .map_err(SetupError::into_message)
 }
 
 /// Keep the same device selected across both preparation steps.
@@ -100,7 +103,7 @@ fn setup_controlled_using(
 ) -> Result<CaptureConfiguration, String> {
     cancellation.check()?;
     log(LogLevel::Info, "开始抓包环境配置");
-    let result: Result<CaptureConfiguration, String> = (|| {
+    let result: Result<CaptureConfiguration, SetupError> = (|| {
         let installed = install_with_log_using(server, package, selected, run, log, cancellation)?;
         cancellation.check()?;
         log(
@@ -118,7 +121,7 @@ fn setup_controlled_using(
             run,
             cancellation,
         )
-        .map_err(|error| format!("证书已安装，环境配置未完成：{error}"))?;
+        .map_err(|error| error.with_context("证书已安装，环境配置未完成"))?;
         for warning in &configured.warnings {
             log(LogLevel::Warn, warning);
         }
@@ -131,16 +134,12 @@ fn setup_controlled_using(
     if cancellation.is_cancelled() {
         // Cancellation must not hide a failed rollback; preserve its backup path
         // in the operation log even though this request's result is superseded.
-        if let Err(error) = &result {
-            if error.contains("未能确认回滚") {
-                log(
-                    LogLevel::Warn,
-                    &format!("停止环境配置时回滚未完成：{error}"),
-                );
-            }
+        if let Some(warning) = result.as_ref().err().and_then(SetupError::stop_warning) {
+            log(LogLevel::Warn, &warning);
         }
         return Err("环境配置已停止".into());
     }
+    let result = result.map_err(SetupError::into_message);
     match &result {
         Ok(configured) => log(LogLevel::Info, &configured.message),
         Err(error) => log(LogLevel::Warn, &format!("抓包环境配置失败：{error}")),
@@ -286,6 +285,7 @@ fn install_using(
         &mut |_, _| {},
         &OperationCancellation::default(),
     )
+    .map_err(SetupError::into_message)
 }
 
 fn install_with_log_using(
@@ -295,7 +295,7 @@ fn install_with_log_using(
     run: &mut AdbCommand<'_>,
     log: &mut dyn FnMut(LogLevel, &str),
     cancellation: &OperationCancellation,
-) -> Result<CertificateInstallation, String> {
+) -> Result<CertificateInstallation, SetupError> {
     if !target::matches_server(server, package) {
         return Err("客户端包名与服务器不匹配".into());
     }
@@ -344,8 +344,7 @@ fn install_with_log_using(
     .replace("__SOURCE_SHA256__", &cert.source_sha256)
     .replace("__SUBJECT_HASH__", &cert.subject_hash)
     .replace("__SESSION_ID__", &uuid::Uuid::new_v4().simple().to_string());
-    let result =
-        shell(&root_shell(root, &script)).map_err(|error| format!("安装系统证书失败：{error}"))?;
+    let result = shell(&root_shell(root, &script)).map_err(SetupError::certificate_script)?;
     let result = String::from_utf8_lossy(&result);
     let already_installed = match result.trim() {
         "MASH_CA_ALREADY_INSTALLED" => true,
