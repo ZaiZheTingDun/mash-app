@@ -64,9 +64,6 @@ impl Runner {
                     let action_label =
                         servant_skill_failure_label(servant.as_deref(), *servant_id, skill_index);
                     let target_pos = skill_target_position(target.as_deref());
-                    let expectation =
-                        skill_post_tap_expectation(skill_selection.as_ref(), target_pos, false);
-
                     self.emit_action(
                         "从者技能",
                         ActionLogMeta::ServantSkill {
@@ -75,107 +72,16 @@ impl Runner {
                             target_servant_id: *target_servant_id,
                         },
                     );
-                    let mut triggered = false;
-                    let mut skipped = false;
-                    for attempt in 0..=1 {
-                        if attempt > 0 {
-                            self.emit_warn("Battle", "技能点击未确认生效，重试一次");
-                        }
-                        self.emit_skill_tap_debug("点击从者技能", pos);
-                        if !self.tap_at("Battle", pos) {
-                            return Ok(self.fail_skill_execution(&action_label, "点击技能按钮失败"));
-                        }
-                        battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_TAP_DELAY));
-                        let Some(outcome) =
-                            self.handle_skill_post_tap(&action_label, expectation)?
-                        else {
-                            if attempt == 0 && self.config.verify_skill_activation {
-                                continue;
-                            }
-                            return Ok(self.fail_skill_execution(
-                                &action_label,
-                                SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
-                            ));
-                        };
-                        if matches!(outcome, SkillPostTapOutcome::AlreadyUsed) {
-                            skipped = true;
-                            triggered = true;
-                            break;
-                        }
-
-                        if let Some(selection) = skill_selection {
-                            if !self.execute_skill_selection(selection, &action_label) {
-                                return Ok(false);
-                            }
-                        }
-
-                        if let Some(target_pos) = target_pos {
-                            self.emit_debug("Battle", "等待目标选择框出现");
-                            if !self.wait_for_element_visible(
-                                "Battle",
-                                SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
-                                SKILL_WAIT_TIMEOUT,
-                                "等待目标选择框出现…",
-                                "等待目标选择框出现超时",
-                            )? {
-                                if attempt == 0 && self.config.verify_skill_activation {
-                                    continue;
-                                }
-                                return Ok(self.fail_skill_execution(
-                                    &action_label,
-                                    "等待目标选择框出现超时",
-                                ));
-                            }
-
-                            self.emit_skill_tap_debug("点击技能目标", target_pos);
-                            if !self.tap_at("Battle", target_pos) {
-                                return Ok(
-                                    self.fail_skill_execution(&action_label, "点击技能目标失败")
-                                );
-                            }
-                            self.emit_debug("Battle", "等待目标选择框关闭");
-                            if !self.wait_for_element_hidden(
-                                "Battle",
-                                SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
-                                SKILL_WAIT_TIMEOUT,
-                                "等待目标选择框关闭…",
-                                "等待目标选择框关闭超时",
-                            )? {
-                                return Ok(self.fail_skill_execution(
-                                    &action_label,
-                                    "等待目标选择框关闭超时",
-                                ));
-                            }
-                        } else if !self.wait_for_skill_activation_start()? {
-                            if attempt == 0 {
-                                continue;
-                            }
-                            return Ok(self.fail_skill_execution(
-                                &action_label,
-                                SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
-                            ));
-                        }
-                        triggered = true;
-                        break;
-                    }
-                    if !triggered {
-                        return Ok(self.fail_skill_execution(
-                            &action_label,
-                            SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
-                        ));
-                    }
-                    if skipped {
-                        continue;
-                    }
-
-                    self.skip_after_skill()?;
-
-                    // Skill animation (cut-in, buff effect, etc.) hides the
-                    // attack button. Wait for it to reappear before firing
-                    // the next skill, otherwise rapid taps land on nothing
-                    // or, worse, on whatever overlay is currently shown.
-                    if !self.wait_for_attack_button("Battle", SKILL_WAIT_TIMEOUT)? {
-                        return Ok(self.fail_skill_execution(&action_label, "等待攻击按钮超时"));
+                    let skill = OrdinarySkill {
+                        actor: SkillActor::Servant,
+                        label: &action_label,
+                        button: pos,
+                        target: target_pos,
+                        selection: skill_selection.as_ref(),
+                    };
+                    let verify = self.config.verify_skill_activation;
+                    if !skill.play(self, verify)? {
+                        return Ok(false);
                     }
                 }
                 Action::Equipment {
@@ -245,101 +151,16 @@ impl Runner {
                             thread::sleep(ORDER_CHANGE_EXTRA_SETTLE)
                         );
                     } else {
-                        let target_pos = skill_target_position(target.as_deref());
-                        let expectation = skill_post_tap_expectation(None, target_pos, false);
-                        let mut triggered = false;
-                        let mut skipped = false;
-                        for attempt in 0..=1 {
-                            if attempt > 0 {
-                                self.emit_warn("Battle", "技能点击未确认生效，重试一次");
-                            }
-                            self.emit_skill_tap_debug("点击御主技能", pos);
-                            if !self.tap_at("Battle", pos) {
-                                return Ok(
-                                    self.fail_skill_execution(&action_label, "点击御主技能失败")
-                                );
-                            }
-                            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_TAP_DELAY));
-                            let Some(outcome) =
-                                self.handle_skill_post_tap(&action_label, expectation)?
-                            else {
-                                if attempt == 0 && self.config.verify_skill_activation {
-                                    continue;
-                                }
-                                return Ok(self.fail_skill_execution(
-                                    &action_label,
-                                    SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
-                                ));
-                            };
-                            if matches!(outcome, SkillPostTapOutcome::AlreadyUsed) {
-                                skipped = true;
-                                triggered = true;
-                                break;
-                            }
-
-                            if let Some(target_pos) = target_pos {
-                                self.emit_debug("Battle", "等待目标选择框出现");
-                                if !self.wait_for_element_visible(
-                                    "Battle",
-                                    SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
-                                    SKILL_WAIT_TIMEOUT,
-                                    "等待目标选择框出现…",
-                                    "等待目标选择框出现超时",
-                                )? {
-                                    if attempt == 0 && self.config.verify_skill_activation {
-                                        continue;
-                                    }
-                                    return Ok(self.fail_skill_execution(
-                                        &action_label,
-                                        "等待目标选择框出现超时",
-                                    ));
-                                }
-
-                                self.emit_skill_tap_debug("点击技能目标", target_pos);
-                                if !self.tap_at("Battle", target_pos) {
-                                    return Ok(self
-                                        .fail_skill_execution(&action_label, "点击技能目标失败"));
-                                }
-                                self.emit_debug("Battle", "等待目标选择框关闭");
-                                if !self.wait_for_element_hidden(
-                                    "Battle",
-                                    SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
-                                    SKILL_WAIT_TIMEOUT,
-                                    "等待目标选择框关闭…",
-                                    "等待目标选择框关闭超时",
-                                )? {
-                                    return Ok(self.fail_skill_execution(
-                                        &action_label,
-                                        "等待目标选择框关闭超时",
-                                    ));
-                                }
-                            } else if !self.wait_for_skill_activation_start()? {
-                                if attempt == 0 {
-                                    continue;
-                                }
-                                return Ok(self.fail_skill_execution(
-                                    &action_label,
-                                    SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
-                                ));
-                            }
-                            triggered = true;
-                            break;
-                        }
-                        if !triggered {
-                            return Ok(self.fail_skill_execution(
-                                &action_label,
-                                SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
-                            ));
-                        }
-                        if skipped {
-                            continue;
-                        }
-                    }
-
-                    if order_change.is_none() {
-                        self.skip_after_skill()?;
-                        if !self.wait_for_attack_button("Battle", SKILL_WAIT_TIMEOUT)? {
-                            return Ok(self.fail_skill_execution(&action_label, "等待攻击按钮超时"));
+                        let skill = OrdinarySkill {
+                            actor: SkillActor::Master,
+                            label: &action_label,
+                            button: pos,
+                            target: skill_target_position(target.as_deref()),
+                            selection: None,
+                        };
+                        let verify = self.config.verify_skill_activation;
+                        if !skill.play(self, verify)? {
+                            return Ok(false);
                         }
                     }
                 }
@@ -904,6 +725,9 @@ impl Runner {
         true
     }
 }
+
+mod ordinary;
+use ordinary::{OrdinarySkill, SkillActor};
 
 mod helpers;
 pub(crate) use helpers::*;

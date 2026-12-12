@@ -9,7 +9,7 @@ use crate::device_operation::DeviceOperationLease;
 use crate::operation_log::{self, DebugSource};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub(super) struct AutomationSession {
+pub(crate) struct AutomationSession {
     pub adb: adb::Adb,
     pub sidecar: screen::SidecarClient,
     pub input_size: (u32, u32),

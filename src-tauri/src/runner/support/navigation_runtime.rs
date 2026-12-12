@@ -61,7 +61,7 @@ impl Runner {
         let png = match self.sidecar().get_frame_png(0.0).recoverable()? {
             Ok(png) => png,
             Err(error) => {
-                self.support_scroll_end_progress = SupportScrollEndProgress::default();
+                self.search.scroll_end = SupportScrollEndProgress::default();
                 self.emit_debug(
                     "SupportSelect",
                     &format!("滚动条截图失败，继续查找: {error}"),
@@ -83,7 +83,7 @@ impl Runner {
             {
                 Ok(result) => matches.push(result),
                 Err(error) => {
-                    self.support_scroll_end_progress = SupportScrollEndProgress::default();
+                    self.search.scroll_end = SupportScrollEndProgress::default();
                     self.emit_debug(
                         "SupportSelect",
                         &format!("滚动条识别失败，继续查找: {error}"),
@@ -92,11 +92,11 @@ impl Runner {
                 }
             }
         }
-        let decision = self.support_scroll_end_progress.observe(
+        let decision = self.search.scroll_end.observe(
             &matches[0],
             &matches[1],
             matches[2].found,
-            self.support_scroll_count,
+            self.search.scroll_count,
         );
         self.emit_debug(
             "SupportSelect",
@@ -323,13 +323,13 @@ impl Runner {
                 if !support_phase!("support.select", self.tap_at("SupportSelect", pos)) {
                     return Ok(());
                 }
-                self.support_selected = true;
-                self.support_scroll_count = 0;
+                self.search.selected = true;
+                self.search.scroll_count = 0;
                 support_phase!("support.legacy_wait", thread::sleep(ACTION_DELAY));
                 return Ok(());
             }
             // Template miss → fall through to scroll/refresh below.
-            if self.support_scroll_count < self.config.max_support_scrolls {
+            if self.search.scroll_count < self.config.max_support_scrolls {
                 if !support_phase!(
                     "support.scroll",
                     self.swipe_at(
@@ -341,7 +341,7 @@ impl Runner {
                 ) {
                     return Ok(());
                 }
-                self.support_scroll_count += 1;
+                self.search.scroll_count += 1;
                 support_phase!("support.scroll_redraw_wait", thread::sleep(ACTION_DELAY));
             } else {
                 #[cfg(dev)]
@@ -350,7 +350,7 @@ impl Runner {
                 if !self.tap_at("SupportSelect", Point::new(0.92, 0.08)) {
                     return Ok(());
                 }
-                self.support_scroll_count = 0;
+                self.search.scroll_count = 0;
                 support_phase!(
                     "support.refresh_wait",
                     thread::sleep(Duration::from_secs(2))
@@ -366,7 +366,7 @@ impl Runner {
         ) {
             return Ok(());
         }
-        self.support_selected = true;
+        self.search.selected = true;
         support_phase!("support.legacy_wait", thread::sleep(ACTION_DELAY));
         Ok(())
     }

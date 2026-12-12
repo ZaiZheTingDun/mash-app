@@ -9,12 +9,14 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../src-tauri/src/", import.meta.url));
 const osDependency = /#\s*\[\s*cfg(?:_attr)?\s*\([^\]]*\b(?:windows|unix|desktop|mobile|target_os|target_family|target_arch|target_vendor|target_env)\b[^\]]*\]|\bcfg!\s*\([^;{}]*\b(?:windows|unix|desktop|mobile|target_os|target_family|target_arch|target_vendor|target_env)\b|std::os::|std::env::consts::(?:OS|ARCH)/;
 
-async function rustSources(directory) {
+async function rustSources(sourceRoot, directory = sourceRoot) {
   const files = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     if (entry.name === "platform" || entry.name === "tests.rs" || entry.name.endsWith("_tests.rs")) continue;
+    // lib.rs declares the entire top-level tests module under #[cfg(test)].
+    if (directory === sourceRoot && entry.isDirectory() && entry.name === "tests") continue;
     const name = path.join(directory, entry.name);
-    if (entry.isDirectory()) files.push(...await rustSources(name));
+    if (entry.isDirectory()) files.push(...await rustSources(sourceRoot, name));
     else if (entry.name.endsWith(".rs")) files.push(name);
   }
   return files;
@@ -58,11 +60,18 @@ test("source scan excludes named test fixtures while retaining production module
   assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   mkdirSync(path.join(directory, "packet_capture"));
-  const files = ["tests.rs", "root_tests.rs", "packet_capture/certificate_script_tests.rs", "packet_capture/capture.rs"];
+  mkdirSync(path.join(directory, "tests"));
+  const files = [
+    "tests.rs", "root_tests.rs", "tests/mod.rs", "tests/app_data.rs",
+    "packet_capture/certificate_script_tests.rs", "packet_capture/capture.rs", "packet_capture/mod.rs",
+  ];
   for (const name of files) {
     writeFileSync(path.join(directory, name), "use std::os::unix::fs::PermissionsExt;\n");
   }
   const sources = await rustSources(directory);
-  assert.deepEqual(sources.map(name => path.relative(directory, name)), [path.join("packet_capture", "capture.rs")]);
+  assert.deepEqual(sources.map(name => path.relative(directory, name)).sort(), [
+    path.join("packet_capture", "capture.rs"),
+    path.join("packet_capture", "mod.rs"),
+  ]);
   assert.ok(osDependency.test(productionSource(await readFile(sources[0], "utf8"))));
 });

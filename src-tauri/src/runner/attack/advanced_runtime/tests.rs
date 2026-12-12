@@ -150,3 +150,6 @@ fn startup_and_order_change_submit_the_code_from_each_new_hand() {
         ["skills", "attack", "read", "tap", "skills", "attack", "read", "tap"]
     );
 }
+
+mod decision;
+mod opening;

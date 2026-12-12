@@ -1,5 +1,7 @@
 use super::*;
 use crate::profiles::shared_resources::ProfileWork;
+use crate::screen::SidecarClient;
+use base64::Engine;
 
 #[tauri::command]
 pub fn debug_capture(
@@ -141,21 +143,45 @@ pub fn debug_stream_frame(
         &ce_enhancement_handle_state,
         &friend_point_summon_handle_state,
     )?;
-    ensure_debug_stream_for_current_device(&app, &adb_settings_state, &server_state, &debug_state)?;
+    let _work = app.state::<ProfileWork>().reserve_io()?;
+    let (server, adb_dev) = session::current_device(&app, &adb_settings_state, &server_state)?;
+    session::with_debug_client(&app, &debug_state, server, |client| {
+        read_stream_frame(
+            client,
+            adb_dev.serial(),
+            adb_dev.display_id(),
+            detect_screen.unwrap_or(false),
+            |client| session::start_debug_stream(&app, client, &adb_dev),
+        )
+    })
+}
 
-    let (jpeg_base64, width, height, screen, score) = {
-        let mut guard = debug_state.0.lock().unwrap();
-        let client = guard
-            .as_mut()
-            .ok_or_else(|| "debug sidecar not initialized".to_string())?;
-        let (jpeg_base64, width, height) = client.get_frame_jpeg_base64(0.2)?;
-        let (screen, score) = if detect_screen.unwrap_or(false) {
-            let (screen, score) = client.detect_label_full(None)?;
-            (Some(screen), Some(score))
-        } else {
-            (None, None)
-        };
-        (jpeg_base64, width, height, screen, score)
+fn read_stream_frame(
+    client: &mut SidecarClient,
+    serial: Option<&str>,
+    display_id: u32,
+    detect_screen: bool,
+    start: impl FnOnce(&mut SidecarClient) -> Result<(), String>,
+) -> Result<DebugStreamFrameResult, String> {
+    let read = |client: &mut SidecarClient| -> Result<_, String> {
+        let frame = client.get_frame_jpeg_base64(0.2)?;
+        // Preserve the old probe's validation without requesting a second JPEG.
+        base64::engine::general_purpose::STANDARD
+            .decode(&frame.0)
+            .map_err(|e| format!("invalid base64 in jpegB64: {e}"))?;
+        Ok(frame)
+    };
+    let (jpeg_base64, width, height) =
+        session::reuse_or_start(client, serial, display_id, read, |client| {
+            start(client)?;
+            read(client)
+        })?;
+    // Classification failures must not tear down a healthy video stream.
+    let (screen, score) = if detect_screen {
+        let (screen, score) = client.detect_label_full(None)?;
+        (Some(screen), Some(score))
+    } else {
+        (None, None)
     };
 
     let timestamp_ms = SystemTime::now()
@@ -172,3 +198,6 @@ pub fn debug_stream_frame(
         timestamp_ms,
     })
 }
+
+#[cfg(test)]
+mod tests;

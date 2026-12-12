@@ -44,9 +44,27 @@ pub(crate) fn record_recent_battle_project(app: &crate::ProfileApp, id: &str) {
 }
 
 pub(crate) fn record_recent_battle_project_at(path: &Path, state: &Mutex<AppUiSettings>, id: &str) {
-    if let Err(error) = update_app_ui_settings_at(path, state, |s| s.record_battle_project(id)) {
+    if let Err(error) =
+        save_recent_battle_project(state, id, |next| write_app_ui_settings_to_path(path, next))
+    {
         eprintln!("[recent-battle] {error}");
     }
+}
+
+fn save_recent_battle_project(
+    state: &Mutex<AppUiSettings>,
+    id: &str,
+    write: impl FnOnce(&AppUiSettings) -> Result<(), String>,
+) -> Result<(), String> {
+    update_app_ui_settings_if(
+        state,
+        |before, next| {
+            next.record_battle_project(id);
+            before.recent_battle_project_ids != next.recent_battle_project_ids
+        },
+        write,
+    )?;
+    Ok(())
 }
 
 pub(super) fn remove_recent_battle_project(app: &crate::ProfileApp, id: &str) {
@@ -125,6 +143,9 @@ mod tests {
             2
         );
         work.set_closing(false);
+        // Only team order skips unchanged writes. Saving a setting still
+        // reports a failed write even if the existing value was selected.
+        assert!(save_recent_limit(&work, dir.path(), &state, 2).is_err());
         assert!(save_recent_limit(&work, dir.path(), &state, 0).is_err());
         assert!(!work.is_busy());
         assert_eq!(state.lock().unwrap().recent_limit(), 2);
@@ -143,12 +164,13 @@ mod tests {
         let available = || HashSet::from([a.id.clone(), b.id.clone()]);
         let start = |project| {
             let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Starting, None);
-            assert!(run.worker_started());
-            record_recent_battle_project_at(
-                &path,
-                &state,
-                &RunConfig::from_project(project).project_id,
-            );
+            assert!(run.begin_battle_worker(
+                &RunConfig::from_project(project),
+                None,
+                |id| record_recent_battle_project_at(&path, &state, id),
+                || {},
+                |_| {},
+            ));
         };
         start(&a);
         assert_eq!(
@@ -196,6 +218,91 @@ mod tests {
         let mut ids = available();
         ids.insert(imported_id);
         assert_eq!(saved.recent_projects(ids).project_ids, [b.id, a.id]);
+    }
+
+    #[test]
+    fn recent_battle_only_saves_changes_to_the_whole_order_including_hidden_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app_ui_settings.json");
+        let state = Mutex::new(AppUiSettings {
+            recent_battle_project_limit: Some(0),
+            ..Default::default()
+        });
+        let mut writes = 0;
+        for (id, expected, order) in [
+            ("甲", 1, vec!["甲"]),
+            ("甲", 1, vec!["甲"]),
+            ("乙", 2, vec!["乙", "甲"]),
+            ("甲", 3, vec!["甲", "乙"]),
+            ("甲", 3, vec!["甲", "乙"]),
+        ] {
+            save_recent_battle_project(&state, id, |next| {
+                writes += 1;
+                write_app_ui_settings_to_path(&path, next)
+            })
+            .unwrap();
+            assert_eq!(writes, expected);
+            let saved = read_app_ui_settings_from_path(&path).unwrap();
+            assert_eq!(saved.recent_battle_project_ids, order);
+            assert_eq!(saved.recent_limit(), 0);
+        }
+
+        // Old settings can include a duplicate below an already matching head.
+        update_app_ui_settings_at(&path, &state, |s| {
+            s.recent_battle_project_ids.push("甲".into())
+        })
+        .unwrap();
+        save_recent_battle_project(&state, "甲", |next| {
+            writes += 1;
+            write_app_ui_settings_to_path(&path, next)
+        })
+        .unwrap();
+        assert_eq!(writes, 4);
+        assert_eq!(
+            read_app_ui_settings_from_path(&path)
+                .unwrap()
+                .recent_battle_project_ids,
+            ["甲", "乙"]
+        );
+    }
+
+    #[test]
+    fn recent_battle_failed_write_leaves_memory_and_disk_unchanged_for_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app_ui_settings.json");
+        let state = Mutex::new(AppUiSettings::default());
+        record_recent_battle_project_at(&path, &state, "甲");
+        let mut attempts = 0;
+        let mut record = || {
+            save_recent_battle_project(&state, "乙", |next| {
+                attempts += 1;
+                if attempts == 1 {
+                    return Err("磁盘写入失败".into());
+                }
+                write_app_ui_settings_to_path(&path, next)
+            })
+        };
+        assert!(record().is_err());
+        assert_eq!(state.lock().unwrap().recent_battle_project_ids, ["甲"]);
+        assert_eq!(
+            read_app_ui_settings_from_path(&path)
+                .unwrap()
+                .recent_battle_project_ids,
+            ["甲"]
+        );
+        record().unwrap();
+        record().unwrap();
+        assert_eq!(attempts, 2);
+        assert_eq!(
+            state.lock().unwrap().recent_battle_project_ids,
+            ["乙", "甲"]
+        );
+        assert_eq!(
+            read_app_ui_settings_from_path(&path)
+                .unwrap()
+                .recent_battle_project_ids,
+            ["乙", "甲"]
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # 友情点召唤
 
-仅支持国服，由 [friend_point_summon_runner.rs](../../src-tauri/src/friend_point_summon_runner.rs) 独立执行，启动命令位于 [automation/friend_point.rs](../../src-tauri/src/commands/automation/friend_point.rs)。生命周期、设备互斥和模板错误处理见[公共约定](README.md)。
+仅支持国服，由 [friend_point_summon_runner/mod.rs](../../src-tauri/src/friend_point_summon_runner/mod.rs) 独立执行，启动命令位于 [automation/friend_point.rs](../../src-tauri/src/commands/automation/friend_point.rs)。生命周期、设备互斥和模板错误处理见[公共约定](README.md)。
 
 ## 状态转换
 

@@ -57,12 +57,50 @@ pub(crate) struct BattleState {
     /// The pre-attack gauge mode can obscure readiness behind servant dialogue;
     /// keep its user warning to one log entry per quest.
     pub(crate) pre_attack_np_warning_emitted: bool,
-    pub(crate) advanced_startup_done: HashSet<usize>,
-    pub(crate) advanced_control_indices: HashMap<usize, usize>,
-    pub(crate) advanced_startup_control_indices: HashMap<usize, usize>,
-    pub(crate) advanced_auto_order_changes: HashMap<usize, Action>,
-    /// Number of configured Grand Battle skill turns already executed per scene.
-    pub(crate) advanced_turn_indices: HashMap<usize, usize>,
+    grand_scenes: HashMap<usize, GrandSceneProgress>,
+}
+
+/// A count of zero is a valid startup checkpoint. Only None means we
+/// still have to check the opening hand or run the first turn.
+pub(crate) struct GrandSceneProgress {
+    pub(crate) controls: usize,
+    pub(crate) startup_controls: Option<usize>,
+    pub(crate) prepared_turns: usize,
+    pub(crate) auto_order_change: Option<Action>,
+}
+
+impl GrandSceneProgress {
+    const fn new() -> Self {
+        Self {
+            controls: 0,
+            startup_controls: None,
+            prepared_turns: 0,
+            auto_order_change: None,
+        }
+    }
+
+    pub(crate) fn started(&self) -> bool {
+        self.startup_controls.is_some()
+    }
+
+    pub(crate) fn next_turn<'a>(
+        &self,
+        scene: &'a AdvancedBattleScene,
+    ) -> Option<(usize, &'a [Action])> {
+        self.startup_controls?;
+        let actions = advanced_turn_actions(scene, self.prepared_turns)?;
+        Some((self.prepared_turns + 1, actions))
+    }
+
+    pub(crate) fn active_actions(&self, scene: &AdvancedBattleScene) -> Vec<Action> {
+        advanced_startup_flow_actions(
+            scene,
+            self.controls,
+            self.startup_controls.unwrap_or(self.controls),
+            self.prepared_turns,
+            self.auto_order_change.as_ref(),
+        )
+    }
 }
 
 impl BattleState {
@@ -81,12 +119,21 @@ impl BattleState {
             command_card_owner_fallback_to_full_party: false,
             pre_attack_nps: None,
             pre_attack_np_warning_emitted: false,
-            advanced_startup_done: HashSet::new(),
-            advanced_control_indices: HashMap::new(),
-            advanced_startup_control_indices: HashMap::new(),
-            advanced_auto_order_changes: HashMap::new(),
-            advanced_turn_indices: HashMap::new(),
+            grand_scenes: HashMap::new(),
         }
+    }
+
+    pub(crate) fn grand_progress(&self) -> &GrandSceneProgress {
+        static INITIAL: GrandSceneProgress = GrandSceneProgress::new();
+        self.grand_scenes
+            .get(&self.current_scene_index)
+            .unwrap_or(&INITIAL)
+    }
+
+    pub(crate) fn grand_progress_mut(&mut self) -> &mut GrandSceneProgress {
+        self.grand_scenes
+            .entry(self.current_scene_index)
+            .or_insert_with(GrandSceneProgress::new)
     }
 
     pub(crate) fn transition(&mut self, event: BattleFlowEvent) -> BattleFlowTransition {

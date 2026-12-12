@@ -5,7 +5,6 @@ use crate::runner::LogLevel;
 use crate::screen::{CraftEssenceGridCell, NormRect, Point, SidecarClient};
 use crate::touch::{self, TouchBackend};
 use crate::Server;
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -230,6 +229,7 @@ mod material_selection;
 mod policy;
 mod strategy;
 mod target_selection;
+use material_selection::MaterialSelection;
 use policy::*;
 
 #[derive(Clone, Copy)]
@@ -372,18 +372,8 @@ pub struct CraftEssenceEnhancementRunner {
     current_bomb_level: u32,
     packet_fingerprint: String,
     packet_fingerprints: Vec<String>,
-    packet_feed_remaining: Vec<String>,
     feed_inventory_packets: bool,
-    materials_committed: bool,
-    material_selected_count: u8,
-    material_same_copy_selected: bool,
-    material_same_copy_pending: bool,
-    material_pending_counter_waits: u8,
-    material_seen_cells: HashSet<String>,
-    material_scrolls: u8,
-    material_scroll_reset_needed: bool,
-    material_scroll_reset_attempts: u8,
-    material_grid_read_failures: u8,
+    materials: MaterialSelection,
     target_scrolls: u8,
     target_scroll_reset_needed: bool,
     target_scroll_reset_attempts: u8,
@@ -452,18 +442,8 @@ impl CraftEssenceEnhancementRunner {
             current_bomb_level: 0,
             packet_fingerprint: String::new(),
             packet_fingerprints: Vec::new(),
-            packet_feed_remaining: Vec::new(),
             feed_inventory_packets: false,
-            materials_committed: false,
-            material_selected_count: 0,
-            material_same_copy_selected: false,
-            material_same_copy_pending: false,
-            material_pending_counter_waits: 0,
-            material_seen_cells: HashSet::new(),
-            material_scrolls: 0,
-            material_scroll_reset_needed: true,
-            material_scroll_reset_attempts: 0,
-            material_grid_read_failures: 0,
+            materials: MaterialSelection::new(Vec::new()),
             target_scrolls: 0,
             target_scroll_reset_needed: true,
             target_scroll_reset_attempts: 0,
@@ -593,7 +573,7 @@ impl CraftEssenceEnhancementRunner {
                     }
                 }
                 Screen::EnhancementConfirmDialog => {
-                    if !enhancement_confirm_can_arm(self.strategy_stage, self.materials_committed)
+                    if !enhancement_confirm_can_arm(self.strategy_stage, self.materials.committed)
                         && self.pending_enhancement_stage.is_none()
                     {
                         self.residual_enhancement_checks =
