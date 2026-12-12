@@ -26,6 +26,30 @@ pub(super) fn support_select_entry_wait(previous: Screen, current: Screen) -> Op
         .then_some(Duration::from_secs(2))
 }
 
+impl BattleRunHandle {
+    /// The accepted transition is the only point that records a team. Running
+    /// status is visible before disk I/O, so a concurrent stop cannot erase it.
+    pub(crate) fn begin_battle_worker(
+        &self,
+        config: &RunConfig,
+        recorder: Option<&BattleRunRecorder>,
+        record_team: impl FnOnce(&str),
+        emit_progress: impl FnOnce(),
+        announce: impl FnOnce(&str),
+    ) -> bool {
+        if !self.worker_started() {
+            return false;
+        }
+        record_team(&config.project_id);
+        if let Some(recorder) = recorder {
+            recorder.mark_running();
+        }
+        emit_progress();
+        announce("自动化已启动");
+        true
+    }
+}
+
 impl Runner {
     // -- main loop -----------------------------------------------------------
 
@@ -69,21 +93,18 @@ impl Runner {
         if let Err(error) = self.sidecar().configure_recognition_diagnostics(timeout) {
             self.emit_debug("CV", &error);
         }
-        if !self.run.worker_started() {
+        if !self.run.begin_battle_worker(
+            &self.config,
+            self.statistics.recorder.as_ref(),
+            |id| crate::commands::projects::record_recent_battle_project(&self.app_handle, id),
+            || self.emit_run_progress(),
+            |message| self.emit("", message),
+        ) {
             if self.is_cancelled() {
                 self.emit("", "自动化已停止");
             }
             return Ok(());
         }
-        crate::commands::projects::record_recent_battle_project(
-            &self.app_handle,
-            &self.config.project_id,
-        );
-        if let Some(recorder) = &self.run_recorder {
-            recorder.mark_running();
-        }
-        self.emit_run_progress();
-        self.emit("", "自动化已启动");
 
         let mut unknown_count: u32 = 0;
         let mut last_detected_screen = Screen::Unknown;
@@ -133,7 +154,7 @@ impl Runner {
                     let outcome = if self.is_cancelled() {
                         SearchOutcome::Cancelled
                     } else {
-                        SearchOutcome::on_screen_exit(screen, self.support_selected)
+                        SearchOutcome::on_screen_exit(screen, self.search.selected)
                     };
                     support_trace.finish(outcome);
                 }
@@ -183,16 +204,7 @@ impl Runner {
                 return Ok(());
             }
 
-            if screen != Screen::BattleResultContinue {
-                self.battle_result_continue_handled = false;
-            }
-            if screen != Screen::BattleResultLoot {
-                self.battle_result_loot_handled = false;
-            }
-            self.friend_request.observe_screen(screen);
-            if screen != Screen::BattleResultBond {
-                self.battle_result_bond_handled = false;
-            }
+            self.settlement.observe(screen);
 
             match screen {
                 Screen::RankUpQuest => {
@@ -220,12 +232,12 @@ impl Runner {
                     let entry_wait = support_select_entry_wait(last_detected_screen, screen);
                     last_detected_screen = screen;
                     if let Some(wait) = entry_wait {
-                        self.support_selected = false;
+                        self.search.selected = false;
                         support_trace.begin();
                         #[cfg(dev)]
                         support_trace.record_quest(
                             self.battle_trace.run_id(),
-                            self.completed_mission_runs.saturating_add(1),
+                            self.run.completed_runs().saturating_add(1),
                         );
                         self.emit("SupportSelect", "等待助战页面就绪…");
                         support_trace.in_scope(|| {
@@ -247,7 +259,7 @@ impl Runner {
                     last_detected_screen = screen;
                     #[cfg(dev)]
                     self.battle_trace
-                        .begin(self.completed_mission_runs.saturating_add(1), "resumed");
+                        .begin(self.run.completed_runs().saturating_add(1), "resumed");
                     self.handle_battle()?;
                 }
                 Screen::Attack => {
@@ -255,7 +267,7 @@ impl Runner {
                     last_detected_screen = screen;
                     #[cfg(dev)]
                     self.battle_trace
-                        .begin(self.completed_mission_runs.saturating_add(1), "resumed");
+                        .begin(self.run.completed_runs().saturating_add(1), "resumed");
                     if self.battle.awaiting_attack_resolution() {
                         match attack_submission_wait_gate(
                             self.battle.attack_submission_started_at(),
@@ -408,7 +420,7 @@ impl Runner {
         let transition = self.battle.transition(event);
         #[cfg(dev)]
         self.battle_trace
-            .on_transition(transition, self.completed_mission_runs.saturating_add(1));
+            .on_transition(transition, self.run.completed_runs().saturating_add(1));
         transition
     }
 

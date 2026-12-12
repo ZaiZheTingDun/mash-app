@@ -43,7 +43,8 @@ use crate::friend_point_summon_runner::{
 use crate::models::ProjectRecognitionSettings;
 use crate::operation_log::{self, DebugSource};
 use crate::runner::{
-    build_team_check_targets, grand_strategy, AutomationEvent, BattleRunHandle, LogLevel,
+    build_team_check_targets, grand_strategy, AutomationEvent, BattlePlan, BattleResources,
+    BattleRunHandle, LogLevel,
     RankUpQuestStartRequest, RunConfig, Runner, RunnerHandle, RunnerLifecycleEvent, RunnerState,
     TeamVerificationDecision, TeamVerificationReport,
 };
@@ -369,10 +370,12 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         })
         .unwrap_or_default();
 
+    let assets_dir = resolve_servant_assets_dir(app);
+    let ce_assets_dir = resolve_ce_assets_dir(app);
     let team_check_targets = build_team_check_targets(
         &project,
-        resolve_servant_assets_dir(app).as_deref(),
-        resolve_ce_assets_dir(app).as_deref(),
+        assets_dir.as_deref(),
+        ce_assets_dir.as_deref(),
         server,
     )?;
     let mystic_code_name = config.mystic_code_id.and_then(|id| {
@@ -421,12 +424,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             notify: move |body| battle_notification::show(&notification_app, &task_name, body),
         };
         let emit = |message: &str| emit_automation_status(&app, &run.state, "", message);
-        let Some(AutomationSession {
-            adb: adb_dev,
-            sidecar,
-            input_size,
-            frame_size,
-        }) = prepare_automation_session(
+        let Some(session) = prepare_automation_session(
             &app,
             server,
             selected_adb_serial,
@@ -462,31 +460,24 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         else {
             return;
         };
-        let screen_size = Some(input_size);
-        let frame_size = Some(frame_size);
-        let assets_dir = resolve_servant_assets_dir(&app);
-        let ce_assets_dir = resolve_ce_assets_dir(&app);
-        let runner = Runner::new(
-            adb_dev,
-            sidecar,
+        let plan = BattlePlan {
             config,
             scenes,
             advanced_mode,
             advanced_scenes,
-            app,
-            run,
-            screen_size,
-            frame_size,
+            server,
+            #[cfg(dev)]
+            run_id,
+        };
+        let resources = BattleResources {
             assets_dir,
             ce_assets_dir,
             mystic_code_item_templates,
-            server,
-            Some(debug_sidecar),
-            run_recorder,
             team_check_targets,
             mystic_code_name,
-            #[cfg(dev)]
-            run_id,
+        };
+        let runner = Runner::new(
+            session, plan, resources, app, run, debug_sidecar, run_recorder,
         );
         runner.run();
     });
@@ -571,7 +562,8 @@ pub(crate) use craft_essence::*;
 pub(crate) use enhancement::*;
 pub(crate) use friend_point::*;
 pub(crate) use lottery_draw::*;
-use startup::{prepare_automation_session, AutomationSession, StartupFeedback};
+pub(crate) use startup::AutomationSession;
+use startup::{prepare_automation_session, StartupFeedback};
 
 #[cfg(test)]
 mod recent_battle_tests;
@@ -615,6 +607,48 @@ mod tests {
                 let (config, _) = prepare_battle_start(root, start, settings).unwrap();
                 assert_eq!(config.command_code_mode, expected);
             }
+        }
+    }
+
+    #[test]
+    fn support_ce_project_overrides_apply_to_both_starts_without_changing_account_settings() {
+        use crate::commands::projects::{new_project, write_projects_to_path};
+        use crate::commands::settings::load_recognition_settings;
+        use crate::models::GrandClass;
+
+        let mut project = new_project("助战礼装".into(), false, GrandClass::Saber);
+        project.recognition_settings = Some(ProjectRecognitionSettings {
+            support_ce_threshold: Some(0.66),
+            support_ce_full_gate_threshold: Some(0.58),
+            support_mlb_icon_threshold: Some(0.78),
+            ..Default::default()
+        });
+        for (art, bond) in [(0.70, 0.73), (0.80, 0.81)] {
+            let profile = tempfile::tempdir().unwrap();
+            let root = profile.path();
+            write_projects_to_path(&root.join("projects.json"), std::slice::from_ref(&project))
+                .unwrap();
+            let settings_path = root.join("recognition_settings.json");
+            std::fs::write(
+                &settings_path,
+                serde_json::json!({"supportCeThreshold": art, "supportBondIconThreshold": bond})
+                    .to_string(),
+            )
+            .unwrap();
+            let account = load_recognition_settings(root).unwrap();
+            for start in [
+                BattleStart::Desktop(RunConfig::from_project(&project)),
+                BattleStart::Mcp {
+                    project_id: project.id.clone(),
+                },
+            ] {
+                let (config, _) = prepare_battle_start(root, start, account).unwrap();
+                assert_eq!(config.support_ce_threshold, 0.66);
+                assert_eq!(config.support_ce_full_gate_threshold, 0.58);
+                assert_eq!(config.support_mlb_icon_threshold, 0.78);
+                assert_eq!(config.support_bond_icon_threshold, bond);
+            }
+            assert_eq!(load_recognition_settings(root).unwrap().support_ce_threshold, art);
         }
     }
 

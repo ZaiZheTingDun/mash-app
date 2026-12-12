@@ -6,16 +6,6 @@
 use super::*;
 
 impl Runner {
-    fn current_attack_is_critical(&self) -> bool {
-        !self.advanced_mode
-            && normal_turn_for_current_scene(
-                &self.scenes,
-                self.battle.current_scene_index,
-                self.battle.current_turn_index,
-            )
-            .is_some_and(|turn| turn.attack_mode == AttackMode::Critical)
-    }
-
     fn capture_unrecognized_critical_chance_screenshot(&mut self) -> AutomationResult<PathBuf> {
         let dir = unrecognized_critical_chance_screenshot_dir_in_root(&crate::profile_data_dir(
             &self.app_handle,
@@ -23,7 +13,7 @@ impl Runner {
         std::fs::create_dir_all(&dir).context("创建暴击率识别截图目录失败")?;
         let path = dir.join(unrecognized_critical_chance_screenshot_filename(
             std::time::SystemTime::now(),
-            self.completed_mission_runs,
+            self.run.completed_runs(),
         ));
         let jpeg = self
             .sidecar()
@@ -33,100 +23,32 @@ impl Runner {
         Ok(path)
     }
 
-    pub(super) fn current_attack_requires_np_recognition(&self) -> bool {
-        if self.advanced_mode {
-            return self
-                .advanced_scenes
-                .get(self.battle.current_scene_index)
-                .map(|scene| {
-                    let prepared_turn_count = self
-                        .battle
-                        .advanced_turn_indices
-                        .get(&self.battle.current_scene_index)
-                        .copied()
-                        .unwrap_or_default();
-                    advanced_scene_requires_np_recognition(
-                        scene,
-                        !self.config.grand_servants.is_empty(),
-                        grand_card_strategy_for_attack(
-                            scene,
-                            prepared_turn_count,
-                            &self.config.grand_card_strategy,
-                        ),
-                    )
-                })
-                .unwrap_or(!self.config.grand_servants.is_empty());
-        }
-
-        normal_turn_for_current_scene(
-            &self.scenes,
-            self.battle.current_scene_index,
-            self.battle.current_turn_index,
-        )
-        .is_some_and(battle_turn_requires_np_recognition)
-    }
-
     pub(crate) fn execute_next_grand_turn_skills(
         &mut self,
         scene: &AdvancedBattleScene,
     ) -> AutomationResult<bool> {
-        let scene_index = self.battle.current_scene_index;
-        if !self.battle.advanced_startup_done.contains(&scene_index) {
-            return Ok(true);
-        }
-        let completed_turn_count = *self
-            .battle
-            .advanced_turn_indices
-            .get(&scene_index)
-            .unwrap_or(&0);
-        let Some(turn_actions) = advanced_turn_actions(scene, completed_turn_count) else {
+        let progress = self.battle.grand_progress();
+        let Some((turn_number, turn_actions)) = progress.next_turn(scene) else {
             return Ok(true);
         };
-        let executed_control_count = *self
-            .battle
-            .advanced_control_indices
-            .get(&scene_index)
-            .unwrap_or(&0);
-        let startup_control_count = *self
-            .battle
-            .advanced_startup_control_indices
-            .get(&scene_index)
-            .unwrap_or(&executed_control_count);
-        let active_actions = advanced_startup_flow_actions(
-            scene,
-            executed_control_count,
-            startup_control_count,
-            completed_turn_count,
-            self.battle.advanced_auto_order_changes.get(&scene_index),
-        );
+        let active_actions = progress.active_actions(scene);
         let (resolved_actions, _) = self.advanced_actions_and_members_after(
             active_actions.into_iter(),
             turn_actions.iter().cloned(),
         );
-        let turn_number = completed_turn_count + 1;
 
         if !resolved_actions.is_empty() {
             self.emit("Battle", &format!("执行 Turn {turn_number} 技能"));
-            let turn = BattleTurn {
-                id: format!("{}_turn_{turn_number}", scene.id),
-                preparation_actions: resolved_actions,
-                servant_actions: Vec::new(),
-                equipment_actions: Vec::new(),
-                command_spell_actions: Vec::new(),
-                enemy_target: None,
-                attack_priority: Vec::new(),
-                attack_mode: AttackMode::Normal,
-                critical_strategy: CriticalAttackStrategy::default(),
-                advanced_card_strategy: AdvancedCardStrategy::default(),
-            };
+            let turn = super::advanced_runtime::grand_preparation_turn(
+                format!("{}_turn_{turn_number}", scene.id),
+                resolved_actions,
+            );
             if !self.execute_turn_skills(&turn)? {
                 return Ok(false);
             }
         }
 
-        self.battle
-            .advanced_turn_indices
-            .insert(scene_index, turn_number);
+        self.battle.grand_progress_mut().prepared_turns = turn_number;
         Ok(true)
     }
 
@@ -134,68 +56,14 @@ impl Runner {
         &mut self,
         scene: &AdvancedBattleScene,
     ) -> AutomationResult<bool> {
-        let scene_index = self.battle.current_scene_index;
-        if self.battle.advanced_startup_done.contains(&scene_index) {
+        if self.battle.grand_progress().started() {
             return Ok(true);
         }
-        let executed_control_count = *self
-            .battle
-            .advanced_control_indices
-            .get(&scene_index)
-            .unwrap_or(&0);
-        let next_control_count = if executed_control_count < scene.control_actions.len() {
-            executed_control_count + 1
-        } else {
-            executed_control_count
-        };
-        if executed_control_count < scene.control_actions.len() {
-            self.emit(
-                "Battle",
-                &format!("无启动条件，执行本回合控制行动 {next_control_count}"),
-            );
-        } else {
-            self.emit("Battle", "无启动条件，直接执行 Turn 1 技能");
-        }
-        let first_turn_actions = advanced_turn_actions(scene, 0).unwrap_or_default();
-        let pending_actions = scene
-            .control_actions
-            .iter()
-            .skip(executed_control_count)
-            .take(next_control_count.saturating_sub(executed_control_count))
-            .chain(first_turn_actions.iter())
-            .cloned();
-        let (startup_actions, _) = self.advanced_actions_and_members_after(
-            scene
-                .control_actions
-                .iter()
-                .take(executed_control_count)
-                .cloned(),
-            pending_actions,
-        );
-        self.battle
-            .advanced_control_indices
-            .insert(scene_index, next_control_count);
-        self.battle
-            .advanced_startup_control_indices
-            .insert(scene_index, next_control_count);
-        self.battle.advanced_startup_done.insert(scene_index);
-        self.battle.advanced_turn_indices.insert(scene_index, 1);
-
-        if startup_actions.is_empty() {
+        let (prep_turn, _) =
+            self.prepare_grand_startup(scene, super::advanced_runtime::StartupRoute::BeforeAttack);
+        if prep_turn.preparation_actions.is_empty() {
             return Ok(true);
         }
-        let prep_turn = BattleTurn {
-            id: scene.id.clone(),
-            preparation_actions: startup_actions,
-            servant_actions: Vec::new(),
-            equipment_actions: Vec::new(),
-            command_spell_actions: Vec::new(),
-            enemy_target: None,
-            attack_priority: Vec::new(),
-            attack_mode: AttackMode::Normal,
-            critical_strategy: CriticalAttackStrategy::default(),
-            advanced_card_strategy: AdvancedCardStrategy::default(),
-        };
         if !self.execute_turn_skills(&prep_turn)? {
             return Ok(false);
         }
@@ -212,79 +80,34 @@ impl Runner {
             return Ok(());
         }
 
-        if self.advanced_mode {
-            let party_ids = self
-                .advanced_scenes
-                .get(self.battle.current_scene_index)
-                .filter(|scene| scene.rules.is_empty() || uses_advanced_strategy_flow(scene))
-                .map(|scene| self.advanced_current_party_ids(scene))
-                .unwrap_or_else(|| self.build_party_ids());
-            let party_supports = self
-                .advanced_scenes
-                .get(self.battle.current_scene_index)
-                .filter(|scene| scene.rules.is_empty() || uses_advanced_strategy_flow(scene))
-                .map(|scene| {
-                    let scene_index = self.battle.current_scene_index;
-                    let executed_control_count = *self
-                        .battle
-                        .advanced_control_indices
-                        .get(&scene_index)
-                        .unwrap_or(&0);
-                    if self.battle.advanced_startup_done.contains(&scene_index) {
-                        let startup_control_count = *self
-                            .battle
-                            .advanced_startup_control_indices
-                            .get(&scene_index)
-                            .unwrap_or(&executed_control_count);
-                        self.advanced_party_supports_after_startup_flow(
-                            scene,
-                            executed_control_count,
-                            startup_control_count,
-                        )
-                    } else {
-                        self.advanced_party_supports_after_control(scene, executed_control_count)
-                    }
-                })
-                .unwrap_or_else(|| {
-                    let (_, supports) = frontline_party_ids_and_supports(&frontline_party_members(
-                        &self.build_full_party_members(),
-                    ));
-                    supports
-                });
-            let Some((cards, nps)) = self.read_attack_state(&party_ids, true, false)? else {
-                return Ok(());
-            };
-            self.handle_advanced_attack(cards, nps, party_ids, party_supports)?;
-            return Ok(());
-        }
-
+        let decision = self.attack_decision();
+        let read = decision.recognition();
+        let preferences = decision.preferences;
+        let current_turn = match decision.rules {
+            AttackRules::Normal(turn) => turn.cloned(),
+            AttackRules::Advanced { scene, strategy } => {
+                let (party_ids, party_supports) = scene
+                    .filter(|_| strategy.is_some())
+                    .map(|scene| self.advanced_current_frontline(scene))
+                    .unwrap_or_else(|| {
+                        frontline_party_ids_and_supports(&frontline_party_members(
+                            &self.build_full_party_members(),
+                        ))
+                    });
+                let plan = super::advanced_runtime::AdvancedPlan {
+                    scene: scene.cloned(),
+                    strategy: strategy.cloned(),
+                    preferences,
+                };
+                let Some((cards, nps)) = self.read_attack_state_for(&party_ids, read)? else {
+                    return Ok(());
+                };
+                return self.handle_advanced_attack(plan, cards, nps, party_ids, party_supports);
+            }
+        };
         let party_members = self.normal_current_party_members();
-        let party_ids = std::array::from_fn(|index| {
-            party_members[index]
-                .as_ref()
-                .and_then(|member| member.servant_id)
-        });
-        let party_supports = std::array::from_fn(|index| {
-            party_members[index]
-                .as_ref()
-                .map(|member| member.is_support)
-                .unwrap_or(false)
-        });
-        let current_turn = normal_turn_for_current_scene(
-            &self.scenes,
-            self.battle.current_scene_index,
-            self.battle.current_turn_index,
-        )
-        .cloned();
-        let recognize_command_cards = normal_scenes_need_command_card_recognition(&self.scenes)
-            || self.config.prefer_higher_critical_chance;
-        let tolerate_missing_owners = current_turn
-            .as_ref()
-            .is_some_and(|turn| turn.attack_mode == AttackMode::Critical)
-            || self.config.prefer_higher_critical_chance;
-        let Some((cards, nps)) =
-            self.read_attack_state(&party_ids, recognize_command_cards, tolerate_missing_owners)?
-        else {
+        let (party_ids, party_supports) = frontline_party_ids_and_supports(&party_members);
+        let Some((cards, nps)) = self.read_attack_state_for(&party_ids, read)? else {
             return Ok(());
         };
         Ok(
@@ -300,7 +123,9 @@ impl Runner {
                         &nps,
                         &party_ids,
                         &party_supports,
-                        None,
+                        current_turn
+                            .as_ref()
+                            .map(|turn| turn.attack_priority.as_slice()),
                     )?;
                 }
                 AttackMode::Critical => {
@@ -360,8 +185,8 @@ impl Runner {
                             &nps,
                             &party_members,
                             &strategy,
-                            self.config.prefer_higher_critical_chance,
-                            self.config.command_code_mode,
+                            preferences.prefer_crit,
+                            preferences.code_mode,
                             &mut |skip| self.emit_skipped_code(skip),
                         )
                     );
@@ -418,71 +243,27 @@ impl Runner {
         }
     }
 
-    pub(crate) fn advanced_current_party_ids(
-        &self,
-        scene: &AdvancedBattleScene,
-    ) -> [Option<u32>; 3] {
-        let scene_index = self.battle.current_scene_index;
-        let executed_control_count = *self
-            .battle
-            .advanced_control_indices
-            .get(&scene_index)
-            .unwrap_or(&0);
-        if self.battle.advanced_startup_done.contains(&scene_index) {
-            let startup_control_count = *self
-                .battle
-                .advanced_startup_control_indices
-                .get(&scene_index)
-                .unwrap_or(&executed_control_count);
-            self.advanced_party_ids_after_startup_flow(
-                scene,
-                executed_control_count,
-                startup_control_count,
-            )
-        } else {
-            self.advanced_party_ids_after_control(scene, executed_control_count)
-        }
-    }
-
-    fn current_command_code_ids(&self) -> Vec<u32> {
-        let scene_index = self.battle.current_scene_index;
-        if self.advanced_mode {
-            let strategy = match self.advanced_scenes.get(scene_index) {
-                Some(scene) if scene.rules.is_empty() || uses_advanced_strategy_flow(scene) => {
-                    let prepared = self.battle.advanced_turn_indices.get(&scene_index)
-                        .copied().unwrap_or_default();
-                    grand_card_strategy_for_attack(scene, prepared, &self.config.grand_card_strategy)
-                }
-                Some(_) => return Vec::new(),
-                None => &self.config.grand_card_strategy,
-            };
-            return rule_command_code_ids(&strategy.custom_rules);
-        }
-        normal_turn_for_current_scene(&self.scenes, scene_index, self.battle.current_turn_index)
-            .map(turn_command_code_ids)
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn read_attack_state(
+    pub(super) fn read_attack_state(
         &mut self,
         party_ids: &[Option<u32>; 3],
-        recognize_command_cards: bool,
-        tolerate_missing_owners: bool,
     ) -> AutomationResult<Option<(Vec<CommandCardMatch>, Vec<NoblePhantasmMatch>)>> {
-        let tolerate_missing_owners =
-            tolerate_missing_owners || self.config.prefer_higher_critical_chance;
-        let recognize_critical_chance = should_log_command_card_crit_chances(
-            self.config.prefer_higher_critical_chance,
-            self.current_attack_is_critical(),
-        );
-        let include_critical_chance = recognize_critical_chance
-            || self.advanced_mode
-            || normal_turn_for_current_scene(
-                &self.scenes,
-                self.battle.current_scene_index,
-                self.battle.current_turn_index,
-            )
-            .is_some_and(|turn| turn.attack_mode == AttackMode::Advanced);
+        let read = self.attack_decision().recognition();
+        self.read_attack_state_for(party_ids, read)
+    }
+
+    fn read_attack_state_for(
+        &mut self,
+        party_ids: &[Option<u32>; 3],
+        read: AttackRead,
+    ) -> AutomationResult<Option<(Vec<CommandCardMatch>, Vec<NoblePhantasmMatch>)>> {
+        let AttackRead {
+            recognize_command_cards,
+            tolerate_missing_owners,
+            recognize_critical_chance,
+            include_critical_chance,
+            recognize_noble_phantasms,
+            ids,
+        } = read;
         let recognition_settle_delay =
             command_card_recognition_settle_delay(recognize_critical_chance);
         if !recognition_settle_delay.is_zero() {
@@ -521,26 +302,21 @@ impl Runner {
                 },
             );
 
-            if self.assets_dir.is_none() {
+            if self.resources.assets_dir.is_none() {
                 self.emit("Attack", "未找到从者资源目录，将无法按从者匹配指令卡");
             }
 
-            let assets_dir = self.assets_dir.clone();
-            let mut ids = self.current_command_code_ids();
-            ids.sort_unstable();
-            ids.dedup();
+            let assets_dir = self.resources.assets_dir.clone();
             let templates = if ids.is_empty() {
                 None
             } else {
-                crate::paths::app_assets_dir(&self.app_handle)
-                    .ok()
-                    .and_then(|root| {
-                        crate::commands::catalog::command_code_templates(
-                            &root,
-                            self.server,
-                            ids.clone(),
-                        )
-                    })
+                crate::commands::catalog::command_code_templates(
+                    &self.app_handle,
+                    self.server,
+                    ids.clone(),
+                )
+                .ok()
+                .flatten()
             };
             let mut previous_warning = None;
             loop {
@@ -701,7 +477,6 @@ impl Runner {
                 ),
             }
         }
-        let recognize_noble_phantasms = self.current_attack_requires_np_recognition();
         let nps = if !recognize_noble_phantasms {
             self.battle.pre_attack_nps = None;
             Vec::new()

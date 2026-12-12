@@ -2,6 +2,9 @@
 
 use super::*;
 
+mod verification;
+pub(crate) use verification::*;
+
 pub(crate) fn ordinary_support_ce_ids(config: &RunConfig) -> Vec<u32> {
     let mut ids = Vec::new();
     for id in config
@@ -139,13 +142,6 @@ pub(crate) struct SupportCeMismatch {
 }
 
 impl SupportCeMismatch {
-    fn new(reason: String, debug_summary: Option<String>) -> Self {
-        Self {
-            reason,
-            debug_summary,
-        }
-    }
-
     pub(super) fn reason_only(reason: impl Into<String>) -> Self {
         Self {
             reason: reason.into(),
@@ -164,42 +160,114 @@ impl SupportCeMismatch {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SupportCeSlot {
+    Ordinary,
+    Grand(usize),
+}
+
+impl SupportCeSlot {
+    fn candidate_label(self, index: usize, count: usize) -> String {
+        match self {
+            Self::Ordinary if count == 1 => "礼装".into(),
+            Self::Ordinary => format!("候选礼装 {}", index + 1),
+            Self::Grand(slot) if count == 1 => format!("冠位礼装 {}", slot + 1),
+            Self::Grand(slot) => format!("冠位礼装 {} 候选 {}", slot + 1, index + 1),
+        }
+    }
+}
+
+enum CeFailure {
+    FullGate { score: f64, threshold: f64 },
+    Icon(String),
+    Artwork,
+    Verification,
+}
+
+pub(crate) struct CeCandidateMismatch {
+    failure: CeFailure,
+    summary: String,
+}
+
+impl CeCandidateMismatch {
+    pub(super) fn verification_failed() -> Self {
+        Self {
+            failure: CeFailure::Verification,
+            summary: String::new(),
+        }
+    }
+
+    pub(crate) fn report(self, slot: SupportCeSlot, label: &str) -> SupportCeMismatch {
+        let reason = match self.failure {
+            CeFailure::FullGate { score, threshold } => {
+                let prefix = match slot {
+                    SupportCeSlot::Ordinary => "礼装".to_string(),
+                    SupportCeSlot::Grand(_) => format!("{label} "),
+                };
+                format!(
+                    "{prefix}完整匹配不足（{score:.2}/{threshold:.2}）：当完整匹配不满足且中间匹配或右上匹配满足时，要求完整匹配至少为 {threshold:.2}，可在设置调整"
+                )
+            }
+            _ if slot == SupportCeSlot::Ordinary => "礼装不匹配".into(),
+            CeFailure::Icon(kind) => {
+                let kind = match kind.as_str() {
+                    "mlb" => "满破图标",
+                    "grandBond" => "原始牵绊图标",
+                    "grandBondNp" => "冠位连接牵绊图标",
+                    other => other,
+                };
+                format!("{label} {kind}不匹配")
+            }
+            CeFailure::Artwork => format!("{label} 不匹配"),
+            CeFailure::Verification => format!("{label} 校验失败"),
+        };
+        SupportCeMismatch {
+            reason,
+            debug_summary: (!self.summary.is_empty()).then(|| format!("{label}：{}", self.summary)),
+        }
+    }
+}
+
 pub(crate) fn mismatch_from_ce_result(
-    label: &str,
     result: &SupportCeVerificationResult,
     effective_threshold: f64,
-) -> Option<SupportCeMismatch> {
-    let summary = format_ce_verification_summary(&result.artwork_checks, &result.icon_checks);
-    let debug_summary = (!summary.is_empty()).then(|| format!("{label}：{summary}"));
+) -> Option<CeCandidateMismatch> {
     if result.passed {
-        None
-    } else if !result.full_gate_passed && result.score >= effective_threshold {
-        let hint = format!(
-            "当完整匹配不满足且中间匹配或右上匹配满足时，要求完整匹配至少为 {:.2}，可在设置调整",
-            result.full_gate_threshold
-        );
-        let reason = format!(
-            "{label} 完整匹配不足（{:.2}/{:.2}）：{hint}",
-            result.full_gate_score, result.full_gate_threshold
-        );
-        Some(SupportCeMismatch::new(reason, debug_summary))
-    } else if let Some(check) = result.icon_checks.iter().find(|check| !check.passed) {
-        let kind = match check.kind.as_str() {
-            "mlb" => "满破图标",
-            "grandBond" => "原始牵绊图标",
-            "grandBondNp" => "冠位连接牵绊图标",
-            other => other,
-        };
-        Some(SupportCeMismatch::new(
-            format!("{label} {kind}不匹配"),
-            debug_summary,
-        ))
-    } else {
-        Some(SupportCeMismatch::new(
-            format!("{label} 不匹配"),
-            debug_summary,
-        ))
+        return None;
     }
+    let failure = if !result.full_gate_passed && result.score >= effective_threshold {
+        CeFailure::FullGate {
+            score: result.full_gate_score,
+            threshold: result.full_gate_threshold,
+        }
+    } else if let Some(check) = result.icon_checks.iter().find(|check| !check.passed) {
+        CeFailure::Icon(check.kind.clone())
+    } else {
+        CeFailure::Artwork
+    };
+    Some(CeCandidateMismatch {
+        failure,
+        summary: format_ce_verification_summary(&result.artwork_checks, &result.icon_checks),
+    })
+}
+
+/// Candidates within a slot are alternatives. Report only the final failure,
+/// retaining its individual diagnostic label even for the ordinary summary.
+pub(crate) fn support_ce_candidates(
+    slot: SupportCeSlot,
+    templates: &[PathBuf],
+    mut verify: impl FnMut(&Path, &str) -> AutomationResult<Option<CeCandidateMismatch>>,
+) -> AutomationResult<Option<SupportCeMismatch>> {
+    for (index, template) in templates.iter().enumerate() {
+        let label = slot.candidate_label(index, templates.len());
+        let Some(mismatch) = verify(template, &label)? else {
+            return Ok(None);
+        };
+        if index + 1 == templates.len() {
+            return Ok(Some(mismatch.report(slot, &label)));
+        }
+    }
+    Ok(None)
 }
 
 /// Project the ordinary CE strip from the row's right-side confirm-button

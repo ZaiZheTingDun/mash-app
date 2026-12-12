@@ -132,31 +132,18 @@ impl Runner {
     }
 
     pub(crate) fn emit_run_progress(&self) {
-        if let Some(recorder) = &self.run_recorder {
-            recorder.checkpoint(self.completed_mission_runs, &self.ap_recovery_usage);
-        }
-        let progress = BattleRunProgressEvent {
-            completed_runs: self.completed_mission_runs,
-            max_runs: self.config.max_mission_runs,
-            ap_recovery_usage: self.ap_recovery_usage.clone(),
-        };
-        *self.run.progress.lock().unwrap() = progress.clone();
+        let progress = self.run.progress_snapshot();
+        self.statistics.checkpoint(&progress);
         let _ = self.app_handle.emit("battle-run-progress", progress);
     }
 
     pub(crate) fn record_ap_recovery_usage(&mut self, item: ApRecoveryItem) {
-        self.ap_recovery_usage.increment(item);
+        self.run.record_recovery(item);
         self.emit_run_progress();
     }
 
     pub(crate) fn checkpoint_run_statistics_if_due(&mut self) {
-        if self.last_run_statistics_checkpoint.elapsed() < Duration::from_secs(30) {
-            return;
-        }
-        if let Some(recorder) = &self.run_recorder {
-            recorder.checkpoint(self.completed_mission_runs, &self.ap_recovery_usage);
-        }
-        self.last_run_statistics_checkpoint = Instant::now();
+        self.statistics.checkpoint_if_due(&self.run);
     }
 
     pub(crate) fn sidecar(&mut self) -> &mut SidecarClient {
