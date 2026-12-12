@@ -23,12 +23,14 @@ For example, `commands/battle.py` reads the `find_command_cards` request, `battl
 
 ## Testing
 
-Place pytest cases under `sidecar/cv-code/tests/`. Tests run offline without an ADB device, a live scrcpy stream or a PyInstaller bundle.
+Place pytest cases under `sidecar/cv-code/tests/` in the matching domain or service directory. Use `integration/` for workflows spanning modules, `packaging/` for code archives and `architecture/` for structural checks. Tests run offline without an ADB device, a live scrcpy stream or a PyInstaller bundle.
 
-`tests/test_architecture.py` checks the package root and direct imports in the six recognition domains. When adding a recognition domain, include it in `DOMAINS` there. `tests/test_host_boundary.py` checks platform-specific dependencies.
+Name test modules `test_<feature>.py` in lower snake case. Omit the old `test_cv_` prefix and avoid repeating the directory name when the feature is clear. Use `tests/paths.py` for fixture, source and resource paths so moving a test does not change what it reads. Share fixtures through `conftest.py` and image helpers through `cv_helpers.py`.
 
-For a new recognizer, extend the closest domain suite or add a focused `test_<feature>.py`. Test the recognizer directly with fixtures. For example, use `tests/test_cv_cards.py` for card attributes and `tests/test_command_card_recognition.py` for frame timing.
+`tests/architecture/test_boundaries.py` checks test module names, the package root and direct imports in the six recognition domains. When adding a recognition domain, include it in `DOMAINS` there. `tests/architecture/test_host_boundary.py` checks platform-specific dependencies.
 
-Cover session isolation and cleanup in `tests/test_session.py`. For new or changed commands, exercise `python -m mash_cv` as a subprocess in `tests/test_protocol_contract.py` or `tests/test_cv_repl.py` to verify request defaults, response fields and errors.
+For a new recognizer, extend the closest domain suite or add a focused `test_<feature>.py`. Test the recognizer directly with fixtures. For example, use `tests/battle/test_cards.py` for card attributes and `tests/battle/test_card_presentation.py` for frame timing.
+
+Cover session isolation and cleanup in `tests/core/test_session.py`. For new or changed commands, exercise `python -m mash_cv` as a subprocess in `tests/protocol/test_contract.py` or `tests/protocol/test_repl.py` to verify request defaults, response fields and errors.
 
 Run from this directory with `poetry -P ../cv-runtime run pytest`, or run both business and native tooling tests with `cd ../cv-runtime && poetry run pytest`. OCR models live in `../cv-runtime/models/`; keep lightweight business classifiers under `mash_cv/assets/`.

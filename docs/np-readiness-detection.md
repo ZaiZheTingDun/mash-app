@@ -50,7 +50,7 @@ Beta 和开发版的「设置 → 应用 → 应用调试」中，「图像识�
 
 ```bash
 cd sidecar/cv-code
-poetry -P ../cv-runtime run pytest tests/test_cv_np.py -k NoblePhantasms
+poetry -P ../cv-runtime run pytest tests/battle/test_noble_phantasms.py -k NoblePhantasms
 cd ../..
 cargo test --manifest-path src-tauri/Cargo.toml np_gauge
 ```

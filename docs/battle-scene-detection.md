@@ -67,7 +67,7 @@ Beta 和开发版的「设置 → 应用 → 应用调试」提供「图像识�
 
 ```bash
 cd sidecar/cv-code
-poetry -P ../cv-runtime run pytest tests/test_cv_battle_scene.py::TestReadBattleScene tests/test_battle_digit_policy.py tests/test_digit_classifier.py tests/test_sequence_classifier.py
+poetry -P ../cv-runtime run pytest tests/battle/test_scene.py::TestReadBattleScene tests/battle/test_digit_policy.py tests/digits/test_classifier.py tests/digits/test_sequence_classifier.py
 cd ../..
 cargo test --manifest-path src-tauri/Cargo.toml tick_scene_state
 ```

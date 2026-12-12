@@ -83,7 +83,9 @@ Outputs JSON with `found`, `score`, the normalized center `x` / `y`, matched `re
 poetry -P ../cv-runtime run pytest
 ```
 
-For focused runs, pass a test path such as `tests/test_cv_cards.py tests/test_integration.py`. Keep fixtures under `tests/test_data/`; routine tests need no ADB device or running stream. Tests of packaged runtimes additionally require the built artifacts.
+Tests are grouped by domain and service. Run a whole directory with `poetry -P ../cv-runtime run pytest tests/battle/` or select a module such as `tests/battle/test_cards.py`. Cross-domain workflows live in `tests/integration/`, code archive tests in `tests/packaging/` and architecture checks in `tests/architecture/`.
+
+Use [the shared paths](tests/paths.py) to locate fixtures under `tests/test_data/`. Routine tests need no ADB device or running stream. Tests of packaged runtimes additionally require the built artifacts.
 
 New template probes should include a 1920×1080 downscaled fixture to check resolution independence. See [sidecar conventions](AGENTS.md).
 

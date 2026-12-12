@@ -11,9 +11,11 @@ from pathlib import Path
 
 import cv2
 
-ROOT = Path(__file__).resolve().parents[1]
-SERVERS = ROOT.parents[1] / "src-tauri/resources/servers"
-DATA = ROOT / "tests/test_data"
+if __package__:
+    from .paths import CODE_DIR, DATA_DIR, SERVERS
+else:  # Running python tests/replay.py from a checkout.
+    from paths import CODE_DIR, DATA_DIR, SERVERS
+
 SIZES = [(1280, 720), (1600, 896), (1600, 900), (1600, 904), (1920, 1080), (2560, 1440)]
 CASES = {
     "cn": ["screenshots/battle_np_gauge_cn_120_60_90.jpg", "screenshots/battle_command_cn_100_crit.jpg"],
@@ -61,7 +63,7 @@ def replay(command, folder: Path):
             request("load_config", path=str(SERVERS / server / "cv.json"), merge=True)
             request("set_server", server=server.upper())
             for index, path in enumerate(paths):
-                source = cv2.imread(str(DATA / path))
+                source = cv2.imread(str(DATA_DIR / path))
                 original = source.shape[1], source.shape[0]
                 print(path, original, file=sys.stderr)
                 for size in SIZES:
@@ -97,7 +99,7 @@ def replay(command, folder: Path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, default=ROOT)
+    parser.add_argument("--source", type=Path, default=CODE_DIR)
     parser.add_argument("--runtime", type=Path)
     args = parser.parse_args()
     command = [str(args.runtime)] if args.runtime else [sys.executable, "-m", "mash_cv"]

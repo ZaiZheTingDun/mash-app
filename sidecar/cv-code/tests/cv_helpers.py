@@ -1,7 +1,7 @@
-import os
-
 import cv2
 import numpy as np
+
+from .paths import CN_TEMPLATES, SERVERS
 
 
 def _make_bgr_image(width: int, height: int, bgr=(0, 0, 0)) -> np.ndarray:
@@ -23,80 +23,9 @@ def _gradient_patch(size: int = 20) -> np.ndarray:
 BATTLE_SCENE_REGION = {"x": 0.587, "y": 0.0, "w": 0.16, "h": 0.062}
 
 
-_TEST_TEMPLATES_DIR = os.path.join(os.path.dirname(__file__), "test_data", "templates")
-
-
-_TEST_SCREENSHOTS_DIR = os.path.join(os.path.dirname(__file__), "test_data", "screenshots")
-
-
-_SUPPORT_FIXTURES_DIR = os.path.join(os.path.dirname(__file__), "test_data", "support")
-
-
-# Production templates (RGBA command_icon_*.png live here, not in the
-# pruned tests/test_data/templates/ copy). Resolved relative to repo root.
-# Templates moved under per-server folders during the CN-server work; the
-# JP set is the long-standing default and is what the command-card /
-# attack-button tests were written against, so we use that as the
-# "production" baseline.
-_PROD_TEMPLATES_DIR = os.path.normpath(
-    os.path.join(
-        os.path.dirname(__file__),
-        "..",
-        "..",
-        "..",
-        "src-tauri",
-        "resources",
-        "servers",
-        "jp",
-        "templates",
-    )
-)
-
-
-# Per-server production templates. Used by tests that exercise CN-specific
-# behaviour (different label glyphs / digit fonts) and need the real
-# bundle rather than the pruned tests/test_data/ copy.
-_REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-
-
-_PROD_CN_TEMPLATES_DIR = os.path.normpath(
-    os.path.join(
-        os.path.dirname(__file__),
-        "..",
-        "..",
-        "..",
-        "src-tauri",
-        "resources",
-        "servers",
-        "cn",
-        "templates",
-    )
-)
-
-
 def _load_cn_support_templates(cv_session):
-
-    cv_session.store.load_templates(
-        os.path.join(_REPO_ROOT, "src-tauri/resources/servers/shared/templates"),
-        key_prefix="shared",
-    )
-    cv_session.store.load_templates(_PROD_CN_TEMPLATES_DIR, append=True)
-
-
-# Per-servant face/portrait/CE assets. Used by the command-card identifier
-# tests to drive real face matching against checked-in `card_servant_*.png`
-# templates instead of synthetic patches.
-_PROD_SERVANTS_DIR = os.path.normpath(
-    os.path.join(
-        os.path.dirname(__file__),
-        "..",
-        "..",
-        "..",
-        "src-tauri",
-        "assets",
-        "servants",
-    )
-)
+    cv_session.store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")
+    cv_session.store.load_templates(CN_TEMPLATES, append=True)
 
 
 def _ce_target_pixel_size(img_w: int, img_h: int) -> tuple[int, int]:
