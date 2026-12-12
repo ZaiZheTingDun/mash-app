@@ -1,6 +1,6 @@
 # 从者强化
 
-仅支持日服。实现位于 [enhancement_runner.rs](../../src-tauri/src/enhancement_runner.rs) 及其同名目录，启动命令位于 [automation/enhancement.rs](../../src-tauri/src/commands/automation/enhancement.rs)。生命周期和错误处理见[公共约定](README.md)。
+仅支持日服。实现入口位于 [enhancement_runner/mod.rs](../../src-tauri/src/enhancement_runner/mod.rs)，启动命令位于 [automation/enhancement.rs](../../src-tauri/src/commands/automation/enhancement.rs)。生命周期和错误处理见[公共约定](README.md)。
 
 ## 画面流程
 

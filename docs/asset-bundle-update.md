@@ -99,7 +99,7 @@ catalogs/
 1. 读取 `latest.json`，确认 `latest` 为目标版本，且它所指向的 manifest 可下载。
 2. 检查从当前 App 版本到目标版本的补丁链连续，尤其确认新增或删除资源文件的 patch 已包含预期目录。
 3. 将 `src-tauri/resources/assets-manifest.json` 的 `assetsVersion` 改为目标版本。
-4. 同步 `src-tauri/src/tests.rs` 中 `assets_app_manifest_parses_target_version_and_latest_url` 的断言。
+4. 同步 `src-tauri/src/tests/asset_update.rs` 中 `assets_app_manifest_parses_target_version_and_latest_url` 的断言。
 5. 运行：
 
    ```bash

@@ -27,7 +27,7 @@
 | `screen/` | Python 子进程、JSON-line 协议、CV 类型和识别操作 |
 | `models/` | 项目、队伍、高级战斗规则等共享数据结构 |
 | `formation_share/` | 离线分享协议：短字段、版本／能力、身份转换、有界 Gzip 与标准 Base64 |
-| `adb.rs` / `touch/` | ADB 通信和底层输入操作 |
+| `adb/` / `touch/` | ADB 通信和底层输入操作 |
 | `platform/` | 操作系统适配 |
 | `paths.rs` / `server.rs` | 路径与迁移、区服与分辨率校验 |
 | `resources/` | 通过 `include_str!` 编入程序的目录数据 |
@@ -42,6 +42,6 @@ Python 子进程负责 OpenCV / OCR 识别和 scrcpy 视频流处理，通过标
 
 - React 功能代码放入 `features/<feature>/`；至少两个功能共用或明显可复用的组件再放入 `components/common/`。沿用全局 CSS。
 - Tauri 命令放入 `commands/` 对应领域；自动化流程放入对应 runner，状态和页面路由变化同步更新[状态机文档](README.md#自动化与识别)。
-- 大模块使用 `foo.rs` 保留入口、共享类型与 re-export，`foo/` 按职责拆分纯逻辑、设备 I/O 和测试。
+- 后端顶层模块拆分为多个文件时，在 `foo/mod.rs` 中保留模块入口、共享类型和公开导出，在同一目录下按职责拆分纯逻辑、设备 I/O 和测试。
 - Rust 测试放在最近的同级 `tests.rs` 或本地 `#[cfg(test)]` 模块；跨模块测试放在所属领域的汇总测试模块。
 - Rust 与 Python 的平台差异分别收敛到 `platform/` 和 `mash_cv/host/`；构建脚本按平台放入 `scripts/{macos,windows}/`，共享工具放入 `scripts/shared/`。

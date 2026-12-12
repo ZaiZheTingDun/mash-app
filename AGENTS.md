@@ -37,8 +37,8 @@ src-tauri/                        # Tauri / Rust backend
       catalog/                    # CE catalog, servant metadata, and skill helpers
       debug/                      # Session/capture plus battle/NP/support/enhancement diagnostics
       assets/, projects/, runtime/ # Download, persistence, and runtime-resolution helpers
-    adb.rs                        # ADB device connection, tap, swipe
-    screen.rs, screen/            # Sidecar client, protocol, CV DTOs, and operation groups
+    adb/                          # ADB device connection, tap, swipe
+    screen/                       # Sidecar client, protocol, CV DTOs, and operation groups
       operations/                 # Battle/support/enhancement/template-matching IPC
     runner/                       # Battle automation runner modules and shared tests
       actions/                    # Skill/action helper functions
