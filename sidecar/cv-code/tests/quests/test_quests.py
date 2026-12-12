@@ -24,7 +24,7 @@ def _load_rank_up_quest_assets(cv_session):
 
 
 def _rank_up_quest_fixture(filename: str) -> np.ndarray:
-    path = SCREENSHOTS / "rank-up-quest" / filename
+    path = SCREENSHOTS / "quests/rank_up" / filename
     image = cv2.imread(str(path), cv2.IMREAD_COLOR)
     assert image is not None
     return image
@@ -44,7 +44,7 @@ def test_detect_rank_up_quest_page_at_supported_sizes(cv_session, size):
             }
         }
     }
-    image = _rank_up_quest_fixture("bright-cn.png")
+    image = _rank_up_quest_fixture("cn_bright.png")
     if (image.shape[1], image.shape[0]) != size:
         image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
@@ -57,9 +57,9 @@ def test_detect_rank_up_quest_page_at_supported_sizes(cv_session, size):
 @pytest.mark.parametrize(
     "filename",
     (
-        "bright-cn.png",
-        "dark-cn.png",
-        "shifted-after-run-cn.png",
+        "cn_bright.png",
+        "cn_dark.png",
+        "cn_shifted_after_run.png",
     ),
 )
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080)))
@@ -84,7 +84,7 @@ def test_cn_unscoped_detection_recognizes_rank_up_quest_with_bundled_config(cv_s
 def test_find_rank_up_quest_rows_detects_bright_rows_at_supported_sizes(cv_session, size):
 
     _load_rank_up_quest_assets(cv_session)
-    image = _rank_up_quest_fixture("bright-cn.png")
+    image = _rank_up_quest_fixture("cn_bright.png")
     if (image.shape[1], image.shape[0]) != size:
         image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
@@ -102,7 +102,7 @@ def test_find_rank_up_quest_rows_detects_bright_rows_at_supported_sizes(cv_sessi
 def test_find_rank_up_quest_rows_keeps_dark_rows_but_disables_them(cv_session, size):
 
     _load_rank_up_quest_assets(cv_session)
-    image = _rank_up_quest_fixture("dark-cn.png")
+    image = _rank_up_quest_fixture("cn_dark.png")
     if (image.shape[1], image.shape[0]) != size:
         image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
@@ -194,11 +194,10 @@ def test_find_rank_up_quest_rows_drops_top_and_bottom_clipped_rows(cv_session, m
 def test_rank_up_quest_signature_tracks_selected_row_after_list_shift(cv_session, size, tmp_path):
 
     _load_rank_up_quest_assets(cv_session)
-    test_data_dir = DATA_DIR
-    reference_path = test_data_dir / "screenshots" / "rank-up-quest" / "bright-cn.png"
-    shifted_path = test_data_dir / "screenshots" / "rank-up-quest" / "shifted-after-run-cn.png"
-    reference = _rank_up_quest_fixture("bright-cn.png")
-    shifted = _rank_up_quest_fixture("shifted-after-run-cn.png")
+    reference_path = SCREENSHOTS / "quests/rank_up" / "cn_bright.png"
+    shifted_path = SCREENSHOTS / "quests/rank_up" / "cn_shifted_after_run.png"
+    reference = _rank_up_quest_fixture("cn_bright.png")
+    shifted = _rank_up_quest_fixture("cn_shifted_after_run.png")
     if (shifted.shape[1], shifted.shape[0]) != size:
         shifted = cv2.resize(shifted, size, interpolation=cv2.INTER_AREA)
         current_path = tmp_path / "shifted.png"

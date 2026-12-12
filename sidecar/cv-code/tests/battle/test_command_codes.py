@@ -62,9 +62,9 @@ def gallery(directory, revision="first"):
 @pytest.mark.parametrize(
     ("region", "filename", "slots"),
     [
-        ("cn", "battle_command_cn_100_crit.jpg", (3, 4)),
-        ("jp", "battle_command_morgan.png", (3, 4)),
-        ("jp", "battle_command.png", (2, 3)),
+        ("cn", "battle/cards/cn_command_crit_100.jpg", (3, 4)),
+        ("jp", "battle/cards/jp_command_morgan.png", (3, 4)),
+        ("jp", "battle/cards/jp_command.png", (2, 3)),
     ],
 )
 @pytest.mark.parametrize("size", [(1280, 720), (1600, 896), (1920, 1080), (2560, 1440)])
@@ -105,7 +105,7 @@ def test_support_banner_overlaps_bottom_of_command_code(cv_session, tmp_path, si
         str(SHARED_TEMPLATES.parents[1] / "cn/templates/battle"), append=True, key_prefix="battle"
     )
     frame = cv2.resize(
-        cv2.imread(str(SCREENSHOTS / "battle_command_cn_100_crit.jpg")),
+        cv2.imread(str(SCREENSHOTS / "battle/cards/cn_command_crit_100.jpg")),
         (960, 540),
         interpolation=cv2.INTER_AREA,
     )
@@ -217,7 +217,7 @@ def test_optional_match_error_preserves_base_cards(cv_session, monkeypatch, tmp_
         raise cv2.error("unreadable template")
 
     monkeypatch.setattr(cv_cards, "match_command_codes", fail)
-    frame = cv2.imread(str(SCREENSHOTS / "battle_command_morgan.png"))
+    frame = cv2.imread(str(SCREENSHOTS / "battle/cards/jp_command_morgan.png"))
     args = (frame, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None)
     base = cv_cards._find_command_cards(cv_session.store, *args, include_critical_chance=False)
     read = cv_cards._find_command_cards(
@@ -232,7 +232,7 @@ def test_repl_rereads_command_code_slots_on_the_next_attack(cv_session, tmp_path
     first, second = make_icon(1), make_icon(2)
     write_icon(tmp_path / "8400120.png", first)
     write_icon(tmp_path / "8400140.png", second)
-    base = cv2.resize(cv2.imread(str(SCREENSHOTS / "battle_command_morgan.png")), (960, 540))
+    base = cv2.resize(cv2.imread(str(SCREENSHOTS / "battle/cards/jp_command_morgan.png")), (960, 540))
     requests = []
     for request_id, (slot, icon) in enumerate([(3, first), (4, second)], start=1):
         frame = base.copy()

@@ -16,7 +16,7 @@ from mash_cv.team.verification import _slot_x, verify_team_slots
 
 from ..paths import CODE_DIR, DATA_DIR, SCREENSHOTS
 
-FIXTURE = SCREENSHOTS / "team_confirm.png"
+FIXTURE = SCREENSHOTS / "team/confirm.png"
 
 
 def target(slot, path, kind="servant", extra_paths=()):
@@ -107,10 +107,9 @@ def test_reported_cn_olga_frame_matches_installed_portrait(size):
     The expected servant in slot 2 is collection 444, ascension 1. This case
     must also traverse the REPL imagePath route used by the Rust runner.
     """
-    root = DATA_DIR
-    img = cv2.imread(str(root / "screenshots" / "team_confirm_cn_olga.png"))
+    img = cv2.imread(str(SCREENSHOTS / "team/cn_confirm_olga.png"))
     img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
-    path = root / "templates" / "team-confirm" / "narrow_servant_444_1.png"
+    path = DATA_DIR / "templates" / "team-confirm" / "narrow_servant_444_1.png"
     result = verify_team_slots(img, [target(1, path)])
     assert result["issues"] == []
     assert result["checks"][0]["score"] > .90
@@ -122,11 +121,10 @@ def test_reported_cn_olga_frame_matches_installed_portrait(size):
 
 
 def test_reported_cn_olga_frame_via_repl():
-    root = DATA_DIR
     command = {
         "cmd": "verify_team_slots", "id": 444,
-        "imagePath": str(root / "screenshots" / "team_confirm_cn_olga.png"),
-        "targets": [target(1, root / "templates" / "team-confirm" / "narrow_servant_444_1.png")],
+        "imagePath": str(SCREENSHOTS / "team/cn_confirm_olga.png"),
+        "targets": [target(1, DATA_DIR / "templates" / "team-confirm" / "narrow_servant_444_1.png")],
     }
     env = dict(os.environ, PYTHONPATH=str(CODE_DIR))
     process = subprocess.run(
@@ -152,8 +150,7 @@ def test_slot_positions_include_the_wider_front_back_separator(width, expected):
 
 @pytest.mark.parametrize("size", [(1280, 720), (1600, 896), (1920, 1080), (2560, 1440)])
 def test_recorded_backline_servants_and_ces_stay_in_their_own_slots(tmp_path, size):
-    root = DATA_DIR
-    img = cv2.imread(str(root / "screenshots" / "team_confirm_cn_olga.png"))
+    img = cv2.imread(str(SCREENSHOTS / "team/cn_confirm_olga.png"))
     targets = []
     # The reference regions are anchored to manually measured back-line card
     # starts in the real screenshot, rather than reusing _slot_x for extraction.

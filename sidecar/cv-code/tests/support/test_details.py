@@ -12,7 +12,7 @@ import pytest
 from mash_cv.core.templates import TemplateLoadError
 
 from ..cv_helpers import _load_cn_support_templates
-from ..paths import CN_TEMPLATES, JP_TEMPLATES, REPO_ROOT, SCREENSHOTS, SUPPORT_FIXTURES
+from ..paths import CN_TEMPLATES, DATA_DIR, JP_TEMPLATES, SCREENSHOTS, SERVERS, SUPPORT_FIXTURES
 
 
 def test_support_skill_details_from_habetrot_screenshot(cv_session, monkeypatch):
@@ -21,7 +21,7 @@ def test_support_skill_details_from_habetrot_screenshot(cv_session, monkeypatch)
     _load_cn_support_templates(cv_session)
 
     try:
-        img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "error_2_no_skill.png"))
+        img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "cn_skill_levels_1_10_1.png"))
         assert img is not None
         result = cv_recognition._find_supports(
             cv_session.ocr_service,
@@ -74,7 +74,7 @@ def test_support_skill_details_use_dedicated_digit_templates_for_non_ten_levels(
 
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
-    img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "debug_2-10-1.png"))
+    img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "cn_skill_levels_2_10_5.png"))
     assert img is not None
 
     try:
@@ -106,7 +106,7 @@ def test_support_skill_details_do_not_treat_six_as_ten(cv_session):
 
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
-    img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "debug_3.png"))
+    img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "cn_skill_levels_6_10_6.png"))
     assert img is not None
 
     try:
@@ -136,7 +136,7 @@ def test_support_skill_details_read_wide_slot_ten(cv_session, size):
 
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
-    img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "error_6_10_1.png"))
+    img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "cn_skill_levels_6_10_10.png"))
     assert img is not None
     if size is not None:
         img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
@@ -166,7 +166,7 @@ def test_support_skill_details_use_full_row_for_name_only_fallback(cv_session):
 
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
-    img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "error_10_10_1.png"))
+    img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "cn_skill_levels_10_10_10.png"))
     assert img is not None
 
     try:
@@ -196,7 +196,7 @@ def test_support_skill_details_classifies_short_owned_panel(cv_session, size):
 
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
-    img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "error_2_no_skill.png"))
+    img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "cn_skill_levels_1_10_1.png"))
     assert img is not None
     if size is not None:
         img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
@@ -223,7 +223,7 @@ def test_support_skill_details_classifies_short_owned_panel(cv_session, size):
 
 
 def test_support_skill_details_owned_three_skills_from_score_anchor(cv_session):
-    """Pins the new score-anchor pipeline against the debug_1 fixture.
+    """Checks score-based anchoring on the cn_skill_levels_5_10_4 fixture.
 
     The previous fixed-x icon detector misidentified the small NP-grade
     triangle next to each icon as a fourth icon, so this servant came
@@ -235,7 +235,7 @@ def test_support_skill_details_owned_three_skills_from_score_anchor(cv_session):
 
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
-    img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "debug_1_skill_5_10_4.png"))
+    img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "cn_skill_levels_5_10_4.png"))
     assert img is not None
 
     try:
@@ -262,7 +262,7 @@ def test_support_skill_details_owned_three_skills_from_score_anchor(cv_session):
 
 @pytest.mark.parametrize("size", [None, (1920, 1080), (1280, 720)])
 def test_support_skill_details_append_five_skills_from_score_anchor(cv_session, size):
-    """Pins the append-panel branch against the debug_2 fixture.
+    """Checks the append panel on the cn_append_skill_levels_1_10_10_10_10 fixture.
 
     Iori's append row shows five icons of [1, 10, 10, 10, 10]. The
     score-anchor pipeline must (a) classify the row as `append` and
@@ -273,7 +273,7 @@ def test_support_skill_details_append_five_skills_from_score_anchor(cv_session, 
 
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
-    img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "debug_2_append_5_skill.png"))
+    img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "cn_append_skill_levels_1_10_10_10_10.png"))
     assert img is not None
     if size is not None:
         img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
@@ -307,12 +307,12 @@ def test_support_find_score_anchors_locates_one_per_visible_row():
     """
 
     cases = [
-        ("debug_1_skill_5_10_4.png", 2),
-        ("debug_2_append_5_skill.png", 2),
-        ("debug_2-10-1.png", 2),
-        ("debug_3.png", 2),
-        ("error_10_10_1.png", 2),
-        ("error_2_no_skill.png", 2),
+        ("cn_skill_levels_5_10_4.png", 2),
+        ("cn_append_skill_levels_1_10_10_10_10.png", 2),
+        ("cn_skill_levels_2_10_5.png", 2),
+        ("cn_skill_levels_6_10_6.png", 2),
+        ("cn_skill_levels_10_10_10.png", 2),
+        ("cn_skill_levels_1_10_1.png", 2),
     ]
     for fixture, min_anchors in cases:
         img = cv2.imread(os.path.join(SUPPORT_FIXTURES, fixture))
@@ -355,8 +355,8 @@ def test_support_score_right_segment_takes_last_number():
 @pytest.mark.parametrize(
     ("fixture", "expected"),
     [
-        ("support_score_cn_40_62.png", [(40, None), (62, None)]),
-        ("support_score_cn_62_1.png", [(62, None), (1, None)]),
+        ("support/cn_score_40_62.png", [(40, None), (62, None)]),
+        ("support/cn_score_62_1.png", [(62, None), (1, None)]),
     ],
 )
 def test_support_scores_read_concrete_cn_values(cv_session, fixture, expected):
@@ -385,9 +385,9 @@ def test_support_scores_read_concrete_cn_values(cv_session, fixture, expected):
 @pytest.mark.parametrize(
     ("fixture", "expected"),
     [
-        ("support_score_grand_jp_14_16_62_16.png", [(14, 16), (62, 16)]),
-        ("support_score_grand_jp_31_16_0_16.png", [(31, 16), (0, 16)]),
-        ("support_score_grand_jp_9_15_5_8.png", [(9, 15), (5, 8)]),
+        ("support/jp_score_grand_14_16_62_16.png", [(14, 16), (62, 16)]),
+        ("support/jp_score_grand_31_16_0_16.png", [(31, 16), (0, 16)]),
+        ("support/jp_score_grand_9_15_5_8.png", [(9, 15), (5, 8)]),
     ],
 )
 def test_support_scores_read_both_grand_values_at_native_and_1080p(cv_session, fixture, expected):
@@ -533,9 +533,9 @@ def test_grand_badge_scores_hit_on_real_grand_support_capture(cv_session):
     partial), so every detected button anchor should score high
     enough to flip its row to a hit."""
 
-    fixture = os.path.join(SCREENSHOTS, "grand_support_bond.png")
+    fixture = os.path.join(SCREENSHOTS, "support/cn_grand_bond.png")
     if not os.path.isfile(fixture):
-        pytest.skip("grand_support_bond.png fixture not available")
+        pytest.skip("support/cn_grand_bond.png fixture not available")
 
     _load_cn_support_templates(cv_session)
     img = cv2.imread(fixture, cv2.IMREAD_COLOR)
@@ -555,9 +555,9 @@ def test_grand_badge_scores_hit_on_real_grand_support_capture(cv_session):
 def test_grand_badge_scores_hit_on_1920x1080_downscale(cv_session):
     """Scale the reference icon to the 1920×1080 frame before matching."""
 
-    fixture = os.path.join(SCREENSHOTS, "grand_support_bond.png")
+    fixture = os.path.join(SCREENSHOTS, "support/cn_grand_bond.png")
     if not os.path.isfile(fixture):
-        pytest.skip("grand_support_bond.png fixture not available")
+        pytest.skip("support/cn_grand_bond.png fixture not available")
 
     _load_cn_support_templates(cv_session)
     src = cv2.imread(fixture, cv2.IMREAD_COLOR)
@@ -579,9 +579,9 @@ def test_grand_badge_scores_miss_on_ordinary_support_capture(cv_session):
     on this fixture sits well under 0.80; the aggregator must report
     ``False`` so the operator's overlay shows ✗ on every row."""
 
-    fixture = os.path.join(SCREENSHOTS, "support_select.png")
+    fixture = os.path.join(SCREENSHOTS, "support/jp_select.png")
     if not os.path.isfile(fixture):
-        pytest.skip("support_select.png fixture not available")
+        pytest.skip("support/jp_select.png fixture not available")
 
     _load_cn_support_templates(cv_session)
     img = cv2.imread(fixture, cv2.IMREAD_COLOR)
@@ -604,9 +604,9 @@ def test_find_supports_surfaces_grand_section_diagnostics(cv_session, monkeypatc
     (the debug overlay's per-row breakdown). Pin both fields — the
     Rust serde / TS DTO mirror them by exact name."""
 
-    fixture = os.path.join(SCREENSHOTS, "grand_support_bond.png")
+    fixture = os.path.join(SCREENSHOTS, "support/cn_grand_bond.png")
     if not os.path.isfile(fixture):
-        pytest.skip("grand_support_bond.png fixture not available")
+        pytest.skip("support/cn_grand_bond.png fixture not available")
 
     _load_cn_support_templates(cv_session)
     img = cv2.imread(fixture, cv2.IMREAD_COLOR)
@@ -639,7 +639,7 @@ def test_support_skill_details_reads_merged_ten_contours_without_ocr(cv_session,
     _load_cn_support_templates(cv_session)
 
     try:
-        img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "error_10_10_1.png"))
+        img = cv2.imread(os.path.join(SUPPORT_FIXTURES, "cn_skill_levels_10_10_10.png"))
         assert img is not None
         result = cv_recognition._find_supports(
             cv_session.ocr_service,
@@ -674,9 +674,8 @@ def test_support_skill_details_reads_merged_ten_contours_without_ocr(cv_session,
 
 
 def _load_cn_support_select_assets(cv_session):
-    repo_root = REPO_ROOT
-    shared = repo_root / "src-tauri" / "resources" / "servers" / "shared"
-    cn = repo_root / "src-tauri" / "resources" / "servers" / "cn"
+    shared = SERVERS / "shared"
+    cn = SERVERS / "cn"
     cv_session.store.load_templates(str(shared / "templates"), key_prefix="shared")
     cv_session.store.load_templates(str(cn / "templates"), append=True)
     assert cv_session.settings.load_config(str(shared / "cv.json"))["ok"]
@@ -686,7 +685,7 @@ def _load_cn_support_select_assets(cv_session):
 @pytest.mark.parametrize("width", (1920, 2560))
 def test_cn_extra_class_filter_dialog_probe_hits_real_capture(cv_session, width):
     _load_cn_support_select_assets(cv_session)
-    fixture = SCREENSHOTS / "support_extra_class_filter_cn.png"
+    fixture = SCREENSHOTS / "support/cn_extra_class_filter.png"
     img = cv2.imread(str(fixture))
     assert img is not None
     if width != img.shape[1]:
@@ -712,7 +711,7 @@ def test_cn_extra_class_filter_dialog_probe_hits_real_capture(cv_session, width)
 @pytest.mark.parametrize("width", (1920, 2560))
 def test_cn_extra_class_filter_dialog_probe_rejects_closed_support_page(cv_session, width):
     _load_cn_support_select_assets(cv_session)
-    fixture = SCREENSHOTS / "support_extra_class_filter_closed_cn.png"
+    fixture = SCREENSHOTS / "support/cn_extra_class_filter_closed.png"
     img = cv2.imread(str(fixture))
     assert img is not None
     if width != img.shape[1]:
@@ -739,7 +738,7 @@ def test_jp_orion_skill_levels_on_decoded_720p_row(cv_session):
 
     cv_session.ocr_service.set_server("JP")
     cv_session.store.load_templates(JP_TEMPLATES)
-    image = cv2.imread(os.path.join(SUPPORT_FIXTURES, "../stream/jp_orion_720.png"))
+    image = cv2.imread(str(DATA_DIR / "stream/jp_orion_720.png"))
     row = {"y": 413 / 720 + cv_anchors.SUPPORT_CONFIRM_BUTTON_TO_ROW_TOP_DY}
     panel, owned, append, details = cv_skills._support_extract_skill_details_with_diagnostics(
         cv_session.store, image, row

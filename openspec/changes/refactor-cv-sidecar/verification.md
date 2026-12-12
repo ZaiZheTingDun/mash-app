@@ -4,7 +4,7 @@
 
 - 提交 `1d43adcc6dd46dd675fa1d6f33ee4d66abbd5a5b`，macOS 27.2.1 arm64，CPython 3.13.15，RapidOCR 3.10.0，ONNX Runtime 1.24.4，OpenCV headless 4.13.0.92，pytest 9.0.3。模板和配置、OCR 模型、业务分类器的 Git 树依次为 `9d7264ec`、`eeab2b38`、`96d6ecd9`。
 - 在 `sidecar/cv-runtime` 使用已安装锁定依赖的 Poetry 环境，执行 `MASH_CV_MODELS_DIR="$PWD/models" poetry run pytest -q -rs`。原始版本 1,206 通过、0 失败、7 跳过。缺少从者素材 4 项、伊织羁绊礼装 1 项，Windows runtime 2 项。
-- Rust `screen/protocol.rs` 的 SidecarCommand 与 Python 分发均为 37 项，差集为空。清单见 `tests/test_protocol_contract.py` 中 23 个缺帧命令及 14 个配置、流控制和生命周期命令。子进程校验 3 项通过，覆盖默认值、可选 ID、模板异常、无效 JSON、未知命令和 quit 无回复。
+- Rust `screen/protocol.rs` 的 SidecarCommand 与 Python 分发均为 37 项，差集为空。清单见 `tests/protocol/test_contract.py` 中 23 个缺帧命令及 14 个配置、流控制和生命周期命令。子进程校验 3 项通过，覆盖默认值、可选 ID、模板异常、无效 JSON、未知命令和 quit 无回复。
 - 同一环境执行下列对照。替换 `--source` 为旧版或解包版含 mash_cv 的目录即可复用同一批模板、样本和模型。标准输出为稳定的识别结果，标准错误记录输入尺寸、Worker 复用和耗时。
 
 ```sh
@@ -67,3 +67,11 @@ poetry run python ../cv-code/tests/replay.py --runtime "$RUNTIME_EXE" --source .
 ```
 
 三个回归用例在修复前均失败，修复后均通过。macOS arm64 原生 runtime 分别在未设置和错误设置 `MASH_CV_CODE_DIR` 时加载指定的候选包，36 组输出均与从 `1d43adcc` 重新导出的基线和当前源码一致。指定空目录时，即使父进程指向有效代码包，回放也会报告缺失文件。
+
+### 测试目录与素材迁移复验
+
+以 `78c7c17d` 为整理前基线。46 个业务测试模块按领域归类后，原 1,250 个 pytest 用例全部保留，另增 1 项测试模块命名检查。素材迁移后 371 个参数化用例的 ID 发生变化，按新旧文件名、路径和区服参数逐项对应后，用例清单一致。
+
+共移动或重命名 182 张图片。全部 234 张图片的 SHA-256 保持不变，模板相对路径未变。`tests/test_data/cases.json` 仅调整截图路径。回放结果以素材路径和分辨率为键，跨目录版本比较时需使用同一份 `tests/replay.py` 和素材目录，分别指定两个 `--source`。将旧结果的路径换成对应新路径后，36 组识别及启动、两次 OCR、释放共 40 项结果均一致。macOS arm64 原生 runtime 0.2.0 使用新路径的回放输出与源码逐字节一致。
+
+两阶段最终各有 1,244 项通过、7 项跳过。素材迁移首次运行发现礼装强化自动设定截图的动态文件名仍保留旧前缀，修正后 1920 和 2560 宽度专项以及完整复跑均通过。分别使用本机已安装素材补跑 5 项均通过，剩余 2 项需要 Windows 冻结运行时。

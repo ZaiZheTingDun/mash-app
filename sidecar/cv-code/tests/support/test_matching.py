@@ -101,7 +101,7 @@ def test_support_np_levels_from_jp_screenshot_with_misread_lv(cv_session, size):
         key_prefix="shared",
     )
     cv_session.store.load_templates(JP_TEMPLATES, append=True)
-    img = cv2.imread(os.path.join(SCREENSHOTS, "support_score_grand_jp_31_16_0_16.png"))
+    img = cv2.imread(os.path.join(SCREENSHOTS, "support/jp_score_grand_31_16_0_16.png"))
     assert img is not None
     img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
@@ -156,7 +156,7 @@ def test_support_servant_level_parser_reads_current_level_and_caps_at_120(text, 
 def test_support_detail_extracts_servant_level_above_portrait(cv_session):
     from mash_cv.support.levels import _support_extract_servant_level
 
-    image = cv2.imread(str(SCREENSHOTS / "support_select.png"))
+    image = cv2.imread(str(SCREENSHOTS / "support/jp_select.png"))
     assert image is not None
     assert (
         _support_extract_servant_level(
@@ -181,7 +181,7 @@ def test_support_servant_level_from_cn_grand_screenshot_with_misread_prefix(cv_s
 
     cv_session.ocr_service.set_server("CN")
     _load_cn_support_templates(cv_session)
-    image = cv2.imread(os.path.join(SCREENSHOTS, "grand_support_bond.png"))
+    image = cv2.imread(os.path.join(SCREENSHOTS, "support/cn_grand_bond.png"))
     assert image is not None
     image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
@@ -384,7 +384,7 @@ def test_find_supports_keeps_fast_ocr_with_bottom_row_cut_off(
         image = np.zeros((1080, 1920, 3), dtype=np.uint8)
         image[479:1005, 522:1772] = panels
     else:
-        image = cv2.imread(os.path.join(SCREENSHOTS, "support_score_grand_jp_9_15_5_8.png"))
+        image = cv2.imread(os.path.join(SCREENSHOTS, "support/jp_score_grand_9_15_5_8.png"))
         assert image is not None
         image = cv2.resize(image, (1920, 1080), interpolation=cv2.INTER_AREA)
     scrolled = np.zeros_like(image)

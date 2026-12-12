@@ -18,9 +18,9 @@ else:  # Running python tests/replay.py from a checkout.
 
 SIZES = [(1280, 720), (1600, 896), (1600, 900), (1600, 904), (1920, 1080), (2560, 1440)]
 CASES = {
-    "cn": ["screenshots/battle_np_gauge_cn_120_60_90.jpg", "screenshots/battle_command_cn_100_crit.jpg"],
-    "jp": ["stream/jp_attack_clear_904.png", "screenshots/battle_command.png"],
-    "tw": ["tw/battle2.jpg", "tw/cards2.jpg"],
+    "cn": ["screenshots/battle/np/cn_gauge_120_60_90.jpg", "screenshots/battle/cards/cn_command_crit_100.jpg"],
+    "jp": ["stream/jp_attack_clear_904.png", "screenshots/battle/cards/jp_command.png"],
+    "tw": ["tw/battle_wave_2.jpg", "tw/command_cards.jpg"],
 }
 
 

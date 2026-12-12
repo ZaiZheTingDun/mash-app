@@ -33,18 +33,18 @@ def taiwan_templates(cv_session, monkeypatch):
 @pytest.mark.parametrize(
     ("frame", "screen"),
     [
-        ("support", "SupportSelect"),
-        ("team2", "TeamConfirm"),
-        ("team-change", "TeamChange"),
-        ("battle2", "Battle"),
-        ("cards2", "Attack"),
-        ("settlement", "BattleResultBond"),
-        ("settlement2", "BattleResultMasterLevelUp"),
-        ("settlement3", "BattleResultExp"),
-        ("settlement4", "BattleResultLoot"),
-        ("settlement5", "BattleResultFriendRequest"),
-        ("repeat", "BattleResultContinue"),
-        ("ap", "APRecovery"),
+        ("support_select", "SupportSelect"),
+        ("team_confirm", "TeamConfirm"),
+        ("team_change", "TeamChange"),
+        ("battle_wave_2", "Battle"),
+        ("command_cards", "Attack"),
+        ("result_bond", "BattleResultBond"),
+        ("result_master_level_up", "BattleResultMasterLevelUp"),
+        ("result_exp", "BattleResultExp"),
+        ("result_loot", "BattleResultLoot"),
+        ("result_friend_request", "BattleResultFriendRequest"),
+        ("result_continue", "BattleResultContinue"),
+        ("ap_recovery", "APRecovery"),
     ],
 )
 def test_taiwan_screen_routing(cv_session, frame, screen, width):
@@ -57,7 +57,7 @@ def test_taiwan_screen_routing(cv_session, frame, screen, width):
 
 @pytest.mark.parametrize("width", [1280, 1600, 1920, 2560])
 def test_taiwan_friend_request_action_finds_the_apply_button(cv_session, width):
-    image = cv2.imread(str(FRAMES / "settlement5.jpg"))
+    image = cv2.imread(str(FRAMES / "result_friend_request.jpg"))
     assert image is not None
     if width != image.shape[1]:
         image = cv2.resize(image, (width, width * 9 // 16), interpolation=cv2.INTER_CUBIC)
@@ -75,14 +75,14 @@ def test_taiwan_friend_request_action_finds_the_apply_button(cv_session, width):
 
 
 def test_support_confirmation_buttons_anchor_multiple_taiwan_rows(cv_session):
-    image = cv2.imread(str(FRAMES / "support.jpg"))
+    image = cv2.imread(str(FRAMES / "support_select.jpg"))
     assert image is not None
     anchors = cv_anchors._support_find_confirm_button_template_anchors(cv_session.store, image)
     assert len(anchors) == 3
     assert all(0.84 <= anchor["x"] < 0.88 for anchor in anchors)
 
 
-@pytest.mark.parametrize(("frame", "scene"), [("battle1-retry", 1), ("battle2", 2)])
+@pytest.mark.parametrize(("frame", "scene"), [("battle_wave_1_retry", 1), ("battle_wave_2", 2)])
 def test_taiwan_battle_hud_reads_the_current_and_total_waves(cv_session, frame, scene):
     image = cv2.imread(str(FRAMES / f"{frame}.jpg"))
     assert image is not None
@@ -93,8 +93,8 @@ def test_taiwan_battle_hud_reads_the_current_and_total_waves(cv_session, frame, 
 @pytest.mark.parametrize(
     ("frame", "has_confirmation"),
     [
-        ("skill-dialog", True),
-        ("battle2", False),
+        ("skill_dialog", True),
+        ("battle_wave_2", False),
     ],
 )
 def test_taiwan_skill_confirmation(cv_session, frame, has_confirmation):

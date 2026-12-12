@@ -8,9 +8,7 @@ import pytest
 
 from ..paths import SCREENSHOTS, SERVERS
 
-DATA = SCREENSHOTS / "interlude"
-CN_DATA = DATA.with_name("interlude-cn")
-RESOURCES = SERVERS
+INTERLUDE = SCREENSHOTS / "quests/interlude"
 
 
 @pytest.fixture(autouse=True)
@@ -18,14 +16,15 @@ def interlude_assets(cv_session, monkeypatch, request):
     server = getattr(request, "param", "jp")
     monkeypatch.setattr(cv_session.store, "templates_dir", None)
     monkeypatch.setattr(cv_session.settings, "config", {"screens": {}})
-    cv_session.store.load_templates(str(RESOURCES / "shared/templates"), key_prefix="shared")
-    cv_session.store.load_templates(str(RESOURCES / server / "templates"), append=True)
-    cv_session.settings.load_config(str(RESOURCES / "shared/cv.json"))
-    cv_session.settings.load_config(str(RESOURCES / server / "cv.json"), merge=True)
+    cv_session.store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")
+    cv_session.store.load_templates(str(SERVERS / server / "templates"), append=True)
+    cv_session.settings.load_config(str(SERVERS / "shared/cv.json"))
+    cv_session.settings.load_config(str(SERVERS / server / "cv.json"), merge=True)
+    return server
 
 
-def screenshot(name, size, data=DATA):
-    frame = cv2.imread(str(data / f"{name}.jpg"))
+def screenshot(name, size, server="jp"):
+    frame = cv2.imread(str(INTERLUDE / f"{server}_{name}.jpg"))
     assert frame is not None
     return cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
 
@@ -33,8 +32,8 @@ def screenshot(name, size, data=DATA):
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2560, 1440)])
 def test_list_distinguishes_quick_links_restricted_quests_and_seal_unlocks(cv_session, size):
     top = screenshot("list", size)
-    scrolled = screenshot("list-scrolled", size)
-    after_map = screenshot("list-after-map", size)
+    scrolled = screenshot("list_scrolled", size)
+    after_map = screenshot("list_after_map", size)
 
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, top)["screen"] == "InterludeList"
     first_page = cv_rows._find_interlude_rows(cv_session.store, top, "InterludeList")
@@ -64,12 +63,12 @@ def signature_distance(a, b, key):
 def test_map_preserves_quest_identity_and_advances_its_progress(cv_session, size):
     top = cv_rows._find_interlude_rows(cv_session.store, screenshot("list", size), "InterludeList")["rows"]
     other_list = cv_rows._find_interlude_rows(
-        cv_session.store, screenshot("list-after-map", size), "InterludeList"
+        cv_session.store, screenshot("list_after_map", size), "InterludeList"
     )["rows"]
     for name, link, expected_progress in [
         ("map", top[0], 0),
         ("returned", top[0], 1),
-        ("other-map", other_list[0], 0),
+        ("other_map", other_list[0], 0),
     ]:
         frame = screenshot(name, size)
         assert (
@@ -96,8 +95,8 @@ def test_map_preserves_quest_identity_and_advances_its_progress(cv_session, size
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2560, 1440)])
 def test_story_and_start_confirmation_use_distinct_controls(cv_session, size):
     story = screenshot("story", size)
-    confirm = screenshot("story-confirm", size)
-    start = screenshot("start-confirm", size)
+    confirm = screenshot("story_confirm", size)
+    start = screenshot("start_confirm", size)
     assert (
         cv_screen._detect_screen(cv_session.settings, cv_session.store, story)["screen"] == "InterludeStory"
     )
@@ -135,7 +134,7 @@ def test_story_and_start_confirmation_use_distinct_controls(cv_session, size):
 
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2560, 1440)])
 def test_skip_confirmation_is_recognized_over_a_bright_story_background(cv_session, size):
-    frame = screenshot("story-confirm-sky", size)
+    frame = screenshot("story_confirm_sky", size)
     assert (
         cv_screen._detect_screen(cv_session.settings, cv_session.store, frame)["screen"] == "InterludeStory"
     )
@@ -150,9 +149,9 @@ def test_skip_confirmation_is_recognized_over_a_bright_story_background(cv_sessi
 @pytest.mark.parametrize(
     "filename,screen",
     [
-        ("battle-ready", "Battle"),
+        ("battle_ready", "Battle"),
         ("result", "BattleResultBond"),
-        ("result-next", "BattleResultExp"),
+        ("result_next", "BattleResultExp"),
         ("loot", "BattleResultLoot"),
     ],
 )
@@ -174,9 +173,9 @@ def test_completion_chain_recognizes_the_correct_action_before_returning_to_list
         ("unlock_notice", "unlock_return"),
     )
     for filename, action in [
-        ("quest-reward", "reward_continue"),
-        ("profile-update", "profile_close"),
-        ("next-interlude-unlocked", "unlock_return"),
+        ("quest_reward", "reward_continue"),
+        ("profile_update", "profile_close"),
+        ("next_interlude_unlocked", "unlock_return"),
     ]:
         image = screenshot(filename, size)
         assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == completion
@@ -191,7 +190,7 @@ def test_completion_chain_recognizes_the_correct_action_before_returning_to_list
             )["found"]
         ]
         assert matches == [action]
-    image = screenshot("next-interlude-list", size)
+    image = screenshot("next_interlude_list", size)
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "InterludeList"
     new_quest = cv_rows._find_interlude_rows(cv_session.store, image, "InterludeList")["rows"][0]
     old_list = screenshot("list", size)
@@ -202,7 +201,7 @@ def test_completion_chain_recognizes_the_correct_action_before_returning_to_list
 
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2560, 1440)])
 def test_jp_profile_can_be_closed_and_unrelated_pages_have_no_touch_prompt(cv_session, size):
-    profile = screenshot("arash-profile-update", size)
+    profile = screenshot("arash_profile_update", size)
     assert (
         cv_screen._detect_screen(cv_session.settings, cv_session.store, profile)["screen"]
         == "InterludeCompletion"
@@ -216,7 +215,7 @@ def test_jp_profile_can_be_closed_and_unrelated_pages_have_no_touch_prompt(cv_se
         "profile_close",
     )["found"]
 
-    ap = cv2.imread(str(DATA.parent / "ap_recovery_jp_disabled_row.png"))
+    ap = cv2.imread(str(SCREENSHOTS / "ap_recovery/jp_disabled_row.png"))
     assert ap is not None
     for frame in [
         profile,
@@ -234,13 +233,11 @@ def test_jp_profile_can_be_closed_and_unrelated_pages_have_no_touch_prompt(cv_se
         )["found"]
 
 
-@pytest.mark.parametrize(
-    "interlude_assets, data", [("jp", DATA), ("cn", CN_DATA)], indirect=["interlude_assets"]
-)
+@pytest.mark.parametrize("interlude_assets", ["jp", "cn"], indirect=True)
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2560, 1440)])
-def test_power_up_is_a_recognized_completion_page_with_a_touch_prompt(cv_session, size, data):
+def test_power_up_is_a_recognized_completion_page_with_a_touch_prompt(cv_session, size, interlude_assets):
     screen = "InterludeCompletion"
-    power_up = screenshot("np-power-up", size, data)
+    power_up = screenshot("np_power_up", size, server=interlude_assets)
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, power_up)["screen"] == screen
     assert cv_elements._find_element_by_name(
         cv_session.ocr_service, cv_session.settings, cv_session.store, power_up, screen, "power_up_title"
@@ -252,8 +249,8 @@ def test_power_up_is_a_recognized_completion_page_with_a_touch_prompt(cv_session
     assert 0.45 < prompt["x"] < 0.55
     assert 0.90 < prompt["y"] < 0.97
 
-    for name in ("quest-reward", "map", "list", "battle-ready", "loot", "story"):
-        frame = screenshot(name, size, data)
+    for name in ("quest_reward", "map", "list", "battle_ready", "loot", "story"):
+        frame = screenshot(name, size, server=interlude_assets)
         assert not cv_elements._find_element_by_name(
             cv_session.ocr_service, cv_session.settings, cv_session.store, frame, screen, "power_up_title"
         )["found"]
@@ -262,9 +259,9 @@ def test_power_up_is_a_recognized_completion_page_with_a_touch_prompt(cv_session
 @pytest.mark.parametrize("interlude_assets", ["cn"], indirect=True)
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2560, 1440)])
 def test_cn_list_handles_0_ap_quick_links_and_direct_quests(cv_session, size):
-    top = screenshot("list", size, CN_DATA)
-    mixed = screenshot("mixed-list", size, CN_DATA)
-    mapped = screenshot("map", size, CN_DATA)
+    top = screenshot("list", size, server="cn")
+    mixed = screenshot("mixed_list", size, server="cn")
+    mapped = screenshot("map", size, server="cn")
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, top)["screen"] == "InterludeList"
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, mixed)["screen"] == "InterludeList"
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, mapped)["screen"] == "InterludeMap"
@@ -290,7 +287,7 @@ def test_cn_list_handles_0_ap_quick_links_and_direct_quests(cv_session, size):
     assert signature_distance(first_page["rows"][0], row, "portrait") <= 20
     assert signature_distance(first_page["rows"][0], row, "title") <= 23
 
-    returned = screenshot("returned", size, CN_DATA)
+    returned = screenshot("returned", size, server="cn")
     assert (
         cv_screen._detect_screen(cv_session.settings, cv_session.store, returned)["screen"] == "InterludeMap"
     )
@@ -304,11 +301,11 @@ def test_cn_list_handles_0_ap_quick_links_and_direct_quests(cv_session, size):
 @pytest.mark.parametrize("interlude_assets", ["cn"], indirect=True)
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2560, 1440)])
 def test_cn_orleans_map_keeps_the_shortcut_target_among_other_interludes(cv_session, size):
-    top = screenshot("list", size, CN_DATA)
+    top = screenshot("list", size, server="cn")
     lily = cv_rows._find_interlude_rows(cv_session.store, top, "InterludeList")["rows"][2]
     assert lily["kind"] == "quickLink"
 
-    mapped = screenshot("orleans-map", size, CN_DATA)
+    mapped = screenshot("orleans_map", size, server="cn")
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, mapped)["screen"] == "InterludeMap"
     view = cv_rows._find_interlude_rows(cv_session.store, mapped, "InterludeMap")
     assert view["atTop"]
@@ -327,8 +324,8 @@ def test_cn_orleans_map_keeps_the_shortcut_target_among_other_interludes(cv_sess
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2560, 1440)])
 def test_cn_story_skip_and_confirmation(cv_session, size):
     screen = "InterludeStory"
-    story = screenshot("story", size, CN_DATA)
-    confirm = screenshot("story-confirm", size, CN_DATA)
+    story = screenshot("story", size, server="cn")
+    confirm = screenshot("story_confirm", size, server="cn")
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, story)["screen"] == screen
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, confirm)["screen"] == screen
     assert cv_elements._find_element_by_name(
@@ -348,7 +345,7 @@ def test_cn_story_skip_and_confirmation(cv_session, size):
 @pytest.mark.parametrize("interlude_assets", ["cn"], indirect=True)
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2560, 1440)])
 def test_cn_story_skip_is_recognized_against_bright_clouds(cv_session, size):
-    frame = screenshot("story-sky", size, CN_DATA)
+    frame = screenshot("story_sky", size, server="cn")
     screen = "InterludeStory"
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, frame)["screen"] == screen
     skip = cv_elements._find_element_by_name(
@@ -358,19 +355,19 @@ def test_cn_story_skip_is_recognized_against_bright_clouds(cv_session, size):
     assert 0.9 < skip["x"] < 1.0
     assert 0.02 < skip["y"] < 0.09
 
-    for name in ("map", "list", "battle-ready", "loot", "quest-reward"):
-        other = screenshot(name, size, CN_DATA)
+    for name in ("map", "list", "battle_ready", "loot", "quest_reward"):
+        other = screenshot(name, size, server="cn")
         assert not cv_elements._find_element_by_name(
             cv_session.ocr_service, cv_session.settings, cv_session.store, other, screen, "skip"
         )["found"]
 
 
 @pytest.mark.parametrize("interlude_assets", ["cn"], indirect=True)
-@pytest.mark.parametrize("name, expected", [("battle-ready", "Battle"), ("loot", "BattleResultLoot")])
+@pytest.mark.parametrize("name, expected", [("battle_ready", "Battle"), ("loot", "BattleResultLoot")])
 def test_cn_interlude_reuses_normal_battle_and_results(cv_session, name, expected):
     assert (
         cv_screen._detect_screen(
-            cv_session.settings, cv_session.store, screenshot(name, (1920, 1080), CN_DATA)
+            cv_session.settings, cv_session.store, screenshot(name, (1920, 1080), server="cn")
         )["screen"]
         == expected
     )
@@ -381,10 +378,10 @@ def test_cn_interlude_reuses_normal_battle_and_results(cv_session, name, expecte
 def test_cn_skips_formation_restrictions_and_identifies_the_start_dialog(cv_session, size):
     screen = "InterludeList"
     for filename, flags in [
-        ("restricted-list", [False, True, False]),
-        ("restricted-list-other", [False, True]),
+        ("restricted_list", [False, True, False]),
+        ("restricted_list_other", [False, True]),
     ]:
-        frame = screenshot(filename, size, CN_DATA)
+        frame = screenshot(filename, size, server="cn")
         view = cv_rows._find_interlude_rows(cv_session.store, frame, screen)
         assert [row["restricted"] for row in view["rows"]] == flags
         assert [row["actionable"] for row in view["rows"]] == [not flag for flag in flags]
@@ -392,7 +389,7 @@ def test_cn_skips_formation_restrictions_and_identifies_the_start_dialog(cv_sess
             cv_session.ocr_service, cv_session.settings, cv_session.store, frame, screen, "start_confirm"
         )["found"]
 
-    start = screenshot("start-confirm", size, CN_DATA)
+    start = screenshot("start_confirm", size, server="cn")
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, start)["screen"] == screen
     assert cv_elements._find_element_by_name(
         cv_session.ocr_service, cv_session.settings, cv_session.store, start, screen, "start_confirm"
@@ -408,7 +405,7 @@ def test_cn_skips_formation_restrictions_and_identifies_the_start_dialog(cv_sess
 @pytest.mark.parametrize("interlude_assets", ["cn"], indirect=True)
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2560, 1440)])
 def test_cn_reward_and_return_after_completing_the_last_phase(cv_session, size):
-    reward = screenshot("quest-reward", size, CN_DATA)
+    reward = screenshot("quest_reward", size, server="cn")
     screen = "InterludeCompletion"
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, reward)["screen"] == screen
     assert cv_elements._find_element_by_name(
@@ -429,7 +426,7 @@ def test_cn_reward_and_return_after_completing_the_last_phase(cv_session, size):
         cv_session.ocr_service, cv_session.settings, cv_session.store, prompt_only, screen, "reward_continue"
     )["found"]
 
-    map_frame = screenshot("cleared-map", size, CN_DATA)
+    map_frame = screenshot("cleared_map", size, server="cn")
     assert (
         cv_screen._detect_screen(cv_session.settings, cv_session.store, map_frame)["screen"] == "InterludeMap"
     )
@@ -446,8 +443,8 @@ def test_cn_reward_and_return_after_completing_the_last_phase(cv_session, size):
         cv_session.ocr_service, cv_session.settings, cv_session.store, map_frame, screen, "reward_continue"
     )["found"]
 
-    top = screenshot("list", size, CN_DATA)
-    cleared = screenshot("cleared-list", size, CN_DATA)
+    top = screenshot("list", size, server="cn")
+    cleared = screenshot("cleared_list", size, server="cn")
     assert (
         cv_screen._detect_screen(cv_session.settings, cv_session.store, cleared)["screen"] == "InterludeList"
     )
@@ -462,7 +459,7 @@ def test_cn_reward_and_return_after_completing_the_last_phase(cv_session, size):
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2560, 1440)])
 def test_cn_profile_update_recognizes_the_notice_and_its_left_close_button(cv_session, size):
     screen = "InterludeCompletion"
-    frame = screenshot("profile-update", size, CN_DATA)
+    frame = screenshot("profile_update", size, server="cn")
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, frame)["screen"] == screen
     assert cv_elements._find_element_by_name(
         cv_session.ocr_service, cv_session.settings, cv_session.store, frame, screen, "profile_update"
@@ -474,8 +471,8 @@ def test_cn_profile_update_recognizes_the_notice_and_its_left_close_button(cv_se
     assert 0.29 < close["x"] < 0.4
     assert 0.74 < close["y"] < 0.84
 
-    for name in ("quest-reward", "np-power-up", "cleared-map", "story-confirm", "start-confirm"):
-        other = screenshot(name, size, CN_DATA)
+    for name in ("quest_reward", "np_power_up", "cleared_map", "story_confirm", "start_confirm"):
+        other = screenshot(name, size, server="cn")
         assert not cv_elements._find_element_by_name(
             cv_session.ocr_service, cv_session.settings, cv_session.store, other, screen, "profile_update"
         )["found"]
@@ -485,7 +482,7 @@ def test_cn_profile_update_recognizes_the_notice_and_its_left_close_button(cv_se
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (2560, 1440)])
 def test_cn_rank_up_unlock_recognizes_its_own_notice_and_center_close_button(cv_session, size):
     screen = "InterludeCompletion"
-    frame = screenshot("rank-up-unlock", size, CN_DATA)
+    frame = screenshot("rank_up_unlock", size, server="cn")
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, frame)["screen"] == screen
     assert cv_elements._find_element_by_name(
         cv_session.ocr_service, cv_session.settings, cv_session.store, frame, screen, "rank_up_unlock_title"
@@ -503,8 +500,8 @@ def test_cn_rank_up_unlock_recognizes_its_own_notice_and_center_close_button(cv_
         cv_session.ocr_service, cv_session.settings, cv_session.store, frame, screen, "profile_update"
     )["found"]
 
-    for name in ("profile-update", "start-confirm", "story-confirm", "quest-reward"):
-        other = screenshot(name, size, CN_DATA)
+    for name in ("profile_update", "start_confirm", "story_confirm", "quest_reward"):
+        other = screenshot(name, size, server="cn")
         assert not cv_elements._find_element_by_name(
             cv_session.ocr_service,
             cv_session.settings,

@@ -22,7 +22,7 @@ from mash_cv.digits.sequence import (
 )
 
 from .. import STREAM_TEST_SIZES
-from ..paths import SCREENSHOTS, SERVERS
+from ..paths import DATA_DIR, SCREENSHOTS, SERVERS
 
 
 @pytest.fixture
@@ -61,7 +61,7 @@ def test_runtime_sequence_crop_matches_training_shape():
 
 
 def test_bundled_model_reads_np_sequences_at_native_and_stream_resolution():
-    image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_100_100_200.png"))
+    image = cv2.imread(str(SCREENSHOTS / "battle/np/cn_gauge_100_100_200.png"))
     assert image is not None
     for frame in (image, cv2.resize(image, (1920, 1080), interpolation=cv2.INTER_AREA)):
         readings = [
@@ -73,7 +73,7 @@ def test_bundled_model_reads_np_sequences_at_native_and_stream_resolution():
 
 
 def test_bundled_model_reads_battle_progress_at_native_and_stream_resolution():
-    image = cv2.imread(str(SCREENSHOTS / "battle.png"))
+    image = cv2.imread(str(SCREENSHOTS / "battle/scene/wave_1_of_3.png"))
     assert image is not None
     for frame in (image, cv2.resize(image, (1920, 1080), interpolation=cv2.INTER_AREA)):
         reading = cv_predictions._predict_sequence_in_region(
@@ -143,7 +143,7 @@ def test_sequence_battle_scene_requires_anchor_before_using_model(cv_session, mo
 
 
 def test_sequence_np_shadow_stops_on_full_number_disagreement(cv_session, monkeypatch, np_templates):
-    image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_100_100_200.png"))
+    image = cv2.imread(str(SCREENSHOTS / "battle/np/cn_gauge_100_100_200.png"))
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "shadow")
     monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "disabled")
@@ -167,7 +167,7 @@ def test_sequence_np_shadow_stops_on_full_number_disagreement(cv_session, monkey
 
 
 def test_sequence_np_enabled_does_not_accept_blank_output(cv_session, monkeypatch, np_templates):
-    image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_100_100_200.png"))
+    image = cv2.imread(str(SCREENSHOTS / "battle/np/cn_gauge_100_100_200.png"))
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "enabled")
     monkeypatch.setattr(
@@ -187,7 +187,7 @@ def test_sequence_np_enabled_does_not_accept_blank_output(cv_session, monkeypatc
 
 
 def test_sequence_np_enabled_rejects_out_of_range_value(cv_session, monkeypatch, np_templates):
-    image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_100_100_200.png"))
+    image = cv2.imread(str(SCREENSHOTS / "battle/np/cn_gauge_100_100_200.png"))
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "enabled")
     monkeypatch.setattr(
@@ -207,7 +207,7 @@ def test_sequence_np_enabled_rejects_out_of_range_value(cv_session, monkeypatch,
 
 
 def test_sequence_np_enabled_uses_complete_model_number(cv_session, monkeypatch, np_templates):
-    image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_100_100_200.png"))
+    image = cv2.imread(str(SCREENSHOTS / "battle/np/cn_gauge_100_100_200.png"))
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "enabled")
     result = cv_noble_phantasms._find_noble_phantasms(
@@ -223,7 +223,7 @@ def test_sequence_np_enabled_uses_complete_model_number(cv_session, monkeypatch,
 
 
 def test_pre_attack_np_uses_sequence_with_debug_modes_disabled(cv_session, monkeypatch, np_templates):
-    image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_dimmed_6_11_200.png"))
+    image = cv2.imread(str(SCREENSHOTS / "battle/np/cn_gauge_dimmed_6_11_200.png"))
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "disabled")
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "disabled")
@@ -256,7 +256,7 @@ def test_pre_attack_np_falls_back_only_for_rejected_slot(
     np_templates,
     rejected_prediction,
 ):
-    image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_100_100_200.png"))
+    image = cv2.imread(str(SCREENSHOTS / "battle/np/cn_gauge_100_100_200.png"))
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "disabled")
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "disabled")
@@ -284,7 +284,7 @@ def test_pre_attack_np_falls_back_only_for_rejected_slot(
 
 
 def test_pre_attack_np_falls_back_when_sequence_model_is_unavailable(cv_session, monkeypatch, np_templates):
-    image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_dimmed_6_11_200.png"))
+    image = cv2.imread(str(SCREENSHOTS / "battle/np/cn_gauge_dimmed_6_11_200.png"))
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "disabled")
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "disabled")
@@ -306,7 +306,7 @@ def test_pre_attack_np_falls_back_when_sequence_model_is_unavailable(cv_session,
 
 
 def test_sequence_np_does_not_run_on_attack_card_read(cv_session, monkeypatch, np_templates):
-    image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_100_100_200.png"))
+    image = cv2.imread(str(SCREENSHOTS / "battle/np/cn_gauge_100_100_200.png"))
     assert image is not None
     monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "shadow")
     monkeypatch.setattr(
@@ -324,18 +324,17 @@ def test_sequence_np_does_not_run_on_attack_card_read(cv_session, monkeypatch, n
 @pytest.mark.parametrize(
     ("filename", "expected"),
     [
-        ("jp_np_20_80_140_896.png", ["20", "80", "140"]),
-        ("jp_np_0_10_120_896.png", ["0", "10", "120"]),
-        ("jp_np_20_200_40_720.png", ["20", "200", "40"]),
-        ("jp_np_20_80_140_904.png", ["20", "80", "140"]),
-        ("battle_np_gauge_cn_120_60_90.jpg", [None, "60", "90"]),
+        ("stream/jp_np_20_80_140_896.png", ["20", "80", "140"]),
+        ("stream/jp_np_0_10_120_896.png", ["0", "10", "120"]),
+        ("stream/jp_np_20_200_40_720.png", ["20", "200", "40"]),
+        ("stream/jp_np_20_80_140_904.png", ["20", "80", "140"]),
+        ("screenshots/battle/np/cn_gauge_120_60_90.jpg", [None, "60", "90"]),
     ],
 )
 def test_np_gauge_stream_sizes(cv_session, np_templates, filename, expected, size):
     # JP decoded crops and a CN diagnostic JPEG. The JPEG's first slot
     # already needs the independent hundreds fallback at native 1080p.
-    directory = SCREENSHOTS if filename.endswith(".jpg") else SCREENSHOTS.parent / "stream"
-    image = cv2.imread(str(directory / filename))
+    image = cv2.imread(str(DATA_DIR / filename))
     frame = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
     slots = cv_noble_phantasms._find_noble_phantasms(
         cv_session.digits,
@@ -352,7 +351,7 @@ def test_np_gauge_stream_sizes(cv_session, np_templates, filename, expected, siz
 
 @pytest.mark.parametrize("size", STREAM_TEST_SIZES)
 def test_np_gauge_digits_align_with_full_frame_reference(size):
-    image = cv2.imread(str(SCREENSHOTS.parent / "stream/jp_np_20_80_140_896.png"))
+    image = cv2.imread(str(DATA_DIR / "stream/jp_np_20_80_140_896.png"))
     frame = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
     reference = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_CUBIC)
     for region in BATTLE_SEQUENCE_REGIONS["np_gauge"]:
@@ -368,7 +367,7 @@ def test_np_gauge_digits_align_with_full_frame_reference(size):
 
 
 def test_native_720p_eighty_preserves_tens(cv_session, np_templates):
-    image = cv2.imread(str(SCREENSHOTS.parent / "stream/jp_np_20_80_40_720.png"))
+    image = cv2.imread(str(DATA_DIR / "stream/jp_np_20_80_40_720.png"))
     slots = cv_noble_phantasms._find_noble_phantasms(
         cv_session.digits,
         cv_session.store,
@@ -394,7 +393,7 @@ def test_native_720p_eighty_preserves_tens(cv_session, np_templates):
     ],
 )
 def test_low_resolution_np_requires_confident_agreement_on_retry(monkeypatch, first, retry, expected):
-    image = cv2.imread(str(SCREENSHOTS.parent / "stream/jp_np_20_80_40_720.png"))
+    image = cv2.imread(str(DATA_DIR / "stream/jp_np_20_80_40_720.png"))
     rejected = SequencePrediction(first, 0.649, False)
     readings = iter([rejected, retry])
     monkeypatch.setattr(get_sequence_classifier(), "predict", lambda _crop: next(readings))

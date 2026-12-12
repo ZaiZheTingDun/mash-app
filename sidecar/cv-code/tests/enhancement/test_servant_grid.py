@@ -21,8 +21,8 @@ class TestReadLevelDigits:
         for digit in range(10):
             assert cv_session.store.get_template(f"digit_v2/digit_{digit}_v2") is not None
 
-        img = cv2.imread(os.path.join(SCREENSHOTS, "servant_enhancement_level_90.png"))
-        assert img is not None, "servant_enhancement_level_90.png fixture missing"
+        img = cv2.imread(os.path.join(SCREENSHOTS, "enhancement/servant/level_90.png"))
+        assert img is not None, "enhancement/servant/level_90.png fixture missing"
         if size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
@@ -52,7 +52,7 @@ class TestFindEnhancementServantGrid:
     @pytest.mark.parametrize("size", [None, (1280, 720), (1600, 896)])
     def test_servant_select_partial_grid_infers_reference_col_two(self, cv_session, size):
         self._load(cv_session)
-        img = cv2.imread(os.path.join(SCREENSHOTS, "servant_select_partial_grid.png"))
+        img = cv2.imread(os.path.join(SCREENSHOTS, "enhancement/servant/select_partial_grid.png"))
         assert img is not None
         if size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)

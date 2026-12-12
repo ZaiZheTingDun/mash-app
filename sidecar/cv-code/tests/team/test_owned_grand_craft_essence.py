@@ -10,11 +10,11 @@ import pytest
 
 from mash_cv.team.owned_grand_ce import CE_RECTANGLES, EMPTY_SLOT_NAMES, recognize_owned_grand_ce
 
-from ..paths import DATA_DIR, SERVERS
+from ..paths import SCREENSHOTS, SERVERS
 
 RESOURCES = SERVERS / "cn" / "templates"
 SHARED_RESOURCES = SERVERS / "shared" / "templates"
-POPUP = DATA_DIR / "screenshots" / "team_grand_ce_cn.jpg"
+POPUP = SCREENSHOTS / "team/cn_grand_ce.jpg"
 
 
 @pytest.fixture
@@ -80,8 +80,8 @@ def test_unconfigured_columns_supply_no_artwork_or_empty_evidence(recorded):
 
 @pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440), (1280, 720)])
 @pytest.mark.parametrize(("fixture", "empty_columns"), [
-    ("team_grand_ce_cn_empty_bond.jpg", (1,)),
-    ("team_grand_ce_cn_empty_outer.jpg", (0, 2)),
+    ("cn_grand_ce_empty_bond.jpg", (1,)),
+    ("cn_grand_ce_empty_outer.jpg", (0, 2)),
 ])
 def test_actual_empty_slots_across_stream_resolutions(recorded, fixture, empty_columns, size):
     _, expectations, templates = recorded
@@ -111,7 +111,7 @@ def test_missing_template_and_unrecognizable_frame_supply_no_identity(recorded, 
 
 def test_an_empty_configured_slot_is_recognized_without_its_card_template(recorded):
     _, expectations, templates = recorded
-    frame = cv2.imread(str(POPUP.with_name("team_grand_ce_cn_empty_bond.jpg")))
+    frame = cv2.imread(str(POPUP.with_name("cn_grand_ce_empty_bond.jpg")))
     expectations[1]["templatePath"] = None
 
     result = recognize_owned_grand_ce(frame, expectations, *templates)
@@ -124,7 +124,7 @@ def test_an_empty_configured_slot_is_recognized_without_its_card_template(record
 @pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440), (1280, 720)])
 def test_popup_without_a_visible_cancel_control_has_no_safe_action(recorded, size):
     frame, expectations, templates = recorded
-    background = cv2.imread(str(POPUP.with_name("team_confirm_cn_olga.png")))
+    background = cv2.imread(str(POPUP.with_name("cn_confirm_olga.png")))
     assert background is not None
     background = cv2.resize(background, (1920, 1080))
     frame[780:912, 437:881] = background[780:912, 437:881]
@@ -139,7 +139,7 @@ def test_repl_loads_cn_templates_and_recognizes_popup(recorded):
         {"cmd": "load_templates", "dir": str(SHARED_RESOURCES), "keyPrefix": "shared"},
         {"cmd": "load_templates", "dir": str(RESOURCES), "append": True},
         {"cmd": "recognize_owned_grand_ce", "imagePath": str(POPUP), "slots": expectations},
-        {"cmd": "recognize_owned_grand_ce", "imagePath": str(POPUP.with_name("team_grand_ce_cn_empty_bond.jpg")),
+        {"cmd": "recognize_owned_grand_ce", "imagePath": str(POPUP.with_name("cn_grand_ce_empty_bond.jpg")),
          "slots": [expectations[0], {"id": None}, expectations[2]]},
         {"cmd": "quit"},
     ]
@@ -162,17 +162,17 @@ def test_cn_battle_detection_routes_recorded_popups_ahead_of_formation(tmp_path)
         {"cmd": "set_server", "server": "CN"},
     ]
     screens = ["TeamConfirm", "TeamChange", "OwnedGrandCePopup"]
-    for path in sorted(POPUP.parent.glob("team_grand_ce_cn*.jpg")):
+    for path in sorted(POPUP.parent.glob("cn_grand_ce*.jpg")):
         requests.append({"cmd": "detect", "imagePath": str(path), "screenNames": screens})
     frame = cv2.imread(str(POPUP))
-    confirmation = cv2.imread(str(POPUP.with_name("team_confirm_cn_olga.png")))
+    confirmation = cv2.imread(str(POPUP.with_name("cn_confirm_olga.png")))
     confirmation = cv2.resize(confirmation, (1920, 1080))
     frame[780:912, 437:881] = confirmation[780:912, 437:881]
     without_cancel = tmp_path / "popup-without-cancel.png"
     assert cv2.imwrite(str(without_cancel), cv2.resize(frame, (1280, 720)))
     requests.extend([
         {"cmd": "detect", "imagePath": str(without_cancel), "screenNames": screens},
-        {"cmd": "detect", "imagePath": str(POPUP.with_name("team_confirm_cn_olga.png")),
+        {"cmd": "detect", "imagePath": str(POPUP.with_name("cn_confirm_olga.png")),
          "screenNames": screens},
         {"cmd": "quit"},
     ])

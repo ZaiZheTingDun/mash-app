@@ -60,7 +60,7 @@ def test_waits_for_upright_cards_and_noble_phantasm_reveal(cv_session, monkeypat
 
 
 def test_cn_cards_with_shifted_edge_settle_before_timeout(cv_session, monkeypatch, capsys):
-    image_path = SCREENSHOTS / "battle_command_cn_100_crit.jpg"
+    image_path = SCREENSHOTS / "battle/cards/cn_command_crit_100.jpg"
     ready = cv2.imread(str(image_path))
     assert ready is not None
     settled = ready.copy()
@@ -123,7 +123,7 @@ def test_reports_faces_in_slot_order_with_or_without_critical_chance(cv_session,
 
 
 def test_repeated_frame_does_not_finish_wait_and_timeout_uses_latest(cv_session, monkeypatch, capsys):
-    path = SCREENSHOTS / "battle_command_cn_100_crit.jpg"
+    path = SCREENSHOTS / "battle/cards/cn_command_crit_100.jpg"
     first = cv2.imread(str(path))
     latest = first.copy()
     snapshots = iter(
@@ -151,7 +151,7 @@ def test_repeated_frame_does_not_finish_wait_and_timeout_uses_latest(cv_session,
 
 
 def test_card_image_path_bypasses_live_wait(cv_session, monkeypatch):
-    path = SCREENSHOTS / "battle_command_cn_100_crit.jpg"
+    path = SCREENSHOTS / "battle/cards/cn_command_crit_100.jpg"
     monkeypatch.setattr(cv_session.frames, "stream", object())
     frame, error = cv_presentation._load_command_card_frame(
         cv_session.frames,

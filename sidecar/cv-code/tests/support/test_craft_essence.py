@@ -21,7 +21,7 @@ class TestVerifySupportCE:
         # Retain only the CE search window from the user's screenshot;
         # no player names or other account data are needed for this probe.
         img = _make_bgr_image(1920, 1080)
-        img[791:877, 58:336] = cv2.imread(os.path.join(SUPPORT_FIXTURES, "ce_1966_event_bonus_jp.png"))
+        img[791:877, 58:336] = cv2.imread(os.path.join(SUPPORT_FIXTURES, "jp_ce_1966_event_bonus.png"))
         img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
         region = {"x": 0.030, "y": 0.732, "w": 0.145, "h": 0.080}
         template_path = os.path.join(SUPPORT_FIXTURES, "ce_1966_card.png")
@@ -45,7 +45,7 @@ class TestVerifySupportCE:
         from mash_cv.support.craft_essence import _verify_support_ce
 
         img = _make_bgr_image(1920, 1080)
-        img[791:877, 58:336] = cv2.imread(os.path.join(SUPPORT_FIXTURES, "ce_1966_event_bonus_jp.png"))
+        img[791:877, 58:336] = cv2.imread(os.path.join(SUPPORT_FIXTURES, "jp_ce_1966_event_bonus.png"))
         img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
         result = _verify_support_ce(
             cv_session.store,
@@ -348,9 +348,9 @@ class TestLoadCETemplate:
 )
 class TestGrandBondDecorationIcons:
     """Regression on the bundled CN templates against a real Grand-Saber
-    support-select capture (``grand_support_bond.png``)."""
+    support-select capture (``support/cn_grand_bond.png``)."""
 
-    FIXTURE = os.path.join(SCREENSHOTS, "grand_support_bond.png")
+    FIXTURE = os.path.join(SCREENSHOTS, "support/cn_grand_bond.png")
 
     # Mirror the runner constants. Kept inline so a calibration drift
     # surfaces here instead of silently in the runner.
@@ -703,7 +703,7 @@ class TestGrandBondDecorationIcons:
         from mash_cv.support.craft_essence import _verify_support_ce
 
         frame_w, frame_h = frame_size
-        slot = cv2.imread(os.path.join(SUPPORT_FIXTURES, "ce_1893_grand_slot_cn.png"))
+        slot = cv2.imread(os.path.join(SUPPORT_FIXTURES, "cn_ce_1893_grand_slot.png"))
         assert slot is not None
         region = self._slot_region(button_y_norm=509 / 1080, slot=1)
         x, y = round(region["x"] * frame_w), round(region["y"] * frame_h)
@@ -931,7 +931,7 @@ class TestGrandBondDecorationIcons:
     )
     def test_iori_bond_ce_matches_real_asset_on_grand_row(self, cv_session):
         """Regression for the user-reported failure: ``Iori's bond
-        slot`` on ``grand_support_bond.png`` scored 0.059 when
+        slot`` on ``support/cn_grand_bond.png`` scored 0.059 when
         verified against ``src-tauri/assets/ces/1972/card_ce.png``,
         even though the slot thumbnail and the asset come from the
         same source artwork (a dark sky with a crescent moon). After

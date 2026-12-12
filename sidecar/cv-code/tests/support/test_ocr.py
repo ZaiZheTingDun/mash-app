@@ -14,7 +14,7 @@ except Exception:  # noqa: BLE001
     _RAPIDOCR_AVAILABLE = False
 
 
-_SUPPORT_SCREENSHOT = os.path.join(SCREENSHOTS, "support_select.png")
+_SUPPORT_SCREENSHOT = os.path.join(SCREENSHOTS, "support/jp_select.png")
 
 
 @pytest.mark.skipif(
@@ -23,7 +23,7 @@ _SUPPORT_SCREENSHOT = os.path.join(SCREENSHOTS, "support_select.png")
 )
 @pytest.mark.skipif(
     not os.path.isfile(_SUPPORT_SCREENSHOT),
-    reason="support_select.png fixture not available",
+    reason="support/jp_select.png fixture not available",
 )
 class TestFindSupports:
     """Exercise the OCR-based support-row detector against a real

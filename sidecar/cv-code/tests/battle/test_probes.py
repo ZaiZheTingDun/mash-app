@@ -8,7 +8,7 @@ from ..paths import DATA_DIR, SCREENSHOTS, SERVERS
 
 @pytest.mark.parametrize("width", (1280, 1600, 1920, 2560))
 def test_order_change_selection_probe_uses_glow_points_without_templates(width):
-    fixture = SCREENSHOTS / "order_change_confirm_jp.png"
+    fixture = SCREENSHOTS / "battle/actions/jp_order_change_confirm.png"
     img = cv2.imread(str(fixture))
     assert img is not None
     if width != img.shape[1]:
@@ -26,7 +26,7 @@ def test_order_change_selection_probe_uses_glow_points_without_templates(width):
 
 @pytest.mark.parametrize("width", (1280, 1600, 1920, 2560))
 def test_order_change_selection_probe_supports_cn_marker_layout(width):
-    fixture = SCREENSHOTS / "order_change_confirm_cn.png"
+    fixture = SCREENSHOTS / "battle/actions/cn_order_change_confirm.png"
     img = cv2.imread(str(fixture))
     assert img is not None
     if width != img.shape[1]:
@@ -45,7 +45,7 @@ def test_order_change_selection_probe_supports_cn_marker_layout(width):
 @pytest.mark.parametrize("width", (1280, 1600, 1920, 2560))
 def test_order_change_selection_probe_matches_current_jp_capture(width):
     fixture = (
-        SCREENSHOTS / "order_change_confirm_jp_current.png"
+        SCREENSHOTS / "battle/actions/jp_order_change_confirm_current.png"
     )
     img = cv2.imread(str(fixture))
     assert img is not None

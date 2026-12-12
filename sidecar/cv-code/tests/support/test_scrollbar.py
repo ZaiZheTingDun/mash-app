@@ -49,7 +49,7 @@ def scrollbar_frame(fixture, size):
 @pytest.mark.parametrize("size", [(2560, 1440), (1920, 1080), (1280, 720)])
 @pytest.mark.parametrize(
     "fixture",
-    ["support_scrollbar_middle.png", "support_scrollbar_long.png", "support_scrollbar_after_scroll.png"],
+    ["support/scrollbar_middle.png", "support/scrollbar_long.png", "support/scrollbar_after_scroll.png"],
 )
 def test_full_track_probes_find_both_tips_without_claiming_bottom(cv_session, fixture, size):
     image = scrollbar_frame(fixture, size)
@@ -82,7 +82,7 @@ def test_full_track_probes_find_both_tips_without_claiming_bottom(cv_session, fi
     assert abs(upper["x"] - lower["x"]) < 0.015
     assert upper["y"] < lower["y"] < 0.90
     assert not bottom["found"], bottom
-    if fixture == "support_scrollbar_middle.png":
+    if fixture == "support/scrollbar_middle.png":
         # This absence used to be misinterpreted as a non-scrollable list.
         assert not cv_elements._find_element_by_name(
             cv_session.ocr_service,
@@ -96,7 +96,7 @@ def test_full_track_probes_find_both_tips_without_claiming_bottom(cv_session, fi
 
 @pytest.mark.parametrize("size", [(2560, 1440), (1920, 1080), (1280, 720)])
 def test_full_track_probes_find_thumb_when_it_reaches_bottom(cv_session, size):
-    image = scrollbar_frame("support_scrollbar_middle.png", (1920, 1080))
+    image = scrollbar_frame("support/scrollbar_middle.png", (1920, 1080))
     # Move only the real thumb pixels; its lower tip now touches the same
     # rail bottom as the game. Retain the track's original background.
     thumb = image[338:465, 1840:1915].copy()
@@ -133,7 +133,7 @@ def test_full_track_probes_find_thumb_when_it_reaches_bottom(cv_session, size):
 
 
 def test_partial_or_missing_thumb_is_observable_separately(cv_session):
-    image = scrollbar_frame("support_scrollbar_middle.png", (1920, 1080))
+    image = scrollbar_frame("support/scrollbar_middle.png", (1920, 1080))
     # Occlude the lower tip only. It must remain a partial observation.
     image[385:465, 1840:1915] = 0
     assert cv_elements._find_element_by_name(
@@ -163,15 +163,15 @@ def test_partial_or_missing_thumb_is_observable_separately(cv_session):
 @pytest.mark.parametrize(
     "fixture",
     [
-        "bright-cn.png",
-        "dark-cn.png",
-        "shifted-after-run-cn.png",
-        "list-top-jp.png",
-        "list-scrolled-jp.png",
+        "cn_bright.png",
+        "cn_dark.png",
+        "cn_shifted_after_run.png",
+        "jp_list_top.png",
+        "jp_list_scrolled.png",
     ],
 )
 def test_shared_tips_ignore_rank_up_backgrounds_and_reject_a_missing_thumb(cv_session, fixture, size):
-    image = cv2.imread(str(SCREENSHOTS / "rank-up-quest" / fixture))
+    image = cv2.imread(str(SCREENSHOTS / "quests/rank_up" / fixture))
     image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
     # Exercise the production shared probes over the rank-up list's track.
     elements = cv_session.settings.config["screens"]["SupportSelect"]["variants"]["main"]["elements"]

@@ -57,7 +57,7 @@ def test_digit_recognition_mode_validates_model_before_enabling(cv_session, monk
 
 
 def test_bundled_model_reads_real_np_hundreds_digit():
-    image = cv2.imread(str(SCREENSHOTS / "battle_np_gauge_cn_100_100_200.png"))
+    image = cv2.imread(str(SCREENSHOTS / "battle/np/cn_gauge_100_100_200.png"))
     assert image is not None
     height, width = image.shape[:2]
     region = cv_geometry._child_norm_rect(

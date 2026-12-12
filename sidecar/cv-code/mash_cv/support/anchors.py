@@ -90,10 +90,10 @@ SUPPORT_SCORE_ROW_MATCH_BELOW_DY = 0.18
 
 # x/y-offsets from the badge centre to each skill-icon centre, for the
 # two panel layouts. Empirically derived by running Canny + bbox
-# detection on the visible skill icons of every checked-in support
-# fixture (debug_2-10-1, debug_3, error_*, debug_1_skill_5_10_4,
-# debug_2_append_5_skill) and averaging the (icon_cx - anchor_cx,
-# icon_cy - anchor_cy) deltas. Owned skills are pitched ~0.0355 apart
+# detection on the visible skill icons of the cn_skill_levels_* and
+# cn_append_skill_levels_* fixtures in tests/test_data/support/
+# and averaging the (icon_cx - anchor_cx, icon_cy - anchor_cy) deltas.
+# Owned skills are pitched ~0.0355 apart
 # (matching the 3-icon row), append skills are pitched ~0.0295 apart
 # (matching the denser 5-icon row).
 SUPPORT_SCORE_TO_SKILL_OFFSETS_OWNED = [-0.155, -0.120, -0.084]

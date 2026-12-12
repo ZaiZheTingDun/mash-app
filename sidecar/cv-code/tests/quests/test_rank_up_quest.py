@@ -1,4 +1,4 @@
-"""JP rank-up quest recognition against captured game screens."""
+"""Rank-up quest recognition against captured JP and CN screens."""
 
 import cv2
 import mash_cv.detection.elements as cv_elements
@@ -7,23 +7,20 @@ import mash_cv.quests.rows as cv_rows
 import pytest
 from mash_cv.commands.detection import _handle_find_region_command
 
-from ..paths import DATA_DIR, SERVERS
-
-DATA = DATA_DIR
-RESOURCES = SERVERS
+from ..paths import DATA_DIR, SCREENSHOTS, SERVERS
 
 
 @pytest.fixture(autouse=True)
 def jp_assets(cv_session):
-    cv_session.store.load_templates(str(RESOURCES / "shared/templates"), key_prefix="shared")
-    cv_session.store.load_templates(str(RESOURCES / "jp/templates"), append=True)
+    cv_session.store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")
+    cv_session.store.load_templates(str(SERVERS / "jp/templates"), append=True)
     cv_session.store.load_templates(
-        str(DATA / "templates/rank-up-quest/jp"),
+        str(DATA_DIR / "templates/rank-up-quest/jp"),
         append=True,
         key_prefix="rank-up-quest",
     )
-    cv_session.settings.load_config(str(RESOURCES / "shared/cv.json"))
-    cv_session.settings.load_config(str(RESOURCES / "jp/cv.json"), merge=True)
+    cv_session.settings.load_config(str(SERVERS / "shared/cv.json"))
+    cv_session.settings.load_config(str(SERVERS / "jp/cv.json"), merge=True)
     yield
     cv_session.store.templates.clear()
     cv_session.store.template_masks.clear()
@@ -35,7 +32,7 @@ def jp_assets(cv_session):
 
 
 def screenshot(filename, size):
-    image = cv2.imread(str(DATA / "screenshots/rank-up-quest" / filename))
+    image = cv2.imread(str(SCREENSHOTS / "quests/rank_up" / filename))
     assert image is not None
     return cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
@@ -44,8 +41,8 @@ def screenshot(filename, size):
 @pytest.mark.parametrize(
     "filename,actionable,at_top",
     [
-        ("list-top-jp.png", [False, False, True], True),
-        ("list-scrolled-jp.png", [True, True, False], False),
+        ("jp_list_top.png", [False, False, True], True),
+        ("jp_list_scrolled.png", [True, True, False], False),
     ],
 )
 def test_jp_rank_up_list_detects_complete_rows_and_scroll_position(
@@ -78,11 +75,11 @@ def test_jp_rank_up_list_detects_complete_rows_and_scroll_position(
 
 
 @pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440), (1280, 720)])
-@pytest.mark.parametrize("server,filename", [("jp", "list-top-jp.png"), ("cn", "bright-cn.png")])
+@pytest.mark.parametrize("server,filename", [("jp", "jp_list_top.png"), ("cn", "cn_bright.png")])
 def test_rank_up_scroll_end_detects_thumb_at_the_track_bottom(cv_session, size, server, filename):
     # Isolate the boundary probe by moving the captured thumb to the bottom.
     # This checks geometry/scaling; it is not a captured bottom-of-list sample.
-    cv_session.settings.load_config(str(RESOURCES / server / "cv.json"), merge=True)
+    cv_session.settings.load_config(str(SERVERS / server / "cv.json"), merge=True)
     image = screenshot(filename, (1920, 1080))
     thumb = image[139:228, 1862:1914].copy()
     image[139:884, 1862:1914] = image[400:401, 1862:1914]
@@ -98,7 +95,7 @@ def test_rank_up_scroll_end_detects_thumb_at_the_track_bottom(cv_session, size, 
 
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720)])
 def test_jp_selected_quest_signature_follows_a_shifted_row(cv_session, size, tmp_path):
-    reference = screenshot("list-top-jp.png", (1920, 1080))
+    reference = screenshot("jp_list_top.png", (1920, 1080))
     rows = cv_rows._find_rank_up_quest_rows(cv_session.settings, cv_session.store, reference)["rows"]
     target = rows[2]
     # Move the selected bright row to the first row's slot, including its title.
@@ -140,12 +137,12 @@ def test_jp_selected_quest_signature_follows_a_shifted_row(cv_session, size, tmp
 def test_jp_shipped_templates_are_packaged_and_recognize_quests(cv_session):
     import json
 
-    cv_session.store.load_templates(str(RESOURCES / "jp/templates"), append=True)
-    image = screenshot("list-scrolled-jp.png", (1920, 1080))
+    cv_session.store.load_templates(str(SERVERS / "jp/templates"), append=True)
+    image = screenshot("jp_list_scrolled.png", (1920, 1080))
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "RankUpQuest"
     assert [
         row["actionable"]
         for row in cv_rows._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)["rows"]
     ] == [True, True, False]
-    config = json.loads((RESOURCES.parents[1] / "tauri.conf.json").read_text())
+    config = json.loads((SERVERS.parents[1] / "tauri.conf.json").read_text())
     assert "resources/servers/jp/templates/rank-up-quest/*" in config["bundle"]["resources"]

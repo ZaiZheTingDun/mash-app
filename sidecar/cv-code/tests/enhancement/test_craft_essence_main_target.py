@@ -7,7 +7,7 @@ import mash_cv.enhancement.craft_essence as cv_craft_essence
 import numpy as np
 import pytest
 
-from ..paths import DATA_DIR
+from ..paths import SCREENSHOTS
 
 
 @pytest.fixture(autouse=True)
@@ -20,10 +20,7 @@ def isolated_ocr(cv_session, monkeypatch):
 
 @pytest.mark.parametrize("width", (1920, 1280, 2560))
 def test_main_target_recovers_current_level_missed_by_detector(cv_session, width):
-    path = (
-        DATA_DIR
-        / "screenshots/enhancement_ce/enhancement_ce_main_level_11_detection_miss.png"
-    )
+    path = SCREENSHOTS / "enhancement/craft_essence/main_level_11_detection_miss.png"
     image = cv2.imread(str(path))
     assert image is not None
     if image.shape[1] != width:

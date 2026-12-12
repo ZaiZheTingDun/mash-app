@@ -19,7 +19,13 @@ For example, `commands/battle.py` reads the `find_command_cards` request, `battl
 - **Template resolution ≠ frame resolution.** The PNG templates shipped under `src-tauri/resources/servers/*/templates/` were almost all extracted from ~2K (2560×1440) captures, but the scrcpy stream from real emulators/devices comes in at 1080p (1920×1080) by default. Treat every template's pixel size as a normalized constant (`tw/w_source`, `th/h_source`), not a real pixel count: before calling `cv2.matchTemplate(frame, template, …)` from any new probe, resize the template to the expected normalized size in the *current frame's* pixel grid with `cv2.resize(template, (round(norm_w * w), round(norm_h * h)), interpolation=cv2.INTER_AREA)`. `_support_grand_badge_visible_near_buttons` is the canonical example; skipping the resize is how a 314-px-wide template silently stops matching against a 282-px ROI at 1080p and silently returns "miss" on every row.
 - Support-list OCR target names are localized in Rust by `load_servant_metadata`. On CN, if a servant or Noble Phantasm entry in the installed `assets/catalogs/servants.json` has a non-empty `name_cn_server`, use that value before `name_cn` because the CN client may display server-renamed text.
 - When adding new templates or changing screen detection behavior, mirror test fixtures under `sidecar/cv-code/tests/test_data/` and add a pytest case — the sidecar tests run entirely offline and are the fastest feedback loop for CV changes. Pin the resolution-independence of any new template probe by adding a downscaled (1920×1080) variant of the fixture inside the test, the way `test_grand_badge_visible_hits_on_1920x1080_downscale` does — the ~2K → 1080p path is the most common silent regression vector for CV code.
-- Test fixtures must live under `tests/test_data/`; never make tests depend on the temporary `.screenshots/` directory.
+- Keep fixtures under `tests/test_data/`. Never make tests depend on the temporary `.screenshots/` directory.
+
+## Test data
+
+- Group screenshots by scene under `screenshots/`, for example `battle/cards/`, `battle/np/`, `battle_result/` and `quests/interlude/`. Share one copy across tests. Keep the existing specialized sets in `support/`, `stream/` and `tw/`.
+- Use lower snake case for image names. Start with the server when known and useful, then the scene, distinguishing state or values and optional resolution. Examples include `cn_command_crit_100.jpg` and `jp_attack_clear_904.png`. Omit unknown details and preserve the original image bytes and format.
+- Preserve `templates/` paths because each relative path without the extension is a template key. Integration case images in `cases.json` and replay paths in `tests/replay.py` are relative to `tests/test_data/`. When moving fixtures, check those references and the Windows runtime smoke test as well as direct pytest consumers.
 
 ## Testing
 

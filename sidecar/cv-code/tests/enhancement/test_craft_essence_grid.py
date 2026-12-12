@@ -21,18 +21,12 @@ def _load_craft_essence_enhancement_assets(cv_session):
 
 
 def _ce_enhancement_fixture(name):
-    return cv2.imread(
-        os.path.join(
-            SCREENSHOTS,
-            "enhancement_ce",
-            name,
-        )
-    )
+    return cv2.imread(str(SCREENSHOTS / "enhancement/craft_essence" / name))
 
 
 def test_craft_essence_target_list_with_existing_target_is_not_material_list(cv_session):
     _load_craft_essence_enhancement_assets(cv_session)
-    img = _ce_enhancement_fixture("enhancement_ce_select_ce_with_existing_target.png")
+    img = _ce_enhancement_fixture("select_ce_with_existing_target.png")
 
     assert cv_elements._find_element_by_name(
         cv_session.ocr_service,
@@ -63,73 +57,73 @@ def test_craft_essence_target_list_with_existing_target_is_not_material_list(cv_
 @pytest.mark.parametrize(
     ("fixture", "element"),
     (
-        ("enhancement_ce_main.png", "icon_enhancement_result"),
-        ("enhancement_ce_main.png", "element_enhancement_ce_stripe"),
-        ("enhancement_ce_main_yellow_target.png", "icon_enhancement_result"),
-        ("enhancement_ce_main_yellow_target.png", "element_enhancement_ce_stripe"),
-        ("enhancement_ce_main.png", "element_enhancement_new"),
-        ("enhancement_ce_ready.png", "element_enhancement_ce_stripe"),
-        ("enhancement_ce_ready.png", "button_enhancement_ready"),
+        ("main.png", "icon_enhancement_result"),
+        ("main.png", "element_enhancement_ce_stripe"),
+        ("main_yellow_target.png", "icon_enhancement_result"),
+        ("main_yellow_target.png", "element_enhancement_ce_stripe"),
+        ("main.png", "element_enhancement_new"),
+        ("ready.png", "element_enhancement_ce_stripe"),
+        ("ready.png", "button_enhancement_ready"),
         (
-            "enhancement_ce_recommend_executed_ready.png",
+            "recommend_executed_ready.png",
             "element_enhancement_ce_stripe",
         ),
         (
-            "enhancement_ce_recommend_executed_ready.png",
+            "recommend_executed_ready.png",
             "button_enhancement_ready",
         ),
-        ("enhancement_ce_select_ce.png", "button_enhancement_ce_select_ce_mark"),
-        ("enhancement_ce_select_ce.png", "button_scale_level_3"),
-        ("enhancement_ce_select_ce.png", "button_enhancement_ce_select_ce_desc"),
+        ("select_ce.png", "button_enhancement_ce_select_ce_mark"),
+        ("select_ce.png", "button_scale_level_3"),
+        ("select_ce.png", "button_enhancement_ce_select_ce_desc"),
         (
-            "enhancement_ce_select_ce_filter.png",
+            "select_ce_filter.png",
             "scroll_bar_enhancement_filter",
         ),
         (
-            "enhancement_ce_inventory_bottom_sparse.png",
+            "inventory_bottom_sparse.png",
             "element_enhancement_ce_scroll_end",
         ),
-        ("enhancement_ce_select_exp.png", "button_enhancement_ce_clean_all_select"),
-        ("enhancement_ce_select_ce_filter.png", "dialog_enhancement_ce_filter"),
-        ("enhancement_ce_select_ce_filter.png", "button_enhancement_ce_filter_init"),
-        ("enhancement_ce_select_ce_order.png", "dialog_enhancement_ce_order"),
+        ("select_exp.png", "button_enhancement_ce_clean_all_select"),
+        ("select_ce_filter.png", "dialog_enhancement_ce_filter"),
+        ("select_ce_filter.png", "button_enhancement_ce_filter_init"),
+        ("select_ce_order.png", "dialog_enhancement_ce_order"),
         (
-            "enhancement_ce_select_ce_order.png",
+            "select_ce_order.png",
             "toggle_enhancement_ce_intelligent_order_off",
         ),
         (
-            "enhancement_ce_select_ce_on.png",
+            "select_ce_on.png",
             "toggle_enhancement_ce_intelligent_order_on",
         ),
         (
-            "enhancement_ce_recommend_dialog_auto_off.png",
+            "recommend_dialog_auto_off.png",
             "dialog_enhancement_ce_recommend_material",
         ),
         (
-            "enhancement_ce_recommend_dialog_auto_on.png",
+            "recommend_dialog_auto_on.png",
             "dialog_enhancement_ce_recommend_material",
         ),
         (
-            "enhancement_ce_recommend_empty.png",
+            "recommend_empty.png",
             "dialog_enhancement_ce_recommend_empty",
         ),
         (
-            "enhancement_ce_enhanced_material_warning.png",
+            "enhanced_material_warning.png",
             "dialog_enhancement_ce_enhanced_material_warning",
         ),
-        ("enhancement_ce_confirm.png", "dialog_enhancement_ce_confirm"),
+        ("confirm.png", "dialog_enhancement_ce_confirm"),
         (
-            "enhancement_ce_confirm_live_inventory_batch.png",
+            "confirm_live_inventory_batch.png",
             "dialog_enhancement_ce_confirm_compact",
         ),
-        ("enhancement_ce_exp_overflow.png", "text_exp_overflow"),
-        ("enhancement_ce_success.png", "element_enhancement_ce_success"),
+        ("exp_overflow.png", "text_exp_overflow"),
+        ("success.png", "element_enhancement_ce_success"),
         (
-            "enhancement_ce_after_enhancement_ready.png",
+            "after_enhancement_ready.png",
             "element_enhancement_ce_stripe",
         ),
         (
-            "enhancement_ce_after_enhancement_ready.png",
+            "after_enhancement_ready.png",
             "button_enhancement_ready",
         ),
     ),
@@ -160,9 +154,9 @@ def test_craft_essence_enhancement_templates_respect_reference_width(cv_session,
 @pytest.mark.parametrize(
     "fixture",
     (
-        "enhancement_ce_main_selected_not_ready.png",
-        "enhancement_ce_select_ce_filter.png",
-        "enhancement_ce_select_ce_order.png",
+        "main_selected_not_ready.png",
+        "select_ce_filter.png",
+        "select_ce_order.png",
     ),
 )
 def test_craft_essence_recommend_dialog_probe_rejects_other_states(cv_session, fixture, width):
@@ -186,7 +180,7 @@ def test_craft_essence_recommend_dialog_probe_rejects_other_states(cv_session, f
 @pytest.mark.parametrize("width", (1920, 2560))
 def test_craft_essence_scroll_end_probe_rejects_top_of_list(cv_session, width):
     _load_craft_essence_enhancement_assets(cv_session)
-    img = _ce_enhancement_fixture("enhancement_ce_inventory_ascending.png")
+    img = _ce_enhancement_fixture("inventory_ascending.png")
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
@@ -205,7 +199,7 @@ def test_craft_essence_scroll_end_probe_rejects_top_of_list(cv_session, width):
 @pytest.mark.parametrize("width", (1280, 1920, 2560))
 def test_craft_essence_scroll_end_probe_recognizes_captured_bottom_of_list(cv_session, width):
     _load_craft_essence_enhancement_assets(cv_session)
-    img = _ce_enhancement_fixture("enhancement_ce_inventory_bottom_sparse.png")
+    img = _ce_enhancement_fixture("inventory_bottom_sparse.png")
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
@@ -224,8 +218,8 @@ def test_craft_essence_scroll_end_probe_recognizes_captured_bottom_of_list(cv_se
 @pytest.mark.parametrize(
     ("fixture", "expected_y", "expected_at_top"),
     (
-        ("enhancement_ce_select_ce_filter.png", 0.145, True),
-        ("enhancement_ce_select_ce_filter_non_top.png", 0.269, False),
+        ("select_ce_filter.png", 0.145, True),
+        ("select_ce_filter_non_top.png", 0.269, False),
     ),
 )
 def test_craft_essence_filter_scrollbar_probe_distinguishes_top_position(
@@ -254,12 +248,12 @@ def test_craft_essence_filter_scrollbar_probe_distinguishes_top_position(
 @pytest.mark.parametrize(
     ("fixture", "element"),
     (
-        ("enhancement_ce_main_selected_not_ready.png", "dialog_enhancement_ce_confirm"),
-        ("enhancement_ce_recommend_dialog_auto_on.png", "dialog_enhancement_ce_confirm"),
-        ("enhancement_ce_main_selected_not_ready.png", "element_enhancement_ce_success"),
-        ("enhancement_ce_confirm.png", "element_enhancement_ce_success"),
-        ("enhancement_ce_success.png", "text_exp_overflow"),
-        ("enhancement_ce_confirm.png", "text_exp_overflow"),
+        ("main_selected_not_ready.png", "dialog_enhancement_ce_confirm"),
+        ("recommend_dialog_auto_on.png", "dialog_enhancement_ce_confirm"),
+        ("main_selected_not_ready.png", "element_enhancement_ce_success"),
+        ("confirm.png", "element_enhancement_ce_success"),
+        ("success.png", "text_exp_overflow"),
+        ("confirm.png", "text_exp_overflow"),
     ),
 )
 def test_craft_essence_enhancement_cycle_probes_reject_other_states(cv_session, fixture, element, width):
@@ -284,14 +278,14 @@ def test_craft_essence_enhancement_cycle_probes_reject_other_states(cv_session, 
 @pytest.mark.parametrize(
     "normal_fixture",
     (
-        "enhancement_ce_confirm.png",
-        "enhancement_ce_main_selected_not_ready.png",
-        "enhancement_ce_recommend_dialog_auto_on.png",
+        "confirm.png",
+        "main_selected_not_ready.png",
+        "recommend_dialog_auto_on.png",
     ),
 )
 def test_craft_essence_enhanced_material_warning_probe_is_strict(cv_session, normal_fixture, width):
     _load_craft_essence_enhancement_assets(cv_session)
-    warning = _ce_enhancement_fixture("enhancement_ce_enhanced_material_warning.png")
+    warning = _ce_enhancement_fixture("enhanced_material_warning.png")
     normal = _ce_enhancement_fixture(normal_fixture)
     if width != warning.shape[1]:
         warning = cv2.resize(warning, (width, int(warning.shape[0] * width / warning.shape[1])))
@@ -322,14 +316,14 @@ def test_craft_essence_enhanced_material_warning_probe_is_strict(cv_session, nor
 @pytest.mark.parametrize(
     "normal_fixture",
     (
-        "enhancement_ce_inventory_ascending.png",
-        "enhancement_ce_inventory_strategy.png",
-        "enhancement_ce_select_exp.png",
+        "inventory_ascending.png",
+        "inventory_strategy.png",
+        "select_exp.png",
     ),
 )
 def test_craft_essence_lock_mode_probe_is_strict(cv_session, width, normal_fixture):
     _load_craft_essence_enhancement_assets(cv_session)
-    active = _ce_enhancement_fixture("enhancement_ce_lock_mode.png")
+    active = _ce_enhancement_fixture("lock_mode.png")
     normal = _ce_enhancement_fixture(normal_fixture)
     if width != active.shape[1]:
         height = int(active.shape[0] * width / active.shape[1])
@@ -362,7 +356,7 @@ def test_craft_essence_lock_mode_probe_is_strict(cv_session, width, normal_fixtu
 @pytest.mark.parametrize("width", (1920, 2560))
 def test_craft_essence_success_result_is_not_ready(cv_session, width):
     _load_craft_essence_enhancement_assets(cv_session)
-    img = _ce_enhancement_fixture("enhancement_ce_success.png")
+    img = _ce_enhancement_fixture("success.png")
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
@@ -382,10 +376,10 @@ def test_craft_essence_success_result_is_not_ready(cv_session, width):
 @pytest.mark.parametrize(
     ("fixture", "is_ready"),
     (
-        ("enhancement_ce_main.png", False),
-        ("enhancement_ce_main_selected_not_ready.png", False),
-        ("enhancement_ce_recommend_executed_ready.png", True),
-        ("enhancement_ce_after_enhancement_ready.png", True),
+        ("main.png", False),
+        ("main_selected_not_ready.png", False),
+        ("recommend_executed_ready.png", True),
+        ("after_enhancement_ready.png", True),
     ),
 )
 def test_craft_essence_enhancement_button_luma_separates_ready_state(cv_session, fixture, is_ready, width):
@@ -418,7 +412,7 @@ def test_craft_essence_enhancement_button_luma_separates_ready_state(cv_session,
 @pytest.mark.parametrize("width", (1920, 2560))
 def test_craft_essence_success_result_has_no_enhancement_button_shape(cv_session, width):
     _load_craft_essence_enhancement_assets(cv_session)
-    img = _ce_enhancement_fixture("enhancement_ce_success.png")
+    img = _ce_enhancement_fixture("success.png")
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
@@ -436,7 +430,7 @@ def test_craft_essence_success_result_has_no_enhancement_button_shape(cv_session
 
 def test_craft_essence_filter_toggle_scores_pin_target_states(cv_session):
     _load_craft_essence_enhancement_assets(cv_session)
-    img = _ce_enhancement_fixture("enhancement_ce_select_ce_filter.png")
+    img = _ce_enhancement_fixture("select_ce_filter.png")
     expected = {5: "off", 4: "off", 3: "off", 2: "on", 1: "on"}
 
     for rarity, target in expected.items():
@@ -463,7 +457,7 @@ def test_craft_essence_filter_toggle_scores_pin_target_states(cv_session):
 
 @pytest.mark.parametrize("width", (1920, 2560))
 def test_craft_essence_filter_toggle_luma_separates_blue_and_white_states(width):
-    img = _ce_enhancement_fixture("enhancement_ce_select_ce_filter.png")
+    img = _ce_enhancement_fixture("select_ce_filter.png")
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
     expected = {5: False, 4: False, 3: False, 2: True, 1: True}
@@ -486,7 +480,7 @@ def test_craft_essence_filter_toggle_luma_separates_blue_and_white_states(width)
 
 @pytest.mark.parametrize("width", (1920, 2560))
 def test_craft_essence_recommend_material_filters_use_expected_states(width):
-    img = _ce_enhancement_fixture("enhancement_ce_recommend_dialog_auto_off.png")
+    img = _ce_enhancement_fixture("recommend_dialog_auto_off.png")
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
     expected = {
@@ -513,7 +507,7 @@ def test_craft_essence_recommend_auto_config_saturation_separates_states(width):
     region = {"x": 0.601, "y": 0.685, "w": 0.047, "h": 0.090}
     results = {}
     for state in ("off", "on"):
-        img = _ce_enhancement_fixture(f"enhancement_ce_recommend_dialog_auto_{state}.png")
+        img = _ce_enhancement_fixture(f"recommend_dialog_auto_{state}.png")
         if width != img.shape[1]:
             img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
         results[state] = cv_sampling._read_region_luma(img, region)
@@ -525,7 +519,7 @@ def test_craft_essence_recommend_auto_config_saturation_separates_states(width):
 @pytest.mark.parametrize("width", (1920, 2560))
 @pytest.mark.parametrize(
     "fixture",
-    ("enhancement_ce_main.png", "enhancement_ce_main_selected_not_ready.png"),
+    ("main.png", "main_selected_not_ready.png"),
 )
 def test_craft_essence_main_without_materials_is_not_ready(cv_session, width, fixture):
     _load_craft_essence_enhancement_assets(cv_session)
@@ -552,14 +546,14 @@ def test_craft_essence_main_without_materials_is_not_ready(cv_session, width, fi
 
     assert results["icon_enhancement_result"]["found"] is True
     assert results["element_enhancement_ce_stripe"]["found"] is True
-    assert results["element_enhancement_new"]["found"] is (fixture == "enhancement_ce_main.png")
+    assert results["element_enhancement_new"]["found"] is (fixture == "main.png")
     assert results["button_enhancement_ready"]["found"] is False
 
 
 @pytest.mark.parametrize("width", (1920, 2560))
 def test_find_item_grid_returns_first_craft_essence_cell(cv_session, width):
     _load_craft_essence_enhancement_assets(cv_session)
-    img = _ce_enhancement_fixture("enhancement_ce_select_ce.png")
+    img = _ce_enhancement_fixture("select_ce.png")
     if width != img.shape[1]:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
 
@@ -649,7 +643,7 @@ def test_parse_ce_main_cap_only_requires_unique_exact_token(text, expected):
 
 
 def test_read_craft_essence_main_reads_non_five_star_target(cv_session):
-    img = _ce_enhancement_fixture("enhancement_ce_main_selected_not_ready.png")
+    img = _ce_enhancement_fixture("main_selected_not_ready.png")
     result = cv_craft_essence._read_craft_essence_main_target(cv_session.ocr_service, img)
 
     assert result["found"] is True
@@ -819,7 +813,7 @@ def test_read_craft_essence_main_rejects_unknown_cap(cv_session, monkeypatch):
 
 def test_read_craft_essence_grid_reads_level_breaks_lock_and_art(cv_session):
     _load_craft_essence_enhancement_assets(cv_session)
-    img = _ce_enhancement_fixture("enhancement_ce_inventory_strategy.png")
+    img = _ce_enhancement_fixture("inventory_strategy.png")
 
     result = cv_craft_essence._read_craft_essence_grid(
         cv_session.ocr_service,
@@ -862,7 +856,7 @@ def test_read_craft_essence_grid_reads_level_breaks_lock_and_art(cv_session):
 
 def test_recognize_ce_cell_levels_reads_whole_labels_at_2560px(cv_session):
     _load_craft_essence_enhancement_assets(cv_session)
-    img = _ce_enhancement_fixture("enhancement_ce_inventory_strategy.png")
+    img = _ce_enhancement_fixture("inventory_strategy.png")
     cmd = {
         "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze",
         "anchorTemplateReferenceWidth": 1920,
@@ -927,7 +921,7 @@ def test_recognize_ce_cell_levels_preserves_detector_fallback(cv_session, monkey
 
 def test_read_craft_essence_material_grid_never_marks_unlocked_food_as_locked(cv_session):
     _load_craft_essence_enhancement_assets(cv_session)
-    img = _ce_enhancement_fixture("enhancement_ce_select_exp.png")
+    img = _ce_enhancement_fixture("select_exp.png")
 
     result = cv_craft_essence._read_craft_essence_grid(
         cv_session.ocr_service,
@@ -951,7 +945,7 @@ def test_read_craft_essence_material_grid_never_marks_unlocked_food_as_locked(cv
 
 def test_read_craft_essence_grid_drops_extrapolated_empty_bottom_slots(cv_session):
     _load_craft_essence_enhancement_assets(cv_session)
-    img = _ce_enhancement_fixture("enhancement_ce_inventory_bottom_sparse.png")
+    img = _ce_enhancement_fixture("inventory_bottom_sparse.png")
 
     result = cv_craft_essence._read_craft_essence_grid(
         cv_session.ocr_service,
@@ -982,7 +976,7 @@ def test_read_craft_essence_grid_drops_extrapolated_empty_bottom_slots(cv_sessio
 
 def test_read_craft_essence_material_grid_marks_only_same_target_food(cv_session):
     _load_craft_essence_enhancement_assets(cv_session)
-    img = _ce_enhancement_fixture("enhancement_ce_material_same_target_markers.png")
+    img = _ce_enhancement_fixture("material_same_target_markers.png")
 
     result = cv_craft_essence._read_craft_essence_grid(
         cv_session.ocr_service,
@@ -1017,8 +1011,8 @@ def test_read_craft_essence_material_grid_marks_only_same_target_food(cv_session
 @pytest.mark.parametrize(
     "fixture",
     (
-        "enhancement_ce_inventory_strategy.png",
-        "enhancement_ce_select_ce_with_existing_target.png",
+        "inventory_strategy.png",
+        "select_ce_with_existing_target.png",
     ),
 )
 def test_read_craft_essence_grid_rejects_yellow_art_without_same_target_text(
@@ -1051,9 +1045,9 @@ def test_read_craft_essence_grid_rejects_yellow_art_without_same_target_text(
 @pytest.mark.parametrize(
     "fixture",
     (
-        "enhancement_ce_inventory_clipped_rows.png",
-        "enhancement_ce_inventory_clipped_rows_live.png",
-        "enhancement_ce_inventory_clipped_rows_next.png",
+        "inventory_clipped_rows.png",
+        "inventory_clipped_rows_live.png",
+        "inventory_clipped_rows_next.png",
     ),
 )
 def test_read_craft_essence_grid_drops_clipped_rows_during_scroll(cv_session, fixture):

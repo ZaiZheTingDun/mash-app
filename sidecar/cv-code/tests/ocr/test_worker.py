@@ -11,7 +11,7 @@ from mash_cv.ocr.client import OcrWorkerClient, _prepare_images
 from mash_cv.ocr.protocol import read_message, write_message
 from mash_cv.ocr.worker import _decode_images, serve
 
-from ..paths import DATA_DIR, RUNTIME_DIR
+from ..paths import RUNTIME_DIR, SCREENSHOTS, SUPPORT_FIXTURES
 
 
 class _FakeEngine:
@@ -314,11 +314,10 @@ def test_v6_real_worker_recognizes_cn_jp_batches_and_detects_without_network(mon
     monkeypatch.setattr(requests.sessions.Session, "request", unexpected)
     # Existing real screenshots, manually checked names. Use both languages
     # in the same batch to pin multilingual weights and output ordering.
-    fixtures = DATA_DIR
     cases = [
-        (fixtures / "support/debug_1_skill_5_10_4.png", (542, 436, 963, 482), "伊斯坎达尔"),
+        (SUPPORT_FIXTURES / "cn_skill_levels_5_10_4.png", (542, 436, 963, 482), "伊斯坎达尔"),
         (
-            fixtures / "screenshots/support_score_grand_jp_14_16_62_16.png",
+            SCREENSHOTS / "support/jp_score_grand_14_16_62_16.png",
             (949, 560, 1628, 625),
             "ジャンヌ・ダルク〔オルタ〕",
         ),

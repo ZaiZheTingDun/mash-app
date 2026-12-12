@@ -84,7 +84,7 @@ class TestReadBattleScene:
 
     def test_battle_screenshot_reads_one_of_three(self, cv_session):
         self._load_real_templates(cv_session)
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle.png"))
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/scene/wave_1_of_3.png"))
         assert img is not None
         result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION)
         assert result == {"scene": 1, "total": 3}
@@ -93,7 +93,7 @@ class TestReadBattleScene:
 
         self._load_real_templates(cv_session)
         monkeypatch.setattr(cv_session.digits, "sequence_recognition_mode", "enabled")
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle.png"))
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/scene/wave_1_of_3.png"))
         assert img is not None
         for frame in (img, cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA)):
             assert cv_scene._read_battle_scene(
@@ -105,7 +105,7 @@ class TestReadBattleScene:
 
     def test_battle_screenshot_reads_one_of_three_when_downsampled(self, cv_session):
         self._load_real_templates(cv_session)
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle.png"))
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/scene/wave_1_of_3.png"))
         assert img is not None
         downsampled = cv2.resize(
             img,
@@ -123,10 +123,10 @@ class TestReadBattleScene:
         roi = cv2.imread(
             os.path.join(
                 SCREENSHOTS,
-                "battle_scene_jp_three_of_three.png",
+                "battle/scene/jp_wave_3_of_3.png",
             )
         )
-        assert roi is not None, "battle_scene_jp_three_of_three.png fixture missing"
+        assert roi is not None, "battle/scene/jp_wave_3_of_3.png fixture missing"
 
         img = _make_bgr_image(1920, 1080)
         rx = int(BATTLE_SCENE_REGION["x"] * img.shape[1])
@@ -145,7 +145,7 @@ class TestReadBattleScene:
     def test_np_selection_preserves_visible_battle_counter(self, cv_session):
         # The NP selection screen still shows BATTLE 1/2 in the HUD.
         self._load_real_templates(cv_session)
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle_np.png"))
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/np/selection_wave_1_of_2.png"))
         assert img is not None
         result = cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION)
         assert result == {"scene": 1, "total": 2}
@@ -214,8 +214,8 @@ class TestReadBattleScene:
         """The vertical seam next to the CN label must not turn ``2/3`` into ``12/3``."""
         cv_session.store.templates.clear()
         cv_session.store.load_templates(CN_TEMPLATES)
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle_scene_cn.png"))
-        assert img is not None, "battle_scene_cn.png fixture missing"
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/scene/cn_wave_counter.png"))
+        assert img is not None, "battle/scene/cn_wave_counter.png fixture missing"
 
         assert cv_scene._read_battle_scene(cv_session.digits, cv_session.store, img, BATTLE_SCENE_REGION) == {
             "scene": 2,
@@ -240,7 +240,7 @@ class TestReadBattleScene:
         self, cv_session, width, offset
     ):
         cv_session.store.load_templates(CN_TEMPLATES)
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle_np_gauge_cn_120_60_90.jpg"))
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/np/cn_gauge_120_60_90.jpg"))
         assert img is not None
         if width != img.shape[1]:
             height = round(img.shape[0] * width / img.shape[1])
@@ -261,7 +261,7 @@ class TestReadBattleScene:
 
         cv_session.store.templates.clear()
         cv_session.store.load_templates(CN_TEMPLATES)
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle_scene_cn.png"))
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/scene/cn_wave_counter.png"))
         assert img is not None
 
         monkeypatch.setattr(cv_session.digits, "digit_recognition_mode", "enabled")
@@ -287,7 +287,7 @@ class TestReadBattleScene:
         hud = cv2.imread(
             os.path.join(
                 SCREENSHOTS,
-                "battle_scene_cn_two_of_two_moon.png",
+                "battle/scene/cn_wave_2_of_2_moon.png",
             )
         )
         assert hud is not None

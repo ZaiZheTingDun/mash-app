@@ -10,7 +10,7 @@ import pytest
 from mash_cv.core.templates import TemplateLoadError
 
 from ..cv_helpers import _gradient_patch, _make_bgr_image, _save_image
-from ..paths import DATA_DIR, SCREENSHOTS, SERVERS, TESTS_DIR
+from ..paths import DATA_DIR, SCREENSHOTS, SERVERS
 
 
 def _load_friend_request_assets(cv_session):
@@ -25,7 +25,7 @@ def _load_friend_request_assets(cv_session):
 def test_friend_limit_dialog_is_detected_over_the_friend_request_page(cv_session, size):
     _load_friend_request_assets(cv_session)
 
-    fixture = SCREENSHOTS / "battle_result_friend_limit_cn.png"
+    fixture = SCREENSHOTS / "battle_result/cn_friend_limit.png"
     image = cv2.imread(str(fixture))
     assert image is not None
     # Only the three relevant regions of the real capture are retained; player data is omitted.
@@ -60,9 +60,9 @@ def test_friend_limit_dialog_is_detected_over_the_friend_request_page(cv_session
 @pytest.mark.parametrize(
     "filename",
     (
-        "battle_result_friend_request.png",
-        "battle_result_exp_level_up_cn.png",
-        "battle_result_bond_level_up_cn_level_6.png",
+        "battle_result/friend_request.png",
+        "battle_result/cn_exp_level_up.png",
+        "battle_result/cn_bond_level_up_6.png",
     ),
 )
 def test_friend_limit_probe_does_not_match_other_result_pages(cv_session, filename):
@@ -84,7 +84,7 @@ def test_friend_limit_probe_does_not_match_other_result_pages(cv_session, filena
 def test_friend_limit_message_and_close_button_are_independent_probes(cv_session):
     _load_friend_request_assets(cv_session)
 
-    fixture = SCREENSHOTS / "battle_result_friend_limit_cn.png"
+    fixture = SCREENSHOTS / "battle_result/cn_friend_limit.png"
     image = cv2.imread(str(fixture))
     assert image is not None
     without_close = image.copy()
@@ -126,14 +126,13 @@ def test_friend_limit_message_and_close_button_are_independent_probes(cv_session
 
 
 def test_five_star_ce_drop_template_hits_expected_loot_cells(cv_session):
-    test_data_dir = DATA_DIR
     cases = [
         (
-            test_data_dir / "screenshots" / "five_star_ce_drop_one_cell.jpg",
+            SCREENSHOTS / "battle_result/five_star_ce_drop_one_cell.jpg",
             [(0, 1)],
         ),
     ]
-    template_path = test_data_dir / "templates" / "stars_5.png"
+    template_path = DATA_DIR / "templates" / "stars_5.png"
     tmpl = cv2.imread(str(template_path), cv2.IMREAD_GRAYSCALE)
     assert tmpl is not None
 
@@ -322,7 +321,7 @@ class TestDetectScreen:
     def test_cn_speed_one_card_screen_detects_as_attack(self, cv_session):
         templates_dir = SERVERS / "cn/templates"
         cv_json = SERVERS / "cn/cv.json"
-        screenshot = SCREENSHOTS / "battle_speed_1_cn.png"
+        screenshot = SCREENSHOTS / "battle/actions/cn_speed_1.png"
 
         cv_session.store.load_templates(str(templates_dir))
         cv_session.settings.load_config(str(cv_json))
@@ -354,8 +353,8 @@ class TestDetectScreen:
 
     def test_battle_speed_templates_probe_level_two_before_level_one(self, cv_session):
         screenshots = SCREENSHOTS
-        speed_one = cv2.imread(str(screenshots / "battle_speed_1_cn.png"))
-        speed_two = cv2.imread(str(screenshots / "battle_command.png"))
+        speed_one = cv2.imread(str(screenshots / "battle/actions/cn_speed_1.png"))
+        speed_two = cv2.imread(str(screenshots / "battle/cards/jp_command.png"))
         assert speed_one is not None
         assert speed_two is not None
 
@@ -397,8 +396,8 @@ class TestDetectScreen:
     @pytest.mark.parametrize(
         ("server", "screenshot_name", "level", "optimal_scale"),
         [
-            ("cn", "battle_speed_1_cn.png", 1, 1.82),
-            ("jp", "battle_command.png", 2, 1.86),
+            ("cn", "battle/actions/cn_speed_1.png", 1, 1.82),
+            ("jp", "battle/cards/jp_command.png", 2, 1.86),
         ],
     )
     def test_battle_speed_template_scale_is_best_across_resolutions(
@@ -760,11 +759,7 @@ class TestDetectScreen:
         resources = SERVERS / "cn"
         cv_session.store.load_templates(str(resources / "templates"))
         cv_session.settings.load_config(str(resources / "cv.json"))
-        screenshot = (
-            DATA_DIR
-            / "screenshots"
-            / (f"battle_result_bond_level_up_cn_level_{expected_level}.jpg")
-        )
+        screenshot = SCREENSHOTS / f"battle_result/cn_bond_level_up_{expected_level}.jpg"
         image = cv2.imread(str(screenshot))
         assert image is not None
         if image.shape[1] != width:
@@ -822,29 +817,25 @@ class TestDetectScreen:
         [
             (
                 "cn",
-                ("test_data", "screenshots", "battle_result_bond_level_up_cn_level_2_jalter_santa_lily.png"),
+                ("battle_result", "cn_bond_level_up_2_jalter_santa_lily.png"),
                 2,
                 "贞德·Alter·Santa·Lily",
             ),
             (
                 "cn",
-                ("test_data", "screenshots", "battle_result_bond_level_up_cn_level_6.png"),
+                ("battle_result", "cn_bond_level_up_6.png"),
                 6,
                 "歌果",
             ),
             (
                 "cn",
-                (
-                    "test_data",
-                    "screenshots",
-                    "battle_result_bond_level_up_cn_multi_level.png",
-                ),
+                ("battle_result", "cn_bond_level_up_multi_level.png"),
                 5,
                 "赫费斯提翁",
             ),
             (
                 "jp",
-                ("test_data", "screenshots", "battle_result_bond_level_up_jp_level_2_spartacus.png"),
+                ("battle_result", "jp_bond_level_up_2_spartacus.png"),
                 2,
                 "スパルタクス",
             ),
@@ -855,7 +846,7 @@ class TestDetectScreen:
     ):
         templates_dir = os.path.join(SERVERS, server, "templates")
         cv_json = os.path.join(SERVERS, server, "cv.json")
-        screenshot = os.path.join(TESTS_DIR, *screenshot_rel)
+        screenshot = os.path.join(SCREENSHOTS, *screenshot_rel)
         if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json) and os.path.isfile(screenshot)):
             pytest.skip(f"{server} resources or bond-level screenshot not available")
 
@@ -890,8 +881,8 @@ class TestDetectScreen:
         templates_dir = os.path.join(SERVERS, "cn", "templates")
         cv_json = os.path.join(SERVERS, "cn", "cv.json")
         screenshots_dir = SCREENSHOTS
-        level_up_path = os.path.join(screenshots_dir, "battle_result_bond_level_up_cn.jpg")
-        normal_bond_path = os.path.join(screenshots_dir, "battle_result_bond.png")
+        level_up_path = os.path.join(screenshots_dir, "battle_result/cn_bond_level_up.jpg")
+        normal_bond_path = os.path.join(screenshots_dir, "battle_result/bond.png")
         if not all(
             os.path.exists(path) for path in (templates_dir, cv_json, level_up_path, normal_bond_path)
         ):
@@ -943,7 +934,7 @@ class TestDetectScreen:
         """Delayed coin-row reveal must not discard a correctly read level."""
         templates_dir = os.path.join(SERVERS, "cn", "templates")
         cv_json = os.path.join(SERVERS, "cn", "cv.json")
-        screenshot = os.path.join(SCREENSHOTS, "battle_result_bond_level_up_cn_level_6.png")
+        screenshot = os.path.join(SCREENSHOTS, "battle_result/cn_bond_level_up_6.png")
         if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json) and os.path.isfile(screenshot)):
             pytest.skip("CN production resources or fixture not available")
 
@@ -974,8 +965,8 @@ class TestDetectScreen:
     @pytest.mark.parametrize(
         "screenshot_name",
         [
-            "battle_result_bond_level_up_cn.jpg",
-            "battle_result_bond_level_up_cn_multi_level.png",
+            "battle_result/cn_bond_level_up.jpg",
+            "battle_result/cn_bond_level_up_multi_level.png",
         ],
     )
     def test_cn_battle_result_bond_level_up_detects_real_capture(self, cv_session, screenshot_name):
@@ -1015,7 +1006,7 @@ class TestDetectScreen:
         remains visible; the dedicated result screen must still win."""
         templates_dir = os.path.join(SERVERS, "jp", "templates")
         cv_json = os.path.join(SERVERS, "jp", "cv.json")
-        screenshot = os.path.join(SCREENSHOTS, "battle_result_bond_level_up_jp_level_2_spartacus.png")
+        screenshot = os.path.join(SCREENSHOTS, "battle_result/jp_bond_level_up_2_spartacus.png")
         if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json) and os.path.isfile(screenshot)):
             pytest.skip("JP production resources or fixture not available")
 
@@ -1033,7 +1024,7 @@ class TestDetectScreen:
         dedicated result screen must beat the base Battle screen."""
         templates_dir = os.path.join(SERVERS, "cn", "templates")
         cv_json = os.path.join(SERVERS, "cn", "cv.json")
-        screenshot = os.path.join(SCREENSHOTS, "battle_result_exp_level_up_cn.png")
+        screenshot = os.path.join(SCREENSHOTS, "battle_result/cn_exp_level_up.png")
         if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json) and os.path.isfile(screenshot)):
             pytest.skip("CN production resources or fixture not available")
 
@@ -1066,7 +1057,7 @@ class TestDetectScreen:
         must detect at both its native size and a 2560-wide stream."""
         templates_dir = os.path.join(SERVERS, "jp", "templates")
         cv_json = os.path.join(SERVERS, "jp", "cv.json")
-        screenshot = os.path.join(SCREENSHOTS, "battle_result_master_level_up_jp.png")
+        screenshot = os.path.join(SCREENSHOTS, "battle_result/jp_master_level_up.png")
         if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json) and os.path.isfile(screenshot)):
             pytest.skip("JP production resources or fixture not available")
 
@@ -1091,7 +1082,7 @@ class TestDetectScreen:
         """
         templates_dir = os.path.join(SERVERS, "cn", "templates")
         cv_json = os.path.join(SERVERS, "cn", "cv.json")
-        screenshot = os.path.join(SCREENSHOTS, "battle_result_loot_event_cn.png")
+        screenshot = os.path.join(SCREENSHOTS, "battle_result/cn_loot_event.png")
         if not (os.path.isdir(templates_dir) and os.path.isfile(cv_json) and os.path.isfile(screenshot)):
             pytest.skip("CN production resources or loot-event fixture not available")
 
@@ -1129,7 +1120,7 @@ class TestDetectScreen:
         cv_json = SERVERS / "jp" / "cv.json"
         template = templates_dir / "battle-result/text_battle_result_loot_event.png"
         screenshot = (
-            SCREENSHOTS / "battle_result_loot_event_jp.png"
+            SCREENSHOTS / "battle_result/jp_loot_event.png"
         )
 
         assert template.is_file(), template

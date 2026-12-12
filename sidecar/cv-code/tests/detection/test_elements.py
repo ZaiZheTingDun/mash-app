@@ -118,7 +118,7 @@ class TestFindElement:
             "templates",
             "items",
         )
-        image_path = os.path.join(SCREENSHOTS, "ap_recovery_cn_new_item_label.png")
+        image_path = os.path.join(SCREENSHOTS, "ap_recovery/cn_new_item_label.png")
         assert cv_session.store.load_templates(template_dir, key_prefix="items")["ok"] is True
         img = cv2.imread(image_path)
         assert img is not None
@@ -146,7 +146,7 @@ class TestFindElement:
             "templates",
             "items",
         )
-        image_path = os.path.join(SCREENSHOTS, "ap_recovery_cn_enabled_row.png")
+        image_path = os.path.join(SCREENSHOTS, "ap_recovery/cn_enabled_row.png")
         assert cv_session.store.load_templates(template_dir, key_prefix="items")["ok"] is True
         img = cv2.imread(image_path)
         assert img is not None
@@ -171,7 +171,7 @@ class TestFindElement:
             "templates",
             "items",
         )
-        image_path = os.path.join(SCREENSHOTS, "ap_recovery_jp_disabled_row.png")
+        image_path = os.path.join(SCREENSHOTS, "ap_recovery/jp_disabled_row.png")
         assert cv_session.store.load_templates(template_dir, key_prefix="items")["ok"] is True
         img = cv2.imread(image_path)
         assert img is not None
@@ -201,23 +201,23 @@ class TestFindElement:
         ("screenshot", "region"),
         (
             (
-                "ap_recovery_cn_saint_quartz_dialog.png",
+                "ap_recovery/cn_saint_quartz_dialog.png",
                 {"x": 0.676, "y": 0.736, "w": 0.079, "h": 0.092},
             ),
             (
-                "ap_recovery_cn_gold_dialog.png",
+                "ap_recovery/cn_gold_dialog.png",
                 {"x": 0.676, "y": 0.736, "w": 0.079, "h": 0.092},
             ),
             (
-                "ap_recovery_cn_copper_dialog.png",
+                "ap_recovery/cn_copper_dialog.png",
                 {"x": 0.675, "y": 0.763, "w": 0.079, "h": 0.092},
             ),
             (
-                "ap_recovery_cn_bronze_dialog.png",
+                "ap_recovery/cn_bronze_dialog.png",
                 {"x": 0.675, "y": 0.763, "w": 0.079, "h": 0.092},
             ),
             (
-                "ap_recovery_cn_silver_dialog.png",
+                "ap_recovery/cn_silver_dialog.png",
                 {"x": 0.675, "y": 0.763, "w": 0.079, "h": 0.092},
             ),
         ),
@@ -266,8 +266,8 @@ class TestReadRegionLuma:
 
     def test_cn_skill_use_screenshots_separate_used_and_confirm_states(self):
         screenshots_dir = SCREENSHOTS
-        use_path = screenshots_dir / "battle_skill_use_dialog_cn_confirm.png"
-        used_path = screenshots_dir / "battle_skill_use_dialog_cn_already_used.png"
+        use_path = screenshots_dir / "battle/actions/cn_skill_use_dialog_confirm.png"
+        used_path = screenshots_dir / "battle/actions/cn_skill_use_dialog_already_used.png"
 
         use_img = cv2.imread(str(use_path))
         used_img = cv2.imread(str(used_path))
@@ -299,8 +299,8 @@ class TestProbeSkillUseDialog:
     def test_cn_skill_use_screenshots_return_confirm_luma_on_same_probe(self, cv_session, size):
         template_dir = SERVERS / "cn" / "templates"
         screenshots_dir = SCREENSHOTS
-        use_path = screenshots_dir / "battle_skill_use_dialog_cn_confirm.png"
-        used_path = screenshots_dir / "battle_skill_use_dialog_cn_already_used.png"
+        use_path = screenshots_dir / "battle/actions/cn_skill_use_dialog_confirm.png"
+        used_path = screenshots_dir / "battle/actions/cn_skill_use_dialog_already_used.png"
 
         assert cv_session.store.load_templates(str(template_dir))["ok"] is True
         dialog_region = {"x": 0.421, "y": 0.211, "w": 0.135, "h": 0.08}
@@ -435,7 +435,7 @@ class TestFindElementByName:
         )
         shared_cv_json = os.path.join(SERVERS, "shared", "cv.json")
         cv_json = os.path.join(SERVERS, "cn", "cv.json")
-        screenshot = os.path.join(SCREENSHOTS, "battle_action_menu_cn_real_capture.png")
+        screenshot = os.path.join(SCREENSHOTS, "battle/actions/cn_action_menu_real_capture.png")
         if not (
             os.path.isdir(templates_dir)
             and os.path.isdir(shared_templates_dir)
@@ -492,8 +492,8 @@ class TestFindElementByName:
         shared_cv_json = os.path.join(SERVERS, "shared", "cv.json")
         cv_json = os.path.join(SERVERS, "cn", "cv.json")
         screenshots = [
-            os.path.join(SCREENSHOTS, "battle_attack_button_cn_six_enemies.png"),
-            os.path.join(SCREENSHOTS, "battle_attack_button_cn_alt_layout.png"),
+            os.path.join(SCREENSHOTS, "battle/actions/cn_attack_button_six_enemies.png"),
+            os.path.join(SCREENSHOTS, "battle/actions/cn_attack_button_alt_layout.png"),
         ]
         if not (
             os.path.isdir(templates_dir)

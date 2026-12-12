@@ -137,8 +137,8 @@ def test_stunned_command_cards_skip_servant_identification(cv_session, monkeypat
 @pytest.mark.parametrize(
     ("fixture_name", "expected_stunned"),
     (
-        ("battle_command_cn_seal.png", [False, True, False, True, False]),
-        ("battle_command_cn_sleep.png", [True, True, False, True, False]),
+        ("battle/cards/cn_command_seal.png", [False, True, False, True, False]),
+        ("battle/cards/cn_command_sleep.png", [True, True, False, True, False]),
     ),
 )
 def test_detects_cn_command_card_unable_to_act_markers(cv_session, fixture_name, expected_stunned):
@@ -161,7 +161,7 @@ def test_cn_stun_template_marks_the_stunned_card_not_the_sleep_template(cv_sessi
 
     shared_templates = os.path.join(REPO_ROOT, "src-tauri", "resources", "servers", "shared", "templates")
     assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
-    img = cv2.imread(os.path.join(SCREENSHOTS, "battle_command_cn_sleep.png"))
+    img = cv2.imread(os.path.join(SCREENSHOTS, "battle/cards/cn_command_sleep.png"))
     assert img is not None
 
     height, width = img.shape[:2]
@@ -203,7 +203,7 @@ def test_cannot_use_np_dialog_matches_shared_close_button(cv_session, server, wi
     assert cv_session.settings.load_config(os.path.join(shared, "cv.json"))["ok"] is True
     assert cv_session.settings.load_config(os.path.join(server_root, "cv.json"), merge=True)["ok"] is True
 
-    img = cv2.imread(os.path.join(SCREENSHOTS, "battle_cannot_use_np_cn.png"))
+    img = cv2.imread(os.path.join(SCREENSHOTS, "battle/np/cn_cannot_use_np.png"))
     assert img is not None
     if img.shape[1] != width:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])))
@@ -220,7 +220,7 @@ def test_cannot_use_np_dialog_matches_shared_close_button(cv_session, server, wi
     assert result["found"] is True
     assert result["score"] >= 0.99
 
-    normal_img = cv2.imread(os.path.join(SCREENSHOTS, "battle_command_cn_no_np.jpg"))
+    normal_img = cv2.imread(os.path.join(SCREENSHOTS, "battle/cards/cn_command_no_np.jpg"))
     assert normal_img is not None
     if normal_img.shape[1] != width:
         normal_img = cv2.resize(
@@ -282,7 +282,7 @@ class TestFindCommandCards:
     @pytest.mark.parametrize("size", [None, (1280, 720), (1600, 896)])
     def test_detects_five_cards_in_battle_command(self, cv_session, size):
         self._load(cv_session)
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle_command.png"))
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/cards/jp_command.png"))
         assert img is not None
         if size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
@@ -346,7 +346,7 @@ class TestFindCommandCards:
 
     def test_servant_identification_skipped_without_assets_dir(self, cv_session):
         self._load(cv_session)
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle_command.png"))
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/cards/jp_command.png"))
         result = cv_cards._find_command_cards(
             cv_session.store, img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [284], None
         )
@@ -355,7 +355,7 @@ class TestFindCommandCards:
 
     def test_servant_identification_skipped_when_id_folder_missing(self, cv_session, tmp_path):
         self._load(cv_session)
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle_command.png"))
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/cards/jp_command.png"))
         result = cv_cards._find_command_cards(
             cv_session.store,
             img,
@@ -438,8 +438,8 @@ class TestFindCommandCards:
         code paths.
         """
         self._load(cv_session)
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle_command_morgan.png"))
-        assert img is not None, "battle_command_morgan.png fixture missing"
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/cards/jp_command_morgan.png"))
+        assert img is not None, "battle/cards/jp_command_morgan.png fixture missing"
 
         result = cv_cards._find_command_cards(
             cv_session.store,
@@ -474,8 +474,8 @@ class TestFindCommandCards:
         assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
         result = cv_session.store.load_templates(CN_TEMPLATES, append=True)
         assert result["ok"] is True
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle_command_cn_no_np.jpg"))
-        assert img is not None, "battle_command_cn_no_np.jpg fixture missing"
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/cards/cn_command_no_np.jpg"))
+        assert img is not None, "battle/cards/cn_command_no_np.jpg fixture missing"
 
         result = cv_cards._find_command_cards(
             cv_session.store,
@@ -504,8 +504,8 @@ class TestFindCommandCards:
         assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
         result = cv_session.store.load_templates(CN_TEMPLATES, append=True)
         assert result["ok"] is True
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle_command_cn_merlin_buff.png"))
-        assert img is not None, "battle_command_cn_merlin_buff.png fixture missing"
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/cards/cn_command_merlin_buff.png"))
+        assert img is not None, "battle/cards/cn_command_merlin_buff.png fixture missing"
 
         result = cv_cards._find_command_cards(
             cv_session.store,
@@ -532,8 +532,8 @@ class TestFindCommandCards:
         assert cv_session.store.load_templates(shared_templates, key_prefix="shared")["ok"] is True
         result = cv_session.store.load_templates(CN_TEMPLATES, append=True)
         assert result["ok"] is True
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle_command_cn_crit.jpg"))
-        assert img is not None, "battle_command_cn_crit.jpg fixture missing"
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/cards/cn_command_crit.jpg"))
+        assert img is not None, "battle/cards/cn_command_crit.jpg fixture missing"
 
         result = cv_cards._find_command_cards(
             cv_session.store,
@@ -574,8 +574,8 @@ class TestFindCommandCards:
         self._load(cv_session)
         result = cv_session.store.load_templates(CN_TEMPLATES, append=True)
         assert result["ok"] is True
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle_command_cn_mixed_crit.png"))
-        assert img is not None, "battle_command_cn_mixed_crit.png fixture missing"
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/cards/cn_command_mixed_crit.png"))
+        assert img is not None, "battle/cards/cn_command_mixed_crit.png fixture missing"
         if size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 
@@ -599,8 +599,8 @@ class TestFindCommandCards:
         self._load(cv_session)
         result = cv_session.store.load_templates(CN_TEMPLATES, append=True)
         assert result["ok"] is True
-        img = cv2.imread(os.path.join(SCREENSHOTS, "battle_command_cn_100_crit.jpg"))
-        assert img is not None, "battle_command_cn_100_crit.jpg fixture missing"
+        img = cv2.imread(os.path.join(SCREENSHOTS, "battle/cards/cn_command_crit_100.jpg"))
+        assert img is not None, "battle/cards/cn_command_crit_100.jpg fixture missing"
         if size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
 

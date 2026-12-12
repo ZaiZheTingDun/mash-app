@@ -39,7 +39,7 @@ def erase_row_icons(image, anchors):
 
 @pytest.mark.parametrize("size", SIZES)
 def test_grand_icons_pass_when_avatar_ribbons_are_absent(cv_session, size):
-    image = capture("grand_support_bond.png", size)
+    image = capture("support/cn_grand_bond.png", size)
     anchors = cv_anchors._support_find_confirm_button_anchors(cv_session.store, image)
     assert len(anchors) >= 2
     width, height = size
@@ -54,7 +54,7 @@ def test_grand_icons_pass_when_avatar_ribbons_are_absent(cv_session, size):
 
 @pytest.mark.parametrize("size", SIZES)
 def test_avatar_ribbons_alone_do_not_establish_grand_visibility(cv_session, size):
-    image = capture("grand_support_bond.png", size)
+    image = capture("support/cn_grand_bond.png", size)
     anchors = cv_anchors._support_find_confirm_button_anchors(cv_session.store, image)
     assert len(anchors) >= 2
     erase_row_icons(image, anchors)
@@ -62,7 +62,7 @@ def test_avatar_ribbons_alone_do_not_establish_grand_visibility(cv_session, size
     assert cv_grand._support_grand_section_visible_from_scores(scores) is False, scores
 
 
-@pytest.mark.parametrize("filename", ["support_score_cn_40_62.png", "support_score_cn_62_1.png"])
+@pytest.mark.parametrize("filename", ["support/cn_score_40_62.png", "support/cn_score_62_1.png"])
 @pytest.mark.parametrize("size", SIZES)
 def test_ordinary_rows_with_detected_anchors_are_not_grand(cv_session, filename, size):
     image = capture(filename, size)
@@ -74,7 +74,7 @@ def test_ordinary_rows_with_detected_anchors_are_not_grand(cv_session, filename,
 
 
 def test_icon_outside_the_projected_row_position_is_not_grand(cv_session):
-    image = capture("grand_support_bond.png", (2560, 1440))
+    image = capture("support/cn_grand_bond.png", (2560, 1440))
     anchors = cv_anchors._support_find_confirm_button_anchors(cv_session.store, image)
     erase_row_icons(image, anchors)
     icon = cv_session.store.templates[cv_grand.SUPPORT_GRAND_BADGE_TEMPLATE]
@@ -86,7 +86,7 @@ def test_icon_outside_the_projected_row_position_is_not_grand(cv_session):
 
 @pytest.mark.parametrize("size", SIZES)
 def test_mixed_rows_are_classified_independently(cv_session, size):
-    image = capture("grand_support_bond.png", size)
+    image = capture("support/cn_grand_bond.png", size)
     anchors = cv_anchors._support_find_confirm_button_anchors(cv_session.store, image)
     assert len(anchors) == 2
     erase_row_icons(image, anchors[:1])
@@ -107,7 +107,7 @@ def test_partly_clipped_icon_roi_is_unconfirmed(cv_session):
 @pytest.mark.parametrize("server", ["cn", "jp"])
 @pytest.mark.parametrize("size", SIZES)
 def test_shared_icon_with_each_servers_confirm_button(cv_session, server, size):
-    image = capture("grand_support_bond.png", size)
+    image = capture("support/cn_grand_bond.png", size)
     source_anchors = cv_anchors._support_find_confirm_button_anchors(cv_session.store, image)
     assert len(source_anchors) == 2
     cv_session.store.load_templates(str(SERVERS / server / "templates"), append=True)

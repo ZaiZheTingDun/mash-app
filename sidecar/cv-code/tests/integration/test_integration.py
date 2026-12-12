@@ -9,11 +9,11 @@
 cases.json schema：
 {
   "detect": [
-    { "image": "screenshots/team_confirm.png", "expectedScreen": "TeamConfirm" }
+    { "image": "screenshots/team/confirm.png", "expectedScreen": "TeamConfirm" }
   ],
   "findElement": [
     {
-      "image": "screenshots/team_confirm.png",
+      "image": "screenshots/team/confirm.png",
       "templateKey": "example_button",
       "region": { "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0 },
       "threshold": 0.8,
@@ -128,7 +128,7 @@ def test_find_interlude_rows_returns_visible_rows_from_the_repl():
         {
             "cmd": "find_interlude_rows",
             "id": 42,
-            "imagePath": _resolve("screenshots/interlude/list.jpg"),
+            "imagePath": _resolve("screenshots/quests/interlude/jp_list.jpg"),
             "screen": "InterludeList",
         },
         {"cmd": "quit"},

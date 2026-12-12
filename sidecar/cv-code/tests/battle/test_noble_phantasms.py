@@ -292,7 +292,7 @@ class TestFindNoblePhantasms:
     @pytest.mark.parametrize("width", (1920, 2560))
     def test_fixed_hundreds_slot_reads_200_in_dimmed_gauge(self, cv_session, width):
 
-        screenshot = os.path.join(SCREENSHOTS, "battle_np_gauge_cn_dimmed_6_11_200.png")
+        screenshot = os.path.join(SCREENSHOTS, "battle/np/cn_gauge_dimmed_6_11_200.png")
         img = cv2.imread(screenshot)
         assert img is not None
         if width != img.shape[1]:
@@ -307,13 +307,13 @@ class TestFindNoblePhantasms:
     @pytest.mark.parametrize(
         ("filename", "expected_counts"),
         [
-            ("battle_np_gauge_cn_50_40_70.png", [2, 2, 2]),
-            ("battle_np_gauge_cn_100_obscured_90.png", [3, None, 2]),
-            ("battle_np_gauge_cn_100_60_190.png", [3, 2, 3]),
-            ("battle_np_gauge_cn_100_100_200.png", [3, 3, 3]),
-            ("battle_np_gauge_cn_dimmed_100_100_200.png", [3, 3, 3]),
-            ("battle_np_gauge_cn_120_60_90.jpg", [3, 2, 2]),
-            ("battle_np_gauge_cn_120_60_90_label_occluded.jpg", [3, 3, 2]),
+            ("battle/np/cn_gauge_50_40_70.png", [2, 2, 2]),
+            ("battle/np/cn_gauge_100_obscured_90.png", [3, None, 2]),
+            ("battle/np/cn_gauge_100_60_190.png", [3, 2, 3]),
+            ("battle/np/cn_gauge_100_100_200.png", [3, 3, 3]),
+            ("battle/np/cn_gauge_dimmed_100_100_200.png", [3, 3, 3]),
+            ("battle/np/cn_gauge_120_60_90.jpg", [3, 2, 2]),
+            ("battle/np/cn_gauge_120_60_90_label_occluded.jpg", [3, 3, 2]),
         ],
     )
     def test_cn_bottom_np_glow_drives_readiness(self, cv_session, filename, expected_counts):
