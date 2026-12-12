@@ -618,6 +618,7 @@ interface StatusBarProps {
   updateInstalling?: boolean;
   updateProgressText?: string | null;
   onInstallUpdate?: () => void;
+  onShowUpdateRestart?: () => void;
   onLogEntry?: (message: string, level?: LogLevel) => void;
 }
 
@@ -646,6 +647,7 @@ export function StatusBar({
   updateInstalling = false,
   updateProgressText,
   onInstallUpdate,
+  onShowUpdateRestart,
   onLogEntry,
 }: StatusBarProps = {}) {
   const [status, setStatus] = useState<AdbStatus>({ connected: false, deviceName: null });
@@ -1194,6 +1196,11 @@ export function StatusBar({
                     ? "检测中…"
                   : "更新"}
               </Text>
+            </Button>
+          )}
+          {onShowUpdateRestart && (
+            <Button type="button" size="1" className="status-update-btn" onClick={onShowUpdateRestart}>
+              <Text size="1">重启生效</Text>
             </Button>
           )}
           <SupportAuthorDialog />

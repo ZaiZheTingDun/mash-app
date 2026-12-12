@@ -37,6 +37,7 @@ import { SelfCheckDialog } from "./features/settings/SelfCheckDialog";
 import { DeviceResolutionDialog } from "./features/device-resolution/DeviceResolutionDialog";
 import { PacketCapturePage } from "./features/packet-capture/PacketCapturePage";
 import { checkApplicationUpdate } from "./features/settings/applicationUpdate";
+import { UpdateRestartDialog } from "./features/settings/UpdateRestartDialog";
 import { createInitialProjectSlots } from "./features/team/projectSlots";
 import { relocateGrandCardStrategySlots, relocateGrandServants } from "./features/advanced/grandRuleSlots";
 import { featureToggles } from "./featureToggles";
@@ -206,6 +207,8 @@ function App({
   const [updateInstalling, setUpdateInstalling] = useState(false);
   const [updateProgressText, setUpdateProgressText] = useState<string | null>(null);
   const [updateInstallError, setUpdateInstallError] = useState<string | null>(null);
+  const [restartVersion, setRestartVersion] = useState<string | null>(null);
+  const [restartDialogOpen, setRestartDialogOpen] = useState(false);
   const updateInProgress = useRef(false);
   const downloadedUpdate = useRef<Update | null>(null);
   const [selfCheckOpen, setSelfCheckOpen] = useState(false);
@@ -314,6 +317,31 @@ function App({
     };
   }, [availableUpdate]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const unlisten = listen<string>("application-restart-pending", ({ payload }) => {
+      if (!cancelled) setRestartVersion(payload);
+    });
+    void unlisten.then(() => invoke<string | null>("pending_restart_version"))
+      .then((version) => {
+        if (!cancelled && version) setRestartVersion((current) => current ?? version);
+      })
+      .catch(console.error);
+    return () => {
+      cancelled = true;
+      void unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  // Another account may have installed the version shown in this window.
+  useEffect(() => {
+    if (availableUpdate?.version === restartVersion && !updateInstalling) {
+      downloadedUpdate.current = null;
+      setAvailableUpdate(null);
+      handleUpdateLogOpenChange(false);
+    }
+  }, [availableUpdate, restartVersion, updateInstalling, handleUpdateLogOpenChange]);
+
   const checkForUpdates = useCallback(async (manual: boolean) => {
     if (updateInProgress.current) return;
     updateInProgress.current = true;
@@ -324,7 +352,9 @@ function App({
       downloadedUpdate.current = null;
       setAvailableUpdate(update);
       setUpdateInstallError(null);
-      if (update) {
+      if (update?.version === restartVersion) {
+        if (manual) setRestartDialogOpen(true);
+      } else if (update) {
         handleUpdateLogOpenChange(true);
       } else {
         handleUpdateLogOpenChange(false);
@@ -340,7 +370,7 @@ function App({
       updateInProgress.current = false;
       setUpdateChecking(false);
     }
-  }, [appendOperationLog, handleOperationLogOpenChange, handleUpdateLogOpenChange]);
+  }, [appendOperationLog, handleOperationLogOpenChange, handleUpdateLogOpenChange, restartVersion]);
 
   const runSelfCheck = useCallback(async () => {
     setSelfCheckOpen(true);
@@ -396,6 +426,7 @@ function App({
     };
 
     let updating = false;
+    let installedVersion: string | null = null;
     try {
       if (downloadedUpdate.current !== availableUpdate) {
         setUpdateProgressText("准备下载");
@@ -408,6 +439,7 @@ function App({
       updating = true;
       setUpdateProgressText("正在安装");
       await availableUpdate.install();
+      installedVersion = availableUpdate.version;
       appendOperationLog("更新已安装，重启软件后生效");
       downloadedUpdate.current = null;
       setAvailableUpdate(null);
@@ -418,7 +450,12 @@ function App({
       setUpdateInstallError(String(err));
     } finally {
       if (updating) {
-        await invoke("finish_application_update").catch(console.error);
+        const version = await invoke<string | null>("finish_application_update", { installedVersion })
+          .catch(console.error);
+        if (version) {
+          setRestartVersion(version);
+          setRestartDialogOpen(true);
+        }
       }
       updateInProgress.current = false;
       setUpdateInstalling(false);
@@ -1426,8 +1463,16 @@ function App({
         updateInstalling={updateInstalling}
         updateProgressText={updateProgressText}
         onInstallUpdate={handleInstallUpdate}
+        onShowUpdateRestart={restartVersion ? () => setRestartDialogOpen(true) : undefined}
         onLogEntry={appendOperationLog}
       />
+      {restartVersion && (
+        <UpdateRestartDialog
+          version={restartVersion}
+          open={restartDialogOpen}
+          onOpenChange={setRestartDialogOpen}
+        />
+      )}
       <TeamVerificationDialog />
       <ProjectSettingsDialog
         onSaveThreshold={handleSaveProjectThreshold}

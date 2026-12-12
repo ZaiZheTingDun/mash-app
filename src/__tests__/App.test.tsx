@@ -1,6 +1,7 @@
 import { commandEditorDevBridge } from "../commandEditorDevMock";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Theme } from "@radix-ui/themes";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { DownloadEvent, Update } from "@tauri-apps/plugin-updater";
@@ -64,10 +65,13 @@ function installAppMock(
     projectList?: Project[];
     serverChangeError?: string;
     beginApplicationUpdate?: () => Promise<void>;
+    pendingRestartVersion?: string;
+    finishApplicationUpdate?: (version: unknown) => string | null;
+    restartAfterUpdate?: () => Promise<void>;
     shouldCheckUpdatesToday?: boolean;
   } = {},
 ) {
-  mockInvoke(async (cmd: string) => {
+  mockInvoke(async (cmd: string, args) => {
     switch (cmd) {
       case "get_packet_capture_workspace":
         return { capture: { phase: "idle", serial: null, message: "", warnings: [], retryAfterMs: 1000 }, history: { revision: 0, records: [], defaultRecordId: null } };
@@ -119,6 +123,12 @@ function installAppMock(
         return options.shouldCheckUpdatesToday ?? false;
       case "begin_application_update":
         return options.beginApplicationUpdate?.() ?? null;
+      case "finish_application_update":
+        return options.finishApplicationUpdate?.(args?.installedVersion) ?? null;
+      case "pending_restart_version":
+        return options.pendingRestartVersion ?? null;
+      case "restart_after_update":
+        return options.restartAfterUpdate?.() ?? null;
       default:
         return null;
     }
@@ -1296,6 +1306,76 @@ describe("App active project restore", () => {
       installer: successfulAttempt,
     }[failure];
     expect(reservations).toEqual([...firstAttempt, ...successfulAttempt]);
+    if (failure === "installer") {
+      expect(invoke).toHaveBeenCalledWith("finish_application_update", { installedVersion: null });
+    }
+    expect(screen.queryByText("立即重启")).not.toBeInTheDocument();
+  });
+
+  it.each(["light", "dark"] as const)("offers an optional restart after installation in %s mode", async (theme) => {
+    const checkManually = captureManualUpdateCheck();
+    const restart = vi.fn().mockResolvedValue(undefined);
+    installAppMock("project-1", {
+      finishApplicationUpdate: (version) => version === "0.8.0" ? version : null,
+      restartAfterUpdate: restart,
+    });
+    const install = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(checkApplicationUpdate).mockResolvedValue({
+      version: "0.8.0", currentVersion: "0.7.26",
+      download: vi.fn().mockResolvedValue(undefined), install, close: vi.fn().mockResolvedValue(undefined),
+    } as unknown as Update);
+    const user = userEvent.setup();
+    renderWithTheme(<Theme appearance={theme}>
+      <App theme={theme} themePreference={theme} onThemeChange={vi.fn()} />
+    </Theme>);
+    await screen.findByText("第一套");
+    await act(async () => checkManually());
+    await user.click(await screen.findByRole("button", { name: "更新" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "更新安装完成" });
+    expect(dialog).toHaveTextContent("0.8.0");
+    expect(dialog).toHaveTextContent("所有账号窗口");
+    expect(restart).not.toHaveBeenCalled();
+    if (theme === "dark") {
+      await user.click(within(dialog).getByRole("button", { name: "稍后重启" }));
+      expect(restart).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "更新" })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "重启生效" }));
+    }
+    await user.click(screen.getByRole("button", { name: "立即重启" }));
+    expect(restart).toHaveBeenCalledTimes(1);
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps restart available in another account window and lets the user retry a failed request", async () => {
+    const restart = vi.fn().mockRejectedValueOnce(new Error("请求失败")).mockResolvedValue(undefined);
+    installAppMock("project-1", { pendingRestartVersion: "0.8.0", restartAfterUpdate: restart });
+    const user = userEvent.setup();
+    renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: "重启生效" }));
+    await user.click(screen.getByRole("button", { name: "立即重启" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("请求失败");
+    await user.click(screen.getByRole("button", { name: "立即重启" }));
+    expect(restart).toHaveBeenCalledTimes(2);
+  });
+
+  it("replaces a matching update in another window without prompting or reinstalling", async () => {
+    installAppMock("project-1", { shouldCheckUpdatesToday: true });
+    const close = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(checkApplicationUpdate).mockResolvedValue({
+      currentVersion: "0.7.26", version: "0.8.0", close,
+    } as unknown as Update);
+    let notify: Parameters<typeof listen>[1] | undefined;
+    vi.mocked(listen).mockImplementation(async (event, handler) => {
+      if (event === "application-restart-pending") notify = handler;
+      return () => {};
+    });
+    renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
+    await screen.findByRole("button", { name: "更新" });
+    await act(async () => notify?.({ event: "application-restart-pending", id: 1, payload: "0.8.0" }));
+    expect(await screen.findByRole("button", { name: "重启生效" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "更新" })).not.toBeInTheDocument();
+    expect(screen.queryByText("立即重启")).not.toBeInTheDocument();
+    expect(close).toHaveBeenCalled();
   });
 
   it("opens settings as a page, switches sections and returns to the selected project", async () => {

@@ -1,4 +1,5 @@
-use super::shared_resources::ProfileWork;
+use super::shared_resources::{PendingRestart, ProfileWork};
+use super::windows::{ProfileWindows, QuitAction};
 use crate::commands::{automation, debug, packet_capture, settings::AdbDeviceSettings};
 use crate::device_operation::DeviceOperationCoordinator;
 use crate::packet_capture::{ResponseStore, StopIntent};
@@ -8,19 +9,42 @@ use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 pub(crate) fn request_quit(app: &tauri::AppHandle) {
+    request_shutdown(app, QuitAction::Exit);
+}
+
+#[tauri::command]
+pub(crate) fn restart_after_update(
+    app: crate::ProfileApp,
+    pending: tauri::State<'_, PendingRestart>,
+) -> Result<(), String> {
+    if pending.version().is_none() {
+        return Err("没有等待重启的更新".into());
+    }
+    request_shutdown(app.global(), QuitAction::Restart);
+    Ok(())
+}
+
+fn request_shutdown(app: &tauri::AppHandle, action: QuitAction) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let profiles = app
-            .state::<super::windows::ProfileWindows>()
-            .begin_quit(&app);
+        let windows = app.state::<ProfileWindows>();
+        let profiles = windows.begin_quit(&app, action);
         if profiles.is_empty() {
-            app.exit(0);
+            finish_shutdown(&app, &windows);
         } else {
             for profile in profiles {
                 request(profile);
             }
         }
     });
+}
+
+fn finish_shutdown(app: &tauri::AppHandle, windows: &ProfileWindows) {
+    match windows.drained_quit_action() {
+        Some(QuitAction::Restart) => app.request_restart(),
+        Some(QuitAction::Exit) => app.exit(0),
+        None => {}
+    }
 }
 
 pub(crate) fn handle_event(app: &tauri::AppHandle, event: &RunEvent) {
@@ -49,8 +73,8 @@ pub(crate) fn handle_event(app: &tauri::AppHandle, event: &RunEvent) {
             ..
         } => {
             windows.remove(label);
-            if super::windows::is_account_window(label) && windows.quit_is_drained() {
-                app.exit(0);
+            if super::windows::is_account_window(label) {
+                finish_shutdown(app, &windows);
             }
         }
         RunEvent::ExitRequested {
