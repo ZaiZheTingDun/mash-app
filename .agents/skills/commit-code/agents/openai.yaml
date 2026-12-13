@@ -1,0 +1,4 @@
+interface:
+  display_name: "提交代码"
+  short_description: "检查工作区改动，按需拆分并创建范围明确的 Git 提交"
+  default_prompt: "使用 $commit-code 检查当前改动，判断是否需要拆分提交，并按约定的提交信息格式完成提交。"
