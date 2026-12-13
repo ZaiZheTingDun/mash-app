@@ -1,0 +1,24 @@
+/* Shared control dimensions. Layout breakpoints stay with their consumers. */
+:root {
+  --mash-size-page-header-height: 72px;
+  --mash-size-add-row-min-height: 54px;
+  --mash-size-add-row-icon: 48px;
+
+  --mash-size-select-width: 210px;
+  --mash-size-select-width-compact: 180px;
+  --mash-size-select-height: 32px;
+  --mash-size-select-item-min-height: 27px;
+
+  --mash-size-switch-width: 40px;
+  --mash-size-switch-height: 20px;
+  --mash-size-switch-thumb: 8px;
+  --mash-size-switch-inset: 2px;
+
+  --mash-size-task-height: 66px;
+  --mash-size-task-primary-width: 195px;
+  --mash-size-task-primary-width-compact: 150px;
+  --mash-size-task-secondary-width: 180px;
+  --mash-size-task-secondary-width-compact: 120px;
+  --mash-size-task-stop-after-round-width: 216px;
+  --mash-size-task-stop-after-round-width-compact: 194px;
+}

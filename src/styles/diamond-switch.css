@@ -1,7 +1,7 @@
 .diamond-switch.rt-SwitchRoot {
-  width: 40px;
-  height: 20px;
-  min-height: 20px;
+  width: var(--mash-size-switch-width);
+  height: var(--mash-size-switch-height);
+  min-height: var(--mash-size-switch-height);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -11,9 +11,9 @@
 
 .diamond-switch.rt-SwitchRoot::before {
   position: absolute;
-  left: 4px;
-  top: 9px;
-  width: 32px;
+  left: calc(var(--mash-size-switch-thumb) / 2);
+  top: calc((var(--mash-size-switch-height) - 2px) / 2);
+  width: calc(var(--mash-size-switch-width) - var(--mash-size-switch-thumb));
   height: 2px;
   border-radius: 0;
   background: var(--gray-6);
@@ -26,10 +26,10 @@
 }
 
 .diamond-switch.rt-SwitchRoot .rt-SwitchThumb {
-  left: 2px;
-  top: 6px;
-  width: 8px;
-  height: 8px;
+  left: var(--mash-size-switch-inset);
+  top: calc((var(--mash-size-switch-height) - var(--mash-size-switch-thumb)) / 2);
+  width: var(--mash-size-switch-thumb);
+  height: var(--mash-size-switch-thumb);
   box-sizing: border-box;
   border-radius: 0;
   border: 1px solid var(--gray-8);
@@ -41,7 +41,9 @@
 .diamond-switch.rt-SwitchRoot .rt-SwitchThumb[data-state="checked"] {
   border-color: var(--blue-9);
   background: var(--blue-9);
-  transform: translateX(28px) rotate(45deg);
+  transform: translateX(
+    calc(var(--mash-size-switch-width) - var(--mash-size-switch-thumb) - 2 * var(--mash-size-switch-inset))
+  ) rotate(45deg);
 }
 
 .diamond-switch.rt-SwitchRoot:disabled {

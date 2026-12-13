@@ -4,9 +4,9 @@
   align-items: center;
   width: 100%;
   min-width: 0;
-  min-height: 54px;
+  min-height: var(--mash-size-add-row-min-height);
   padding: 0;
-  gap: 12px;
+  gap: var(--mash-space-12);
   border: 0;
   background: transparent;
   color: var(--gray-12);
@@ -24,9 +24,9 @@
 .add-row-trigger-icon {
   display: inline-grid;
   place-items: center;
-  width: 48px;
-  height: 48px;
-  flex: 0 0 48px;
+  width: var(--mash-size-add-row-icon);
+  height: var(--mash-size-add-row-icon);
+  flex: 0 0 var(--mash-size-add-row-icon);
   border: 1px solid var(--gray-8);
   border-radius: var(--radius-2);
   background: var(--gray-1);
@@ -57,12 +57,12 @@
   display: flex;
   align-items: center;
   align-self: center;
-  gap: 10px;
+  gap: var(--mash-space-10);
   min-width: 0;
   margin-right: auto;
   color: var(--mash-color-text-muted);
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--mash-text-caption-size);
+  line-height: var(--mash-leading-relaxed);
 }
 
 :is(.task-status, .footer-note) > i {
@@ -77,7 +77,7 @@
 
 .footer-note > i {
   /* Keep the rotated diamond inside the scroll container's clipping edge. */
-  margin-inline-start: 2px;
+  margin-inline-start: var(--mash-space-2);
 }
 
 :is(.task-status, .footer-note)[data-error="true"],

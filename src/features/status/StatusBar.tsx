@@ -124,6 +124,13 @@ export function StatusBar({
     onThemeChange(nextPreference);
   }, [theme, themePreference, onThemeChange]);
 
+  const runs = battleRunStatus && (battleRunStatus.maxRuns == null
+    ? String(battleRunStatus.completedRuns)
+    : `${battleRunStatus.completedRuns}/${battleRunStatus.maxRuns}`);
+  const runLabel = runs ? `运行状态（${runs} 次）` : "运行状态";
+  const themeLabel = themePreference === "system" ? "跟随系统" : theme === "dark" ? "深色" : "浅色";
+  const themeAction = `切换主题模式，当前${themeLabel}`;
+
   return (
     <>
       <OperationLogPanel
@@ -158,7 +165,7 @@ export function StatusBar({
         />
       )}
       <Flex className="status-bar" align="center" justify="between">
-        <Flex align="center">
+        <Flex align="center" className="status-activity">
           <ProfileMenu onOpenSettings={onOpenSettings} settingsDisabled={navigationDisabled} />
           <Button
             type="button"
@@ -166,6 +173,8 @@ export function StatusBar({
             variant="solid"
             color="gray"
             className="status-log-btn"
+            title="操作日志"
+            aria-label="操作日志"
             aria-pressed={operationLogOpen}
             onClick={() => onOperationLogOpenChange?.(!operationLogOpen)}
           >
@@ -178,18 +187,14 @@ export function StatusBar({
             variant="solid"
             color="gray"
             className="status-run-btn"
+            title={runLabel}
+            aria-label={runLabel}
             aria-pressed={battleRunStatusOpen}
             onClick={() => onBattleRunStatusOpenChange?.(!battleRunStatusOpen)}
           >
             <ClockIcon width={14} height={14} />
-            <Text size="1">
-              运行状态
-              {battleRunStatus != null
-                ? `（${battleRunStatus.completedRuns}${
-                    battleRunStatus.maxRuns != null ? `/${battleRunStatus.maxRuns}` : ""
-                  } 次）`
-                : ""}
-            </Text>
+            <Text size="1" className="status-run-label">{runLabel}</Text>
+            {runs && <Text size="1" className="status-run-count">{runs}</Text>}
           </Button>
           {availableUpdate && (
             <Button
@@ -198,6 +203,8 @@ export function StatusBar({
               variant="solid"
               color="gray"
               className="status-log-btn"
+              title="更新日志"
+              aria-label="更新日志"
               aria-pressed={updateLogOpen}
               onClick={() => onUpdateLogOpenChange?.(!updateLogOpen)}
             >
@@ -207,7 +214,7 @@ export function StatusBar({
           )}
         </Flex>
 
-        <Flex align="center" justify="end" gap="1">
+        <Flex align="center" justify="end" gap="1" flexShrink="0">
           {availableUpdate && (
             <Button
               type="button"
@@ -235,6 +242,8 @@ export function StatusBar({
               variant="solid"
               color="gray"
               className="status-debug-btn"
+              title="CV 调试"
+              aria-label="CV 调试"
               disabled={navigationDisabled}
               onClick={onOpenDebug}
             >
@@ -249,13 +258,8 @@ export function StatusBar({
               variant="solid"
               color="gray"
               className="status-theme-btn"
-              aria-label={`切换主题模式，当前${
-                themePreference === "system"
-                  ? "跟随系统"
-                  : theme === "dark"
-                    ? "深色"
-                    : "浅色"
-              }`}
+              title={themeAction}
+              aria-label={themeAction}
               onClick={handleThemeToggle}
             >
               {themePreference === "system" ? (
@@ -265,13 +269,7 @@ export function StatusBar({
               ) : (
                 <SunIcon width={12} height={12} />
               )}
-              <Text size="1">
-                {themePreference === "system"
-                  ? "系统"
-                  : theme === "dark"
-                    ? "深色"
-                  : "浅色"}
-              </Text>
+              <Text size="1">{themePreference === "system" ? "系统" : themeLabel}</Text>
             </Button>
           )}
           <DropdownMenu.Root>

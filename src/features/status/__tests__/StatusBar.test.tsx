@@ -577,7 +577,7 @@ describe("StatusBar", () => {
       return null;
     });
 
-    const { container } = renderTaskWindow(
+    renderTaskWindow(
       <StatusBar
         servants={LOG_SERVANTS}
         operationLogOpen
@@ -593,7 +593,7 @@ describe("StatusBar", () => {
           },
           {
             time: "19:53:25",
-            message: "指令卡: C1=q/S3:309 C2=b/S3:309 C3=a/S2:16",
+            message: "指令卡: C1=q/S3:309 C2=b/S3:309 C3=a/S2:16 C4=?/unknown",
             level: "info",
             attack: {
               frontServantIds: [284, 16, 309],
@@ -601,6 +601,7 @@ describe("StatusBar", () => {
                 { slot: 0, suit: "q", servantId: 309, isSupport: false, isStunned: false },
                 { slot: 1, suit: "b", servantId: 309, isSupport: false, isStunned: true },
                 { slot: 2, suit: "a", servantId: 16, isSupport: false, isStunned: false },
+                { slot: 3, suit: null, servantId: null, isSupport: false, isStunned: false },
               ],
             },
           },
@@ -620,9 +621,16 @@ describe("StatusBar", () => {
         faceId: 800309,
       });
     });
-    expect(container.querySelector(".operation-log-suit-dot--q")).not.toBeNull();
-    expect(container.querySelector(".operation-log-suit-dot--b")).not.toBeNull();
-    expect(container.querySelector(".operation-log-suit-dot--a")).not.toBeNull();
+    for (const [label, suit] of [
+      ["Quick", "q"],
+      ["Buster", "b"],
+      ["Arts", "a"],
+      ["未知色卡", "unknown"],
+    ]) {
+      const dot = screen.getByLabelText(label);
+      expect(dot).toHaveClass(`operation-log-suit-dot--${suit}`);
+      expect(dot).toHaveAttribute("title", label);
+    }
   });
 
   it("renders servant skills, targets, and order changes with icons", async () => {

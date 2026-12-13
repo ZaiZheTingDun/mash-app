@@ -16,7 +16,7 @@
 .battle-page .mash-page-header {
   height: 84px;
   min-height: 84px;
-  padding-block: 6px;
+  padding-block: var(--mash-space-6);
   padding-left: max(16px, calc((100% - 960px) / 2 - 10px));
   padding-right: max(16px, calc((100% - 960px) / 2 + 10px));
 }
@@ -29,7 +29,7 @@
 
 .battle-page .battle-panel {
   padding: 0;
-  gap: 9px;
+  gap: var(--mash-space-9);
   min-height: 273px;
 }
 
@@ -80,20 +80,20 @@
 }
 
 .battle-page .section-heading-labels .section-heading-english {
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 12.75px;
+  font-size: var(--mash-text-meta-size);
+  font-weight: var(--mash-weight-bold);
+  line-height: calc(12.75px * var(--mash-font-scale));
   letter-spacing: 0;
 }
 
 .battle-page .section-heading-labels .rt-Text {
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 21px;
+  font-size: var(--mash-font-size-14);
+  font-weight: var(--mash-weight-bold);
+  line-height: var(--mash-line-21);
 }
 
 .battle-page .section-heading-stacked > .rt-Flex::after {
-  margin-left: 6px;
+  margin-left: var(--mash-space-6);
   align-self: flex-start;
   margin-top: 22.5px;
   height: .75px;
@@ -114,17 +114,17 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 27px;
-  margin-left: 21px;
+  margin-left: var(--mash-space-21);
 }
 
 .battle-page .battle-repeat-cards .option-card-radio-item {
   box-sizing: border-box;
   grid-template-columns: 12px minmax(0, 1fr) auto;
   align-items: start;
-  gap: 12px;
+  gap: var(--mash-space-12);
   height: 63px;
   min-width: 0;
-  padding: 3.75px 18px 6.75px 0;
+  padding: 3.75px var(--mash-space-18) 6.75px 0;
   border: 0;
   box-shadow: none;
   transform: none;
@@ -141,16 +141,16 @@
 }
 
 .battle-page .battle-repeat-cards .option-card-radio-content > .rt-Text:first-child {
-  font-size: 14px;
-  line-height: 21px;
-  font-weight: 700;
+  font-size: var(--mash-font-size-14);
+  line-height: var(--mash-line-21);
+  font-weight: var(--mash-weight-bold);
   white-space: nowrap;
 }
 
 .battle-page .battle-repeat-cards .option-card-radio-content > .rt-Text:last-child {
-  font-size: 10px;
-  line-height: 15px;
-  font-weight: 500;
+  font-size: var(--mash-text-meta-size);
+  line-height: var(--mash-line-15);
+  font-weight: var(--mash-weight-medium);
   white-space: nowrap;
 }
 
@@ -180,8 +180,8 @@
 }
 
 .battle-page .battle-repeat-symbol {
-  font-size: 18px;
-  line-height: 21px;
+  font-size: var(--mash-font-size-18);
+  line-height: var(--mash-line-21);
   color: var(--blue-11);
 }
 
@@ -238,8 +238,8 @@
 .battle-page .battle-recovery-counter-value input {
   padding: 0;
   text-align: center;
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--mash-font-size-14);
+  font-weight: var(--mash-weight-medium);
   appearance: textfield;
 }
 
@@ -250,8 +250,8 @@
 
 .battle-page .battle-recovery-cards {
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 18px;
-  padding-inline: 9px;
+  gap: var(--mash-space-18);
+  padding-inline: var(--mash-space-9);
 }
 
 .battle-page .battle-recovery-option,
@@ -269,7 +269,7 @@
   flex: 0 0 141.75px;
   min-height: 141.75px;
   height: 141.75px;
-  padding: 27px 9px 10.5px;
+  padding: 27px var(--mash-space-9) 10.5px;
   gap: 0;
   border-radius: 0;
   transform: none;
@@ -279,21 +279,21 @@
 .battle-page .battle-recovery-image {
   width: 54px;
   height: 54px;
-  margin: 0 0 12px;
+  margin: 0 0 var(--mash-space-12);
   flex-shrink: 0;
   filter: none;
 }
 
 .battle-page .battle-recovery-card > .rt-Text {
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 17px;
+  font-size: var(--mash-text-caption-size);
+  font-weight: var(--mash-weight-bold);
+  line-height: calc(17px * var(--mash-font-scale));
 }
 
 .battle-page .battle-recovery-card > .battle-recovery-amount {
   margin-top: 6.25px;
-  font-size: 10px;
-  line-height: 15px;
+  font-size: var(--mash-text-meta-size);
+  line-height: var(--mash-line-15);
 }
 
 .battle-page .rt-CheckboxCardCheckbox {
@@ -311,7 +311,7 @@
 .battle-page .battle-recovery-limit {
   flex: none;
   gap: 10.5px;
-  padding: 5.25px 9px 0;
+  padding: 5.25px var(--mash-space-9) 0;
 }
 
 .battle-page .battle-recovery-limit-modes {
@@ -324,11 +324,11 @@
   flex: 1;
   min-width: 0;
   height: 19.5px;
-  padding: 0 0 3px;
+  padding: 0 0 var(--mash-space-3);
   color: var(--gray-6);
-  font-size: 10px;
-  line-height: 15px;
-  font-weight: 700;
+  font-size: var(--mash-font-size-10);
+  line-height: var(--mash-line-15);
+  font-weight: var(--mash-weight-bold);
   opacity: 1;
   border-bottom-width: .75px;
 }
@@ -372,13 +372,13 @@
   height: 42px;
   flex-shrink: 0;
   align-self: flex-start;
-  margin-top: 9px;
+  margin-top: var(--mash-space-9);
   background: var(--gray-5);
 }
 
 @media (max-width: 900px) {
   .battle-page .battle-repeat-cards {
-    gap: 12px;
+    gap: var(--mash-space-12);
   }
 
   .battle-page .battle-repeat-card-count {
@@ -400,7 +400,7 @@
 @media (max-width: 600px) {
   .battle-page .battle-repeat-cards {
     grid-template-columns: 1fr;
-    gap: 12px;
+    gap: var(--mash-space-12);
   }
 
   .battle-page .battle-panel:first-child {
@@ -423,11 +423,13 @@
   .battle-page .battle-footer {
     flex-wrap: wrap;
     flex-basis: auto;
-    gap: 6px;
+    gap: var(--mash-space-6);
   }
 
   .battle-page .battle-footer > .rt-Flex:last-child {
     flex: 1;
-    gap: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
+    gap: var(--mash-space-6);
   }
 }

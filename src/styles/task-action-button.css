@@ -4,48 +4,55 @@
   cursor: pointer;
 }
 
-.task-action-button.rt-Button {
+/* The original dimensions are minimums so the full label remains clickable. */
+.task-action-button.rt-Button,
+.stop-after-round-button.rt-Button,
+.task-secondary-action-button.rt-Button {
   box-sizing: border-box;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  width: 195px;
-  min-width: 195px;
-  height: 66px;
-  padding: 7.5px 0 12px;
-  margin: 0;
+  width: max-content;
+  height: auto;
+  min-height: var(--mash-size-task-height);
   flex-shrink: 0;
+  margin: 0;
   border: 0;
-  border-bottom: 1px solid var(--accent-7);
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+}
+
+.task-action-button.rt-Button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-width: var(--mash-size-task-primary-width);
+  padding: var(--mash-space-task-copy) 0 var(--mash-space-12);
+  border-bottom: 1px solid var(--accent-7);
 }
 
 .task-action-copy {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 7.5px;
+  gap: var(--mash-space-task-copy);
 }
 
 .task-action-copy small {
-  font-size: 10px;
-  font-weight: 400;
-  line-height: 12px;
+  font-size: var(--mash-text-meta-size);
+  font-weight: var(--mash-weight-regular);
+  line-height: var(--mash-text-meta-line);
   letter-spacing: 2px;
 }
 
 .task-action-copy strong {
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 22px;
+  font-size: var(--mash-text-heading-size);
+  font-weight: var(--mash-weight-semibold);
+  line-height: var(--mash-text-heading-line);
 }
 
 .task-action-button > span:last-child {
   display: flex;
   align-items: center;
-  margin-left: 12px;
+  margin-left: var(--mash-space-12);
 }
 
 .task-action-button svg {
@@ -55,7 +62,7 @@
 
 .task-action-button-stop.rt-Button {
   align-items: flex-start;
-  color: var(--red-9);
+  color: var(--mash-color-task-stop);
 }
 
 .task-action-button-stop.rt-Button:hover,
@@ -64,7 +71,7 @@
 }
 
 .task-action-button-stop.rt-Button:disabled {
-  color: var(--red-6);
+  color: var(--mash-color-task-stop-disabled);
 }
 
 .task-action-button-stop .task-action-icon {
@@ -72,7 +79,7 @@
   height: 25.5px;
   margin-top: 3.75px;
   justify-content: center;
-  border-radius: 3px;
+  border-radius: var(--mash-radius-3);
 }
 
 .task-action-stop-square {
@@ -84,7 +91,7 @@
 }
 
 .task-action-button-stop:enabled:hover .task-action-icon {
-  background: var(--red-a3);
+  background: var(--mash-color-task-stop-hover);
 }
 
 .task-action-button-stop:enabled:active .task-action-stop-square {
@@ -92,28 +99,19 @@
 }
 
 .stop-after-round-button.rt-Button {
-  box-sizing: border-box;
   display: flex;
   justify-content: flex-start;
   align-items: flex-start;
   gap: 13.5px;
-  width: 216px;
-  min-width: 216px;
-  height: 66px;
-  flex-shrink: 0;
-  margin: 0;
-  padding: 7.5px 0 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  min-width: var(--mash-size-task-stop-after-round-width);
+  padding: var(--mash-space-task-copy) 0 0;
   color: var(--gray-10);
 }
 
 .stop-after-round-diamond {
   width: 19.5px;
   height: 19.5px;
-  margin-top: 9px;
+  margin-top: var(--mash-space-9);
   flex-shrink: 0;
   fill: none;
   stroke: currentColor;
@@ -124,21 +122,21 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 7.5px;
+  gap: var(--mash-space-task-copy);
   white-space: nowrap;
 }
 
 .stop-after-round-copy small {
-  font-size: 8.25px;
-  font-weight: 500;
-  line-height: 12px;
+  font-size: var(--mash-font-size-task-caption);
+  font-weight: var(--mash-weight-medium);
+  line-height: var(--mash-line-12);
   letter-spacing: 1.8px;
 }
 
 .stop-after-round-copy > span {
-  font-size: 15px;
-  font-weight: 400;
-  line-height: 21.75px;
+  font-size: var(--mash-text-subtitle-size);
+  font-weight: var(--mash-weight-regular);
+  line-height: calc(21.75px * var(--mash-font-scale));
 }
 
 .stop-after-round-button.rt-Button:enabled:hover,
@@ -153,7 +151,7 @@
 }
 
 .stop-after-round-button.rt-Button[data-selected="true"] {
-  color: var(--red-9);
+  color: var(--mash-color-task-stop);
   background: transparent;
   opacity: 1;
 }
@@ -164,38 +162,28 @@
 
 @media (max-width: 600px) {
   .task-action-button.rt-Button {
-    width: 150px;
-    min-width: 150px;
+    min-width: var(--mash-size-task-primary-width-compact);
   }
 
   .task-action-copy strong {
-    font-size: 16px;
+    font-size: var(--mash-font-size-16);
   }
 
   .stop-after-round-button.rt-Button {
-    width: 194px;
-    min-width: 194px;
-    gap: 10px;
+    min-width: var(--mash-size-task-stop-after-round-width-compact);
+    gap: var(--mash-space-10);
   }
 
   .stop-after-round-copy > span {
-    font-size: 13px;
+    font-size: var(--mash-text-body-size);
   }
 }
 
 .task-secondary-action-button.rt-Button {
-  box-sizing: border-box;
-  flex-shrink: 0;
   align-self: flex-end;
   justify-content: flex-start;
-  width: 180px;
-  height: 66px;
-  margin: 0;
-  padding: 7.5px 0 0;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
+  min-width: var(--mash-size-task-secondary-width);
+  padding: var(--mash-space-task-copy) 0 0;
   color: var(--mash-color-text-muted);
 }
 
@@ -204,18 +192,18 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 7.5px;
+  gap: var(--mash-space-task-copy);
 }
 
 .task-secondary-action-button small {
-  font-size: 8.25px;
+  font-size: var(--mash-font-size-task-caption);
   letter-spacing: 1.8px;
-  line-height: 12px;
+  line-height: var(--mash-line-12);
 }
 
 .task-secondary-action-button > span > span {
-  font-size: 15px;
-  line-height: 22px;
+  font-size: var(--mash-text-subtitle-size);
+  line-height: var(--mash-text-subtitle-line);
 }
 
 .task-secondary-action-button.rt-Button:enabled:hover {
@@ -224,12 +212,12 @@
 }
 
 .task-secondary-action-button.rt-Button:disabled {
-  color: var(--mash-color-text-disabled);
+  color: var(--mash-color-state-disabled);
   background: transparent;
 }
 
 @media (max-width: 850px) {
   .task-secondary-action-button.rt-Button {
-    width: 120px;
+    min-width: var(--mash-size-task-secondary-width-compact);
   }
 }

@@ -22,6 +22,7 @@ import {
 } from "../../types/appUiSettings";
 import type { RecognitionSettings } from "../../types/recognition";
 import { isAppColorTheme, type AppColorTheme } from "../../types/theme";
+import { FontScaleSetting } from "./FontScaleSetting";
 import { normalizeRecognitionSettings } from "./recognitionSettingsModel";
 
 export function SettingsBasicPage({
@@ -227,7 +228,14 @@ export function SettingsBasicPage({
         <section className="settings-basic-group" aria-label="外观">
           <Heading as="h3" size="3" className="settings-basic-group-title">外观</Heading>
           <SettingsRow label="主题" description="选择界面主题颜色"
-            help={colorThemeError && <Text size="1" color="red" role="alert">{colorThemeError}</Text>}>
+            help={colorThemeError && (
+              <Flex align="center" gap="2" wrap="wrap">
+                <Text size="1" color="red" role="alert">{colorThemeError}</Text>
+                {onColorThemeReload && (
+                  <SettingsResourceAction onClick={() => void onColorThemeReload()}>重试</SettingsResourceAction>
+                )}
+              </Flex>
+            )}>
             <MashSelect label="主题" placeholder={colorThemeError ? "读取失败" : "正在读取…"} value={colorTheme ?? ""}
               onValueChange={(value) => void saveColorTheme(value)}
               disabled={savingColorTheme || !colorTheme || !onColorThemeChange}>
@@ -235,10 +243,8 @@ export function SettingsBasicPage({
               <MashSelect.Item value="violet">紫色</MashSelect.Item>
               <MashSelect.Item value="gold">香槟金</MashSelect.Item>
             </MashSelect>
-            {colorThemeError && onColorThemeReload && (
-              <SettingsResourceAction onClick={() => void onColorThemeReload()}>重试</SettingsResourceAction>
-            )}
           </SettingsRow>
+          <FontScaleSetting />
           <SettingsRow label="技能设置" description="可切换经典模式或简易模式（Chaldea 模式）">
             <MashSelect label="技能设置" value={skillEditorLayout} onValueChange={value => void saveSkillEditorLayout(value as SkillEditorLayout)} disabled={saving}>
               <MashSelect.Item value="guided">经典模式</MashSelect.Item>

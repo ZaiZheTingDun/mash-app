@@ -12,8 +12,8 @@ import { isServer, type Server } from "./types/server";
 import type { Profile } from "./types/profile";
 import type { TouchControlMode } from "./types/deviceControl";
 import type { DeviceResolutionStatus } from "./types/deviceResolution";
-import { isAppColorTheme, type AppColorTheme } from "./types/theme";
-import type { ServantPickerSettings } from "./types/appUiSettings";
+import { isAppColorTheme, isAppFontScale, type AppColorTheme, type AppFontScale } from "./types/theme";
+import { createServantPickerMock } from "./servantPickerDevMock";
 import type { CaptureHistoryState, PacketCaptureWorkspace } from "./types/packetCapture";
 
 type InvokeArgs = Record<string, unknown>;
@@ -143,7 +143,8 @@ let recentBattleProjectIds: string[] = [];
 let recentBattleProjectLimit = 5;
 let appTheme: "light" | "dark" | "system" | null = null;
 let appColorTheme: AppColorTheme = "violet";
-let servantPickerSettings: ServantPickerSettings = { layout: "list", gridSize: "medium" };
+let appFontScale: AppFontScale = 100;
+const servantPicker = createServantPickerMock();
 let skillEditorLayout: "guided" | "simple" = "guided";
 let battleStartPanel: "operationLog" | "runStatus" | "none" = "operationLog";
 
@@ -476,19 +477,16 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       return null as T;
     case "get_app_color_theme":
       return appColorTheme as T;
+    case "get_app_font_scale":
+      return appFontScale as T;
+    case "set_app_font_scale":
+      if (!isAppFontScale(args.value)) throw new Error("无效的字号");
+      appFontScale = args.value;
+      return appFontScale as T;
     case "get_servant_picker_settings":
-      return { ...servantPickerSettings } as T;
-    case "update_servant_picker_settings": {
-      if (args.action === "toggleLayout") {
-        servantPickerSettings = { ...servantPickerSettings, layout: servantPickerSettings.layout === "list" ? "grid" : "list" };
-      } else if (args.action === "cycleGridSize") {
-        const next = { small: "medium", medium: "large", large: "small" } as const;
-        servantPickerSettings = { ...servantPickerSettings, gridSize: next[servantPickerSettings.gridSize] };
-      } else {
-        throw new Error("无效的显示设置操作");
-      }
-      return { ...servantPickerSettings } as T;
-    }
+      return servantPicker.read() as T;
+    case "update_servant_picker_settings":
+      return servantPicker.update(args.action) as T;
     case "set_app_color_theme":
       if (!isAppColorTheme(args.value)) throw new Error("无效的主题配色");
       appColorTheme = args.value;

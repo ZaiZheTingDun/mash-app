@@ -11,7 +11,7 @@
   box-sizing: border-box;
   height: 84px;
   min-height: 84px;
-  padding-block: 6px;
+  padding-block: var(--mash-space-6);
   padding-left: max(16px, calc((100% - 960px) / 2 - 10px));
   padding-right: max(16px, calc((100% - 960px) / 2 + 10px));
 }
@@ -29,10 +29,10 @@
   box-sizing: border-box;
   grid-template-columns: 30px minmax(0, 1fr) 12px;
   grid-template-rows: 10px 30px;
-  gap: 11px 21px;
+  gap: 11px var(--mash-space-21);
   width: 264px;
   height: 60px;
-  padding: 0 12px 9px;
+  padding: 0 var(--mash-space-12) var(--mash-space-9);
   margin: 0;
 }
 
@@ -43,9 +43,9 @@
 
 .workspace-page .mystic-code-label {
   position: relative;
-  gap: 18px;
-  font-size: 10px;
-  line-height: 10px;
+  gap: var(--mash-space-18);
+  font-size: var(--mash-text-meta-size);
+  line-height: calc(10px * var(--mash-font-scale));
 }
 
 .workspace-page .mystic-code-label::before {
@@ -57,8 +57,8 @@
 }
 
 .workspace-page .mystic-code-name {
-  font-size: 11px;
-  line-height: 14px;
+  font-size: var(--mash-text-caption-size);
+  line-height: var(--mash-line-14);
 }
 
 .workspace-page .mystic-code-chevron {
@@ -68,8 +68,8 @@
 @media (max-width: 600px) {
   .workspace-page .mystic-code-trigger.is-expanded.rt-Button {
     width: min(264px, 45vw);
-    gap: 11px 10px;
-    padding-inline: 6px;
+    gap: 11px var(--mash-space-10);
+    padding-inline: var(--mash-space-6);
   }
 
 }

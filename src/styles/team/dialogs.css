@@ -5,7 +5,7 @@
 }
 
 .servant-search-row {
-  margin-top: 12px;
+  margin-top: var(--mash-space-12);
 }
 
 .servant-search {
@@ -18,7 +18,7 @@
 }
 
 .servant-filter-row {
-  margin-top: 10px;
+  margin-top: var(--mash-space-10);
   align-items: flex-start;
 }
 
@@ -27,14 +27,14 @@
   min-width: 0;
   display: grid;
   grid-template-columns: repeat(9, minmax(0, 1fr));
-  gap: 4px;
+  gap: var(--mash-space-4);
 }
 
 .servant-class-filter-button {
   appearance: none;
   min-width: 0;
   height: 38px;
-  padding: 2px;
+  padding: var(--mash-space-2);
   border: none;
   border-radius: var(--radius-2);
   background: transparent;
@@ -72,26 +72,30 @@
   opacity: 1;
 }
 
-.servant-rarity-filter-grid {
-  flex: 0 0 112px;
+.servant-rarity-filter-grid,
+.ce-rarity-filter-grid {
+  flex: 0 0 max-content;
+  min-width: 112px;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--mash-space-4);
+  white-space: nowrap;
 }
 
 .servant-rarity-filter-button,
 .ce-filter-button {
   appearance: none;
   min-width: 0;
-  height: 38px;
-  padding: 0 2px;
+  min-height: 38px;
+  padding: 0 var(--mash-space-2);
   border: 1px solid var(--gray-6);
   border-radius: var(--radius-2);
   background: var(--gray-2);
   color: var(--gray-11);
   font: inherit;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--mash-text-caption-size);
+  line-height: var(--mash-text-caption-line);
+  font-weight: var(--mash-weight-semibold);
   cursor: pointer;
   transition:
     border-color 0.12s,
@@ -120,37 +124,34 @@
 
 .servant-list-scroll {
   height: 330px;
-  margin-top: 12px;
+  margin-top: var(--mash-space-12);
   overflow-y: auto;
   overflow-x: hidden;
 }
 
 .ce-list-scroll {
   height: 290px;
-  margin-top: 12px;
+  margin-top: var(--mash-space-12);
   overflow-y: auto;
   overflow-x: hidden;
 }
 
 .ce-filter-row {
-  margin-top: 10px;
+  margin-top: var(--mash-space-10);
   align-items: stretch;
 }
 
-.ce-category-filter-grid,
-.ce-rarity-filter-grid {
+.ce-category-filter-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
-}
-
-.ce-category-filter-grid {
+  gap: var(--mash-space-4);
   flex: 1;
   min-width: 0;
 }
 
-.ce-rarity-filter-grid {
-  flex: 0 0 112px;
+.ce-category-filter-grid .ce-filter-button {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .servant-option {
@@ -161,7 +162,7 @@
   color: inherit;
   text-align: start;
   cursor: pointer;
-  padding: 8px 12px;
+  padding: var(--mash-space-8) var(--mash-space-12);
   border-radius: var(--radius-2);
   transition: background-color 120ms ease;
   width: 100%;
@@ -171,12 +172,12 @@
 .servant-option-content {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--mash-space-12);
   min-width: 0;
 }
 
 .servant-options-grid .servant-option {
-  padding: 4px;
+  padding: var(--mash-space-4);
 }
 
 .servant-options-grid .servant-option-content {
@@ -252,7 +253,7 @@
 
 .ce-manage-list {
   max-height: 360px;
-  margin-top: 14px;
+  margin-top: var(--mash-space-14);
   overflow-y: auto;
   border: 1px solid var(--gray-5);
   border-radius: var(--radius-3);
@@ -262,13 +263,13 @@
   display: flex;
   align-items: center;
   min-height: 48px;
-  padding: 4px 8px;
-  gap: 8px;
+  padding: var(--mash-space-4) var(--mash-space-8);
+  gap: var(--mash-space-8);
 }
 
 .ce-manage-add-trigger {
   min-height: 48px;
-  padding: 4px 8px;
+  padding: var(--mash-space-4) var(--mash-space-8);
 }
 
 .ce-manage-add-trigger:hover {
@@ -282,8 +283,8 @@
   flex: 1;
   min-width: 0;
   min-height: 38px;
-  padding: 2px 4px 2px 8px;
-  gap: 10px;
+  padding: var(--mash-space-2) var(--mash-space-4) var(--mash-space-2) var(--mash-space-8);
+  gap: var(--mash-space-10);
   border: 0;
   border-radius: var(--radius-2);
   background: transparent;
@@ -331,8 +332,8 @@
   display: grid;
   place-items: center;
   color: var(--gray-10);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--mash-text-label-size);
+  font-weight: var(--mash-weight-bold);
 }
 
 .servant-face-image {
@@ -399,12 +400,12 @@
   right: 2px;
   bottom: 2px;
   z-index: 1;
-  padding: 0 2px 1px;
+  padding: 0 var(--mash-space-2) 1px;
   border-radius: var(--radius-1);
   background: rgb(0 0 0 / 30%);
   color: #f5cf58;
-  font-size: 9px;
-  line-height: 1.2;
+  font-size: var(--mash-text-micro-size);
+  line-height: var(--mash-leading-tight);
   letter-spacing: -1.5px;
   white-space: nowrap;
   text-shadow: 0 1px 1px rgb(0 0 0 / 80%);
@@ -428,10 +429,10 @@
   display: flex;
   flex-direction: row;
   justify-content: center;
-  gap: 10px;
+  gap: var(--mash-space-10);
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 8px 4px 12px;
+  padding: var(--mash-space-8) var(--mash-space-4) var(--mash-space-12);
   cursor: grab;
   user-select: none;
   scrollbar-width: none;
@@ -478,11 +479,11 @@
   bottom: 4px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 1px 6px;
+  padding: 1px var(--mash-space-6);
   background: var(--blue-9);
   color: white;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--mash-text-meta-size);
+  font-weight: var(--mash-weight-bold);
   border-radius: var(--radius-1);
   pointer-events: none;
   white-space: nowrap;
