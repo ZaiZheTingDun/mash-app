@@ -248,6 +248,30 @@ for (const { id, type } of Object.values(index.entries)) {
   });
 }
 
+test("emulator preview supports adding, selecting and skipping", async ({ page }) => {
+  await renderStory(page, "dialog-actions--emulator", desktop);
+  await page.getByRole("button", { name: "添加 MuMu 安装目录" }).click();
+  const installations = page.getByRole("radio", { name: /^MuMu / });
+  await expect(installations).toHaveCount(2);
+  await expect(installations.last()).toBeChecked();
+  await page.getByRole("button", { name: "重新扫描" }).click();
+  await expect(installations.last()).toBeChecked();
+  await page.getByRole("radio", { name: "其他模拟器" }).click();
+  await page.getByRole("button", { name: "本次跳过 MuMu 检查" }).click();
+  await expect(page.getByText(/已允许下一次启动/)).toBeVisible();
+});
+
+for (const [action, confirm] of [["删除当前记录", "确认删除"], ["清空全部记录", "确认清空"]]) {
+  test(`diagnostic preview supports export and ${action}`, async ({ page }) => {
+    await renderStory(page, "dialog-actions--diagnostic", narrow);
+    await page.getByRole("button", { name: "导出诊断包" }).click();
+    await expect(page.getByRole("status")).toContainText("诊断包已保存");
+    await page.getByRole("button", { name: action }).click();
+    await page.getByRole("button", { name: confirm }).click();
+    await expect(page.getByText("暂无诊断记录")).toBeVisible();
+  });
+}
+
 test("dialog theme, focus and menus stay within their window", async ({ page, context }) => {
   const other = await context.newPage();
   await renderStory(page, "project-bar--create", narrow);

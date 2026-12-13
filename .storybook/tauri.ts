@@ -1,4 +1,5 @@
 import type { Profile } from "../src/types/profile";
+import type { EmulatorMode, EmulatorOptions } from "../src/types/emulator";
 import { createServantPickerMock } from "../src/servantPickerDevMock";
 import type { CraftEssence } from "../src/types/craftEssence";
 import { DEFAULT_RECOGNITION_SETTINGS } from "../src/features/settings/recognitionSettingsModel";
@@ -71,6 +72,11 @@ const switches = new Map([
 ]);
 let recognition = DEFAULT_RECOGNITION_SETTINGS;
 let servantPicker = createServantPickerMock();
+const defaultEmulator: EmulatorOptions = {
+  supported: true, mode: "other", selectedPath: null,
+  installations: ["D:\\Games\\MuMuPlayer"], scanError: null, otherOverrideReady: false,
+};
+let emulator = defaultEmulator;
 
 let showDiagnostic = false;
 export function previewDiagnostic() {
@@ -79,11 +85,22 @@ export function previewDiagnostic() {
 
 export function resetPreviewSettings() {
   showDiagnostic = false;
+  emulator = defaultEmulator;
   recognition = DEFAULT_RECOGNITION_SETTINGS;
   servantPicker = createServantPickerMock();
 }
 
-export async function invoke(command: string, args?: { value?: unknown; action?: unknown; servantId?: number; craftEssenceId?: number; grandBondOnly?: boolean }) {
+interface PreviewArgs {
+  value?: unknown;
+  action?: unknown;
+  servantId?: number;
+  craftEssenceId?: number;
+  grandBondOnly?: boolean;
+  mode?: EmulatorMode;
+  path?: string | null;
+}
+
+export async function invoke(command: string, args?: PreviewArgs) {
   const field = switches.get(command);
   if (field) {
     recognition = { ...recognition, [field]: args?.value };
@@ -169,10 +186,29 @@ export async function invoke(command: string, args?: { value?: unknown; action?:
       return { code, characters: code.length, copied: true };
     }
     case "get_emulator_options":
-      return {
-        supported: true, mode: "other", selectedPath: null,
-        installations: ["D:\\Games\\MuMuPlayer"], scanError: null, otherOverrideReady: false,
+      return emulator;
+    case "add_mumu_installation": {
+      const path = "C:\\Games\\MuMuPlayer";
+      emulator = {
+        ...emulator, mode: "mumu", selectedPath: path, otherOverrideReady: false,
+        installations: [...new Set([...emulator.installations, path])],
       };
+      return emulator;
+    }
+    case "select_emulator":
+      emulator = {
+        ...emulator, mode: args?.mode ?? "auto", selectedPath: args?.path ?? null, otherOverrideReady: false,
+      };
+      return null;
+    case "allow_other_emulator_once":
+      emulator = { ...emulator, otherOverrideReady: true };
+      return null;
+    case "export_recognition_diagnostic":
+      return "Storybook 预览（模拟导出）/diagnostic-sample.zip";
+    case "delete_recognition_diagnostic":
+    case "clear_recognition_diagnostics":
+      showDiagnostic = false;
+      return null;
     case "list_recognition_diagnostics":
       return showDiagnostic ? [{
         id: "sample", createdAtMs: new Date(2026, 10, 4, 17, 26).getTime(),
