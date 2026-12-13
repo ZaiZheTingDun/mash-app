@@ -1,55 +1,20 @@
+import { usePickerScroll, usePickerViewport } from "./usePickerViewport";
+import { Dialog, PickerHeader } from "../../components/common/MashDialog";
 import { useState, useMemo, useRef, useCallback, useEffect } from "react";
 import {
-  Dialog,
   Flex,
+  Button,
   IconButton,
   Text,
   TextField,
   Tooltip,
 } from "@radix-ui/themes";
 import { invoke, convertFileSrc } from "../../tauri";
-import { GridIcon, MagnifyingGlassIcon, RowsIcon, SizeIcon } from "@radix-ui/react-icons";
+import { LayoutGrid, List, Scaling, Search } from "lucide-react";
 import type { Servant } from "../../types/servant";
 import type { ServantPickerAction, ServantPickerSettings } from "../../types/appUiSettings";
 import { PortraitSelectDialog } from "./PortraitSelectDialog";
-import classAllIcon from "../../../src-tauri/resources/images/class/silver_all.png";
-import classSaberIcon from "../../../src-tauri/resources/images/class/silver_saber.png";
-import classArcherIcon from "../../../src-tauri/resources/images/class/silver_archer.png";
-import classLancerIcon from "../../../src-tauri/resources/images/class/silver_lancer.png";
-import classRiderIcon from "../../../src-tauri/resources/images/class/silver_rider.png";
-import classCasterIcon from "../../../src-tauri/resources/images/class/silver_caster.png";
-import classAssassinIcon from "../../../src-tauri/resources/images/class/silver_assassin.png";
-import classBerserkerIcon from "../../../src-tauri/resources/images/class/silver_berserker.png";
-import classShielderIcon from "../../../src-tauri/resources/images/class/silver_shielder.png";
-import classRulerIcon from "../../../src-tauri/resources/images/class/silver_ruler.png";
-import classAvengerIcon from "../../../src-tauri/resources/images/class/silver_avenger.png";
-import classMoonCancerIcon from "../../../src-tauri/resources/images/class/silver_mooncell.png";
-import classAlteregoIcon from "../../../src-tauri/resources/images/class/silver_alterego.png";
-import classForeignerIcon from "../../../src-tauri/resources/images/class/silver_foreigner.png";
-import classPretenderIcon from "../../../src-tauri/resources/images/class/silver_pretender.png";
-import classBeastIcon from "../../../src-tauri/resources/images/class/silver_beast.png";
-import classExtra1Icon from "../../../src-tauri/resources/images/class/silver_extra1.png";
-import classExtra2Icon from "../../../src-tauri/resources/images/class/silver_extra2.png";
-import classAllSelectedIcon from "../../../src-tauri/resources/images/class/gold_all.png";
-import classSaberSelectedIcon from "../../../src-tauri/resources/images/class/gold_saber.png";
-import classArcherSelectedIcon from "../../../src-tauri/resources/images/class/gold_archer.png";
-import classLancerSelectedIcon from "../../../src-tauri/resources/images/class/gold_lancer.png";
-import classRiderSelectedIcon from "../../../src-tauri/resources/images/class/gold_rider.png";
-import classCasterSelectedIcon from "../../../src-tauri/resources/images/class/gold_caster.png";
-import classAssassinSelectedIcon from "../../../src-tauri/resources/images/class/gold_assassin.png";
-import classBerserkerSelectedIcon from "../../../src-tauri/resources/images/class/gold_berserker.png";
-import classShielderSelectedIcon from "../../../src-tauri/resources/images/class/gold_shielder.png";
-import classRulerSelectedIcon from "../../../src-tauri/resources/images/class/gold_ruler.png";
-import classAvengerSelectedIcon from "../../../src-tauri/resources/images/class/gold_avenger.png";
-import classMoonCancerSelectedIcon from "../../../src-tauri/resources/images/class/gold_mooncell.png";
-import classAlteregoSelectedIcon from "../../../src-tauri/resources/images/class/gold_alterego.png";
-import classForeignerSelectedIcon from "../../../src-tauri/resources/images/class/gold_forigner.png";
-import classPretenderSelectedIcon from "../../../src-tauri/resources/images/class/gold_prentender.png";
-import classBeastSelectedIcon from "../../../src-tauri/resources/images/class/gold_beast.png";
-import classExtra1SelectedIcon from "../../../src-tauri/resources/images/class/gold_extra1.png";
-import classExtra2SelectedIcon from "../../../src-tauri/resources/images/class/gold_extra2.png";
-import classUnknownIcon from "../../../src-tauri/resources/images/class/silver_unknown.png";
-import classUnknownSelectedIcon from "../../../src-tauri/resources/images/class/gold_unknown.png";
+import { CLASS_FILTER_OPTIONS, getServantClassIcon, normalizeClassFilter } from "./servantClassIcons";
 
 interface ServantSelectDialogProps {
   open: boolean;
@@ -68,8 +33,7 @@ interface ServantSelectDialogProps {
   onPortraitSaved?: () => void;
 }
 
-const RARITY_FILTER_OPTIONS = [null, 1, 2, 3, 4, 5] as const;
-const ROW_HEIGHT = 72;
+const RARITY_FILTER_OPTIONS = [null, 5, 4, 3, 2, 1] as const;
 const GRID_SIZES = {
   small: { label: "小", faceSize: 48, nextLabel: "中" },
   medium: { label: "中", faceSize: 64, nextLabel: "大" },
@@ -78,185 +42,6 @@ const GRID_SIZES = {
 const GRID_MAX_COLUMNS = 8;
 const GRID_GAP = 8;
 const OVERSCAN = 4;
-const VIEWPORT_H = 330;
-
-interface ClassFilterOption {
-  value: string;
-  label: string;
-  icon: string;
-  selectedIcon: string;
-  servantClasses: string[];
-}
-
-const CLASS_FILTER_OPTIONS: ClassFilterOption[] = [
-  {
-    value: "",
-    label: "全部职阶",
-    icon: classAllIcon,
-    selectedIcon: classAllSelectedIcon,
-    servantClasses: [],
-  },
-  {
-    value: "Saber",
-    label: "剑阶",
-    icon: classSaberIcon,
-    selectedIcon: classSaberSelectedIcon,
-    servantClasses: ["Saber"],
-  },
-  {
-    value: "Archer",
-    label: "弓阶",
-    icon: classArcherIcon,
-    selectedIcon: classArcherSelectedIcon,
-    servantClasses: ["Archer"],
-  },
-  {
-    value: "Lancer",
-    label: "枪阶",
-    icon: classLancerIcon,
-    selectedIcon: classLancerSelectedIcon,
-    servantClasses: ["Lancer"],
-  },
-  {
-    value: "Rider",
-    label: "骑阶",
-    icon: classRiderIcon,
-    selectedIcon: classRiderSelectedIcon,
-    servantClasses: ["Rider"],
-  },
-  {
-    value: "Caster",
-    label: "术阶",
-    icon: classCasterIcon,
-    selectedIcon: classCasterSelectedIcon,
-    servantClasses: ["Caster"],
-  },
-  {
-    value: "Assassin",
-    label: "杀阶",
-    icon: classAssassinIcon,
-    selectedIcon: classAssassinSelectedIcon,
-    servantClasses: ["Assassin"],
-  },
-  {
-    value: "Berserker",
-    label: "狂阶",
-    icon: classBerserkerIcon,
-    selectedIcon: classBerserkerSelectedIcon,
-    servantClasses: ["Berserker"],
-  },
-  {
-    value: "Extra1",
-    label: "Extra1",
-    icon: classExtra1Icon,
-    selectedIcon: classExtra1SelectedIcon,
-    servantClasses: ["Shielder", "Ruler", "Moon Cancer", "Avenger"],
-  },
-  {
-    value: "Shielder",
-    label: "盾阶",
-    icon: classShielderIcon,
-    selectedIcon: classShielderSelectedIcon,
-    servantClasses: ["Shielder"],
-  },
-  {
-    value: "Ruler",
-    label: "裁阶",
-    icon: classRulerIcon,
-    selectedIcon: classRulerSelectedIcon,
-    servantClasses: ["Ruler"],
-  },
-  {
-    value: "Avenger",
-    label: "仇阶",
-    icon: classAvengerIcon,
-    selectedIcon: classAvengerSelectedIcon,
-    servantClasses: ["Avenger"],
-  },
-  {
-    value: "Moon Cancer",
-    label: "月癌",
-    icon: classMoonCancerIcon,
-    selectedIcon: classMoonCancerSelectedIcon,
-    servantClasses: ["Moon Cancer"],
-  },
-  {
-    value: "Alterego",
-    label: "他人格",
-    icon: classAlteregoIcon,
-    selectedIcon: classAlteregoSelectedIcon,
-    servantClasses: ["Alterego"],
-  },
-  {
-    value: "Foreigner",
-    label: "降临者",
-    icon: classForeignerIcon,
-    selectedIcon: classForeignerSelectedIcon,
-    servantClasses: ["Foreigner"],
-  },
-  {
-    value: "Pretender",
-    label: "伪装者",
-    icon: classPretenderIcon,
-    selectedIcon: classPretenderSelectedIcon,
-    servantClasses: ["Pretender"],
-  },
-  {
-    value: "Beast",
-    label: "兽阶",
-    icon: classBeastIcon,
-    selectedIcon: classBeastSelectedIcon,
-    servantClasses: ["Beast", "BeastEresh"],
-  },
-  {
-    value: "Extra2",
-    label: "Extra2",
-    icon: classExtra2Icon,
-    selectedIcon: classExtra2SelectedIcon,
-    servantClasses: ["Alterego", "Pretender", "Foreigner", "Beast", "BeastEresh"],
-  },
-];
-
-function normalizeClassFilter(className: string | undefined): string {
-  if (!className) return "";
-  return (
-    CLASS_FILTER_OPTIONS.find((option) => option.value === className)?.value ??
-    CLASS_FILTER_OPTIONS.find(
-      (option) =>
-        option.value !== "Extra1" &&
-        option.value !== "Extra2" &&
-        option.servantClasses.includes(className),
-    )?.value ??
-    CLASS_FILTER_OPTIONS.find((option) => option.servantClasses.includes(className))?.value ??
-    ""
-  );
-}
-
-function getServantClassIcon(servant: Servant): {
-  icon: string;
-  label: string;
-} {
-  const option =
-    CLASS_FILTER_OPTIONS.find((candidate) => candidate.value === servant.class) ??
-    CLASS_FILTER_OPTIONS.find(
-      (candidate) =>
-        candidate.value !== "" &&
-        candidate.value !== "Extra1" &&
-        candidate.value !== "Extra2" &&
-        candidate.servantClasses.includes(servant.class),
-    );
-  const isGold = servant.rarity === 4 || servant.rarity === 5;
-  return {
-    icon: option
-      ? isGold
-        ? option.selectedIcon
-        : option.icon
-      : isGold
-        ? classUnknownSelectedIcon
-        : classUnknownIcon,
-    label: option?.label ?? servant.class,
-  };
-}
 
 function displayCnName(servant: Servant): string {
   return servant.name_cn_server?.trim() || servant.name_cn;
@@ -284,7 +69,7 @@ export function ServantSelectDialog({
   const [pickerSettings, setPickerSettings] = useState<ServantPickerSettings | null>(null);
   const [savingPickerSettings, setSavingPickerSettings] = useState(false);
   const [pickerSettingsError, setPickerSettingsError] = useState<string | null>(null);
-  const [viewportWidth, setViewportWidth] = useState(520);
+  const { measure, ...viewport } = usePickerViewport(60, 5);
   const [classFilter, setClassFilter] = useState(
     normalizeClassFilter(defaultClassFilter)
   );
@@ -294,6 +79,7 @@ export function ServantSelectDialog({
   const [faceSrcByKey, setFaceSrcByKey] = useState<Record<string, string | null>>({});
   const [portraitTarget, setPortraitTarget] = useState<Servant | null>(null);
   const [localPortraitRefreshKey, setLocalPortraitRefreshKey] = useState(0);
+  const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastFaceRefreshToken = useRef<string | null>(null);
 
@@ -358,23 +144,11 @@ export function ServantSelectDialog({
   const columns = isGrid && gridSize
     ? Math.max(1, Math.min(
       GRID_MAX_COLUMNS,
-      Math.floor((viewportWidth + GRID_GAP) / (gridSize.faceSize + 8 + GRID_GAP)),
+      Math.floor((viewport.width + GRID_GAP) / (gridSize.faceSize + 8 + GRID_GAP)),
     ))
     : 1;
-  const rowHeight = isGrid && gridSize ? gridSize.faceSize + 8 + GRID_GAP : ROW_HEIGHT;
+  const rowHeight = isGrid && gridSize ? gridSize.faceSize + 8 + GRID_GAP : viewport.rowHeight;
   const rowCount = Math.ceil(filtered.length / columns);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!open || !el) return;
-    const updateWidth = () => {
-      if (el.clientWidth > 0) setViewportWidth(el.clientWidth);
-    };
-    updateWidth();
-    const observer = new ResizeObserver(updateWidth);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [open, isGrid]);
 
   const startIndex = Math.max(
     0,
@@ -382,7 +156,7 @@ export function ServantSelectDialog({
   ) * columns;
   const endIndex = Math.min(
     filtered.length,
-    (Math.ceil((scrollTop + VIEWPORT_H) / rowHeight) + OVERSCAN) * columns
+    (Math.ceil((scrollTop + viewport.height) / rowHeight) + OVERSCAN) * columns
   );
   const visible = useMemo(
     () => filtered.slice(startIndex, endIndex),
@@ -515,17 +289,7 @@ export function ServantSelectDialog({
     [defaultClassFilter, onOpenChange, resetScroll]
   );
 
-  const ensureVisible = useCallback((index: number) => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const top = Math.floor(index / columns) * rowHeight;
-    const bottom = top + rowHeight;
-    if (top < el.scrollTop) {
-      el.scrollTop = top;
-    } else if (bottom > el.scrollTop + el.clientHeight) {
-      el.scrollTop = bottom - el.clientHeight;
-    }
-  }, [columns, rowHeight]);
+  const ensureVisible = usePickerScroll(scrollRef, safeActiveIndex, viewport.height, rowHeight, columns);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -573,12 +337,15 @@ export function ServantSelectDialog({
 
   return (
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
-      <Dialog.Content maxWidth="560px" className="servant-dialog">
-        <Dialog.Title size="4">选择从者</Dialog.Title>
+      <Dialog.Content maxWidth="620px" className="servant-dialog" aria-describedby={undefined}
+        onOpenAutoFocus={event => { event.preventDefault(); searchRef.current?.focus(); }}>
+        <PickerHeader title="选择从者" count={filtered.length + " 位"} />
 
         <Flex align="center" gap="2" className="servant-search-row">
           <TextField.Root
-            placeholder="搜索从者名称..."
+            ref={searchRef}
+            aria-label="搜索从者"
+            placeholder="搜索从者名称、别名或宝具"
             size="2"
             value={search}
             onChange={(e) => {
@@ -590,35 +357,45 @@ export function ServantSelectDialog({
             className="servant-search"
           >
             <TextField.Slot>
-              <MagnifyingGlassIcon />
+              <Search size={16} strokeWidth={1.75} aria-hidden="true" />
             </TextField.Slot>
           </TextField.Root>
           {isGrid && gridSize && (
             <Tooltip content={`头像大小：${gridSize.label}，点击切换为${gridSize.nextLabel}`}>
-              <IconButton
-                size="2"
-                variant="outline"
+              <Button
+                variant="ghost"
                 color="gray"
+                className="servant-grid-size"
                 aria-label={`调整头像大小（当前：${gridSize.label}）`}
                 disabled={savingPickerSettings}
                 onClick={() => void changePickerSettings("cycleGridSize")}
               >
-                <SizeIcon />
-              </IconButton>
+                <Scaling size={16} strokeWidth={1.75} aria-hidden="true" />{gridSize.label}
+              </Button>
             </Tooltip>
           )}
-          <Tooltip content={isGrid ? "切换为列表布局" : "切换为网格布局"}>
-            <IconButton
-              size="2"
-              variant="outline"
-              color="gray"
-              aria-label={isGrid ? "切换为列表布局" : "切换为网格布局"}
-              disabled={!pickerSettings || savingPickerSettings}
-              onClick={() => void changePickerSettings("toggleLayout")}
-            >
-              {isGrid ? <RowsIcon /> : <GridIcon />}
-            </IconButton>
-          </Tooltip>
+          <div className="servant-layout" role="group" aria-label="从者布局">
+            {(["list", "grid"] as const).map(layout => {
+              const label = layout === "list" ? "切换为列表布局" : "切换为网格布局";
+              const selected = (layout === "grid") === isGrid;
+              const LayoutIcon = layout === "list" ? List : LayoutGrid;
+              return (
+                <Tooltip key={layout} content={label}>
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    color="gray"
+                    aria-label={label}
+                    aria-pressed={selected}
+                    disabled={!pickerSettings || savingPickerSettings}
+                    onClick={() => { if (!selected) void changePickerSettings("toggleLayout"); }}
+                  >
+                    <LayoutIcon size={16} strokeWidth={1.75} aria-hidden="true" />
+                  </IconButton>
+                </Tooltip>
+              );
+            })}
+          </div>
         </Flex>
 
         {pickerSettingsError && <Text size="1" color="red" role="alert">{pickerSettingsError}</Text>}
@@ -690,9 +467,11 @@ export function ServantSelectDialog({
 
         <div
           className="servant-list-scroll"
+          data-grid-size={isGrid ? pickerSettings?.gridSize : undefined}
           ref={scrollRef}
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
         >
+          <div className="picker-probe" aria-hidden ref={measure} />
           {filtered.length === 0 ? (
             <Flex align="center" justify="center" py="6">
               <Text size="2" color="gray">
@@ -757,31 +536,22 @@ export function ServantSelectDialog({
                             title={classIcon.label}
                           />
                         )}
-                        <Text
-                          className="servant-rarity"
-                          aria-label={`稀有度 ${servant.rarity} 星`}
-                        >
+                        {isGrid && <Text className="servant-rarity" aria-label={`稀有度 ${servant.rarity} 星`}>
                           {"★".repeat(servant.rarity)}
-                        </Text>
+                        </Text>}
                       </div>
-                      {!isGrid && (
-                        <Flex direction="column" align="start" gap="1" className="servant-option-text">
-                          <Flex align="center" gap="2" wrap="wrap" className="servant-option-name-row">
-                            <img
-                              src={classIcon.icon}
-                              alt={classIcon.label}
-                              title={classIcon.label}
-                              className="servant-option-class-icon"
-                            />
-                            <Text size="2" weight="medium" className="servant-option-name" title={displayCnName(servant)}>
-                              {displayCnName(servant)}
-                            </Text>
-                          </Flex>
-                          <Text size="1" className="servant-np-name" title={servant.noblePhantasmName ?? "宝具未记录"}>
+                      {!isGrid && <>
+                        <div className="servant-option-text">
+                          <span className="servant-option-name" title={displayCnName(servant)}>{displayCnName(servant)}</span>
+                          <span className="servant-np-name" title={servant.noblePhantasmName ?? "宝具未记录"}>
                             {servant.noblePhantasmName ?? "宝具未记录"}
-                          </Text>
-                        </Flex>
-                      )}
+                          </span>
+                        </div>
+                        <span className="servant-list-stars" aria-label={`稀有度 ${servant.rarity} 星`}>
+                          {"★".repeat(servant.rarity)}
+                        </span>
+                        <img src={classIcon.icon} alt={classIcon.label} title={classIcon.label} className="servant-option-class-icon" />
+                      </>}
                     </div>
                   </button>
                 );

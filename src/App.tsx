@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from "./components/common/MashDialog";
 import { CommandCodeCatalogRevision } from "./features/battle/commandCodeCatalogRevision";
 import { TeamVerificationDialog } from "./features/battle/TeamVerificationDialog";
 import { PageHeader } from "./components/common/PageHeader";
@@ -143,6 +144,7 @@ function App({
     usePendingRunSettings(projects, handleUpdateProject, activeProjectId);
   const [servants, setServants] = useState<Servant[]>([]);
   const [craftEssences, setCraftEssences] = useState<CraftEssence[]>([]);
+  const [pendingMystic, setPendingMystic] = useState<{ projectId: string; id: number } | null>(null);
   const [mysticCodes, setMysticCodes] = useState<MysticCode[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -512,8 +514,10 @@ function App({
     onSelect(id: number | null) {
       if (!activeProject) return;
       const previous = activeProject.mysticCodeId;
-      if (id != null && previous != null && id !== previous &&
-        !window.confirm("更换御主礼装后，已配置的御主礼装行动仍会保留，但技能名称和图标会按新礼装显示。是否继续？")) return;
+      if (id != null && previous != null && id !== previous) {
+        setPendingMystic({ projectId: activeProject.id, id });
+        return;
+      }
       void handleUpdateProject(activeProject.id, { mysticCodeId: id }).catch(console.error);
     },
   };
@@ -767,6 +771,15 @@ function App({
         onUpdateLogOpenChange={handleUpdateLogOpenChange}
         onLogEntry={appendOperationLog}
       />
+      <ConfirmationDialog open={pendingMystic !== null} title="更换御主礼装" action="确认更换"
+        onCancel={() => setPendingMystic(null)}
+        onConfirm={() => {
+          if (!pendingMystic) return;
+          setPendingMystic(null);
+          void handleUpdateProject(pendingMystic.projectId, { mysticCodeId: pendingMystic.id }).catch(console.error);
+        }}>
+        更换御主礼装后，已配置的御主礼装行动仍会保留，但技能名称和图标会按新礼装显示。是否继续？
+      </ConfirmationDialog>
       <TeamVerificationDialog />
       <ProjectSettingsDialog
         onSaveThreshold={handleSaveProjectThreshold}

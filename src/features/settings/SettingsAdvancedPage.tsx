@@ -1,5 +1,6 @@
+import { Dialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Box, Button, Dialog, Flex, Text, TextField } from "@radix-ui/themes";
+import { Box, Button, Flex, Text, TextField } from "@radix-ui/themes";
 import { FooterNote } from "../../components/common/FooterNote";
 import { MashSelect } from "../../components/common/MashSelect";
 import { DiamondSwitch } from "../../components/common/DiamondSwitch";
@@ -326,11 +327,11 @@ export function SettingsAdvancedPage({ active }: { active: boolean }) {
               alt="关闭战斗中宝具语音字幕的设置示例"
               className="pre-attack-np-dialog-image"
             />
-            <Flex justify="end" mt="4">
+            <Dialog.Actions mt="4">
               <Dialog.Close>
                 <Button type="button">知道了</Button>
               </Dialog.Close>
-            </Flex>
+            </Dialog.Actions>
           </Dialog.Content>
         </Dialog.Root>
       </Flex>

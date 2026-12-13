@@ -27,7 +27,39 @@ interface Snapshot {
 const statusBar = (page: Page) => page.locator(".status-bar");
 
 // Keep the critical cases explicit so a deleted or renamed story fails the check.
+const dialog: Snapshot = {
+  views: [desktop, narrow],
+  target: page => page.getByRole("dialog"),
+};
+// Independently measured from the selected desktop designs. Updating a PNG
+// should not silently accept new padding or an extra row in a picker.
+const dialogSizes: Record<string, [number, number]> = {
+  "project-bar--create": [420, 373],
+  "project-bar--delete": [420, 155],
+  "project-bar--manage": [760, 478],
+  "formation-cards--servant-picker": [620, 497],
+  "formation-cards--servant-grid": [620, 529],
+  "formation-cards--essence-picker": [620, 516],
+  "formation-cards--support-bond": [436, 244],
+};
+
 const snapshots: Record<string, Snapshot> = {
+  "dialog-actions--command-code": dialog,
+  "dialog-actions--share": dialog,
+  "dialog-actions--grand": dialog,
+  "dialog-actions--diagnostic": dialog,
+  "dialog-actions--adb": dialog,
+  "dialog-actions--emulator": dialog,
+  "project-bar--create": dialog,
+  "project-bar--delete": { ...dialog, target: page => page.getByRole("alertdialog") },
+  "project-bar--delete-long": { views: [narrow], target: page => page.getByRole("alertdialog") },
+  "project-bar--manage": dialog,
+  "formation-cards--servant-grid": dialog,
+  "formation-cards--servant-picker": dialog,
+  "formation-cards--essence-picker": dialog,
+  "formation-cards--owned-bond": dialog,
+  "formation-cards--support-bond": dialog,
+  "formation-cards--manage-support": { views: [compact], target: page => page.locator("body") },
   "design-tokens--typography": {
     views: [desktop, narrow],
     prepare: async ({ page, view }) => {
@@ -151,7 +183,11 @@ for (const view of [large, narrow]) {
       if (picker === "礼装") {
         await expectTextFits(dialog.getByRole("group", { name: "礼装类型筛选" }).getByRole("button"), false);
       } else {
+        const layouts = dialog.getByRole("group", { name: "从者布局" });
+        await expect(layouts.getByRole("button")).toHaveCount(2);
+        await expect(layouts.getByRole("button", { pressed: true })).toHaveAccessibleName("切换为列表布局");
         await dialog.getByRole("button", { name: "切换为网格布局" }).click();
+        await expect(layouts.getByRole("button", { pressed: true })).toHaveAccessibleName("切换为网格布局");
         await dialog.getByRole("button", { name: "调整头像大小（当前：中）" }).click();
         await expect(dialog.getByRole("button", { name: "调整头像大小（当前：大）" })).toBeVisible();
         await dialog.getByRole("button", { name: "切换为列表布局" }).click();
@@ -191,6 +227,12 @@ for (const [id, snapshot] of Object.entries(snapshots)) {
       const target = snapshot.target?.(page) ?? page.locator(".mash-preview-content");
       await snapshot.prepare?.({ page, view, target });
       await expect(target).toBeVisible();
+      if (view === desktop && dialogSizes[id]) {
+        const [width, height] = dialogSizes[id];
+        const box = await target.boundingBox();
+        expect(box?.width).toBeCloseTo(width, 0);
+        expect(box?.height).toBeCloseTo(height, 0);
+      }
       await expect(target).toHaveScreenshot(name + ".png");
     });
   }
@@ -205,3 +247,123 @@ for (const { id, type } of Object.values(index.entries)) {
     await renderStory(page, id, desktop);
   });
 }
+
+test("dialog theme, focus and menus stay within their window", async ({ page, context }) => {
+  const other = await context.newPage();
+  await renderStory(page, "project-bar--create", narrow);
+  await renderStory(other, "project-bar--delete", desktop);
+  const form = page.getByRole("dialog");
+  const alert = other.getByRole("alertdialog");
+  await expect(form).toHaveCSS("border-radius", "3px");
+  await expect(form).toHaveCSS("border-top-width", "1px");
+  await expect(form).toHaveCSS("backdrop-filter", "none");
+  await expect(form.getByRole("heading")).toHaveCSS("font-size", "25.5px");
+  await expect(alert.getByRole("heading")).toHaveCSS("font-size", "17px");
+  await expect(alert.getByRole("button", { name: "取消" })).toBeFocused();
+  const cancel = form.getByRole("button", { name: "取消" });
+  await cancel.hover();
+  await expect(cancel).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await form.getByLabel("队伍名称").fill("");
+  await expect(form.getByRole("button", { name: "新建" })).toBeDisabled();
+  await form.getByLabel("队伍模式").click();
+  await expectTextFits(page.getByRole("option"));
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toBeHidden();
+  await expect(form).toBeVisible();
+  await expect(alert).toBeVisible();
+});
+
+for (const view of [desktop, medium, compact, narrow]) {
+  for (const kind of ["servant", "essence"]) {
+    test(`navigate ${kind} results at ${view.fontScale}%`, async ({ page }) => {
+      await renderStory(page, `formation-cards--${kind}-picker`, view);
+      const dialog = page.getByRole("dialog");
+      const search = dialog.getByRole("textbox");
+      await expect(search).toBeFocused();
+      if (kind === "essence") {
+        await dialog.getByRole("button", { name: "全部类型" }).click();
+        await search.focus();
+      }
+      const list = dialog.getByRole("listbox");
+      const last = kind === "servant" ? "尼托克丽丝" : "黑之圣杯";
+      for (let i = 0; i < 34; i++) await search.press("ArrowDown");
+      const selected = list.getByRole("option", { selected: true });
+      await expect(selected).toContainText(last);
+      await expect(selected).toBeInViewport({ ratio: 0.98 });
+      await expectTextFits(dialog.locator("[aria-pressed]").filter({ hasText: /.+/ }), false);
+      await search.press("Enter");
+      await expect(dialog).toBeHidden();
+    });
+  }
+}
+
+test("Escape returns focus one level at a time through the support drawer", async ({ page }) => {
+  await renderStory(page, "formation-cards--manage-support", compact);
+  await expect(page.getByRole("textbox")).toBeFocused();
+  for (const name of ["添加礼装", "配置助战礼装", "编辑助战筛选设置"]) {
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name, exact: true })).toBeFocused();
+  }
+});
+
+test("resizing a picker keeps its active grid result visible", async ({ page }) => {
+  await renderStory(page, "formation-cards--servant-picker", desktop);
+  const picker = page.getByRole("dialog");
+  await picker.getByRole("button", { name: "切换为网格布局" }).click();
+  await picker.getByRole("button", { name: "调整头像大小（当前：中）" }).click();
+  await page.mouse.move(0, 0);
+  const search = picker.getByRole("textbox");
+  for (let i = 0; i < 10; i++) await search.press("ArrowDown");
+  const selected = picker.getByRole("option", { selected: true });
+  await expect(selected).toHaveAccessibleName("尼托克丽丝");
+  await page.setViewportSize({ width: 600, height: 500 });
+  await expect(selected).toHaveAccessibleName("尼托克丽丝");
+  await expect(selected).toBeInViewport({ ratio: 0.98 });
+  await search.press("Enter");
+  await expect(picker).toBeHidden();
+});
+
+test("large text keeps team settings and autofill actions reachable", async ({ page }) => {
+  await renderStory(page, "project-bar--settings", narrow);
+  const close = page.getByRole("button", { name: "关闭队伍设置" });
+  await page.getByRole("button", { name: "高级设置" }).click();
+  await page.getByRole("combobox", { name: "队伍技能使用确认" }).click();
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(close).toBeInViewport();
+  await close.click();
+  await renderStory(page, "project-bar--autofill", narrow);
+  const source = page.getByRole("combobox", { name: "游戏数据" });
+  await source.click();
+  await page.getByRole("option").last().click();
+  await expect(page.getByRole("row")).toHaveCount(7);
+  await page.getByRole("button", { name: "更改 Cost" }).click();
+  const confirmation = page.getByRole("alertdialog");
+  await expect(confirmation.getByRole("button", { name: "取消" })).toBeFocused();
+  // Radix focuses cancel before the new layer starts handling outside interactions.
+  await expect(confirmation).toHaveCSS("pointer-events", "auto");
+  await page.keyboard.press("Escape");
+  await expect(confirmation).toBeHidden();
+  await expect(page.getByRole("button", { name: "应用补全" })).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "取消" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+});
+
+test("a dialog opened via a menu returns focus to the team actions", async ({ page }) => {
+  await renderStory(page, "project-bar--create", desktop);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "队伍操作" })).toBeFocused();
+});
+
+test("closing the group editor and manager restores their respective triggers", async ({ page }) => {
+  await renderStory(page, "project-bar--manage", desktop);
+  const create = page.getByRole("button", { name: "新建分组" });
+  await create.click();
+  const editor = page.getByRole("dialog", { name: "新建分组" });
+  await expect(editor).toHaveCSS("pointer-events", "auto");
+  await expect(editor.getByRole("textbox")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(create).toBeFocused();
+  await page.getByRole("button", { name: "完成" }).click();
+  await expect(page.getByRole("button", { name: "极级种火 · 三回合" })).toBeFocused();
+});

@@ -1,4 +1,5 @@
-import { Button, Dialog, Flex, IconButton, Text } from "@radix-ui/themes";
+import { Dialog } from "../../components/common/MashDialog";
+import { Button, Flex, IconButton, Text } from "@radix-ui/themes";
 import { Cross2Icon } from "@radix-ui/react-icons";
 import type { EquippedCraftEssence } from "./contentGridTypes";
 import { AddRowTrigger } from "../../components/common/AddRowTrigger";
@@ -28,7 +29,7 @@ export function CraftEssenceManageDialog({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Content maxWidth="520px" className="ce-manage-dialog">
-        <Flex align="center" justify="between" gap="3">
+        <Flex align="center" justify="between" gap="3" className="mash-picker-header">
           <Dialog.Title size="4" mb="0">
             管理礼装
           </Dialog.Title>
@@ -61,13 +62,13 @@ export function CraftEssenceManageDialog({
                   aria-label={`更改礼装 ${ce.name}`}
                   onClick={() => onReplace(ce)}
                 >
+                  {cardSrc && <img src={cardSrc} alt="" />}
                   <Text size="1" color="gray" className="ce-manage-id">
                     #{ce.id}
                   </Text>
                   <Text size="2" weight="medium" truncate>
                     {ce.unavailable ? "当前服区未收录" : ce.name}
                   </Text>
-                  {cardSrc && <img src={cardSrc} alt="" />}
                 </button>
               </div>
             );
@@ -84,11 +85,11 @@ export function CraftEssenceManageDialog({
           )}
         </div>
 
-        <Flex justify="end" align="center" mt="4">
+        <Dialog.Actions mt="4">
           <Dialog.Close>
             <Button type="button">完成</Button>
           </Dialog.Close>
-        </Flex>
+        </Dialog.Actions>
       </Dialog.Content>
     </Dialog.Root>
   );

@@ -227,25 +227,45 @@ describe("RankUpQuestPage", () => {
   it.each([false, true])("confirms the current quartz selection before starting, interlude=%s", async (interlude) => {
     mockCommands();
     const user = userEvent.setup();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     const title = interlude ? "幕间物语" : "强化任务";
     const command = interlude ? "start_interlude_automation" : "start_rank_up_quest_automation";
-    try {
-      renderPage({ interlude, projects: [{ ...PROJECT, apRecoveryItems: ["rainbow"] }] });
-      await user.click(screen.getByRole("radio", { name: "按顺序完成所有" + title }));
-      const start = screen.getByRole("button", { name: "开始" + title });
-      await user.click(start);
-      expect(confirm).toHaveBeenCalledWith(expect.stringContaining("圣晶石"));
-      expect(invoke).not.toHaveBeenCalledWith(command, expect.anything());
-      await user.click(start);
-      await waitFor(() => expect(invoke).toHaveBeenCalledWith(command, {
-        projectId: PROJECT.id,
-        overrides: { apRecoveryItems: ["rainbow"], apRecoveryLimits: { gold: 2 } },
-        workflow: { mode: "all", captureId: null, candidateId: null },
-      }));
-    } finally {
-      confirm.mockRestore();
-    }
+    renderPage({ interlude, projects: [{ ...PROJECT, apRecoveryItems: ["rainbow"] }] });
+    await user.click(screen.getByRole("radio", { name: "按顺序完成所有" + title }));
+    const start = screen.getByRole("button", { name: "开始" + title });
+    await user.click(start);
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("圣晶石");
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(invoke).not.toHaveBeenCalledWith(command, expect.anything());
+    await user.click(start);
+    await user.click(screen.getByRole("button", { name: "确认开始" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith(command, {
+      projectId: PROJECT.id,
+      overrides: { apRecoveryItems: ["rainbow"], apRecoveryLimits: { gold: 2 } },
+      workflow: { mode: "all", captureId: null, candidateId: null },
+    }));
+  });
+
+  it("keeps the selected row and original team limits through cancellation and refresh", async () => {
+    mockCommands();
+    const user = userEvent.setup();
+    const { rerender } = renderPage({
+      projects: [{ ...PROJECT, apRecoveryItems: ["rainbow"], apRecoveryLimits: { rainbow: 1 } }],
+    });
+    await user.click(screen.getByRole("button", { name: "截取游戏画面" }));
+    await user.click(screen.getByRole("button", { name: "选择可强化任务" }));
+    const start = screen.getByRole("button", { name: "开始强化任务" });
+    await user.click(start);
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "选择可强化任务", pressed: true })).toBeVisible();
+    await user.click(start);
+    rerender({ activeProjectId: "team-2", projects: [{ ...PROJECT, id: "team-2" }] });
+    expect(invoke).not.toHaveBeenCalledWith("start_rank_up_quest_automation", expect.anything());
+    await user.click(screen.getByRole("button", { name: "确认开始" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("start_rank_up_quest_automation", {
+      projectId: PROJECT.id,
+      overrides: { apRecoveryItems: ["rainbow"], apRecoveryLimits: { rainbow: 1 } },
+      workflow: { mode: "single", captureId: "capture-1", candidateId: "capture-1:0" },
+    }));
   });
 
   it("allows all mode to start without capturing or selecting a row", async () => {
@@ -440,7 +460,7 @@ describe("Interlude automation", () => {
     }));
   });
 
-  it("disables restricted quests and starts the selected map shortcut", async () => {
+  it.each([false, true])("disables restricted quests and starts the selected map shortcut, quartz=%s", async (quartz) => {
     vi.mocked(invoke).mockImplementation(async (command: string) => {
       if (command !== "capture_interlude_page") return null;
       return {
@@ -465,12 +485,18 @@ describe("Interlude automation", () => {
       };
     });
     const user = userEvent.setup();
-    renderPage({ server: "JP", interlude: true });
+    renderPage({ server: "JP", interlude: true,
+      projects: [quartz ? { ...PROJECT, apRecoveryItems: ["rainbow"] } : PROJECT],
+    });
 
     await user.click(screen.getByRole("button", { name: "截取游戏画面" }));
     expect(await screen.findByRole("button", { name: "有编成条件的幕间物语" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "选择幕间物语" }));
     await user.click(screen.getByRole("button", { name: "开始幕间物语" }));
+    if (quartz) {
+      expect(invoke).not.toHaveBeenCalledWith("start_interlude_automation", expect.anything());
+      await user.click(screen.getByRole("button", { name: "确认开始" }));
+    }
     expect(invoke).toHaveBeenCalledWith("start_interlude_automation", expect.objectContaining({
       workflow: { mode: "single", captureId: "interlude-capture", candidateId: "shortcut" },
     }));

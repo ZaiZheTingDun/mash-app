@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Box, Button, Flex, Text } from "@radix-ui/themes";
 import { ImageIcon, ReloadIcon } from "@radix-ui/react-icons";
@@ -96,49 +97,48 @@ function RankUpQuestServerPage({
       });
   }, [interlude]);
 
-  const handleStart = useCallback(() => {
-    if (!selectedProject || !canUseServer) return;
-    if (mode === "single" && (!capture || !selectedCandidateId)) return;
-    if (
-      selectedProject.apRecoveryItems?.includes("rainbow") &&
-      !window.confirm(`当前队伍允许使用圣晶石恢复行动力。确认开始${title}自动化？`)
-    ) {
-      return;
-    }
+  const [pendingStart, setPendingStart] = useState<{
+    command: typeof startCommand;
+    request: {
+      projectId: string;
+      overrides: RunSettingsPatch;
+      workflow: { mode: RankUpQuestMode; captureId: string | null; candidateId: string | null };
+    };
+  } | null>(null);
 
+  function startQuest({ command, request }: NonNullable<typeof pendingStart>) {
+    setPendingStart(null);
     setError(null);
     onAutomationStart?.();
-    const overrides: RunSettingsPatch = {
-      apRecoveryItems: selectedProject.apRecoveryItems ?? [],
-      apRecoveryLimits: selectedProject.apRecoveryLimits,
-    };
-    void start(() => invoke(startCommand, {
-      projectId: selectedProject.id,
-      overrides,
-      workflow: {
-        mode,
-        captureId: mode === "single" ? capture?.captureId ?? null : null,
-        candidateId: mode === "single" ? selectedCandidateId : null,
-      },
-    }), { command: startCommand, mode }).catch((value) => {
+    void start(() => invoke(command, request), { command, mode: request.workflow.mode }).catch((value) => {
       const message = `启动失败: ${String(value)}`;
       setError(message);
       onLogEntry?.(message);
       onAutomationStartFailed?.();
     });
-  }, [
-    capture,
-    canUseServer,
-    mode,
-    onAutomationStart,
-    onAutomationStartFailed,
-    onLogEntry,
-    selectedCandidateId,
-    selectedProject,
-    start,
-    startCommand,
-    title,
-  ]);
+  }
+
+  function handleStart() {
+    if (!selectedProject || !canUseServer) return;
+    if (mode === "single" && (!capture || !selectedCandidateId)) return;
+    const pending = {
+      command: startCommand,
+      request: {
+        projectId: selectedProject.id,
+        overrides: {
+          apRecoveryItems: selectedProject.apRecoveryItems ?? [],
+          apRecoveryLimits: selectedProject.apRecoveryLimits,
+        },
+        workflow: {
+          mode,
+          captureId: mode === "single" ? capture?.captureId ?? null : null,
+          candidateId: mode === "single" ? selectedCandidateId : null,
+        },
+      },
+    } as const;
+    if (pending.request.overrides.apRecoveryItems.includes("rainbow")) setPendingStart(pending);
+    else startQuest(pending);
+  }
 
   const canStart =
     !running &&
@@ -159,6 +159,11 @@ function RankUpQuestServerPage({
 
   return (
     <main className="main-content-inner workspace-page battle-page rank-up-quest-page" aria-label={title}>
+      <ConfirmationDialog open={pendingStart !== null} title="确认开始任务" action="确认开始"
+        onCancel={() => setPendingStart(null)}
+        onConfirm={() => { if (pendingStart) startQuest(pendingStart); }}>
+        当前队伍允许使用圣晶石恢复行动力。确认开始{title}自动化？
+      </ConfirmationDialog>
       <PageHeader title={title} english={interlude ? "INTERLUDE" : "RANK UP QUEST"} onBack={onBack} backDisabled={running}>
         <ProjectBar {...projectBarProps} projects={projects} activeProjectId={activeProjectId} headerStyle disabled={running} />
       </PageHeader>

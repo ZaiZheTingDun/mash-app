@@ -1,14 +1,13 @@
+import { MashSelect } from "../../components/common/MashSelect";
+import { AlertDialog, Dialog } from "../../components/common/MashDialog";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
-  AlertDialog,
   Box,
   Button,
-  Dialog,
   DropdownMenu,
   Flex,
   IconButton,
-  Select,
   Spinner,
   Text,
   TextField,
@@ -102,6 +101,15 @@ export function ProjectBar({
   beforeShare,
   onFormationImported,
 }: ProjectBarProps) {
+  const actionButton = useRef<HTMLButtonElement>(null);
+  function focusActions() {
+    // The menu item unmounts on selection. A manager opened underneath keeps its own focus.
+    const button = actionButton.current;
+    if (document.activeElement === document.body && !button?.closest('[aria-hidden="true"]')) {
+      button?.focus({ preventScroll: true });
+    }
+  }
+
   const [autofillId, setAutofillId] = useState<string | null>(null);
   const [nameDialogMode, setNameDialogMode] = useState<NameDialogMode | null>(null);
   const [duplicating, setDuplicating] = useState(false);
@@ -295,6 +303,7 @@ export function ProjectBar({
               size="3"
               variant="surface"
               color="gray"
+              ref={actionButton}
               aria-label="队伍操作"
               className="project-action-button"
               disabled={disabled}
@@ -378,52 +387,101 @@ export function ProjectBar({
           }
         }}
       >
-        <Dialog.Content maxWidth="420px" aria-describedby={undefined}>
+        <Dialog.Content maxWidth="420px" aria-describedby={undefined} onCloseAutoFocus={focusActions}>
           <Dialog.Title size="4">{nameDialogTitle}</Dialog.Title>
-          <form onSubmit={(event) => void handleNameSubmit(event)}>
+          <form className="project-form" onSubmit={(event) => void handleNameSubmit(event)}>
             <Flex direction="column" gap={hasShareCode ? "3" : "4"}>
-              <Flex direction={{ initial: "column", sm: "row" }} gap="3">
-                <Box asChild flexGrow="1">
-                  <label>
-                    <Text as="div" size="2" mb="2" weight="medium">
-                      队伍名称
-                    </Text>
-                    <TextField.Root
-                      value={draftName}
-                      disabled={submitting}
-                      onChange={(event) => { draftNameEdited.current = true; setDraftName(event.target.value); }}
-                      placeholder="输入队伍名称"
-                      autoFocus
-                    />
-                  </label>
-                </Box>
-                {nameDialogMode === "create" && (
-                  <Box>
-                    <Text as="div" size="2" mb="2" weight="medium">
-                      所属分组
-                    </Text>
-                    <Select.Root
-                      disabled={shareDraft.busy === "import"}
-                      value={draftGroupId ?? "__ungrouped__"}
-                      onValueChange={(value) =>
-                        setDraftGroupId(value === "__ungrouped__" ? null : value)
-                      }
-                    >
-                      <Select.Trigger aria-label="所属分组" />
-                      <Select.Content>
-                        <Select.Item value="__ungrouped__">未分组</Select.Item>
-                        {projectCatalog.groups.map((group) => (
-                          <Select.Item key={group.id} value={group.id}>
-                            {group.name}
-                          </Select.Item>
-                        ))}
-                      </Select.Content>
-                    </Select.Root>
-                  </Box>
-                )}
-              </Flex>
+              <Box asChild flexGrow="1">
+                <label>
+                  <Text as="div" size="2" mb="2" weight="medium">
+                    队伍名称
+                  </Text>
+                  <TextField.Root
+                    value={draftName}
+                    disabled={submitting}
+                    onChange={(event) => { draftNameEdited.current = true; setDraftName(event.target.value); }}
+                    placeholder="输入队伍名称"
+                    autoFocus
+                  />
+                </label>
+              </Box>
               {nameDialogMode === "create" && (
                 <>
+                  <div className="project-fields">
+                    <Box>
+                      <Text as="div" size="2" mb="2" weight="medium">
+                        所属分组
+                      </Text>
+                      <MashSelect label="所属分组"
+                        disabled={shareDraft.busy === "import"}
+                        value={draftGroupId ?? "__ungrouped__"}
+                        onValueChange={(value) =>
+                          setDraftGroupId(value === "__ungrouped__" ? null : value)
+                        }
+                      >
+                        <MashSelect.Item value="__ungrouped__">未分组</MashSelect.Item>
+                        {projectCatalog.groups.map((group) => (
+                          <MashSelect.Item key={group.id} value={group.id}>
+                            {group.name}
+                          </MashSelect.Item>
+                        ))}
+                      </MashSelect>
+                    </Box>
+                    {!hasShareCode && (
+                      <Box>
+                        <Text as="div" size="2" mb="2" weight="medium">
+                          队伍模式
+                        </Text>
+                        <MashSelect label="队伍模式"
+                          value={draftAdvancedMode ? "grand" : "normal"}
+                          onValueChange={(value) => setDraftAdvancedMode(value === "grand")}
+                        >
+                          <MashSelect.Item value="normal">普通模式</MashSelect.Item>
+                          <MashSelect.Item value="grand">戴冠战模式</MashSelect.Item>
+                        </MashSelect>
+                      </Box>
+                    )}
+                  </div>
+                  {!hasShareCode && draftAdvancedMode && (
+                    <Box>
+                      <Text as="div" size="2" mb="2" weight="medium">
+                        冠位职阶
+                      </Text>
+                      <div className="project-fields">
+                        <MashSelect label="冠位职阶"
+                          value={draftGrandSelection}
+                          onValueChange={(value) => {
+                            const direct = grandClassDefinitions.find(
+                              (definition) => definition.id === value,
+                            );
+                            const grouped = grandClassDefinitions.find(
+                              (definition) => definition.selectionGroup === value,
+                            );
+                            setDraftGrandClass((direct ?? grouped)?.id ?? value);
+                          }}
+                        >
+                          {grandClassPrimaryOptions.map((option) => (
+                            <MashSelect.Item key={option.value} value={option.value}>
+                              {option.label}
+                            </MashSelect.Item>
+                          ))}
+                        </MashSelect>
+                        {grandClassVariantOptions.length > 0 && (
+                          <MashSelect label="副本属性"
+                            key={draftGrandDefinition?.selectionGroup}
+                            value={draftGrandClass}
+                            onValueChange={(value) => setDraftGrandClass(value as GrandClass)}
+                          >
+                            {grandClassVariantOptions.map((definition) => (
+                              <MashSelect.Item key={definition.id} value={definition.id}>
+                                {definition.selectionOptionLabel ?? definition.label}
+                              </MashSelect.Item>
+                            ))}
+                          </MashSelect>
+                        )}
+                      </div>
+                    </Box>
+                  )}
                   {onFormationImported && <FormationShareInput
                     text={shareDraft.text}
                     preview={shareDraft.preview}
@@ -432,75 +490,10 @@ export function ProjectBar({
                     onChange={updateShareText}
                     onRetry={shareDraft.retry}
                   />}
-                  {!hasShareCode && (
-                    <>
-                      <Box>
-                        <Text as="div" size="2" mb="2" weight="medium">
-                          队伍模式
-                        </Text>
-                        <Select.Root
-                          value={draftAdvancedMode ? "grand" : "normal"}
-                          onValueChange={(value) => setDraftAdvancedMode(value === "grand")}
-                        >
-                          <Select.Trigger aria-label="队伍模式" />
-                          <Select.Content>
-                            <Select.Item value="normal">普通模式</Select.Item>
-                            <Select.Item value="grand">戴冠战模式</Select.Item>
-                          </Select.Content>
-                        </Select.Root>
-                      </Box>
-                      {draftAdvancedMode && (
-                        <Box>
-                          <Text as="div" size="2" mb="2" weight="medium">
-                            冠位职阶
-                          </Text>
-                          <Flex align="center" gap="2">
-                            <Select.Root
-                              value={draftGrandSelection}
-                              onValueChange={(value) => {
-                                const direct = grandClassDefinitions.find(
-                                  (definition) => definition.id === value,
-                                );
-                                const grouped = grandClassDefinitions.find(
-                                  (definition) => definition.selectionGroup === value,
-                                );
-                                setDraftGrandClass((direct ?? grouped)?.id ?? value);
-                              }}
-                            >
-                              <Select.Trigger aria-label="冠位职阶" />
-                              <Select.Content>
-                                {grandClassPrimaryOptions.map((option) => (
-                                  <Select.Item key={option.value} value={option.value}>
-                                    {option.label}
-                                  </Select.Item>
-                                ))}
-                              </Select.Content>
-                            </Select.Root>
-                            {grandClassVariantOptions.length > 0 && (
-                              <Select.Root
-                                key={draftGrandDefinition?.selectionGroup}
-                                value={draftGrandClass}
-                                onValueChange={(value) => setDraftGrandClass(value as GrandClass)}
-                              >
-                                <Select.Trigger aria-label="副本属性" />
-                                <Select.Content>
-                                  {grandClassVariantOptions.map((definition) => (
-                                    <Select.Item key={definition.id} value={definition.id}>
-                                      {definition.selectionOptionLabel ?? definition.label}
-                                    </Select.Item>
-                                  ))}
-                                </Select.Content>
-                              </Select.Root>
-                            )}
-                          </Flex>
-                        </Box>
-                      )}
-                    </>
-                  )}
                 </>
               )}
               {duplicateError && <Text role="alert" size="2" color="red">{duplicateError}</Text>}
-              <Flex justify="end" gap="2">
+              <Dialog.Actions>
                 <Dialog.Close>
                   <Button type="button" variant="soft" color="gray" disabled={submitting}>
                     取消
@@ -510,7 +503,7 @@ export function ProjectBar({
                   {submitting && <Spinner size="1" />}
                   {nameDialogAction}
                 </Button>
-              </Flex>
+              </Dialog.Actions>
             </Flex>
           </form>
         </Dialog.Content>
@@ -522,12 +515,12 @@ export function ProjectBar({
           if (!open) setDeleteProjectId(null);
         }}
       >
-        <AlertDialog.Content maxWidth="420px">
+        <AlertDialog.Content maxWidth="420px" className="project-delete-dialog" onCloseAutoFocus={focusActions}>
           <AlertDialog.Title>删除队伍</AlertDialog.Title>
           <AlertDialog.Description size="2">
-            确定删除队伍「{deleteProject?.name ?? ""}」吗？此操作无法撤销。
+            确定删除队伍<strong>「{deleteProject?.name ?? ""}」</strong>吗？此操作无法撤销。
           </AlertDialog.Description>
-          <Flex gap="2" justify="end" mt="4">
+          <AlertDialog.Actions mt="4">
             <AlertDialog.Cancel>
               <Button type="button" variant="soft" color="gray">
                 取消
@@ -538,7 +531,7 @@ export function ProjectBar({
                 删除
               </Button>
             </AlertDialog.Action>
-          </Flex>
+          </AlertDialog.Actions>
         </AlertDialog.Content>
       </AlertDialog.Root>
     </Box>

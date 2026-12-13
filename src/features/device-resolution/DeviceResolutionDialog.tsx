@@ -1,5 +1,6 @@
+import { Dialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, DataList, Dialog, Flex, Text } from "@radix-ui/themes";
+import { Button, DataList, Flex, Text } from "@radix-ui/themes";
 import type { DeviceResolutionResetResult, DeviceResolutionStatus, PixelSize } from "../../types/deviceResolution";
 import { getDeviceResolution, resetDeviceResolution } from "./deviceResolutionApi";
 
@@ -85,11 +86,11 @@ export function DeviceResolutionDialog({ open, onOpenChange, onLogEntry }: Devic
             </Flex>
           )}
           {error && <Text size="2" color="red" role="alert">{error}</Text>}
-          <Flex gap="3" justify="end">
+          <Dialog.Actions>
             <Button variant="soft" color="gray" disabled={busy !== null} loading={busy === "read"} onClick={() => void refresh()}>刷新</Button>
             <Button disabled={busy !== null || !status?.overrideSize} loading={busy === "reset"} onClick={() => void reset()}>重置分辨率</Button>
             <Dialog.Close><Button variant="soft" color="gray" disabled={busy === "reset"}>关闭</Button></Dialog.Close>
-          </Flex>
+          </Dialog.Actions>
         </Flex>
       </Dialog.Content>
     </Dialog.Root>

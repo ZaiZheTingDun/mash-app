@@ -20,6 +20,43 @@ export const craftEssences: CraftEssence[] = [
   { id: 48, name: "黑之圣杯", category: "normal", rarity: 5 },
 ];
 
+const pickerImages = import.meta.glob<string>("../src/assets/preview/pickers/*.webp", {
+  eager: true, import: "default",
+});
+const pickerImage = (key: string) => pickerImages["../src/assets/preview/pickers/" + key + ".webp"] ?? null;
+const pickerCatalog: CraftEssence[] = [
+  {id: 910, name: "迦勒底午茶时光", rarity: 5, category: "manaExchange"},
+  {id: 330, name: "迦勒底午餐时光", rarity: 5, category: "manaExchange"},
+  {id: 988, name: "贝拉·丽莎", rarity: 5, category: "manaExchange"},
+  {id: 80, name: "蒙娜丽莎", rarity: 5, category: "manaExchange"},
+  {id: 1080, name: "名侦探芙尔摩斯", rarity: 5, category: "manaExchange"},
+  {id: 1121, name: "迦勒底晚餐时光", rarity: 5, category: "manaExchange"},
+  {id: 1149, name: "格兰·卡瓦洛", rarity: 5, category: "manaExchange"},
+  {id: 1410, name: "无雪之夜过后", rarity: 5, category: "manaExchange"},
+  {id: 28, name: "虚数魔术", rarity: 4, category: "normal"},
+  {id: 35, name: "天之杯", rarity: 5, category: "normal"},
+  {id: 1, name: "顽强", rarity: 1, category: "normal"},
+  {id: 9, name: "集中", rarity: 2, category: "normal"},
+  {id: 16, name: "凛的吊坠", rarity: 3, category: "normal"},
+  {id: 591, name: "午后派对", rarity: 4, category: "event"},
+  {id: 1123, name: "少女们的午餐会", rarity: 5, category: "event"},
+  {id: 212, name: "黄金捕鲤图", rarity: 5, category: "eventReward"},
+  {id: 390, name: "圣夜晚餐", rarity: 5, category: "eventReward"},
+  {id: 191, name: "星之王冠", rarity: 4, category: "bond"},
+  {id: 862, name: "诸神遗留之爱", rarity: 4, category: "bond"},
+  ...craftEssences,
+];
+const bonuses = new Map([
+  [910, "牵绊 +5%（助战 +15%）"],
+  [330, "牵绊 +10%"],
+  [988, "QP +5%（助战 +15%）"],
+  [80, "QP +10%"],
+  [1080, "牵绊 +5%"],
+  [1121, "牵绊 +5%"],
+  [1149, "牵绊 +5%"],
+  [1410, "牵绊 +5%"],
+]);
+
 // Preview windows do not receive native events. Keep the unlisten contract.
 export async function listen() {
   return () => undefined;
@@ -35,30 +72,62 @@ const switches = new Map([
 let recognition = DEFAULT_RECOGNITION_SETTINGS;
 let servantPicker = createServantPickerMock();
 
+let showDiagnostic = false;
+export function previewDiagnostic() {
+  showDiagnostic = true;
+}
+
 export function resetPreviewSettings() {
+  showDiagnostic = false;
   recognition = DEFAULT_RECOGNITION_SETTINGS;
   servantPicker = createServantPickerMock();
 }
 
-export async function invoke(command: string, args?: { value?: unknown; action?: unknown }) {
+export async function invoke(command: string, args?: { value?: unknown; action?: unknown; servantId?: number; craftEssenceId?: number; grandBondOnly?: boolean }) {
   const field = switches.get(command);
   if (field) {
     recognition = { ...recognition, [field]: args?.value };
     return recognition;
   }
   switch (command) {
+    case "list_team_autofill_sources":
+      return ["recent", "older"].map((id, i) => ({ id, server: "CN", capturedAt: 1700000000000 - i * 86400000 }));
+    case "preview_team_autofill":
+      return {
+        previewId: "preview", beforeCost: 28, afterCost: 40, cap: 112, before: 0, after: 1000000,
+        forms: [], tiers: [], rewardTiers: [], blockers: [], warnings: [],
+        slots: [2, 284, 215, 1, 150, 37].map((servantId, i) => ({
+          id: "slot-" + i, servantId, variant: servantId + ":1", support: i === 2, addedMember: i > 2,
+          ceId: i === 0 ? 330 : null, mlb: true, addedCe: false, note: null, bonuses: [],
+          before: 0, after: i === 0 ? 1000000 : 0,
+        })),
+      };
     case "get_servant_portrait_path":
-    case "get_servant_face_path":
-    case "get_craft_essence_card_path":
       return null;
+    case "get_servant_face_path":
+      return pickerImage("s" + args?.servantId);
+    case "get_craft_essence_card_path":
+      return pickerImage("ce" + args?.craftEssenceId);
     case "get_servant_picker_settings":
       return servantPicker.read();
     case "update_servant_picker_settings":
       return servantPicker.update(args?.action);
     case "get_craft_essence_picker_data":
-      return { craftEssences, recommendedIds: [], bonusDetails: {}, emptyReason: null };
+      if (args?.grandBondOnly) {
+        const id = args.servantId === 2 ? 191 : args.servantId === 215 ? 862 : null;
+        return {
+          craftEssences: pickerCatalog.filter(ce => ce.id === id), recommendedIds: [], bonusDetails: {},
+          emptyReason: id ? null : args.servantId ? "未找到该从者的牵绊礼装数据" : "请先选择冠位从者",
+        };
+      }
+      return {
+        craftEssences: pickerCatalog, recommendedIds: [...bonuses.keys()],
+        bonusDetails: Object.fromEntries([...bonuses].map(([id, text]) => [id, [{ text }]])),
+        emptyReason: null,
+      };
     case "get_recent_battle_projects":
       return { limit: 5, projectIds: ["0"] };
+    case "get_project_recognition_settings":
     case "get_recognition_settings":
       return recognition;
     case "get_touch_control_mode":
@@ -95,7 +164,20 @@ export async function invoke(command: string, args?: { value?: unknown; action?:
       return { connected: false, deviceName: null };
     case "supports_emulator_selection":
       return false;
+    case "create_formation_share": {
+      const code = "Mash · 日常周回\n" + "eJyrVkrLz1eyUkpKLFKqBQAiTwRR".repeat(4);
+      return { code, characters: code.length, copied: true };
+    }
+    case "get_emulator_options":
+      return {
+        supported: true, mode: "other", selectedPath: null,
+        installations: ["D:\\Games\\MuMuPlayer"], scanError: null, otherOverrideReady: false,
+      };
     case "list_recognition_diagnostics":
+      return showDiagnostic ? [{
+        id: "sample", createdAtMs: new Date(2026, 10, 4, 17, 26).getTime(),
+        reason: "未能识别当前战斗画面", imagePaths: [], missing: ["现场截图"], userDescription: "",
+      }] : [];
     case "refresh_adb_devices_with_previews":
       return [];
     case "get_command_codes":

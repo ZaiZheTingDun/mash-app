@@ -1,4 +1,5 @@
-import { AlertDialog, Button, Flex, Text } from "@radix-ui/themes";
+import { AlertDialog } from "../../components/common/MashDialog";
+import { Button, Text } from "@radix-ui/themes";
 import { ImageIcon, PersonIcon } from "@radix-ui/react-icons";
 import mlbIcon from "../../../src-tauri/resources/images/icon_mlb_mark.png";
 import { BondBonusLink } from "./BondBonusLink";
@@ -73,10 +74,10 @@ export function BondFormationPreview({ slots, members, names, equipment, rewards
                   <AlertDialog.Content maxWidth="380px">
                     <AlertDialog.Title>更改玛修 Cost</AlertDialog.Title>
                     <AlertDialog.Description size="2">将玛修从普通形态（0 Cost）更改为圣骑士形态（16 Cost），并重新计算补全方案？</AlertDialog.Description>
-                    <Flex gap="2" justify="end" mt="4">
+                    <AlertDialog.Actions mt="4">
                       <AlertDialog.Cancel><Button variant="soft" color="gray">取消</Button></AlertDialog.Cancel>
                       <AlertDialog.Action><Button onClick={onConfirmMashPaladin}>更改并重新计算</Button></AlertDialog.Action>
-                    </Flex>
+                    </AlertDialog.Actions>
                   </AlertDialog.Content>
                 </AlertDialog.Root>
               )}

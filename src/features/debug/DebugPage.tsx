@@ -1624,6 +1624,7 @@ function DebugPageContent({
         craftEssences={craftEssences}
         grandBondOnly={craftEssencePickerTarget === 1}
         servantId={supportServantId}
+        owner={selectedSupportServant}
         mlbRequired={
           craftEssencePickerTarget === "single"
             ? supportCraftEssenceMlbRequired

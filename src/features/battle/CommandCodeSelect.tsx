@@ -1,6 +1,7 @@
+import { Dialog } from "../../components/common/MashDialog";
 import { useContext, useEffect, useState } from "react";
-import { Button, Dialog, Flex, TextField, Tooltip } from "@radix-ui/themes";
-import { MagnifyingGlassIcon } from "@radix-ui/react-icons";
+import { Button, TextField, Tooltip } from "@radix-ui/themes";
+import { Search } from "lucide-react";
 import { convertFileSrc, invoke } from "../../tauri";
 import type { CommandCodeCatalog, CommandCodeCatalogEntry } from "../debug/debugTypes";
 import { CommandCodeCatalogRevision } from "./commandCodeCatalogRevision";
@@ -90,9 +91,9 @@ export function CommandCodeSelect({ value, onChange, compact = false }: {
           setOpen(false);
         }
       }}>
-      <Dialog.Title>选择纹章</Dialog.Title>
+      <Dialog.Title mb="4">选择纹章</Dialog.Title>
       <TextField.Root aria-label="搜索纹章" placeholder="按编号或名称搜索" value={query} onChange={event => setQuery(event.target.value)}>
-        <TextField.Slot><MagnifyingGlassIcon /></TextField.Slot>
+        <TextField.Slot><Search size={16} strokeWidth={1.75} aria-hidden="true" /></TextField.Slot>
       </TextField.Root>
       <div className="command-code-results">
         {matches.map(entry => <button key={entry.id} type="button" aria-pressed={entry.id === value}
@@ -101,10 +102,10 @@ export function CommandCodeSelect({ value, onChange, compact = false }: {
         </button>)}
         {!matches.length && <p role="status">{!catalog ? "正在加载纹章…" : catalog.status !== "ready" ? "纹章目录不可用" : "没有匹配的纹章"}</p>}
       </div>
-      <Flex justify="between" mt="3">
-        <Button type="button" variant="soft" color="gray" onClick={() => choose(null)}>不限纹章</Button>
-        <Dialog.Close><Button type="button" variant="soft">关闭</Button></Dialog.Close>
-      </Flex>
+      <Dialog.Actions justify="between" mt="4">
+        <Button type="button" variant="ghost" onClick={() => choose(null)}>不限纹章</Button>
+        <Dialog.Close><Button type="button" variant="ghost" color="gray">关闭</Button></Dialog.Close>
+      </Dialog.Actions>
     </Dialog.Content>
   </Dialog.Root>;
 }

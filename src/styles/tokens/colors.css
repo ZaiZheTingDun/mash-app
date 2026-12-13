@@ -45,10 +45,12 @@
   --mash-color-state-focus: var(--mash-color-accent-default);
   --mash-color-state-disabled: var(--mash-color-text-disabled);
   --mash-color-status-success: #247A50;
+  --mash-color-rarity-star: #A67922;
   --mash-color-status-warning: #985A13;
   --mash-color-status-danger: #C43E48;
   --mash-color-status-info: var(--mash-color-accent-default);
   --mash-color-overlay-scrim: rgba(23,32,42,0.22);
+  --mash-color-dialog-shadow: rgb(23 32 42 / .13);
 }
 
 :root[data-theme="dark"],
@@ -74,9 +76,11 @@
   --mash-color-border-strong: rgba(255,255,255,0.18);
   --mash-color-state-disabled: var(--mash-color-text-disabled);
   --mash-color-status-success: #69C49A;
+  --mash-color-rarity-star: #D6B16F;
   --mash-color-status-warning: #DDA65B;
   --mash-color-status-danger: #EE8187;
   --mash-color-overlay-scrim: rgba(3,4,6,0.48);
+  --mash-color-dialog-shadow: rgb(0 0 0 / .46);
   --mash-color-surface-hover: rgb(var(--mash-accent-rgb) / 0.04);
   --mash-color-surface-pressed: rgb(var(--mash-accent-rgb) / 0.09);
   --mash-color-surface-selected: rgb(var(--mash-accent-rgb) / 0.06);

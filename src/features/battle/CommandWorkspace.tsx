@@ -1,5 +1,6 @@
+import { AlertDialog } from "../../components/common/MashDialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertDialog, Button, Flex, IconButton } from "@radix-ui/themes";
+import { Button, IconButton } from "@radix-ui/themes";
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, TrashIcon } from "@radix-ui/react-icons";
 import { SectionRailIcon } from "../../components/common/SectionRailIcon";
 import { TurnHelpTooltip } from "../../components/common/TurnHelpTooltip";
@@ -60,6 +61,6 @@ export function CommandWorkspace({ fixedPreparation = false, wave, waveCount, tu
       {error && <div role="alert" className="command-error">{error}</div>}
       <div className="command-scroll-region" ref={scroll}><fieldset className="command-edit-surface" disabled={busy}>{children}</fieldset></div>
     </section>
-    <AlertDialog.Root open={deleting != null} onOpenChange={open => { if (!open) setDeleting(null); }}><AlertDialog.Content maxWidth="440px"><AlertDialog.Title>删除当前{deleting === "wave" ? "面" : "回合"}？</AlertDialog.Title><AlertDialog.Description>该场景已有配置。删除后后续回合将按新顺序显示。</AlertDialog.Description><Flex justify="end" gap="3" mt="4"><AlertDialog.Cancel><Button variant="soft" color="gray">取消</Button></AlertDialog.Cancel><AlertDialog.Action><Button color="red" disabled={busy} onClick={() => { (deleting === "wave" ? onDeleteWave : onDeleteTurn)?.(); setDeleting(null); }}>确认删除</Button></AlertDialog.Action></Flex></AlertDialog.Content></AlertDialog.Root>
+    <AlertDialog.Root open={deleting != null} onOpenChange={open => { if (!open) setDeleting(null); }}><AlertDialog.Content maxWidth="440px"><AlertDialog.Title>删除当前{deleting === "wave" ? "面" : "回合"}？</AlertDialog.Title><AlertDialog.Description>该场景已有配置。删除后后续回合将按新顺序显示。</AlertDialog.Description><AlertDialog.Actions mt="4"><AlertDialog.Cancel><Button variant="soft" color="gray">取消</Button></AlertDialog.Cancel><AlertDialog.Action><Button color="red" disabled={busy} onClick={() => { (deleting === "wave" ? onDeleteWave : onDeleteTurn)?.(); setDeleting(null); }}>确认删除</Button></AlertDialog.Action></AlertDialog.Actions></AlertDialog.Content></AlertDialog.Root>
   </div>;
 }

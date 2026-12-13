@@ -1032,11 +1032,15 @@ describe("StatusBar", () => {
     expect(screen.getByRole("button", { name: "游戏已连接" })).toBeInTheDocument();
   });
 
-  it("shows an empty adb device state with a rescan action", async () => {
+  it("offers one rescan action after an ADB scan fails and after an empty result", async () => {
+    let scans = 0;
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "check_adb") return { connected: false, deviceName: null };
-      if (cmd === "refresh_adb_devices_with_previews") return [];
+      if (cmd === "refresh_adb_devices_with_previews") {
+        if (++scans === 1) throw new Error("设备扫描失败");
+        return [];
+      }
       return null;
     });
     const user = userEvent.setup();
@@ -1045,8 +1049,10 @@ describe("StatusBar", () => {
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
 
+    expect(await screen.findByText(/设备扫描失败/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "重新扫描" }));
     expect(await screen.findByText("未检测到可用 ADB 设备")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "重新扫描" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "重新扫描" })).toBeEnabled();
   });
 
   it("rescans an empty list without running a connection check", async () => {
@@ -1069,7 +1075,7 @@ describe("StatusBar", () => {
       .filter(([command]) => command === "check_adb").length;
     expect(scanCalls()).toEqual([["refresh_adb_devices_with_previews"]]);
 
-    await user.click(screen.getAllByRole("button", { name: "重新扫描" })[0]);
+    await user.click(screen.getByRole("button", { name: "重新扫描" }));
 
     await screen.findByText("未检测到可用 ADB 设备");
     expect(scanCalls()).toEqual([

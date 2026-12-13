@@ -40,6 +40,7 @@ function setup(
       disabledIds={overrides?.disabledIds}
       grandBondOnly={overrides?.grandBondOnly}
       servantId={overrides?.servantId}
+      onGrandBondCeModeChange={overrides?.onGrandBondCeModeChange}
     />
   );
   return { ...utils, onSelect, onOpenChange };
@@ -63,11 +64,11 @@ describe("CraftEssenceSelectDialog", () => {
     ]);
     await user.click(screen.getByRole("button", { name: "全部类型" }));
     expect(screen.getByText("Heaven's Feel")).toBeInTheDocument();
-    fireEvent.keyDown(screen.getByPlaceholderText("搜索礼装名称..."), { key: "Escape" });
+    fireEvent.keyDown(screen.getByPlaceholderText("搜索礼装名称"), { key: "Escape" });
     expect(screen.getByRole("button", { name: "推荐" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("renders MLB details beside the name and before the card, with full details on hover", async () => {
+  it("renders MLB details after the card and name, with full details on hover", async () => {
     vi.mocked(useCraftEssencePickerData).mockReturnValue({
       craftEssences: FIXTURE, recommendedIds: [1], bonusDetails: { 1: [
         { text: "+2", icons: [{ path: "/assets/icons/items/10.png", name: "武藏乌冬" }] },
@@ -82,14 +83,14 @@ describe("CraftEssenceSelectDialog", () => {
     setup();
     const summary = screen.getByText("+2").closest(".ce-bonus-summary")!;
     const thumbnail = await waitFor(() => {
-      const trigger = document.querySelector(".ce-card-thumbnail-trigger");
+      const trigger = document.querySelector<HTMLElement>(".ce-card-thumbnail-trigger");
       expect(trigger).toBeInTheDocument();
       return trigger!;
     });
-    expect(screen.getByRole("option")).toHaveStyle({ height: "40px", top: "0px" });
+    expect(screen.getByRole("option")).toContainElement(thumbnail);
     expect(summary).not.toHaveTextContent("满破：");
     expect(summary.previousElementSibling).toHaveClass("ce-option-text");
-    expect(summary.nextElementSibling).toBe(thumbnail);
+    expect(summary.previousElementSibling?.previousElementSibling).toBe(thumbnail);
     expect(within(summary as HTMLElement).getAllByAltText("武藏乌冬")).toHaveLength(1);
     expect(screen.getByText("[兽科] 牵绊10%")).toBeInTheDocument();
     expect(screen.queryByText(/掉落获得数增加/)).not.toBeInTheDocument();
@@ -105,7 +106,7 @@ describe("CraftEssenceSelectDialog", () => {
     const user = userEvent.setup();
     setup();
     await user.click(screen.getByRole("button", { name: "★5" }));
-    await user.type(screen.getByPlaceholderText("搜索礼装名称..."), "kal");
+    await user.type(screen.getByPlaceholderText("搜索礼装名称"), "kal");
     expect(screen.getAllByRole("option")).toHaveLength(1);
     expect(screen.getByText("Kaleidoscope")).toBeInTheDocument();
     expect(screen.getByText("活动道具 +1")).toBeInTheDocument();
@@ -120,7 +121,7 @@ describe("CraftEssenceSelectDialog", () => {
     setup({ grandBondOnly: true, servantId: 2 });
     expect(screen.queryByRole("group", { name: "礼装类型筛选" })).not.toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "礼装星级筛选" })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.getByText("Heaven's Feel")).toBeInTheDocument();
     expect(useCraftEssencePickerData).toHaveBeenCalledWith(FIXTURE, true, 2);
   });
@@ -135,12 +136,84 @@ describe("CraftEssenceSelectDialog", () => {
     expect(screen.queryByRole("option")).not.toBeInTheDocument();
   });
 
+  it("focuses the sole candidate and keeps keyboard actions in their own control", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useCraftEssencePickerData).mockReturnValue({
+      craftEssences: [FIXTURE[3]], recommendedIds: [], bonusDetails: {},
+      emptyReason: null, loading: false, error: null,
+    });
+    const onMode = vi.fn();
+    const { onSelect } = setup({ grandBondOnly: true, servantId: 2,
+      onMlbRequiredChange: vi.fn(), onGrandBondCeModeChange: onMode });
+    const choice = screen.getByRole("button", { name: /Heaven/ });
+    expect(choice).toHaveFocus();
+    await user.click(screen.getByLabelText("冠位牵绊礼装形态"));
+    await user.keyboard("{End}{Enter}");
+    expect(onMode).toHaveBeenCalledWith("bondNp");
+    expect(onSelect).not.toHaveBeenCalled();
+    choice.focus();
+    await user.keyboard("{Enter}");
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(FIXTURE[3]);
+  });
+
+  it("keeps the user's focus when a late bond result arrives without artwork", async () => {
+    const real = await vi.importActual<typeof import("../useCraftEssencePickerData")>("../useCraftEssencePickerData");
+    vi.mocked(useCraftEssencePickerData).mockImplementation(real.useCraftEssencePickerData);
+    let resolve!: (value: unknown) => void;
+    const pending = new Promise(done => { resolve = done; });
+    vi.mocked(invoke).mockImplementation(async command =>
+      command === "get_craft_essence_picker_data" ? pending : null);
+    const { onSelect } = setup({ grandBondOnly: true, servantId: 2,
+      onMlbRequiredChange: vi.fn(), onGrandBondCeModeChange: vi.fn() });
+    expect(screen.getByRole("status")).toHaveTextContent("正在加载");
+    const mode = screen.getByLabelText("冠位牵绊礼装形态");
+    mode.focus();
+    resolve({ craftEssences: [FIXTURE[3]], recommendedIds: [], bonusDetails: {} });
+    expect(await screen.findByRole("button", { name: /Heaven/ })).toBeVisible();
+    expect(mode).toHaveFocus();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("loads the current server's sole bond result again after reopening", async () => {
+    const real = await vi.importActual<typeof import("../useCraftEssencePickerData")>("../useCraftEssencePickerData");
+    vi.mocked(useCraftEssencePickerData).mockImplementation(real.useCraftEssencePickerData);
+    const names = { CN: "星之王冠", JP: "星の王冠" };
+    let server: keyof typeof names = "CN";
+    vi.mocked(invoke).mockImplementation(async command => command === "get_craft_essence_picker_data"
+      ? { craftEssences: [{ ...FIXTURE[3], id: 191, name: names[server] }], recommendedIds: [], bonusDetails: {} }
+      : null);
+    const opts = { grandBondOnly: true, servantId: 2 };
+    const first = setup(opts);
+    expect(await screen.findByText(names.CN)).toBeVisible();
+    first.unmount();
+    server = "JP";
+    const { onSelect } = setup({ ...opts, disabledIds: [191] });
+    const row = await screen.findByRole("button", { name: /星の王冠/ });
+    expect(row).toBeDisabled();
+    expect(row).toHaveTextContent("已选择");
+    expect(screen.queryByText(names.CN)).toBeNull();
+    await userEvent.click(row);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("still lets users search all types after a recommendation failure", async () => {
+    vi.mocked(useCraftEssencePickerData).mockReturnValue({
+      craftEssences: FIXTURE, recommendedIds: [], bonusDetails: {},
+      emptyReason: null, loading: false, error: "目录读取失败",
+    });
+    setup();
+    expect(screen.getByText(/目录读取失败/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "全部类型" }));
+    expect(screen.getByText("4 张")).toBeVisible();
+    expect(screen.getByText("Black Grail")).toBeVisible();
+  });
+
   it("renders the dialog with the title and search field when open", () => {
     setup();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.getByText("选择礼装")).toBeInTheDocument();
     expect(
-      screen.getByPlaceholderText("搜索礼装名称...")
+      screen.getByPlaceholderText("搜索礼装名称")
     ).toBeInTheDocument();
   });
 
@@ -153,7 +226,7 @@ describe("CraftEssenceSelectDialog", () => {
     expect(screen.getByText("Kaleidoscope")).toBeInTheDocument();
     expect(screen.getByText("Black Grail")).toBeInTheDocument();
 
-    const search = screen.getByPlaceholderText("搜索礼装名称...");
+    const search = screen.getByPlaceholderText("搜索礼装名称");
     await user.type(search, "kal");
 
     expect(screen.getByText("Kaleidoscope")).toBeInTheDocument();
@@ -163,7 +236,7 @@ describe("CraftEssenceSelectDialog", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows the resolved CE card art at the right of its row", async () => {
+  it("shows the resolved CE card art in its row", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === "get_craft_essence_card_path") {
         const { craftEssenceId } = (args ?? {}) as { craftEssenceId?: number };
@@ -265,7 +338,7 @@ describe("CraftEssenceSelectDialog", () => {
       ],
     });
 
-    const search = screen.getByPlaceholderText("搜索礼装名称...");
+    const search = screen.getByPlaceholderText("搜索礼装名称");
     await user.type(search, "心意的滋味");
 
     expect(screen.getByText("心愿之味")).toBeInTheDocument();
@@ -276,7 +349,7 @@ describe("CraftEssenceSelectDialog", () => {
   it("shows the empty-state message when no CE matches the query", async () => {
     const user = userEvent.setup();
     setup();
-    const search = screen.getByPlaceholderText("搜索礼装名称...");
+    const search = screen.getByPlaceholderText("搜索礼装名称");
     await user.type(search, "zzzzzz-no-such-ce");
 
     expect(
@@ -310,7 +383,7 @@ describe("CraftEssenceSelectDialog", () => {
     const user = userEvent.setup();
     const { onSelect } = setup();
 
-    const search = screen.getByPlaceholderText("搜索礼装名称...");
+    const search = screen.getByPlaceholderText("搜索礼装名称");
     await user.click(search);
     await user.keyboard("{ArrowDown}{Enter}");
 
@@ -326,7 +399,7 @@ describe("CraftEssenceSelectDialog", () => {
     const user = userEvent.setup();
     const { onSelect } = setup();
 
-    const search = screen.getByPlaceholderText("搜索礼装名称...");
+    const search = screen.getByPlaceholderText("搜索礼装名称");
     await user.click(search);
     await user.keyboard("{ArrowUp}{Enter}");
 
@@ -339,7 +412,7 @@ describe("CraftEssenceSelectDialog", () => {
     const user = userEvent.setup();
     const { onSelect } = setup();
 
-    const search = screen.getByPlaceholderText("搜索礼装名称...");
+    const search = screen.getByPlaceholderText("搜索礼装名称");
     await user.type(search, "zzz-nothing-matches");
     await user.keyboard("{Enter}");
 
@@ -356,7 +429,7 @@ describe("CraftEssenceSelectDialog", () => {
     setup({ craftEssences: big });
 
     const options = screen.queryAllByRole("option");
-    // Viewport is 420px / 40px row + overscan; we expect well under 100
+    // Only the viewport and overscan should be mounted.
     // rows mounted and definitely fewer than the full 500.
     expect(options.length).toBeGreaterThan(0);
     expect(options.length).toBeLessThan(100);
@@ -376,7 +449,7 @@ describe("CraftEssenceSelectDialog", () => {
     );
 
     const search = screen.getByPlaceholderText(
-      "搜索礼装名称..."
+      "搜索礼装名称"
     ) as HTMLInputElement;
     await user.type(search, "kal");
     expect(search.value).toBe("kal");
@@ -400,7 +473,7 @@ describe("CraftEssenceSelectDialog", () => {
       />
     );
     const reopened = screen.getByPlaceholderText(
-      "搜索礼装名称..."
+      "搜索礼装名称"
     ) as HTMLInputElement;
     expect(reopened.value).toBe("");
   });

@@ -79,7 +79,7 @@ describe("ServantSelectDialog", () => {
     setup();
     expect(screen.getByText("选择从者")).toBeInTheDocument();
     expect(
-      screen.getByPlaceholderText("搜索从者名称...")
+      screen.getByPlaceholderText("搜索从者名称、别名或宝具")
     ).toBeInTheDocument();
   });
 
@@ -91,7 +91,7 @@ describe("ServantSelectDialog", () => {
     expect(screen.getByText("斯卡哈")).toBeInTheDocument();
 
     await user.type(
-      screen.getByPlaceholderText("搜索从者名称..."),
+      screen.getByPlaceholderText("搜索从者名称、别名或宝具"),
       "梅"
     );
     expect(screen.getByText("梅林")).toBeInTheDocument();
@@ -101,10 +101,12 @@ describe("ServantSelectDialog", () => {
   it("switches layouts beside the search field while keeping filters and search", async () => {
     const user = userEvent.setup();
     setup();
-    const search = screen.getByPlaceholderText("搜索从者名称...");
+    const search = screen.getByPlaceholderText("搜索从者名称、别名或宝具");
     const toggle = screen.getByRole("button", { name: "切换为网格布局" });
     expect(search.closest(".servant-search-row")).toContainElement(toggle);
-    expect(screen.queryByRole("button", { name: "切换为列表布局" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "切换为列表布局" }));
+    expect(invoke).not.toHaveBeenCalledWith("update_servant_picker_settings", expect.anything());
+    expect(screen.getByRole("button", { name: "切换为列表布局" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("button", { name: /调整头像大小/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "术阶" }));
@@ -113,7 +115,7 @@ describe("ServantSelectDialog", () => {
     await user.click(screen.getByRole("button", { name: "切换为网格布局" }));
 
     expect(screen.getByRole("button", { name: "切换为列表布局" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "切换为网格布局" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "切换为网格布局" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: /调整头像大小/ })).toBeInTheDocument();
     expect(search).toHaveValue("Mer");
     expect(screen.getByRole("button", { name: "术阶" })).toHaveAttribute("aria-pressed", "true");
@@ -165,7 +167,7 @@ describe("ServantSelectDialog", () => {
       const toggle = screen.getByRole("button", { name: "切换为网格布局" });
       await user.click(toggle);
       expect(toggle).toBeDisabled();
-      expect(screen.queryByRole("button", { name: "切换为列表布局" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "切换为列表布局" })).toHaveAttribute("aria-pressed", "true");
       await act(async () => { rejectSave(new Error("磁盘不可写")); });
       expect(screen.getByRole("alert")).toHaveTextContent("保存显示设置失败");
       expect(toggle).toBeEnabled();
@@ -201,7 +203,7 @@ describe("ServantSelectDialog", () => {
     await user.click(sizeButton);
     expect(scroll.scrollTop).toBe(0);
     expectGridSize(80, 5, 96);
-    const search = screen.getByPlaceholderText("搜索从者名称...");
+    const search = screen.getByPlaceholderText("搜索从者名称、别名或宝具");
     fireEvent.keyDown(search, { key: "ArrowDown" });
     expect(screen.getByRole("option", { name: "从者 6" })).toHaveAttribute("aria-selected", "true");
 
@@ -263,7 +265,7 @@ describe("ServantSelectDialog", () => {
     expect(options.length).toBeLessThan(servants.length);
     expect(options[0].style.top).toBe(options[5].style.top);
     expect(options[6]).toHaveStyle({ top: "80px" });
-    const search = screen.getByPlaceholderText("搜索从者名称...");
+    const search = screen.getByPlaceholderText("搜索从者名称、别名或宝具");
     fireEvent.keyDown(search, { key: "ArrowDown" });
     expect(options[6]).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(search, { key: "ArrowUp" });
@@ -298,7 +300,7 @@ describe("ServantSelectDialog", () => {
       expect(options[4]).toHaveStyle({ top: "80px" });
       expect(screen.queryByRole("option", { name: "从者 12" })).not.toBeInTheDocument();
 
-      const search = screen.getByPlaceholderText("搜索从者名称...");
+      const search = screen.getByPlaceholderText("搜索从者名称、别名或宝具");
       fireEvent.keyDown(search, { key: "ArrowDown" });
       expect(options[4]).toHaveAttribute("aria-selected", "true");
       fireEvent.keyDown(search, { key: "ArrowUp" });
@@ -334,7 +336,7 @@ describe("ServantSelectDialog", () => {
     });
 
     expect(screen.getByText("国服中文名")).toBeInTheDocument();
-    await user.type(screen.getByPlaceholderText("搜索从者名称..."), "国服");
+    await user.type(screen.getByPlaceholderText("搜索从者名称、别名或宝具"), "国服");
     expect(screen.getByText("国服中文名")).toBeInTheDocument();
   });
 
@@ -363,12 +365,12 @@ describe("ServantSelectDialog", () => {
       ],
     });
 
-    await user.type(screen.getByPlaceholderText("搜索从者名称..."), "石像神");
+    await user.type(screen.getByPlaceholderText("搜索从者名称、别名或宝具"), "石像神");
     expect(screen.getByText("吉娜可·加里吉利")).toBeInTheDocument();
     expect(screen.queryByText("伟大的石像神")).not.toBeInTheDocument();
 
-    await user.clear(screen.getByPlaceholderText("搜索从者名称..."));
-    await user.type(screen.getByPlaceholderText("搜索从者名称..."), "大いなる");
+    await user.clear(screen.getByPlaceholderText("搜索从者名称、别名或宝具"));
+    await user.type(screen.getByPlaceholderText("搜索从者名称、别名或宝具"), "大いなる");
     expect(screen.getByText("吉娜可·加里吉利")).toBeInTheDocument();
   });
 
@@ -376,7 +378,7 @@ describe("ServantSelectDialog", () => {
     const user = userEvent.setup();
     setup();
     await user.type(
-      screen.getByPlaceholderText("搜索从者名称..."),
+      screen.getByPlaceholderText("搜索从者名称、别名或宝具"),
       "scath"
     );
     expect(screen.getByText("斯卡哈")).toBeInTheDocument();
@@ -569,21 +571,21 @@ describe("ServantSelectDialog", () => {
     expect(screen.getByText("永久关闭的理想乡")).toBeInTheDocument();
   });
 
-  it("overlays the rarity on the servant face", () => {
+  it("keeps list rarity beside the face", () => {
     setup();
 
     const option = screen.getByText("梅林").closest('[role="option"]');
     const face = option?.querySelector(".servant-face-frame");
     const rarity = within(option as HTMLElement).getByLabelText("稀有度 5 星");
 
-    expect(face).toContainElement(rarity);
+    expect(face).not.toContainElement(rarity);
     expect(rarity).toHaveTextContent("★★★★★");
     expect(
       screen.getByText("梅林").parentElement
     ).not.toContainElement(rarity);
   });
 
-  it("renders the class icon before the servant name with rarity-based color", () => {
+  it("renders the class icon after the servant name with rarity-based color", () => {
     setup({
       servants: [
         FIXTURE[0],
@@ -610,7 +612,7 @@ describe("ServantSelectDialog", () => {
     );
     expect(
       goldIcon.compareDocumentPosition(screen.getByText("阿尔托莉雅·卡斯特")) &
-        Node.DOCUMENT_POSITION_FOLLOWING
+        Node.DOCUMENT_POSITION_PRECEDING
     ).toBeTruthy();
 
     const silverOption = screen.getByText("阿拉什").closest('[role="option"]');
@@ -839,7 +841,7 @@ describe("ServantSelectDialog", () => {
     const user = userEvent.setup();
     setup();
     await user.type(
-      screen.getByPlaceholderText("搜索从者名称..."),
+      screen.getByPlaceholderText("搜索从者名称、别名或宝具"),
       "no-such-servant-zzzz"
     );
     expect(
@@ -851,7 +853,7 @@ describe("ServantSelectDialog", () => {
     const user = userEvent.setup();
     const { onSelect } = setup();
     await user.click(
-      screen.getByPlaceholderText("搜索从者名称...")
+      screen.getByPlaceholderText("搜索从者名称、别名或宝具")
     );
     await user.keyboard("{ArrowDown}{Enter}");
     // activeIndex starts at 0; ArrowDown takes it to index 1 (梅林).

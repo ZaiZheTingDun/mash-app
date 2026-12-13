@@ -1,7 +1,10 @@
+import { Dialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Box, Button, Dialog, Flex, Popover, Spinner, Text, TextField } from "@radix-ui/themes";
+import { Box, Button, Flex, Popover, Spinner, Text, TextField } from "@radix-ui/themes";
 import { DesktopIcon, Link2Icon } from "@radix-ui/react-icons";
+import { Plus } from "lucide-react";
 import { convertFileSrc, invoke, listen } from "../../tauri";
+import { DeviceDialogHeader } from "./DeviceDialogHeader";
 import { EmulatorSelector } from "./EmulatorSelector";
 
 interface AdbStatus {
@@ -173,59 +176,44 @@ export function DeviceSelector({
       />
       <Dialog.Root open={deviceDialogOpen} onOpenChange={setDeviceDialogOpen}>
         <Dialog.Content maxWidth="720px" className="adb-device-dialog">
-          <Flex align="center" justify="between" gap="3" mb="3">
-            <Box>
-              <Dialog.Title>选择 ADB 设备</Dialog.Title>
-              <Dialog.Description size="2" color="gray">
-                选择后会保存该连接，下次优先使用。
-              </Dialog.Description>
-            </Box>
-            <Flex align="center" gap="2">
-              <Button
-                size="1"
-                variant="soft"
-                color="gray"
-                disabled={deviceScanState === "loading" || selectingSerial != null || manualDeviceBusy}
-                onClick={() => {
-                  setManualDeviceOpen(true);
-                  setManualDeviceError(null);
-                }}
-              >
-                <Link2Icon width={14} height={14} />
-                手动添加
-              </Button>
-              <Button
-                size="1"
-                variant="soft"
-                color="gray"
-                disabled={deviceScanState === "loading" || selectingSerial != null}
-                onClick={refreshDevicePreviews}
-              >
-                {deviceScanState === "loading" ? <Spinner size="1" /> : <Link2Icon width={14} height={14} />}
-                重新扫描
-              </Button>
-            </Flex>
-          </Flex>
+          <DeviceDialogHeader
+            title="选择 ADB 设备"
+            description="选择后会保存该连接，下次优先使用。"
+            scanning={deviceScanState === "loading"}
+            disabled={selectingSerial != null}
+            onScan={refreshDevicePreviews}
+          >
+            <Button
+              type="button"
+              variant="soft"
+              disabled={deviceScanState === "loading" || selectingSerial != null || manualDeviceBusy}
+              onClick={() => {
+                setManualDeviceOpen(true);
+                setManualDeviceError(null);
+              }}
+            >
+              <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+              手动添加
+            </Button>
+          </DeviceDialogHeader>
 
           {deviceScanState === "loading" && (
-            <Flex direction="column" align="center" justify="center" gap="3" className="adb-device-dialog-state">
+            <Flex direction="column" align="center" justify="center" gap="4" className="adb-device-dialog-state">
               <Spinner size="3" />
               <Text size="2" color="gray">正在读取现有 ADB 设备…</Text>
             </Flex>
           )}
 
           {deviceScanState === "empty" && (
-            <Flex direction="column" align="center" justify="center" gap="3" className="adb-device-dialog-state">
+            <Flex direction="column" align="center" justify="center" gap="4" className="adb-device-dialog-state">
               <DesktopIcon width={28} height={28} style={{ color: "var(--gray-9)" }} />
               <Text size="2" color="gray">未检测到可用 ADB 设备</Text>
-              <Button size="1" variant="soft" onClick={refreshDevicePreviews}>重新扫描</Button>
             </Flex>
           )}
 
           {deviceScanState === "error" && (
-            <Flex direction="column" align="center" justify="center" gap="3" className="adb-device-dialog-state">
+            <Flex direction="column" align="center" justify="center" gap="4" className="adb-device-dialog-state">
               <Text size="2" color="red">{deviceScanError ?? "读取 ADB 设备失败"}</Text>
-              <Button size="1" variant="soft" onClick={refreshDevicePreviews}>重新扫描</Button>
             </Flex>
           )}
 
@@ -305,7 +293,7 @@ export function DeviceSelector({
             {manualDeviceError && (
               <Text size="1" color="red" as="p" mt="2" role="alert">{manualDeviceError}</Text>
             )}
-            <Flex justify="end" gap="2" mt="4">
+            <Dialog.Actions mt="4">
               <Dialog.Close>
                 <Button type="button" size="2" variant="soft" color="gray">
                   {manualDeviceBusy ? "关闭" : "取消"}
@@ -315,7 +303,7 @@ export function DeviceSelector({
                 {manualDeviceBusy ? <Spinner size="1" /> : null}
                 添加
               </Button>
-            </Flex>
+            </Dialog.Actions>
           </form>
         </Dialog.Content>
       </Dialog.Root>
