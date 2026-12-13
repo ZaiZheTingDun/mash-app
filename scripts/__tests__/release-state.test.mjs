@@ -222,6 +222,40 @@ test("PowerShell native failures propagate instead of continuing release steps",
   assert.match(result.stderr, /failed \(exit 9\)/);
 });
 
+for (const [arch, target] of [["aarch64", "darwin-aarch64"], ["x64", "darwin-x86_64"]]) {
+  test(`DMG publication for ${target} uses the updater version directory and latest link`, { skip: windows }, t => {
+    const f = fixture(t);
+    const script = "scripts/macos/release-dmg.sh";
+    f.write(script, fs.readFileSync(path.join(repo, script), "utf8"));
+    const bin = path.join(f.root, "bin");
+    function stub(name, body) {
+      f.write(`bin/${name}`, `#!/bin/sh\nset -eu\n${body}\n`);
+      fs.chmodSync(path.join(bin, name), 0o755);
+    }
+    stub("pnpm", `mkdir -p src-tauri/target/release/bundle/dmg
+      file="src-tauri/target/release/bundle/dmg/Mash_1.0.0_$ARCH.dmg"
+      echo fixture > "$file"
+      touch -t 202001010000 src-tauri/target/release-dmg/build-start.marker`);
+    stub("aws", `echo "$@" >> uploads.log
+      if [ "$2" = get-object ]; then
+        for dest in "$@"; do :; done
+        echo fixture > "$dest"
+      fi`);
+    stub("curl", 'echo "$@" >> urls.log');
+    invoke("bash", [script], f.root, {
+      ...process.env, PATH: `${bin}:${process.env.PATH}`, ARCH: arch,
+      R2_ENDPOINT: "https://r2.example.invalid", R2_BUCKET: "test", R2_PREFIX: "custom/mash",
+      RELEASE_BASE_URL: "https://cdn.example.invalid",
+    });
+    const uploads = f.read("uploads.log");
+    assert.ok(!uploads.includes("downloads/versions/"));
+    for (const key of [`releases/versions/v1.0.0/${target}/Mash_1.0.0_${arch}.dmg`, `downloads/latest/Mash_${arch}.dmg`]) {
+      assert.ok(uploads.includes(`custom/mash/${key}`));
+      assert.ok(f.read("urls.log").includes(`https://cdn.example.invalid/custom/mash/${key}`));
+    }
+  });
+}
+
 test("Windows full release runs offline through CV, updater and installer publication", { skip: !windows }, t => {
   const f = fixture(t);
   // Replace only network ADB preparation; execute the actual release scripts.
@@ -241,7 +275,8 @@ test("Windows full release runs offline through CV, updater and installer public
   const uploads = f.read("uploads.log");
   const order = ["runtime/mash-cv/runtime/windows-x86_64/",
     "releases/versions/v1.1.0/windows-x86_64/", "releases/versions/v1.1.0/latest.json",
-    "releases/windows-stable/latest.json", "downloads/versions/", "downloads/latest/"];
+    "releases/windows-stable/latest.json", "downloads/latest/"];
+  assert.ok(!uploads.includes("downloads/versions/"));
   let offset = -1;
   for (const key of order) {
     const next = uploads.indexOf(key, offset + 1);
