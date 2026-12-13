@@ -269,6 +269,14 @@ test("execution rejects edited plans, destination changes and newer releases but
   assert.throws(() => validatePlan(plan, release.env), /Newer app tag/);
 });
 
+test("manual app releases have no skipped change-selection job upstream of the build", () => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/app-release.yml", import.meta.url), "utf8");
+  const changes = workflow.match(/^  changes:\r?\n(?:    .*\r?\n)+/m)?.[0];
+  assert.ok(changes, "Expected the release change-selection job");
+  assert.match(changes, /^    uses: \.\/\.github\/workflows\/changes\.yml$/m);
+  assert.doesNotMatch(changes, /^    if:/m, "Skipping changes also skips downstream release jobs");
+});
+
 test("stable release planning emits pinned job outputs and fails immediately for a blocked plan", (t) => {
   const release = createReleaseFixture(t);
   const planFile = path.join(release.directory, "plan.json");
