@@ -42,7 +42,6 @@ const RECOMMEND_MATERIAL_BUTTON: Point = Point::new(0.846, 0.233);
 const MATERIAL_DECIDE_BUTTON: Point = Point::new(0.895, 0.933);
 const MATERIAL_CLEAR_ALL_BUTTON: Point = Point::new(0.9, 0.292);
 const UNIFIED_LOCK_BUTTON: Point = Point::new(0.024, 0.528);
-const SELECT_OBJECT_BUTTON: Point = Point::new(0.024, 0.356);
 const ENHANCE_BUTTON: Point = Point::new(0.896, 0.931);
 const ENHANCE_CONFIRM_BUTTON: Point = Point::new(0.656, 0.819);
 const ENHANCED_MATERIAL_WARNING_SLIDER_FROM: Point = Point::new(0.292, 0.727);
@@ -556,6 +555,15 @@ impl CraftEssenceEnhancementRunner {
                 continue;
             }
             unknown_count = 0;
+
+            if let Some(action) =
+                lock_exit_action(self.strategy_stage, screen, self.target_return_waits)
+            {
+                if !self.handle_lock_exit(action)? {
+                    return Ok(());
+                }
+                continue;
+            }
 
             match screen {
                 Screen::Main {

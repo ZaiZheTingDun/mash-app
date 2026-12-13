@@ -148,7 +148,9 @@ def _infer_item_grid_cells(
     return cells, ref_out, None
 
 
-def _find_item_grid(store: TemplateStore, img: np.ndarray, cmd: dict) -> dict:
+def _find_item_grid(
+    store: TemplateStore, img: np.ndarray, cmd: dict, *, extra_anchor: Optional[dict] = None
+) -> dict:
     """Detect a seven-column inventory grid from a caller-provided row anchor."""
     region = cmd.get("region", ITEM_GRID_DEFAULT_REGION)
     anchor_key = str(cmd.get("anchorTemplateKey", ITEM_GRID_DEFAULT_ANCHOR_TEMPLATE))
@@ -166,6 +168,8 @@ def _find_item_grid(store: TemplateStore, img: np.ndarray, cmd: dict) -> dict:
         gray_threshold,
         reference_width,
     )
+    if extra_anchor is not None:
+        anchors.append(extra_anchor)
     cells, reference_anchor, grid_error = _infer_item_grid_cells(anchors, region, w, h)
     fail_reason = anchor_error or grid_error
     return {

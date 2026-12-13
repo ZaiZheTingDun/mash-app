@@ -811,6 +811,28 @@ def test_read_craft_essence_main_rejects_unknown_cap(cv_session, monkeypatch):
     assert result["levelCap"] is None
 
 
+@pytest.mark.parametrize("width", [1920, 2560])
+def test_current_bomb_base_is_read_under_remove_button(cv_session, width):
+    _load_craft_essence_enhancement_assets(cv_session)
+    img = _ce_enhancement_fixture("cn_selected_bomb_base.png")
+    if width != img.shape[1]:
+        img = cv2.resize(img, (width, width * 9 // 16), interpolation=cv2.INTER_CUBIC)
+
+    result = cv_craft_essence._read_craft_essence_grid(
+        cv_session.ocr_service, cv_session.store, img,
+        {"anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze", "anchorTemplateReferenceWidth": 1920},
+    )
+
+    assert result["found"]
+    assert len(result["cells"]) == 21
+    first, selected, third = result["cells"][:3]
+    assert [(cell["row"], cell["col"]) for cell in result["cells"] if cell["currentTarget"]] == [(0, 1)]
+    assert (selected["level"], selected["levelCap"], selected["limitBreaks"]) == (6, 50, 4)
+    assert selected["rarity"] == 1 and not selected["locked"] and selected["valid"]
+    assert first["level"] == 40 and third["levelCap"] == 10
+    assert (int(selected["artFingerprint"], 16) ^ int(third["artFingerprint"], 16)).bit_count() <= 4
+
+
 def test_read_craft_essence_grid_reads_level_breaks_lock_and_art(cv_session):
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture("inventory_strategy.png")
@@ -846,6 +868,7 @@ def test_read_craft_essence_grid_reads_level_breaks_lock_and_art(cv_session):
         (6, 50, 1, 4),
     ]
     assert [cell["locked"] for cell in result["cells"]] == [True] * 11 + [False] * 10
+    assert not any(cell["currentTarget"] for cell in result["cells"])
     assert min(cell["lockScore"] for cell in result["cells"][:11]) >= 0.70
     assert max(cell["lockScore"] for cell in result["cells"][11:]) <= 0.45
     assert result["cells"][0]["artFingerprint"] == result["cells"][6]["artFingerprint"]
@@ -960,11 +983,15 @@ def test_read_craft_essence_grid_drops_extrapolated_empty_bottom_slots(cv_sessio
 
     assert result["found"] is True
     assert result["diagnostics"]["gridCellCount"] == 21
-    assert result["diagnostics"]["visibleCellCount"] == 15
+    assert result["diagnostics"]["visibleCellCount"] == 16
     assert result["diagnostics"]["invalidCellCount"] == 0
     assert result["diagnostics"]["scrollbarThumbY"] > 0.85
     assert result["diagnostics"]["scrollbarThumbTopY"] > 0.75
-    assert len(result["cells"]) == 15
+    assert len(result["cells"]) == 16
+    selected = result["cells"][-1]
+    assert (selected["row"], selected["col"]) == (2, 1)
+    assert selected["currentTarget"] and selected["locked"]
+    assert (selected["level"], selected["levelCap"]) == (44, 50)
     assert (
         sum(
             cell["level"] == 1 and cell["levelCap"] == 10 and cell["rarity"] == 1 and not cell["locked"]

@@ -85,6 +85,28 @@ def test_friend_inventory_uses_loaded_templates_and_requested_frame():
     assert result["selected"] and not result["clear"]
 
 
+def test_ce_grid_reports_current_target_even_without_neighbouring_bars(tmp_path):
+    frame = cv2.imread(str(SCREENSHOTS / "enhancement/craft_essence/select_ce_with_existing_target.png"))
+    # Keep only the selected, locked 44/50 card. All other slots are empty.
+    frame[484:, :] = 0
+    frame[:, 304:] = 0
+    path = tmp_path / "single_ce.png"
+    assert cv2.imwrite(str(path), frame)
+    *_, result = exchange(
+        {"cmd": "set_server", "server": "CN"},
+        {"cmd": "load_templates", "dir": str(SERVERS / "shared/templates"), "keyPrefix": "shared"},
+        {"cmd": "load_templates", "dir": str(SERVERS / "cn/templates"), "append": True},
+        {
+            "cmd": "read_craft_essence_grid", "imagePath": str(path), "id": 42,
+            "anchorTemplateKey": "enhancement_ce/item_ce_bar_bronze", "anchorTemplateReferenceWidth": 1920,
+        },
+    )
+    assert result["id"] == 42 and result["found"]
+    (target,) = result["cells"]
+    assert target["currentTarget"] and target["locked"]
+    assert (target["level"], target["levelCap"]) == (44, 50)
+
+
 def test_bad_input_and_stream_failures_leave_repl_available():
     invalid, unknown, start, touch, frame, stop, ping = exchange(
         "{",

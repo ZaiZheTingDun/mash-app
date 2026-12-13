@@ -397,6 +397,9 @@ pub struct CraftEssenceGridCell {
     pub level_confidence: f64,
     #[serde(default)]
     pub art_fingerprint: String,
+    /// The active enhancement target (卸除), distinct from a same-name material.
+    #[serde(default)]
+    pub current_target: bool,
     #[serde(default)]
     pub same_as_target: bool,
     #[serde(default)]

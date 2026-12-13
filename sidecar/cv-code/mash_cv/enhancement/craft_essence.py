@@ -8,6 +8,7 @@ from mash_cv.core.geometry import _clamp_norm_rect, _slot_to_pixels
 from mash_cv.core.templates import TemplateStore
 from mash_cv.core.text import _ocr_region
 from mash_cv.enhancement.grid import (
+    CE_GRID_ANCHOR_TEMPLATE,
     ITEM_GRID_ANCHOR_OFFSET_X,
     ITEM_GRID_ANCHOR_OFFSET_Y,
     ITEM_GRID_DEFAULT_REGION,
@@ -16,6 +17,7 @@ from mash_cv.enhancement.grid import (
 from mash_cv.ocr.service import OcrService
 
 CE_GRID_LOCK_TEMPLATE = "shared/enhancement_ce/icon_ce_locked"
+CE_REMOVE_TARGET_TEMPLATE = "enhancement_ce/button_ce_remove_target"
 
 
 CE_GRID_LOCK_TEMPLATE_REFERENCE_WIDTH = 1920.0
@@ -397,6 +399,19 @@ def _ce_same_target_marker_text(grid_ocr: dict, cell_region: dict) -> tuple[str,
     return best_text, best_confidence
 
 
+def _ce_current_target_anchor(store: TemplateStore, img: np.ndarray, region: dict) -> Optional[dict]:
+    # The single 卸除 button covers the selected CE's bronze bar. Keep the
+    # ordinary grid geometry even if it is the only card left in the list.
+    match = store.match_template_region(
+        img, store.get_template(CE_REMOVE_TARGET_TEMPLATE), region, 0.88,
+        template_key=CE_REMOVE_TARGET_TEMPLATE, template_reference_width=1920,
+    )
+    if not match["found"]:
+        return None
+    # Button centre (198, 447) and bar origin (115, 458) in the 1920x1080 reference.
+    return {"x": match["x"] - 83 / 1920, "y": match["y"] + 11 / 1080}
+
+
 def _ce_cell_has_anchor(cell: dict, anchors: list[dict]) -> bool:
     region = cell["region"]
     expected_x = float(region["x"]) + ITEM_GRID_ANCHOR_OFFSET_X
@@ -459,9 +474,12 @@ def _read_craft_essence_grid(
 ) -> dict:
     """Read safety-critical metadata for each visible CE inventory cell."""
 
-    grid = _find_item_grid(store, img, cmd)
-    anchors = list(grid.get("anchors", []))
     list_region = cmd.get("region", ITEM_GRID_DEFAULT_REGION)
+    current = None
+    if cmd.get("anchorTemplateKey") == CE_GRID_ANCHOR_TEMPLATE:
+        current = _ce_current_target_anchor(store, img, list_region)
+    grid = _find_item_grid(store, img, cmd, extra_anchor=current)
+    anchors = list(grid.get("anchors", []))
     cells = [
         cell
         for cell in grid.get("gridCells", [])
@@ -548,6 +566,7 @@ def _read_craft_essence_grid(
                 "rarity": rarity,
                 "limitBreaks": limit_breaks,
                 "locked": bool(lock_score >= CE_GRID_LOCK_THRESHOLD),
+                "currentTarget": current is not None and _ce_cell_has_anchor(cell, [current]),
                 "lockScore": lock_score,
                 "levelText": level_text,
                 "levelConfidence": level_confidence,

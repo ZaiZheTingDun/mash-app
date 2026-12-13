@@ -10,10 +10,7 @@ impl CraftEssenceEnhancementRunner {
         if self.target_tapped {
             self.target_return_waits += 1;
             if self.target_return_waits >= 6 {
-                self.fail(
-                    "CraftEssenceSelect",
-                    "点击第一张概念礼装后未返回强化页面".into(),
-                );
+                self.fail("CraftEssenceSelect", "选择目标礼装后未返回强化页面".into());
                 return Ok(false);
             }
             thread::sleep(Duration::from_millis(700));
@@ -194,18 +191,12 @@ impl CraftEssenceEnhancementRunner {
         let candidate = match self.strategy_stage {
             StrategyStage::SelectBomb => choose_incomplete_bomb(&grid.cells),
             StrategyStage::SelectBombBase => choose_bomb_base(&grid.cells),
-            StrategyStage::FindBombBaseToLock => grid.cells.iter().find(|cell| {
-                cell.valid
-                    && !cell.locked
-                    && cell.rarity == Some(1)
-                    && cell.level_cap == Some(50)
-                    && cell.limit_breaks == Some(4)
-                    && same_art_fingerprint(&cell.art_fingerprint, &self.current_bomb_fingerprint)
-            }),
-            StrategyStage::ExitBombBaseLockMode => grid.cells.iter().find(|cell| {
-                is_incomplete_locked_bomb(cell)
-                    && same_art_fingerprint(&cell.art_fingerprint, &self.current_bomb_fingerprint)
-            }),
+            StrategyStage::FindBombBaseToLock => {
+                find_new_bomb_base(&grid.cells, &self.current_bomb_fingerprint, false)
+            }
+            StrategyStage::RecheckLockedBombBase => {
+                find_new_bomb_base(&grid.cells, &self.current_bomb_fingerprint, true)
+            }
             StrategyStage::SelectPacketBase => choose_packet_base(&grid.cells),
             StrategyStage::SelectBombForTransfer => grid
                 .cells
@@ -296,7 +287,7 @@ impl CraftEssenceEnhancementRunner {
                         StrategyStage::FindBombBaseToLock => {
                             "无法重新找到刚制作的未锁定 1 星满破底卡".into()
                         }
-                        StrategyStage::ExitBombBaseLockMode => {
+                        StrategyStage::RecheckLockedBombBase => {
                             "退出锁定模式后未确认刚制作的底卡已上锁".into()
                         }
                         StrategyStage::SelectBombForTransfer | StrategyStage::InspectBomb => {
@@ -315,10 +306,6 @@ impl CraftEssenceEnhancementRunner {
             return Ok(true);
         };
 
-        let point = Point::new(
-            candidate.region.x + candidate.region.w / 2.0,
-            candidate.region.y + candidate.region.h / 2.0,
-        );
         match self.strategy_stage {
             StrategyStage::SelectBomb => {
                 self.current_bomb_fingerprint = candidate.art_fingerprint.clone();
@@ -349,7 +336,11 @@ impl CraftEssenceEnhancementRunner {
             StrategyStage::FindBombBaseToLock => {
                 self.lock_candidate_row = Some(candidate.row);
                 self.lock_candidate_col = Some(candidate.col);
-                self.lock_candidate_point = Some(point);
+                // Lock mode needs the card centre even when it is already selected.
+                self.lock_candidate_point = Some(Point::new(
+                    candidate.region.x + candidate.region.w / 2.0,
+                    candidate.region.y + candidate.region.h / 2.0,
+                ));
                 self.strategy_stage = StrategyStage::LockBombBaseActive;
                 self.target_return_waits = 0;
                 self.emit(
@@ -362,7 +353,7 @@ impl CraftEssenceEnhancementRunner {
                 thread::sleep(Duration::from_millis(700));
                 return Ok(true);
             }
-            StrategyStage::ExitBombBaseLockMode => {
+            StrategyStage::RecheckLockedBombBase => {
                 self.current_bomb_level = candidate.level.unwrap_or(0);
                 self.enter_bomb_enhancement_strategy();
                 self.emit(
@@ -389,8 +380,9 @@ impl CraftEssenceEnhancementRunner {
             _ => unreachable!(),
         }
         self.target_scrolls = 0;
-        if self.tap_at("CraftEssenceSelect", point) {
+        if self.tap_at("CraftEssenceSelect", target_selection_point(candidate)) {
             self.target_tapped = true;
+            self.target_return_waits = 0;
             thread::sleep(Duration::from_millis(900));
             return Ok(true);
         }

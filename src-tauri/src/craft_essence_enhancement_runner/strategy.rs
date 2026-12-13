@@ -10,7 +10,7 @@ impl CraftEssenceEnhancementRunner {
                 self.open_target_select("准备制作 1 破 1 星经验包")
             }
             StrategyStage::FindBombBaseToLock => {
-                self.open_target_select("重新找到刚制作的 1 星满破底卡并安全上锁")
+                self.open_target_select("查找刚制作的 1 星满破底卡，准备上锁")
             }
             StrategyStage::SelectBombForTransfer => {
                 self.open_target_select("经验包制作完成，重新选择丸子")
@@ -139,6 +139,7 @@ impl CraftEssenceEnhancementRunner {
             StrategyStage::LockBombBaseActive
             | StrategyStage::VerifyBombBaseLock
             | StrategyStage::ExitBombBaseLockMode
+            | StrategyStage::RecheckLockedBombBase
             | StrategyStage::QpEfficientComplete => false,
         })
     }
@@ -353,6 +354,49 @@ impl CraftEssenceEnhancementRunner {
         self.materials = MaterialSelection::new(remaining);
     }
 
+    pub(super) fn handle_lock_exit(&mut self, action: LockExitAction) -> AutomationResult<bool> {
+        match action {
+            LockExitAction::Wait => {
+                self.target_return_waits += 1;
+                thread::sleep(Duration::from_millis(450));
+            }
+            LockExitAction::Reopen { target_selected } => {
+                self.emit(
+                    "CraftEssenceEnhancement",
+                    "重新打开目标列表，复核新底卡锁定状态",
+                );
+                let opened = if target_selected {
+                    self.tap_at("CraftEssenceEnhancement", TARGET_RESELECT_BUTTON)
+                } else {
+                    self.tap_probe_or_point(
+                        "CraftEssenceEnhancement",
+                        "element_enhancement_new",
+                        TARGET_SELECT_BUTTON,
+                    )?
+                };
+                if !opened {
+                    return Ok(false);
+                }
+                if self.strategy_stage == StrategyStage::ExitBombBaseLockMode {
+                    self.target_return_waits = 0;
+                } else {
+                    self.target_return_waits += 1;
+                }
+                self.strategy_stage = StrategyStage::RecheckLockedBombBase;
+                thread::sleep(Duration::from_millis(850));
+            }
+            LockExitAction::Stop => {
+                self.fail(
+                    "CraftEssenceLockMode",
+                    "新底卡已上锁，但未能返回并重新打开目标列表。请回到概念礼装强化主页后重试"
+                        .into(),
+                );
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn handle_craft_essence_lock_mode(&mut self) -> AutomationResult<bool> {
         Ok(match self.strategy_stage {
             StrategyStage::LockBombBaseActive => {
@@ -403,26 +447,20 @@ impl CraftEssenceEnhancementRunner {
                     );
                     return Ok(false);
                 }
-                let candidate = grid.cells.iter().find(|cell| {
-                    Some(cell.row) == self.lock_candidate_row
-                        && Some(cell.col) == self.lock_candidate_col
-                });
-                if candidate.is_some_and(|cell| {
-                    is_verified_locked_bomb_base(
-                        cell,
-                        self.lock_candidate_row,
-                        self.lock_candidate_col,
-                    )
-                }) {
+                if let Some(close) = verified_lock_close_button(
+                    &grid.cells,
+                    self.lock_candidate_row,
+                    self.lock_candidate_col,
+                ) {
                     self.emit(
                         "CraftEssenceLockMode",
-                        "已确认新满破底卡出现锁图标，切回选择对象模式",
+                        "已确认新满破底卡上锁，关闭列表返回强化主页",
                     );
-                    if !self.tap_at("CraftEssenceLockMode", SELECT_OBJECT_BUTTON) {
+                    if !self.tap_at("CraftEssenceLockMode", close) {
                         return Ok(false);
                     }
                     self.strategy_stage = StrategyStage::ExitBombBaseLockMode;
-                    self.target_return_waits = 0;
+                    self.reset_target_selection();
                     thread::sleep(Duration::from_millis(700));
                     return Ok(true);
                 }

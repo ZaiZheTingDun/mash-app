@@ -24,6 +24,7 @@ pub(super) enum StrategyStage {
     LockBombBaseActive,
     VerifyBombBaseLock,
     ExitBombBaseLockMode,
+    RecheckLockedBombBase,
     SelectPacketBase,
     PacketSelected,
     PacketAutoFeedPending,
@@ -101,6 +102,44 @@ pub(super) fn exhausted_bomb_search(
         }
         _ => BombSearchAction::Other,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LockExitAction {
+    Wait,
+    Reopen { target_selected: bool },
+    Stop,
+}
+
+// The device's game sidebar can intercept the left "select" tab. After closing
+// the list, require a main-screen frame before accepting any target grid.
+pub(super) fn lock_exit_action(
+    stage: StrategyStage,
+    screen: Screen,
+    waits: u8,
+) -> Option<LockExitAction> {
+    const RETRY_OPEN_AFTER: u8 = 3;
+    const MAX_WAITS: u8 = 5;
+    use StrategyStage::{ExitBombBaseLockMode, RecheckLockedBombBase};
+    match (stage, screen) {
+        (
+            ExitBombBaseLockMode | RecheckLockedBombBase,
+            Screen::Main {
+                target_selected, ..
+            },
+        ) => {
+            if stage == ExitBombBaseLockMode || waits == RETRY_OPEN_AFTER {
+                return Some(LockExitAction::Reopen { target_selected });
+            }
+        }
+        (ExitBombBaseLockMode, _) => {}
+        _ => return None,
+    }
+    Some(if waits >= MAX_WAITS {
+        LockExitAction::Stop
+    } else {
+        LockExitAction::Wait
+    })
 }
 
 pub(super) fn fast_cleanup_close_button(screen: Screen) -> Option<super::Point> {
@@ -345,6 +384,7 @@ pub(super) fn is_complete_locked_bomb(cell: &CraftEssenceGridCell) -> bool {
 
 pub(super) fn is_raw_food(cell: &CraftEssenceGridCell) -> bool {
     cell.valid
+        && !cell.current_target
         && !cell.locked
         && cell.level == Some(1)
         && matches!(
@@ -355,6 +395,7 @@ pub(super) fn is_raw_food(cell: &CraftEssenceGridCell) -> bool {
 
 pub(super) fn is_packet(cell: &CraftEssenceGridCell) -> bool {
     cell.valid
+        && !cell.current_target
         && !cell.locked
         && cell.rarity == Some(1)
         && matches!(
@@ -464,6 +505,51 @@ pub(super) fn choose_bomb_base(cells: &[CraftEssenceGridCell]) -> Option<&CraftE
                 .count()
                 >= 5
     })
+}
+
+pub(super) fn find_new_bomb_base<'a>(
+    cells: &'a [CraftEssenceGridCell],
+    fingerprint: &str,
+    locked: bool,
+) -> Option<&'a CraftEssenceGridCell> {
+    // When the game identifies its current target, never substitute a similar copy.
+    let current = cells.iter().find(|cell| cell.current_target);
+    let matches = |cell: &&CraftEssenceGridCell| {
+        cell.valid
+            && cell.locked == locked
+            && cell.rarity == Some(1)
+            && cell.level_cap == Some(50)
+            && cell.limit_breaks == Some(4)
+            && cell.level.is_some_and(|level| level < 50)
+            && same_art_fingerprint(&cell.art_fingerprint, fingerprint)
+    };
+    if current.is_some() {
+        current.filter(matches)
+    } else {
+        cells.iter().find(matches)
+    }
+}
+
+pub(super) fn target_selection_point(cell: &CraftEssenceGridCell) -> super::Point {
+    if cell.current_target {
+        super::TARGET_LIST_CLOSE_BUTTON
+    } else {
+        super::Point::new(
+            cell.region.x + cell.region.w / 2.0,
+            cell.region.y + cell.region.h / 2.0,
+        )
+    }
+}
+
+pub(super) fn verified_lock_close_button(
+    cells: &[CraftEssenceGridCell],
+    expected_row: Option<u32>,
+    expected_col: Option<u32>,
+) -> Option<super::Point> {
+    cells
+        .iter()
+        .any(|cell| is_verified_locked_bomb_base(cell, expected_row, expected_col))
+        .then_some(super::TARGET_LIST_CLOSE_BUTTON)
 }
 
 pub(super) fn is_verified_locked_bomb_base(
