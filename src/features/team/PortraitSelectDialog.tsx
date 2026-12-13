@@ -1,5 +1,6 @@
+import { Dialog } from "../../components/common/MashDialog";
 import { useEffect, useRef, useState } from "react";
-import { Button, Dialog, Flex, Text, Spinner } from "@radix-ui/themes";
+import { Button, Flex, Text, Spinner } from "@radix-ui/themes";
 import { invoke, convertFileSrc } from "../../tauri";
 
 export interface PortraitOption {
@@ -159,7 +160,7 @@ export function PortraitSelectDialog({
           )}
         </div>
 
-        <Flex gap="3" justify="end" mt="4">
+        <Dialog.Actions mt="4">
           <Dialog.Close>
             <Button variant="soft" color="gray">
               取消
@@ -172,7 +173,7 @@ export function PortraitSelectDialog({
             {saving ? <Spinner size="1" /> : null}
             确认
           </Button>
-        </Flex>
+        </Dialog.Actions>
       </Dialog.Content>
     </Dialog.Root>
   );

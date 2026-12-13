@@ -6,6 +6,31 @@ import { expect, it, vi } from "vitest";
 import { CommandCodeSelect } from "../CommandCodeSelect";
 import { CommandCodeCatalogRevision } from "../commandCodeCatalogRevision";
 
+it("identifies an empty rule slot on focus and opens the picker from the keyboard", async () => {
+  const user = userEvent.setup();
+  render(<CommandCodeSelect compact onChange={vi.fn()} />);
+  const trigger = screen.getByRole("button", { name: "选择纹章" });
+  await user.tab();
+  expect(trigger).toHaveFocus();
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("选择纹章");
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("dialog", { name: "选择纹章" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(trigger).toHaveFocus();
+});
+
+it("shows the selected code name on a compact trigger even without artwork", async () => {
+  vi.mocked(invoke).mockResolvedValue({ status: "ready", entries: [
+    { id: 101, collectionNo: 1, name: "纹章：人类" },
+  ] });
+  const user = userEvent.setup();
+  render(<CommandCodeSelect compact value={101} onChange={vi.fn()} />);
+  const trigger = await screen.findByRole("button", { name: "更换纹章，纹章：人类" });
+  await user.hover(trigger);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("纹章：人类");
+});
+
 it("refreshes regional names and retains the saved id when the catalog is unavailable", async () => {
   const mock = vi.mocked(invoke);
   const onChange = vi.fn();
@@ -33,7 +58,8 @@ it("searches by number and name, shows the icon, and selects the matching entry"
   ] });
   const user = userEvent.setup();
   const onChange = vi.fn();
-  render(<CommandCodeSelect onChange={onChange} />);
+  const { container } = render(<CommandCodeSelect onChange={onChange} />);
+  expect(container).toHaveTextContent(/^选择纹章$/);
   await user.click(screen.getByRole("button", { name: "选择纹章" }));
   const search = screen.getByRole("textbox", { name: "搜索纹章" });
   await user.type(search, "012");

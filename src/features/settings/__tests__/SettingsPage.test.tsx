@@ -662,7 +662,7 @@ describe("SettingsPage", () => {
 
     const appearance = screen.getByRole("region", { name: "外观" });
     expect(within(appearance).getAllByRole("combobox").map((control) => control.getAttribute("aria-label")))
-      .toEqual(["主题", "技能设置", "御主性别"]);
+      .toEqual(["主题", "字号", "技能设置", "御主性别"]);
     const runtime = screen.getByRole("region", { name: "运行" });
     expect(within(runtime).getByRole("combobox", { name: "触控方式" })).toBeInTheDocument();
     expect(within(runtime).getByRole("combobox", { name: "自动展开" })).toBeInTheDocument();

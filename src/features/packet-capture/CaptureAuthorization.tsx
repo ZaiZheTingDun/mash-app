@@ -1,4 +1,5 @@
-import { Button, Dialog, Flex, Text, TextField } from "@radix-ui/themes";
+import { Dialog } from "../../components/common/MashDialog";
+import { Button, Flex, Text, TextField } from "@radix-ui/themes";
 import { useState } from "react";
 import type { CaptureAuthorizationPrompt } from "../../types/packetCapture";
 
@@ -29,10 +30,10 @@ export function CaptureAuthorization({ prompt, submit, open, onOpenChange }: {
         <Flex direction="column" gap="3">
           <TextField.Root type="password" aria-label="Reqable API key" autoComplete="off" value={draft} disabled={pending || !prompt.acceptingInput} onChange={event => setDraft(event.target.value)} />
           {error && <Text size="2" color="red" role="alert">{error}</Text>}
-          <Flex gap="3" justify="end">
+          <Dialog.Actions>
             <Dialog.Close><Button type="button" variant="soft" color="gray">关闭</Button></Dialog.Close>
             <Button type="submit" size="2" disabled={pending || !prompt.acceptingInput || !draft.trim()}>验证并继续</Button>
-          </Flex>
+          </Dialog.Actions>
         </Flex>
       </form>
     </Dialog.Content>

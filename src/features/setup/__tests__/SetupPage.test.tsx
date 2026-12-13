@@ -236,7 +236,6 @@ describe("SetupPage", () => {
   });
 
   it("disables management exit while a resource download is running", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(invoke).mockImplementation((cmd: string) => {
       if (cmd === "get_runtime_status") return Promise.resolve(runtimeStatus(true));
       if (cmd === "get_asset_bundle_status") return Promise.resolve(assetStatus(true));
@@ -252,14 +251,13 @@ describe("SetupPage", () => {
     const assetSection = screen.getByText("素材包").closest(".setup-requirement");
     expect(assetSection).not.toBeNull();
     await user.click(within(assetSection as HTMLElement).getByRole("button", { name: "重新下载" }));
+    await user.click(screen.getByRole("button", { name: "确认重新下载" }));
 
     expect(done).toBeDisabled();
     expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
-    confirmSpy.mockRestore();
   });
 
   it.each(["setup", "settings"])("requires confirmation to repair assets in %s", async (layout) => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
     let status = recoveryStatus();
     vi.mocked(invoke).mockImplementation(async (cmd) => {
       if (cmd === "get_runtime_status") return runtimeStatus(true);
@@ -271,30 +269,27 @@ describe("SetupPage", () => {
       return null;
     });
 
-    try {
-      const user = userEvent.setup();
-      renderWithTheme(
-        <ResourceManagementPanel
-          mode={layout === "setup" ? "setup" : "manage"}
-          embedded={layout === "settings"}
-        />
-      );
-      await screen.findByText("素材恢复未完成，请重新安装完整素材包");
-      const section = layout === "settings"
-        ? screen.getByRole("region", { name: "素材包" })
-        : screen.getByText("素材包").closest<HTMLElement>(".setup-requirement")!;
-      const retry = within(section).getByRole("button", { name: "重新下载" });
-      await user.click(retry);
-      expect(confirm).toHaveBeenCalledWith(expect.stringContaining("覆盖本地从者和礼装素材"));
-      expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "download_asset_bundles")).toBe(false);
-      await user.click(retry);
-      expect(confirm).toHaveBeenCalledTimes(2);
-      expect(invoke).toHaveBeenCalledWith("download_asset_bundles", { forceBase: true });
-      expect(await screen.findByText("重新下载完成：素材包 v2")).toBeInTheDocument();
-      expect(screen.queryByText("素材恢复未完成，请重新安装完整素材包")).not.toBeInTheDocument();
-    } finally {
-      confirm.mockRestore();
-    }
+    const user = userEvent.setup();
+    renderWithTheme(
+      <ResourceManagementPanel
+        mode={layout === "setup" ? "setup" : "manage"}
+        embedded={layout === "settings"}
+      />
+    );
+    await screen.findByText("素材恢复未完成，请重新安装完整素材包");
+    const section = layout === "settings"
+      ? screen.getByRole("region", { name: "素材包" })
+      : screen.getByText("素材包").closest<HTMLElement>(".setup-requirement")!;
+    const retry = within(section).getByRole("button", { name: "重新下载" });
+    await user.click(retry);
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("覆盖本地从者和礼装素材");
+    await user.keyboard("{Escape}");
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "download_asset_bundles")).toBe(false);
+    await user.click(retry);
+    await user.click(screen.getByRole("button", { name: "确认重新下载" }));
+    expect(invoke).toHaveBeenCalledWith("download_asset_bundles", { forceBase: true });
+    expect(await screen.findByText("重新下载完成：素材包 v2")).toBeInTheDocument();
+    expect(screen.queryByText("素材恢复未完成，请重新安装完整素材包")).not.toBeInTheDocument();
   });
 
   it.each([
@@ -350,7 +345,6 @@ describe("SetupPage", () => {
   });
 
   it("keeps the failed reinstall details across a shared update and a runtime check failure", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const notify = observeSharedUpdates();
     let status = assetStatus(true);
     vi.mocked(invoke).mockImplementation(async (cmd) => {
@@ -362,24 +356,21 @@ describe("SetupPage", () => {
       }
       return null;
     });
-    try {
-      const user = userEvent.setup();
-      renderWithTheme(<ResourceManagementPanel mode="manage" embedded />);
-      const assets = within(screen.getByRole("region", { name: "素材包" }));
-      await assets.findByText("已安装 · v2");
-      await user.click(assets.getByRole("button", { name: "重新下载" }));
-      expect(invoke).toHaveBeenCalledWith("download_asset_bundles", { forceBase: true });
-      expect(await assets.findByText("需要重新安装")).toBeInTheDocument();
-      expect(screen.getByText("检查失败：运行时检查中断")).toBeInTheDocument();
+    const user = userEvent.setup();
+    renderWithTheme(<ResourceManagementPanel mode="manage" embedded />);
+    const assets = within(screen.getByRole("region", { name: "素材包" }));
+    await assets.findByText("已安装 · v2");
+    await user.click(assets.getByRole("button", { name: "重新下载" }));
+    await user.click(screen.getByRole("button", { name: "确认重新下载" }));
+    expect(invoke).toHaveBeenCalledWith("download_asset_bundles", { forceBase: true });
+    expect(await assets.findByText("需要重新安装")).toBeInTheDocument();
+    expect(screen.getByText("检查失败：运行时检查中断")).toBeInTheDocument();
 
-      status = assetStatus(true);
-      await act(async () => notify());
-      expect(await assets.findByText("已安装 · v2")).toBeInTheDocument();
-      expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "get_runtime_status")).toHaveLength(1);
-      expect(assets.getByText(/下载失败：.*备份位置：\/tmp\/assets-backup/)).toBeInTheDocument();
-    } finally {
-      confirm.mockRestore();
-    }
+    status = assetStatus(true);
+    await act(async () => notify());
+    expect(await assets.findByText("已安装 · v2")).toBeInTheDocument();
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "get_runtime_status")).toHaveLength(1);
+    expect(assets.getByText(/下载失败：.*备份位置：\/tmp\/assets-backup/)).toBeInTheDocument();
   });
 
   it("refreshes a mounted panel on another account's update and ignores outdated readiness", async () => {

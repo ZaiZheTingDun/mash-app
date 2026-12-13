@@ -14,7 +14,7 @@ export const AddRowTrigger = forwardRef<HTMLButtonElement, AddRowTriggerProps>(f
   children,
   leading,
   transparentIconBackground = false,
-  iconSize = 48,
+  iconSize,
   className,
   type = "button",
   ...buttonProps

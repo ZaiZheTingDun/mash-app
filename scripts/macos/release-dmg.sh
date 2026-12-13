@@ -3,9 +3,7 @@ set -euo pipefail
 
 AWS_PROFILE="${AWS_PROFILE:-mash}"
 R2_PREFIX="${R2_PREFIX:-mash}"
-LONG_CACHE_CONTROL="${LONG_CACHE_CONTROL:-public, max-age=31536000, immutable}"
 LATEST_CACHE_CONTROL="${LATEST_CACHE_CONTROL:-no-cache}"
-RETAIN_VERSIONED_DMG_COUNT="${RETAIN_VERSIONED_DMG_COUNT:-3}"
 
 usage() {
   cat <<'EOF'
@@ -13,7 +11,7 @@ Usage:
   R2_ENDPOINT=... R2_BUCKET=... RELEASE_BASE_URL=... scripts/macos/release-dmg.sh
 
 Builds the macOS DMG installer and publishes it to R2:
-  mash/downloads/versions/Mash_<version>_<arch>.dmg
+  mash/releases/versions/v<version>/darwin-<target-arch>/Mash_<version>_<arch>.dmg
   mash/downloads/latest/Mash_<arch>.dmg
 
 Required environment:
@@ -24,8 +22,6 @@ Required environment:
 Optional environment:
   AWS_PROFILE       AWS CLI profile to use (default: mash; set to empty to use AWS env credentials)
   R2_PREFIX         Object key prefix (default: mash)
-  RETAIN_VERSIONED_DMG_COUNT
-                    Number of versioned DMG files to keep per arch (default: 3)
 
 The app version is read from src-tauri/tauri.conf.json.
 EOF
@@ -48,22 +44,6 @@ aws_s3_cp() {
   fi
 }
 
-aws_s3_ls() {
-  if [[ -n "${AWS_PROFILE:-}" ]]; then
-    aws s3 ls "$@" --profile "$AWS_PROFILE" --endpoint-url "$R2_ENDPOINT"
-  else
-    aws s3 ls "$@" --endpoint-url "$R2_ENDPOINT"
-  fi
-}
-
-aws_s3_rm() {
-  if [[ -n "${AWS_PROFILE:-}" ]]; then
-    aws s3 rm "$@" --profile "$AWS_PROFILE" --endpoint-url "$R2_ENDPOINT"
-  else
-    aws s3 rm "$@" --endpoint-url "$R2_ENDPOINT"
-  fi
-}
-
 file_size_bytes() {
   if stat -f%z "$1" >/dev/null 2>&1; then
     stat -f%z "$1"
@@ -77,7 +57,6 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   exit 0
 fi
 [[ $# -eq 0 ]] || fail "release-dmg.sh does not accept positional arguments; app version is read from src-tauri/tauri.conf.json"
-[[ "$RETAIN_VERSIONED_DMG_COUNT" =~ ^[0-9]+$ ]] || fail "RETAIN_VERSIONED_DMG_COUNT must be a non-negative integer"
 
 [[ -n "${R2_ENDPOINT:-}" ]] || fail "R2_ENDPOINT is required"
 [[ -n "${R2_BUCKET:-}" ]] || fail "R2_BUCKET is required"
@@ -158,8 +137,9 @@ fi
 R2_PREFIX="${R2_PREFIX#/}"
 R2_PREFIX="${R2_PREFIX%/}"
 RELEASE_BASE_URL="${RELEASE_BASE_URL%/}"
-VERSIONS_PREFIX="$R2_PREFIX/downloads/versions"
-VERSION_KEY="$VERSIONS_PREFIX/$DMG_NAME"
+TARGET_ARCH="$DMG_ARCH"
+[[ "$TARGET_ARCH" != x64 ]] || TARGET_ARCH=x86_64
+VERSION_KEY="$R2_PREFIX/releases/versions/v$VERSION/darwin-$TARGET_ARCH/$DMG_NAME"
 LATEST_KEY="$R2_PREFIX/downloads/latest/$LATEST_NAME"
 VERSION_URL="$RELEASE_BASE_URL/$VERSION_KEY"
 LATEST_URL="$RELEASE_BASE_URL/$LATEST_KEY"
@@ -172,9 +152,13 @@ echo "  size:   $SIZE_BYTES bytes"
 echo "  sha256: $SHA256"
 echo "  target: s3://$R2_BUCKET/$VERSION_KEY"
 echo "  url:    $VERSION_URL"
-aws_s3_cp "$DMG_FILE" "s3://$R2_BUCKET/$VERSION_KEY" \
-  --cache-control "$LONG_CACHE_CONTROL" \
-  --content-type "application/x-apple-diskimage"
+AWS_PROFILE="$AWS_PROFILE" node --input-type=module - "$DMG_FILE" "$VERSION_KEY" <<'NODE'
+import { createR2Client } from "./scripts/shared/app-release/common.mjs";
+import { publishImmutable } from "./scripts/shared/release-artifacts.mjs";
+
+const [, , file, key] = process.argv;
+await publishImmutable(file, key, { aws: createR2Client() });
+NODE
 
 echo "Publishing latest DMG"
 echo "  target: s3://$R2_BUCKET/$LATEST_KEY"
@@ -187,35 +171,6 @@ echo "Validating public DMG URLs"
 curl --fail --location --silent --show-error --head "$VERSION_URL" >/dev/null
 curl --fail --location --silent --show-error --head "$LATEST_URL" >/dev/null
 
-echo "Pruning versioned DMG files for $DMG_ARCH"
-PRUNED_COUNT=0
-SEEN_COUNT=0
-while IFS=$'\t' read -r _timestamp object_name; do
-  [[ -n "${object_name:-}" ]] || continue
-  SEEN_COUNT="$((SEEN_COUNT + 1))"
-  if [[ "$SEEN_COUNT" -le "$RETAIN_VERSIONED_DMG_COUNT" ]]; then
-    continue
-  fi
-  old_key="$VERSIONS_PREFIX/$object_name"
-  echo "  deleting s3://$R2_BUCKET/$old_key"
-  aws_s3_rm "s3://$R2_BUCKET/$old_key"
-  PRUNED_COUNT="$((PRUNED_COUNT + 1))"
-done < <(
-  aws_s3_ls "s3://$R2_BUCKET/$VERSIONS_PREFIX/" \
-    | awk -v product="$PRODUCT_NAME" -v arch="$DMG_ARCH" '
-        $1 ~ /^[0-9][0-9][0-9][0-9]-/ && $2 ~ /^[0-9][0-9]:/ {
-          name = $4
-          prefix = product "_"
-          suffix = "_" arch ".dmg"
-          if (index(name, prefix) == 1 && substr(name, length(name) - length(suffix) + 1) == suffix) {
-            print $1 "T" $2 "\t" name
-          }
-        }
-      ' \
-    | sort -r
-)
-
 echo "Published DMG installer"
 echo "  versioned: $VERSION_URL"
 echo "  latest:    $LATEST_URL"
-echo "  pruned:    $PRUNED_COUNT old versioned DMG file(s)"

@@ -34,8 +34,8 @@ env:
   AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
 
 jobs:
+  # A skipped ancestor also skips the build after a successful manual release plan.
   changes:
-    if: github.event_name == 'push'
     uses: ./.github/workflows/changes.yml
 
   plan:

@@ -1,0 +1,68 @@
+/* A single accent palette, independent of the appearance preference. */
+:root[data-color-theme="blue"],
+:root[data-color-theme="blue"] .radix-themes {
+  --mash-accent-rgb: var(--mash-base-blue-rgb);
+  --mash-color-accent-default: rgb(var(--mash-base-blue-rgb));
+  --mash-color-accent-hover: #066FCE;
+  --mash-color-accent-pressed: #075BAB;
+  --mash-color-accent-foreground: #075BAB;
+  --mash-color-accent-label: #075BAB;
+}
+
+:root[data-color-theme="violet"],
+:root[data-color-theme="violet"] .radix-themes {
+  --mash-accent-rgb: 120 82 199;
+  --mash-color-accent-default: #7852C7;
+  --mash-color-accent-hover: #6843B6;
+  --mash-color-accent-pressed: #58369E;
+  --mash-color-accent-foreground: #6843B6;
+  --mash-color-accent-label: #6843B6;
+}
+
+:root[data-color-theme="gold"],
+:root[data-color-theme="gold"] .radix-themes {
+  --mash-accent-rgb: 135 100 35;
+  --mash-color-accent-default: #876423;
+  --mash-color-accent-hover: #77551C;
+  --mash-color-accent-pressed: #654717;
+  --mash-color-accent-foreground: #77551C;
+  --mash-color-accent-label: #77551C;
+}
+
+:root[data-theme="dark"][data-color-theme="blue"],
+:root[data-color-theme="blue"] .radix-themes:is(.dark, .dark-theme) {
+  --mash-accent-rgb: var(--mash-base-blue-rgb);
+  --mash-color-accent-default: rgb(var(--mash-base-blue-rgb));
+  --mash-color-accent-hover: #2088F2;
+  --mash-color-accent-pressed: #2B8ADF;
+}
+
+:root[data-theme="dark"][data-color-theme="violet"],
+:root[data-color-theme="violet"] .radix-themes:is(.dark, .dark-theme) {
+  --mash-accent-rgb: 167 139 250;
+  --mash-color-accent-default: #A78BFA;
+  --mash-color-accent-hover: #BEA7FF;
+  --mash-color-accent-pressed: #8F6AE6;
+}
+
+:root[data-theme="dark"][data-color-theme="gold"],
+:root[data-color-theme="gold"] .radix-themes:is(.dark, .dark-theme) {
+  --mash-accent-rgb: 214 177 111;
+  --mash-color-accent-default: #D6B16F;
+  --mash-color-accent-hover: #E8C98E;
+  --mash-color-accent-pressed: #B48A49;
+  --mash-color-grid-minor: rgb(var(--mash-accent-rgb) / .03);
+  --mash-color-grid-major: rgb(var(--mash-accent-rgb) / .06);
+  --mash-color-geometry-background: rgb(var(--mash-accent-rgb) / .05);
+}
+
+:root[data-theme="dark"],
+.radix-themes:is(.dark, .dark-theme) {
+  --mash-color-accent-foreground: var(--mash-color-accent-default);
+  --mash-color-accent-label: var(--mash-color-text-muted);
+}
+
+:root[data-color-theme] .radix-themes:is(.dark, .dark-theme) {
+  --mash-color-accent-foreground: var(--mash-color-accent-default);
+  --mash-color-accent-label: var(--mash-color-text-muted);
+}

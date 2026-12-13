@@ -146,6 +146,10 @@ vi.mock("@tauri-apps/api/core", () => ({
         return "violet";
       case "set_app_color_theme":
         return args?.value ?? "violet";
+      case "get_app_font_scale":
+        return 100;
+      case "set_app_font_scale":
+        return args?.value;
       case "get_mystic_code_gender":
         return "female";
       case "set_mystic_code_gender":

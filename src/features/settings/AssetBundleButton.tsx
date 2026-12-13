@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Spinner, Text } from "@radix-ui/themes";
 import { Cross2Icon, DownloadIcon, UploadIcon } from "@radix-ui/react-icons";
@@ -216,16 +217,8 @@ export function AssetBundleButton({
     if (!completed || !usesControlledStatus || !onImported) void refreshStatus();
   }, [onBusyChange, onImported, refreshStatus, usesControlledStatus]);
 
-  const handleDownload = useCallback(async () => {
-    if (forceBase) {
-      const confirmed = window.confirm(
-        "确认重新下载素材包？\n\n这会重新下载完整素材包，并覆盖本地从者和礼装素材。"
-      );
-      if (!confirmed) {
-        return;
-      }
-    }
-
+  const [confirming, setConfirming] = useState(false);
+  const download = useCallback(async (forceBase: boolean) => {
     startOperation("download");
     try {
       const result = forceBase
@@ -247,7 +240,23 @@ export function AssetBundleButton({
       setStatus(isCancelledError(err) ? "在线更新已取消。" : `下载失败：${String(err)}`);
       finishOperation(false);
     }
-  }, [forceBase, startOperation, finishOperation]);
+  }, [startOperation, finishOperation]);
+
+  function handleDownload() {
+    if (forceBase) setConfirming(true);
+    else void download(false);
+  }
+
+  const confirmation = (
+    <ConfirmationDialog open={confirming} title="重新下载素材包" action="确认重新下载" destructive
+      onCancel={() => setConfirming(false)}
+      onConfirm={() => {
+        setConfirming(false);
+        void download(true);
+      }}>
+      这会重新下载完整素材包，并覆盖本地从者和礼装素材。
+    </ConfirmationDialog>
+  );
 
   const handleImport = useCallback(async () => {
     const zipPaths = await invoke<string[] | null>("pick_asset_bundle").catch((err) => {
@@ -312,6 +321,7 @@ export function AssetBundleButton({
           </>
         )}
       >
+        {confirmation}
         {downloading ? (
           <SettingsResourceAction color="gray" disabled={cancelling} onClick={handleCancel}>
             {cancelIcon}{cancelling ? "正在取消…" : "取消下载"}
@@ -340,6 +350,7 @@ export function AssetBundleButton({
 
   return (
     <div className="asset-import-block runtime-import-block">
+      {confirmation}
       <div className="runtime-actions">
         <Button
           type="button"

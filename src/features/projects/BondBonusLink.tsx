@@ -1,4 +1,5 @@
-import { Badge, Button, Dialog, Flex, Link, Text } from "@radix-ui/themes";
+import { Dialog } from "../../components/common/MashDialog";
+import { Badge, Button, Link, Text } from "@radix-ui/themes";
 import type { AutofillSlot, BondBonus } from "../../types/bondAutofill";
 
 interface Props {
@@ -53,7 +54,7 @@ export function BondBonusLink({ slot, name, names, equipment, ceName }: Props) {
       {equipmentAndGuidance > 0 && position > 0 && <Text as="p" size="2" color="gray">
         （1 {percent.format(equipmentAndGuidance / 10_000)}）×（1 {percent.format(position / 10_000)}）− 1 = {total}
       </Text>}
-      <Flex justify="end" mt="4"><Dialog.Close><Button variant="soft">关闭</Button></Dialog.Close></Flex>
+      <Dialog.Actions mt="4"><Dialog.Close><Button variant="soft">关闭</Button></Dialog.Close></Dialog.Actions>
     </Dialog.Content>
   </Dialog.Root>;
 }

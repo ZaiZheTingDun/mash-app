@@ -1,5 +1,7 @@
+import { MashSelect } from "../../components/common/MashSelect";
+import { Dialog } from "../../components/common/MashDialog";
 import { ClipboardCopyIcon, FileIcon, UploadIcon } from "@radix-ui/react-icons";
-import { Button, Callout, Dialog, Flex, Select, Text } from "@radix-ui/themes";
+import { Button, Callout, Flex, Text } from "@radix-ui/themes";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CaptureImportPreview, CaptureImportResult, CaptureImportSource } from "../../types/packetCapture";
 import { SERVER_LABELS, type Server } from "../../types/server";
@@ -96,20 +98,19 @@ export function CaptureImportDialog({ disabled, onImported }: {
       </Flex> : <Flex className="capture-import-preview" direction="column" gap="3">
         <Flex justify="between" gap="3" align="center" wrap="wrap">
           <Text size="2">账号配置 · {preview.profileName}</Text>
-          {preview.server ? <Text size="2">服区 · {SERVER_LABELS[preview.server]}</Text> : <Select.Root value={server ?? ""} onValueChange={value => setServer(value === "CN" ? "CN" : "JP")} disabled={pending !== null}>
-            <Select.Trigger aria-label="选择服区" placeholder="选择服区" />
-            <Select.Content><Select.Item value="CN">国服</Select.Item><Select.Item value="JP">日服</Select.Item></Select.Content>
-          </Select.Root>}
+          {preview.server ? <Text size="2">服区 · {SERVER_LABELS[preview.server]}</Text> : <MashSelect label="选择服区" placeholder="选择服区" value={server ?? ""} onValueChange={value => setServer(value === "CN" ? "CN" : "JP")} disabled={pending !== null}>
+            <MashSelect.Item value="CN">国服</MashSelect.Item><MashSelect.Item value="JP">日服</MashSelect.Item>
+          </MashSelect>}
         </Flex>
         <Text size="2" color="gray">{preview.loginAt === null ? "保存后显示导入时间" : `登录时间 · ${new Date(preview.loginAt).toLocaleString("zh-CN", { hour12: false })}`}</Text>
         {preview.items.length ? <CaptureInventory items={preview.items} /> : <Text size="2" color="gray">暂无可预览的常用物品</Text>}
       </Flex>}
       {pending === "read" && <Text as="p" size="2" color="gray" mt="3" role="status">正在读取登录响应…</Text>}
       {error && <Callout.Root role="alert" color="red" size="1" mt="3"><Callout.Text>{error}</Callout.Text></Callout.Root>}
-      <Flex gap="2" justify="end" mt="4" wrap="wrap">
+      <Dialog.Actions mt="4">
         <Dialog.Close><Button variant="soft" color="gray" disabled={pending === "save"}>取消</Button></Dialog.Close>
         {preview && <Button disabled={pending !== null || (!preview.server && !server)} onClick={() => void confirm()}>{pending === "save" ? "正在导入…" : "确认"}</Button>}
-      </Flex>
+      </Dialog.Actions>
     </Dialog.Content>
   </Dialog.Root>;
 }

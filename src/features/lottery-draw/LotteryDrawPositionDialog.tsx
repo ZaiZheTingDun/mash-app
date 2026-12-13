@@ -1,5 +1,6 @@
+import { Dialog } from "../../components/common/MashDialog";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { Button, Dialog, Flex, Text } from "@radix-ui/themes";
+import { Button, Flex, Text } from "@radix-ui/themes";
 import { TaskSecondaryActionButton } from "../../components/common/TaskSecondaryActionButton";
 import { invoke } from "../../tauri";
 import type { LotteryDrawPosition } from "../../types/lotteryDraw";
@@ -112,7 +113,7 @@ export function LotteryDrawPositionDialog() {
           {positionError && <Text role="alert" color="red">{positionError}</Text>}
           {saving && <Text role="status">正在保存位置…</Text>}
         </Flex>
-        <Flex gap="2" mt="4" justify="end">
+        <Dialog.Actions mt="4">
           <Dialog.Close>
             <Button variant="soft" color="gray" disabled={saving}>取消</Button>
           </Dialog.Close>
@@ -122,7 +123,7 @@ export function LotteryDrawPositionDialog() {
           {retryPoint && (
             <Button onClick={() => void save(retryPoint)}>重试保存</Button>
           )}
-        </Flex>
+        </Dialog.Actions>
       </Dialog.Content>
     </Dialog.Root>
   );

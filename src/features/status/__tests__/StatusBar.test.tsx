@@ -577,7 +577,7 @@ describe("StatusBar", () => {
       return null;
     });
 
-    const { container } = renderTaskWindow(
+    renderTaskWindow(
       <StatusBar
         servants={LOG_SERVANTS}
         operationLogOpen
@@ -593,7 +593,7 @@ describe("StatusBar", () => {
           },
           {
             time: "19:53:25",
-            message: "指令卡: C1=q/S3:309 C2=b/S3:309 C3=a/S2:16",
+            message: "指令卡: C1=q/S3:309 C2=b/S3:309 C3=a/S2:16 C4=?/unknown",
             level: "info",
             attack: {
               frontServantIds: [284, 16, 309],
@@ -601,6 +601,7 @@ describe("StatusBar", () => {
                 { slot: 0, suit: "q", servantId: 309, isSupport: false, isStunned: false },
                 { slot: 1, suit: "b", servantId: 309, isSupport: false, isStunned: true },
                 { slot: 2, suit: "a", servantId: 16, isSupport: false, isStunned: false },
+                { slot: 3, suit: null, servantId: null, isSupport: false, isStunned: false },
               ],
             },
           },
@@ -620,9 +621,16 @@ describe("StatusBar", () => {
         faceId: 800309,
       });
     });
-    expect(container.querySelector(".operation-log-suit-dot--q")).not.toBeNull();
-    expect(container.querySelector(".operation-log-suit-dot--b")).not.toBeNull();
-    expect(container.querySelector(".operation-log-suit-dot--a")).not.toBeNull();
+    for (const [label, suit] of [
+      ["Quick", "q"],
+      ["Buster", "b"],
+      ["Arts", "a"],
+      ["未知色卡", "unknown"],
+    ]) {
+      const dot = screen.getByLabelText(label);
+      expect(dot).toHaveClass(`operation-log-suit-dot--${suit}`);
+      expect(dot).toHaveAttribute("title", label);
+    }
   });
 
   it("renders servant skills, targets, and order changes with icons", async () => {
@@ -1024,11 +1032,15 @@ describe("StatusBar", () => {
     expect(screen.getByRole("button", { name: "游戏已连接" })).toBeInTheDocument();
   });
 
-  it("shows an empty adb device state with a rescan action", async () => {
+  it("offers one rescan action after an ADB scan fails and after an empty result", async () => {
+    let scans = 0;
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "check_adb") return { connected: false, deviceName: null };
-      if (cmd === "refresh_adb_devices_with_previews") return [];
+      if (cmd === "refresh_adb_devices_with_previews") {
+        if (++scans === 1) throw new Error("设备扫描失败");
+        return [];
+      }
       return null;
     });
     const user = userEvent.setup();
@@ -1037,8 +1049,10 @@ describe("StatusBar", () => {
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
 
+    expect(await screen.findByText(/设备扫描失败/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "重新扫描" }));
     expect(await screen.findByText("未检测到可用 ADB 设备")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "重新扫描" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "重新扫描" })).toBeEnabled();
   });
 
   it("rescans an empty list without running a connection check", async () => {
@@ -1061,7 +1075,7 @@ describe("StatusBar", () => {
       .filter(([command]) => command === "check_adb").length;
     expect(scanCalls()).toEqual([["refresh_adb_devices_with_previews"]]);
 
-    await user.click(screen.getAllByRole("button", { name: "重新扫描" })[0]);
+    await user.click(screen.getByRole("button", { name: "重新扫描" }));
 
     await screen.findByText("未检测到可用 ADB 设备");
     expect(scanCalls()).toEqual([

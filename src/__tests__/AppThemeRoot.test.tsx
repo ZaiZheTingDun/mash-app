@@ -111,12 +111,16 @@ describe("AppThemeRoot", () => {
       if (cmd === "get_app_theme") return "dark";
       return null;
     });
-    const { container } = render(<AppThemeRoot isDebugCanvas={false} />);
+    const { container, unmount } = render(<AppThemeRoot isDebugCanvas={false} />);
     await waitFor(() => {
       expect(container.querySelector(".radix-themes")).toHaveAttribute("data-color-theme", colorTheme);
       expect(document.documentElement).toHaveAttribute("data-color-theme", colorTheme);
+      expect(document.documentElement).toHaveAttribute("data-theme", "dark");
       expect(appProps[appProps.length - 1]?.theme).toBe("dark");
     });
+    unmount();
+    expect(document.documentElement).not.toHaveAttribute("data-theme");
+    expect(document.documentElement).not.toHaveAttribute("data-color-theme");
   });
 
   it("applies a theme only after the backend confirms the saved value", async () => {

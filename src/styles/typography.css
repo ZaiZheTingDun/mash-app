@@ -1,13 +1,8 @@
 @import "@fontsource-variable/ibm-plex-sans/wght.css";
 @import "@fontsource-variable/noto-sans-sc/wght.css";
 @import "@fontsource-variable/cormorant-garamond/wght.css";
-
-/* Penpot typography B. Latin glyphs use Plex; Chinese falls back to Noto. */
-:root {
-  --mash-font-ui: "IBM Plex Sans Variable", "Noto Sans SC Variable", system-ui, sans-serif;
-  --mash-font-decorative: "Cormorant Garamond Variable", Georgia, serif;
-  --mash-font-numeric: var(--mash-font-ui);
-}
+@import "./tokens/fonts.css";
+@import "./tokens/typography.css";
 
 /* Radix controls declare their own families rather than inheriting from root. */
 .radix-themes {
@@ -16,6 +11,37 @@
   --strong-font-family: var(--mash-font-ui);
   --em-font-family: var(--mash-font-ui);
   --quote-font-family: var(--mash-font-ui);
+
+  /* Preserve Radix Themes' scale for layout. Only its text metrics get the extra factor. */
+  --font-size-1: calc(var(--mash-font-size-12) * var(--scaling));
+  --font-size-2: calc(var(--mash-font-size-14) * var(--scaling));
+  --font-size-3: calc(var(--mash-font-size-16) * var(--scaling));
+  --font-size-4: calc(var(--mash-font-size-18) * var(--scaling));
+  --font-size-5: calc(var(--mash-font-size-20) * var(--scaling));
+  --font-size-6: calc(var(--mash-font-size-24) * var(--scaling));
+  --font-size-7: calc(28px * var(--mash-font-scale) * var(--scaling));
+  --font-size-8: calc(35px * var(--mash-font-scale) * var(--scaling));
+  --font-size-9: calc(60px * var(--mash-font-scale) * var(--scaling));
+
+  --line-height-1: calc(var(--mash-line-16) * var(--scaling));
+  --line-height-2: calc(20px * var(--mash-font-scale) * var(--scaling));
+  --line-height-3: calc(var(--mash-line-24) * var(--scaling));
+  --line-height-4: calc(26px * var(--mash-font-scale) * var(--scaling));
+  --line-height-5: calc(28px * var(--mash-font-scale) * var(--scaling));
+  --line-height-6: calc(30px * var(--mash-font-scale) * var(--scaling));
+  --line-height-7: calc(36px * var(--mash-font-scale) * var(--scaling));
+  --line-height-8: calc(40px * var(--mash-font-scale) * var(--scaling));
+  --line-height-9: calc(60px * var(--mash-font-scale) * var(--scaling));
+
+  --heading-line-height-1: var(--line-height-1);
+  --heading-line-height-2: calc(var(--mash-line-18) * var(--scaling));
+  --heading-line-height-3: calc(var(--mash-line-22) * var(--scaling));
+  --heading-line-height-4: var(--line-height-3);
+  --heading-line-height-5: var(--line-height-4);
+  --heading-line-height-6: var(--line-height-6);
+  --heading-line-height-7: var(--line-height-7);
+  --heading-line-height-8: var(--line-height-8);
+  --heading-line-height-9: var(--line-height-9);
 }
 
 .home-menu-kicker {

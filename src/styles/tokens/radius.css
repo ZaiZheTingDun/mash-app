@@ -1,0 +1,11 @@
+/* Fixed corners for custom controls. Radix components keep their own scale. */
+:root {
+  --mash-radius-2: 2px;
+  --mash-radius-3: 3px;
+  --mash-radius-4: 4px;
+  --mash-radius-6: 6px;
+  --mash-radius-7: 7px;
+  --mash-radius-8: 8px;
+  --mash-radius-12: 12px;
+  --mash-radius-full: 999px;
+}

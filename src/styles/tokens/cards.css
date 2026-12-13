@@ -1,0 +1,6 @@
+/* Resolve the card colors where Radix supplies its appearance-specific scales. */
+.radix-themes {
+  --mash-color-card-buster: var(--red-9);
+  --mash-color-card-arts: rgb(var(--mash-base-blue-rgb));
+  --mash-color-card-quick: var(--green-9);
+}

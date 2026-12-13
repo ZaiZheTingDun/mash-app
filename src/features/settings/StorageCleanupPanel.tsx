@@ -1,5 +1,6 @@
+import { AlertDialog } from "../../components/common/MashDialog";
 import { useEffect, useState } from "react";
-import { AlertDialog, Button, Checkbox, Flex, Heading, Text } from "@radix-ui/themes";
+import { Button, Checkbox, Flex, Heading, Text } from "@radix-ui/themes";
 import { ReloadIcon, TrashIcon } from "@radix-ui/react-icons";
 import { invoke } from "../../tauri";
 import { FooterNote } from "../../components/common/FooterNote";
@@ -181,14 +182,14 @@ export function StorageCleanupPanel({ busy, setBusy, revision, onStorageChanged 
                     : "将清理所选类别中符合条件的文件。"}
                   删除后无法从 Mash 恢复。
                 </AlertDialog.Description>
-                <Flex justify="end" gap="2" mt="4">
+                <AlertDialog.Actions mt="4">
                   <AlertDialog.Cancel><Button variant="soft" color="gray">取消</Button></AlertDialog.Cancel>
                   <AlertDialog.Action>
                     <Button color="red" disabled={busy || !confirmation} onClick={() => {
                       if (confirmation) void run(() => clean(confirmation));
                     }}>确认清理</Button>
                   </AlertDialog.Action>
-                </Flex>
+                </AlertDialog.Actions>
               </AlertDialog.Content>
             </AlertDialog.Root>
           </Flex>
@@ -218,11 +219,11 @@ export function StorageCleanupPanel({ busy, setBusy, revision, onStorageChanged 
                         : "将清理此目录中符合条件的文件。"}
                       旧版项目和设置可能一并删除，抓包记录会保留。删除后无法从 Mash 恢复。
                     </AlertDialog.Description>
-                    <Flex justify="end" gap="2" mt="4">
+                    <AlertDialog.Actions mt="4">
                       <AlertDialog.Cancel><Button variant="soft" color="gray">取消</Button></AlertDialog.Cancel>
                       <AlertDialog.Action><Button color="red" disabled={busy || estimate?.files === 0}
                           onClick={() => void run(() => cleanLegacy(directory.id, estimate?.fingerprint))}>确认清理</Button></AlertDialog.Action>
-                    </Flex>
+                    </AlertDialog.Actions>
                   </AlertDialog.Content>
                 </AlertDialog.Root>
               </SettingsRow>

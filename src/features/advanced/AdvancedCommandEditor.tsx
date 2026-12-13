@@ -1,3 +1,5 @@
+import { MashSelect } from "../../components/common/MashSelect";
+import { Dialog } from "../../components/common/MashDialog";
 import { MashSkillTwoSummary } from "../battle/MashSkillTwoChoice";
 import { EnemyTargetActionSummary } from "../../components/common/EnemyTargetActionSummary";
 import { useCommandSpellSkillIcons, type CommandSpellSkillIcons } from "../battle/useCommandSpellSkillIcons";
@@ -11,7 +13,7 @@ import { SectionHeading } from "../../components/common/SectionHeading";
 import { CommandWorkspace, type CommandStep } from "../battle/CommandWorkspace";
 import { useCommandDocument } from "../battle/useCommandDocument";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { Dialog, Flex, Text, Button, Select } from "@radix-ui/themes";
+import { Text, Button } from "@radix-ui/themes";
 import {
   Cross2Icon,
 } from "@radix-ui/react-icons";
@@ -913,7 +915,7 @@ function AdvancedStrategyEditor({
             <div className="advanced-card-editor">
               <label>
                 从者
-                <Select.Root
+                <MashSelect label="从者"
                   value={editingCard.servant}
                   onValueChange={(value) => {
                     const ref =
@@ -930,18 +932,15 @@ function AdvancedStrategyEditor({
                     }));
                   }}
                 >
-                  <Select.Trigger aria-label="从者" />
-                  <Select.Content>
-                    <Select.Item value="any">任意</Select.Item>
-                    <Select.Item value="servant_1">{servantLabel(0, partyLineup[0] ?? null)}</Select.Item>
-                    <Select.Item value="servant_2">{servantLabel(1, partyLineup[1] ?? null)}</Select.Item>
-                    <Select.Item value="servant_3">{servantLabel(2, partyLineup[2] ?? null)}</Select.Item>
-                  </Select.Content>
-                </Select.Root>
+                  <MashSelect.Item value="any">任意</MashSelect.Item>
+                  <MashSelect.Item value="servant_1">{servantLabel(0, partyLineup[0] ?? null)}</MashSelect.Item>
+                  <MashSelect.Item value="servant_2">{servantLabel(1, partyLineup[1] ?? null)}</MashSelect.Item>
+                  <MashSelect.Item value="servant_3">{servantLabel(2, partyLineup[2] ?? null)}</MashSelect.Item>
+                </MashSelect>
               </label>
               <label>
                 色卡
-                <Select.Root
+                <MashSelect label="色卡"
                   value={editingCard.suit}
                   onValueChange={(value) =>
                     updateCommandCard(editingCard.slot, (prev) => ({
@@ -951,22 +950,19 @@ function AdvancedStrategyEditor({
                     }))
                   }
                 >
-                  <Select.Trigger aria-label="色卡" />
-                  <Select.Content>
-                    <Select.Item value="any">任意</Select.Item>
-                    <Select.Item value="buster">红卡</Select.Item>
-                    <Select.Item value="arts">蓝卡</Select.Item>
-                    <Select.Item value="quick">绿卡</Select.Item>
-                  </Select.Content>
-                </Select.Root>
+                  <MashSelect.Item value="any">任意</MashSelect.Item>
+                  <MashSelect.Item value="buster">红卡</MashSelect.Item>
+                  <MashSelect.Item value="arts">蓝卡</MashSelect.Item>
+                  <MashSelect.Item value="quick">绿卡</MashSelect.Item>
+                </MashSelect>
               </label>
             </div>
           )}
-          <Flex justify="end" mt="4">
+          <Dialog.Actions mt="4">
             <Dialog.Close>
               <Button type="button">完成</Button>
             </Dialog.Close>
-          </Flex>
+          </Dialog.Actions>
         </Dialog.Content>
       </Dialog.Root>
     </div>

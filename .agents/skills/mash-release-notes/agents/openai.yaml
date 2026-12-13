@@ -1,0 +1,6 @@
+interface:
+  display_name: "编写 Mash 更新日志"
+  short_description: "根据用户可感知的变化编写简明的 Mash 中文版本更新说明"
+  default_prompt: "使用 $mash-release-notes 根据本次改动起草面向用户的 Mash 更新说明。"
+policy:
+  allow_implicit_invocation: true

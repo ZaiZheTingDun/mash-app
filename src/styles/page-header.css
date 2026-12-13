@@ -2,9 +2,9 @@
 .mash-page-header {
   display: flex;
   align-items: center;
-  gap: 24px;
-  height: 72px;
-  min-height: 72px;
+  gap: var(--mash-space-24);
+  height: var(--mash-size-page-header-height);
+  min-height: var(--mash-size-page-header-height);
   flex-shrink: 0;
 }
 
@@ -12,10 +12,10 @@
   box-sizing: border-box;
   width: 30px;
   height: 30px;
-  margin: 5px 0 0;
+  margin: var(--mash-space-5) 0 0;
   flex-shrink: 0;
   border: 1px solid var(--gray-6);
-  border-radius: 8px;
+  border-radius: var(--mash-radius-8);
   color: var(--gray-10);
 }
 
@@ -40,7 +40,7 @@
 .is-page-context .project-context-selector {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--mash-space-3);
   width: 180px;
   min-width: 0;
 }
@@ -48,17 +48,17 @@
 .is-page-context .project-bar-controls {
   width: auto;
   max-width: 100%;
-  gap: 24px;
+  gap: var(--mash-space-24);
   align-items: flex-end;
 }
 
 .project-context-label {
   font-family: var(--mash-font-ui);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--mash-text-meta-size);
+  font-weight: var(--mash-weight-bold);
   letter-spacing: 2.03px;
   color: color-mix(in srgb, var(--blue-9) 55%, transparent);
-  line-height: 14px;
+  line-height: var(--mash-line-14);
 }
 
 .is-page-context .project-bar-pill.rt-Button {
@@ -66,9 +66,9 @@
   height: 28px;
   display: flex;
   justify-content: space-between;
-  gap: 9px;
+  gap: var(--mash-space-9);
   flex: none;
-  padding: 0 9px 0 12px;
+  padding: 0 var(--mash-space-9) 0 var(--mash-space-12);
   border: 0;
   border-bottom: 1px solid var(--blue-a6);
   border-radius: 0;
@@ -92,9 +92,9 @@
 
 .is-page-context .project-bar-title {
   text-align: left;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 16px;
+  font-size: var(--mash-text-caption-size);
+  font-weight: var(--mash-weight-medium);
+  line-height: var(--mash-text-caption-line);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -135,7 +135,8 @@
 
 .mash-page-title {
   width: 255px;
-  height: 72px;
+  min-height: var(--mash-size-page-header-height);
+  min-width: max-content;
   max-width: 32%;
   flex-shrink: 0;
   color: var(--blue-9);
@@ -145,8 +146,8 @@
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  gap: 18px;
-  height: 54px;
+  gap: var(--mash-space-18);
+  min-height: 54px;
 }
 
 .mash-page-identity > div {
@@ -157,18 +158,18 @@
 .mash-page-title small {
   display: block;
   font-family: var(--mash-font-ui);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--mash-text-meta-size);
+  font-weight: var(--mash-weight-bold);
   letter-spacing: 2.4px;
-  line-height: 16.5px;
+  line-height: calc(16.5px * var(--mash-font-scale));
   color: color-mix(in srgb, var(--blue-9) 65%, transparent);
 }
 
 .mash-page-title h1 {
   margin: 0;
-  font-size: 24px;
-  line-height: 33px;
-  font-weight: 700;
+  font-size: var(--mash-text-title-size);
+  line-height: var(--mash-text-title-line);
+  font-weight: var(--mash-weight-bold);
 }
 
 .mash-page-identity-icon {
@@ -182,9 +183,9 @@
 .mash-page-title-accent {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--mash-space-9);
   height: 9px;
-  margin-top: 3px;
+  margin-top: var(--mash-space-3);
 }
 
 .mash-page-title-accent i {
@@ -203,7 +204,7 @@
 
 @media (max-width: 720px) {
   .mash-page-header {
-    gap: 12px;
+    gap: var(--mash-space-12);
   }
 
   .is-page-context .project-context-selector {
@@ -216,7 +217,7 @@
   }
 
   .mash-page-identity {
-    gap: 10px;
+    gap: var(--mash-space-10);
   }
 
   .mash-page-identity > div {

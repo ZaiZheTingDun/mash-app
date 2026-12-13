@@ -1,5 +1,6 @@
+import { Dialog } from "../../components/common/MashDialog";
 import { useCallback, useMemo, useState } from "react";
-import { Box, Button, Checkbox, Dialog, Flex, Spinner, Text } from "@radix-ui/themes";
+import { Box, Button, Checkbox, Flex, Spinner, Text } from "@radix-ui/themes";
 import { SettingsResourceAction } from "./SettingsResourceRow";
 import { invoke } from "../../tauri";
 import {
@@ -334,7 +335,7 @@ export function SettingsDataManagementPage({
                 导出失败：{exportError}
               </Text>
             )}
-            <Flex justify="end" gap="2">
+            <Dialog.Actions>
               <Dialog.Close>
                 <Button type="button" variant="soft" color="gray">
                   关闭
@@ -348,7 +349,7 @@ export function SettingsDataManagementPage({
                 {exportLoading && exportableConfigs !== null ? <Spinner size="1" /> : null}
                 <Text size="2">导出</Text>
               </Button>
-            </Flex>
+            </Dialog.Actions>
           </Flex>
         </Dialog.Content>
       </Dialog.Root>
@@ -427,7 +428,7 @@ export function SettingsDataManagementPage({
                 导入失败：{importError}
               </Text>
             )}
-            <Flex justify="end" gap="2">
+            <Dialog.Actions>
               <Dialog.Close>
                 <Button type="button" variant="soft" color="gray">
                   关闭
@@ -445,7 +446,7 @@ export function SettingsDataManagementPage({
                 {importLoading && importDialogOpen ? <Spinner size="1" /> : null}
                 <Text size="2">导入</Text>
               </Button>
-            </Flex>
+            </Dialog.Actions>
           </Flex>
         </Dialog.Content>
       </Dialog.Root>

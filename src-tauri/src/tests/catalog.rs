@@ -404,12 +404,16 @@ fn craft_essences_data_exposes_rarity_and_picker_categories() {
 }
 
 #[test]
-fn craft_essences_data_is_memoized_via_oncelock() {
-    // OnceLock-backed `&'static [CraftEssenceInfo]` should hand back
-    // the exact same slice on repeated calls (same pointer + len).
-    // If somebody refactors away the cache, this catches it.
-    let a = craft_essences_data().unwrap();
-    let b = craft_essences_data().unwrap();
-    assert_eq!(a.as_ptr(), b.as_ptr());
-    assert_eq!(a.len(), b.len());
+fn craft_essences_data_is_memoized_within_a_catalog_generation() {
+    // Parallel asset imports invalidate the process-wide catalog. Only reads
+    // from the same generation are required to share the allocation.
+    loop {
+        let generation = catalog_generation();
+        let a = craft_essences_data().unwrap();
+        let b = craft_essences_data().unwrap();
+        if catalog_generation() == generation {
+            assert!(std::sync::Arc::ptr_eq(&a, &b));
+            break;
+        }
+    }
 }
