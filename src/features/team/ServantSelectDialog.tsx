@@ -292,44 +292,35 @@ export function ServantSelectDialog({
   const ensureVisible = usePickerScroll(scrollRef, safeActiveIndex, viewport.height, rowHeight, columns);
 
   const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (filtered.length === 0) return;
+    (e: React.KeyboardEvent, index = safeActiveIndex) => {
+      if (!filtered.length) return;
+      const fromSearch = e.currentTarget instanceof HTMLInputElement;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        handleSelect(filtered[index]);
+        return;
+      }
 
+      let offset: number;
       switch (e.key) {
-        case "ArrowDown": {
-          e.preventDefault();
-          const next = Math.min(safeActiveIndex + columns, filtered.length - 1);
-          setActiveIndex(next);
-          ensureVisible(next);
-          break;
-        }
-        case "ArrowUp": {
-          e.preventDefault();
-          const prev = Math.max(safeActiveIndex - columns, 0);
-          setActiveIndex(prev);
-          ensureVisible(prev);
-          break;
-        }
+        case "ArrowDown": offset = columns; break;
+        case "ArrowUp": offset = -columns; break;
         case "ArrowLeft":
-        case "ArrowRight": {
-          // Keep horizontal arrows available for editing the search text.
-          if (!isGrid || e.currentTarget instanceof HTMLInputElement) return;
-          e.preventDefault();
-          const next = Math.max(0, Math.min(
-            safeActiveIndex + (e.key === "ArrowRight" ? 1 : -1),
-            filtered.length - 1,
-          ));
-          setActiveIndex(next);
-          ensureVisible(next);
+        case "ArrowRight":
+          if (!isGrid || fromSearch) return;
+          offset = e.key === "ArrowRight" ? 1 : -1;
           break;
-        }
-        case "Enter": {
-          e.preventDefault();
-          if (filtered[safeActiveIndex]) {
-            handleSelect(filtered[safeActiveIndex]);
-          }
-          break;
-        }
+        default: return;
+      }
+      e.preventDefault();
+      const next = Math.max(0, Math.min(index + offset, filtered.length - 1));
+      setActiveIndex(next);
+      ensureVisible(next);
+      const list = scrollRef.current;
+      if (!fromSearch && list) {
+        // The adjacent row is in overscan. Move focus before scrolling unmounts the old row.
+        list.querySelector<HTMLButtonElement>(`[aria-posinset="${next + 1}"]`)?.focus({ preventScroll: true });
+        setScrollTop(list.scrollTop);
       }
     },
     [filtered, safeActiveIndex, handleSelect, ensureVisible, columns, isGrid]
@@ -495,6 +486,8 @@ export function ServantSelectDialog({
                   <button
                     key={servant.variantKey}
                     role="option"
+                    aria-posinset={index + 1}
+                    aria-setsize={filtered.length}
                     aria-selected={index === safeActiveIndex}
                     aria-label={isGrid ? displayCnName(servant) : undefined}
                     className={`servant-option ${index === safeActiveIndex ? "focused" : ""}`}
@@ -505,14 +498,17 @@ export function ServantSelectDialog({
                       width: `calc((100% - ${(columns - 1) * GRID_GAP}px) / ${columns})`,
                       height: rowHeight - (isGrid ? GRID_GAP : 0),
                     }}
-                    onKeyDown={handleKeyDown}
+                    onFocus={() => setActiveIndex(index)}
+                    onKeyDown={event => handleKeyDown(event, index)}
                     onClick={() => handleSelect(servant)}
                     onContextMenu={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
                       setPortraitTarget(servant);
                     }}
-                    onMouseEnter={() => setActiveIndex(index)}
+                    onMouseEnter={() => {
+                      if (!scrollRef.current?.contains(document.activeElement)) setActiveIndex(index);
+                    }}
                   >
                     <div className="servant-option-content">
                       <div

@@ -306,11 +306,11 @@ describe("ServantSelectDialog", () => {
       fireEvent.keyDown(search, { key: "ArrowUp" });
       fireEvent.keyDown(search, { key: "ArrowRight" });
       expect(options[0]).toHaveAttribute("aria-selected", "true");
-      fireEvent.keyDown(options[0], { key: "ArrowRight" });
-      fireEvent.keyDown(options[0], { key: "ArrowDown" });
+      act(() => options[0].focus());
+      await user.keyboard("{ArrowRight}{ArrowDown}");
+      expect(options[5]).toHaveFocus();
       expect(options[5]).toHaveAttribute("aria-selected", "true");
-      fireEvent.keyDown(options[0], { key: "ArrowLeft" });
-      fireEvent.keyDown(options[0], { key: "Enter" });
+      await user.keyboard("{ArrowLeft}{Enter}");
       expect(onSelect).toHaveBeenCalledWith(servants[4]);
     } finally {
       width.mockRestore();
@@ -847,6 +847,19 @@ describe("ServantSelectDialog", () => {
     expect(
       screen.getByText("未找到匹配的从者")
     ).toBeInTheDocument();
+  });
+
+  it("selects the result reached with Tab even when the pointer is over another row", async () => {
+    const user = userEvent.setup();
+    const { onSelect } = setup();
+    const [first, second] = screen.getAllByRole("option");
+    act(() => first.focus());
+    await user.tab();
+    expect(second).toHaveFocus();
+    await user.hover(first);
+    expect(second).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Enter}");
+    expect(onSelect).toHaveBeenCalledWith(FIXTURE[1]);
   });
 
   it("supports keyboard selection (ArrowDown + Enter)", async () => {

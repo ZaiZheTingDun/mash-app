@@ -512,6 +512,10 @@
   outline-offset: -2px;
 }
 
+.servant-options-grid .servant-face-frame {
+  container-type: inline-size;
+}
+
 .servant-rarity {
   position: absolute;
   right: 2px;
@@ -521,7 +525,8 @@
   border-radius: var(--radius-1);
   background: rgb(0 0 0 / 30%);
   color: #f5cf58;
-  font-size: var(--mash-text-micro-size);
+  /* Leave room for the badge insets around five full-width stars. */
+  font-size: min(var(--mash-text-micro-size), 19cqi);
   line-height: var(--mash-leading-tight);
   letter-spacing: -1.5px;
   white-space: nowrap;

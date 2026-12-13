@@ -63,6 +63,11 @@ interface ProjectSection {
   projects: Project[];
 }
 
+export interface ProjectActionOrigin {
+  row: HTMLElement | null;
+  fallback: HTMLButtonElement | null;
+}
+
 interface ProjectSelectorProps {
   projects: Project[];
   projectCatalog: ProjectCatalog;
@@ -71,8 +76,7 @@ interface ProjectSelectorProps {
   plainLabel?: boolean;
   onProjectSelect: (id: string) => void;
   onRequestCreate: (groupId: string | null) => void;
-  onRequestRename: (projectId: string) => void;
-  onRequestDelete: (projectId: string) => void;
+  onProjectAction: (action: "rename" | "delete", projectId: string, origin: ProjectActionOrigin) => void;
   onCreateProjectGroup: (name: string) => Promise<void>;
   onRenameProjectGroup: (groupId: string, name: string) => Promise<void>;
   onDeleteProjectGroup: (groupId: string) => Promise<void>;
@@ -187,14 +191,12 @@ function ProjectGroupDropTarget({
 
 function SortableProject({
   project,
-  onRequestRename,
-  onRequestDelete,
+  onAction,
 }: {
   project: Project;
-  onRequestRename: () => void;
-  onRequestDelete: () => void;
+  onAction: (action: "rename" | "delete", row: HTMLElement | null) => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const { attributes, listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
     id: projectDragId(project.id),
   });
   const style = {
@@ -220,14 +222,14 @@ function SortableProject({
         </button>
       </ContextMenu.Trigger>
       <ContextMenu.Content>
-        <ContextMenu.Item onSelect={onRequestRename}>
+        <ContextMenu.Item onSelect={() => onAction("rename", node.current)}>
           <Flex align="center" gap="2">
             <Pencil1Icon width={12} height={12} />
             <Text size="2">重命名队伍</Text>
           </Flex>
         </ContextMenu.Item>
         <ContextMenu.Separator />
-        <ContextMenu.Item color="red" onSelect={onRequestDelete}>
+        <ContextMenu.Item color="red" onSelect={() => onAction("delete", node.current)}>
           <Flex align="center" gap="2">
             <TrashIcon width={12} height={12} />
             <Text size="2">删除队伍</Text>
@@ -246,8 +248,7 @@ export function ProjectSelector({
   plainLabel = false,
   onProjectSelect,
   onRequestCreate,
-  onRequestRename,
-  onRequestDelete,
+  onProjectAction,
   onCreateProjectGroup,
   onRenameProjectGroup,
   onDeleteProjectGroup,
@@ -260,6 +261,7 @@ export function ProjectSelector({
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set([UNGROUPED_KEY, RECENT_KEY]));
   const recent = useRecentBattleProjects(open, projects);
   const selectorButton = useRef<HTMLButtonElement>(null);
+  const managerDone = useRef<HTMLButtonElement>(null);
   const [managerOpen, setManagerOpen] = useState(false);
   const [managedSectionKey, setManagedSectionKey] = useState(UNGROUPED_KEY);
   const [groupEditor, setGroupEditor] = useState<"create" | "rename" | null>(null);
@@ -625,8 +627,9 @@ export function ProjectSelector({
                         <SortableProject
                           key={project.id}
                           project={project}
-                          onRequestRename={() => onRequestRename(project.id)}
-                          onRequestDelete={() => onRequestDelete(project.id)}
+                          onAction={(action, row) => onProjectAction(action, project.id, {
+                            row, fallback: managerDone.current,
+                          })}
                         />
                       ))}
                     </SortableContext>
@@ -637,7 +640,7 @@ export function ProjectSelector({
           </DndContext>
           <Dialog.Actions mt="4">
             <Dialog.Close>
-              <Button type="button">完成</Button>
+              <Button ref={managerDone} type="button">完成</Button>
             </Dialog.Close>
           </Dialog.Actions>
         </Dialog.Content>

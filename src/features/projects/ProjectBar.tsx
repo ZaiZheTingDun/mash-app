@@ -34,7 +34,7 @@ import { FormationShareInput } from "./FormationShareInput";
 import { useFormationShare } from "./useFormationShare";
 import { useFormationShareDraft } from "./useFormationShareDraft";
 import { BondAutofillDialog, type AutofillContext } from "./BondAutofillDialog";
-import { ProjectSelector } from "./ProjectSelector";
+import { ProjectSelector, type ProjectActionOrigin } from "./ProjectSelector";
 
 interface ProjectBarProps {
   projects: Project[];
@@ -102,12 +102,14 @@ export function ProjectBar({
   onFormationImported,
 }: ProjectBarProps) {
   const actionButton = useRef<HTMLButtonElement>(null);
+  const managerOrigin = useRef<ProjectActionOrigin | null>(null);
   function focusActions() {
-    // The menu item unmounts on selection. A manager opened underneath keeps its own focus.
-    const button = actionButton.current;
-    if (document.activeElement === document.body && !button?.closest('[aria-hidden="true"]')) {
-      button?.focus({ preventScroll: true });
-    }
+    // Menu items unmount on selection. Restore the row or toolbar that opened the menu.
+    const origin = managerOrigin.current;
+    managerOrigin.current = null;
+    if (document.activeElement !== document.body) return;
+    const target = origin?.row?.isConnected ? origin.row : origin?.fallback ?? actionButton.current;
+    if (!target?.closest('[aria-hidden="true"]')) target?.focus({ preventScroll: true });
   }
 
   const [autofillId, setAutofillId] = useState<string | null>(null);
@@ -246,6 +248,8 @@ export function ProjectBar({
 
   const handleDeleteConfirm = useCallback(() => {
     if (deleteProject) {
+      // The row can disappear after the dialog closes when deletion is asynchronous.
+      if (managerOrigin.current) managerOrigin.current.row = null;
       onDeleteProject(deleteProject.id);
     }
     setDeleteProjectId(null);
@@ -285,8 +289,11 @@ export function ProjectBar({
           disabled={disabled}
           onProjectSelect={onProjectSelect}
           onRequestCreate={(groupId) => openNameDialog("create", groupId)}
-          onRequestRename={(projectId) => openNameDialog("rename", undefined, projectId)}
-          onRequestDelete={setDeleteProjectId}
+          onProjectAction={(action, projectId, origin) => {
+            managerOrigin.current = origin;
+            if (action === "rename") openNameDialog("rename", undefined, projectId);
+            else setDeleteProjectId(projectId);
+          }}
           onCreateProjectGroup={onCreateProjectGroup}
           onRenameProjectGroup={onRenameProjectGroup}
           onDeleteProjectGroup={onDeleteProjectGroup}

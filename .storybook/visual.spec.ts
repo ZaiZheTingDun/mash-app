@@ -330,6 +330,40 @@ test("Escape returns focus one level at a time through the support drawer", asyn
   }
 });
 
+test("keyboard focus follows servant results across virtualized rows", async ({ page }) => {
+  await renderStory(page, "formation-cards--servant-picker", narrow);
+  const list = page.getByRole("listbox");
+  const selected = list.getByRole("option", { selected: true });
+  await list.getByRole("option").first().focus();
+  await page.keyboard.press("Tab");
+  await expect(selected).toBeFocused();
+  await expect(selected).toContainText("阿尔托莉雅·卡斯特");
+  for (let i = 0; i < 34; i++) await page.keyboard.press("ArrowDown");
+  await expect(selected).toContainText("尼托克丽丝");
+  await expect(selected).toBeFocused();
+  await expect(selected).toBeInViewport({ ratio: 0.98 });
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeHidden();
+});
+
+for (const view of [large, narrow]) {
+  test(`five stars fit every portrait size at 150% in ${view.appearance} mode`, async ({ page }) => {
+    await renderStory(page, "formation-cards--servant-grid", view);
+    for (const size of ["中", "大", "小"]) {
+      const resize = page.getByRole("button", { name: `调整头像大小（当前：${size}）` });
+      await expect(resize).toBeEnabled();
+      const stars = page.getByLabel("稀有度 5 星").first();
+      await expect(stars).toHaveText("★★★★★");
+      expect(await stars.evaluate(el => {
+        const frame = el.parentElement!.getBoundingClientRect();
+        const badge = el.getBoundingClientRect();
+        return badge.left >= frame.left && badge.right <= frame.right && el.scrollWidth <= el.clientWidth;
+      })).toBe(true);
+      if (size !== "小") await resize.click();
+    }
+  });
+}
+
 test("resizing a picker keeps its active grid result visible", async ({ page }) => {
   await renderStory(page, "formation-cards--servant-picker", desktop);
   const picker = page.getByRole("dialog");
@@ -390,4 +424,22 @@ test("closing the group editor and manager restores their respective triggers", 
   await expect(create).toBeFocused();
   await page.getByRole("button", { name: "完成" }).click();
   await expect(page.getByRole("button", { name: "极级种火 · 三回合" })).toBeFocused();
+});
+
+test("team context actions restore focus inside the manager", async ({ page }) => {
+  await renderStory(page, "project-bar--manage", desktop);
+  const row = page.getByRole("button", { name: /宝物库 · 极级/ });
+  for (const name of ["重命名队伍", "删除队伍"]) {
+    await row.click({ button: "right" });
+    await page.getByRole("menuitem", { name }).click();
+    const child = page.getByRole(name === "删除队伍" ? "alertdialog" : "dialog", { name });
+    await expect(child).toHaveCSS("pointer-events", "auto");
+    await page.keyboard.press("Escape");
+    await expect(child).toBeHidden();
+    await expect(row).toBeFocused();
+  }
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "删除队伍" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "删除", exact: true }).click();
+  await expect(page.getByRole("button", { name: "完成" })).toBeFocused();
 });
