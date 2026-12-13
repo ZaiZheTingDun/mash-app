@@ -33,3 +33,33 @@ export const Switch: Story = {
 };
 export const LongName: Story = { name: "长队伍名", args: { longName: true } };
 export const Running: Story = { name: "运行中", args: { disabled: true } };
+
+function openProjectDialog(action: string): Story["play"] {
+  return async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(body.getByRole("button", { name: "队伍操作" }));
+    await userEvent.click(await body.findByRole("menuitem", { name: action }));
+    await body.findByRole(action === "删除当前队伍" ? "alertdialog" : "dialog");
+    if (action === "新建队伍") {
+      const field = body.getByLabelText("队伍名称");
+      await userEvent.clear(field);
+      await userEvent.type(field, "宝物库 · 六加成");
+    }
+  };
+}
+
+export const Create: Story = { name: "新建队伍", args: { sample: true }, play: openProjectDialog("新建队伍") };
+export const Delete: Story = { name: "删除队伍", args: { sample: true }, play: openProjectDialog("删除当前队伍") };
+export const DeleteLong: Story = { name: "删除长名称队伍", args: { longName: true }, play: openProjectDialog("删除当前队伍") };
+export const Manage: Story = {
+  name: "管理所有队伍", args: { sample: true },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(body.getByRole("button", { name: "极级种火 · 三回合" }));
+    await userEvent.click(await body.findByText("管理所有队伍…"));
+    await body.findByRole("dialog", { name: "管理所有队伍" });
+  },
+};
+
+export const Settings: Story = { name: "队伍设置", play: openProjectDialog("队伍设置") };
+export const Autofill: Story = { name: "自动补全", play: openProjectDialog("自动补全") };

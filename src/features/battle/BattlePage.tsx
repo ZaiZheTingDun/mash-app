@@ -1,10 +1,10 @@
+import { AlertDialog } from "../../components/common/MashDialog";
 import { PageHeader } from "../../components/common/PageHeader";
 import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
 import { StopAfterRoundButton } from "../../components/common/StopAfterRoundButton";
 import { useCallback, useState } from "react";
 import {
-  AlertDialog,
   Box,
   Button,
   CheckboxCards,
@@ -491,7 +491,7 @@ export function BattlePage({
             当前已勾选圣晶石。开始后若行动力不足，自动化可能会消耗圣晶石补充行动力。确认继续开始吗？
           </AlertDialog.Description>
           {saveErrorNotice}
-          <Flex justify="end" gap="3" mt="4">
+          <AlertDialog.Actions mt="4">
             <AlertDialog.Cancel>
               <Button type="button" variant="soft" color="gray">
                 取消
@@ -506,7 +506,7 @@ export function BattlePage({
                 确认开始
               </Button>
             </AlertDialog.Action>
-          </Flex>
+          </AlertDialog.Actions>
         </AlertDialog.Content>
       </AlertDialog.Root>
 
@@ -518,13 +518,13 @@ export function BattlePage({
           <AlertDialog.Description size="2">
             {startError}
           </AlertDialog.Description>
-          <Flex justify="end" gap="3" mt="4">
+          <AlertDialog.Actions mt="4">
             <AlertDialog.Action>
               <Button type="button" onClick={() => setStartError(null)}>
                 知道了
               </Button>
             </AlertDialog.Action>
-          </Flex>
+          </AlertDialog.Actions>
         </AlertDialog.Content>
       </AlertDialog.Root>
     </Flex>

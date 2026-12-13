@@ -1,5 +1,7 @@
+import { MashSelect } from "../../components/common/MashSelect";
+import { Dialog } from "../../components/common/MashDialog";
 import { useEffect, useState } from "react";
-import { Badge, Button, Callout, Dialog, Flex, Spinner, Text } from "@radix-ui/themes";
+import { Badge, Button, Callout, Flex, Spinner, Text } from "@radix-ui/themes";
 import { ReloadIcon } from "@radix-ui/react-icons";
 import { BondFormationPreview } from "./BondFormationPreview";
 import { invoke } from "../../tauri";
@@ -135,9 +137,9 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
         <Dialog.Title size="5" mb="0">自动补全</Dialog.Title>
         <Dialog.Description className="sr-only">{project.name}</Dialog.Description>
         {!!sources.length && <label className="bond-field bond-source">游戏数据
-          <select value={capture} disabled={applying} onChange={(e) => selectRecord(e.target.value)}>
-            {sources.map((r) => <option key={r.id} value={r.id}>{SERVER_LABELS[r.server]} · {new Date(r.capturedAt).toLocaleString("zh-CN", { hour12: false })}</option>)}
-          </select>
+          <MashSelect label="游戏数据" value={capture} disabled={applying} onValueChange={selectRecord}>
+            {sources.map((r) => <MashSelect.Item key={r.id} value={r.id}>{SERVER_LABELS[r.server]} · {new Date(r.capturedAt).toLocaleString("zh-CN", { hour12: false })}</MashSelect.Item>)}
+          </MashSelect>
         </label>}
       </header>
       <div className="bond-body">
@@ -159,29 +161,40 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
             {preview.before > 0 && <Badge variant="soft">+{((preview.after / preview.before - 1) * 100).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}%</Badge>}
           </dd></div>
         </dl>
-        {preview.forms.map(({ member, options }) => <label key={member} className="bond-field">
-          {name(lookup(member, null), member)}出战形态
-          <select value={answers.forms[member] ?? ""} onChange={(e) => setAnswers({ ...answers, forms: { ...answers.forms, [member]: e.target.value } })}>
-            <option value="">待确认</option>
-            {options.map((o) => <option key={o.variant} value={o.variant}>{name(lookup(member, o.variant), member)} · Cost {o.cost}</option>)}
-          </select>
-        </label>)}
-        {tierFields.flatMap(({ key, ids, name }) => ids.map((id) => <label key={`${key}:${id}`} className="bond-field">第 {preview.slots.findIndex((s) => s.id === id) + 1} 位{name}
-          <select value={String(answers[key][id] ?? "")} onChange={(e) => {
-            const tiers = { ...answers[key] };
-            if (e.target.value === "") delete tiers[id]; else tiers[id] = e.target.value === "true";
-            setAnswers({ ...answers, [key]: tiers });
-          }}><option value="">待确认</option><option value="false">普通</option><option value="true">满破</option></select>
-        </label>))}
+        {preview.forms.map(({ member, options }) => {
+          const label = name(lookup(member, null), member) + "出战形态";
+          return <label key={member} className="bond-field">{label}
+            <MashSelect label={label} value={answers.forms[member] || "pending"} onValueChange={value => {
+              setAnswers({ ...answers, forms: { ...answers.forms, [member]: value === "pending" ? "" : value } });
+            }}>
+              <MashSelect.Item value="pending">待确认</MashSelect.Item>
+              {options.map(o => <MashSelect.Item key={o.variant} value={o.variant}>{name(lookup(member, o.variant), member)} · Cost {o.cost}</MashSelect.Item>)}
+            </MashSelect>
+          </label>;
+        })}
+        {tierFields.flatMap(({ key, ids, name }) => ids.map(id => {
+          const label = `第 ${preview.slots.findIndex(s => s.id === id) + 1} 位${name}`;
+          return <label key={`${key}:${id}`} className="bond-field">{label}
+            <MashSelect label={label} value={String(answers[key][id] ?? "pending")} onValueChange={value => {
+              const tiers = { ...answers[key] };
+              if (value === "pending") delete tiers[id]; else tiers[id] = value === "true";
+              setAnswers({ ...answers, [key]: tiers });
+            }}>
+              <MashSelect.Item value="pending">待确认</MashSelect.Item>
+              <MashSelect.Item value="false">普通</MashSelect.Item>
+              <MashSelect.Item value="true">满破</MashSelect.Item>
+            </MashSelect>
+          </label>;
+        }))}
         {preview.blockers.map((s) => <Callout.Root key={s} size="1" color="amber"><Callout.Text>{s}</Callout.Text></Callout.Root>)}
       </>}
       </div>
       <footer className="bond-footer">
         {(error || preview) && <Button variant="ghost" size="2" disabled={busy} onClick={() => { setPreview(null); retry((v) => v + 1); }}><ReloadIcon />重新计算</Button>}
-        <Flex gap="2" ml="auto">
+        <Dialog.Actions ml="auto">
           <Button variant="soft" color="gray" disabled={applying} onClick={close}>取消</Button>
           <Button disabled={!preview?.previewId || busy} onClick={() => void apply()}>{applying ? "应用中…" : "应用补全"}</Button>
-        </Flex>
+        </Dialog.Actions>
       </footer>
     </Dialog.Content>
   </Dialog.Root>;

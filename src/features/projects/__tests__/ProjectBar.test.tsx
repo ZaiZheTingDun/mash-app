@@ -599,8 +599,13 @@ describe("ProjectBar", () => {
     const settings = await screen.findByRole("menuitem", { name: "队伍设置" });
     expect(settings.nextElementSibling).toHaveTextContent("自动补全");
     await user.click(screen.getByRole("menuitem", { name: "自动补全" }));
-    expect(await screen.findByRole("combobox", { name: "游戏数据" })).toHaveValue("latest");
-    await user.selectOptions(screen.getByRole("combobox", { name: "游戏数据" }), "older");
+    const selectOlder = async () => {
+      const source = await screen.findByRole("combobox", { name: "游戏数据" });
+      expect(source).toHaveTextContent(new Date(1700000000000).toLocaleString("zh-CN", { hour12: false }));
+      await user.click(source);
+      await user.click(screen.getAllByRole("option")[1]);
+    };
+    await selectOlder();
     const grid = await screen.findByLabelText("补全预览");
     expect(within(grid).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
       "从者", "普通礼装", "报酬提升礼装", "牵绊加成",
@@ -659,7 +664,7 @@ describe("ProjectBar", () => {
     expect(applied).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "队伍操作" }));
     await user.click(await screen.findByRole("menuitem", { name: "自动补全" }));
-    await user.selectOptions(await screen.findByRole("combobox", { name: "游戏数据" }), "older");
+    await selectOlder();
     await user.click(await screen.findByRole("button", { name: "更改 Cost" }));
     await user.click(screen.getByRole("button", { name: "更改并重新计算" }));
     await screen.findByText("0 → 28");

@@ -413,34 +413,41 @@
   min-width: 180px;
 }
 
+.device-dialog-title {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+
 .adb-device-dialog-state {
-  min-height: 220px;
+  min-height: 160px;
+  overflow-wrap: anywhere;
 }
 
 .adb-device-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: var(--mash-space-12);
+  gap: var(--mash-space-8);
 }
 
 .adb-device-card {
   position: relative;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   max-height: 300px;
   gap: var(--mash-space-8);
   padding: var(--mash-space-8);
   text-align: left;
-  color: var(--gray-12);
-  background: var(--gray-2);
-  border: 1px solid var(--gray-6);
-  border-radius: var(--radius-3);
+  color: var(--mash-color-text-primary);
+  background: var(--mash-color-surface-subtle);
+  border: 1px solid var(--mash-color-border-default);
+  border-radius: var(--mash-radius-3);
   cursor: pointer;
 }
 
 .adb-device-card:hover:not(:disabled) {
-  border-color: var(--blue-8);
-  background: var(--blue-2);
+  border-color: var(--mash-color-axis-hover);
+  background: var(--mash-color-surface-hover);
 }
 
 .adb-device-card:disabled {
@@ -448,16 +455,17 @@
   opacity: 0.72;
 }
 
-.adb-device-card--selected {
-  border-color: var(--blue-9);
-  box-shadow: 0 0 0 1px var(--blue-9);
+.adb-device-card--selected,
+.emulator-choices .option-card-radio-item.is-selected {
+  border-color: var(--mash-color-accent-default);
+  box-shadow: 0 0 0 1px var(--mash-color-accent-default);
 }
 
 .adb-device-preview {
   display: block;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  border-radius: var(--radius-2);
+  border-radius: var(--mash-radius-2);
   background: var(--gray-4);
 }
 
@@ -485,7 +493,7 @@
 .adb-device-selected,
 .adb-device-mumu {
   font-size: var(--mash-text-caption-size);
-  color: var(--gray-10);
+  color: var(--mash-color-text-muted);
   overflow-wrap: anywhere;
 }
 
@@ -511,7 +519,20 @@
 }
 
 .emulator-choices .option-card-radio-item {
+  gap: var(--mash-space-8);
   padding: var(--mash-space-10) var(--mash-space-12);
+  border-radius: var(--mash-radius-3);
+  background: var(--mash-color-surface-subtle);
+  box-shadow: none;
+}
+
+.emulator-choices .option-card-radio-item:hover {
+  background: var(--mash-color-surface-hover);
+  transform: none;
+}
+
+.emulator-choices .option-card-radio-item.is-selected {
+  background: var(--mash-color-surface-selected);
 }
 
 .emulator-choice-path { overflow-wrap: anywhere; }

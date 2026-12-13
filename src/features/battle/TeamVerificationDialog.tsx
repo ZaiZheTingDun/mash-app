@@ -1,5 +1,6 @@
+import { AlertDialog } from "../../components/common/MashDialog";
 import { useEffect, useRef, useState } from "react";
-import { AlertDialog, Button, Flex, Text } from "@radix-ui/themes";
+import { Button, Text } from "@radix-ui/themes";
 import { invoke, listen } from "../../tauri";
 import type { TeamVerificationReport } from "../../types/teamVerification";
 
@@ -94,11 +95,11 @@ export function TeamVerificationDialog() {
           ))}
         </ul>
         {error != null && <Text as="p" size="2" color="red" role="alert">{error}</Text>}
-        <Flex justify="end" gap="3" mt="4" wrap="wrap">
+        <AlertDialog.Actions mt="4">
           <Button type="button" color="gray" variant="soft" disabled={busy} onClick={() => void submit("stop")}>停止任务</Button>
           <Button type="button" variant="soft" disabled={busy} onClick={() => void submit("retry")}>重新检查</Button>
           <Button type="button" disabled={busy} onClick={() => void submit("skip")}>跳过检测并继续</Button>
-        </Flex>
+        </AlertDialog.Actions>
       </AlertDialog.Content>
     </AlertDialog.Root>
   );

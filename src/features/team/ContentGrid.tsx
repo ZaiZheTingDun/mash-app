@@ -1,5 +1,6 @@
+import { AlertDialog } from "../../components/common/MashDialog";
 import { useState } from "react";
-import { AlertDialog, Box, Button, Flex, Text } from "@radix-ui/themes";
+import { Box, Button, Text } from "@radix-ui/themes";
 import {
   DndContext,
   closestCenter,
@@ -537,6 +538,9 @@ export function ContentGrid({
         craftEssences={craftEssences}
         grandBondOnly={showSupportGrandBondOption || showOwnedGrandBondOption}
         servantId={activeCeTarget?.type === "ownedGrand" ? activeCeTarget.servantId : activeProject?.supportServantId ?? null}
+        owner={activeCeTarget?.type === "ownedGrand"
+          ? slots.find(slot => slot.id === activeCeTarget.slotId)?.servant
+          : supportPinned}
         mlbRequired={activeCeTargetMlbRequired}
         onMlbRequiredChange={showCeMlbOption ? handleCeMlbRequiredChange : undefined}
         grandBondCeMode={supportGrandBondCeMode}
@@ -604,7 +608,7 @@ export function ContentGrid({
           <AlertDialog.Description size="2">
             删除从者会同步清楚所有指令设置，请自行检查指令设置是否需要重新配置。删除后无法撤销，请谨慎操作。
           </AlertDialog.Description>
-          <Flex gap="3" mt="4" justify="end">
+          <AlertDialog.Actions mt="4">
             <AlertDialog.Cancel>
               <Button variant="soft" color="gray">
                 取消
@@ -624,7 +628,7 @@ export function ContentGrid({
                 确认
               </Button>
             </AlertDialog.Action>
-          </Flex>
+          </AlertDialog.Actions>
         </AlertDialog.Content>
       </AlertDialog.Root>
 
@@ -640,7 +644,7 @@ export function ContentGrid({
           <AlertDialog.Description size="2">
             将删除这个槽位中已选择的全部礼装，是否继续？
           </AlertDialog.Description>
-          <Flex gap="3" mt="4" justify="end">
+          <AlertDialog.Actions mt="4">
             <AlertDialog.Cancel>
               <Button variant="soft" color="gray">取消</Button>
             </AlertDialog.Cancel>
@@ -658,7 +662,7 @@ export function ContentGrid({
                 删除全部
               </Button>
             </AlertDialog.Action>
-          </Flex>
+          </AlertDialog.Actions>
         </AlertDialog.Content>
       </AlertDialog.Root>
 

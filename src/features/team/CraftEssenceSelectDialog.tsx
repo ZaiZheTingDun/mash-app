@@ -1,15 +1,19 @@
+import { usePickerScroll, usePickerViewport } from "./usePickerViewport";
+import { Dialog, PickerHeader } from "../../components/common/MashDialog";
+import { DiamondSwitch } from "../../components/common/DiamondSwitch";
+import { MashSelect } from "../../components/common/MashSelect";
+import type { Servant } from "../../types/servant";
+import { getServantClassIcon } from "./servantClassIcons";
+import { useServantFaceImages } from "./useServantFaceImages";
 import { convertFileSrc } from "../../tauri";
 import { useState, useMemo, useRef, useCallback } from "react";
 import {
-  Checkbox,
-  Dialog,
   Flex,
   HoverCard,
-  Select,
   Text,
   TextField,
 } from "@radix-ui/themes";
-import { MagnifyingGlassIcon } from "@radix-ui/react-icons";
+import { ChevronDown, Search } from "lucide-react";
 import type {
   CraftEssence,
   CraftEssenceCategory,
@@ -38,11 +42,10 @@ interface CraftEssenceSelectDialogProps {
   disabledIds?: number[];
   grandBondOnly?: boolean;
   servantId?: number | null;
+  owner?: Servant | null;
 }
 
-const ROW_HEIGHT = 40;
 const OVERSCAN = 4;
-const VIEWPORT_H = 420;
 const RARITY_FILTER_OPTIONS = [null, 5, 4, 3, 2, 1] as const;
 
 const CATEGORY_FILTER_OPTIONS: {
@@ -98,7 +101,7 @@ function CraftEssenceCardThumbnail({
  *
  * The CE catalog has ~2600 entries, so we render the list with a tiny
  * fixed-row-height windowed renderer instead of mounting every option.
- * Only the rows visible in the 420px viewport (+ overscan) are mounted,
+ * Only the rows visible in the results viewport (+ overscan) are mounted,
  * keeping open/scroll snappy.
  */
 export function CraftEssenceSelectDialog(props: CraftEssenceSelectDialogProps) {
@@ -122,6 +125,7 @@ function OpenCraftEssenceSelectDialog({
   disabledIds = [],
   grandBondOnly = false,
   servantId = null,
+  owner,
 }: CraftEssenceSelectDialogProps) {
   const { craftEssences, recommendedIds, bonusDetails, emptyReason, loading, error } =
     useCraftEssencePickerData(fallbackCatalog, grandBondOnly, servantId);
@@ -131,6 +135,9 @@ function OpenCraftEssenceSelectDialog({
   const [rarityFilter, setRarityFilter] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
+  const { measure, ...viewport } = usePickerViewport(46, 7);
+  const faces = useServantFaceImages(grandBondOnly && owner ? [owner] : []);
+  const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const filtered = useMemo(() => {
@@ -162,11 +169,11 @@ function OpenCraftEssenceSelectDialog({
 
   const startIndex = Math.max(
     0,
-    Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN
+    Math.floor(scrollTop / viewport.rowHeight) - OVERSCAN
   );
   const endIndex = Math.min(
     filtered.length,
-    Math.ceil((scrollTop + VIEWPORT_H) / ROW_HEIGHT) + OVERSCAN
+    Math.ceil((scrollTop + viewport.height) / viewport.rowHeight) + OVERSCAN
   );
   const visible = filtered.slice(startIndex, endIndex);
   const ceCardSrcById = useCeCards(visible.map((ce) => ce.id));
@@ -211,17 +218,7 @@ function OpenCraftEssenceSelectDialog({
     [onOpenChange, resetScroll]
   );
 
-  const ensureVisible = useCallback((index: number) => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const top = index * ROW_HEIGHT;
-    const bottom = top + ROW_HEIGHT;
-    if (top < el.scrollTop) {
-      el.scrollTop = top;
-    } else if (bottom > el.scrollTop + el.clientHeight) {
-      el.scrollTop = bottom - el.clientHeight;
-    }
-  }, []);
+  const ensureVisible = usePickerScroll(scrollRef, safeActiveIndex, viewport.height, viewport.rowHeight);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -257,13 +254,82 @@ function OpenCraftEssenceSelectDialog({
     [filtered, safeActiveIndex, handleSelect, ensureVisible]
   );
 
+  const mlb = onMlbRequiredChange && (
+    <label className="ce-select-option">
+      满破礼装
+      <DiamondSwitch checked={mlbRequired ?? true} onCheckedChange={onMlbRequiredChange} />
+    </label>
+  );
+
+  if (grandBondOnly) {
+    const ce = filtered[0];
+    const taken = ce && disabledIdSet.has(ce.id);
+    const face = owner && faces[owner.variantKey];
+    return (
+      <Dialog.Root open={open} onOpenChange={handleOpenChange}>
+        <Dialog.Content maxWidth="436px" className="bond-picker" aria-describedby={undefined}
+          onOpenAutoFocus={event => {
+            const panel = event.currentTarget as HTMLElement;
+            event.preventDefault();
+            (panel.querySelector<HTMLElement>(".bond-choice:enabled") ?? panel).focus();
+          }}>
+          <PickerHeader title="选择冠位牵绊礼装" />
+          {servantId != null && (
+            <div className="bond-owner">
+              {face && <img src={face} alt="" />}
+              <div>
+                <strong>{owner?.name_cn_server?.trim() || owner?.name_cn || "#" + servantId}</strong>
+                <div>{onGrandBondCeModeChange ? "助战" : "自有"}{owner && " · " + getServantClassIcon(owner).label}</div>
+              </div>
+            </div>
+          )}
+          {mlb && <div className="bond-conditions">
+            {mlb}
+            {onGrandBondCeModeChange && (
+              <div className="bond-mode">
+                牵绊形态
+                <span className="bond-mode-select">
+                  <MashSelect label="冠位牵绊礼装形态" value={grandBondCeMode ?? "any"}
+                    onValueChange={value => onGrandBondCeModeChange(value as SupportGrandBondCeMode)}>
+                    <MashSelect.Item value="any">任意</MashSelect.Item>
+                    <MashSelect.Item value="bond">原始牵绊</MashSelect.Item>
+                    <MashSelect.Item value="bondNp">冠位连接牵绊</MashSelect.Item>
+                  </MashSelect>
+                  <ChevronDown size={13} strokeWidth={1.75} aria-hidden="true" />
+                </span>
+              </div>
+            )}
+          </div>}
+          {loading || error || !ce ? (
+            <p role={error ? "alert" : "status"}>
+              {loading ? "正在加载礼装…" : error ? "加载牵绊礼装失败：" + error : emptyReason ?? "未找到该从者的牵绊礼装数据"}
+            </p>
+          ) : (
+            <button type="button" className="bond-choice" disabled={taken}
+              ref={node => {
+                if (node && !taken && document.activeElement === node.closest('[role="dialog"]')) node.focus();
+              }}
+              onClick={() => handleSelect(ce)}>
+              {ceCardSrcById[ce.id] && <CraftEssenceCardThumbnail craftEssence={ce} src={ceCardSrcById[ce.id]!} />}
+              <span><strong>{ce.name}</strong><small>#{ce.id}</small></span>
+              <span className="bond-choice-action">{taken ? "已选择" : "选择"}</span>
+            </button>
+          )}
+        </Dialog.Content>
+      </Dialog.Root>
+    );
+  }
+
   return (
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
-      <Dialog.Content maxWidth="560px" className="servant-dialog">
-        <Dialog.Title size="4">选择礼装</Dialog.Title>
+      <Dialog.Content maxWidth="620px" className="servant-dialog" aria-describedby={undefined}
+        onOpenAutoFocus={event => { event.preventDefault(); searchRef.current?.focus(); }}>
+        <PickerHeader title="选择礼装" count={loading ? undefined : filtered.length + " 张"} />
 
         <TextField.Root
-          placeholder="搜索礼装名称..."
+          ref={searchRef}
+          aria-label="搜索礼装"
+          placeholder="搜索礼装名称"
           size="2"
           value={search}
           onChange={(e) => {
@@ -275,11 +341,11 @@ function OpenCraftEssenceSelectDialog({
           className="servant-search"
         >
           <TextField.Slot>
-            <MagnifyingGlassIcon />
+            <Search size={16} strokeWidth={1.75} aria-hidden="true" />
           </TextField.Slot>
         </TextField.Root>
 
-        {!grandBondOnly && <Flex gap="2" className="ce-filter-row">
+        <div className="ce-filter-row">
           <div
             className="ce-category-filter-grid"
             role="group"
@@ -305,6 +371,8 @@ function OpenCraftEssenceSelectDialog({
               );
             })}
           </div>
+        </div>
+        <div className="ce-rarity-row">
           <div
             className="ce-rarity-filter-grid"
             role="group"
@@ -331,41 +399,8 @@ function OpenCraftEssenceSelectDialog({
               );
             })}
           </div>
-        </Flex>}
-
-        {onMlbRequiredChange && (
-          <Flex gap="3" align="center" wrap="wrap" mt="3">
-            <label className="ce-select-option">
-              <Checkbox
-                checked={mlbRequired ?? true}
-                onCheckedChange={(checked) =>
-                  onMlbRequiredChange(checked === true)
-                }
-              />
-              <Text size="2">满破礼装</Text>
-            </label>
-            {onGrandBondCeModeChange && (
-              <Flex gap="2" align="center">
-                <Text size="2" color="gray">
-                  牵绊形态
-                </Text>
-                <Select.Root
-                  value={grandBondCeMode ?? "any"}
-                  onValueChange={(value) =>
-                    onGrandBondCeModeChange(value as SupportGrandBondCeMode)
-                  }
-                >
-                  <Select.Trigger aria-label="冠位牵绊礼装形态" />
-                  <Select.Content>
-                    <Select.Item value="any">任意</Select.Item>
-                    <Select.Item value="bond">原始牵绊</Select.Item>
-                    <Select.Item value="bondNp">冠位连接牵绊</Select.Item>
-                  </Select.Content>
-                </Select.Root>
-              </Flex>
-            )}
-          </Flex>
-        )}
+          {mlb}
+        </div>
 
         {error && <Text as="p" size="2" color="red">加载礼装推荐失败：{error}</Text>}
 
@@ -374,6 +409,7 @@ function OpenCraftEssenceSelectDialog({
           ref={scrollRef}
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
         >
+          <div className="picker-probe" aria-hidden ref={measure} />
           {loading || filtered.length === 0 ? (
             <Flex align="center" justify="center" py="6">
               <Text size="2" color="gray">
@@ -383,7 +419,7 @@ function OpenCraftEssenceSelectDialog({
           ) : (
             <div
               style={{
-                height: filtered.length * ROW_HEIGHT,
+                height: filtered.length * viewport.rowHeight,
                 position: "relative",
               }}
               role="listbox"
@@ -402,24 +438,23 @@ function OpenCraftEssenceSelectDialog({
                     className={`servant-option ${index === safeActiveIndex ? "focused" : ""}`}
                     style={{
                       position: "absolute",
-                      top: index * ROW_HEIGHT,
+                      top: index * viewport.rowHeight,
                       left: 0,
                       right: 0,
-                      height: ROW_HEIGHT,
+                      height: viewport.rowHeight,
                     }}
                     onClick={() => handleSelect(ce)}
                     onMouseEnter={() => setActiveIndex(index)}
                   >
                     <div className="ce-option-content">
+                      {cardSrc && (
+                        <CraftEssenceCardThumbnail craftEssence={ce} src={cardSrc} />
+                      )}
                       <div className="ce-option-text">
-                        <Flex align="center" gap="3">
-                          <Text size="1" color="gray" style={{ minWidth: "3em" }}>
-                            #{ce.id}
-                          </Text>
-                          <Text size="2" weight="medium" className="ce-option-name" title={ce.name}>
-                            {ce.name}
-                          </Text>
-                        </Flex>
+                        <Text className="ce-option-number">#{ce.id}</Text>
+                        <Text size="2" weight="medium" className="ce-option-name" title={ce.name}>
+                          {ce.name}
+                        </Text>
                       </div>
                       {bonusDetails[ce.id]?.length > 0 && (
                         <HoverCard.Root openDelay={150}>
@@ -438,9 +473,6 @@ function OpenCraftEssenceSelectDialog({
                             </Flex>
                           </HoverCard.Content>
                         </HoverCard.Root>
-                      )}
-                      {cardSrc && (
-                        <CraftEssenceCardThumbnail craftEssence={ce} src={cardSrc} />
                       )}
                     </div>
                   </button>

@@ -1,10 +1,9 @@
+import { Dialog } from "../../components/common/MashDialog";
 import { useState } from "react";
 import {
   Avatar,
   Button,
-  Dialog,
   DropdownMenu,
-  Flex,
   IconButton,
   Text,
   TextField,
@@ -415,7 +414,7 @@ export function SupportSettingsDialog({
             maxLevel={levelPicker?.kind === "np" ? 5 : 10}
           />
 
-          <Flex justify="end" gap="3" mt="4">
+          <Dialog.Actions mt="4">
             <Dialog.Close>
               <Button
                 type="button"
@@ -429,7 +428,7 @@ export function SupportSettingsDialog({
             <Button type="button" onClick={confirmPickedLevel}>
               确认
             </Button>
-          </Flex>
+          </Dialog.Actions>
         </Dialog.Content>
       </Dialog.Root>
     </>

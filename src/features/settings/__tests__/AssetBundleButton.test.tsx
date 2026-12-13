@@ -209,7 +209,6 @@ describe("AssetBundleButton", () => {
   });
 
   it("force-downloads the base bundle when reinstalling current assets", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     const onImported = vi.fn();
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_asset_bundle_status") {
@@ -239,15 +238,13 @@ describe("AssetBundleButton", () => {
 
     await user.click(await screen.findByRole("button", { name: "重新下载" }));
 
-    expect(confirmSpy).toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "确认重新下载" }));
     expect(invoke).toHaveBeenCalledWith("download_asset_bundles", { forceBase: true });
     expect(await screen.findByText("重新下载完成：素材包 v2")).toBeInTheDocument();
     expect(onImported).toHaveBeenCalledTimes(1);
-    confirmSpy.mockRestore();
   });
 
   it("does not reinstall current assets when the confirmation is rejected", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_asset_bundle_status") {
         return assetStatus({
@@ -266,12 +263,11 @@ describe("AssetBundleButton", () => {
 
     await user.click(await screen.findByRole("button", { name: "重新下载" }));
 
-    expect(confirmSpy).toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "取消" }));
     expect(invoke).not.toHaveBeenCalledWith(
       "download_asset_bundles",
       expect.anything()
     );
-    confirmSpy.mockRestore();
   });
 
   it("keeps the progress bar determinate when asset download finishes", async () => {

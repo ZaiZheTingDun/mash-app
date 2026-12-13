@@ -1,6 +1,7 @@
+import { Dialog } from "../../components/common/MashDialog";
 import { CommandCodeSelect } from "../battle/CommandCodeSelect";
 import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
-import { Dialog, Flex, Button } from "@radix-ui/themes";
+import { Flex, Button } from "@radix-ui/themes";
 import {
   ChevronDownIcon,
   ChevronUpIcon,

@@ -1018,7 +1018,7 @@ describe("ContentGrid", () => {
     await user.click(screen.getByLabelText("选择冠位礼装 2"));
     expect(useCraftEssencePickerData).toHaveBeenCalledWith(CES, true, ALTRIA_CASTER.id);
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getAllByRole("option")).toHaveLength(1);
+    expect(within(dialog).getByRole("button", { name: /Black Grail/ })).toBeEnabled();
     await user.click(within(dialog).getByText("Black Grail"));
     expect(onUpdateActiveProject).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1081,7 +1081,7 @@ describe("ContentGrid", () => {
     const owned = within(container.querySelector<HTMLElement>(".slot-card")!);
     expect(owned.queryByRole("button", { name: /^新增/ })).not.toBeInTheDocument();
     await user.click(owned.getByLabelText("选择羁绊礼装"));
-    let dialog = screen.getByRole("dialog", { name: "选择礼装" });
+    let dialog = screen.getByRole("dialog", { name: "选择冠位牵绊礼装" });
     expect(useCraftEssencePickerData).toHaveBeenCalledWith(CES, true, MASH.id);
     expect(within(dialog).queryByText("满破礼装")).not.toBeInTheDocument();
     await user.click(within(dialog).getByText("Black Grail"));
@@ -1174,7 +1174,7 @@ describe("ContentGrid", () => {
     await user.click(screen.getByRole("button", { name: "完成" }));
 
     await user.click(screen.getByLabelText("冠位礼装 2：Black Grail"));
-    expect(await screen.findByRole("dialog", { name: "选择礼装" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "选择冠位牵绊礼装" })).toBeInTheDocument();
   });
 
   it("requires a pinned servant before offering a grand second-slot CE", async () => {
@@ -1392,6 +1392,30 @@ describe("ContentGrid", () => {
     expect(skillButton).toHaveTextContent("5");
   });
 
+  it("retains saved support conditions after closing without picking a card", async () => {
+    const user = userEvent.setup();
+    const save = vi.fn().mockResolvedValue(undefined);
+    const slots = buildSlots();
+    const project = { ...PROJECT, supportGrandMode: true, supportServantId: ALTRIA_CASTER.id };
+    const grid = (current: Project) => <ContentGrid servants={SERVANTS} craftEssences={CES}
+      slots={slots} onFormationChange={vi.fn()} activeProject={current} onUpdateActiveProject={save} />;
+    const { rerender } = renderWithTheme(grid(project));
+    await user.click(screen.getByLabelText("选择冠位礼装 2"));
+    await user.click(screen.getByRole("switch", { name: "满破礼装" }));
+    const first = save.mock.calls[0][0];
+    expect(first.supportGrandCraftEssenceMlbRequired[1]).toBe(false);
+    rerender(grid({ ...project, ...first }));
+    await user.click(screen.getByLabelText("冠位牵绊礼装形态"));
+    await user.click(await screen.findByRole("option", { name: "冠位连接牵绊" }));
+    expect(save).toHaveBeenLastCalledWith({ supportGrandBondCeMode: "bondNp" });
+    rerender(grid({ ...project, ...first, supportGrandBondCeMode: "bondNp" }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByLabelText("选择冠位礼装 2"));
+    expect(screen.getByRole("switch", { name: "满破礼装" })).not.toBeChecked();
+    expect(screen.getByLabelText("冠位牵绊礼装形态")).toHaveTextContent("冠位连接牵绊");
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps unapplied support drafts while managing craft essences", async () => {
     const user = userEvent.setup();
     const onUpdateActiveProject = vi.fn();
@@ -1401,6 +1425,9 @@ describe("ContentGrid", () => {
     await user.type(screen.getByRole("spinbutton", { name: "从者等级" }), "120");
     await user.click(screen.getByRole("button", { name: "配置助战礼装" }));
     expect(await screen.findByRole("dialog", { name: "管理礼装" })).toBeInTheDocument();
+    await user.click(screen.getByText("添加礼装"));
+    await user.click(await screen.findByText("Black Grail"));
+    expect(screen.getByRole("dialog", { name: "管理礼装" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "完成" }));
     expect(screen.getByRole("dialog", { name: "助战筛选设置" })).toBeInTheDocument();
     expect(screen.getByRole("spinbutton", { name: "从者等级" })).toHaveValue(120);

@@ -1,5 +1,6 @@
+import { Dialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Avatar, Button, Dialog, DropdownMenu, Flex } from "@radix-ui/themes";
+import { Avatar, Button, DropdownMenu, Flex } from "@radix-ui/themes";
 import { ChevronDownIcon, ChevronUpIcon, MagicWandIcon } from "@radix-ui/react-icons";
 import { convertFileSrc } from "../../tauri";
 import { ServantChoice } from "../../components/common/ServantChoice";
@@ -185,7 +186,7 @@ export function SimplePreparationPanel({ enabled, actionCount, usedSkills, membe
                 }} />;
             })}
         </Flex>
-        <Flex justify="end" mt="4"><Dialog.Close><Button variant="soft" color="gray">取消</Button></Dialog.Close></Flex>
+        <Dialog.Actions mt="4"><Dialog.Close><Button variant="soft" color="gray">取消</Button></Dialog.Close></Dialog.Actions>
       </Dialog.Content>
     </Dialog.Root>
   </div>;

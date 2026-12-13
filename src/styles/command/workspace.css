@@ -1714,9 +1714,18 @@
 
 .command-code-results {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
-  gap: var(--mash-space-6); max-height: 52vh; overflow-y: auto; margin-top: var(--mash-space-12); padding: var(--mash-space-2);
+  gap: var(--mash-space-8); max-height: 52vh; overflow-y: auto; margin-top: var(--mash-space-8); padding: var(--mash-space-2);
 }
-.command-code-option { text-align: left; padding: var(--mash-space-8); border: 1px solid var(--gray-6); border-radius: var(--radius-2); }
-.command-code-option[aria-pressed="true"] { border-color: var(--accent-9); background: var(--accent-a3); }
+.command-code-option {
+  text-align: left;
+  gap: var(--mash-space-8);
+  padding: var(--mash-space-8);
+  border: 1px solid var(--mash-color-border-default);
+  border-radius: var(--mash-radius-3);
+  font-size: var(--mash-text-body-size);
+  line-height: var(--mash-text-body-line);
+  overflow-wrap: anywhere;
+}
+.command-code-option[aria-pressed="true"] { border-color: var(--mash-color-accent-default); background: var(--mash-color-surface-selected); }
 .command-code-option .command-code-icon { width: 38px; height: 38px; }
 .command-code-option small { display: block; color: var(--gray-11); }

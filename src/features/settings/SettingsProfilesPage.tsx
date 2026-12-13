@@ -1,6 +1,7 @@
+import { AlertDialog, Dialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Pencil1Icon, TrashIcon } from "@radix-ui/react-icons";
-import { AlertDialog, Box, Button, Dialog, Flex, Heading, IconButton, Text, TextField } from "@radix-ui/themes";
+import { Box, Button, Flex, Heading, IconButton, Text, TextField } from "@radix-ui/themes";
 import { FooterNote } from "../../components/common/FooterNote";
 import { SettingsResourceAction } from "./SettingsResourceRow";
 import { MashSelect } from "../../components/common/MashSelect";
@@ -192,12 +193,12 @@ export function SettingsProfilesPage({ server }: { server?: Server | null }) {
                   ))}
                 </MashSelect>
                 {feedback}
-                <Flex gap="2" justify="end">
+                <Dialog.Actions>
                   <Dialog.Close>
                     <Button type="button" variant="soft" color="gray" disabled={saving}>取消</Button>
                   </Dialog.Close>
                   <Button type="submit" disabled={saving}>创建并打开</Button>
-                </Flex>
+                </Dialog.Actions>
               </Flex>
             </form>
           </Dialog.Content>
@@ -220,14 +221,14 @@ export function SettingsProfilesPage({ server }: { server?: Server | null }) {
                   onChange={(event) => setDraft({ ...draft, confirmation: event.target.value })}
                 />
                 {feedback}
-                <Flex gap="2" justify="end">
+                <AlertDialog.Actions>
                   <AlertDialog.Cancel>
                     <Button type="button" variant="soft" color="gray" disabled={saving}>取消</Button>
                   </AlertDialog.Cancel>
                   <Button type="submit" color="red" disabled={saving || draft.confirmation !== draft.profile.name}>
                     确认删除
                   </Button>
-                </Flex>
+                </AlertDialog.Actions>
               </Flex>
             </form>
           </AlertDialog.Content>

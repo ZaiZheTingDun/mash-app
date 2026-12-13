@@ -1139,26 +1139,34 @@ describe("App active project restore", () => {
     const base = vi.mocked(invoke).getMockImplementation()!;
     mockInvoke(async (command, args) => {
       if (command === "get_mystic_codes") return [{ id: 1, name: "旧礼装", skills: [] }, { id: 2, name: "新礼装", skills: [] }];
-      if (command === "patch_project") return { ...project, mysticCodeId: 2 };
+      if (command === "patch_project") return { ...project, ...(args as { patch: Partial<Project> }).patch };
       return base(command, args);
     });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
-    try {
-      renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
-      await screen.findByText("第一套");
-      if (stage === "command") await user.click(screen.getByRole("button", { name: "指令设置" }));
-      const select = async () => {
-        await user.click(await screen.findByRole("button", { name: "御主礼装：旧礼装" }));
-        await user.click(await screen.findByRole("button", { name: "新礼装" }));
-      };
-      await select();
-      expect(invoke).not.toHaveBeenCalledWith("patch_project", expect.anything());
-      await select();
-      expect(confirm).toHaveBeenCalledTimes(2);
-      expect(invoke).toHaveBeenCalledWith("patch_project", { projectId: project.id, patch: { mysticCodeId: 2 } });
-      expect(await screen.findByRole("button", { name: "御主礼装：新礼装" })).toBeVisible();
-    } finally {
-      confirm.mockRestore();
+    renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
+    await screen.findByText("第一套");
+    if (stage === "command") await user.click(screen.getByRole("button", { name: "指令设置" }));
+    const select = async () => {
+      await user.click(await screen.findByRole("button", { name: "御主礼装：旧礼装" }));
+      await user.click(await screen.findByRole("button", { name: "新礼装" }));
+    };
+    await select();
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("已配置的御主礼装行动仍会保留");
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(invoke).not.toHaveBeenCalledWith("patch_project", expect.anything());
+    await select();
+    await user.click(screen.getByRole("button", { name: "确认更换" }));
+    expect(invoke).toHaveBeenCalledWith("patch_project", { projectId: project.id, patch: { mysticCodeId: 2 } });
+    expect(await screen.findByRole("button", { name: "御主礼装：新礼装" })).toBeVisible();
+    for (const [trigger, choice, id] of [
+      ["御主礼装：新礼装", "新礼装", 2],
+      ["御主礼装：新礼装", "取消选择", null],
+      ["选择御主礼装", "旧礼装", 1],
+    ] as const) {
+      vi.mocked(invoke).mockClear();
+      await user.click(await screen.findByRole("button", { name: trigger }));
+      await user.click(await screen.findByRole("button", { name: choice }));
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(invoke).toHaveBeenCalledWith("patch_project", { projectId: project.id, patch: { mysticCodeId: id } });
     }
   });
 

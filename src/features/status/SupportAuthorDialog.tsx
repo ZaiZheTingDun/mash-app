@@ -1,4 +1,5 @@
-import { Button, Dialog, IconButton, Text } from "@radix-ui/themes";
+import { Dialog } from "../../components/common/MashDialog";
+import { Button, IconButton, Text } from "@radix-ui/themes";
 import { Cross1Icon, HeartIcon } from "@radix-ui/react-icons";
 import wechatImage from "../../../src-tauri/resources/images/sponsorship/wechat.png";
 import alipayImage from "../../../src-tauri/resources/images/sponsorship/alipay.png";
