@@ -412,7 +412,7 @@ impl Runner {
                 return Ok(false);
             }
             let found = self
-                .next_skill_frame(&[element], false, None, None)?
+                .next_skill_frame(&[element], false, None)?
                 .filter(|frame| {
                     element != BATTLE_ACTION_MENU_ELEMENT || !frame.battle_dialog_open()
                 })
@@ -454,7 +454,6 @@ impl Runner {
             let frame = self.next_skill_frame(
                 &[ATTACK_BUTTON_ELEMENT, BATTLE_ACTION_MENU_ELEMENT],
                 false,
-                None,
                 None,
             )?;
             let attack_visible = frame

@@ -82,7 +82,7 @@ impl Runner {
                 return Ok(None);
             }
             if let Some(frame) =
-                self.next_skill_frame(&[SKILL_TARGET_CLOSE_BUTTON_ELEMENT], true, Some(kind), None)?
+                self.next_skill_frame(&[SKILL_TARGET_CLOSE_BUTTON_ELEMENT], true, Some(kind))?
             {
                 if SkillPostTapExpectation::SelectionDialog(kind).reached(&frame)
                     && frame.dialog.as_ref().is_some_and(|d| !d.found)
@@ -118,7 +118,6 @@ impl Runner {
                 ],
                 false,
                 Some(kind),
-                None,
             )? {
                 let state = choice_state(kind, &sample, targeted, &frame);
                 if let ChoiceState::Advanced(stage) = state {

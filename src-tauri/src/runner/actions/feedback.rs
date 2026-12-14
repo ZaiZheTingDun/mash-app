@@ -43,11 +43,55 @@ pub(super) fn possible_late_dialog(frame: &SkillFrame) -> bool {
         && frame.dialog.as_ref().is_some_and(|d| !d.found)
 }
 
-pub(super) fn slot_state(frame: &SkillFrame) -> Option<bool> {
-    if frame.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) != Some(true) {
-        return None;
+#[derive(Default)]
+pub(super) struct SlotWait {
+    pub(super) saw_selected: bool,
+    retry: StepRetry,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum SlotAction {
+    Ready,
+    Observe,
+    Retry,
+}
+
+impl SlotWait {
+    pub(super) fn observe(
+        &mut self,
+        frame: &SkillFrame,
+        completing: bool,
+        elapsed: Duration,
+    ) -> SlotAction {
+        let marker = frame
+            .slot
+            .as_ref()
+            .filter(|_| frame.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(true));
+        // Never toggle a selected slot off, even if its marker flickers while
+        // the confirmation button is still dim.
+        self.saw_selected |= marker.is_some_and(|m| m.selected);
+        let selected = marker.and_then(|m| {
+            // A lit button with a missing marker could mean a different pair.
+            if completing
+                && (m.front_selected != Some(true)
+                    || m.confirm_enabled
+                        .is_some_and(|enabled| enabled != m.selected))
+            {
+                return None;
+            }
+            Some(m.selected)
+        });
+        if selected == Some(true) {
+            SlotAction::Ready
+        } else if self
+            .retry
+            .due(selected == Some(false), elapsed, !self.saw_selected)
+        {
+            SlotAction::Retry
+        } else {
+            SlotAction::Observe
+        }
     }
-    frame.slot.as_ref().map(|marker| marker.selected)
 }
 
 #[derive(Debug, PartialEq)]
@@ -144,8 +188,7 @@ impl Runner {
         let start = Instant::now();
         let mut retry = StepRetry::default();
         while !self.is_cancelled() && start.elapsed() < SKILL_WAIT_TIMEOUT {
-            let frame =
-                self.next_skill_frame(&[SKILL_TARGET_CLOSE_BUTTON_ELEMENT], false, None, None)?;
+            let frame = self.next_skill_frame(&[SKILL_TARGET_CLOSE_BUTTON_ELEMENT], false, None)?;
             if let Some(frame) = frame {
                 let visible = frame.visible(SKILL_TARGET_CLOSE_BUTTON_ELEMENT);
                 if visible == Some(false) {
@@ -186,7 +229,6 @@ impl Runner {
         elements: &[&str],
         dialog: bool,
         selection: Option<SelectionDialogKind>,
-        slot: Option<Point>,
     ) -> AutomationResult<Option<SkillFrame>> {
         let check_picker = matches!(self.server, Server::Cn | Server::Jp)
             && elements.iter().any(|name| PICKER_BUTTONS.contains(name));
@@ -210,13 +252,24 @@ impl Runner {
                 "templateKey": SKILL_SELECTION_CLOSE_BUTTON_TEMPLATE,
                 "region": skill_selection_close_region(kind),
             })),
-            "slot": slot,
         });
         let mut frame = self.read_skill_frame(request)?;
         if let Some(snapshot) = frame.as_mut().filter(|_| check_picker) {
             validate_picker(snapshot);
         }
         Ok(frame)
+    }
+
+    pub(super) fn next_order_change_frame(
+        &mut self,
+        slot: Point,
+        front_slot: Option<Point>,
+    ) -> AutomationResult<Option<SkillFrame>> {
+        self.read_skill_frame(json!({
+            "elements": [ORDER_CHANGE_CLOSE_BUTTON_ELEMENT],
+            "slot": slot,
+            "frontSlot": front_slot,
+        }))
     }
 
     fn read_skill_frame(
@@ -384,15 +437,80 @@ mod tests {
         assert_eq!(panel_action(Some(&frame), true), PanelAction::Open);
         frame.master_panel = None;
         assert_eq!(panel_action(Some(&frame), true), PanelAction::Observe);
-        assert_eq!(slot_state(&frame), None);
+        let mut wait = SlotWait::default();
+        let elapsed = SKILL_ACTIVATION_START_TIMEOUT;
+        assert_eq!(wait.observe(&frame, false, elapsed), SlotAction::Observe);
         frame
             .elements
             .insert(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT.into(), true);
-        assert_eq!(slot_state(&frame), Some(false));
+        assert_eq!(wait.observe(&frame, false, elapsed), SlotAction::Observe);
+        assert_eq!(wait.observe(&frame, false, elapsed), SlotAction::Retry);
         frame.slot.as_mut().unwrap().selected = true;
-        assert_eq!(slot_state(&frame), Some(true));
+        assert_eq!(wait.observe(&frame, false, elapsed), SlotAction::Ready);
         frame.slot = None;
-        assert_eq!(slot_state(&frame), None);
+        assert_eq!(wait.observe(&frame, false, elapsed), SlotAction::Observe);
+    }
+
+    fn pair_frame(front: Option<bool>, back: bool, enabled: Option<bool>) -> SkillFrame {
+        serde_json::from_value(json!({
+            "elements":{"order_change_close_button":true},
+            "slot":{"selected":back, "brightCount":u8::from(back), "sampleLumas":[],
+                    "frontSelected":front, "confirmEnabled":enabled},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn order_change_checks_both_selected_slots_and_button_on_the_same_frame() {
+        use SlotAction::*;
+        for (front, back, enabled, expected) in [
+            (Some(true), true, Some(true), Ready),
+            (Some(true), false, Some(false), Retry),
+            (Some(false), true, Some(false), Observe),
+            (Some(false), true, Some(true), Observe),
+            (Some(true), false, Some(true), Observe),
+            (Some(true), true, Some(false), Observe),
+            (None, true, Some(true), Observe),
+            // Unknown brightness alone must not block two matching markers.
+            (Some(true), true, None, Ready),
+        ] {
+            let mut frame = pair_frame(front, back, enabled);
+            let mut wait = SlotWait::default();
+            wait.observe(&frame, true, Duration::ZERO);
+            assert_eq!(
+                wait.observe(&frame, true, SKILL_ACTIVATION_START_TIMEOUT),
+                expected
+            );
+            frame
+                .elements
+                .insert(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT.into(), false);
+            assert_eq!(
+                wait.observe(&frame, true, SKILL_ACTIVATION_START_TIMEOUT),
+                Observe
+            );
+        }
+    }
+
+    #[test]
+    fn selected_slot_never_retries_during_a_delayed_button_transition() {
+        let mut wait = SlotWait::default();
+        let pending = pair_frame(Some(true), true, Some(false));
+        let flicker = pair_frame(Some(true), false, Some(false));
+        let ready = pair_frame(Some(true), true, Some(true));
+        assert_eq!(
+            wait.observe(&pending, true, Duration::ZERO),
+            SlotAction::Observe
+        );
+        for _ in 0..3 {
+            assert_eq!(
+                wait.observe(&flicker, true, SKILL_ACTIVATION_START_TIMEOUT),
+                SlotAction::Observe
+            );
+        }
+        assert_eq!(
+            wait.observe(&ready, true, SKILL_ACTIVATION_START_TIMEOUT),
+            SlotAction::Ready
+        );
     }
 
     #[test]

@@ -5,7 +5,11 @@ import base64
 import cv2
 
 from mash_cv.battle.probes import (
-    _master_panel_open, _probe_order_change_selection, _probe_skill_use_dialog, _selection_sample,
+    _master_panel_open,
+    _order_change_confirm_enabled,
+    _probe_order_change_selection,
+    _probe_skill_use_dialog,
+    _selection_sample,
 )
 from mash_cv.core.geometry import DEFAULT_REGION
 from mash_cv.core.session import CvSession
@@ -60,4 +64,9 @@ def probe_skill_frame(session: CvSession, cmd: dict) -> dict:
         marker = _probe_order_change_selection(img, slot["x"], slot["y"])
         if marker["ok"]:
             result["slot"] = marker
+            if front := cmd.get("frontSlot"):
+                first = _probe_order_change_selection(img, front["x"], front["y"])
+                if first["ok"]:
+                    marker["frontSelected"] = first["selected"]
+                marker["confirmEnabled"] = _order_change_confirm_enabled(img)
     return result

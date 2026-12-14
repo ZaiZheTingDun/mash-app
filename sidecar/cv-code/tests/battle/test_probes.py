@@ -1,6 +1,7 @@
 import cv2
 import mash_cv.battle.probes as cv_probes
 import mash_cv.detection.elements as cv_elements
+import numpy as np
 import pytest
 
 from ..paths import DATA_DIR, SCREENSHOTS, SERVERS
@@ -60,6 +61,28 @@ def test_order_change_selection_probe_matches_current_jp_capture(width):
         assert result["selected"] is selected, (slot_x, result)
         assert len(result["sampleLumas"]) == 1
         assert result["brightCount"] == (1 if selected else 0)
+
+
+@pytest.mark.parametrize("filename,enabled", [
+    ("cn_order_change_back_only.png", False),
+    ("cn_order_change_confirm.png", True),
+    ("jp_order_change_confirm.png", True),
+    ("jp_order_change_confirm_current.png", True),
+])
+def test_order_change_button_avoids_localized_text(filename, enabled):
+    image = cv2.imread(str(SCREENSHOTS / "battle/actions" / filename))
+    for width in (1280, 1600, 1920, 2560):
+        frame = cv2.resize(image, (width, width * 9 // 16), interpolation=cv2.INTER_AREA)
+        assert cv_probes._order_change_confirm_enabled(frame) is enabled
+        jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])[1]
+        assert cv_probes._order_change_confirm_enabled(cv2.imdecode(jpeg, 1)) is enabled
+
+
+@pytest.mark.parametrize("left,right", [(0, 0), (108, 215), (160, 160), (215, 0)])
+def test_order_change_button_fade_or_mixed_samples_are_unknown(left, right):
+    frame = np.full((90, 160, 3), left, dtype=np.uint8)
+    frame[:, 80:] = right
+    assert cv_probes._order_change_confirm_enabled(frame) is None
 
 
 @pytest.mark.parametrize(

@@ -48,6 +48,23 @@ def _probe_order_change_selection(
     }
 
 
+def _order_change_confirm_enabled(img: np.ndarray) -> bool | None:
+    """Sample both ends of the button, clear of the localized label."""
+    levels = []
+    for x in (0.40, 0.57):
+        sample = _read_region_luma(img, {"x": x, "y": 0.85, "w": 0.03, "h": 0.03})
+        if not sample["ok"]:
+            return None
+        levels.append(sample["meanLuma"])
+    # CN and JP captures measure ~215 when enabled and ~108 when disabled.
+    # Mixed readings and fades are inconclusive.
+    if min(levels) >= 180:
+        return True
+    if all(80 <= value <= 140 for value in levels):
+        return False
+    return None
+
+
 def _probe_skill_use_dialog(
     store: TemplateStore,
     img: np.ndarray,

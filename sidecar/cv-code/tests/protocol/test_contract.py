@@ -227,6 +227,41 @@ def test_skill_frame_reports_panel_selection_and_order_change_cues():
     assert panel["masterPanel"] is True
     assert target["selection"] is True and len(target["selectionSample"]) == 32
     assert order["elements"]["order_change_close_button"] is True and order["slot"]["selected"] is True
+    assert "frontSelected" not in order["slot"] and "confirmEnabled" not in order["slot"]
+
+
+def test_order_change_final_frame_includes_both_configured_slots_and_button():
+    from ..paths import SCREENSHOTS, SERVERS
+
+    def request(name, front, back):
+        def position(index):
+            return {"x": (274 + 400 * (index - 1)) / 2560, "y": 368 / 1440}
+
+        return {"cmd": "probe_skill_frame", "imagePath": str(SCREENSHOTS / "battle/actions" / name),
+                "elements": ["order_change_close_button"],
+                "slot": position(back), "frontSlot": position(front)}
+
+    shared = SERVERS / "shared"
+    _, _, ready, back_only, wrong_front, wrong_back, missing = exchange(
+        {"cmd": "load_config", "path": str(shared / "cv.json")},
+        {"cmd": "load_templates", "dir": str(shared / "templates"), "keyPrefix": "shared"},
+        request("cn_order_change_confirm.png", 2, 4),
+        request("cn_order_change_back_only.png", 2, 5),
+        request("jp_order_change_confirm.png", 1, 4),
+        request("jp_order_change_confirm_current.png", 1, 5),
+        request("cn_order_change_confirm.png", 9, 4),
+    )
+    for result, front, back, enabled in (
+        (ready, True, True, True),
+        (back_only, False, True, False),
+        (wrong_front, False, True, True),
+        (wrong_back, True, False, True),
+    ):
+        assert result["elements"]["order_change_close_button"]
+        assert result["slot"]["frontSelected"] is front
+        assert result["slot"]["selected"] is back
+        assert result["slot"]["confirmEnabled"] is enabled
+    assert "frontSelected" not in missing["slot"]
 
 
 def test_command_confirmation_and_target_share_only_the_close_button():

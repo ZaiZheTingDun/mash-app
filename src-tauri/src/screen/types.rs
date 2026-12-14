@@ -228,6 +228,8 @@ pub struct InterludeRows {
 #[serde(rename_all = "camelCase")]
 pub struct OrderChangeSelectionProbe {
     pub selected: bool,
+    pub front_selected: Option<bool>,
+    pub confirm_enabled: Option<bool>,
     pub bright_count: u8,
     pub sample_lumas: Vec<f64>,
 }

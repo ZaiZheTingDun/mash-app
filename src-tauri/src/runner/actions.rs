@@ -317,7 +317,6 @@ impl Runner {
                 ],
                 true,
                 expectation.selection(),
-                None,
             )?;
             if self.is_cancelled() {
                 return Ok(None);
@@ -329,7 +328,7 @@ impl Runner {
                 && frame.as_ref().is_some_and(feedback::possible_late_dialog)
             {
                 battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
-                if let Some(late) = self.next_skill_frame(&[], true, None, None)? {
+                if let Some(late) = self.next_skill_frame(&[], true, None)? {
                     if late.dialog.as_ref().is_some_and(|d| d.found) {
                         frame = Some(late);
                     }
@@ -462,10 +461,20 @@ impl Runner {
                 back_servant_id: change.back_servant_id,
             },
         );
-        if !self.select_order_change_slot_until_confirmed("前排", front_pos, front_probe_pos)? {
+        if !self.select_order_change_slot_until_confirmed(
+            "前排",
+            front_pos,
+            front_probe_pos,
+            None,
+        )? {
             return Ok(false);
         }
-        if !self.select_order_change_slot_until_confirmed("后排", back_pos, back_probe_pos)? {
+        if !self.select_order_change_slot_until_confirmed(
+            "后排",
+            back_pos,
+            back_probe_pos,
+            Some(front_probe_pos),
+        )? {
             return Ok(false);
         }
 
@@ -486,17 +495,18 @@ impl Runner {
         Ok(true)
     }
 
-    /// Click one Order Change slot, then verify its SELECT marker before any
-    /// possible retry. Re-clicking a selected slot would toggle it off, so a
-    /// successful probe always returns immediately and prevents another tap.
+    /// Re-clicking a selected slot would toggle it off. After seeing SELECT,
+    /// only observe until the requested pair and confirmation agree.
     fn select_order_change_slot_until_confirmed(
         &mut self,
         line: &str,
         tap_pos: Point,
         probe_pos: Point,
+        front_probe: Option<Point>,
     ) -> AutomationResult<bool> {
+        let completing = front_probe.is_some();
+        let mut wait = feedback::SlotWait::default();
         let start = Instant::now();
-        let mut retry = StepRetry::default();
         self.emit_skill_tap_debug("点击换人槽位", tap_pos);
         if !self.tap_skill_step(tap_pos) {
             return Ok(false);
@@ -507,30 +517,41 @@ impl Runner {
             thread::sleep(ORDER_CHANGE_SELECTION_CONFIRM_DELAY)
         );
         while !self.is_cancelled() && start.elapsed() < ORDER_CHANGE_SELECTION_TIMEOUT {
-            let frame = self.next_skill_frame(
-                &[ORDER_CHANGE_CLOSE_BUTTON_ELEMENT],
-                false,
-                None,
-                Some(probe_pos),
-            )?;
-            if let Some(frame) = frame {
-                let selected = feedback::slot_state(&frame);
-                if selected == Some(true) {
-                    return Ok(true);
-                }
-                if retry.due(selected == Some(false), start.elapsed(), true) {
-                    self.emit_warn(
-                        "Battle",
-                        &format!("Order Change {line}连续未选中，仅补点当前槽位"),
-                    );
-                    if !self.tap_skill_step(tap_pos) {
-                        return Ok(false);
+            if let Some(frame) = self.next_order_change_frame(probe_pos, front_probe)? {
+                match wait.observe(&frame, completing, start.elapsed()) {
+                    feedback::SlotAction::Ready => {
+                        if completing
+                            && frame
+                                .slot
+                                .as_ref()
+                                .is_some_and(|m| m.confirm_enabled.is_none())
+                        {
+                            self.emit_local_debug(
+                                "Battle",
+                                "换人按钮亮度未知，已同帧确认前后排选中",
+                            );
+                        }
+                        return Ok(true);
+                    }
+                    feedback::SlotAction::Observe => {}
+                    feedback::SlotAction::Retry => {
+                        self.emit_warn(
+                            "Battle",
+                            &format!("Order Change {line}连续未选中，仅补点当前槽位"),
+                        );
+                        if !self.tap_skill_step(tap_pos) {
+                            return Ok(false);
+                        }
                     }
                 }
             }
             battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
         }
-        self.emit_warn("Battle", &format!("Order Change {line}选择未确认"));
+        if completing && wait.saw_selected {
+            self.emit_warn("Battle", "未能同时确认换人前后排和进行更替按钮");
+        } else {
+            self.emit_warn("Battle", &format!("Order Change {line}选择未确认"));
+        }
         Ok(false)
     }
 
@@ -553,7 +574,7 @@ impl Runner {
             return Ok(false);
         }
 
-        let frame = self.next_skill_frame(&[], true, None, None)?;
+        let frame = self.next_skill_frame(&[], true, None)?;
         let state = frame
             .as_ref()
             .and_then(|f| f.dialog.as_ref())
