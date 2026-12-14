@@ -1,5 +1,6 @@
 import type { SupportGrandBondCeMode } from "../../types/project";
 import type {
+  NoblePhantasmMatchDto,
   SupportCeArtworkCheckDto,
   SupportCeIconCheckDto,
   SupportRowMatchDto,
@@ -144,4 +145,18 @@ export function asGrandCeIds(value: unknown): [number | null, number | null, num
 export function asGrandMlbRequired(value: unknown): [boolean, boolean, boolean] {
   if (!Array.isArray(value)) return [true, true, true];
   return [value[0] !== false, value[1] !== false, value[2] !== false];
+}
+
+export function npCardStatus(slot: NoblePhantasmMatchDto) {
+  return slot.cardReady == null ? "unknown" : slot.cardReady ? "ready" : "not ready";
+}
+
+export function npGaugeStatus(slot: NoblePhantasmMatchDto) {
+  return slot.npGlowReady == null ? "unknown" : slot.npGlowReady ? "ready" : "not ready";
+}
+
+export function debugPercent(value: number | null | undefined) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? `${(value * 100).toFixed(1)}%`
+    : "—";
 }

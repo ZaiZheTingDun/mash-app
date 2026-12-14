@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { AlertDialog, Button, Flex } from "@radix-ui/themes";
+import { Button } from "@radix-ui/themes";
+import { AlertDialog } from "../../components/common/MashDialog";
 import { FooterNote } from "../../components/common/FooterNote";
 import { invoke } from "../../tauri";
 
@@ -32,12 +33,12 @@ export function UpdateRestartDialog({ version, open, onOpenChange }: Props) {
           重启后即可使用 Mash {version}。立即重启会停止正在运行的任务并关闭所有账号窗口。
         </AlertDialog.Description>
         {error && <FooterNote role="alert">{error}</FooterNote>}
-        <Flex justify="end" gap="2" mt="4">
+        <AlertDialog.Actions mt="5">
           <AlertDialog.Cancel>
-            <Button variant="soft" color="gray">稍后重启</Button>
+            <Button type="button" variant="ghost" color="gray">稍后重启</Button>
           </AlertDialog.Cancel>
-          <Button onClick={() => void restart()}>立即重启</Button>
-        </Flex>
+          <Button type="button" onClick={() => void restart()}>立即重启</Button>
+        </AlertDialog.Actions>
       </AlertDialog.Content>
     </AlertDialog.Root>
   );

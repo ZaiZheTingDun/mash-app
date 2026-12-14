@@ -1,17 +1,18 @@
-import { Button, Dialog, Flex, IconButton, Text } from "@radix-ui/themes";
+import { Dialog } from "../../components/common/MashDialog";
+import { Button, Flex, IconButton, Text } from "@radix-ui/themes";
 import { Cross2Icon } from "@radix-ui/react-icons";
-import type { CraftEssence } from "../../types/craftEssence";
+import type { EquippedCraftEssence } from "./contentGridTypes";
 import { AddRowTrigger } from "../../components/common/AddRowTrigger";
 import { useCeCards } from "./contentGridAssets";
 
 interface CraftEssenceManageDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  craftEssences: CraftEssence[];
+  craftEssences: EquippedCraftEssence[];
   maxSelections?: number;
   onAdd: () => void;
-  onRemove: (craftEssence: CraftEssence) => void;
-  onReplace: (craftEssence: CraftEssence) => void;
+  onRemove: (craftEssence: EquippedCraftEssence) => void;
+  onReplace: (craftEssence: EquippedCraftEssence) => void;
 }
 
 export function CraftEssenceManageDialog({
@@ -23,12 +24,12 @@ export function CraftEssenceManageDialog({
   onRemove,
   onReplace,
 }: CraftEssenceManageDialogProps) {
-  const cardSrcById = useCeCards(craftEssences.map((ce) => ce.id));
+  const cardSrcById = useCeCards(craftEssences.filter(ce => !ce.unavailable).map(ce => ce.id));
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Content maxWidth="520px" className="ce-manage-dialog">
-        <Flex align="center" justify="between" gap="3">
+        <Flex align="center" justify="between" gap="3" className="mash-picker-header">
           <Dialog.Title size="4" mb="0">
             管理礼装
           </Dialog.Title>
@@ -42,7 +43,7 @@ export function CraftEssenceManageDialog({
 
         <div className="ce-manage-list" aria-label="已选择的礼装">
           {craftEssences.map((ce) => {
-            const cardSrc = cardSrcById[ce.id];
+            const cardSrc = !ce.unavailable && cardSrcById[ce.id];
             return (
               <div className="ce-manage-row" key={ce.id}>
                 <IconButton
@@ -61,13 +62,13 @@ export function CraftEssenceManageDialog({
                   aria-label={`更改礼装 ${ce.name}`}
                   onClick={() => onReplace(ce)}
                 >
+                  {cardSrc && <img src={cardSrc} alt="" />}
                   <Text size="1" color="gray" className="ce-manage-id">
                     #{ce.id}
                   </Text>
                   <Text size="2" weight="medium" truncate>
-                    {ce.name}
+                    {ce.unavailable ? "当前服区未收录" : ce.name}
                   </Text>
-                  {cardSrc && <img src={cardSrc} alt="" />}
                 </button>
               </div>
             );
@@ -84,11 +85,11 @@ export function CraftEssenceManageDialog({
           )}
         </div>
 
-        <Flex justify="end" align="center" mt="4">
+        <Dialog.Actions mt="4">
           <Dialog.Close>
             <Button type="button">完成</Button>
           </Dialog.Close>
-        </Flex>
+        </Dialog.Actions>
       </Dialog.Content>
     </Dialog.Root>
   );

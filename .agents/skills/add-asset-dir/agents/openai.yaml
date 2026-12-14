@@ -1,0 +1,6 @@
+interface:
+  display_name: "添加 Mash 资源目录"
+  short_description: "将新的顶层目录纳入 Mash 资源包的安装、替换和清理流程"
+  default_prompt: "使用 $add-asset-dir 将新的顶层目录加入 Mash 资源包管理范围。"
+policy:
+  allow_implicit_invocation: true

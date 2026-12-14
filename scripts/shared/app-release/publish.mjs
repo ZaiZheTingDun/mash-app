@@ -233,11 +233,6 @@ export async function promoteRelease(
       prepareChannelUpdate(plan, channel, manifest, aws, workDirectory),
     );
     const downloads = prepareInstallerUpdates(receipt, directory, aws);
-    for (const { installer, localFile } of downloads) {
-      await publishImmutable(localFile, `${plan.prefix}/downloads/versions/${installer.name}`, {
-        aws,
-      });
-    }
     for (const channel of channels) {
       updateChannel({ manifest, manifestFile, channel, aws, workDirectory });
     }

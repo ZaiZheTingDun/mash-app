@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "storybook": "storybook dev --host 127.0.0.1 -p 6006",
+    "build-storybook": "tsc -p .storybook/tsconfig.json && storybook build",
+    "test:visual": "pnpm build-storybook && playwright test --config .storybook/playwright.config.ts",
     "build": "eslint . && tsc && vitest run && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
@@ -31,11 +34,14 @@
     "@tauri-apps/plugin-opener": "^2",
     "@tauri-apps/plugin-shell": "^2.3.5",
     "@tauri-apps/plugin-updater": "~2.14.1",
+    "lucide-react": "^1.91.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "1.66.0",
+    "@storybook/react-vite": "11.0.5",
     "@tauri-apps/cli": "^2.12.6",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
@@ -49,7 +55,8 @@
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.5.2",
     "jsdom": "26.1.0",
-    "typescript": "~5.6.2",
+    "storybook": "11.0.5",
+    "typescript": "~5.9.3",
     "typescript-eslint": "^8.74.0",
     "vite": "^6.4.4",
     "vitest": "^4.1.12"

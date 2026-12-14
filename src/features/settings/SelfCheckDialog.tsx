@@ -1,4 +1,5 @@
-import { Badge, Box, Button, DataList, Dialog, Flex, Spinner, Text } from "@radix-ui/themes";
+import { Dialog } from "../../components/common/MashDialog";
+import { Badge, Box, Button, DataList, Flex, Spinner, Text } from "@radix-ui/themes";
 import type { SelfCheckAssetGroup, SelfCheckStatus } from "../../types/selfCheck";
 import { SERVER_LABELS, isServer } from "../../types/server";
 
@@ -177,13 +178,13 @@ export function SelfCheckDialog({
         <Flex direction="column" gap="4">
           <SelfCheckContent loading={loading} status={status} error={error} />
 
-          <Flex justify="end">
+          <Dialog.Actions>
             <Dialog.Close>
               <Button type="button" variant="soft" color="gray">
                 关闭
               </Button>
             </Dialog.Close>
-          </Flex>
+          </Dialog.Actions>
         </Flex>
       </Dialog.Content>
     </Dialog.Root>

@@ -17,6 +17,18 @@ const DEVICE_RESOLUTION_EVENT: &str = "device-resolution-requested";
 const PACKET_CAPTURE_MENU_ID: &str = "packet-capture";
 const PACKET_CAPTURE_EVENT: &str = "packet-capture-requested";
 
+fn account_menu_event(id: &str) -> Option<&'static str> {
+    match id {
+        CHECK_FOR_UPDATE_MENU_ID => Some(CHECK_FOR_UPDATE_EVENT),
+        SELF_CHECK_MENU_ID => Some(SELF_CHECK_EVENT),
+        RESOURCE_MANAGER_MENU_ID => Some(RESOURCE_MANAGER_EVENT),
+        SAVE_ADB_SCREENSHOT_MENU_ID => Some(SAVE_ADB_SCREENSHOT_EVENT),
+        DEVICE_RESOLUTION_MENU_ID => Some(DEVICE_RESOLUTION_EVENT),
+        PACKET_CAPTURE_MENU_ID => Some(PACKET_CAPTURE_EVENT),
+        _ => None,
+    }
+}
+
 pub(crate) fn configure_app_menu(app: &tauri::App) -> tauri::Result<()> {
     // Windows puts these actions in the webview's compact titlebar menu.
     if cfg!(target_os = "windows") {
@@ -206,19 +218,23 @@ pub(crate) fn configure_app_menu(app: &tauri::App) -> tauri::Result<()> {
         else {
             return;
         };
-        if event.id() == CHECK_FOR_UPDATE_MENU_ID {
-            let _ = profile.emit(CHECK_FOR_UPDATE_EVENT, ());
-        } else if event.id() == SELF_CHECK_MENU_ID {
-            let _ = profile.emit(SELF_CHECK_EVENT, ());
-        } else if event.id() == RESOURCE_MANAGER_MENU_ID {
-            let _ = profile.emit(RESOURCE_MANAGER_EVENT, ());
-        } else if event.id() == SAVE_ADB_SCREENSHOT_MENU_ID {
-            let _ = profile.emit(SAVE_ADB_SCREENSHOT_EVENT, ());
-        } else if event.id() == DEVICE_RESOLUTION_MENU_ID {
-            let _ = profile.emit(DEVICE_RESOLUTION_EVENT, ());
-        } else if event.id() == PACKET_CAPTURE_MENU_ID {
-            let _ = profile.emit(PACKET_CAPTURE_EVENT, ());
+        if let Some(name) = account_menu_event(event.id().as_ref()) {
+            let _ = profile.emit(name, ());
         }
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_tools_menu_opens_packet_capture_through_the_account_event() {
+        assert_eq!(
+            account_menu_event(PACKET_CAPTURE_MENU_ID),
+            Some("packet-capture-requested")
+        );
+        assert_eq!(account_menu_event(QUIT_MENU_ID), None);
+    }
 }

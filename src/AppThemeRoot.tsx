@@ -1,8 +1,8 @@
 import React from "react";
-import { Theme } from "@radix-ui/themes";
+import { MashTheme } from "./components/common/MashTheme";
 import App from "./App";
-import { DebugCanvasWindow } from "./features/debug/DebugCanvasWindow";
 import { WindowTitlebar } from "./features/window/WindowTitlebar";
+import { AppFontScaleContext, useAppFontScale } from "./features/settings/useAppFontScale";
 import { invoke } from "./tauri";
 import { isAppColorTheme, type AppColorTheme, type AppTheme, type AppThemePreference } from "./types/theme";
 import {
@@ -10,6 +10,10 @@ import {
   normalizeMysticCodeGender,
   type MysticCodeGender,
 } from "./types/appUiSettings";
+
+const DebugCanvasWindow = React.lazy(async () => ({
+  default: (await import("./features/debug/DebugCanvasWindow")).DebugCanvasWindow,
+}));
 
 interface AppThemeRootProps {
   isDebugCanvas: boolean;
@@ -33,6 +37,7 @@ function isThemePreference(value: unknown): value is AppThemePreference {
 }
 
 export function AppThemeRoot({ isDebugCanvas }: AppThemeRootProps) {
+  const fontScale = useAppFontScale(isDebugCanvas);
   const [themePreference, setThemePreference] =
     React.useState<AppThemePreference>("system");
   const [systemTheme, setSystemTheme] = React.useState<AppTheme>(getSystemTheme);
@@ -87,14 +92,6 @@ export function AppThemeRoot({ isDebugCanvas }: AppThemeRootProps) {
   }, []);
 
   React.useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
-
-  React.useEffect(() => {
-    if (colorTheme) document.documentElement.dataset.colorTheme = colorTheme;
-  }, [colorTheme]);
-
-  React.useEffect(() => {
     const media = window.matchMedia?.("(prefers-color-scheme: dark)");
     if (!media) return;
     const handleSystemThemeChange = () => {
@@ -138,35 +135,32 @@ export function AppThemeRoot({ isDebugCanvas }: AppThemeRootProps) {
   }, [isDebugCanvas]);
 
   return (
-    <Theme
-      appearance={theme}
-      accentColor="blue"
-      data-color-theme={colorTheme}
-      grayColor="slate"
-      panelBackground="translucent"
-      radius="medium"
-    >
+    <MashTheme appearance={theme} palette={colorTheme} fontScale={fontScale.value}>
       {isDebugCanvas ? (
-        <DebugCanvasWindow />
+        <React.Suspense fallback={null}>
+          <DebugCanvasWindow />
+        </React.Suspense>
       ) : (
         <div className="window-shell">
           <WindowTitlebar ready={startupReady} />
-          <div className="window-shell-body">
-            <App
-              theme={theme}
-              themePreference={themePreference}
-              onThemeChange={handleThemePreferenceChange}
-              colorTheme={colorTheme}
-              colorThemeError={colorThemeError}
-              onColorThemeReload={reloadColorTheme}
-              onColorThemeChange={handleColorThemeChange}
-              mysticCodeGender={mysticCodeGender}
-              onMysticCodeGenderChange={handleMysticCodeGenderChange}
-              startupReady={startupReady}
-            />
-          </div>
+          <AppFontScaleContext.Provider value={fontScale}>
+            <div className="window-shell-body">
+              <App
+                theme={theme}
+                themePreference={themePreference}
+                onThemeChange={handleThemePreferenceChange}
+                colorTheme={colorTheme}
+                colorThemeError={colorThemeError}
+                onColorThemeReload={reloadColorTheme}
+                onColorThemeChange={handleColorThemeChange}
+                mysticCodeGender={mysticCodeGender}
+                onMysticCodeGenderChange={handleMysticCodeGenderChange}
+                startupReady={startupReady}
+              />
+            </div>
+          </AppFontScaleContext.Provider>
         </div>
       )}
-    </Theme>
+    </MashTheme>
   );
 }

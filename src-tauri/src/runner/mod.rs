@@ -16,6 +16,7 @@ mod grand;
 mod interlude;
 mod party;
 mod prebattle;
+mod progress;
 mod rank_up_quest;
 mod results;
 mod runtime;
@@ -34,12 +35,13 @@ pub(crate) use coords::*;
 pub(crate) use grand::*;
 use interlude::InterludeRuntime;
 pub(crate) use party::*;
+use progress::{RunStatistics, Settlement, SupportSearch};
 pub(crate) use rank_up_quest::*;
 pub(crate) use results::*;
 pub(crate) use state::*;
 pub(crate) use support::*;
-pub(crate) use team_verification::{build_team_check_targets, GrandCeExpectation, TeamCheckTarget};
 use team_verification::TeamCheckPlan;
+pub(crate) use team_verification::{build_team_check_targets, GrandCeExpectation, TeamCheckTarget};
 pub use team_verification::{
     TeamCheckIssue, TeamVerificationControl, TeamVerificationDecision, TeamVerificationReport,
 };
@@ -133,14 +135,39 @@ const SKILL_ACTIVATION_START_TIMEOUT: Duration = Duration::from_secs(2);
 /// or advancing the turn after a submitted attack.
 const BATTLE_HUD_READ_TIMEOUT: Duration = Duration::from_secs(3);
 const COMMAND_CARD_COUNT: usize = 5;
-const DEFAULT_W: u32 = 1080;
-const DEFAULT_H: u32 = 1920;
-const DEFAULT_FRAME_W: u32 = 1920;
-const DEFAULT_FRAME_H: u32 = 1080;
+
+pub(crate) struct BattlePlan {
+    pub(crate) config: RunConfig,
+    pub(crate) scenes: Vec<BattleScene>,
+    pub(crate) advanced_mode: bool,
+    pub(crate) advanced_scenes: Vec<AdvancedBattleScene>,
+    pub(crate) server: Server,
+    #[cfg(dev)]
+    pub(crate) run_id: uuid::Uuid,
+}
+
+/// Paths and verification targets resolved under the same asset reader lease.
+pub(crate) struct BattleResources {
+    /// Per-servant face assets (`{id}/card_servant_*.png`). When ``None`` the
+    /// sidecar can still report suit + slot but cannot identify which
+    /// servant owns each command card, which means priority entries can't
+    /// be matched and we fall through to the leftmost-fill path.
+    pub(crate) assets_dir: Option<PathBuf>,
+    /// Per-CE icon assets (`{ce_id}/card_ce.png`). Used by
+    /// `handle_support_select` to verify a row's equipped CE matches the
+    /// pinned support CE. `None` means we couldn't locate the dir on
+    /// disk; CE verification is silently skipped in that case so the
+    /// existing flow (pick first OCR match) still works.
+    pub(crate) ce_assets_dir: Option<PathBuf>,
+    /// Available outfit icons of both genders for the selected Mystic Code.
+    pub(crate) mystic_code_item_templates: Vec<PathBuf>,
+    pub(crate) team_check_targets: TeamCheckPlan,
+    pub(crate) mystic_code_name: Option<String>,
+}
 
 pub struct Runner {
     sidecar: Option<SidecarClient>,
-    sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
+    sidecar_cache: Arc<Mutex<Option<SidecarClient>>>,
     config: RunConfig,
     rank_up_quest: Option<RankUpQuestRuntime>,
     interlude: Option<InterludeRuntime>,
@@ -153,19 +180,7 @@ pub struct Runner {
     screen_h: u32,
     frame_w: u32,
     frame_h: u32,
-    /// Per-servant face assets (`{id}/card_servant_*.png`). When ``None`` the
-    /// sidecar can still report suit + slot but cannot identify which
-    /// servant owns each command card, which means priority entries can't
-    /// be matched and we fall through to the leftmost-fill path.
-    assets_dir: Option<PathBuf>,
-    /// Per-CE icon assets (`{ce_id}/card_ce.png`). Used by
-    /// `handle_support_select` to verify a row's equipped CE matches the
-    /// pinned support CE. `None` means we couldn't locate the dir on
-    /// disk; CE verification is silently skipped in that case so the
-    /// existing flow (pick first OCR match) still works.
-    ce_assets_dir: Option<PathBuf>,
-    /// Available outfit icons of both genders for the selected Mystic Code.
-    mystic_code_item_templates: Vec<PathBuf>,
+    resources: BattleResources,
     /// Game server this run targets (JP/CN). Forwarded to
     /// `load_servant_metadata` so the cached `support_meta.name` /
     /// `np_names` come out in the right language for the OCR model the
@@ -174,20 +189,7 @@ pub struct Runner {
     command_code_catalog: std::sync::OnceLock<crate::commands::catalog::CommandCodeCatalog>,
     // Pre-battle progress tracking
     team_changed: bool,
-    support_selected: bool,
-    support_scroll_count: u32,
-    support_scroll_end_progress: SupportScrollEndProgress,
-    /// How many times we've tapped the friend-list refresh button this run.
-    /// Reset alongside `support_scroll_count` once a match is selected.
-    support_refresh_count: u32,
-    /// Current class-tab scan, reset after refresh or support selection.
-    support_class_search: SupportClassSearchProgress,
-    /// True after this run has saved CN's second-level EXTRA class choice.
-    /// The game persists that choice, so later refreshes / repeated quests
-    /// only need to tap the ordinary EXTRA tab again.
-    support_extra_class_filter_configured: bool,
-    team_check_targets: TeamCheckPlan,
-    mystic_code_name: Option<String>,
+    search: SupportSearch,
     /// Cached `(name, np_names, class_name)` for the pinned support
     /// servant. Loaded lazily on the first `handle_support_select` poll so
     /// we don't do disk I/O at 500ms cadence (and cleared between runs
@@ -198,10 +200,6 @@ pub struct Runner {
     /// Outer `Option` records whether resolution has already been attempted.
     support_ce_templates: Option<Vec<PathBuf>>,
     support_grand_ce_templates: Option<[Vec<PathBuf>; 3]>,
-    /// Tracks visible skill-panel validation for the current support row.
-    /// Owned and append skills are shown on alternating panels, so a row can
-    /// only satisfy both groups across multiple OCR polls.
-    support_level_progress: SupportLevelPanelProgress,
     servants_placed: Vec<u32>,
     // Battle progress tracking
     battle: BattleState,
@@ -211,18 +209,8 @@ pub struct Runner {
     /// the next submission so a stuck partial selection can return to Battle
     /// and replay the same targets without repeating command-card/NP CV.
     last_attack_plan: Option<AttackRetryPlan>,
-    completed_mission_runs: u32,
-    ap_recovery_usage: BattleRunApRecoveryUsage,
-    pending_ap_recovery_item: Option<ApRecoveryItem>,
-    run_recorder: Option<BattleRunRecorder>,
-    last_run_statistics_checkpoint: Instant,
-    five_star_ce_drop_count: u32,
-    /// The normal bond result may reappear after its level-up overlay closes.
-    /// Keep its settlement log to one entry per result sequence.
-    battle_result_bond_handled: bool,
-    battle_result_loot_handled: bool,
-    friend_request: FriendRequestProgress,
-    battle_result_continue_handled: bool,
+    statistics: RunStatistics,
+    settlement: Settlement,
     /// Pluggable touch-injection backend (see `touch::TouchBackend`).
     /// Chooses scrcpy when available, otherwise ADB Input.
     /// The runner just calls `tap` / `swipe` /
@@ -233,28 +221,29 @@ pub struct Runner {
 
 impl Runner {
     pub(crate) fn new(
-        adb: Adb,
-        sidecar: SidecarClient,
-        config: RunConfig,
-        scenes: Vec<BattleScene>,
-        advanced_mode: bool,
-        advanced_scenes: Vec<AdvancedBattleScene>,
+        session: crate::commands::automation::AutomationSession,
+        plan: BattlePlan,
+        resources: BattleResources,
         app_handle: crate::ProfileApp,
         run: Arc<BattleRunHandle>,
-        screen_size: Option<(u32, u32)>,
-        frame_size: Option<(u32, u32)>,
-        assets_dir: Option<PathBuf>,
-        ce_assets_dir: Option<PathBuf>,
-        mystic_code_item_templates: Vec<PathBuf>,
-        server: Server,
-        sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
+        sidecar_cache: Arc<Mutex<Option<SidecarClient>>>,
         run_recorder: Option<BattleRunRecorder>,
-        team_check_targets: TeamCheckPlan,
-        mystic_code_name: Option<String>,
-        #[cfg(dev)] run_id: uuid::Uuid,
     ) -> Self {
-        let (screen_w, screen_h) = screen_size.unwrap_or((DEFAULT_W, DEFAULT_H));
-        let (frame_w, frame_h) = frame_size.unwrap_or((DEFAULT_FRAME_W, DEFAULT_FRAME_H));
+        let crate::commands::automation::AutomationSession {
+            adb,
+            sidecar,
+            input_size: (screen_w, screen_h),
+            frame_size: (frame_w, frame_h),
+        } = session;
+        let BattlePlan {
+            config,
+            scenes,
+            advanced_mode,
+            advanced_scenes,
+            server,
+            #[cfg(dev)]
+            run_id,
+        } = plan;
         let touch = touch::build(&adb, &sidecar, &app_handle, (screen_w, screen_h));
         let rank_up_quest = config.rank_up_quest.clone().map(RankUpQuestRuntime::new);
         let interlude = config.interlude.map(InterludeRuntime::new);
@@ -275,39 +264,21 @@ impl Runner {
             screen_h,
             frame_w,
             frame_h,
-            assets_dir,
-            ce_assets_dir,
-            mystic_code_item_templates,
+            resources,
             server,
             command_code_catalog: Default::default(),
             team_changed: false,
-            support_selected: false,
-            support_scroll_count: 0,
-            support_scroll_end_progress: SupportScrollEndProgress::default(),
-            support_refresh_count: 0,
-            support_class_search: SupportClassSearchProgress::default(),
-            support_extra_class_filter_configured: false,
+            search: SupportSearch::default(),
             support_meta: None,
             support_ce_templates: None,
             support_grand_ce_templates: None,
-            support_level_progress: SupportLevelPanelProgress::default(),
             servants_placed: Vec::new(),
             battle: BattleState::new(),
             #[cfg(dev)]
             battle_trace: battle_trace::BattleTrace::new(run_id),
             last_attack_plan: None,
-            completed_mission_runs: 0,
-            ap_recovery_usage: BattleRunApRecoveryUsage::default(),
-            pending_ap_recovery_item: None,
-            run_recorder,
-            last_run_statistics_checkpoint: Instant::now(),
-            five_star_ce_drop_count: 0,
-            battle_result_bond_handled: false,
-            battle_result_loot_handled: false,
-            friend_request: FriendRequestProgress::default(),
-            battle_result_continue_handled: false,
-            team_check_targets,
-            mystic_code_name,
+            statistics: RunStatistics::new(run_recorder),
+            settlement: Settlement::default(),
         }
     }
 }
@@ -321,7 +292,7 @@ impl Drop for Runner {
         // sendevent / native helper) release resources here.
 
         if let Some(sidecar) = self.sidecar.take() {
-            sidecar.return_to_cache(self.sidecar_cache.as_deref());
+            sidecar.return_to_cache(Some(&self.sidecar_cache));
         }
     }
 }

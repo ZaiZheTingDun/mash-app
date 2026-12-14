@@ -470,7 +470,7 @@ impl Runner {
                 if screen == Screen::APRecovery {
                     runtime
                         .ap_recovery_before
-                        .get_or_insert_with(|| self.ap_recovery_usage.clone());
+                        .get_or_insert_with(|| self.run.progress_snapshot().ap_recovery_usage);
                 }
                 runtime.waited = 0;
                 Ok(false)
@@ -535,7 +535,7 @@ impl Runner {
             let ap_recovered = runtime
                 .ap_recovery_before
                 .take()
-                .is_some_and(|before| before != self.ap_recovery_usage);
+                .is_some_and(|before| before != self.run.progress_snapshot().ap_recovery_usage);
             if !attempt.can_verify_progress() && !ap_recovered {
                 return self.wait_for_interlude_quest(runtime, screen, &path);
             }

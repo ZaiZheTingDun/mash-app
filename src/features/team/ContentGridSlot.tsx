@@ -19,17 +19,16 @@ import type {
   SupportGrandCraftEssenceMlbRequired,
   SupportSkillLevelMins,
 } from "../../types/project";
-import type { SlotItem } from "./contentGridTypes";
+import type { EquippedCraftEssence, SlotItem } from "./contentGridTypes";
 
 interface SortableSlotProps {
   slot: SlotItem;
   slotIndex: number;
   portraitSrc: string | null | undefined;
-  ceCardSrc: string | null | undefined;
-  craftEssences: CraftEssence[];
+  craftEssences: EquippedCraftEssence[];
   ceCardSrcs: (string | null | undefined)[];
   supportGrandMode: boolean;
-  supportGrandCraftEssenceGroups: CraftEssence[][];
+  supportGrandCraftEssenceGroups: EquippedCraftEssence[][];
   supportGrandCeCardSrcGroups: (string | null | undefined)[][];
   supportGrandCeMlbRequired: SupportGrandCraftEssenceMlbRequired;
   supportGrandBondCeMode: SupportGrandBondCeMode;
@@ -79,7 +78,6 @@ export function SortableSlot({
   slot,
   slotIndex,
   portraitSrc,
-  ceCardSrc,
   craftEssences,
   ceCardSrcs,
   supportGrandMode,
@@ -250,8 +248,6 @@ export function SortableSlot({
                 />
               ) : (
                 <CraftEssenceOverlay
-                  craftEssence={slot.craftEssence}
-                  cardSrc={ceCardSrc}
                   craftEssences={craftEssences}
                   cardSrcs={ceCardSrcs}
                   mlbRequired={isSupport ? slot.craftEssenceMlbRequired ?? true : false}

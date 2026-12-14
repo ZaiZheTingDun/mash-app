@@ -1,5 +1,8 @@
 @import "./base.css";
 @import "./typography.css";
+@import "./tokens/spacing.css";
+@import "./tokens/radius.css";
+@import "./tokens/sizing.css";
 @import "./components.css";
 @import "./layout.css";
 @import "./window-titlebar.css";
@@ -25,4 +28,5 @@
 @import "./lottery-draw.css";
 @import "./craft-essence-enhancement.css";
 @import "./color-tokens.css";
+@import "./dialog.css";
 @import "./observatory-background.css";

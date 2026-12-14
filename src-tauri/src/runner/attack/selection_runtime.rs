@@ -109,80 +109,20 @@ impl Runner {
         party_supports: &[bool; 3],
         attack_priority_override: Option<&[AttackCard]>,
     ) -> AutomationResult<()> {
-        #[cfg(dev)]
-        let decision = battle_span!(self, "battle.card_decision").entered();
-        let mut used_card_slots: HashSet<u32> = HashSet::new();
-        let mut used_np_slots: HashSet<u32> = HashSet::new();
-        let mut picks: Vec<Pick> = Vec::with_capacity(3);
-        let actionable_cards = actionable_command_cards(cards);
-
-        if let Some(priority) = attack_priority_override {
-            picks = pick_by_priority_with_crit(
-                priority,
-                &actionable_cards,
-                nps,
-                party_ids,
-                party_supports,
-                &mut used_card_slots,
-                &mut used_np_slots,
-                self.config.prefer_higher_critical_chance,
-                self.config.command_code_mode,
-                &mut |skip| self.emit_skipped_code(skip),
-            );
-        } else if let Some(priority) = attack_priority_for_current_scene(
-            self.advanced_mode,
-            self.battle.scene_config_used,
-            &self.scenes,
-            self.battle.current_scene_index,
-            self.battle.current_turn_index,
-        ) {
-            picks = pick_by_priority_with_crit(
-                priority,
-                &actionable_cards,
-                nps,
-                party_ids,
-                party_supports,
-                &mut used_card_slots,
-                &mut used_np_slots,
-                self.config.prefer_higher_critical_chance,
-                self.config.command_code_mode,
-                &mut |skip| self.emit_skipped_code(skip),
-            );
-        } else {
-            self.emit("Attack", "场景未变更，按默认顺序补位");
+        NormalAttackHand {
+            cards,
+            nps,
+            party_ids,
+            party_supports,
+            preferences: AttackPreferences::from(&self.config),
         }
-
-        if picks.len() < 3 {
-            fill_remaining(
-                &mut picks,
-                &actionable_cards,
-                &mut used_card_slots,
-                self.config.prefer_higher_critical_chance,
-            );
-        }
-        if picks.len() < 3 {
-            fill_remaining(
-                &mut picks,
-                cards,
-                &mut used_card_slots,
-                self.config.prefer_higher_critical_chance,
-            );
-        }
-
-        if picks.is_empty() {
-            self.emit("Attack", "未能选出任何卡，跳过");
-            self.battle.scene_config_used = false;
-            return Ok(());
-        }
-
-        #[cfg(dev)]
-        drop(decision);
-        self.tap_picks("Attack", &picks, cards, party_ids)?;
-        Ok(())
+        .play(self, attack_priority_override)
     }
 
     fn command_code_log(&self, id: u32, outcome: CommandCodeOutcome, suit: Option<String>) -> CommandCodeLog {
-        use crate::commands::catalog::{load_command_codes, CommandCodeCatalog};
+        use crate::commands::catalog::{
+            command_code_icon_path, load_command_codes, CommandCodeCatalog,
+        };
 
         let root = crate::paths::app_assets_dir(&self.app_handle).ok();
         let name = root.as_ref().and_then(|assets| {
@@ -194,8 +134,7 @@ impl Runner {
                 _ => None,
             }
         });
-        let icon_path = root.map(|assets|
-            assets.join("icons/command-codes").join(self.server.dir_token()).join(format!("{id}.png")));
+        let icon_path = root.map(|assets| command_code_icon_path(&assets, self.server, id));
         CommandCodeLog { id, name, outcome, icon_path, suit }
     }
 

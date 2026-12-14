@@ -9,19 +9,19 @@
 
 .section-heading-english {
   color: var(--gray-10);
-  font-size: 10px;
+  font-size: var(--mash-text-meta-size);
   letter-spacing: 1.4px;
-  margin-left: 16px;
+  margin-left: var(--mash-space-16);
 }
 
 .mystic-code-trigger.is-expanded.rt-Button {
   display: grid;
   grid-template-columns: 46px minmax(0,1fr) 20px;
   grid-template-rows: 20px 50px;
-  gap: 4px 18px;
+  gap: var(--mash-space-4) var(--mash-space-18);
   width: min(340px, 40vw);
   height: auto;
-  padding: 0 6px 4px;
+  padding: 0 var(--mash-space-6) var(--mash-space-4);
   border: 0;
   border-bottom: 1px solid var(--blue-7);
   border-radius: 0;
@@ -34,11 +34,11 @@
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--mash-space-14);
   text-align: left;
   min-width: max-content;
   white-space: nowrap;
-  font-size: 10px;
+  font-size: var(--mash-text-meta-size);
   letter-spacing: 1.7px;
   color: var(--gray-11);
 }
@@ -74,7 +74,7 @@
 
 .mystic-code-name {
   text-align: left;
-  font-size: 13px;
+  font-size: var(--mash-text-body-size);
   color: var(--gray-12);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -116,15 +116,15 @@
 .command-rail-label {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--mash-space-9);
   min-height: 15px;
   color: var(--blue-11);
-  font-size: 10px;
+  font-size: var(--mash-text-meta-size);
   letter-spacing: 1.8px;
   white-space: nowrap;
   height: 15px;
-  font-weight: 700;
-  line-height: 15px;
+  font-weight: var(--mash-weight-bold);
+  line-height: var(--mash-line-15);
 }
 
 .command-rail-label > .rt-IconButton:first-of-type {
@@ -147,9 +147,9 @@
 
 .command-scene-controls {
   display: grid;
-  grid-template-columns: 30px minmax(30px, 1fr) 30px 30px 24px;
+  grid-template-columns: max-content 1fr repeat(2, minmax(24px, 30px)) 24px;
   align-items: center;
-  margin: 0 0 27px 21px;
+  margin: 0 0 27px var(--mash-space-21);
   min-height: 27px;
 }
 
@@ -157,14 +157,22 @@
   margin-bottom: 34.5px;
 }
 
+.command-scene-controls strong,
+.command-phase-header strong {
+  font-size: var(--mash-font-size-18);
+  font-weight: var(--mash-weight-bold);
+  line-height: var(--mash-leading-normal);
+}
+
 .command-scene-controls strong {
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 27px;
+  box-sizing: border-box;
+  min-width: 30px;
+  white-space: nowrap;
+  padding-right: var(--mash-space-4);
 }
 
 .command-scene-controls > span {
-  font-size: 10px;
+  font-size: var(--mash-font-size-10);
   color: var(--gray-10);
   margin-right: auto;
   white-space: nowrap;
@@ -197,8 +205,8 @@
 .command-step-list {
   position: relative;
   display: grid;
-  margin: 6px 0 0 3px;
-  gap: 9px;
+  margin: var(--mash-space-6) 0 0 var(--mash-space-3);
+  gap: var(--mash-space-9);
 }
 
 .command-step-list::before {
@@ -217,7 +225,7 @@
   color: var(--gray-12);
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--mash-space-12);
   text-align: left;
   min-height: 42px;
   padding: 0;
@@ -238,31 +246,31 @@
 
 .command-step-node span {
   transform: rotate(-45deg);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--mash-font-size-10);
+  font-weight: var(--mash-weight-bold);
 }
 
 .command-step-copy {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--mash-space-3);
   flex: 1;
-  padding: 5.25px 9px;
-  border-radius: 3px;
+  padding: 5.25px var(--mash-space-9);
+  border-radius: var(--mash-radius-3);
   min-width: 0;
 }
 
 .command-step-copy b {
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 13.5px;
+  font-size: var(--mash-text-meta-size);
+  font-weight: var(--mash-weight-medium);
+  line-height: calc(13.5px * var(--mash-font-scale));
 }
 
 .command-step-copy small {
-  font-size: 10px;
+  font-size: var(--mash-text-meta-size);
   color: var(--gray-10);
-  font-weight: 500;
-  line-height: 15px;
+  font-weight: var(--mash-weight-medium);
+  line-height: var(--mash-line-15);
 }
 
 .command-step-list [aria-pressed="true"] .command-step-node {
@@ -290,21 +298,21 @@
 .command-phase-header {
   flex-shrink: 0;
   min-height: 54px;
-  padding-left: 24px;
+  padding-left: var(--mash-space-24);
   box-sizing: border-box;
 }
 
 .command-phase-header > small {
-  font-size: 10px;
+  font-size: var(--mash-text-meta-size);
   color: var(--gray-10);
-  font-weight: 700;
+  font-weight: var(--mash-weight-bold);
   display: block;
-  line-height: 15px;
+  line-height: var(--mash-line-15);
 }
 
 .command-phase-header > div {
   display: flex;
-  gap: 24px;
+  gap: var(--mash-space-24);
   align-items: center;
   margin-top: 0;
   min-height: 39px;
@@ -313,29 +321,26 @@
 .command-phase-header strong {
   align-self: flex-start;
   margin-top: 1.5px;
-  font-size: 18px;
-  font-weight: 700;
   width: 36px;
   border-right: 0;
   flex: 0 0 36px;
-  line-height: 27px;
   position: relative;
 }
 
 .command-phase-header h2 {
-  margin: 0 0 3px;
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 21px;
+  margin: 0 0 var(--mash-space-3);
+  font-size: var(--mash-font-size-14);
+  font-weight: var(--mash-weight-regular);
+  line-height: var(--mash-line-21);
 }
 
 .command-phase-header span small {
   display: block;
-  font-size: 10px;
+  font-size: var(--mash-text-meta-size);
   color: var(--gray-10);
   letter-spacing: 0;
-  font-weight: 700;
-  line-height: 15px;
+  font-weight: var(--mash-weight-bold);
+  line-height: var(--mash-line-15);
 }
 
 .command-content > .command-scroll-region {
@@ -343,9 +348,9 @@
   flex: 1;
   min-height: 0;
   scrollbar-width: thin;
-  padding: 0 0 20px;
+  padding: 0 0 var(--mash-space-20);
   container: command-body / inline-size;
-  margin-top: 12px;
+  margin-top: var(--mash-space-12);
 }
 
 .command-edit-surface {
@@ -356,14 +361,14 @@
 }
 
 .command-error {
-  font-size: 12px;
-  color: var(--red-11);
-  padding: 8px;
+  font-size: var(--mash-font-size-12);
+  color: var(--mash-color-message-error);
+  padding: var(--mash-space-8);
 }
 
 .command-workspace .battle-phase {
   padding: 0;
-  margin: 0 0 28px;
+  margin: 0 0 var(--mash-space-28);
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -372,16 +377,16 @@
 
 .command-workspace .battle-section-heading {
   border: 0;
-  padding: 0 0 12px;
+  padding: 0 0 var(--mash-space-12);
   margin: 0;
 }
 
 .command-workspace .battle-section-heading > .rt-Flex {
-  gap: 12px;
+  gap: var(--mash-space-12);
 }
 
 .command-workspace .battle-section-heading .rt-Text {
-  font-size: 15px;
+  font-size: var(--mash-text-subtitle-size);
 }
 
 .command-workspace .battle-action-list,
@@ -393,9 +398,9 @@
 .command-workspace .battle-action-row {
   min-height: 54px;
   border-bottom: 1px solid var(--blue-a4);
-  padding: 6px 0;
+  padding: var(--mash-space-6) 0;
   align-items: center;
-  gap: 12px;
+  gap: var(--mash-space-12);
   box-sizing: border-box;
 }
 
@@ -404,7 +409,7 @@
   min-width: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--mash-space-12);
   align-items: center;
 }
 
@@ -420,12 +425,12 @@
 .command-workspace .battle-inline-square .rt-AvatarRoot {
   width: 30px;
   height: 30px;
-  border-radius: 3px;
+  border-radius: var(--mash-radius-3);
 }
 
 .command-workspace .battle-action-name {
-  font-size: 11px;
-  font-weight: 500;
+  font-size: var(--mash-text-caption-size);
+  font-weight: var(--mash-weight-medium);
 }
 
 .command-workspace .battle-inline-skill-icon .rt-AvatarRoot {
@@ -438,20 +443,20 @@
   justify-content: flex-start;
   align-items: center;
   flex: 1;
-  gap: 24px;
-  padding: 0 24px;
+  gap: var(--mash-space-24);
+  padding: 0 var(--mash-space-24);
   color: var(--blue-11);
-  margin-top: 21px;
+  margin-top: var(--mash-space-21);
   flex-wrap: wrap;
 }
 
 .command-entry-actions > button {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--mash-space-8);
   border: 0;
   background: none;
-  font-size: 11px;
+  font-size: var(--mash-font-size-11);
   white-space: nowrap;
   color: inherit;
   cursor: pointer;
@@ -495,9 +500,9 @@
 .command-workspace .battle-choice-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--mash-space-12);
   min-width: 0;
-  padding: 16px 0;
+  padding: var(--mash-space-16) 0;
 }
 
 .command-workspace .battle-square-btn {
@@ -514,14 +519,14 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 12px;
+  gap: var(--mash-space-12);
   min-width: 0;
   max-width: 100%;
   border: 0;
   border-bottom: 1px solid var(--blue-6);
   border-radius: 0;
   box-shadow: none;
-  padding: 10px 8px;
+  padding: var(--mash-space-10) var(--mash-space-8);
   background: transparent;
   color: var(--gray-12);
   cursor: pointer;
@@ -556,7 +561,7 @@
   width: 40px;
   height: 40px;
   flex: 0 0 40px;
-  border-radius: 3px;
+  border-radius: var(--mash-radius-3);
 }
 
 .command-empty-face {
@@ -570,15 +575,15 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--mash-space-8);
   min-width: 0;
   flex: 1;
   text-align: left;
 }
 
 .command-actor-copy b {
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--mash-text-label-size);
+  font-weight: var(--mash-weight-medium);
   max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
@@ -586,7 +591,7 @@
 }
 
 .command-actor-copy small {
-  font-size: 10px;
+  font-size: var(--mash-text-meta-size);
   color: var(--gray-10);
   max-width: 100%;
   white-space: nowrap;
@@ -596,7 +601,7 @@
 
 .command-mode-options {
   display: flex;
-  gap: 24px;
+  gap: var(--mash-space-24);
 }
 
 .command-mode-options button {
@@ -606,11 +611,11 @@
   border-radius: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
+  gap: var(--mash-space-10);
+  padding: var(--mash-space-6) var(--mash-space-8);
   background: none;
   color: var(--gray-10);
-  font-size: 10px;
+  font-size: var(--mash-text-meta-size);
   cursor: pointer;
 }
 
@@ -622,15 +627,15 @@
 .command-workspace .battle-attack-heading {
   position: static;
   min-height: 42px;
-  margin-bottom: 18px;
+  margin-bottom: var(--mash-space-18);
   justify-content: space-between;
 }
 
 .command-workspace .battle-attack-heading > .battle-phase-label {
   display: block;
   order: -1;
-  font-size: 10px;
-  font-weight: 400;
+  font-size: var(--mash-text-meta-size);
+  font-weight: var(--mash-weight-regular);
   color: var(--gray-10);
 }
 
@@ -639,21 +644,21 @@
 }
 
 .command-inline-editor {
-  padding: 16px 20px;
-  margin: 16px 0;
+  padding: var(--mash-space-16) var(--mash-space-20);
+  margin: var(--mash-space-16) 0;
   border-block: 1px solid var(--blue-6);
   background: var(--color-panel-solid);
 }
 
 .command-inline-editor h3 {
-  font-size: 15px;
-  margin: 0 0 16px;
+  font-size: var(--mash-text-subtitle-size);
+  margin: 0 0 var(--mash-space-16);
 }
 
 .command-inline-editor .grand-rule-editor-servants {
   display: grid;
   grid-template-columns: repeat(3,minmax(0,1fr));
-  gap: 12px;
+  gap: var(--mash-space-12);
 }
 
 .command-inline-editor .grand-rule-editor-grand-option {
@@ -670,7 +675,7 @@
 
 .command-workspace .grand-rule-kind-card,
 .command-workspace .grand-rule-color-card {
-  padding: 10px;
+  padding: var(--mash-space-10);
   border-radius: 0;
   border-width: 0 0 1px;
   box-shadow: none;
@@ -721,7 +726,7 @@
 }
 
 .battle-page .battle-section-heading > .rt-Flex {
-  gap: 12px;
+  gap: var(--mash-space-12);
 }
 
 .battle-page .battle-repeat-cards .option-card-radio-item {
@@ -761,19 +766,19 @@
 
   .command-actor-choice {
     justify-content: center;
-    padding: 8px;
+    padding: var(--mash-space-8);
   }
 
   .command-inline-editor .grand-rule-editor-servants {
     grid-template-columns: repeat(6,minmax(0,1fr));
-    gap: 8px;
+    gap: var(--mash-space-8);
   }
 
   .command-entry-actions {
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-start;
-    gap: 20px;
+    gap: var(--mash-space-20);
   }
 
   .section-heading-english {
@@ -792,35 +797,32 @@
 
   .command-workspace {
     grid-template-columns: 166px minmax(0,1fr);
-    gap: 20px;
+    gap: var(--mash-space-20);
   }
 
   .command-sidebar {
-    padding-right: 16px;
+    padding-right: var(--mash-space-16);
   }
 
   .command-rail-label {
-    gap: 6px;
+    gap: var(--mash-space-6);
     letter-spacing: .6px;
   }
 
   .command-scene-controls {
-    display: flex;
-    gap: 4px;
-    margin-left: 14px;
-    flex-wrap: wrap;
+    margin-left: var(--mash-space-14);
   }
 
   .command-step-copy {
-    padding: 6px;
+    padding: var(--mash-space-6);
   }
 
   .command-step-copy small {
-    font-size: 8px;
+    font-size: var(--mash-font-size-8);
   }
 
   .mystic-code-trigger.is-expanded.rt-Button {
-    gap: 4px 10px;
+    gap: var(--mash-space-4) var(--mash-space-10);
   }
 }
 
@@ -828,11 +830,11 @@
 
   .command-workspace {
     grid-template-columns: 134px minmax(0,1fr);
-    gap: 12px;
+    gap: var(--mash-space-12);
   }
 
   .command-sidebar {
-    padding-right: 12px;
+    padding-right: var(--mash-space-12);
   }
 
   .command-rail-label .turn-help-trigger {
@@ -840,28 +842,28 @@
   }
 
   .command-step-list button {
-    gap: 8px;
+    gap: var(--mash-space-8);
   }
 
   .command-step-copy small {
-    font-size: 7px;
+    font-size: calc(7px * var(--mash-font-scale));
   }
 
   .command-mode-options {
-    gap: 12px;
+    gap: var(--mash-space-12);
     flex-wrap: wrap;
   }
 
   .command-mode-options {
-    gap: 12px;
+    gap: var(--mash-space-12);
   }
 
   .command-phase-header > div {
-    gap: 14px;
+    gap: var(--mash-space-14);
   }
 
   .mystic-code-name {
-    font-size: 11px;
+    font-size: var(--mash-text-caption-size);
   }
 
 }
@@ -869,7 +871,7 @@
 .command-row-controls {
   display: grid;
   align-items: center;
-  gap: 0 3px;
+  gap: 0 var(--mash-space-3);
   flex-shrink: 0;
   grid-template-columns: 18px 30px;
   grid-template-rows: 18px 18px;
@@ -885,7 +887,7 @@
   color: var(--gray-10);
   cursor: pointer;
   padding: 0;
-  font-size: 10px;
+  font-size: var(--mash-text-meta-size);
 }
 
 .command-row-controls button:disabled {
@@ -901,7 +903,7 @@
 .grand-replace-candidates {
   display: grid;
   grid-template-columns: repeat(3, minmax(0,1fr));
-  gap: 12px;
+  gap: var(--mash-space-12);
 }
 
 .grand-replace-candidates .command-actor-choice {
@@ -942,16 +944,16 @@
   }
 
   .battle-inline-skill-icon {
-    font-size: 12px;
+    font-size: var(--mash-font-size-12);
   }
 }
 
 @media (max-width:680px) {
 
   .command-scene-controls {
-    display: grid;
     grid-template-columns: repeat(3,1fr);
-    margin-left: 12px;
+    gap: var(--mash-space-4);
+    margin-left: var(--mash-space-12);
   }
 
   .command-scene-controls > strong {
@@ -995,11 +997,11 @@
   box-shadow: none;
   background: none;
   color: var(--gray-11);
-  font-weight: 500;
+  font-weight: var(--mash-weight-medium);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: var(--mash-space-10);
 }
 
 .command-workspace .grand-rule-editor-grand-option.selected {
@@ -1039,7 +1041,7 @@
   height: auto;
   min-height: 130px;
   flex-basis: auto;
-  padding: 16px 10px;
+  padding: var(--mash-space-16) var(--mash-space-10);
 }
 
 .battle-page .battle-recovery-card .rt-CheckboxButton {
@@ -1069,7 +1071,7 @@
 }
 
 .section-heading-stacked > .rt-Flex {
-  gap: 16px;
+  gap: var(--mash-space-16);
 }
 
 .section-heading-stacked > .rt-Flex::after {
@@ -1077,23 +1079,23 @@
   height: 1px;
   background: var(--blue-6);
   flex: 1;
-  margin-left: 16px;
+  margin-left: var(--mash-space-16);
 }
 
 .section-heading-labels {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--mash-space-4);
 }
 
 .section-heading-labels .section-heading-english {
   margin: 0;
   color: var(--blue-11);
-  font-weight: 600;
+  font-weight: var(--mash-weight-semibold);
 }
 
 .section-heading-labels .rt-Text {
-  font-size: 20px;
+  font-size: var(--mash-font-size-20);
 }
 
 .battle-page .battle-recovery-card::before,
@@ -1139,14 +1141,14 @@
 
 .battle-recovery-limit-modes {
   display: flex;
-  gap: 16px;
+  gap: var(--mash-space-16);
 }
 
 .battle-page .battle-recovery-infinity {
   width: auto;
   height: 28px;
-  font-size: 12px;
-  padding: 4px 12px;
+  font-size: var(--mash-font-size-12);
+  padding: var(--mash-space-4) var(--mash-space-12);
   border-radius: 0;
   border-bottom: 1px solid var(--gray-6);
   background: none;
@@ -1164,7 +1166,7 @@
 .command-workspace .battle-action-row.committed:has(.command-row-source) {
   display: grid;
   grid-template-columns: 12px minmax(0,1fr) 51px 24px;
-  gap: 12px;
+  gap: var(--mash-space-12);
 }
 
 .command-workspace .battle-action-row.committed:has(.command-row-source) > .command-row-controls {
@@ -1177,7 +1179,7 @@
   grid-row: 1;
   display: grid;
   grid-template-columns: 201px 210px minmax(0,1fr);
-  gap: 12px;
+  gap: var(--mash-space-12);
 }
 
 .command-row-source,
@@ -1185,10 +1187,10 @@
 .command-row-skill {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--mash-space-9);
   min-width: 0;
-  font-size: 11px;
-  font-weight: 500;
+  font-size: var(--mash-text-caption-size);
+  font-weight: var(--mash-weight-medium);
 }
 
 .command-row-source .battle-action-name,
@@ -1202,7 +1204,7 @@
 .command-row-skill {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr);
-  gap: 9px;
+  gap: var(--mash-space-9);
 }
 
 .command-row-skill > .command-row-skill-name:only-child {
@@ -1224,7 +1226,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: var(--mash-text-caption-size);
   color: var(--gray-10);
 }
 
@@ -1232,24 +1234,24 @@
   position: relative;
   display: grid !important;
   grid-template-columns: minmax(0,1fr) auto 48px;
-  padding: 16px !important;
+  padding: var(--mash-space-16) !important;
   border-top: 1px solid var(--blue-6);
   border-bottom: 1px solid var(--blue-4);
   background: var(--color-panel-solid);
-  margin-top: 24px !important;
+  margin-top: var(--mash-space-24) !important;
 }
 
 .command-draft-heading {
   grid-column: 1;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--mash-space-14);
   height: 36px;
   min-width: 0;
 }
 
 .command-draft-heading strong {
-  font-size: 16px;
+  font-size: var(--mash-font-size-16);
 }
 
 .command-draft-heading .command-diamond {
@@ -1262,7 +1264,7 @@
 
 .command-draft-heading > span {
   margin: auto;
-  font-size: 12px;
+  font-size: var(--mash-text-label-size);
   color: var(--gray-10);
   min-width: 0;
   overflow: hidden;
@@ -1278,7 +1280,7 @@
   height: 36px;
   color: var(--gray-10);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--mash-font-size-12);
 }
 
 .command-inline-draft > .battle-draft-cancel {
@@ -1301,13 +1303,13 @@
   grid-column: 1 / -1;
   width: 100%;
   border-top: 1px solid var(--blue-4);
-  margin-top: 10px;
+  margin-top: var(--mash-space-10);
 }
 
 .command-inline-draft > .battle-choice-row {
   display: grid;
   grid-template-columns: repeat(4,minmax(0,1fr));
-  gap: 12px;
+  gap: var(--mash-space-12);
 }
 
 .command-inline-draft > .battle-choice-row > .battle-enemy-target-row {
@@ -1316,15 +1318,15 @@
 
 .command-inline-draft .command-actor-choice {
   min-height: 60px;
-  padding: 9px;
-  gap: 9px;
+  padding: var(--mash-space-9);
+  gap: var(--mash-space-9);
 }
 
 .command-inline-draft .command-actor-choice.selected {
-  border-radius: 3px 3px 0 0;
+  border-radius: var(--mash-radius-3) var(--mash-radius-3) 0 0;
   color: var(--blue-11);
   box-shadow: none;
-  padding-right: 21px;
+  padding-right: var(--mash-space-21);
 }
 
 .command-inline-draft .command-actor-choice.selected::after {
@@ -1345,38 +1347,38 @@
 }
 
 .command-inline-draft .command-actor-copy {
-  gap: 6px;
+  gap: var(--mash-space-6);
 }
 
 .command-inline-draft .command-actor-copy b {
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--mash-font-scale));
 }
 
 .command-inline-draft .command-actor-copy small {
-  font-size: 9px;
+  font-size: var(--mash-text-micro-size);
 }
 
 .command-inline-draft .command-skill-options {
   grid-column: 2 / -1;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--mash-space-12);
 }
 
 .command-inline-draft .command-skill-option {
   box-sizing: border-box;
   display: flex;
   justify-content: flex-start;
-  gap: 9px;
+  gap: var(--mash-space-9);
   min-width: 0;
   height: 60px;
-  padding: 9px;
+  padding: var(--mash-space-9);
   border: 0;
   border-bottom: 1px solid var(--blue-6);
   border-radius: 0;
   background: none;
-  font-size: 10px;
-  font-weight: 500;
+  font-size: var(--mash-font-size-10);
+  font-weight: var(--mash-weight-medium);
 }
 
 .command-inline-draft .command-skill-option:hover {
@@ -1413,7 +1415,7 @@
   width: 10px;
   height: 10px;
   flex-basis: 10px;
-  margin: 0 3px;
+  margin: 0 var(--mash-space-3);
   border-color: var(--blue-9);
 }
 
@@ -1444,8 +1446,8 @@
 
 .command-phase-header p {
   margin: 0;
-  font-size: 10px;
-  line-height: 15px;
+  font-size: var(--mash-text-meta-size);
+  line-height: var(--mash-line-15);
   color: var(--gray-11);
 }
 
@@ -1506,8 +1508,8 @@
 
 .command-workspace .command-attack-row:not(.is-editing) {
   display: grid;
-  grid-template-columns: 64px 188px minmax(0, 1fr) 24px;
-  padding-inline: 9px;
+  grid-template-columns: minmax(64px, max-content) minmax(0, 188px) minmax(max-content, 1fr) 24px;
+  padding-inline: var(--mash-space-9);
 }
 
 .command-attack-row > .battle-action-delete,
@@ -1520,8 +1522,9 @@
 .command-attack-row > .battle-attack-slot-label {
   grid-column: 1;
   grid-row: 1;
-  font-size: 11px;
-  font-weight: 400;
+  width: auto;
+  font-size: var(--mash-font-size-11);
+  font-weight: var(--mash-weight-regular);
 }
 
 .command-attack-source {
@@ -1529,7 +1532,7 @@
   grid-row: 1;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--mash-space-9);
   min-width: 0;
   padding: 0;
   border: 0;
@@ -1540,10 +1543,10 @@
   text-align: left;
 }
 
-.command-attack-source .battle-action-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.command-attack-source .battle-action-name,
+:is(.command-attack-draft, .command-rule-draft) .command-actor-copy :is(b, small) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .command-attack-source-placeholder {
@@ -1552,24 +1555,14 @@
   background: none;
   color: var(--gray-10);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--mash-font-size-11);
   cursor: pointer;
   text-align: left;
   white-space: nowrap;
 }
 
-.command-inline-draft .command-attack-options {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
-}
-
 .command-inline-draft > .command-rule-sources {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.command-inline-draft .command-rule-colors {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
 }
 
 .command-rule-draft .battle-draft-cancel {
@@ -1585,8 +1578,8 @@
 }
 
 .command-attack-options .command-skill-option {
-  padding-inline: 5px;
-  gap: 6px;
+  padding-inline: var(--mash-space-5);
+  gap: var(--mash-space-6);
 }
 
 .command-attack-row > .battle-attack-edit {
@@ -1595,17 +1588,17 @@
 }
 
 .command-workspace .battle-attack-edit .rt-Text {
-  font-size: 11px;
-  font-weight: 500;
+  font-size: var(--mash-font-size-11);
+  font-weight: var(--mash-weight-medium);
 }
 
 .command-workspace .battle-attack-phase > .battle-action-list > .battle-add-row {
-  padding: 21px 24px 0;
+  padding: var(--mash-space-21) var(--mash-space-24) 0;
 }
 
 .command-workspace .battle-attack-phase .add-row-trigger {
   width: auto;
-  font-size: 11px;
+  font-size: var(--mash-text-caption-size);
   min-height: 33px;
 }
 
@@ -1631,20 +1624,9 @@
   }
 }
 
-@container command-body (max-width: 600px) {
-
-  .command-workspace .command-attack-row:not(.is-editing) {
-    grid-template-columns: 64px minmax(90px, 188px) minmax(0, 1fr) 24px;
-  }
-
-  .command-inline-draft .command-attack-options {
-    grid-column: 1 / -1;
-  }
-}
-
 .command-workspace .add-row-trigger .rt-Text {
-  font-size: 11px;
-  font-weight: 400;
+  font-size: var(--mash-text-caption-size);
+  font-weight: var(--mash-weight-regular);
 }
 
 .command-phase-header strong::after {
@@ -1659,48 +1641,91 @@
 
 .command-phase-header[data-step="enemy"] h2,
 .command-phase-header[data-step="attack"] h2 {
-  font-weight: 700;
+  font-weight: var(--mash-weight-bold);
 }
 
 .command-card-colors-and-code {
   grid-column: 2 / -1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(80px, 24%);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--mash-space-8);
 }
 
 .command-card-colors-and-code > .command-skill-options {
-  grid-column: 1;
+  display: flex;
+  flex: 1 0 auto;
+  max-width: 100%;
+  gap: var(--mash-space-8);
+}
+
+.command-card-colors-and-code .command-skill-option {
+  flex: 1 0 auto;
 }
 
 @container command-body (max-width: 600px) {
   .command-card-colors-and-code { grid-column: 1 / -1; }
-  .command-inline-draft .command-card-colors-and-code > .command-skill-options { grid-column: 1; }
+
+  .command-attack-draft > .battle-choice-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  :is(.command-attack-draft, .command-rule-draft) .command-actor-choice.selected {
+    grid-column: 1 / -1;
+  }
+
+  :is(.command-attack-draft, .command-rule-draft) .command-actor-choice:not(.selected) {
+    flex-direction: column;
+    gap: var(--mash-space-4);
+  }
+
+  :is(.command-attack-draft, .command-rule-draft) .command-actor-copy {
+    display: flex;
+    align-items: center;
+    text-align: center;
+  }
 }
 
 .command-code-trigger, .command-code-option {
-  display: inline-flex; align-items: center; gap: 7px; min-width: 0;
+  display: inline-flex; align-items: center; gap: var(--mash-space-7); min-width: 0;
   background: transparent; color: var(--gray-12); cursor: pointer; font: inherit;
 }
-.command-code-trigger { border: 0; justify-self: start; max-width: 100%; padding: 4px; font-size: 12px; }
+.command-code-trigger { border: 0; justify-self: start; max-width: 100%; padding: var(--mash-space-4); font-size: var(--mash-text-label-size); }
 .command-code-trigger:hover, .command-code-option:hover { background: var(--accent-a3); }
-.command-code-trigger span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.command-code-trigger span { overflow-wrap: anywhere; white-space: normal; text-align: start; }
 .command-code-seal { flex: 0 0 auto; color: var(--violet-11, var(--accent-11)); }
 .command-code-icon { width: 24px; height: 24px; flex: 0 0 auto; object-fit: contain; }
 .command-rule-slot-with-code { display: flex; min-width: 0; align-items: center; }
 .command-rule-slot-with-code .grand-rule-card { flex: 1; min-width: 0; }
 .command-rule-slot-with-code .command-code-trigger { flex: 0 1 auto; max-width: 42%; }
-.command-workspace .command-attack-row:has(> .command-code-trigger) {
-  grid-template-columns: 64px minmax(0, 188px) minmax(52px, 1fr) minmax(65px, 1fr) 24px;
+.command-attack-row > .command-code-trigger {
+  grid-column: 2 / 4;
+  grid-row: 2;
 }
-.command-attack-row:has(> .command-code-trigger) > :first-child { grid-column: 5; }
-.command-attack-row > .command-code-trigger { grid-column: 4; grid-row: 1; }
+
+@container command-body (width > 600px) {
+  .command-workspace .command-attack-row:has(> .command-code-trigger) {
+    grid-template-columns: minmax(64px, max-content) minmax(0, 188px) minmax(max-content, 1fr) minmax(0, 1fr) 24px;
+  }
+
+  .command-attack-row:has(> .command-code-trigger) > :first-child { grid-column: 5; }
+  .command-attack-row > .command-code-trigger { grid-column: 4; grid-row: 1; }
+}
+
 .command-code-results {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
-  gap: 6px; max-height: 52vh; overflow-y: auto; margin-top: 12px; padding: 2px;
+  gap: var(--mash-space-8); max-height: 52vh; overflow-y: auto; margin-top: var(--mash-space-8); padding: var(--mash-space-2);
 }
-.command-code-option { text-align: left; padding: 8px; border: 1px solid var(--gray-6); border-radius: var(--radius-2); }
-.command-code-option[aria-pressed="true"] { border-color: var(--accent-9); background: var(--accent-a3); }
+.command-code-option {
+  text-align: left;
+  gap: var(--mash-space-8);
+  padding: var(--mash-space-8);
+  border: 1px solid var(--mash-color-border-default);
+  border-radius: var(--mash-radius-3);
+  font-size: var(--mash-text-body-size);
+  line-height: var(--mash-text-body-line);
+  overflow-wrap: anywhere;
+}
+.command-code-option[aria-pressed="true"] { border-color: var(--mash-color-accent-default); background: var(--mash-color-surface-selected); }
 .command-code-option .command-code-icon { width: 38px; height: 38px; }
 .command-code-option small { display: block; color: var(--gray-11); }

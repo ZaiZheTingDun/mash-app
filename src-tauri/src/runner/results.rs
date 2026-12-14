@@ -339,8 +339,8 @@ impl Runner {
                 self.emit("BattleResultBond", "牵绊等级提升，前往下一画面");
             }
         } else {
-            if !self.battle_result_bond_handled {
-                self.battle_result_bond_handled = true;
+            if !self.settlement.bond_handled {
+                self.settlement.bond_handled = true;
                 self.emit("BattleResultBond", "羁绊点数结算，前往下一画面");
             }
         }
@@ -368,8 +368,8 @@ impl Runner {
     }
 
     pub(crate) fn handle_battle_result_loot(&mut self) -> AutomationResult<()> {
-        if !self.battle_result_loot_handled {
-            self.battle_result_loot_handled = true;
+        if !self.settlement.loot_handled {
+            self.settlement.loot_handled = true;
 
             if self.config.auto_capture_battle_result_loot {
                 match self.capture_battle_result_loot_screenshot().recoverable()? {
@@ -390,11 +390,11 @@ impl Runner {
                 match self.count_visible_five_star_ce_drops().recoverable()? {
                     Ok(new_drops) => {
                         let (next_total, action) = five_star_ce_drop_stop_action(
-                            self.five_star_ce_drop_count,
+                            self.statistics.five_star_ce_drop_count,
                             new_drops,
                             target,
                         );
-                        self.five_star_ce_drop_count = next_total;
+                        self.statistics.five_star_ce_drop_count = next_total;
                         self.emit(
                             "BattleResultLoot",
                             &format!(
@@ -477,7 +477,7 @@ impl Runner {
         std::fs::create_dir_all(&dir).context("创建战利品截图目录失败")?;
         let path = dir.join(battle_result_loot_screenshot_filename(
             std::time::SystemTime::now(),
-            self.completed_mission_runs,
+            self.run.completed_runs(),
         ));
         let jpeg = self
             .sidecar()
@@ -492,7 +492,7 @@ impl Runner {
         std::fs::create_dir_all(&dir).context("创建牵绊升级截图目录失败")?;
         let path = dir.join(bond_level_up_screenshot_filename(
             std::time::SystemTime::now(),
-            self.completed_mission_runs,
+            self.run.completed_runs(),
         ));
         let jpeg = self
             .sidecar()
@@ -532,12 +532,12 @@ impl Runner {
             return Ok(());
         }
 
-        if self.battle_result_continue_handled {
+        if self.settlement.continue_handled {
             self.emit("BattleResultContinue", "等待结算页切换…");
             thread::sleep(ACTION_DELAY);
             return Ok(());
         }
-        self.battle_result_continue_handled = true;
+        self.settlement.continue_handled = true;
 
         if self.rank_up_quest_active() {
             self.record_quest_battle_completion();
@@ -552,7 +552,6 @@ impl Runner {
 
         let run = self.run.clone();
         let completed = run.count_settled_round();
-        self.completed_mission_runs = completed;
         self.emit_run_progress();
         run.advance_after_settlement(self.config.repeat_mission, |continue_quest| {
             if !continue_quest {

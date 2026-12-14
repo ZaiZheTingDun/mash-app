@@ -131,6 +131,7 @@ impl CraftEssenceEnhancementRunner {
             CraftEssenceEnhancementAutomationEvent {
                 state,
                 status,
+                mode: self.mode,
                 current_screen: screen.into(),
                 message: message.into(),
                 level: LogLevel::Info,

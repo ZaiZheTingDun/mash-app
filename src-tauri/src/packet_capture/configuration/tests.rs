@@ -251,6 +251,7 @@ fn fake_with_logs(
             )
         } else {
             configure_controlled_using(server, package, selected, run, &cancellation)
+                .map_err(SetupError::into_message)
         }
     };
     let result = prepare(Some("test-device"), &mut |args| {
@@ -820,4 +821,43 @@ fn start_accepts_capture_preferences_but_rejects_a_filter_that_excludes_the_game
     config["androidAppsBypass"] = false.into();
     assert!(capture_warnings(PACKAGE, &config).is_err());
     assert!(capture_warnings(PACKAGE, &serde_json::json!({})).is_ok());
+}
+
+#[test]
+fn setup_keeps_configuration_and_certificate_failure_messages_at_the_ipc_boundary() {
+    let (result, _, _) = fake_with_logs(Scenario {
+        setup: true,
+        mismatch: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        result.unwrap_err(),
+        "证书已安装，环境配置未完成：Reqable 配置回读不一致，已恢复原配置"
+    );
+
+    let (result, commands, _) = fake_with_logs(Scenario {
+        setup: true,
+        mismatch: true,
+        rollback_failure: true,
+        ..Default::default()
+    });
+    let error = result.unwrap_err();
+    let backup = error.strip_prefix(
+        "证书已安装，环境配置未完成：Reqable 配置回读不一致；未能确认回滚，请检查 Reqable 配置，备份位置：",
+    ).expect(&error);
+    assert!(backup.ends_with(".bak"));
+    assert!(commands
+        .iter()
+        .any(|command| command.contains("MASH_CONFIG_RESTORED") && command.contains(backup)));
+
+    let (result, _, _) = fake_with_logs(Scenario {
+        setup: true,
+        apex: true,
+        certificate_rollback_failure: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        result.unwrap_err(),
+        "安装系统证书失败：证书安装失败，未能确认回滚，保留备份：/data/local/tmp/mash-capture-ca-test；请重启设备后重试"
+    );
 }

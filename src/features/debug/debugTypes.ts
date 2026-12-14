@@ -1,3 +1,12 @@
+export type DebugLog = (message: string, level?: "info" | "warn" | "error") => void;
+
+export interface ServantMetadataDto {
+  id: number;
+  name: string;
+  names: string[];
+  npNames: string[];
+}
+
 export interface DebugScreenSize {
   w: number;
   h: number;

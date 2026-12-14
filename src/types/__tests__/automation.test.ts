@@ -6,6 +6,8 @@ describe("automation status helpers", () => {
     expect(isAutomationRunning({ status: "starting" })).toBe(true);
     expect(isAutomationRunning({ status: "running" })).toBe(true);
     expect(isAutomationRunning({ status: "paused" })).toBe(true);
+    expect(isAutomationRunning({ status: "stopping" })).toBe(true);
+    expect(isAutomationRunning({ status: "stopped" })).toBe(false);
     expect(isAutomationTerminal({ status: "paused" })).toBe(false);
     expect(isAutomationRunning({ status: "error" })).toBe(false);
     expect(isAutomationTerminal({ status: "idle" })).toBe(true);

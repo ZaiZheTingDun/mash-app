@@ -142,7 +142,7 @@ impl Runner {
         let path = dir.join(battle_before_attack_screenshot_filename(
             std::time::SystemTime::now(),
             self.server,
-            self.completed_mission_runs,
+            self.run.completed_runs(),
             self.battle.current_scene_index,
             self.battle.current_turn_index,
         ));

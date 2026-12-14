@@ -1,5 +1,7 @@
+import { MashSelect } from "../../components/common/MashSelect";
+import { Dialog } from "../../components/common/MashDialog";
 import { useState } from "react";
-import { Button, Dialog, Flex, IconButton, Select, Text } from "@radix-ui/themes";
+import { Button, Flex, IconButton, Select, Text } from "@radix-ui/themes";
 import { Cross2Icon } from "@radix-ui/react-icons";
 import { BattleActorIcon } from "../../components/common/BattleActorIcon";
 import { FaceChip } from "./AdvancedFaceChip";
@@ -203,7 +205,7 @@ export function GrandOutputSettings({
       <Dialog.Root open={selectingRole != null} onOpenChange={open => {if(!open)setSelectingRole(null);}}>
         <Dialog.Content maxWidth="620px" className="grand-replace-dialog"><Dialog.Title>更换冠位从者</Dialog.Title><Dialog.Description className="sr-only">选择队伍内的从者</Dialog.Description><div className="grand-replace-candidates">
           {Array.from({length:6}, (_, index) => partyMembers[index] ?? {servant:null,isSupport:false}).map((member,index) => <FaceChip key={member.memberId ?? index} servant={member.servant} index={index} src={member.servant ? faces[member.servant.variantKey] : null} isSupport={member.isSupport} selected={replacementSlot === index} disabled={selectedSlots.has(index) && !normalized.some(config => config.role === selectingRole && config.slotIndex === index)} onClick={() => setReplacementSlot(index)} />)}
-        </div><Flex justify="end" gap="3" mt="4"><Dialog.Close><Button variant="ghost" color="gray">取消</Button></Dialog.Close><Button disabled={replacementSlot == null} onClick={() => {if(replacementSlot != null) selectGrandServant(replacementSlot);}}>确认更换</Button></Flex></Dialog.Content>
+        </div><Dialog.Actions mt="4"><Dialog.Close><Button variant="ghost" color="gray">取消</Button></Dialog.Close><Button disabled={replacementSlot == null} onClick={() => {if(replacementSlot != null) selectGrandServant(replacementSlot);}}>确认更换</Button></Dialog.Actions></Dialog.Content>
       </Dialog.Root>
 
       <Dialog.Root
@@ -213,7 +215,7 @@ export function GrandOutputSettings({
         }}
       >
         <Dialog.Content maxWidth="420px">
-          <Dialog.Title>冠位从者设置</Dialog.Title>
+          <Dialog.Title mb="4">冠位从者设置</Dialog.Title>
           <Dialog.Description className="sr-only">
             设置冠位从者的宝具颜色和出卡策略。
           </Dialog.Description>
@@ -223,7 +225,7 @@ export function GrandOutputSettings({
                 <Text size="2" weight="medium">
                   宝具颜色
                 </Text>
-                <Select.Root
+                <MashSelect label="宝具颜色"
                   value={settings.npCard ?? "auto"}
                   onValueChange={(value) =>
                     updateGrandServant(settingsIndex, {
@@ -231,22 +233,19 @@ export function GrandOutputSettings({
                     })
                   }
                 >
-                  <Select.Trigger aria-label="宝具颜色" />
-                  <Select.Content>
-                    <Select.Item value="auto">
-                      {autoNpOptionLabel(settingsServant)}
-                    </Select.Item>
-                    <Select.Item value="buster">红卡</Select.Item>
-                    <Select.Item value="arts">蓝卡</Select.Item>
-                    <Select.Item value="quick">绿卡</Select.Item>
-                  </Select.Content>
-                </Select.Root>
+                  <MashSelect.Item value="auto">
+                    {autoNpOptionLabel(settingsServant)}
+                  </MashSelect.Item>
+                  <MashSelect.Item value="buster">红卡</MashSelect.Item>
+                  <MashSelect.Item value="arts">蓝卡</MashSelect.Item>
+                  <MashSelect.Item value="quick">绿卡</MashSelect.Item>
+                </MashSelect>
               </label>
               {grandClassDefinition?.cardPriorityEnabled !== false && <label className="grand-setting-field">
                 <Text size="2" weight="medium">
                   出卡策略
                 </Text>
-                <Select.Root
+                <MashSelect label="出卡策略"
                   value={settings.priority ?? "damage"}
                   onValueChange={(value) =>
                     updateGrandServant(settingsIndex, {
@@ -254,38 +253,36 @@ export function GrandOutputSettings({
                     })
                   }
                 >
-                  <Select.Trigger aria-label="出卡策略" />
-                  <Select.Content>
-                    <Select.Item value="damage">伤害优先</Select.Item>
-                    <Select.Item value="np">NP 优先</Select.Item>
-                  </Select.Content>
-                </Select.Root>
+                  <MashSelect.Item value="damage">伤害优先</MashSelect.Item>
+                  <MashSelect.Item value="np">NP 优先</MashSelect.Item>
+                </MashSelect>
               </label>}
-              <Button variant="ghost" onClick={() => {setReplacementSlot(settings.slotIndex);setSelectingRole(settings.role ?? roles[0].role);setSettingsIndex(null);}}>更换从者</Button>
-              <Flex justify="between" gap="3">
-                <Button
-                  type="button"
-                  variant="soft"
-                  color="red"
-                  onClick={() => removeGrandServant(settingsIndex)}
-                >
+              <Dialog.Actions justify="between">
+                <Button type="button" variant="ghost" color="red" onClick={() => removeGrandServant(settingsIndex)}>
                   移除
                 </Button>
-                <Flex gap="3">
+                <Dialog.Actions ml="auto">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setReplacementSlot(settings.slotIndex);
+                      setSelectingRole(settings.role ?? roles[0].role);
+                      setSettingsIndex(null);
+                    }}
+                  >
+                    更换从者
+                  </Button>
                   {grandClassDefinition?.cardPriorityEnabled !== false && settings.role !== roles[0]?.role && (
-                    <Button
-                      type="button"
-                      variant="soft"
-                      onClick={() => moveToMain(settingsIndex)}
-                    >
+                    <Button type="button" variant="soft" onClick={() => moveToMain(settingsIndex)}>
                       设为主
                     </Button>
                   )}
                   <Dialog.Close>
                     <Button type="button">完成</Button>
                   </Dialog.Close>
-                </Flex>
-              </Flex>
+                </Dialog.Actions>
+              </Dialog.Actions>
             </Flex>
           )}
         </Dialog.Content>

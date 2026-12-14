@@ -17,7 +17,7 @@
   height: 100%;
   box-sizing: border-box;
   overflow: auto;
-  padding: 20px 0 3px;
+  padding: var(--mash-space-20) 0 var(--mash-space-3);
 }
 
 .formation-grid.content-unified-grid {
@@ -28,7 +28,7 @@
   grid-template-columns: repeat(3,144px) 3px repeat(3,144px);
   grid-template-rows: 16px auto;
   column-gap: 10.5px;
-  row-gap: 3px;
+  row-gap: var(--mash-space-3);
   padding: 0 15px;
   align-content: start;
 }
@@ -41,11 +41,11 @@
 .formation-grid .formation-group-label {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--mash-space-4);
   color: var(--gray-11);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 16px;
+  font-size: var(--mash-text-caption-size);
+  font-weight: var(--mash-weight-medium);
+  line-height: var(--mash-text-caption-line);
   letter-spacing: 1.54px;
   grid-row: 1;
 }
@@ -106,16 +106,16 @@
 
 .formation-grid .slot-card {
   height: 438px;
-  padding: 5px;
+  padding: var(--mash-space-5);
   border: 1px solid var(--blue-6);
-  border-radius: 8px;
+  border-radius: var(--mash-radius-8);
   background: var(--color-panel-solid);
   box-sizing: border-box;
 }
 
 .formation-grid .slot-card.is-support {
   border: 2px solid var(--blue-9);
-  padding: 4px;
+  padding: var(--mash-space-4);
 }
 
 .formation-grid .slot-header {
@@ -124,22 +124,22 @@
   align-items: center;
   gap: 4.5px;
   min-height: 30px;
-  padding: 0 3px 6px 6px;
+  padding: 0 var(--mash-space-3) var(--mash-space-6) var(--mash-space-6);
   flex-shrink: 0;
 }
 
 .formation-slot-number {
-  font-size: 15px;
-  font-weight: 400;
-  line-height: 22.5px;
+  font-size: var(--mash-font-size-15);
+  font-weight: var(--mash-weight-regular);
+  line-height: var(--mash-leading-normal);
   flex: 0 0 19.5px;
   color: var(--gray-12);
 }
 
 .formation-servant-name {
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 21px;
+  font-size: var(--mash-text-meta-size);
+  font-weight: var(--mash-weight-medium);
+  line-height: var(--mash-line-21);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -147,7 +147,7 @@
 
 .formation-grid .is-support .slot-header {
   background: var(--blue-a3);
-  border-radius: 4px;
+  border-radius: var(--mash-radius-4);
   color: var(--blue-11);
 }
 
@@ -161,7 +161,7 @@
   aspect-ratio: auto;
   padding: 0;
   clip-path: none;
-  border-radius: 7px;
+  border-radius: var(--mash-radius-7);
   filter: none;
   background: var(--gray-a2);
 }
@@ -188,19 +188,19 @@
   color: white;
   clip-path: none;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--mash-radius-4);
   font: inherit;
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 21px;
-  padding: 0 6px;
+  font-size: var(--mash-font-size-10);
+  font-weight: var(--mash-weight-medium);
+  line-height: var(--mash-line-21);
+  padding: 0 var(--mash-space-6);
 }
 
 .formation-card-details {
   display: flex;
   flex-direction: column;
   gap: 9.75px;
-  padding: 6px 0 2.25px;
+  padding: var(--mash-space-6) 0 2.25px;
   margin-top: auto;
   flex-shrink: 0;
 }
@@ -208,7 +208,7 @@
 .formation-levels {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: var(--mash-space-9);
   background: none;
   border: 0;
   padding: 0;
@@ -225,29 +225,31 @@ button.formation-levels {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 10px;
-  font-weight: 500;
+  font-size: var(--mash-font-size-10);
+  font-weight: var(--mash-weight-medium);
   min-height: 24px;
 }
 
 .formation-levels-skills {
   display: grid;
-  grid-template-columns: 33px repeat(3,minmax(0,1fr));
+  grid-template-columns: minmax(33px, max-content) repeat(3, minmax(0, 1fr));
   gap: 1.5px;
   align-items: center;
 }
 
 .formation-levels-skills small {
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 24px;
+  white-space: nowrap;
+  padding-right: var(--mash-space-3);
+  font-size: var(--mash-font-size-10);
+  font-weight: var(--mash-weight-medium);
+  line-height: var(--mash-line-24);
   color: var(--gray-10);
 }
 
 .formation-levels-append {
   display: grid;
   grid-template-columns: repeat(5,minmax(0,1fr));
-  gap: 3px;
+  gap: var(--mash-space-3);
 }
 
 .formation-levels .support-requirement-chip {
@@ -257,21 +259,22 @@ button.formation-levels {
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--mash-radius-3);
   background: var(--gray-a3);
   color: var(--gray-12);
-  font-size: 10px;
-  font-weight: 500;
+  font-size: var(--mash-font-size-10);
+  font-weight: var(--mash-weight-medium);
   line-height: 1.333333;
   padding: 0;
 }
 
 .formation-levels .np {
+  box-sizing: border-box;
   background: var(--amber-9);
   color: var(--amber-contrast);
-  width: 36.75px;
-  padding: 0;
-  height: 17.25px;
+  min-width: 36.75px;
+  padding: 0 var(--mash-space-4);
+  height: auto;
   min-height: 17.25px;
   margin-left: auto;
 }
@@ -281,7 +284,7 @@ button.formation-levels {
 }
 
 .formation-score {
-  font-size: 11px;
+  font-size: var(--mash-font-size-11);
   color: var(--gray-11);
 }
 
@@ -291,7 +294,7 @@ button.formation-levels {
   inset: auto;
   width: 100%;
   flex-shrink: 0;
-  border-radius: 6px;
+  border-radius: var(--mash-radius-6);
 }
 
 .formation-card-details .ce-overlay {
@@ -322,7 +325,7 @@ button.formation-levels {
   border-radius: 0;
   display: flex;
   padding: 0;
-  gap: 9px;
+  gap: var(--mash-space-9);
 }
 
 .formation-levels .support-requirement-score-row {
@@ -330,20 +333,20 @@ button.formation-levels {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
   gap: 4.5px;
-  font-size: 10px;
+  font-size: var(--mash-font-size-10);
 }
 
 .formation-grid .support-grand-toggle {
   height: 21px;
-  padding: 0 6px;
-  font-size: 10px;
-  font-weight: 500;
+  padding: 0 var(--mash-space-6);
+  font-size: var(--mash-font-size-10);
+  font-weight: var(--mash-weight-medium);
 }
 
 .formation-grid .servant-portrait-placeholder .rt-Text,
 .formation-grid .ce-overlay-fallback-label {
-  font-size: 10px;
-  font-weight: 500;
+  font-size: var(--mash-font-size-10);
+  font-weight: var(--mash-weight-medium);
   line-height: 1.333333;
 }
 
@@ -363,7 +366,7 @@ button.formation-levels {
 .formation-levels .servant-level {
   width: 46.5px;
   background: transparent;
-  padding-left: 3px;
+  padding-left: var(--mash-space-3);
   justify-items: start;
 }
 
@@ -378,14 +381,14 @@ button.formation-levels {
   height: 24px;
   padding: 0;
   margin: 0;
-  gap: 6px;
+  gap: var(--mash-space-6);
   border: .75px solid var(--blue-a6);
-  border-radius: 4px;
+  border-radius: var(--mash-radius-4);
   background: var(--blue-a3);
   color: var(--blue-11);
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 1.4;
+  font-size: var(--mash-font-size-10);
+  font-weight: var(--mash-weight-medium);
+  line-height: var(--mash-leading-compact);
   box-shadow: none;
 }
 

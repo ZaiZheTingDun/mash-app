@@ -69,7 +69,7 @@
   display: flex;
   align-items: end;
   justify-content: center;
-  padding: 24px 0 0;
+  padding: var(--mash-space-24) 0 0;
 }
 
 .home-figure-trigger {
@@ -103,7 +103,7 @@
 
 .home-figure-placeholder {
   align-self: center;
-  padding: 18px;
+  padding: var(--mash-space-18);
   border: 1px dashed var(--gray-7);
   border-radius: var(--radius-3);
   cursor: context-menu;
@@ -116,30 +116,30 @@
   align-items: stretch;
   justify-content: flex-start;
   width: 100%;
-  gap: 16px;
-  padding: 40px 0 24px;
+  gap: var(--mash-space-16);
+  padding: 40px 0 var(--mash-space-24);
   box-sizing: border-box;
 }
 
 .home-menu-heading {
-  margin-bottom: 12px;
+  margin-bottom: var(--mash-space-12);
   color: var(--home-ink);
 }
 
 .home-menu-kicker {
   display: block;
   width: fit-content;
-  margin-bottom: 8px;
-  padding-bottom: 2px;
+  margin-bottom: var(--mash-space-8);
+  padding-bottom: var(--mash-space-2);
   border-bottom: 1px solid var(--home-kicker);
   color: var(--home-kicker);
-  font-size: 11px;
-  line-height: 16px;
+  font-size: var(--mash-text-caption-size);
+  line-height: var(--mash-text-caption-line);
 }
 
 .home-menu-heading h1 {
   margin: 0;
-  font-size: 24px;
+  font-size: var(--mash-text-title-size);
   line-height: 1.3;
   font-weight: 650;
   letter-spacing: 0.08em;
@@ -160,12 +160,12 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 20px;
   align-items: center;
-  gap: 16px;
+  gap: var(--mash-space-16);
   width: 100%;
   min-height: 106px;
-  padding: 14px 20px;
+  padding: var(--mash-space-14) var(--mash-space-20);
   border: 1px solid var(--home-card-border);
-  border-radius: 3px;
+  border-radius: var(--mash-radius-3);
   background: var(--home-card);
   box-shadow: 0 12px 32px -20px var(--home-card-shadow);
   color: var(--home-ink);
@@ -220,42 +220,42 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 5px;
+  gap: var(--mash-space-5);
   min-width: 0;
 }
 
 .home-action-label {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--mash-space-9);
   color: var(--home-action-accent);
   font-family: var(--mash-font-ui);
-  font-size: 10px;
-  line-height: 14px;
+  font-size: var(--mash-text-meta-size);
+  line-height: var(--mash-line-14);
   letter-spacing: 0.16em;
 }
 
 .home-action-number {
-  font-size: 13px;
+  font-size: var(--mash-font-size-13);
   letter-spacing: 0;
 }
 
 .home-action-diamond {
-  font-size: 11px;
+  font-size: var(--mash-font-size-11);
   letter-spacing: 0;
 }
 
 .home-action-copy strong {
-  font-size: 19px;
-  line-height: 26px;
-  font-weight: 500;
+  font-size: calc(19px * var(--mash-font-scale));
+  line-height: calc(26px * var(--mash-font-scale));
+  font-weight: var(--mash-weight-medium);
   letter-spacing: 0.07em;
 }
 
 .home-action-copy small {
   color: var(--home-muted);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--mash-text-label-size);
+  line-height: var(--mash-line-18);
 }
 
 .home-action--battle .home-action-copy small {
@@ -290,26 +290,26 @@
 .home-figure-options {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
-  gap: 8px;
+  gap: var(--mash-space-8);
   max-height: min(55vh, 480px);
   overflow-y: auto;
-  margin-top: 18px;
+  margin-top: var(--mash-space-18);
 }
 
 .home-figure-option {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: var(--mash-space-6);
   min-width: 0;
-  padding: 10px 4px;
+  padding: var(--mash-space-10) var(--mash-space-4);
   border: 1px solid var(--gray-6);
   border-radius: var(--radius-2);
   background: var(--gray-2);
   color: var(--gray-12);
   cursor: pointer;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--mash-font-size-12);
 }
 
 .home-figure-option[aria-pressed="true"] {
@@ -329,7 +329,7 @@
   .home-panel {
     grid-template-columns: minmax(0, 400px);
     justify-content: center;
-    padding-inline: 24px;
+    padding-inline: var(--mash-space-24);
   }
 
   .home-figure-trigger {
@@ -371,24 +371,24 @@
 
 @container home (height < 500px) {
   .home-actions {
-    padding-top: 20px;
-    gap: 10px;
+    padding-top: var(--mash-space-20);
+    gap: var(--mash-space-10);
     overflow-y: auto;
   }
 
   .home-menu-heading {
-    margin-bottom: 8px;
+    margin-bottom: var(--mash-space-8);
   }
 
   .home-action {
     min-height: 88px;
-    padding-block: 9px;
+    padding-block: var(--mash-space-9);
   }
 
   .home-menu-back {
     position: static;
     transform: none;
-    margin-right: 10px;
+    margin-right: var(--mash-space-10);
   }
 }
 

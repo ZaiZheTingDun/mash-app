@@ -332,7 +332,7 @@ impl Runner {
                 evidence: serde_json::Value::Null,
             };
         }
-        let targets = self.team_check_targets.formation.clone();
+        let targets = self.resources.team_check_targets.formation.clone();
         let mut recognition = serde_json::json!({});
         let mut issues = if targets.is_empty() {
             Vec::new()
@@ -357,7 +357,7 @@ impl Runner {
         };
         if let Some(id) = self.config.mystic_code_id {
             let size = super::prebattle::mystic_code_item_template_size(self.frame_w, self.frame_h);
-            let templates = self.mystic_code_item_templates.clone();
+            let templates = self.resources.mystic_code_item_templates.clone();
             let reason = mystic_code_check_failure(&templates, |path| {
                 self.sidecar()
                     .find_region_with_template_size(
@@ -374,7 +374,7 @@ impl Runner {
                     slot_index: None,
                     kind: TeamCheckKind::MysticCode,
                     grand_ce_slot: None,
-                    expected_name: self
+                    expected_name: self.resources
                         .mystic_code_name
                         .clone()
                         .unwrap_or_else(|| format!("御主礼装 {id}")),

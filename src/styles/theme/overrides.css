@@ -1,0 +1,133 @@
+/* Color-only adapters for custom components with their own local palette. */
+.app-root[data-theme] .home-page {
+  --home-background: var(--mash-color-background-base);
+  --home-ink: var(--mash-color-text-primary);
+  --home-muted: var(--mash-color-text-secondary);
+  --home-kicker: var(--mash-color-text-muted);
+  --home-card: var(--mash-color-surface-default);
+  --home-card-border: var(--mash-color-border-default);
+  --home-card-shadow: var(--fgo-shadow);
+  --home-primary: var(--mash-color-surface-default);
+  --home-primary-shadow: var(--fgo-shadow);
+  --home-primary-ink: var(--mash-color-text-primary);
+  --home-primary-muted: var(--mash-color-text-secondary);
+  --home-battle-accent: var(--mash-color-accent-default);
+  --home-summon-accent: var(--mash-color-accent-default);
+  --home-enhance-accent: var(--mash-color-accent-default);
+}
+
+.radix-themes .home-action--battle {
+  border-color: var(--mash-color-border-default);
+}
+
+.radix-themes .home-action-orbit {
+  background: var(--mash-color-node-default);
+  -webkit-mask: var(--home-orbit) center right / auto no-repeat;
+  mask: var(--home-orbit) center right / auto no-repeat;
+}
+
+.radix-themes .home-action-label,
+.radix-themes .project-context-label,
+.radix-themes .mash-page-title small,
+.radix-themes .section-heading-english,
+.radix-themes .command-rail-label,
+.radix-themes .command-workspace .battle-section-heading .section-heading-english {
+  color: var(--mash-color-text-muted);
+}
+
+.radix-themes .home-action-number {
+  color: var(--mash-color-accent-default);
+}
+
+.radix-themes .mash-page-title h1 {
+  color: var(--mash-color-text-primary);
+}
+
+.radix-themes .settings-page {
+  --settings-page-bg: var(--mash-color-background-base);
+  --settings-grid: var(--mash-color-grid-minor);
+}
+
+.radix-themes .formation-grid .slot-card:not(.is-support),
+.radix-themes .servant-slot.filled,
+.radix-themes .support-settings-stepper,
+.radix-themes .support-settings-stepper .rt-Button,
+.radix-themes .support-settings-heading,
+.radix-themes .support-settings-footer,
+.radix-themes .rt-DialogContent.support-settings-drawer {
+  border-color: var(--mash-color-border-default);
+}
+
+.radix-themes .servant-slot.filled,
+.radix-themes .image-card {
+  background: var(--mash-color-surface-default);
+}
+
+.radix-themes .formation-grid .is-support .slot-header {
+  background: var(--mash-color-surface-selected);
+  color: var(--mash-color-text-primary);
+}
+
+.radix-themes .formation-grid .support-corner-badge {
+  color: var(--mash-color-text-inverse);
+}
+
+.radix-themes .support-settings-field .rt-TextFieldRoot,
+.radix-themes .support-settings-np.rt-Button,
+.radix-themes .support-settings-ce.rt-Button {
+  box-shadow: inset 0 0 0 .75px var(--mash-color-border-default);
+}
+
+.radix-themes .support-settings-body::-webkit-scrollbar-thumb {
+  background: var(--mash-color-border-strong);
+}
+
+.radix-themes .rt-DialogOverlay:has(.support-settings-drawer)::before {
+  background: var(--mash-color-overlay-scrim);
+}
+
+.radix-themes .support-settings-skill-icon .rt-AvatarFallback {
+  background: var(--mash-color-surface-subtle);
+  color: var(--mash-color-text-secondary);
+}
+
+.radix-themes .support-settings-slot-number {
+  color: var(--mash-color-text-primary);
+}
+
+.radix-themes .battle-page .battle-recovery-amount {
+  color: var(--mash-color-text-secondary);
+}
+
+.radix-themes .task-action-copy small {
+  color: var(--mash-color-text-muted);
+}
+
+.radix-themes :is(.mash-select, .settings-basic .recognition-mode-select) .rt-SelectIcon {
+  color: var(--mash-color-text-secondary);
+}
+
+.radix-themes .rt-BaseButton.rt-variant-solid:where(:not([data-accent-color]), [data-accent-color="blue"]):enabled:active {
+  background-color: var(--mash-color-accent-pressed);
+  filter: none;
+}
+
+.radix-themes .task-action-button:not(.task-action-button-stop):enabled:hover {
+  color: var(--mash-color-accent-hover);
+}
+
+.radix-themes .task-action-button:not(.task-action-button-stop):enabled:active {
+  color: var(--mash-color-accent-pressed);
+}
+
+/* The light blue interaction color is stronger on solid action backgrounds
+   so the existing small white labels remain readable. */
+.radix-themes:is(.light, .light-theme) .rt-BaseButton.rt-variant-solid:where(:not([data-accent-color]), [data-accent-color="blue"]) {
+  background-color: var(--mash-color-accent-foreground);
+}
+.radix-themes:is(.light, .light-theme) .rt-BaseButton.rt-variant-solid:where(:not([data-accent-color]), [data-accent-color="blue"]):enabled:hover {
+  background-color: var(--mash-color-accent-hover);
+}
+.radix-themes:is(.light, .light-theme) .rt-BaseButton.rt-variant-solid:where(:not([data-accent-color]), [data-accent-color="blue"]):enabled:active {
+  background-color: var(--mash-color-accent-pressed);
+}

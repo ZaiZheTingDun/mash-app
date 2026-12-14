@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { AlertDialog, Dialog } from "../../components/common/MashDialog";
+import { useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import {
   DndContext,
@@ -20,11 +21,9 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
-  AlertDialog,
   Box,
   Button,
   ContextMenu,
-  Dialog,
   Flex,
   IconButton,
   Popover,
@@ -40,7 +39,9 @@ import {
   PlusIcon,
   TrashIcon,
 } from "@radix-ui/react-icons";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import type { Project, ProjectCatalog, ProjectGroup } from "../../types/project";
+import { useRecentBattleProjects } from "./useRecentBattleProjects";
 import {
   projectCatalogDropAction,
   projectDragId,
@@ -48,6 +49,7 @@ import {
 } from "./projectCatalogOrder";
 
 const UNGROUPED_KEY = "__ungrouped__";
+const RECENT_KEY = "__recent_battle__";
 
 const projectCatalogCollisionDetection: CollisionDetection = (args) => {
   const pointerCollisions = pointerWithin(args);
@@ -61,6 +63,11 @@ interface ProjectSection {
   projects: Project[];
 }
 
+export interface ProjectActionOrigin {
+  row: HTMLElement | null;
+  fallback: HTMLButtonElement | null;
+}
+
 interface ProjectSelectorProps {
   projects: Project[];
   projectCatalog: ProjectCatalog;
@@ -69,8 +76,7 @@ interface ProjectSelectorProps {
   plainLabel?: boolean;
   onProjectSelect: (id: string) => void;
   onRequestCreate: (groupId: string | null) => void;
-  onRequestRename: (projectId: string) => void;
-  onRequestDelete: (projectId: string) => void;
+  onProjectAction: (action: "rename" | "delete", projectId: string, origin: ProjectActionOrigin) => void;
   onCreateProjectGroup: (name: string) => Promise<void>;
   onRenameProjectGroup: (groupId: string, name: string) => Promise<void>;
   onDeleteProjectGroup: (groupId: string) => Promise<void>;
@@ -185,14 +191,12 @@ function ProjectGroupDropTarget({
 
 function SortableProject({
   project,
-  onRequestRename,
-  onRequestDelete,
+  onAction,
 }: {
   project: Project;
-  onRequestRename: () => void;
-  onRequestDelete: () => void;
+  onAction: (action: "rename" | "delete", row: HTMLElement | null) => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const { attributes, listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
     id: projectDragId(project.id),
   });
   const style = {
@@ -218,14 +222,14 @@ function SortableProject({
         </button>
       </ContextMenu.Trigger>
       <ContextMenu.Content>
-        <ContextMenu.Item onSelect={onRequestRename}>
+        <ContextMenu.Item onSelect={() => onAction("rename", node.current)}>
           <Flex align="center" gap="2">
             <Pencil1Icon width={12} height={12} />
             <Text size="2">重命名队伍</Text>
           </Flex>
         </ContextMenu.Item>
         <ContextMenu.Separator />
-        <ContextMenu.Item color="red" onSelect={onRequestDelete}>
+        <ContextMenu.Item color="red" onSelect={() => onAction("delete", node.current)}>
           <Flex align="center" gap="2">
             <TrashIcon width={12} height={12} />
             <Text size="2">删除队伍</Text>
@@ -244,8 +248,7 @@ export function ProjectSelector({
   plainLabel = false,
   onProjectSelect,
   onRequestCreate,
-  onRequestRename,
-  onRequestDelete,
+  onProjectAction,
   onCreateProjectGroup,
   onRenameProjectGroup,
   onDeleteProjectGroup,
@@ -255,7 +258,10 @@ export function ProjectSelector({
 }: ProjectSelectorProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([UNGROUPED_KEY]));
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([UNGROUPED_KEY, RECENT_KEY]));
+  const recent = useRecentBattleProjects(open, projects);
+  const selectorButton = useRef<HTMLButtonElement>(null);
+  const managerDone = useRef<HTMLButtonElement>(null);
   const [managerOpen, setManagerOpen] = useState(false);
   const [managedSectionKey, setManagedSectionKey] = useState(UNGROUPED_KEY);
   const [groupEditor, setGroupEditor] = useState<"create" | "rename" | null>(null);
@@ -272,6 +278,10 @@ export function ProjectSelector({
     () => projectSections(projects, projectCatalog),
     [projectCatalog, projects],
   );
+  // Only the picker displays shortcuts. Search and management use the saved catalog.
+  const pickerSections = recent.length
+    ? [{ key: RECENT_KEY, name: "最近使用", projects: recent }, ...sections]
+    : sections;
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
   const activeSection = sections.find((section) =>
     section.projects.some((project) => project.id === activeProjectId),
@@ -377,6 +387,7 @@ export function ProjectSelector({
             size="3"
             variant="surface"
             color="gray"
+            ref={selectorButton}
             className="project-bar-pill"
             disabled={disabled}
           >
@@ -432,10 +443,10 @@ export function ProjectSelector({
                 </Flex>
               )
             ) : (
-              sections.map((section) => {
+              pickerSections.map((section) => {
                 const isExpanded = expanded.has(section.key);
                 return (
-                  <Box key={section.key} className="project-selector-section">
+                  <Box key={section.key} className="project-selector-section" role="group" aria-label={section.name}>
                     <button
                       type="button"
                       className="project-selector-section-trigger"
@@ -465,6 +476,7 @@ export function ProjectSelector({
                               key={project.id}
                               className="project-selector-project"
                               data-active={project.id === activeProjectId}
+                              aria-current={project.id === activeProjectId || undefined}
                               onClick={() => selectProject(project.id)}
                             >
                               <span className="project-selector-check">
@@ -520,7 +532,8 @@ export function ProjectSelector({
       </Popover.Root>
 
       <Dialog.Root open={managerOpen} onOpenChange={setManagerOpen}>
-        <Dialog.Content maxWidth="760px" className="project-manager-dialog">
+        <Dialog.Content maxWidth="760px" className="project-manager-dialog"
+          onCloseAutoFocus={() => selectorButton.current?.focus({ preventScroll: true })}>
           <Dialog.Title size="4">管理所有队伍</Dialog.Title>
           <Dialog.Description size="2" color="gray">
             拖动调整顺序，也可以把队伍直接拖到左侧分组；右键队伍可重命名或删除。
@@ -541,7 +554,7 @@ export function ProjectSelector({
                   aria-label="新建分组"
                   onClick={() => openGroupEditor("create")}
                 >
-                  <PlusIcon />
+                  <Plus size={14} aria-hidden="true" />
                 </IconButton>
               </Flex>
               <ProjectGroupDropTarget
@@ -571,33 +584,31 @@ export function ProjectSelector({
 
             <Flex direction="column" className="project-manager-content">
               <Flex align="center" justify="between" className="project-manager-heading">
-                <Box>
-                  <Text as="div" size="3" weight="bold">{managedSection?.name ?? "未分组"}</Text>
-                  <Text as="div" size="1" color="gray">
-                    {managedSection?.projects.length ?? 0} 支队伍
-                  </Text>
-                </Box>
+                <Flex align="center" gap="2" wrap="wrap" className="project-manager-summary">
+                  <strong>{managedSection?.name ?? "未分组"}</strong>
+                  <span>{managedSection?.projects.length ?? 0} 支队伍</span>
+                </Flex>
                 {managedSection?.groupId && (
                   <Flex gap="1">
                     <IconButton
                       type="button"
                       size="2"
-                      variant="soft"
+                      variant="ghost"
                       color="gray"
                       aria-label="重命名分组"
                       onClick={() => openGroupEditor("rename")}
                     >
-                      <Pencil1Icon />
+                      <Pencil size={14} aria-hidden="true" />
                     </IconButton>
                     <IconButton
                       type="button"
                       size="2"
-                      variant="soft"
-                      color="red"
+                      variant="ghost"
+                      color="gray"
                       aria-label="删除分组"
                       onClick={() => setDeleteGroupId(managedSection.groupId)}
                     >
-                      <TrashIcon />
+                      <Trash2 size={14} aria-hidden="true" />
                     </IconButton>
                   </Flex>
                 )}
@@ -616,8 +627,9 @@ export function ProjectSelector({
                         <SortableProject
                           key={project.id}
                           project={project}
-                          onRequestRename={() => onRequestRename(project.id)}
-                          onRequestDelete={() => onRequestDelete(project.id)}
+                          onAction={(action, row) => onProjectAction(action, project.id, {
+                            row, fallback: managerDone.current,
+                          })}
                         />
                       ))}
                     </SortableContext>
@@ -626,11 +638,11 @@ export function ProjectSelector({
             </Flex>
             </Flex>
           </DndContext>
-          <Flex justify="end" mt="4">
+          <Dialog.Actions mt="4">
             <Dialog.Close>
-              <Button type="button" variant="soft" color="gray">完成</Button>
+              <Button ref={managerDone} type="button">完成</Button>
             </Dialog.Close>
-          </Flex>
+          </Dialog.Actions>
         </Dialog.Content>
       </Dialog.Root>
 
@@ -650,18 +662,17 @@ export function ProjectSelector({
                   value={groupDraft}
                   onChange={(event) => setGroupDraft(event.target.value)}
                   placeholder="输入分组名称"
-                  autoFocus
                 />
               </label>
               {groupError && <Text size="1" color="red">{groupError}</Text>}
-              <Flex justify="end" gap="2">
+              <Dialog.Actions>
                 <Dialog.Close>
                   <Button type="button" variant="soft" color="gray">取消</Button>
                 </Dialog.Close>
                 <Button type="submit" disabled={!groupDraft.trim() || groupBusy}>
                   {groupEditor === "rename" ? "保存" : "新建"}
                 </Button>
-              </Flex>
+              </Dialog.Actions>
             </Flex>
           </form>
         </Dialog.Content>
@@ -678,7 +689,7 @@ export function ProjectSelector({
           <AlertDialog.Description size="2">
             删除分组「{deleteGroup?.name ?? ""}」后，其中的队伍会移到“未分组”，不会删除队伍配置。
           </AlertDialog.Description>
-          <Flex gap="2" justify="end" mt="4">
+          <AlertDialog.Actions mt="4">
             <AlertDialog.Cancel>
               <Button type="button" variant="soft" color="gray">取消</Button>
             </AlertDialog.Cancel>
@@ -687,7 +698,7 @@ export function ProjectSelector({
                 删除分组
               </Button>
             </AlertDialog.Action>
-          </Flex>
+          </AlertDialog.Actions>
         </AlertDialog.Content>
       </AlertDialog.Root>
     </>

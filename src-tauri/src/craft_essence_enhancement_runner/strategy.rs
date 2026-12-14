@@ -28,7 +28,7 @@ impl CraftEssenceEnhancementRunner {
             StrategyStage::BombBaseSelected
             | StrategyStage::PacketSelected
             | StrategyStage::BombSelectedForFeed => {
-                if !self.materials_committed {
+                if !self.materials.committed {
                     self.reset_material_selection();
                     self.emit(
                         "CraftEssenceEnhancement",
@@ -266,7 +266,7 @@ impl CraftEssenceEnhancementRunner {
         }
 
         self.recommend_ready_waits = 0;
-        self.materials_committed = true;
+        self.materials.committed = true;
         self.emit(
             "CraftEssenceEnhancement",
             if strategy == AutoFeedStrategy::FastBomb {
@@ -312,23 +312,14 @@ impl CraftEssenceEnhancementRunner {
     }
 
     pub(super) fn reset_material_selection(&mut self) {
-        self.material_selected_count = 0;
-        self.material_same_copy_selected = false;
-        self.material_same_copy_pending = false;
-        self.material_pending_counter_waits = 0;
         self.filter_two_star_enabled = None;
         self.filter_configured = false;
-        self.material_seen_cells.clear();
-        self.material_scrolls = 0;
-        self.material_scroll_reset_needed = true;
-        self.material_scroll_reset_attempts = 0;
-        self.material_grid_read_failures = 0;
-        self.materials_committed = false;
-        self.packet_feed_remaining = if self.strategy_stage == StrategyStage::BombSelectedForFeed {
+        let remaining = if self.strategy_stage == StrategyStage::BombSelectedForFeed {
             self.packet_fingerprints.clone()
         } else {
             Vec::new()
         };
+        self.materials = MaterialSelection::new(remaining);
     }
 
     pub(super) fn handle_craft_essence_lock_mode(&mut self) -> AutomationResult<bool> {

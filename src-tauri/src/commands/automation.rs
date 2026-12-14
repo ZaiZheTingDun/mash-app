@@ -11,10 +11,10 @@ use crate::battle_statistics::BattleRunRecorder;
 use crate::commands::catalog::load_enhancement_target;
 use crate::commands::debug;
 use crate::commands::projects::{
-    load_advanced_battle_scenes_from_root, load_battle_scenes_from_root,
-    read_config_snapshot_from_root, read_projects_from_path, ConfigExportEntry, ProjectStoreLock,
+    read_config_snapshot_from_root, read_desktop_snapshot_from_root, ConfigExportEntry,
+    ProjectStoreLock, RunSettingsPatch,
 };
-use crate::commands::rank_up_quest::{apply_rank_up_quest_workflow, RankUpQuestCaptureState};
+use crate::commands::rank_up_quest::{resolve_rank_up_quest_workflow, RankUpQuestCaptureState};
 use crate::commands::runtime::{
     resolve_ce_assets_dir, resolve_mystic_code_assets_dir, resolve_scrcpy_jar,
     resolve_servant_assets_dir,
@@ -43,8 +43,9 @@ use crate::friend_point_summon_runner::{
 use crate::models::ProjectRecognitionSettings;
 use crate::operation_log::{self, DebugSource};
 use crate::runner::{
-    build_team_check_targets, grand_strategy, AutomationEvent, BattleRunHandle, LogLevel,
-    RankUpQuestStartRequest, RunConfig, Runner, RunnerHandle, RunnerLifecycleEvent, RunnerState,
+    build_team_check_targets, grand_strategy, AutomationEvent, BattlePlan, BattleResources,
+    BattleRunHandle, InterludeWorkflowConfig, LogLevel, RankUpQuestStartRequest,
+    RankUpQuestWorkflowConfig, RunConfig, Runner, RunnerHandle, RunnerLifecycleEvent, RunnerState,
     TeamVerificationDecision, TeamVerificationReport,
 };
 use crate::screen;
@@ -218,37 +219,82 @@ pub(crate) fn effective_recognition_settings(
 }
 
 #[tauri::command]
-pub(crate) fn start_automation(app: crate::ProfileApp, config: RunConfig) -> Result<(), String> {
-    start_battle(&app, BattleStart::Desktop(config)).map(|_| ())
+pub(crate) fn start_automation(
+    app: crate::ProfileApp,
+    project_id: String,
+    overrides: RunSettingsPatch,
+) -> Result<(), String> {
+    start_desktop_battle(&app, project_id, overrides, DesktopWorkflow::Battle)
 }
 
 #[tauri::command]
 pub(crate) fn start_rank_up_quest_automation(
     app: crate::ProfileApp,
-    mut config: RunConfig,
+    project_id: String,
+    overrides: RunSettingsPatch,
     workflow: RankUpQuestStartRequest,
     capture_state: crate::ProfileState<RankUpQuestCaptureState>,
 ) -> Result<(), String> {
     let server = *app.state::<Mutex<Server>>().lock().unwrap();
-    apply_rank_up_quest_workflow(&mut config, workflow, &capture_state, server)?;
-    start_battle(&app, BattleStart::Desktop(config)).map(|_| ())
+    let workflow = resolve_rank_up_quest_workflow(workflow, &capture_state, server)?;
+    start_desktop_battle(
+        &app,
+        project_id,
+        overrides,
+        DesktopWorkflow::RankUpQuest(workflow),
+    )
 }
 
 #[tauri::command]
 pub(crate) fn start_interlude_automation(
     app: crate::ProfileApp,
-    mut config: RunConfig,
+    project_id: String,
+    overrides: RunSettingsPatch,
     workflow: RankUpQuestStartRequest,
     capture_state: crate::ProfileState<super::interlude::InterludeCaptureState>,
 ) -> Result<(), String> {
     let server = *app.state::<Mutex<Server>>().lock().unwrap();
-    super::interlude::apply_interlude_workflow(&mut config, workflow, &capture_state, server)?;
-    start_battle(&app, BattleStart::Desktop(config)).map(|_| ())
+    let workflow = super::interlude::resolve_interlude_workflow(workflow, &capture_state, server)?;
+    start_desktop_battle(
+        &app,
+        project_id,
+        overrides,
+        DesktopWorkflow::Interlude(workflow),
+    )
+}
+
+pub(crate) enum DesktopWorkflow {
+    Battle,
+    RankUpQuest(RankUpQuestWorkflowConfig),
+    Interlude(InterludeWorkflowConfig),
 }
 
 pub(crate) enum BattleStart {
-    Desktop(RunConfig),
-    Mcp { project_id: String },
+    Desktop {
+        project_id: String,
+        overrides: RunSettingsPatch,
+        workflow: DesktopWorkflow,
+    },
+    Mcp {
+        project_id: String,
+    },
+}
+
+fn start_desktop_battle(
+    app: &crate::ProfileApp,
+    project_id: String,
+    overrides: RunSettingsPatch,
+    workflow: DesktopWorkflow,
+) -> Result<(), String> {
+    start_battle(
+        app,
+        BattleStart::Desktop {
+            project_id,
+            overrides,
+            workflow,
+        },
+    )
+    .map(|_| ())
 }
 
 fn validate_grand_lineup(config: &mut RunConfig) -> Result<(), String> {
@@ -262,45 +308,40 @@ fn prepare_battle_start(
     start: BattleStart,
     account_settings: RecognitionSettings,
 ) -> Result<(RunConfig, ConfigExportEntry), String> {
-    let (mut config, snapshot) = match start {
-        BattleStart::Desktop(mut config) => {
-            let project = read_projects_from_path(&root.join("projects.json"))?
-                .into_iter()
-                .find(|project| project.id == config.project_id)
-                .ok_or("未找到当前编队项目")?;
-            let (scenes, advanced_scenes) = if project.advanced_mode {
-                validate_grand_lineup(&mut config)?;
-                (
-                    Vec::new(),
-                    load_advanced_battle_scenes_from_root(root, &config.project_id)?,
-                )
-            } else {
-                (
-                    load_battle_scenes_from_root(root, &config.project_id)?,
-                    Vec::new(),
-                )
-            };
-            (
-                config,
-                ConfigExportEntry {
-                    project,
-                    battle_scenes: scenes,
-                    advanced_battle_scenes: advanced_scenes,
-                },
-            )
+    let (snapshot, workflow) = match start {
+        BattleStart::Desktop {
+            project_id,
+            overrides,
+            workflow,
+        } => {
+            let mut snapshot = read_desktop_snapshot_from_root(root, &project_id)?;
+            // This run sees the launch-time inputs even if their writes have
+            // not completed. Never write these overrides back to the store.
+            overrides.apply_to(&mut snapshot.project);
+            (snapshot, workflow)
         }
-        BattleStart::Mcp { project_id } => {
-            let snapshot = read_config_snapshot_from_root(root, &project_id)?;
-            let mut config = RunConfig::from_project(&snapshot.project);
-            if snapshot.project.advanced_mode {
-                validate_grand_lineup(&mut config)?;
-            }
-            (config, snapshot)
-        }
+        BattleStart::Mcp { project_id } => (
+            read_config_snapshot_from_root(root, &project_id)?,
+            DesktopWorkflow::Battle,
+        ),
     };
+    let mut config = RunConfig::from_project(&snapshot.project);
+    if snapshot.project.advanced_mode {
+        validate_grand_lineup(&mut config)?;
+    }
+    if !matches!(workflow, DesktopWorkflow::Battle) {
+        config.repeat_mission = false;
+        config.max_mission_runs = None;
+    }
+    match workflow {
+        DesktopWorkflow::Battle => {}
+        DesktopWorkflow::RankUpQuest(rank) => config.rank_up_quest = Some(rank),
+        DesktopWorkflow::Interlude(interlude) => config.interlude = Some(interlude),
+    }
     let project = &snapshot.project;
     let recognition_settings =
         effective_recognition_settings(account_settings, project.recognition_settings);
+    config.prefer_higher_critical_chance = project.prefer_higher_critical_chance;
     config.support_ce_threshold = recognition_settings.support_ce_threshold;
     config.support_ce_full_gate_threshold = recognition_settings.support_ce_full_gate_threshold;
     config.support_mlb_icon_threshold = recognition_settings.support_mlb_icon_threshold;
@@ -361,7 +402,6 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     config.auto_capture_skill_use_probe = debug_settings.auto_capture_skill_use_probe;
     config.auto_capture_unrecognized_critical_chance =
         debug_settings.auto_capture_unrecognized_critical_chance;
-    config.prefer_higher_critical_chance = project.prefer_higher_critical_chance;
     let mystic_code_item_templates = config
         .mystic_code_id
         .and_then(|id| {
@@ -369,10 +409,12 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         })
         .unwrap_or_default();
 
+    let assets_dir = resolve_servant_assets_dir(app);
+    let ce_assets_dir = resolve_ce_assets_dir(app);
     let team_check_targets = build_team_check_targets(
         &project,
-        resolve_servant_assets_dir(app).as_deref(),
-        resolve_ce_assets_dir(app).as_deref(),
+        assets_dir.as_deref(),
+        ce_assets_dir.as_deref(),
         server,
     )?;
     let mystic_code_name = config.mystic_code_id.and_then(|id| {
@@ -421,12 +463,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             notify: move |body| battle_notification::show(&notification_app, &task_name, body),
         };
         let emit = |message: &str| emit_automation_status(&app, &run.state, "", message);
-        let Some(AutomationSession {
-            adb: adb_dev,
-            sidecar,
-            input_size,
-            frame_size,
-        }) = prepare_automation_session(
+        let Some(session) = prepare_automation_session(
             &app,
             server,
             selected_adb_serial,
@@ -462,31 +499,24 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         else {
             return;
         };
-        let screen_size = Some(input_size);
-        let frame_size = Some(frame_size);
-        let assets_dir = resolve_servant_assets_dir(&app);
-        let ce_assets_dir = resolve_ce_assets_dir(&app);
-        let runner = Runner::new(
-            adb_dev,
-            sidecar,
+        let plan = BattlePlan {
             config,
             scenes,
             advanced_mode,
             advanced_scenes,
-            app,
-            run,
-            screen_size,
-            frame_size,
+            server,
+            #[cfg(dev)]
+            run_id,
+        };
+        let resources = BattleResources {
             assets_dir,
             ce_assets_dir,
             mystic_code_item_templates,
-            server,
-            Some(debug_sidecar),
-            run_recorder,
             team_check_targets,
             mystic_code_name,
-            #[cfg(dev)]
-            run_id,
+        };
+        let runner = Runner::new(
+            session, plan, resources, app, run, debug_sidecar, run_recorder,
         );
         runner.run();
     });
@@ -529,8 +559,7 @@ pub(crate) fn stop_automation(
     handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
 ) -> Result<(), String> {
     let handle = handle_state.lock().unwrap();
-    let run = &handle.current;
-    run.cancel.store(true, Ordering::Relaxed);
+    handle.current.request_stop();
     Ok(())
 }
 
@@ -572,7 +601,13 @@ pub(crate) use craft_essence::*;
 pub(crate) use enhancement::*;
 pub(crate) use friend_point::*;
 pub(crate) use lottery_draw::*;
-use startup::{prepare_automation_session, AutomationSession, StartupFeedback};
+pub(crate) use startup::AutomationSession;
+use startup::{prepare_automation_session, StartupFeedback};
+
+#[cfg(test)]
+mod project_start_tests;
+#[cfg(test)]
+mod recent_battle_tests;
 
 #[cfg(test)]
 mod tests {
@@ -598,14 +633,12 @@ mod tests {
                 .unwrap();
             }
             let settings = load_recognition_settings(root).unwrap();
-            let mut desktop = RunConfig::from_project(&project);
-            desktop.command_code_mode = if expected == CommandCodeMode::Strict {
-                CommandCodeMode::Prefer
-            } else {
-                CommandCodeMode::Strict
-            };
             for start in [
-                BattleStart::Desktop(desktop),
+                BattleStart::Desktop {
+                    project_id: project.id.clone(),
+                    overrides: Default::default(),
+                    workflow: DesktopWorkflow::Battle,
+                },
                 BattleStart::Mcp {
                     project_id: project.id.clone(),
                 },
@@ -613,6 +646,52 @@ mod tests {
                 let (config, _) = prepare_battle_start(root, start, settings).unwrap();
                 assert_eq!(config.command_code_mode, expected);
             }
+        }
+    }
+
+    #[test]
+    fn support_ce_project_overrides_apply_to_both_starts_without_changing_account_settings() {
+        use crate::commands::projects::{new_project, write_projects_to_path};
+        use crate::commands::settings::load_recognition_settings;
+        use crate::models::GrandClass;
+
+        let mut project = new_project("助战礼装".into(), false, GrandClass::Saber);
+        project.recognition_settings = Some(ProjectRecognitionSettings {
+            support_ce_threshold: Some(0.66),
+            support_ce_full_gate_threshold: Some(0.58),
+            support_mlb_icon_threshold: Some(0.78),
+            ..Default::default()
+        });
+        for (art, bond) in [(0.70, 0.73), (0.80, 0.81)] {
+            let profile = tempfile::tempdir().unwrap();
+            let root = profile.path();
+            write_projects_to_path(&root.join("projects.json"), std::slice::from_ref(&project))
+                .unwrap();
+            let settings_path = root.join("recognition_settings.json");
+            std::fs::write(
+                &settings_path,
+                serde_json::json!({"supportCeThreshold": art, "supportBondIconThreshold": bond})
+                    .to_string(),
+            )
+            .unwrap();
+            let account = load_recognition_settings(root).unwrap();
+            for start in [
+                BattleStart::Desktop {
+                    project_id: project.id.clone(),
+                    overrides: Default::default(),
+                    workflow: DesktopWorkflow::Battle,
+                },
+                BattleStart::Mcp {
+                    project_id: project.id.clone(),
+                },
+            ] {
+                let (config, _) = prepare_battle_start(root, start, account).unwrap();
+                assert_eq!(config.support_ce_threshold, 0.66);
+                assert_eq!(config.support_ce_full_gate_threshold, 0.58);
+                assert_eq!(config.support_mlb_icon_threshold, 0.78);
+                assert_eq!(config.support_bond_icon_threshold, bond);
+            }
+            assert_eq!(load_recognition_settings(root).unwrap().support_ce_threshold, art);
         }
     }
 

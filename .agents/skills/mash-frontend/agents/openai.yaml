@@ -1,0 +1,3 @@
+interface:
+  display_name: "Mash 前端开发"
+  short_description: "复用 Mash 组件和设计规范，开发 React 界面并验证交互与布局"

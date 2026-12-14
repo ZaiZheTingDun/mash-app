@@ -20,32 +20,32 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  gap: 16px;
+  gap: var(--mash-space-16);
 }
 .simple-preparation-menu { position: absolute; top: -57px; right: 0; z-index: 3; }
 .simple-preparation-menu-trigger.rt-Button {
-  gap: 10px;
+  gap: var(--mash-space-10);
   margin: 0;
-  padding: 6px 8px;
+  padding: var(--mash-space-6) var(--mash-space-8);
   height: 32px;
   border: 0;
   box-shadow: none;
   background: transparent;
-  font-size: 12px;
+  font-size: var(--mash-text-label-size);
   color: var(--gray-12);
 }
 .simple-preparation-menu-trigger.rt-Button:hover { color: var(--blue-11); background: var(--blue-a2); }
 /* Keep avatar badges below the expanded sequence, regardless of their own z-index. */
-.simple-skill-palette { isolation: isolate; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; flex: 0 0 auto; }
-.simple-skill-column { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.simple-skill-eyebrow { font-size: 10px; letter-spacing: 1.4px; line-height: 16px; color: var(--gray-10); }
+.simple-skill-palette { isolation: isolate; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--mash-space-12); flex: 0 0 auto; }
+.simple-skill-column { display: flex; flex-direction: column; gap: var(--mash-space-12); min-width: 0; }
+.simple-skill-eyebrow { font-size: var(--mash-text-meta-size); letter-spacing: 1.4px; line-height: var(--mash-line-16); color: var(--gray-10); }
 .simple-skill-column .command-actor-choice {
   width: 100%;
   min-width: 0;
   height: 58px;
   min-height: 58px;
-  padding: 8px;
-  gap: 8px;
+  padding: var(--mash-space-8);
+  gap: var(--mash-space-8);
   box-sizing: border-box;
   background: var(--gray-a2);
   border: 1px solid var(--gray-5);
@@ -53,14 +53,14 @@
 }
 .simple-skill-column .command-actor-choice .battle-actor-icon,
 .simple-skill-column .command-actor-choice .rt-AvatarRoot { width: 40px; height: 40px; flex: 0 0 40px; }
-.simple-skill-column .command-actor-copy { min-width: 0; gap: 4px; }
-.simple-skill-column .command-actor-copy b { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.simple-skill-column .command-actor-copy small { font-size: 10px; }
+.simple-skill-column .command-actor-copy { min-width: 0; gap: var(--mash-space-4); }
+.simple-skill-column .command-actor-copy b { font-size: var(--mash-text-caption-size); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.simple-skill-column .command-actor-copy small { font-size: var(--mash-text-meta-size); }
 .simple-skill-column .command-actor-choice.selected { background: var(--blue-a3); border-color: var(--blue-8); }
 .simple-skill-column .command-actor-choice.selected::after { display: none; }
 .simple-mystic-display { cursor: default; }
 .simple-mystic-display:hover { border-color: var(--gray-5); }
-.simple-skill-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.simple-skill-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--mash-space-8); }
 .simple-skill-button.battle-option-btn {
   display: flex;
   align-items: center;
@@ -69,7 +69,7 @@
   min-width: 0;
   height: 46px;
   min-height: 46px;
-  padding: 6px;
+  padding: var(--mash-space-6);
   border: 1px solid var(--gray-5);
   border-radius: var(--radius-2);
   background: var(--gray-a2);
@@ -77,10 +77,10 @@
 .simple-skill-button .rt-AvatarRoot { width: 30px; height: 30px; }
 .simple-skill-button.is-used .rt-AvatarRoot { filter: grayscale(1); opacity: 0.45; }
 .simple-skill-button.battle-option-btn:hover { border-color: var(--blue-8); background: var(--blue-a3); }
-.simple-preparation-sequence { position: relative; flex: 1; min-height: 0; padding-top: 12px; box-sizing: border-box; }
-.simple-preparation-scroll { height: 100%; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; padding-right: 8px; }
+.simple-preparation-sequence { position: relative; flex: 1; min-height: 0; padding-top: var(--mash-space-12); box-sizing: border-box; }
+.simple-preparation-scroll { height: 100%; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; padding-right: var(--mash-space-8); }
 .simple-preparation-scroll .battle-add-row:empty { display: none; }
-.simple-preparation-scroll .command-inline-draft { margin-top: 8px; }
+.simple-preparation-scroll .command-inline-draft { margin-top: var(--mash-space-8); }
 .simple-enemy-target-options { border: 0; margin: 0; padding: 0; min-width: 0; }
 .simple-preview-divider {
   position: absolute;
@@ -129,9 +129,9 @@
   .simple-preview-divider > span { transition: opacity 120ms ease; }
 }
 @container command-body (max-width: 630px) {
-  .simple-skill-palette { gap: 8px; }
-  .simple-skill-buttons { gap: 4px; }
-  .simple-skill-column .command-actor-choice { padding: 6px; gap: 6px; }
+  .simple-skill-palette { gap: var(--mash-space-8); }
+  .simple-skill-buttons { gap: var(--mash-space-4); }
+  .simple-skill-column .command-actor-choice { padding: var(--mash-space-6); gap: var(--mash-space-6); }
   .simple-skill-column .command-actor-copy small { display: none; }
   .simple-skill-column .command-actor-choice .battle-actor-icon,
   .simple-skill-column .command-actor-choice .rt-AvatarRoot { width: 30px; height: 30px; flex-basis: 30px; }

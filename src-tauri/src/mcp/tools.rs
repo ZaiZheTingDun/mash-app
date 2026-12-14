@@ -451,6 +451,32 @@ mod tests {
     }
 
     #[test]
+    fn mcp_stop_during_startup_prevents_the_worker_from_entering_running() {
+        let id = uuid::Uuid::new_v4();
+        let run = Arc::new(BattleRunHandle::new(id, RunnerState::Starting, None));
+        let mut handle = RunnerHandle::new_idle();
+        handle.replace_current(run.clone(), true);
+
+        std::thread::scope(|scope| {
+            // Hold the snapshot after it locks the starting state, before it sets cancel.
+            let progress = run.progress.lock().unwrap();
+            let stop = scope.spawn(|| run_snapshot(&handle, &id.to_string(), true).unwrap());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while run.state.try_lock().is_ok() {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            let worker = scope.spawn(|| run.worker_started());
+            drop(progress);
+            let snapshot = stop.join().unwrap();
+            assert_eq!(snapshot["status"], "starting");
+            assert_eq!(snapshot["stopRequested"], true);
+            assert!(!worker.join().unwrap());
+            assert_eq!(*run.state.lock().unwrap(), RunnerState::Idle);
+        });
+    }
+
+    #[test]
     fn stale_or_desktop_runs_cannot_be_cancelled_from_mcp() {
         let mut runner = RunnerHandle::new_idle();
         let run_id = uuid::Uuid::new_v4();

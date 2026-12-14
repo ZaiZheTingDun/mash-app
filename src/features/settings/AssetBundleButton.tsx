@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { ConfirmationDialog } from "../../components/common/MashDialog";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Spinner, Text } from "@radix-ui/themes";
 import { Cross2Icon, DownloadIcon, UploadIcon } from "@radix-ui/react-icons";
 import { invoke, listen } from "../../tauri";
@@ -14,6 +15,7 @@ interface AssetBundleButtonProps {
   status?: AssetBundleStatus | null;
   layout?: "setup" | "settings";
   onImported?: () => void;
+  onRefresh?: () => void;
   onBusyChange?: (busy: boolean) => void;
 }
 
@@ -44,6 +46,7 @@ function statusText(status: AssetBundleStatus | null): string {
   if (!status) {
     return "正在检查素材包…";
   }
+  if (status.updatePlan === "force-base") return "素材包需要重新安装";
   if (status.updateAvailable && status.targetVersion != null) {
     const size =
       status.updateDownloadSize > 0 ? `（${formatBytes(status.updateDownloadSize)}）` : "";
@@ -60,6 +63,7 @@ function statusText(status: AssetBundleStatus | null): string {
 
 function settingsDescription(status: AssetBundleStatus | null) {
   if (!status) return "安装状态未知";
+  if (status.updatePlan === "force-base") return <Text color="amber">需要重新安装</Text>;
   if (status.updateAvailable) {
     return (
       <>
@@ -125,6 +129,7 @@ export function AssetBundleButton({
   status: controlledStatus,
   layout = "setup",
   onImported,
+  onRefresh,
   onBusyChange,
 }: AssetBundleButtonProps) {
   const [localBundleStatus, setLocalBundleStatus] = useState<AssetBundleStatus | null>(null);
@@ -136,19 +141,27 @@ export function AssetBundleButton({
   const usesControlledStatus = controlledStatus !== undefined;
   const busy = busyAction !== null;
 
+  const forceBase = bundleStatus?.updatePlan === "force-base"
+    || Boolean(bundleStatus?.installed && !bundleStatus.updateAvailable);
+  const operationActive = useRef(false);
+  const statusRequest = useRef<symbol | null>(null);
+
   const refreshStatus = useCallback(async () => {
-    if (usesControlledStatus) return;
-    const next = await invoke<AssetBundleStatus>("get_asset_bundle_status");
-    setLocalBundleStatus(next);
-  }, [usesControlledStatus]);
-
-  useEffect(() => {
-    refreshStatus().catch((err) => setStatus(`检查失败：${String(err)}`));
-  }, [refreshStatus]);
-
-  useEffect(() => {
-    onBusyChange?.(busy);
-  }, [busy, onBusyChange]);
+    if (usesControlledStatus) {
+      onRefresh?.();
+      return;
+    }
+    const request = Symbol();
+    statusRequest.current = request;
+    try {
+      const next = await invoke<AssetBundleStatus>("get_asset_bundle_status");
+      if (request === statusRequest.current) setLocalBundleStatus(next);
+    } catch (err) {
+      if (request === statusRequest.current) {
+        setStatus((previous) => previous ?? "检查失败：" + String(err));
+      }
+    }
+  }, [usesControlledStatus, onRefresh]);
 
   useEffect(() => {
     let disposed = false;
@@ -170,21 +183,43 @@ export function AssetBundleButton({
     };
   }, []);
 
-  const handleDownload = useCallback(async () => {
-    const forceBase = Boolean(bundleStatus?.installed && !bundleStatus.updateAvailable);
-    if (forceBase) {
-      const confirmed = window.confirm(
-        "确认重新下载素材包？\n\n这会重新下载完整素材包，并覆盖本地从者和礼装素材。"
-      );
-      if (!confirmed) {
-        return;
-      }
-    }
+  useEffect(() => {
+    // Controlled panels share their window's resource subscription.
+    if (usesControlledStatus) return;
+    let disposed = false;
+    const unlisten = listen("catalogs-updated", () => {
+      // A local operation always queries the final state, including after a partial update.
+      if (!disposed && !operationActive.current) void refreshStatus();
+    }).catch((err) => console.warn("监听素材更新失败", err));
+    void refreshStatus();
+    return () => {
+      disposed = true;
+      statusRequest.current = null;
+      void unlisten.then((stop) => stop?.());
+    };
+  }, [refreshStatus, usesControlledStatus]);
 
-    setBusyAction("download");
+  const startOperation = useCallback((action: "import" | "download") => {
+    operationActive.current = true;
+    onBusyChange?.(true);
+    setBusyAction(action);
     setCancelling(false);
     setStatus(null);
     setDownloadProgress(null);
+  }, [onBusyChange]);
+
+  const finishOperation = useCallback((completed: boolean) => {
+    operationActive.current = false;
+    onBusyChange?.(false);
+    setBusyAction(null);
+    setCancelling(false);
+    if (completed) onImported?.();
+    if (!completed || !usesControlledStatus || !onImported) void refreshStatus();
+  }, [onBusyChange, onImported, refreshStatus, usesControlledStatus]);
+
+  const [confirming, setConfirming] = useState(false);
+  const download = useCallback(async (forceBase: boolean) => {
+    startOperation("download");
     try {
       const result = forceBase
         ? await invoke<AssetDownloadInstallResult>("download_asset_bundles", {
@@ -200,38 +235,46 @@ export function AssetBundleButton({
             : `安装完成：素材包 v${result.installedVersion}`
         );
       }
-      await refreshStatus();
-      onImported?.();
+      finishOperation(true);
     } catch (err) {
       setStatus(isCancelledError(err) ? "在线更新已取消。" : `下载失败：${String(err)}`);
-    } finally {
-      setBusyAction(null);
-      setCancelling(false);
+      finishOperation(false);
     }
-  }, [bundleStatus, onImported, refreshStatus]);
+  }, [startOperation, finishOperation]);
+
+  function handleDownload() {
+    if (forceBase) setConfirming(true);
+    else void download(false);
+  }
+
+  const confirmation = (
+    <ConfirmationDialog open={confirming} title="重新下载素材包" action="确认重新下载" destructive
+      onCancel={() => setConfirming(false)}
+      onConfirm={() => {
+        setConfirming(false);
+        void download(true);
+      }}>
+      这会重新下载完整素材包，并覆盖本地从者和礼装素材。
+    </ConfirmationDialog>
+  );
 
   const handleImport = useCallback(async () => {
-    setStatus(null);
-    setDownloadProgress(null);
-    try {
-      const zipPaths = await invoke<string[] | null>("pick_asset_bundle");
-      if (!zipPaths?.length) {
-        return;
-      }
+    const zipPaths = await invoke<string[] | null>("pick_asset_bundle").catch((err) => {
+      setStatus("导入失败：" + String(err));
+      return null;
+    });
+    if (!zipPaths?.length) return;
 
-      setBusyAction("import");
-      setCancelling(false);
+    startOperation("import");
+    try {
       const result = await invoke<AssetBundleImportResult>("import_asset_bundle", { zipPaths });
       setStatus(`导入完成：素材包 v${result.installedVersion}`);
-      await refreshStatus();
-      onImported?.();
+      finishOperation(true);
     } catch (err) {
       setStatus(isCancelledError(err) ? "导入已取消。" : `导入失败：${String(err)}`);
-    } finally {
-      setBusyAction(null);
-      setCancelling(false);
+      finishOperation(false);
     }
-  }, [onImported, refreshStatus]);
+  }, [startOperation, finishOperation]);
 
   const handleCancel = useCallback(async () => {
     setCancelling(true);
@@ -243,7 +286,6 @@ export function AssetBundleButton({
     }
   }, []);
 
-  const canDownload = Boolean(bundleStatus?.updateAvailable || !bundleStatus?.installed);
   const progressValue = progressPercent(downloadProgress);
 
   if (layout === "settings") {
@@ -268,7 +310,10 @@ export function AssetBundleButton({
           <>
             {importing && <Text size="1" color="gray" role="status">正在导入素材包…</Text>}
             {bundleStatus?.updateCheckError && (
-              <Text size="1" color="gray">检查更新失败：{bundleStatus.updateCheckError}</Text>
+              <Text size="1" color="gray">
+                {bundleStatus.updatePlan !== "force-base" && "检查更新失败："}
+                {bundleStatus.updateCheckError}
+              </Text>
             )}
             {status && (
               <Text size="1" color={status.includes("失败：") ? "red" : "gray"} role="status">{status}</Text>
@@ -276,17 +321,18 @@ export function AssetBundleButton({
           </>
         )}
       >
+        {confirmation}
         {downloading ? (
           <SettingsResourceAction color="gray" disabled={cancelling} onClick={handleCancel}>
             {cancelIcon}{cancelling ? "正在取消…" : "取消下载"}
           </SettingsResourceAction>
         ) : (
           <SettingsResourceAction
-            variant={canDownload ? "soft" : "ghost"}
+            variant={forceBase ? "ghost" : "soft"}
             disabled={busy || !bundleStatus}
             onClick={handleDownload}
           >
-            <DownloadIcon />{canDownload ? "在线更新" : "重新下载"}
+            <DownloadIcon />{forceBase ? "重新下载" : "在线更新"}
           </SettingsResourceAction>
         )}
         {importing ? (
@@ -304,17 +350,18 @@ export function AssetBundleButton({
 
   return (
     <div className="asset-import-block runtime-import-block">
+      {confirmation}
       <div className="runtime-actions">
         <Button
           type="button"
           variant="soft"
-          color={canDownload ? "blue" : "gray"}
+          color={forceBase ? "gray" : "blue"}
           disabled={busy || !bundleStatus}
           onClick={handleDownload}
         >
           {busyAction === "download" ? <Spinner size="1" /> : null}
           <Text size="2" weight="medium">
-            {busyAction === "download" ? "下载中…" : canDownload ? "在线更新" : "重新下载"}
+            {busyAction === "download" ? "下载中…" : forceBase ? "重新下载" : "在线更新"}
           </Text>
         </Button>
         <Button

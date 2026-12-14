@@ -116,6 +116,10 @@ vi.mock("@tauri-apps/api/core", () => ({
         return [];
       case "get_active_project_id":
         return null;
+      case "get_recent_battle_projects":
+        return { limit: 5, projectIds: [] };
+      case "set_recent_battle_project_limit":
+        return args?.limit;
       case "get_servant_picker_settings":
         return { ...servantPickerMock };
       case "update_servant_picker_settings":
@@ -142,6 +146,10 @@ vi.mock("@tauri-apps/api/core", () => ({
         return "violet";
       case "set_app_color_theme":
         return args?.value ?? "violet";
+      case "get_app_font_scale":
+        return 100;
+      case "set_app_font_scale":
+        return args?.value;
       case "get_mystic_code_gender":
         return "female";
       case "set_mystic_code_gender":

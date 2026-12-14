@@ -16,8 +16,7 @@ use crate::runner::{self, aggregate_np_gauge_samples, RunnerHandle};
 use crate::screen::{
     BondLevelUpReadResult, ElementMatch, FindEnhancementServantGridResult, FindSupportsResult,
     NoblePhantasmMatch, NormRect, Point, ServantGridAnchor, ServantGridCell, ServantGridFaceMatch,
-    SupportCeArtworkCheck, SupportCeIconCheck, SupportCeVerificationOptions, SupportDiagnostics,
-    SupportRowMatch,
+    SupportCeArtworkCheck, SupportCeIconCheck, SupportDiagnostics, SupportRowMatch,
 };
 use crate::{
     load_servant_metadata_for_variant, resolve_ce_assets_dir, resolve_cv_config_path,
@@ -424,13 +423,13 @@ pub fn debug_find_command_cards(
         }
     }
     let templates = crate::commands::catalog::command_code_templates(
-        &crate::paths::app_assets_dir(&app)?,
+        &app,
         server,
         conditions
             .iter()
             .map(|condition| condition.command_code_id)
             .collect(),
-    );
+    )?;
     let assets_dir = resolve_servant_assets_dir(&app);
     eprintln!(
         "[debug_find_command_cards] servant_ids={servant_ids:?} assets_dir={}",
