@@ -17,6 +17,16 @@ fn choice_state(
     frame: &SkillFrame,
 ) -> ChoiceState {
     let target = frame.visible(SKILL_TARGET_CLOSE_BUTTON_ELEMENT) == Some(true);
+    let title = frame.visible(TARGET_PICKER_TITLE_ELEMENT);
+    // The target title rules out another option tap even while its close
+    // button is still fading in. The two dialogs can share that button.
+    if title == Some(true) {
+        return if targeted && target {
+            ChoiceState::Advanced(SkillPostTapExpectation::TargetPicker)
+        } else {
+            ChoiceState::Unknown
+        };
+    }
     match frame.selection {
         Some(false) => {
             if targeted && target {
@@ -37,7 +47,8 @@ fn choice_state(
                 .zip(current)
                 .map(|(old, new)| old.abs_diff(new) as usize)
                 .sum();
-            if targeted && target && delta >= 20 * sample.len() {
+            // Only servers without a title template need the legacy transition cue.
+            if title.is_none() && targeted && target && delta >= 20 * sample.len() {
                 ChoiceState::Advanced(SkillPostTapExpectation::TargetPicker)
             } else if delta <= 8 * sample.len() {
                 ChoiceState::Same
@@ -70,8 +81,12 @@ impl Runner {
             if self.is_cancelled() {
                 return Ok(None);
             }
-            if let Some(frame) = self.next_skill_frame(&[], true, Some(kind), None)? {
-                if frame.dialog.as_ref().is_some_and(|d| !d.found) {
+            if let Some(frame) =
+                self.next_skill_frame(&[SKILL_TARGET_CLOSE_BUTTON_ELEMENT], true, Some(kind), None)?
+            {
+                if SkillPostTapExpectation::SelectionDialog(kind).reached(&frame)
+                    && frame.dialog.as_ref().is_some_and(|d| !d.found)
+                {
                     sample = frame.selection_sample;
                 }
             }
@@ -131,7 +146,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn overlapping_close_buttons_require_a_change_in_dialog_contents() {
+    fn target_title_disambiguates_a_shared_close_button_before_or_after_the_option_tap() {
+        let kind = SelectionDialogKind::SelfTreasureDevice;
+        let mut frame = SkillFrame {
+            selection: Some(true),
+            selection_sample: Some([80; 32]),
+            ..Default::default()
+        };
+        let option = SkillPostTapExpectation::SelectionDialog(kind);
+        let state = |frame: &SkillFrame| choice_state(kind, &[80; 32], true, frame);
+        frame
+            .elements
+            .insert(TARGET_PICKER_TITLE_ELEMENT.into(), false);
+        assert!(option.reached(&frame));
+        assert_eq!(state(&frame), ChoiceState::Same);
+        frame.selection_sample = Some([130; 32]);
+        assert_eq!(state(&frame), ChoiceState::Unknown);
+
+        frame
+            .elements
+            .insert(TARGET_PICKER_TITLE_ELEMENT.into(), true);
+        frame.selection_sample = Some([80; 32]);
+        assert!(!option.reached(&frame));
+        assert_eq!(state(&frame), ChoiceState::Unknown);
+        frame
+            .elements
+            .insert(SKILL_TARGET_CLOSE_BUTTON_ELEMENT.into(), true);
+        for sample in [Some([80; 32]), None] {
+            frame.selection_sample = sample;
+            assert_eq!(
+                state(&frame),
+                ChoiceState::Advanced(SkillPostTapExpectation::TargetPicker)
+            );
+            assert_eq!(
+                choice_state(kind, &[80; 32], false, &frame),
+                ChoiceState::Unknown
+            );
+        }
+    }
+
+    #[test]
+    fn overlapping_close_buttons_without_a_title_template_use_the_original_content_check() {
         let mut frame = SkillFrame {
             selection: Some(true),
             ..Default::default()

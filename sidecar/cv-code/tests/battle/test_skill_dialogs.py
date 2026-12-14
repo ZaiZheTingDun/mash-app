@@ -3,6 +3,7 @@
 import cv2
 import pytest
 
+from mash_cv.commands.skill import probe_skill_frame
 from mash_cv.detection.elements import _find_element_by_name
 
 from ..paths import SCREENSHOTS, SERVERS
@@ -66,3 +67,19 @@ def test_battle_modal_while_hud_is_visible(cv_session, filename, opened):
         if filename in ("cn_spell_np_confirm.png", "cn_spell_target.png"):
             assert visible("attack_button") and visible("battle_action_menu")
         assert visible("battle_dialog_close_button") is opened
+
+
+@pytest.mark.parametrize("filename,is_target", [
+    ("cn_skill_np_choice.png", False),
+    ("cn_spell_target.png", True),
+])
+def test_np_choice_and_target_share_close_button_but_not_title(cv_session, filename, is_target):
+    load_battle(cv_session, "cn")
+    result = probe_skill_frame(cv_session, {
+        "imagePath": str(ACTIONS / filename),
+        "elements": ["skill_target_close_button", "target_picker_title"],
+        "selection": {"templateKey": "shared/battle/battle_close_button",
+                      "region": {"x": .820, "y": .158, "w": .076, "h": .102}},
+    })
+    assert result["selection"] and result["elements"]["skill_target_close_button"]
+    assert result["elements"]["target_picker_title"] is is_target

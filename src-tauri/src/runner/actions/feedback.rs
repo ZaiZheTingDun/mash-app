@@ -283,7 +283,10 @@ impl SkillPostTapExpectation {
             }
             Self::TargetPicker => frame.visible(SKILL_TARGET_CLOSE_BUTTON_ELEMENT) == Some(true),
             Self::OrderChange => frame.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(true),
-            Self::SelectionDialog(_) => frame.selection == Some(true),
+            Self::SelectionDialog(_) => {
+                frame.selection == Some(true)
+                    && frame.visible(TARGET_PICKER_TITLE_ELEMENT) != Some(true)
+            }
         }
     }
 }
