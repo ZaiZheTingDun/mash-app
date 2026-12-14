@@ -227,6 +227,18 @@ impl BattleState {
         }
     }
 
+    pub(super) fn update_normal_turn(
+        &mut self,
+        scene_changed: bool,
+        attack_returned_after_submit: bool,
+    ) {
+        if scene_changed {
+            self.current_turn_index = 0;
+        } else if attack_returned_after_submit {
+            self.current_turn_index = self.current_turn_index.saturating_add(1);
+        }
+    }
+
     pub(crate) fn initial_hud_read_gate(
         &mut self,
         requires_scene: bool,

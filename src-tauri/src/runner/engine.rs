@@ -609,11 +609,8 @@ impl Runner {
         self.battle.last_screen_scene = tick.last_screen_scene;
         let scene_changed = self.battle.current_scene_index != previous_scene_index;
         if !self.advanced_mode {
-            if scene_changed {
-                self.battle.current_turn_index = 0;
-            } else if attack_returned_after_submit {
-                self.battle.current_turn_index = self.battle.current_turn_index.saturating_add(1);
-            }
+            self.battle
+                .update_normal_turn(scene_changed, attack_returned_after_submit);
         }
 
         if self.advanced_mode && tick.needs_exec {

@@ -2,6 +2,60 @@
 
 use super::*;
 
+/// Keep navigation and sampling replaceable while sharing the actual retry
+/// transitions and the decision about which NP reading to use.
+trait RetryIo {
+    fn return_to_battle(&mut self, timeout: Duration) -> AutomationResult<bool>;
+    fn reopen_attack(&mut self, timeout: Duration) -> AutomationResult<bool>;
+    fn transition(&mut self, event: BattleFlowEvent);
+    fn settle(&mut self, delay: Duration);
+    fn read_live_nps(&mut self) -> AutomationResult<Option<Vec<NoblePhantasmMatch>>>;
+    fn battle(&self) -> &BattleState;
+    fn fail_missing_gauge(&mut self);
+    #[cfg(dev)]
+    fn decision_span(&self) -> tracing::Span;
+}
+
+fn prepare_retry(
+    io: &mut impl RetryIo,
+    plan: &AttackRetryPlan,
+    mode: NoblePhantasmDetectionMode,
+    prefer_crit: bool,
+) -> AutomationResult<Option<Vec<Pick>>> {
+    if !io.return_to_battle(ATTACK_RETRY_NAVIGATION_TIMEOUT)? {
+        return Ok(None);
+    }
+    io.transition(BattleFlowEvent::BattleActionable);
+    if !io.reopen_attack(ATTACK_RETRY_NAVIGATION_TIMEOUT)? {
+        return Ok(None);
+    }
+    io.transition(BattleFlowEvent::AttackScreenDetected);
+    io.settle(ATTACK_RETRY_SCREEN_SETTLE);
+    let nps = match mode {
+        NoblePhantasmDetectionMode::GaugeBeforeAttack => {
+            let Some(nps) = io.battle().pre_attack_nps.clone() else {
+                io.fail_missing_gauge();
+                return Ok(None);
+            };
+            nps
+        }
+        NoblePhantasmDetectionMode::Card | NoblePhantasmDetectionMode::Gauge => {
+            let Some(nps) = io.read_live_nps()? else {
+                return Ok(None);
+            };
+            nps
+        }
+    };
+    #[cfg(dev)]
+    let _span = io.decision_span().entered();
+    Ok(Some(refresh_retry_picks_for_np_state(
+        &plan.picks,
+        &plan.cards,
+        &nps,
+        prefer_crit,
+    )))
+}
+
 impl Runner {
     /// Read the bottom NP gauges while the Battle screen is still visible.
     /// A one-second median-sample window avoids treating a transient dialogue
@@ -324,53 +378,90 @@ impl Runner {
         self.battle.scene_config_used = false;
         Ok(())
     }
+}
 
-    fn read_noble_phantasms_for_retry(
-        &mut self,
-    ) -> AutomationResult<Option<Vec<NoblePhantasmMatch>>> {
-        Ok(match self.config.noble_phantasm_detection_mode {
-            NoblePhantasmDetectionMode::Card => loop {
-                let mut nps = match battle_step!(
-                    self,
-                    "battle.recognize_np",
-                    self.sidecar().find_noble_phantasms(None, None)
-                )
-                .recoverable()?
-                {
-                    Ok(n) => n,
-                    Err(err) => {
-                        self.fail_action("Attack", "重试时识别宝具卡", err.to_string());
-                        return Ok(None);
-                    }
-                };
-                self.emit_np_recognition_diagnostics("Attack", &nps);
-                apply_np_detection_mode(&mut nps, NoblePhantasmDetectionMode::Card);
-                if np_card_read_complete(&nps) {
-                    return Ok(Some(nps));
-                }
-                if self.is_cancelled() {
-                    return Ok(None);
-                }
-                self.emit("Attack", "重试时宝具卡尚未识别完整，等待卡面稳定后重试");
-                battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
-            },
-            NoblePhantasmDetectionMode::Gauge => {
-                self.read_noble_phantasm_gauges("Attack", false)?
-            }
-            NoblePhantasmDetectionMode::GaugeBeforeAttack => {
-                let nps = self.battle.pre_attack_nps.clone();
-                if nps.is_none() {
-                    self.fail_action(
-                        "Attack",
-                        "重试时读取攻击前宝具条",
-                        "未找到重新识别的宝具条结果".into(),
-                    );
-                }
-                nps
-            }
-        })
+impl RetryIo for Runner {
+    fn return_to_battle(&mut self, timeout: Duration) -> AutomationResult<bool> {
+        if !self.tap_at("Attack", ATTACK_SCREEN_RETURN) {
+            return Ok(false);
+        }
+        battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
+        if !self.wait_for_attack_button("Battle", timeout)? {
+            self.emit_warn("Attack", "选卡重试返回 Battle 超时，稍后继续恢复");
+            return Ok(false);
+        }
+        Ok(true)
     }
 
+    fn reopen_attack(&mut self, timeout: Duration) -> AutomationResult<bool> {
+        if !self.tap_attack_button()? {
+            return Ok(false);
+        }
+        if !self.wait_for_retry_attack_screen_stable(timeout)? {
+            self.emit_warn("Attack", "选卡重试等待指令卡画面稳定超时");
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn transition(&mut self, event: BattleFlowEvent) {
+        self.transition_battle_flow(event);
+    }
+
+    fn settle(&mut self, delay: Duration) {
+        battle_step!(self, "battle.poll_wait", thread::sleep(delay));
+    }
+
+    fn battle(&self) -> &BattleState {
+        &self.battle
+    }
+
+    #[cfg(dev)]
+    fn decision_span(&self) -> tracing::Span {
+        battle_span!(self, "battle.card_decision")
+    }
+
+    fn fail_missing_gauge(&mut self) {
+        self.fail_action(
+            "Attack",
+            "重试时读取攻击前宝具条",
+            "未找到重新识别的宝具条结果".into(),
+        );
+    }
+
+    fn read_live_nps(&mut self) -> AutomationResult<Option<Vec<NoblePhantasmMatch>>> {
+        if self.config.noble_phantasm_detection_mode == NoblePhantasmDetectionMode::Gauge {
+            return self.read_noble_phantasm_gauges("Attack", false);
+        }
+        loop {
+            let mut nps = match battle_step!(
+                self,
+                "battle.recognize_np",
+                self.sidecar().find_noble_phantasms(None, None)
+            )
+            .recoverable()?
+            {
+                Ok(n) => n,
+                Err(err) => {
+                    self.fail_action("Attack", "重试时识别宝具卡", err.to_string());
+                    return Ok(None);
+                }
+            };
+            self.emit_np_recognition_diagnostics("Attack", &nps);
+            apply_np_detection_mode(&mut nps, NoblePhantasmDetectionMode::Card);
+            if np_card_read_complete(&nps) {
+                return Ok(Some(nps));
+            }
+            if self.is_cancelled() {
+                return Ok(None);
+            }
+            self.emit("Attack", "重试时宝具卡尚未识别完整，等待卡面稳定后重试");
+            battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
+        }
+    }
+}
+
+impl Runner {
     /// Recover a chain whose three issued taps left the game on the Attack
     /// screen. The command-card hand is reused after returning to Battle, but
     /// NP readiness is re-read because the original result may be stale.
@@ -388,43 +479,11 @@ impl Runner {
             "Attack",
             "选卡提交后仍停留在指令卡画面，返回并复用本轮选卡重试",
         );
-        if !self.tap_at("Attack", ATTACK_SCREEN_RETURN) {
-            return Ok(());
-        }
-        battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
-        if !self.wait_for_attack_button("Battle", ATTACK_RETRY_NAVIGATION_TIMEOUT)? {
-            self.emit_warn("Attack", "选卡重试返回 Battle 超时，稍后继续恢复");
-            return Ok(());
-        }
-
-        self.transition_battle_flow(BattleFlowEvent::BattleActionable);
-        if !self.tap_attack_button()? {
-            return Ok(());
-        }
-        if !self.wait_for_retry_attack_screen_stable(ATTACK_RETRY_NAVIGATION_TIMEOUT)? {
-            self.emit_warn("Attack", "选卡重试等待指令卡画面稳定超时");
-            return Ok(());
-        }
-        self.transition_battle_flow(BattleFlowEvent::AttackScreenDetected);
-        battle_step!(
-            self,
-            "battle.poll_wait",
-            thread::sleep(ATTACK_RETRY_SCREEN_SETTLE)
-        );
-
-        let Some(nps) = self.read_noble_phantasms_for_retry()? else {
+        let mode = self.config.noble_phantasm_detection_mode;
+        let prefer_crit = self.config.prefer_higher_critical_chance;
+        let Some(retry_picks) = prepare_retry(self, &plan, mode, prefer_crit)? else {
             return Ok(());
         };
-        let retry_picks = battle_step!(
-            self,
-            "battle.card_decision",
-            refresh_retry_picks_for_np_state(
-                &plan.picks,
-                &plan.cards,
-                &nps,
-                self.config.prefer_higher_critical_chance,
-            )
-        );
         if retry_picks.len() < 3 {
             self.fail_action(
                 "Attack",
@@ -495,3 +554,6 @@ impl Runner {
         }
     }
 }
+
+#[cfg(test)]
+mod battle_simulation;
