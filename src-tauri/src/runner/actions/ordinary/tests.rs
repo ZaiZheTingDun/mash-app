@@ -28,7 +28,7 @@ impl SkillIo for Replay {
         Ok(match self.case {
             "used" => Some(SkillPostTapOutcome::AlreadyUsed),
             "unconfirmed" | "cancel_confirm" => None,
-            "plain" => Some(SkillPostTapOutcome::ProceedWithoutDialog),
+            "plain" | "direct_target" | "option" => Some(SkillPostTapOutcome::Observed(expected)),
             _ => Some(SkillPostTapOutcome::Confirmed),
         })
     }
@@ -79,8 +79,11 @@ fn replay(actor: SkillActor, case: &'static str, verify: bool, ok: bool, expecte
         actor,
         label: "技能",
         button: Point::new(0.1, 0.2),
-        target: matches!(case, "cancel_target" | "late" | "stuck" | "option")
-            .then_some(Point::new(0.5, 0.3)),
+        target: matches!(
+            case,
+            "cancel_target" | "late" | "stuck" | "option" | "direct_target"
+        )
+        .then_some(Point::new(0.5, 0.3)),
         selection: (case == "option").then_some(&selection),
     };
     assert_eq!(skill.play(&mut io, verify).unwrap(), ok, "{case}");
@@ -106,7 +109,14 @@ fn ordinary_skills_only_retry_before_confirming_a_target() {
                 "skill confirm visible retry skill confirm visible fail",
             ),
             ("plain", false, true, "skill confirm skip attack"),
-            ("plain", true, true, "skill confirm activation skip attack"),
+            ("plain", true, true, "skill confirm skip attack"),
+            (
+                "direct_target",
+                true,
+                true,
+                "skill confirm target hidden skip attack",
+            ),
+            ("dialog", true, true, "skill confirm activation skip attack"),
             ("late", false, false, "skill confirm visible fail"),
             (
                 "late",

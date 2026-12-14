@@ -45,21 +45,22 @@ impl OrdinarySkill<'_> {
             }
             let can_retry = verify && !retry;
             retry = true;
-            match io.confirm(self.label, expected)? {
+            let observed = match io.confirm(self.label, expected)? {
                 None if can_retry => continue,
                 None => return Ok(io.fail(self.label, SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE)),
                 Some(SkillPostTapOutcome::AlreadyUsed) => return Ok(true),
-                Some(
-                    SkillPostTapOutcome::Confirmed | SkillPostTapOutcome::ProceedWithoutDialog,
-                ) => {}
-            }
+                Some(SkillPostTapOutcome::Confirmed) => None,
+                Some(SkillPostTapOutcome::Observed(stage)) => Some(stage),
+            };
             if let Some(option) = self.selection {
                 if !io.choose(option, self.label) {
                     return Ok(false);
                 }
             }
             if let Some(point) = self.target {
-                if !io.wait_target(true)? {
+                if observed != Some(SkillPostTapExpectation::TargetPicker)
+                    && !io.wait_target(true)?
+                {
                     if can_retry {
                         continue;
                     }
@@ -73,7 +74,10 @@ impl OrdinarySkill<'_> {
                 if !io.wait_target(false)? {
                     return Ok(io.fail(self.label, "等待目标选择框关闭超时"));
                 }
-            } else if verify && !io.wait_activation()? {
+            } else if verify
+                && observed != Some(SkillPostTapExpectation::ActivationStart)
+                && !io.wait_activation()?
+            {
                 if can_retry {
                     continue;
                 }
@@ -100,7 +104,6 @@ impl SkillIo for Runner {
         if !self.tap_skill_step(skill.button) {
             return false;
         }
-        battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_TAP_DELAY));
         true
     }
     fn confirm(

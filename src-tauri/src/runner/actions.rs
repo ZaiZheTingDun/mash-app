@@ -18,10 +18,10 @@ pub(crate) enum SkillUseDialogState {
 pub(crate) enum SkillPostTapOutcome {
     Confirmed,
     AlreadyUsed,
-    ProceedWithoutDialog,
+    Observed(SkillPostTapExpectation),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SkillPostTapExpectation {
     ActivationStart,
     TargetPicker,
@@ -123,7 +123,6 @@ impl Runner {
                         if !self.tap_skill_step(pos) {
                             return Ok(self.fail_skill_execution(&action_label, "点击御主技能失败"));
                         }
-                        battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_TAP_DELAY));
                         let Some(outcome) = self.handle_skill_post_tap(
                             &action_label,
                             SkillPostTapExpectation::OrderChange,
@@ -137,7 +136,7 @@ impl Runner {
                         if matches!(outcome, SkillPostTapOutcome::AlreadyUsed) {
                             continue;
                         }
-                        if !self.execute_order_change(change)? {
+                        if !self.execute_order_change(change, outcome)? {
                             return Ok(
                                 self.fail_skill_execution(&action_label, "Order Change 执行失败")
                             );
@@ -345,7 +344,7 @@ impl Runner {
                     }
                 }
                 if expectation.reached(&frame) {
-                    return Ok(Some(SkillPostTapOutcome::ProceedWithoutDialog));
+                    return Ok(Some(SkillPostTapOutcome::Observed(expectation)));
                 }
             }
             if start.elapsed() >= SKILL_ACTIVATION_START_TIMEOUT {
@@ -367,6 +366,7 @@ impl Runner {
     pub(crate) fn execute_order_change(
         &mut self,
         change: &crate::OrderChangeSelection,
+        outcome: SkillPostTapOutcome,
     ) -> AutomationResult<bool> {
         #[cfg(dev)]
         let _span = battle_span!(self, "battle.order_change").entered();
@@ -397,14 +397,15 @@ impl Runner {
             return Ok(true);
         };
 
-        self.emit_debug("Battle", "等待换人框出现");
-        if !self.wait_for_element_visible(
-            "Battle",
-            ORDER_CHANGE_CLOSE_BUTTON_ELEMENT,
-            SKILL_WAIT_TIMEOUT,
-            "等待换人框出现…",
-            "等待换人框出现超时",
-        )? {
+        if outcome != SkillPostTapOutcome::Observed(SkillPostTapExpectation::OrderChange)
+            && !self.wait_for_element_visible(
+                "Battle",
+                ORDER_CHANGE_CLOSE_BUTTON_ELEMENT,
+                SKILL_WAIT_TIMEOUT,
+                "等待换人框出现…",
+                "等待换人框出现超时",
+            )?
+        {
             return Ok(false);
         }
 
