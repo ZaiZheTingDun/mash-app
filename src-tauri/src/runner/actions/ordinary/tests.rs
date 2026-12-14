@@ -27,7 +27,10 @@ impl SkillIo for Replay {
         }
         Ok(match self.case {
             "used" => Some(SkillPostTapOutcome::AlreadyUsed),
-            "unconfirmed" | "cancel_confirm" => None,
+            "cancel_confirm" | "frozen" => None,
+            "unconfirmed" => Some(SkillPostTapOutcome::Unchanged),
+            "lost" if !self.events.contains(&"retry") => Some(SkillPostTapOutcome::Unchanged),
+            "lost" => Some(SkillPostTapOutcome::Observed(expected)),
             "plain" | "direct_target" | "option" => Some(SkillPostTapOutcome::Observed(expected)),
             _ => Some(SkillPostTapOutcome::Confirmed),
         })
@@ -36,8 +39,8 @@ impl SkillIo for Replay {
         self.events.push("option");
         true
     }
-    fn wait_target(&mut self, visible: bool) -> AutomationResult<bool> {
-        if visible {
+    fn wait_target(&mut self, clicked: Option<Point>) -> AutomationResult<bool> {
+        if clicked.is_none() {
             self.events.push("visible");
             Ok(self.case != "cancel_target"
                 && (self.case != "late" || self.events.contains(&"retry")))
@@ -95,19 +98,16 @@ fn ordinary_skills_only_retry_before_confirming_a_target() {
     for actor in [SkillActor::Servant, SkillActor::Master] {
         for (case, verify, ok, steps) in [
             ("cancel_confirm", false, false, "skill confirm fail"),
+            ("cancel_confirm", true, false, "skill confirm fail"),
+            ("frozen", true, false, "skill confirm fail"),
             (
-                "cancel_confirm",
+                "lost",
                 true,
-                false,
-                "skill confirm retry skill confirm fail",
+                true,
+                "skill confirm retry skill confirm skip attack",
             ),
             ("cancel_target", false, false, "skill confirm visible fail"),
-            (
-                "cancel_target",
-                true,
-                false,
-                "skill confirm visible retry skill confirm visible fail",
-            ),
+            ("cancel_target", true, false, "skill confirm visible fail"),
             ("plain", false, true, "skill confirm skip attack"),
             ("plain", true, true, "skill confirm skip attack"),
             (
@@ -118,12 +118,7 @@ fn ordinary_skills_only_retry_before_confirming_a_target() {
             ),
             ("dialog", true, true, "skill confirm activation skip attack"),
             ("late", false, false, "skill confirm visible fail"),
-            (
-                "late",
-                true,
-                true,
-                "skill confirm visible retry skill confirm visible target hidden skip attack",
-            ),
+            ("late", true, false, "skill confirm visible fail"),
             ("unconfirmed", false, false, "skill confirm fail"),
             (
                 "unconfirmed",
@@ -136,7 +131,7 @@ fn ordinary_skills_only_retry_before_confirming_a_target() {
                 "no_activation",
                 true,
                 false,
-                "skill confirm activation retry skill confirm activation fail",
+                "skill confirm activation fail",
             ),
             ("no_attack", false, false, "skill confirm skip attack fail"),
             (

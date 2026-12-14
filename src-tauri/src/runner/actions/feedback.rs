@@ -2,7 +2,57 @@ use super::*;
 use crate::screen::SkillFrame;
 use serde_json::json;
 
+/// Only the current step can be replayed. A timeout without another
+/// matching frame, including a stalled decoder, never authorizes input.
+#[derive(Default)]
+pub(super) struct StepRetry {
+    consecutive: u32,
+    retried: bool,
+}
+
+impl StepRetry {
+    pub(super) fn due(&mut self, same: bool, elapsed: Duration, enabled: bool) -> bool {
+        self.consecutive = if same { self.consecutive + 1 } else { 0 };
+        if enabled
+            && !self.retried
+            && self.consecutive >= 2
+            && elapsed >= SKILL_ACTIVATION_START_TIMEOUT
+        {
+            self.retried = true;
+            return true;
+        }
+        false
+    }
+}
+
 impl Runner {
+    pub(super) fn wait_target_closed(&mut self, point: Point) -> AutomationResult<bool> {
+        let start = Instant::now();
+        let mut retry = StepRetry::default();
+        while !self.is_cancelled() && start.elapsed() < SKILL_WAIT_TIMEOUT {
+            let frame =
+                self.next_skill_frame(&[SKILL_TARGET_CLOSE_BUTTON_ELEMENT], false, None, None)?;
+            if let Some(frame) = frame {
+                let visible = frame.visible(SKILL_TARGET_CLOSE_BUTTON_ELEMENT);
+                if visible == Some(false) {
+                    return Ok(true);
+                }
+                if retry.due(
+                    visible == Some(true),
+                    start.elapsed(),
+                    self.config.verify_skill_activation,
+                ) {
+                    self.emit_warn("Battle", "目标选择框仍在，仅重试技能目标");
+                    if !self.tap_skill_step(point) {
+                        return Ok(false);
+                    }
+                }
+            }
+            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
+        }
+        Ok(false)
+    }
+
     pub(super) fn tap_skill_step(&mut self, point: Point) -> bool {
         if self.is_cancelled() {
             return false;
@@ -80,6 +130,18 @@ impl SkillPostTapExpectation {
         }
     }
 
+    pub(super) fn unchanged(self, frame: &SkillFrame) -> bool {
+        frame.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(true)
+            && frame.visible(ATTACK_BUTTON_ELEMENT) == Some(true)
+            && frame.visible(SKILL_TARGET_CLOSE_BUTTON_ELEMENT) == Some(false)
+            && frame.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(false)
+            && frame
+                .dialog
+                .as_ref()
+                .is_some_and(|d| !d.found && d.error.is_none())
+            && (self.selection().is_none() || frame.selection == Some(false))
+    }
+
     pub(super) fn reached(self, frame: &SkillFrame) -> bool {
         match self {
             Self::ActivationStart => frame.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(false),
@@ -93,6 +155,38 @@ impl SkillPostTapExpectation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_persistent_positive_observation_can_retry_once() {
+        let mut retry = StepRetry::default();
+        let timeout = SKILL_ACTIVATION_START_TIMEOUT;
+        assert!(!retry.due(true, Duration::ZERO, true));
+        assert!(!retry.due(false, timeout, true));
+        assert!(!retry.due(true, timeout, true));
+        assert!(!retry.due(true, timeout, false));
+        assert!(retry.due(true, timeout, true));
+        assert!(!retry.due(true, timeout * 2, true));
+    }
+
+    #[test]
+    fn only_the_original_battle_hud_allows_replaying_the_skill() {
+        let mut frame: SkillFrame = serde_json::from_value(json!({
+            "elements": {"attack_button": true, "battle_action_menu": true, "skill_target_close_button": false, "order_change_close_button": false},
+            "dialog": {"found":false,"score":0.0,"meanLuma":0.0}
+        })).unwrap();
+        let expected = SkillPostTapExpectation::ActivationStart;
+        assert!(expected.unchanged(&frame));
+        assert!(
+            !SkillPostTapExpectation::SelectionDialog(SelectionDialogKind::AddInfo)
+                .unchanged(&frame)
+        );
+        frame
+            .elements
+            .insert(SKILL_TARGET_CLOSE_BUTTON_ELEMENT.into(), true);
+        assert!(!expected.unchanged(&frame));
+        frame.elements.remove(SKILL_TARGET_CLOSE_BUTTON_ELEMENT);
+        assert!(!expected.unchanged(&frame));
+    }
 
     #[test]
     fn missing_observations_do_not_imply_activation() {

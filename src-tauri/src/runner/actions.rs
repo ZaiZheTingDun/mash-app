@@ -16,6 +16,7 @@ pub(crate) enum SkillUseDialogState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SkillPostTapOutcome {
+    Unchanged,
     Confirmed,
     AlreadyUsed,
     Observed(SkillPostTapExpectation),
@@ -133,6 +134,12 @@ impl Runner {
                                 SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
                             ));
                         };
+                        if outcome == SkillPostTapOutcome::Unchanged {
+                            return Ok(self.fail_skill_execution(
+                                &action_label,
+                                SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
+                            ));
+                        }
                         if matches!(outcome, SkillPostTapOutcome::AlreadyUsed) {
                             continue;
                         }
@@ -297,8 +304,9 @@ impl Runner {
     ) -> AutomationResult<Option<SkillPostTapOutcome>> {
         #[cfg(dev)]
         let _span = battle_span!(self, "battle.skill_response_wait").entered();
-        let start = Instant::now();
-        let mut tick: u32 = 0;
+        let mut start = Instant::now();
+        let mut confirming = false;
+        let mut retry = StepRetry::default();
         loop {
             if self.is_cancelled() {
                 return Ok(None);
@@ -317,48 +325,70 @@ impl Runner {
             if self.is_cancelled() {
                 return Ok(None);
             }
+            let elapsed = start.elapsed();
             if let Some(frame) = frame {
-                if let Some(state) = frame
+                let dialog = frame
                     .dialog
                     .as_ref()
-                    .and_then(classify_skill_use_dialog_probe)
-                {
-                    match state {
-                        SkillUseDialogState::AlreadyUsed => {
-                            self.emit(
-                                "Battle",
-                                &format!("{action_label}: 技能确认弹窗显示该技能已使用，已跳过"),
-                            );
-                            let _ =
-                                self.tap_skip_animation_button("技能确认弹窗已使用，跳过该技能");
-                            battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
-                            return Ok(Some(SkillPostTapOutcome::AlreadyUsed));
-                        }
-                        SkillUseDialogState::Confirm => {
+                    .and_then(classify_skill_use_dialog_probe);
+                match dialog {
+                    Some(SkillUseDialogState::AlreadyUsed) => {
+                        self.emit(
+                            "Battle",
+                            &format!("{action_label}: 技能确认弹窗显示该技能已使用，已跳过"),
+                        );
+                        let _ = self.tap_skip_animation_button("技能确认弹窗已使用，跳过该技能");
+                        battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
+                        return Ok(self
+                            .wait_for_attack_button("Battle", SKILL_WAIT_TIMEOUT)?
+                            .then_some(SkillPostTapOutcome::AlreadyUsed));
+                    }
+                    Some(SkillUseDialogState::Confirm) => {
+                        if !confirming
+                            || retry.due(true, elapsed, self.config.verify_skill_activation)
+                        {
                             if !self.tap_skill_step(SKILL_USE_CONFIRM_POINT) {
                                 return Ok(None);
                             }
-                            battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
+                            if confirming {
+                                self.emit_warn("Battle", "技能确认弹窗仍可用，仅重试确认");
+                            } else {
+                                retry = StepRetry::default();
+                            }
+                            confirming = true;
+                            start = Instant::now();
+                            continue;
+                        }
+                    }
+                    None if expectation.reached(&frame) => {
+                        return Ok(Some(SkillPostTapOutcome::Observed(expectation)))
+                    }
+                    None if confirming => {
+                        if frame.dialog.is_some() {
                             return Ok(Some(SkillPostTapOutcome::Confirmed));
                         }
                     }
-                }
-                if expectation.reached(&frame) {
-                    return Ok(Some(SkillPostTapOutcome::Observed(expectation)));
+                    None => {
+                        if retry.due(
+                            expectation.unchanged(&frame),
+                            elapsed,
+                            self.config.verify_skill_activation,
+                        ) {
+                            return Ok(Some(SkillPostTapOutcome::Unchanged));
+                        }
+                    }
                 }
             }
-            if start.elapsed() >= SKILL_ACTIVATION_START_TIMEOUT {
+            if elapsed >= SKILL_ACTIVATION_START_TIMEOUT {
                 self.emit_local_debug(
                     "Battle",
                     &format!(
-                        "技能点击后未观察到状态变化: elapsed={}ms, polls={}",
-                        start.elapsed().as_millis(),
-                        tick + 1
+                        "技能状态未确认: confirming={confirming}, elapsed={}ms",
+                        elapsed.as_millis()
                     ),
                 );
                 return Ok(None);
             }
-            tick += 1;
             battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
         }
     }
@@ -609,6 +639,7 @@ impl Runner {
 }
 
 mod feedback;
+use feedback::StepRetry;
 mod ordinary;
 use ordinary::{OrdinarySkill, SkillActor};
 

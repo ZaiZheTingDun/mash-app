@@ -24,7 +24,7 @@ pub(super) trait SkillIo {
         expected: SkillPostTapExpectation,
     ) -> AutomationResult<Option<SkillPostTapOutcome>>;
     fn choose(&mut self, selection: &crate::SkillSelection, label: &str) -> bool;
-    fn wait_target(&mut self, visible: bool) -> AutomationResult<bool>;
+    fn wait_target(&mut self, clicked: Option<Point>) -> AutomationResult<bool>;
     fn target(&mut self, point: Point) -> bool;
     fn wait_activation(&mut self) -> AutomationResult<bool>;
     fn finish(&mut self) -> AutomationResult<bool>;
@@ -46,8 +46,10 @@ impl OrdinarySkill<'_> {
             let can_retry = verify && !retry;
             retry = true;
             let observed = match io.confirm(self.label, expected)? {
-                None if can_retry => continue,
-                None => return Ok(io.fail(self.label, SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE)),
+                Some(SkillPostTapOutcome::Unchanged) if can_retry => continue,
+                None | Some(SkillPostTapOutcome::Unchanged) => {
+                    return Ok(io.fail(self.label, SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE))
+                }
                 Some(SkillPostTapOutcome::AlreadyUsed) => return Ok(true),
                 Some(SkillPostTapOutcome::Confirmed) => None,
                 Some(SkillPostTapOutcome::Observed(stage)) => Some(stage),
@@ -59,11 +61,8 @@ impl OrdinarySkill<'_> {
             }
             if let Some(point) = self.target {
                 if observed != Some(SkillPostTapExpectation::TargetPicker)
-                    && !io.wait_target(true)?
+                    && !io.wait_target(None)?
                 {
-                    if can_retry {
-                        continue;
-                    }
                     return Ok(io.fail(self.label, "等待目标选择框出现超时"));
                 }
                 // The skill may already have fired. No failures past this tap
@@ -71,16 +70,13 @@ impl OrdinarySkill<'_> {
                 if !io.target(point) {
                     return Ok(io.fail(self.label, "点击技能目标失败"));
                 }
-                if !io.wait_target(false)? {
+                if !io.wait_target(Some(point))? {
                     return Ok(io.fail(self.label, "等待目标选择框关闭超时"));
                 }
             } else if verify
                 && observed != Some(SkillPostTapExpectation::ActivationStart)
                 && !io.wait_activation()?
             {
-                if can_retry {
-                    continue;
-                }
                 return Ok(io.fail(self.label, SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE));
             }
             if !io.finish()? {
@@ -116,24 +112,16 @@ impl SkillIo for Runner {
     fn choose(&mut self, selection: &crate::SkillSelection, label: &str) -> bool {
         self.execute_skill_selection(selection, label)
     }
-    fn wait_target(&mut self, visible: bool) -> AutomationResult<bool> {
-        if visible {
-            self.emit_debug("Battle", "等待目标选择框出现");
+    fn wait_target(&mut self, clicked: Option<Point>) -> AutomationResult<bool> {
+        if let Some(point) = clicked {
+            self.wait_target_closed(point)
+        } else {
             self.wait_for_element_visible(
                 "Battle",
                 SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
                 SKILL_WAIT_TIMEOUT,
                 "等待目标选择框出现…",
                 "等待目标选择框出现超时",
-            )
-        } else {
-            self.emit_debug("Battle", "等待目标选择框关闭");
-            self.wait_for_element_hidden(
-                "Battle",
-                SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
-                SKILL_WAIT_TIMEOUT,
-                "等待目标选择框关闭…",
-                "等待目标选择框关闭超时",
             )
         }
     }
@@ -145,7 +133,11 @@ impl SkillIo for Runner {
         self.wait_for_skill_activation_start()
     }
     fn finish(&mut self) -> AutomationResult<bool> {
-        self.skip_after_skill()?;
+        if self.is_cancelled() {
+            return Ok(false);
+        }
+        let _ = self.tap_skip_animation_button("普通技能后跳过");
+        battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
         self.wait_for_attack_button("Battle", SKILL_WAIT_TIMEOUT)
     }
     fn fail(&mut self, label: &str, reason: &str) -> bool {
