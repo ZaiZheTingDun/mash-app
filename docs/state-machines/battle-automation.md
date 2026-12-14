@@ -227,3 +227,17 @@ Windows 和 macOS 在每次战斗运行结束时最多发送一条系统通知�
 本地调试可注入一次第三张卡漏点以验证 5 秒恢复，或保存攻击前、暴击率缺失和战利品截图；截图失败只记警告。数字模型和影子模式规则见[场景检测](../battle-scene-detection.md#识别模式)。
 
 流程转换、生命周期和场次推进由 [runner/tests.rs](../../src-tauri/src/runner/tests.rs) 覆盖，设备行为的离线验证边界见[贡献指南](../../CONTRIBUTING.md#测试)。
+
+### 离线战斗回放
+
+从仓库根目录运行，测试无需设备或游戏账号。
+
+| 用途 | 命令 |
+| --- | --- |
+| 执行常规回放 | `cargo test --manifest-path src-tauri/Cargo.toml --lib battle_simulation` |
+| 单独复现尚未修复的问题 | `cargo test --manifest-path src-tauri/Cargo.toml --lib battle_simulation -- --ignored` |
+| 从原始截图核对识别数据 | `cd sidecar/cv-runtime && poetry run pytest -k battle_simulation` |
+
+[技能回放](../../src-tauri/src/runner/actions/battle_simulation.rs) 从回合指令进入正式执行器。虚拟设备按预期点击顺序切换画面，时间以毫秒计，空变化序列表示该次点击没有引起画面变化。模拟器核对点击、帧号、超时和最终状态。组合测试输出可复现的种子和步骤。动画与换人标记的过渡帧由测试构造，稳定画面使用[共享数据](../../sidecar/cv-code/tests/test_data/battle_simulation.json)，由 Python 对照三服截图校验。
+
+[选卡恢复](../../src-tauri/src/runner/attack/selection_runtime/battle_simulation.rs)、[阵容推演](../../src-tauri/src/runner/tests/battle_simulation.rs)和[结算回放](../../src-tauri/src/runner/progress/battle_simulation.rs)分别驱动对应的运行逻辑。已知缺陷用例保留对正确行为的断言，并用 `#[ignore]` 标明原因。修复后移除对应标记，让常规测试持续覆盖该场景。

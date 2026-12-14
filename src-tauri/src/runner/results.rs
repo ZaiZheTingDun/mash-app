@@ -3,6 +3,7 @@
 //! This module owns the post-battle settlement flow: dismissing bond/EXP/loot
 //! pages, skipping friend requests, and deciding whether to repeat a quest.
 
+use super::progress::ContinuePage;
 use super::*;
 use crate::commands::runtime::resolve_resource_image_path;
 use crate::paths::profile_data_dir;
@@ -338,11 +339,8 @@ impl Runner {
             } else {
                 self.emit("BattleResultBond", "牵绊等级提升，前往下一画面");
             }
-        } else {
-            if !self.settlement.bond_handled {
-                self.settlement.bond_handled = true;
-                self.emit("BattleResultBond", "羁绊点数结算，前往下一画面");
-            }
+        } else if self.settlement.begin_bond() {
+            self.emit("BattleResultBond", "羁绊点数结算，前往下一画面");
         }
 
         self.tap_until_screen_label_changes(
@@ -368,9 +366,7 @@ impl Runner {
     }
 
     pub(crate) fn handle_battle_result_loot(&mut self) -> AutomationResult<()> {
-        if !self.settlement.loot_handled {
-            self.settlement.loot_handled = true;
-
+        if self.settlement.begin_loot() {
             if self.config.auto_capture_battle_result_loot {
                 match self.capture_battle_result_loot_screenshot().recoverable()? {
                     Ok(path) => self.emit(
@@ -532,26 +528,29 @@ impl Runner {
             return Ok(());
         }
 
-        if self.settlement.continue_handled {
-            self.emit("BattleResultContinue", "等待结算页切换…");
-            thread::sleep(ACTION_DELAY);
-            return Ok(());
-        }
-        self.settlement.continue_handled = true;
-
-        if self.rank_up_quest_active() {
-            self.record_quest_battle_completion();
-            self.emit("BattleResultContinue", "结束当前强化关卡，返回任务列表");
-            if !self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_STOP) {
+        let completed = match self
+            .settlement
+            .begin_continue(&self.run, self.rank_up_quest_active())
+        {
+            ContinuePage::Wait => {
+                self.emit("BattleResultContinue", "等待结算页切换…");
+                thread::sleep(ACTION_DELAY);
                 return Ok(());
             }
-            self.mark_rank_up_quest_return_pending();
-            thread::sleep(ACTION_DELAY);
-            return Ok(());
-        }
+            ContinuePage::ReturnToRankUpList => {
+                self.record_quest_battle_completion();
+                self.emit("BattleResultContinue", "结束当前强化关卡，返回任务列表");
+                if !self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_STOP) {
+                    return Ok(());
+                }
+                self.mark_rank_up_quest_return_pending();
+                thread::sleep(ACTION_DELAY);
+                return Ok(());
+            }
+            ContinuePage::RoundCompleted(completed) => completed,
+        };
 
         let run = self.run.clone();
-        let completed = run.count_settled_round();
         self.emit_run_progress();
         run.advance_after_settlement(self.config.repeat_mission, |continue_quest| {
             if !continue_quest {

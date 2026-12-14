@@ -36,10 +36,17 @@ impl SupportSearch {
 
 #[derive(Default)]
 pub(super) struct Settlement {
-    pub(super) bond_handled: bool,
-    pub(super) loot_handled: bool,
+    bond_handled: bool,
+    loot_handled: bool,
     pub(super) friend_request: FriendRequestProgress,
-    pub(super) continue_handled: bool,
+    continue_handled: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ContinuePage {
+    Wait,
+    ReturnToRankUpList,
+    RoundCompleted(u32),
 }
 
 impl Settlement {
@@ -48,6 +55,25 @@ impl Settlement {
         self.loot_handled &= screen == Screen::BattleResultLoot;
         self.friend_request.observe_screen(screen);
         self.bond_handled &= screen == Screen::BattleResultBond;
+    }
+
+    pub(super) fn begin_bond(&mut self) -> bool {
+        !std::mem::replace(&mut self.bond_handled, true)
+    }
+
+    pub(super) fn begin_loot(&mut self) -> bool {
+        !std::mem::replace(&mut self.loot_handled, true)
+    }
+
+    pub(super) fn begin_continue(&mut self, run: &BattleRunHandle, rank_up: bool) -> ContinuePage {
+        if std::mem::replace(&mut self.continue_handled, true) {
+            ContinuePage::Wait
+        } else if rank_up {
+            // Rank-up records completion in its own return-to-list flow.
+            ContinuePage::ReturnToRankUpList
+        } else {
+            ContinuePage::RoundCompleted(run.count_settled_round())
+        }
     }
 }
 
@@ -103,6 +129,9 @@ impl RunStatistics {
 }
 
 #[cfg(test)]
+mod battle_simulation;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -141,21 +170,20 @@ mod tests {
         run.record_recovery(ApRecoveryItem::Gold);
         for round in 1..=2 {
             settlement.observe(Screen::BattleResultBond);
-            assert!(!settlement.bond_handled);
-            settlement.bond_handled = true;
+            assert!(settlement.begin_bond());
             settlement.observe(Screen::BattleResultBond);
-            assert!(settlement.bond_handled);
+            assert!(!settlement.begin_bond());
             settlement.observe(Screen::BattleResultLoot);
-            assert!(!settlement.loot_handled);
-            settlement.loot_handled = true;
+            assert!(settlement.begin_loot());
             settlement.observe(Screen::BattleResultLoot);
-            assert!(settlement.loot_handled);
+            assert!(!settlement.begin_loot());
             settlement.observe(Screen::BattleResultContinue);
-            assert!(!settlement.continue_handled);
-            settlement.continue_handled = true;
-            assert_eq!(run.count_settled_round(), round);
+            assert_eq!(
+                settlement.begin_continue(&run, false),
+                ContinuePage::RoundCompleted(round)
+            );
             settlement.observe(Screen::BattleResultContinue);
-            assert!(settlement.continue_handled);
+            assert_eq!(settlement.begin_continue(&run, false), ContinuePage::Wait);
             let event = run.progress_snapshot();
             statistics.checkpoint(&event);
             statistics.checkpoint(&event);
