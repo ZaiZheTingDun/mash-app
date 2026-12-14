@@ -243,15 +243,19 @@ fn server_cv_inherits_battle_from_shared_config() {
             1,
             "{server} Battle override should only customize elements"
         );
+        assert_eq!(elements.len(), 2);
+        assert!(elements.contains_key("battle_action_menu"));
+        let title = &elements["target_picker_title"];
+        assert_eq!(title["template"], "battle/text_target_picker");
         assert_eq!(
-            elements.len(),
-            1,
-            "{server} Battle override should only customize battle_action_menu"
+            title["templateReferenceWidth"],
+            if server == "cn" { 1920 } else { 2560 }
         );
-        assert!(
-            elements.contains_key("battle_action_menu"),
-            "{server} Battle override should only customize battle_action_menu"
-        );
+        assert!(manifest_dir
+            .join("resources/servers")
+            .join(server)
+            .join("templates/battle/text_target_picker.png")
+            .is_file());
     }
 }
 
