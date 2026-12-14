@@ -1,15 +1,18 @@
 """Battle dialog recognition against full game captures."""
 
+import json
+
 import cv2
 import pytest
 
 from mash_cv.commands.skill import probe_skill_frame
 from mash_cv.detection.elements import _find_element_by_name
 
-from ..paths import SCREENSHOTS, SERVERS
+from ..paths import DATA_DIR, SCREENSHOTS, SERVERS
 
 
 ACTIONS = SCREENSHOTS / "battle/actions"
+SIMULATION = json.loads((DATA_DIR / "battle_simulation.json").read_text(encoding="utf-8"))
 
 
 def load_battle(session, server):
@@ -18,6 +21,32 @@ def load_battle(session, server):
         root = SERVERS / name
         session.store.load_templates(str(root / "templates"), append=local, key_prefix="" if local else "shared")
         assert session.settings.load_config(str(root / "cv.json"), merge=local)["ok"]
+
+
+@pytest.mark.parametrize("name", SIMULATION["frames"])
+def test_battle_simulation_frame(cv_session, name):
+    """Keep the Rust runner's replay frames in sync with recognition on the original captures."""
+    case = SIMULATION["frames"][name]
+    load_battle(cv_session, case["server"])
+    actual = probe_skill_frame(cv_session, {
+        "imagePath": str(DATA_DIR / case["image"]),
+        **SIMULATION["common"],
+        **case["probe"],
+    })
+    expected = case["result"]
+    assert actual["elements"] == expected["elements"]
+    assert actual["dialog"]["found"] is expected["dialog"]["found"]
+    assert actual["dialog"]["meanLuma"] == pytest.approx(expected["dialog"]["meanLuma"], abs=1)
+    for key in ("masterPanel", "selection"):
+        if key in case["probe"]:
+            assert actual[key] is expected[key]
+    if actual.get("selection"):
+        assert actual["selectionSample"] == pytest.approx(expected["selectionSample"], abs=1)
+    if "slot" in case["probe"]:
+        assert actual["slot"] == {
+            **expected["slot"], "ok": True,
+            "sampleLumas": pytest.approx(expected["slot"]["sampleLumas"], abs=1),
+        }
 
 
 @pytest.mark.parametrize("width", [1280, 1600, 1920, 2560])

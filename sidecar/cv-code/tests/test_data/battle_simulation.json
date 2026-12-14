@@ -1,0 +1,218 @@
+{
+  "common": {
+    "elements": [
+      "battle_action_menu", "attack_button", "battle_dialog_close_button",
+      "skill_target_close_button", "order_change_close_button",
+      "target_picker_title", "command_spell_close_button"
+    ],
+    "dialog": {
+      "templateKey": "battle/dialog_skill_use", "dialogThreshold": 0.8,
+      "dialogRegion": {"x": 0.421, "y": 0.211, "w": 0.135, "h": 0.08},
+      "confirmRegion": {"x": 0.566, "y": 0.565, "w": 0.039, "h": 0.044}
+    }
+  },
+  "frames": {
+    "menu": {
+      "image": "screenshots/battle/actions/cn_action_menu_real_capture.png",
+      "server": "cn",
+      "probe": {
+        "masterPanel": true,
+        "selection": {"templateKey": "shared/battle/battle_close_button", "region": {"x": 0.82, "y": 0.158, "w": 0.076, "h": 0.102}}
+      },
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": false,
+          "skill_target_close_button": false, "order_change_close_button": false,
+          "target_picker_title": false, "command_spell_close_button": false
+        },
+        "dialog": {"found": false, "score": 0.07, "meanLuma": 0},
+        "masterPanel": false,
+        "selection": false
+      }
+    },
+    "confirm": {
+      "image": "screenshots/battle/actions/cn_skill_use_dialog_confirm.png",
+      "server": "cn",
+      "probe": {},
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": false, "order_change_close_button": false,
+          "target_picker_title": false, "command_spell_close_button": false
+        },
+        "dialog": {"found": true, "score": 1, "meanLuma": 217}
+      }
+    },
+    "used": {
+      "image": "screenshots/battle/actions/cn_skill_use_dialog_already_used.png",
+      "server": "cn",
+      "probe": {},
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": false, "order_change_close_button": false,
+          "target_picker_title": false, "command_spell_close_button": false
+        },
+        "dialog": {"found": true, "score": 1, "meanLuma": 109}
+      }
+    },
+    "target": {
+      "image": "screenshots/battle/actions/cn_spell_target.png",
+      "server": "cn",
+      "probe": {
+        "selection": {"templateKey": "shared/battle/battle_close_button", "region": {"x": 0.82, "y": 0.158, "w": 0.076, "h": 0.102}}
+      },
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": true, "order_change_close_button": false,
+          "target_picker_title": true, "command_spell_close_button": true
+        },
+        "dialog": {"found": false, "score": 0.24, "meanLuma": 0},
+        "selection": true,
+        "selectionSample": [
+          42, 1, 2, 108, 65, 1, 11, 92, 86, 6, 11, 99, 49, 9, 20, 149,
+          145, 18, 16, 60, 53, 21, 52, 175, 207, 34, 38, 110, 91, 28, 132, 138
+        ]
+      }
+    },
+    "choice": {
+      "image": "screenshots/battle/actions/cn_skill_np_choice.png",
+      "server": "cn",
+      "probe": {
+        "selection": {"templateKey": "shared/battle/battle_close_button", "region": {"x": 0.82, "y": 0.158, "w": 0.076, "h": 0.102}}
+      },
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": true, "order_change_close_button": false,
+          "target_picker_title": false, "command_spell_close_button": true
+        },
+        "dialog": {"found": false, "score": 0.27, "meanLuma": 0},
+        "selection": true,
+        "selectionSample": [
+          53, 20, 34, 74, 70, 30, 29, 55, 154, 59, 28, 171, 121, 32, 99, 153,
+          146, 66, 41, 158, 107, 41, 76, 146, 103, 66, 65, 111, 101, 48, 91, 116
+        ]
+      }
+    },
+    "master": {
+      "image": "screenshots/battle/actions/equipment.png",
+      "server": "jp",
+      "probe": {
+        "masterPanel": true
+      },
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": false,
+          "skill_target_close_button": false, "order_change_close_button": false,
+          "target_picker_title": false, "command_spell_close_button": false
+        },
+        "dialog": {"found": false, "score": 0.16, "meanLuma": 0},
+        "masterPanel": true
+      }
+    },
+    "swap_front": {
+      "image": "screenshots/battle/actions/cn_order_change_confirm.png",
+      "server": "cn",
+      "probe": {
+        "slot": {"x": 0.26328125, "y": 0.25555555555555554}
+      },
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": false, "order_change_close_button": true,
+          "target_picker_title": false, "command_spell_close_button": false
+        },
+        "dialog": {"found": false, "score": 0.23, "meanLuma": 0},
+        "slot": {"selected": true, "brightCount": 1, "sampleLumas": [251]}
+      }
+    },
+    "swap_both": {
+      "image": "screenshots/battle/actions/cn_order_change_confirm.png",
+      "server": "cn",
+      "probe": {
+        "slot": {"x": 0.57578125, "y": 0.25555555555555554},
+        "frontSlot": {"x": 0.26328125, "y": 0.25555555555555554}
+      },
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": false, "order_change_close_button": true,
+          "target_picker_title": false, "command_spell_close_button": false
+        },
+        "dialog": {"found": false, "score": 0.23, "meanLuma": 0},
+        "slot": {"selected": true, "brightCount": 1, "sampleLumas": [251], "frontSelected": true, "confirmEnabled": true}
+      }
+    },
+    "swap_back_only": {
+      "image": "screenshots/battle/actions/cn_order_change_back_only.png",
+      "server": "cn",
+      "probe": {
+        "slot": {"x": 0.73203125, "y": 0.25555555555555554},
+        "frontSlot": {"x": 0.26328125, "y": 0.25555555555555554}
+      },
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": false, "order_change_close_button": true,
+          "target_picker_title": false, "command_spell_close_button": false
+        },
+        "dialog": {"found": false, "score": 0.24, "meanLuma": 0},
+        "slot": {"selected": true, "brightCount": 1, "sampleLumas": [250], "frontSelected": false, "confirmEnabled": false}
+      }
+    },
+    "spell_confirm": {
+      "image": "screenshots/battle/actions/cn_spell_np_confirm.png",
+      "server": "cn",
+      "probe": {},
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": true, "order_change_close_button": false,
+          "target_picker_title": false, "command_spell_close_button": true
+        },
+        "dialog": {"found": false, "score": 0.16, "meanLuma": 0}
+      }
+    },
+    "spell_target": {
+      "image": "screenshots/battle/actions/cn_spell_target.png",
+      "server": "cn",
+      "probe": {},
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": true, "order_change_close_button": false,
+          "target_picker_title": true, "command_spell_close_button": true
+        },
+        "dialog": {"found": false, "score": 0.24, "meanLuma": 0}
+      }
+    },
+    "tw_target": {
+      "image": "tw/skill_target.png",
+      "server": "tw",
+      "probe": {},
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": true, "order_change_close_button": false,
+          "target_picker_title": true, "command_spell_close_button": true
+        },
+        "dialog": {"found": false, "score": 0.37, "meanLuma": 0}
+      }
+    },
+    "jp_target": {
+      "image": "screenshots/battle/actions/select.png",
+      "server": "jp",
+      "probe": {},
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": true, "order_change_close_button": false,
+          "target_picker_title": true, "command_spell_close_button": true
+        },
+        "dialog": {"found": false, "score": 0.2, "meanLuma": 0}
+      }
+    }
+  }
+}
