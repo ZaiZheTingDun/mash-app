@@ -227,3 +227,23 @@ def test_skill_frame_reports_panel_selection_and_order_change_cues():
     assert panel["masterPanel"] is True
     assert target["selection"] is True and len(target["selectionSample"]) == 32
     assert order["elements"]["order_change_close_button"] is True and order["slot"]["selected"] is True
+
+
+def test_command_confirmation_and_target_share_only_the_close_button():
+    from ..paths import SCREENSHOTS, SERVERS
+
+    folder = SCREENSHOTS / "battle/actions"
+    buttons = ["skill_target_close_button", "command_spell_close_button"]
+    *_, confirm, target = exchange(
+        {"cmd": "load_config", "path": str(SERVERS / "shared/cv.json")},
+        {"cmd": "load_config", "path": str(SERVERS / "cn/cv.json"), "merge": True},
+        {"cmd": "load_templates", "dir": str(SERVERS / "shared/templates"), "keyPrefix": "shared"},
+        {"cmd": "load_templates", "dir": str(SERVERS / "cn/templates"), "append": True},
+        *({"cmd": "probe_skill_frame", "imagePath": str(folder / name),
+           "elements": [*buttons, "target_picker_title"]}
+          for name in ("cn_spell_np_confirm.png", "cn_spell_target.png")),
+    )
+    for button in buttons:
+        assert confirm["elements"][button] and target["elements"][button]
+    assert not confirm["elements"]["target_picker_title"]
+    assert target["elements"]["target_picker_title"]

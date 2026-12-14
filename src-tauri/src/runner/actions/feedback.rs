@@ -58,6 +58,21 @@ fn panel_action(frame: Option<&SkillFrame>, retry: bool) -> PanelAction {
     }
 }
 
+const PICKER_BUTTONS: [&str; 2] = [
+    SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
+    COMMAND_SPELL_CLOSE_BUTTON_ELEMENT,
+];
+
+/// The command menu, confirmation and ally picker share a close button.
+/// Conflicting cues cannot justify tapping a target, retrying it or declaring closure.
+fn validate_picker(frame: &mut SkillFrame) {
+    for button in PICKER_BUTTONS {
+        if frame.visible(button) != frame.visible(TARGET_PICKER_TITLE_ELEMENT) {
+            frame.elements.remove(button);
+        }
+    }
+}
+
 impl Runner {
     pub(super) fn press_master_skill(
         &mut self,
@@ -158,6 +173,12 @@ impl Runner {
         selection: Option<SelectionDialogKind>,
         slot: Option<Point>,
     ) -> AutomationResult<Option<SkillFrame>> {
+        let check_picker = matches!(self.server, Server::Cn | Server::Jp)
+            && elements.iter().any(|name| PICKER_BUTTONS.contains(name));
+        let mut elements = elements.to_vec();
+        if check_picker {
+            elements.push(TARGET_PICKER_TITLE_ELEMENT);
+        }
         let request = json!({
             "elements": elements,
             "dialog": dialog.then(|| json!({
@@ -173,7 +194,11 @@ impl Runner {
             })),
             "slot": slot,
         });
-        self.read_skill_frame(request)
+        let mut frame = self.read_skill_frame(request)?;
+        if let Some(snapshot) = frame.as_mut().filter(|_| check_picker) {
+            validate_picker(snapshot);
+        }
+        Ok(frame)
     }
 
     fn read_skill_frame(
@@ -246,6 +271,35 @@ impl SkillPostTapExpectation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skill_and_spell_pickers_need_matching_title_and_close_button() {
+        for button in PICKER_BUTTONS {
+            for (close, title, expected) in [
+                (true, Some(false), None), // spell menu / confirmation
+                (true, None, None),
+                (true, Some(true), Some(true)),
+                (false, Some(true), None),
+                (false, Some(false), Some(false)),
+            ] {
+                let mut frame = SkillFrame::default();
+                frame.elements.insert(button.into(), close);
+                if let Some(value) = title {
+                    frame
+                        .elements
+                        .insert(TARGET_PICKER_TITLE_ELEMENT.into(), value);
+                }
+                validate_picker(&mut frame);
+                assert_eq!(frame.visible(button), expected);
+                if button == SKILL_TARGET_CLOSE_BUTTON_ELEMENT {
+                    assert_eq!(
+                        SkillPostTapExpectation::TargetPicker.reached(&frame),
+                        expected == Some(true)
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn fading_menu_checks_for_a_late_dialog_without_requiring_another_hidden_menu() {

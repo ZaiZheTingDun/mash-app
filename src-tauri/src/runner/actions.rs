@@ -212,7 +212,7 @@ impl Runner {
                     );
 
                     self.emit("Battle", "确认令咒");
-                    if !self.tap_at("Battle", COMMAND_SPELL_CONFIRM) {
+                    if !self.tap_skill_step(COMMAND_SPELL_CONFIRM) {
                         return Ok(self.fail_skill_execution(&action_label, "确认令咒失败"));
                     }
                     battle_step!(
