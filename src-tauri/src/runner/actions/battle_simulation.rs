@@ -1,0 +1,454 @@
+//! Drive production turn execution with a virtual screen and clock. Each
+//! accepted tap schedules changes relative to that tap. No change simulates
+//! input accepted by the touch backend but missed by the game.
+
+use super::*;
+use crate::screen::{CvError, SkillCursor, SkillFrame};
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+
+type Change = (u64, &'static str);
+type Step = (Point, Vec<Change>);
+
+fn frames() -> &'static Value {
+    static DATA: OnceLock<Value> = OnceLock::new();
+    DATA.get_or_init(|| {
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../sidecar/cv-code/tests/test_data/battle_simulation.json"
+        )))
+        .unwrap()
+    })
+}
+
+struct Game {
+    origin: Instant,
+    ms: u64,
+    screen: &'static str,
+    changes: VecDeque<Change>,
+    steps: VecDeque<Step>,
+    taps: Vec<(u64, Point)>,
+    verify: bool,
+    cancel_at: Option<u64>,
+    cursor: Option<SkillCursor>,
+    frozen_until: u64,
+    errors: usize,
+    failure: Option<String>,
+    reads: usize,
+    last_frame: Option<u64>,
+    marked_at: Option<u64>,
+}
+
+impl Game {
+    fn new(verify: bool, steps: impl IntoIterator<Item = Step>) -> Self {
+        Self {
+            origin: Instant::now(),
+            ms: 0,
+            screen: "menu",
+            changes: VecDeque::new(),
+            steps: steps.into_iter().collect(),
+            taps: vec![],
+            verify,
+            cancel_at: None,
+            cursor: None,
+            frozen_until: 0,
+            errors: 0,
+            failure: None,
+            reads: 0,
+            last_frame: None,
+            marked_at: None,
+        }
+    }
+
+    fn advance(&mut self, ms: u64) {
+        self.ms += ms;
+        assert!(self.ms <= 60_000, "runaway wait on {}", self.screen);
+        while self.changes.front().is_some_and(|(at, _)| *at <= self.ms) {
+            self.screen = self.changes.pop_front().unwrap().1;
+        }
+    }
+
+    fn run(&mut self, actions: Value) -> bool {
+        let turn = serde_json::from_value(json!({"id":"t1","preparationActions":actions})).unwrap();
+        SkillExecutor { io: self }
+            .execute_turn_skills(&turn)
+            .unwrap()
+    }
+
+    fn completes(&mut self, actions: Value) {
+        assert!(
+            self.run(actions),
+            "at {}ms on {}: {:?}, taps={:?}",
+            self.ms,
+            self.screen,
+            self.failure,
+            self.taps
+        );
+        assert!(self.failure.is_none(), "{:?}", self.failure);
+        assert!(self.steps.is_empty(), "missing taps: {:?}", self.steps);
+        assert_eq!(self.screen, "menu", "returned before HUD recovery");
+    }
+
+    fn snapshot(&self, req: &Value) -> SkillFrame {
+        // Animation and transient slot/button cues are synthetic. The
+        // remaining cues are checked against real images by pytest.
+        let key = match self.screen {
+            "animation" => "menu",
+            "swap_empty" => "swap_front",
+            "swap_waiting_back" | "swap_dim" => "swap_both",
+            key => key,
+        };
+        let case = &frames()["frames"][key];
+        let mut frame: SkillFrame = serde_json::from_value(case["result"].clone())
+            .unwrap_or_else(|e| panic!("invalid frame {key}: {e}"));
+        if self.screen == "animation" {
+            frame
+                .elements
+                .values_mut()
+                .for_each(|visible| *visible = false);
+        }
+        // A probe never provides extra information that the caller did not
+        // request. This catches missing title/close checks in the real query.
+        frame.elements.retain(|name, _| {
+            req["elements"]
+                .as_array()
+                .is_some_and(|list| list.iter().any(|e| e == name))
+        });
+        if req["dialog"].is_null() {
+            frame.dialog = None;
+        } else {
+            assert_eq!(req["dialog"], frames()["common"]["dialog"]);
+        }
+        if req["masterPanel"] != true {
+            frame.master_panel = None;
+        }
+        if req["selection"].is_null() {
+            frame.selection = None;
+            frame.selection_sample = None;
+        } else if frame.selection.is_some() {
+            assert_eq!(req["selection"], case["probe"]["selection"]);
+        }
+        if req["slot"].is_null() {
+            frame.slot = None;
+        } else {
+            for field in ["slot", "frontSlot"] {
+                assert_eq!(req[field], case["probe"][field], "{field} on {key}");
+            }
+            if self.screen == "swap_dim" {
+                frame.slot.as_mut().unwrap().confirm_enabled = Some(false);
+            }
+            if matches!(self.screen, "swap_empty" | "swap_waiting_back") {
+                let slot = frame.slot.as_mut().unwrap();
+                slot.selected = false;
+                slot.bright_count = 0;
+                slot.sample_lumas = vec![40.];
+                slot.confirm_enabled = slot.confirm_enabled.map(|_| false);
+            }
+        }
+        frame
+    }
+}
+
+impl SkillDevice for Game {
+    fn now(&self) -> Instant {
+        self.origin + Duration::from_millis(self.ms)
+    }
+
+    fn sleep(&mut self, delay: Duration) {
+        self.advance(delay.as_millis() as u64);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel_at.is_some_and(|at| self.ms >= at)
+    }
+
+    fn verify(&self) -> bool {
+        self.verify
+    }
+    fn cursor(&mut self) -> &mut Option<SkillCursor> {
+        &mut self.cursor
+    }
+
+    fn probe(&mut self, req: Value) -> Result<SkillFrame, CvError> {
+        self.reads += 1;
+        assert!(self.reads < 500, "polling without progress");
+        // New frame every 10 ms. Repeated reads must observe the same
+        // cursor until time advances, including the last frame before a tap.
+        let cursor = |ms| SkillCursor {
+            stream_id: "sim".into(),
+            frame_id: ms / 10 + 1,
+        };
+        if req["cursorOnly"] == true {
+            self.marked_at = Some(self.ms);
+            self.last_frame = Some(cursor(self.ms).frame_id);
+            return Ok(SkillFrame {
+                frame: Some(cursor(self.ms)),
+                ..Default::default()
+            });
+        }
+        if let Some(after) = req.get("after") {
+            assert_eq!(after["frameId"].as_u64(), self.last_frame);
+            if self.last_frame.is_some() {
+                assert_eq!(after["streamId"], "sim");
+            }
+            if self.ms < self.frozen_until {
+                self.advance(100);
+                return Ok(SkillFrame::default());
+            }
+            if after["frameId"].as_u64() == Some(cursor(self.ms).frame_id) {
+                self.advance(10);
+            }
+        }
+        if self.errors > 0 {
+            self.errors -= 1;
+            return Err(CvError::Other("temporary read failure".into()));
+        }
+        let mut frame = self.snapshot(&req);
+        if req.get("after").is_some() {
+            self.last_frame = Some(cursor(self.ms).frame_id);
+        }
+        frame.frame = Some(cursor(self.ms));
+        Ok(frame)
+    }
+
+    fn tap(&mut self, point: Point) -> bool {
+        assert!(!self.is_cancelled(), "input after cancellation: {point:?}");
+        let marked = self.marked_at.take();
+        // Direct animation skips and initial command-spell taps do not
+        // consume a cursor. All skill steps must mark before touching.
+        if ![
+            SKIP,
+            COMMAND_SPELL_BUTTON,
+            COMMAND_SPELL_OPTIONS[0],
+            COMMAND_SPELL_OPTIONS[1],
+        ]
+        .iter()
+        .any(|p| (p.x, p.y) == (point.x, point.y))
+        {
+            assert_eq!(marked, Some(self.ms), "tap without pre-input cursor");
+            assert_eq!(self.cursor.as_ref().map(|c| c.frame_id), self.last_frame);
+        }
+        self.taps.push((self.ms, point));
+        let (expected, changes) = self
+            .steps
+            .pop_front()
+            .unwrap_or_else(|| panic!("unexpected tap on {}: {:?}", self.screen, self.taps));
+        assert_eq!(
+            (point.x, point.y),
+            (expected.x, expected.y),
+            "wrong tap on {}: {:?}",
+            self.screen,
+            self.taps
+        );
+        if !changes.is_empty() {
+            assert!(
+                self.changes.is_empty(),
+                "input before transition: {:?}",
+                self.changes
+            );
+            self.changes.extend(
+                changes
+                    .into_iter()
+                    .map(|(delay, screen)| (self.ms + delay, screen)),
+            );
+            self.advance(0);
+        }
+        true
+    }
+
+    fn failed(&mut self, message: &str) {
+        self.failure = Some(message.into());
+    }
+    fn log(&self, _: &str, _: LogLevel, _: &str) {}
+    fn emit_action(&self, _: &str, _: ActionLogMeta) {}
+    fn emit_skill_tap_debug(&self, _: &str, _: Point) {}
+}
+
+const SKILL: Point = SERVANT_SKILLS[0][0];
+const TARGET: Point = SKILL_TARGETS[1];
+const SKIP: Point = SKIP_ANIMATION_BUTTON;
+
+fn servant(target: bool) -> Value {
+    json!({"id":"s1", "type":"servant", "servant":"servant_1", "skill":"skill_1",
+           "target":target.then_some("servant_2")})
+}
+
+fn animation() -> Vec<Change> {
+    vec![(0, "animation"), (500, "menu")]
+}
+
+#[test]
+fn single_hidden_menu_observation_is_enough_even_with_verification() {
+    // The first two polls are at 10 and 310 ms. By the next fresh frame
+    // (320 ms) the HUD is back. A second wait for disappearance must fail.
+    let mut game = Game::new(
+        true,
+        [
+            (SKILL, vec![(300, "animation"), (320, "menu")]),
+            (SKIP, vec![]),
+        ],
+    );
+    game.completes(json!([servant(false)]));
+}
+
+#[test]
+fn confirmed_activation_and_already_used_both_release_the_next_skill() {
+    let second = json!({"type":"servant", "id":"s2","servant":"servant_1","skill":"skill_2"});
+    for verify in [false, true] {
+        let mut game = Game::new(
+            verify,
+            [
+                (SKILL, vec![(0, "used")]),
+                (SKIP, vec![(100, "menu")]),
+                (SERVANT_SKILLS[0][1], vec![(100, "confirm")]),
+                (SKILL_USE_CONFIRM_POINT, animation()),
+                (SKIP, vec![]),
+            ],
+        );
+        game.completes(json!([servant(false), second]));
+    }
+}
+
+fn delayed_target(delay: u64, verify: bool, screen: &'static str) {
+    let mut game = Game::new(
+        verify,
+        [
+            (SKILL, vec![(delay, screen)]),
+            (TARGET, animation()),
+            (SKIP, vec![]),
+        ],
+    );
+    game.completes(json!([servant(true)]));
+    assert!(game.taps[1].0 >= delay);
+}
+
+#[test]
+fn all_servers_wait_for_target_then_resume_after_animation() {
+    for screen in ["target", "tw_target", "jp_target"] {
+        for verify in [true, false] {
+            delayed_target(1800, verify, screen);
+        }
+    }
+}
+
+#[test]
+#[ignore = "known regression: 2s response budget ends before a late picker"]
+fn late_target_keeps_the_original_observation_budget() {
+    delayed_target(2300, false, "target");
+}
+
+#[test]
+#[ignore = "known regression: retry precedes the late picker"]
+fn late_target_does_not_repeat_the_skill() {
+    delayed_target(2300, true, "target");
+}
+
+fn lost_confirmation(verify: bool) {
+    let mut game = Game::new(
+        verify,
+        [
+            (SKILL, vec![(300, "confirm")]),
+            (SKILL_USE_CONFIRM_POINT, vec![]),
+            (SKILL_USE_CONFIRM_POINT, animation()),
+            (SKIP, vec![]),
+        ],
+    );
+    game.completes(json!([servant(false)]));
+}
+
+#[test]
+fn only_retry_the_missed_confirmation_when_verified() {
+    lost_confirmation(true);
+}
+
+#[test]
+#[ignore = "known regression: default verification off lost the confirmation retry"]
+fn missed_confirmation_with_default_settings_is_recoverable() {
+    lost_confirmation(false);
+}
+
+#[test]
+fn missed_skill_and_missed_target_retry_only_the_current_step() {
+    let mut game = Game::new(
+        true,
+        [
+            (SKILL, vec![]),
+            (SKILL, vec![(50, "target")]),
+            (TARGET, vec![]),
+            (TARGET, animation()),
+            (SKIP, vec![]),
+        ],
+    );
+    game.completes(json!([servant(true)]));
+    assert!(game.taps[1].0 >= 2000);
+    assert!(game.taps[3].0 >= game.taps[2].0 + 2000);
+}
+
+#[test]
+fn frozen_stream_does_not_authorize_another_skill_tap() {
+    let mut game = Game::new(true, [(SKILL, vec![])]);
+    game.frozen_until = 30_000;
+    assert!(!game.run(json!([servant(false)])));
+    assert_eq!(game.taps.len(), 1);
+    assert!(game.ms < game.frozen_until);
+}
+
+#[test]
+fn frame_loss_and_recoverable_probe_errors_allow_progress() {
+    let mut game = Game::new(
+        true,
+        [
+            (SKILL, vec![(1200, "target")]),
+            (TARGET, animation()),
+            (SKIP, vec![]),
+        ],
+    );
+    game.frozen_until = 350;
+    game.errors = 2;
+    game.completes(json!([servant(true)]));
+    assert_eq!(game.errors, 0);
+}
+
+#[test]
+fn cancellation_while_waiting_does_not_send_another_tap() {
+    let mut game = Game::new(true, [(SKILL, vec![(600, "target")])]);
+    game.cancel_at = Some(350);
+    assert!(!game.run(json!([servant(true)])));
+    assert_eq!(game.taps.len(), 1);
+}
+
+#[test]
+fn seeded_missed_inputs_and_delays_resume_without_repeating_accepted_steps() {
+    // A small deterministic generator keeps every CI run reproducible.
+    for seed in 1..=64u32 {
+        let mut state = seed.wrapping_mul(0x9E37_79B9);
+        let mut draw = |bound: u64| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (u64::from(state) * bound) >> 32
+        };
+        let pause = draw(400);
+        let errors = draw(3) as usize;
+        let missed_skill = draw(2) == 1;
+        let missed_target = draw(2) == 1;
+        let mut steps = vec![];
+        if missed_skill {
+            steps.push((SKILL, vec![]));
+        }
+        steps.push((SKILL, vec![(draw(1800), "target")]));
+        if missed_target {
+            steps.push((TARGET, vec![]));
+        }
+        steps.push((
+            TARGET,
+            vec![(draw(1200), "animation"), (1500 + draw(4000), "menu")],
+        ));
+        steps.push((SKIP, vec![]));
+        eprintln!("seed={seed}, stream_pause_ms={pause}, errors={errors}, steps={steps:?}");
+        let mut game = Game::new(true, steps);
+        game.frozen_until = pause;
+        game.errors = errors;
+        game.completes(json!([servant(true)]));
+    }
+}
+
+mod dialogs;

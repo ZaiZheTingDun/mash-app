@@ -360,7 +360,17 @@ impl Runner {
         }
     }
 
-    pub(crate) fn wait_for_element_visible(
+    pub(crate) fn wait_for_attack_button(
+        &mut self,
+        screen: &str,
+        timeout: Duration,
+    ) -> AutomationResult<bool> {
+        SkillExecutor { io: self }.wait_for_attack_button(screen, timeout)
+    }
+}
+
+impl<D: SkillDevice> SkillExecutor<'_, D> {
+    pub(super) fn wait_for_element_visible(
         &mut self,
         screen: &str,
         element: &str,
@@ -378,7 +388,7 @@ impl Runner {
         )?)
     }
 
-    pub(crate) fn wait_for_element_hidden(
+    pub(super) fn wait_for_element_hidden(
         &mut self,
         screen: &str,
         element: &str,
@@ -396,7 +406,7 @@ impl Runner {
         )?)
     }
 
-    pub(crate) fn wait_for_element_state(
+    pub(super) fn wait_for_element_state(
         &mut self,
         screen: &str,
         element: &str,
@@ -405,10 +415,10 @@ impl Runner {
         status_text: &str,
         timeout_text: &str,
     ) -> AutomationResult<bool> {
-        let start = std::time::Instant::now();
+        let start = self.io.now();
         let mut tick: u32 = 0;
         loop {
-            if self.is_cancelled() {
+            if self.io.is_cancelled() {
                 return Ok(false);
             }
             let found = self
@@ -420,7 +430,7 @@ impl Runner {
             if found == Some(expected_found) {
                 return Ok(true);
             }
-            if start.elapsed() >= timeout {
+            if self.io.now().duration_since(start) >= timeout {
                 self.emit_warn(screen, timeout_text);
                 return Ok(false);
             }
@@ -428,7 +438,7 @@ impl Runner {
             if tick % 4 == 1 {
                 self.emit_debug(screen, status_text);
             }
-            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
+            self.io.sleep(SKILL_POLL_INTERVAL);
         }
     }
 
@@ -437,18 +447,18 @@ impl Runner {
     /// battle action menu to be visible so a transient match in the
     /// bottom-right corner does not release the runner while overlays are
     /// still unwinding.
-    pub(crate) fn wait_for_attack_button(
+    pub(super) fn wait_for_attack_button(
         &mut self,
         screen: &str,
         timeout: Duration,
     ) -> AutomationResult<bool> {
         #[cfg(dev)]
         let _span = battle_span!(self, "battle.actionable_wait").entered();
-        let start = Instant::now();
+        let start = self.io.now();
         let mut tick: u32 = 0;
         let mut last_visibility = None;
         loop {
-            if self.is_cancelled() {
+            if self.io.is_cancelled() {
                 return Ok(false);
             }
             let frame = self.next_skill_frame(
@@ -478,7 +488,7 @@ impl Runner {
             if frame.is_some_and(|f| f.battle_ready()) {
                 return Ok(true);
             }
-            if start.elapsed() >= timeout {
+            if self.io.now().duration_since(start) >= timeout {
                 self.emit_local_debug(
                     screen,
                     &format!(
@@ -492,7 +502,7 @@ impl Runner {
             if tick % 4 == 1 {
                 self.emit_debug(screen, "等待技能动画结束…");
             }
-            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
+            self.io.sleep(SKILL_POLL_INTERVAL);
         }
     }
 }

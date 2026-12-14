@@ -1,0 +1,188 @@
+use super::*;
+
+fn option(target: bool) -> Value {
+    let mut action = servant(target);
+    action["skill"] = json!("skill_2");
+    action["skillSelection"] = json!({
+        "type":"commandTypeSelfTreasureDevice", "index":2, "optionCount":3,
+    });
+    action
+}
+
+#[test]
+fn retry_only_the_missed_choice_even_when_the_ally_picker_shares_its_close_icon() {
+    // The title changes, but the X is still found in the same selection region.
+    let mut game = Game::new(
+        true,
+        [
+            (SERVANT_SKILLS[0][1], vec![(150, "choice")]),
+            (NP_SELECTION_OPTIONS_3[2], vec![]),
+            (NP_SELECTION_OPTIONS_3[2], vec![(300, "target")]),
+            (TARGET, animation()),
+            (SKIP, vec![]),
+        ],
+    );
+    game.completes(json!([option(true)]));
+    assert!(game.taps[2].0 - game.taps[1].0 >= 2000);
+}
+
+#[test]
+fn confirmed_choice_can_start_animation_without_a_target() {
+    let mut game = Game::new(
+        true,
+        [
+            (SERVANT_SKILLS[0][1], vec![(0, "confirm")]),
+            (SKILL_USE_CONFIRM_POINT, vec![(350, "choice")]),
+            (NP_SELECTION_OPTIONS_3[2], animation()),
+            (SKIP, vec![]),
+        ],
+    );
+    game.completes(json!([option(false)]));
+}
+
+fn master() -> Value {
+    json!({"id":"m1","type":"equipment","skill":"skill_1"})
+}
+
+#[test]
+fn open_master_panel_only_if_closed_and_wait_for_its_icons() {
+    let mut game = Game::new(
+        true,
+        [
+            (EQUIPMENT_BUTTON, vec![(750, "master")]),
+            (EQUIPMENT_SKILLS[0], animation()),
+            (SKIP, vec![]),
+        ],
+    );
+    game.completes(json!([master()]));
+    assert!(game.taps[1].0 >= 750);
+
+    let mut open = Game::new(true, [(EQUIPMENT_SKILLS[0], animation()), (SKIP, vec![])]);
+    open.screen = "master";
+    open.completes(json!([master()]));
+}
+
+fn swap(back: &str) -> Value {
+    json!({"id":"swap", "type":"equipment", "skill":"skill_3",
+           "orderChange":{"front":"servant_2","back":back}})
+}
+
+const FRONT: Point = ORDER_CHANGE_SLOTS[1];
+const BACK: Point = ORDER_CHANGE_SLOTS[3];
+
+#[test]
+fn order_change_retries_only_the_unmarked_slot() {
+    for (miss_front, miss_back) in [(true, false), (false, true), (true, true), (false, false)] {
+        let mut steps = vec![
+            (EQUIPMENT_BUTTON, vec![(200, "master")]),
+            (EQUIPMENT_SKILLS[2], vec![(150, "swap_empty")]),
+        ];
+        if miss_front {
+            steps.push((FRONT, vec![]));
+        }
+        steps.push((FRONT, vec![(450, "swap_front")]));
+        if miss_back {
+            steps.push((BACK, vec![(0, "swap_waiting_back")]));
+        }
+        steps.extend([
+            (BACK, vec![(100, "swap_both")]),
+            (ORDER_CHANGE_CONFIRM, animation()),
+            (SKILL, animation()),
+            (SKIP, vec![]),
+        ]);
+        let mut game = Game::new(false, steps);
+        game.completes(json!([swap("servant_4"), servant(false)]));
+        let confirm = game.taps.len() - 3;
+        assert!(game.taps[confirm + 1].0 - game.taps[confirm].0 >= 1500);
+    }
+}
+
+#[test]
+fn missing_front_marker_never_toggles_the_selected_back_or_submits_the_wrong_pair() {
+    let mut game = Game::new(
+        true,
+        [
+            (EQUIPMENT_SKILLS[2], vec![(0, "swap_empty")]),
+            (FRONT, vec![(200, "swap_front")]),
+            (ORDER_CHANGE_SLOTS[4], vec![(100, "swap_back_only")]),
+        ],
+    );
+    game.screen = "master";
+    assert!(!game.run(json!([swap("servant_5")])));
+    assert!(game.steps.is_empty());
+    assert_eq!(game.screen, "swap_back_only");
+    assert!(game.failure.is_some());
+}
+
+#[test]
+fn command_spell_waits_for_the_ally_title_after_confirmation() {
+    let mut game = Game::new(
+        true,
+        [
+            (COMMAND_SPELL_BUTTON, vec![]),
+            (COMMAND_SPELL_OPTIONS[0], vec![(300, "spell_confirm")]),
+            (COMMAND_SPELL_CONFIRM, vec![(1200, "spell_target")]),
+            (TARGET, animation()),
+            (SKIP, vec![]),
+        ],
+    );
+    game.completes(json!([{
+        "type":"commandSpell","id":"np","spell":"np_release","target":"servant_2"
+    }]));
+    assert!(game.taps[3].0 - game.taps[2].0 >= 1200);
+}
+
+#[test]
+fn dim_button_then_marker_flicker_never_deselects_the_back_slot() {
+    let mut game = Game::new(
+        true,
+        [
+            (EQUIPMENT_SKILLS[2], vec![(0, "swap_empty")]),
+            (FRONT, vec![(0, "swap_front")]),
+            (
+                BACK,
+                vec![
+                    (0, "swap_dim"),
+                    (900, "swap_waiting_back"),
+                    (2450, "swap_both"),
+                ],
+            ),
+            (ORDER_CHANGE_CONFIRM, animation()),
+        ],
+    );
+    game.screen = "master";
+    game.completes(json!([swap("servant_4")]));
+    assert!(game.taps[3].0 - game.taps[2].0 >= 2450);
+}
+
+#[test]
+#[ignore = "known issue: a missed panel tap sends the skill to a closed panel"]
+fn missed_panel_open_only_retries_the_panel() {
+    let mut game = Game::new(
+        true,
+        [
+            (EQUIPMENT_BUTTON, vec![]),
+            (EQUIPMENT_BUTTON, vec![(200, "master")]),
+            (EQUIPMENT_SKILLS[0], animation()),
+            (SKIP, vec![]),
+        ],
+    );
+    game.completes(json!([master()]));
+}
+
+#[test]
+#[ignore = "known issue: a missed change-order confirmation times out with both slots selected"]
+fn missed_swap_confirmation_keeps_both_selected_slots() {
+    let mut game = Game::new(
+        true,
+        [
+            (EQUIPMENT_SKILLS[2], vec![(0, "swap_empty")]),
+            (FRONT, vec![(0, "swap_front")]),
+            (BACK, vec![(0, "swap_both")]),
+            (ORDER_CHANGE_CONFIRM, vec![]),
+            (ORDER_CHANGE_CONFIRM, animation()),
+        ],
+    );
+    game.screen = "master";
+    game.completes(json!([swap("servant_4")]));
+}

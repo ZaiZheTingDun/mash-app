@@ -75,7 +75,7 @@ use std::time::{Duration, Instant};
 #[cfg(dev)]
 macro_rules! battle_span {
     ($runner:expr, $name:literal $(, $($fields:tt)+)?) => {
-        match $runner.battle_trace.parent_span() {
+        match $runner.battle_parent_span() {
             Some(parent) => tracing::info_span!(
                 target: crate::telemetry::BATTLE_TARGET, parent: &parent, $name $(, $($fields)+)?
             ),

@@ -98,7 +98,7 @@ impl OrdinarySkill<'_> {
     }
 }
 
-impl SkillIo for Runner {
+impl<D: SkillDevice> SkillIo for SkillExecutor<'_, D> {
     fn press(&mut self, skill: &OrdinarySkill<'_>, retry: bool) -> AutomationResult<bool> {
         if retry {
             self.emit_warn("Battle", "技能点击未确认生效，重试一次");
@@ -106,7 +106,7 @@ impl SkillIo for Runner {
         if matches!(skill.actor, SkillActor::Master) {
             return self.press_master_skill(skill.button, retry);
         }
-        self.emit_skill_tap_debug("点击从者技能", skill.button);
+        self.io.emit_skill_tap_debug("点击从者技能", skill.button);
         Ok(self.tap_skill_step(skill.button))
     }
     fn confirm(
@@ -138,18 +138,18 @@ impl SkillIo for Runner {
         }
     }
     fn target(&mut self, point: Point) -> bool {
-        self.emit_skill_tap_debug("点击技能目标", point);
+        self.io.emit_skill_tap_debug("点击技能目标", point);
         self.tap_skill_step(point)
     }
     fn wait_activation(&mut self) -> AutomationResult<bool> {
         self.wait_for_skill_activation_start()
     }
     fn finish(&mut self) -> AutomationResult<bool> {
-        if self.is_cancelled() {
+        if self.io.is_cancelled() {
             return Ok(false);
         }
         let _ = self.tap_skip_animation_button("普通技能后跳过");
-        battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
+        self.io.sleep(ACTION_DELAY);
         self.wait_for_attack_button("Battle", SKILL_WAIT_TIMEOUT)
     }
     fn fail(&mut self, label: &str, reason: &str) -> bool {

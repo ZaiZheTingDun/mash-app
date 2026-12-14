@@ -50,7 +50,7 @@ fn choice_state(
     }
 }
 
-impl Runner {
+impl<D: SkillDevice> SkillExecutor<'_, D> {
     pub(super) fn execute_skill_selection(
         &mut self,
         selection: &crate::SkillSelection,
@@ -65,10 +65,10 @@ impl Runner {
             return Ok(None);
         };
         // A game confirmation can close before the options become visible.
-        let start = Instant::now();
+        let start = self.io.now();
         let mut sample = sample;
-        while sample.is_none() && start.elapsed() < SKILL_WAIT_TIMEOUT {
-            if self.is_cancelled() {
+        while sample.is_none() && self.io.now().duration_since(start) < SKILL_WAIT_TIMEOUT {
+            if self.io.is_cancelled() {
                 return Ok(None);
             }
             if let Some(frame) =
@@ -81,7 +81,7 @@ impl Runner {
                 }
             }
             if sample.is_none() {
-                battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
+                self.io.sleep(SKILL_POLL_INTERVAL);
             }
         }
         let Some(sample) = sample else {
@@ -94,13 +94,13 @@ impl Runner {
                 selection.label.as_deref().unwrap_or("未命名选项")
             ),
         );
-        self.emit_skill_tap_debug("点击技能二次选择", point);
+        self.io.emit_skill_tap_debug("点击技能二次选择", point);
         if !self.tap_skill_step(point) {
             return Ok(None);
         }
-        let start = Instant::now();
+        let start = self.io.now();
         let mut retry = StepRetry::default();
-        while !self.is_cancelled() && start.elapsed() < SKILL_WAIT_TIMEOUT {
+        while !self.io.is_cancelled() && self.io.now().duration_since(start) < SKILL_WAIT_TIMEOUT {
             if let Some(frame) = self.next_skill_frame(
                 &[
                     SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
@@ -115,8 +115,8 @@ impl Runner {
                 }
                 if retry.due(
                     state == ChoiceState::Same,
-                    start.elapsed(),
-                    self.config.verify_skill_activation,
+                    self.io.now().duration_since(start),
+                    self.io.verify(),
                 ) {
                     self.emit_warn("Battle", "二次选择框未变化，仅重试当前选项");
                     if !self.tap_skill_step(point) {
@@ -124,7 +124,7 @@ impl Runner {
                     }
                 }
             }
-            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
+            self.io.sleep(SKILL_POLL_INTERVAL);
         }
         Ok(None)
     }

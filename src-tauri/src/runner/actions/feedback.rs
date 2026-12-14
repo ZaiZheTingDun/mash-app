@@ -131,7 +131,7 @@ fn panel_action(frame: Option<&SkillFrame>, retry: bool) -> PanelAction {
     }
 }
 
-impl Runner {
+impl<D: SkillDevice> SkillExecutor<'_, D> {
     pub(super) fn press_master_skill(
         &mut self,
         button: Point,
@@ -145,11 +145,7 @@ impl Runner {
         };
         // Inspect the current panel without consuming a possible late response.
         // On Observe, handle_skill_post_tap can still read that response.
-        let panel = self
-            .sidecar()
-            .probe_skill_frame(query())
-            .recoverable()?
-            .ok();
+        let panel = self.io.probe(query()).recoverable()?.ok();
         match panel_action(panel.as_ref(), retry) {
             PanelAction::Observe => {
                 self.emit_debug("Battle", "御主面板或战斗界面已变化，继续观察技能响应");
@@ -158,13 +154,14 @@ impl Runner {
             PanelAction::Press => {}
             PanelAction::Open => {
                 self.emit("Battle", "打开御主技能面板");
-                self.emit_skill_tap_debug("点击御主技能面板", EQUIPMENT_BUTTON);
+                self.io
+                    .emit_skill_tap_debug("点击御主技能面板", EQUIPMENT_BUTTON);
                 if !self.tap_skill_step(EQUIPMENT_BUTTON) {
                     return Ok(false);
                 }
-                let start = Instant::now();
-                while !self.is_cancelled() {
-                    battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
+                let start = self.io.now();
+                while !self.io.is_cancelled() {
+                    self.io.sleep(ACTION_DELAY);
                     let frame = self.read_skill_frame(query())?;
                     if frame.as_ref().is_some_and(SkillFrame::battle_dialog_open) {
                         return Ok(true);
@@ -172,7 +169,7 @@ impl Runner {
                     if panel_action(frame.as_ref(), retry) == PanelAction::Press {
                         break;
                     }
-                    if start.elapsed() >= SKILL_ACTIVATION_START_TIMEOUT {
+                    if self.io.now().duration_since(start) >= SKILL_ACTIVATION_START_TIMEOUT {
                         if retry && panel_action(frame.as_ref(), true) == PanelAction::Observe {
                             return Ok(true);
                         }
@@ -182,14 +179,14 @@ impl Runner {
                 }
             }
         }
-        self.emit_skill_tap_debug("点击御主技能", button);
+        self.io.emit_skill_tap_debug("点击御主技能", button);
         Ok(self.tap_skill_step(button))
     }
 
     pub(super) fn wait_target_closed(&mut self, point: Point) -> AutomationResult<bool> {
-        let start = Instant::now();
+        let start = self.io.now();
         let mut retry = StepRetry::default();
-        while !self.is_cancelled() && start.elapsed() < SKILL_WAIT_TIMEOUT {
+        while !self.io.is_cancelled() && self.io.now().duration_since(start) < SKILL_WAIT_TIMEOUT {
             let frame = self.next_skill_frame(&[SKILL_TARGET_CLOSE_BUTTON_ELEMENT], false, None)?;
             if let Some(frame) = frame {
                 let visible = frame.visible(SKILL_TARGET_CLOSE_BUTTON_ELEMENT);
@@ -198,8 +195,8 @@ impl Runner {
                 }
                 if retry.due(
                     visible == Some(true),
-                    start.elapsed(),
-                    self.config.verify_skill_activation,
+                    self.io.now().duration_since(start),
+                    self.io.verify(),
                 ) {
                     self.emit_warn("Battle", "目标选择框仍在，仅重试技能目标");
                     if !self.tap_skill_step(point) {
@@ -207,23 +204,20 @@ impl Runner {
                     }
                 }
             }
-            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
+            self.io.sleep(SKILL_POLL_INTERVAL);
         }
         Ok(false)
     }
 
     pub(super) fn tap_skill_step(&mut self, point: Point) -> bool {
-        if self.is_cancelled() {
+        if self.io.is_cancelled() {
             return false;
         }
-        match self
-            .sidecar()
-            .probe_skill_frame(json!({"cursorOnly": true}))
-        {
-            Ok(mark) => self.skill_cursor = mark.frame,
+        match self.io.probe(json!({"cursorOnly": true})) {
+            Ok(mark) => *self.io.cursor() = mark.frame,
             Err(err) => self.emit_local_debug("Battle", &format!("读取技能点击前帧号失败: {err}")),
         }
-        !self.is_cancelled() && self.tap_at("Battle", point)
+        !self.io.is_cancelled() && self.io.tap(point)
     }
 
     pub(in crate::runner) fn next_skill_frame(
@@ -247,7 +241,7 @@ impl Runner {
                 "dialogThreshold": SKILL_USE_DIALOG_THRESHOLD,
                 "confirmRegion": SKILL_USE_CONFIRM_REGION,
             })),
-            "capture": dialog && self.config.auto_capture_skill_use_probe,
+            "capture": dialog && self.io.capture_enabled(),
             "selection": selection.map(|kind| json!({
                 "templateKey": SKILL_SELECTION_CLOSE_BUTTON_TEMPLATE,
                 "region": skill_selection_close_region(kind),
@@ -272,8 +266,8 @@ impl Runner {
         &mut self,
         mut request: serde_json::Value,
     ) -> AutomationResult<Option<SkillFrame>> {
-        request["after"] = json!(self.skill_cursor);
-        let mut snapshot = match self.sidecar().probe_skill_frame(request).recoverable()? {
+        request["after"] = json!(self.io.cursor());
+        let mut snapshot = match self.io.probe(request).recoverable()? {
             Ok(frame) => frame,
             Err(error) => {
                 self.emit_local_debug("Battle", &format!("技能画面探测失败: {error}"));
@@ -283,7 +277,7 @@ impl Runner {
         let Some(cursor) = snapshot.frame.take() else {
             return Ok(None);
         };
-        self.skill_cursor = Some(cursor);
+        *self.io.cursor() = Some(cursor);
         if let Some(probe) = snapshot.dialog.as_ref().filter(|probe| probe.found) {
             self.emit_local_debug(
                 "Battle",
@@ -294,12 +288,7 @@ impl Runner {
             );
         }
         if let Some(jpeg) = snapshot.jpeg_b64.take() {
-            match self.capture_skill_use_probe_frame(&jpeg) {
-                Ok(path) => {
-                    self.emit_local_debug("Battle", &format!("技能确认截图: {}", path.display()))
-                }
-                Err(err) => self.emit_local_debug("Battle", &format!("技能确认截图失败: {err}")),
-            }
+            self.io.save_capture(&jpeg);
         }
         Ok(Some(snapshot))
     }
