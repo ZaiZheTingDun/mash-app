@@ -36,3 +36,33 @@ def test_localized_target_title(cv_session, server, filename, expected, width):
         )
         assert "error" not in match
         assert match["found"] is expected, match
+
+
+@pytest.mark.parametrize("filename,opened", [
+    ("cn_spell_np_confirm.png", True),
+    ("cn_spell_target.png", True),
+    ("cn_skill_use_dialog_confirm.png", True),
+    ("cn_skill_use_dialog_already_used.png", True),
+    ("cn_order_change_confirm.png", True),
+    ("jp_order_change_confirm.png", True),
+    ("select.png", True),
+    ("equipment.png", False),
+    ("cn_action_menu_real_capture.png", False),
+    ("cn_attack_button_six_enemies.png", False),
+])
+def test_battle_modal_while_hud_is_visible(cv_session, filename, opened):
+    load_battle(cv_session, "jp" if filename.startswith("jp_") or filename in ("select.png", "equipment.png") else "cn")
+    img = cv2.imread(str(ACTIONS / filename))
+    for width in (1280, 1920, 2560):
+        frame = cv2.resize(img, (width, width * 9 // 16), interpolation=cv2.INTER_AREA)
+
+        def visible(name):
+            result = _find_element_by_name(
+                cv_session.ocr_service, cv_session.settings, cv_session.store, frame, "Battle", name
+            )
+            assert "error" not in result
+            return result["found"]
+
+        if filename in ("cn_spell_np_confirm.png", "cn_spell_target.png"):
+            assert visible("attack_button") and visible("battle_action_menu")
+        assert visible("battle_dialog_close_button") is opened

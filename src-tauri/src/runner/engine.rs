@@ -494,16 +494,26 @@ impl Runner {
             AttackScreenWaitGate::NotWaiting => {}
         }
 
-        // Check if the attack button is present (our turn to act)
-        let attack_present = battle_step!(
+        // A modal can leave the entire Battle HUD visible. Even the animation
+        // skip tap must wait, and an entry probe must not consume a skill frame.
+        let Ok(frame) = battle_step!(
             self,
             "battle.actionable_probe",
-            self.sidecar()
-                .find_element_by_name(None, BATTLE_SCREEN, ATTACK_BUTTON_ELEMENT)
+            self.sidecar().probe_skill_frame(serde_json::json!({
+                "elements": [ATTACK_BUTTON_ELEMENT, BATTLE_DIALOG_CLOSE_ELEMENT]
+            }))
         )
         .recoverable()?
-        .map(|m| m.found)
-        .unwrap_or(false);
+        else {
+            return Ok(());
+        };
+        if frame.battle_dialog_open() {
+            self.emit("Battle", "等待战斗弹窗关闭…");
+            return Ok(());
+        }
+        let Some(attack_present) = frame.visible(ATTACK_BUTTON_ELEMENT) else {
+            return Ok(());
+        };
 
         if !self.skip_attack_animation_if_due(Screen::Battle, attack_present) {
             return Ok(());

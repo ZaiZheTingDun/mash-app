@@ -25,6 +25,18 @@ impl StepRetry {
     }
 }
 
+impl SkillFrame {
+    pub(in crate::runner) fn battle_dialog_open(&self) -> bool {
+        self.visible(BATTLE_DIALOG_CLOSE_ELEMENT) == Some(true)
+    }
+
+    pub(in crate::runner) fn battle_ready(&self) -> bool {
+        self.visible(ATTACK_BUTTON_ELEMENT) == Some(true)
+            && self.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(true)
+            && !self.battle_dialog_open()
+    }
+}
+
 pub(super) fn possible_late_dialog(frame: &SkillFrame) -> bool {
     frame.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(false)
         && frame.visible(ATTACK_BUTTON_ELEMENT) == Some(true)
@@ -46,10 +58,10 @@ enum PanelAction {
 }
 
 fn panel_action(frame: Option<&SkillFrame>, retry: bool) -> PanelAction {
-    let hud = frame.filter(|f| {
-        f.visible(ATTACK_BUTTON_ELEMENT) == Some(true)
-            && f.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(true)
-    });
+    if frame.is_some_and(SkillFrame::battle_dialog_open) {
+        return PanelAction::Observe;
+    }
+    let hud = frame.filter(|f| f.battle_ready());
     match hud.and_then(|f| f.master_panel) {
         Some(true) => PanelAction::Press,
         Some(false) => PanelAction::Open,
@@ -82,7 +94,7 @@ impl Runner {
         let query = || {
             json!({
                 "masterPanel": true,
-                "elements": [BATTLE_ACTION_MENU_ELEMENT, ATTACK_BUTTON_ELEMENT],
+                "elements": [BATTLE_ACTION_MENU_ELEMENT, ATTACK_BUTTON_ELEMENT, BATTLE_DIALOG_CLOSE_ELEMENT],
             })
         };
         // Inspect the current panel without consuming a possible late response.
@@ -108,6 +120,9 @@ impl Runner {
                 while !self.is_cancelled() {
                     battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
                     let frame = self.read_skill_frame(query())?;
+                    if frame.as_ref().is_some_and(SkillFrame::battle_dialog_open) {
+                        return Ok(true);
+                    }
                     if panel_action(frame.as_ref(), retry) == PanelAction::Press {
                         break;
                     }
@@ -176,6 +191,9 @@ impl Runner {
         let check_picker = matches!(self.server, Server::Cn | Server::Jp)
             && elements.iter().any(|name| PICKER_BUTTONS.contains(name));
         let mut elements = elements.to_vec();
+        if elements.contains(&BATTLE_ACTION_MENU_ELEMENT) {
+            elements.push(BATTLE_DIALOG_CLOSE_ELEMENT);
+        }
         if check_picker {
             elements.push(TARGET_PICKER_TITLE_ELEMENT);
         }
@@ -247,8 +265,7 @@ impl SkillPostTapExpectation {
     }
 
     pub(super) fn unchanged(self, frame: &SkillFrame) -> bool {
-        frame.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(true)
-            && frame.visible(ATTACK_BUTTON_ELEMENT) == Some(true)
+        frame.battle_ready()
             && frame.visible(SKILL_TARGET_CLOSE_BUTTON_ELEMENT) == Some(false)
             && frame.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(false)
             && frame
@@ -260,7 +277,10 @@ impl SkillPostTapExpectation {
 
     pub(super) fn reached(self, frame: &SkillFrame) -> bool {
         match self {
-            Self::ActivationStart => frame.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(false),
+            Self::ActivationStart => {
+                !frame.battle_dialog_open()
+                    && frame.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(false)
+            }
             Self::TargetPicker => frame.visible(SKILL_TARGET_CLOSE_BUTTON_ELEMENT) == Some(true),
             Self::OrderChange => frame.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(true),
             Self::SelectionDialog(_) => frame.selection == Some(true),
@@ -271,6 +291,35 @@ impl SkillPostTapExpectation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_controls_cannot_release_battle_or_retry_input_through_a_dialog() {
+        let mut frame: SkillFrame = serde_json::from_value(json!({
+            "elements": {"attack_button": true, "battle_action_menu": true, "battle_dialog_close_button": true,
+                         "skill_target_close_button": false, "order_change_close_button": false},
+            "dialog": {"found":false,"score":0.0,"meanLuma":0.0},
+            "masterPanel": true
+        })).unwrap();
+        assert!(frame.battle_dialog_open());
+        assert!(!frame.battle_ready());
+        assert!(!SkillPostTapExpectation::ActivationStart.unchanged(&frame));
+        assert_eq!(panel_action(Some(&frame), true), PanelAction::Observe);
+        frame
+            .elements
+            .insert(BATTLE_ACTION_MENU_ELEMENT.into(), false);
+        assert!(!SkillPostTapExpectation::ActivationStart.reached(&frame));
+        frame
+            .elements
+            .insert(BATTLE_DIALOG_CLOSE_ELEMENT.into(), false);
+        assert!(!frame.battle_ready());
+        frame
+            .elements
+            .insert(BATTLE_ACTION_MENU_ELEMENT.into(), true);
+        assert!(frame.battle_ready());
+        assert_eq!(panel_action(Some(&frame), false), PanelAction::Press);
+        frame.elements.remove(BATTLE_DIALOG_CLOSE_ELEMENT);
+        assert!(frame.battle_ready());
+    }
 
     #[test]
     fn skill_and_spell_pickers_need_matching_title_and_close_button() {

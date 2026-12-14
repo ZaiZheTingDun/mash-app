@@ -341,6 +341,16 @@
               },
               "threshold": 0.7
             },
+            "battle_dialog_close_button": {
+              "template": "shared/battle/battle_close_button",
+              "region": {
+                "x": 0.81,
+                "y": 0.123,
+                "w": 0.19,
+                "h": 0.193
+              },
+              "threshold": 0.8
+            },
             "skill_target_close_button": {
               "template": "shared/battle/battle_close_button",
               "region": {

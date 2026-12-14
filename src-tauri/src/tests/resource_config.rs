@@ -130,6 +130,13 @@ fn shared_cv_defines_battle_close_button_elements() {
     let elements = &config["screens"]["Battle"]["variants"]["main"]["elements"];
 
     assert_battle_close_button_element(
+        &elements["battle_dialog_close_button"],
+        0.81,
+        0.123,
+        0.19,
+        0.193,
+    );
+    assert_battle_close_button_element(
         &elements["skill_target_close_button"],
         0.822,
         0.161,

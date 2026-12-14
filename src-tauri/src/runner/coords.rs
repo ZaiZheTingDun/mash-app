@@ -76,10 +76,10 @@ pub(crate) const SKILL_USE_CONFIRM_POINT: Point = Point::new(
     SKILL_USE_CONFIRM_REGION.y + SKILL_USE_CONFIRM_REGION.h / 2.0,
 );
 
-pub(crate) const BATTLE_SCREEN: &str = "Battle";
 pub(crate) const SUPPORT_SELECT_SCREEN: &str = "SupportSelect";
 pub(crate) const ATTACK_BUTTON_ELEMENT: &str = "attack_button";
 pub(crate) const BATTLE_ACTION_MENU_ELEMENT: &str = "battle_action_menu";
+pub(crate) const BATTLE_DIALOG_CLOSE_ELEMENT: &str = "battle_dialog_close_button";
 pub(crate) const TARGET_PICKER_TITLE_ELEMENT: &str = "target_picker_title";
 pub(crate) const SKILL_TARGET_CLOSE_BUTTON_ELEMENT: &str = "skill_target_close_button";
 pub(crate) const COMMAND_SPELL_CLOSE_BUTTON_ELEMENT: &str = "command_spell_close_button";

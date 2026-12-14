@@ -413,6 +413,9 @@ impl Runner {
             }
             let found = self
                 .next_skill_frame(&[element], false, None, None)?
+                .filter(|frame| {
+                    element != BATTLE_ACTION_MENU_ELEMENT || !frame.battle_dialog_open()
+                })
                 .and_then(|frame| frame.visible(element));
             if found == Some(expected_found) {
                 return Ok(true);
@@ -443,7 +446,7 @@ impl Runner {
         let _span = battle_span!(self, "battle.actionable_wait").entered();
         let start = Instant::now();
         let mut tick: u32 = 0;
-        let mut last_visibility: Option<(bool, bool)> = None;
+        let mut last_visibility = None;
         loop {
             if self.is_cancelled() {
                 return Ok(false);
@@ -462,24 +465,25 @@ impl Runner {
                 .as_ref()
                 .and_then(|f| f.visible(BATTLE_ACTION_MENU_ELEMENT))
                 == Some(true);
-            let visibility = (attack_visible, menu_visible);
+            let dialog_open = frame.as_ref().is_some_and(|f| f.battle_dialog_open());
+            let visibility = (attack_visible, menu_visible, dialog_open);
             if last_visibility != Some(visibility) {
                 self.emit_local_debug(
                     screen,
                     &format!(
-                        "battle_ready_probe attack_visible={attack_visible} menu_visible={menu_visible}"
+                        "battle_ready_probe attack_visible={attack_visible} menu_visible={menu_visible} dialog_open={dialog_open}"
                     ),
                 );
                 last_visibility = Some(visibility);
             }
-            if attack_visible && menu_visible {
+            if frame.is_some_and(|f| f.battle_ready()) {
                 return Ok(true);
             }
             if start.elapsed() >= timeout {
                 self.emit_local_debug(
                     screen,
                     &format!(
-                        "battle_ready_probe timeout attack_visible={attack_visible} menu_visible={menu_visible}"
+                        "battle_ready_probe timeout attack_visible={attack_visible} menu_visible={menu_visible} dialog_open={dialog_open}"
                     ),
                 );
                 self.emit_warn(screen, "等待攻击按钮超时");
