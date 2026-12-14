@@ -4,7 +4,9 @@ import base64
 
 import cv2
 
-from mash_cv.battle.probes import _probe_order_change_selection, _probe_skill_use_dialog
+from mash_cv.battle.probes import (
+    _master_panel_open, _probe_order_change_selection, _probe_skill_use_dialog, _selection_sample,
+)
 from mash_cv.core.geometry import DEFAULT_REGION
 from mash_cv.core.session import CvSession
 from mash_cv.detection.elements import _find_element, _find_element_by_name
@@ -46,10 +48,14 @@ def probe_skill_frame(session: CvSession, cmd: dict) -> dict:
             ok, jpeg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
             if ok:
                 result["jpegB64"] = base64.b64encode(jpeg).decode("ascii")
+    if cmd.get("masterPanel"):
+        result["masterPanel"] = _master_panel_open(img)
     if selection := cmd.get("selection"):
         match = _find_element(session.store, img, selection["templateKey"], selection["region"], 0.8)
         if not match.get("error"):
             result["selection"] = match["found"]
+            if match["found"]:
+                result["selectionSample"] = _selection_sample(img)
     if slot := cmd.get("slot"):
         marker = _probe_order_change_selection(img, slot["x"], slot["y"])
         if marker["ok"]:

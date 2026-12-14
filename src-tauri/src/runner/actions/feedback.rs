@@ -25,7 +25,91 @@ impl StepRetry {
     }
 }
 
+pub(super) fn possible_late_dialog(frame: &SkillFrame) -> bool {
+    frame.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(false)
+        && frame.visible(ATTACK_BUTTON_ELEMENT) == Some(true)
+        && frame.dialog.as_ref().is_some_and(|d| !d.found)
+}
+
+pub(super) fn slot_state(frame: &SkillFrame) -> Option<bool> {
+    if frame.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) != Some(true) {
+        return None;
+    }
+    frame.slot.as_ref().map(|marker| marker.selected)
+}
+
+#[derive(Debug, PartialEq)]
+enum PanelAction {
+    Open,
+    Press,
+    Observe,
+}
+
+fn panel_action(frame: Option<&SkillFrame>, retry: bool) -> PanelAction {
+    let hud = frame.filter(|f| {
+        f.visible(ATTACK_BUTTON_ELEMENT) == Some(true)
+            && f.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(true)
+    });
+    match hud.and_then(|f| f.master_panel) {
+        Some(true) => PanelAction::Press,
+        Some(false) => PanelAction::Open,
+        None if retry => PanelAction::Observe,
+        None => PanelAction::Open,
+    }
+}
+
 impl Runner {
+    pub(super) fn press_master_skill(
+        &mut self,
+        button: Point,
+        retry: bool,
+    ) -> AutomationResult<bool> {
+        let query = || {
+            json!({
+                "masterPanel": true,
+                "elements": [BATTLE_ACTION_MENU_ELEMENT, ATTACK_BUTTON_ELEMENT],
+            })
+        };
+        // Inspect the current panel without consuming a possible late response.
+        // On Observe, handle_skill_post_tap can still read that response.
+        let panel = self
+            .sidecar()
+            .probe_skill_frame(query())
+            .recoverable()?
+            .ok();
+        match panel_action(panel.as_ref(), retry) {
+            PanelAction::Observe => {
+                self.emit_debug("Battle", "御主面板或战斗界面已变化，继续观察技能响应");
+                return Ok(true);
+            }
+            PanelAction::Press => {}
+            PanelAction::Open => {
+                self.emit("Battle", "打开御主技能面板");
+                self.emit_skill_tap_debug("点击御主技能面板", EQUIPMENT_BUTTON);
+                if !self.tap_skill_step(EQUIPMENT_BUTTON) {
+                    return Ok(false);
+                }
+                let start = Instant::now();
+                while !self.is_cancelled() {
+                    battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
+                    let frame = self.read_skill_frame(query())?;
+                    if panel_action(frame.as_ref(), retry) == PanelAction::Press {
+                        break;
+                    }
+                    if start.elapsed() >= SKILL_ACTIVATION_START_TIMEOUT {
+                        if retry && panel_action(frame.as_ref(), true) == PanelAction::Observe {
+                            return Ok(true);
+                        }
+                        self.emit_debug("Battle", "未确认御主面板展开，继续通过技能响应判断");
+                        break;
+                    }
+                }
+            }
+        }
+        self.emit_skill_tap_debug("点击御主技能", button);
+        Ok(self.tap_skill_step(button))
+    }
+
     pub(super) fn wait_target_closed(&mut self, point: Point) -> AutomationResult<bool> {
         let start = Instant::now();
         let mut retry = StepRetry::default();
@@ -75,7 +159,6 @@ impl Runner {
         slot: Option<Point>,
     ) -> AutomationResult<Option<SkillFrame>> {
         let request = json!({
-            "after": self.skill_cursor,
             "elements": elements,
             "dialog": dialog.then(|| json!({
                 "templateKey": SKILL_USE_DIALOG_TEMPLATE,
@@ -90,6 +173,14 @@ impl Runner {
             })),
             "slot": slot,
         });
+        self.read_skill_frame(request)
+    }
+
+    fn read_skill_frame(
+        &mut self,
+        mut request: serde_json::Value,
+    ) -> AutomationResult<Option<SkillFrame>> {
+        request["after"] = json!(self.skill_cursor);
         let mut snapshot = match self.sidecar().probe_skill_frame(request).recoverable()? {
             Ok(frame) => frame,
             Err(error) => {
@@ -155,6 +246,48 @@ impl SkillPostTapExpectation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fading_menu_checks_for_a_late_dialog_without_requiring_another_hidden_menu() {
+        let mut frame: SkillFrame = serde_json::from_value(json!({
+            "elements":{"battle_action_menu":false, "attack_button":true},
+            "dialog":{"found":false, "score":0.0, "meanLuma":0.0}
+        }))
+        .unwrap();
+        assert!(possible_late_dialog(&frame));
+        assert!(SkillPostTapExpectation::ActivationStart.reached(&frame));
+        frame.dialog.as_mut().unwrap().found = true;
+        assert!(!possible_late_dialog(&frame));
+        frame.dialog.as_mut().unwrap().found = false;
+        frame.elements.insert(ATTACK_BUTTON_ELEMENT.into(), false);
+        assert!(!possible_late_dialog(&frame));
+    }
+
+    #[test]
+    fn panel_and_slot_require_the_matching_screen() {
+        let mut frame: SkillFrame = serde_json::from_value(json!({
+            "masterPanel":true, "slot":{"selected":false, "brightCount":0, "sampleLumas":[12.0]},
+            "elements":{"battle_action_menu":true}
+        }))
+        .unwrap();
+        assert_eq!(panel_action(Some(&frame), true), PanelAction::Observe);
+        frame.elements.insert(ATTACK_BUTTON_ELEMENT.into(), true);
+        assert_eq!(panel_action(Some(&frame), true), PanelAction::Press);
+        assert_eq!(panel_action(Some(&frame), false), PanelAction::Press);
+        frame.master_panel = Some(false);
+        assert_eq!(panel_action(Some(&frame), true), PanelAction::Open);
+        frame.master_panel = None;
+        assert_eq!(panel_action(Some(&frame), true), PanelAction::Observe);
+        assert_eq!(slot_state(&frame), None);
+        frame
+            .elements
+            .insert(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT.into(), true);
+        assert_eq!(slot_state(&frame), Some(false));
+        frame.slot.as_mut().unwrap().selected = true;
+        assert_eq!(slot_state(&frame), Some(true));
+        frame.slot = None;
+        assert_eq!(slot_state(&frame), None);
+    }
 
     #[test]
     fn only_a_persistent_positive_observation_can_retry_once() {

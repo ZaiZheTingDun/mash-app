@@ -6,12 +6,12 @@ struct Replay {
 }
 
 impl SkillIo for Replay {
-    fn press(&mut self, _: &OrdinarySkill<'_>, retry: bool) -> bool {
+    fn press(&mut self, _: &OrdinarySkill<'_>, retry: bool) -> AutomationResult<bool> {
         if retry {
             self.events.push("retry");
         }
         self.events.push("skill");
-        self.case != "cancel"
+        Ok(self.case != "cancel")
     }
     fn confirm(
         &mut self,
@@ -27,6 +27,7 @@ impl SkillIo for Replay {
         }
         Ok(match self.case {
             "used" => Some(SkillPostTapOutcome::AlreadyUsed),
+            "option_target" | "option_stuck" => Some(SkillPostTapOutcome::OptionsReady([100; 32])),
             "cancel_confirm" | "frozen" => None,
             "unconfirmed" => Some(SkillPostTapOutcome::Unchanged),
             "lost" if !self.events.contains(&"retry") => Some(SkillPostTapOutcome::Unchanged),
@@ -35,9 +36,22 @@ impl SkillIo for Replay {
             _ => Some(SkillPostTapOutcome::Confirmed),
         })
     }
-    fn choose(&mut self, _: &crate::SkillSelection, _: &str) -> bool {
+    fn choose(
+        &mut self,
+        _: &crate::SkillSelection,
+        _: Option<[u8; 32]>,
+        _: bool,
+    ) -> AutomationResult<Option<SkillPostTapExpectation>> {
         self.events.push("option");
-        true
+        if self.case == "option_target" {
+            return Ok(Some(SkillPostTapExpectation::TargetPicker));
+        }
+        if self.case == "option_stuck" {
+            return Ok(None);
+        }
+        Ok(Some(SkillPostTapExpectation::SelectionDialog(
+            SelectionDialogKind::AddInfo,
+        )))
     }
     fn wait_target(&mut self, clicked: Option<Point>) -> AutomationResult<bool> {
         if clicked.is_none() {
@@ -84,10 +98,16 @@ fn replay(actor: SkillActor, case: &'static str, verify: bool, ok: bool, expecte
         button: Point::new(0.1, 0.2),
         target: matches!(
             case,
-            "cancel_target" | "late" | "stuck" | "option" | "direct_target"
+            "cancel_target"
+                | "late"
+                | "stuck"
+                | "option"
+                | "direct_target"
+                | "option_target"
+                | "option_stuck"
         )
         .then_some(Point::new(0.5, 0.3)),
-        selection: (case == "option").then_some(&selection),
+        selection: case.starts_with("option").then_some(&selection),
     };
     assert_eq!(skill.play(&mut io, verify).unwrap(), ok, "{case}");
     assert_eq!(io.events.join(" "), expected, "{case}");
@@ -159,6 +179,20 @@ fn ordinary_skills_only_retry_before_confirming_a_target() {
 
 #[test]
 fn servant_option_precedes_target_and_skip_waits_for_closure() {
+    replay(
+        SkillActor::Servant,
+        "option_stuck",
+        true,
+        false,
+        "skill confirm option fail",
+    );
+    replay(
+        SkillActor::Servant,
+        "option_target",
+        true,
+        true,
+        "skill confirm option target hidden skip attack",
+    );
     for verify in [false, true] {
         replay(
             SkillActor::Servant,

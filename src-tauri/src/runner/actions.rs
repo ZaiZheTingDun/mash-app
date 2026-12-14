@@ -17,6 +17,7 @@ pub(crate) enum SkillUseDialogState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SkillPostTapOutcome {
     Unchanged,
+    OptionsReady([u8; 32]),
     Confirmed,
     AlreadyUsed,
     Observed(SkillPostTapExpectation),
@@ -105,13 +106,6 @@ impl Runner {
                     let action_label =
                         equipment_skill_failure_label(skill_index, order_change.is_some());
 
-                    self.emit("Battle", "打开御主技能面板");
-                    self.emit_skill_tap_debug("点击御主技能面板", EQUIPMENT_BUTTON);
-                    if !self.tap_at("Battle", EQUIPMENT_BUTTON) {
-                        return Ok(self.fail_skill_execution(&action_label, "打开御主技能面板失败"));
-                    }
-                    battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
-
                     self.emit_action(
                         "御主技能",
                         ActionLogMeta::EquipmentSkill {
@@ -120,26 +114,29 @@ impl Runner {
                         },
                     );
                     if let Some(change) = order_change {
-                        self.emit_skill_tap_debug("点击御主技能", pos);
-                        if !self.tap_skill_step(pos) {
-                            return Ok(self.fail_skill_execution(&action_label, "点击御主技能失败"));
-                        }
-                        let Some(outcome) = self.handle_skill_post_tap(
-                            &action_label,
-                            SkillPostTapExpectation::OrderChange,
-                        )?
-                        else {
-                            return Ok(self.fail_skill_execution(
+                        let mut retry = false;
+                        let outcome = loop {
+                            if !self.press_master_skill(pos, retry)? {
+                                return Ok(
+                                    self.fail_skill_execution(&action_label, "点击御主技能失败")
+                                );
+                            }
+                            match self.handle_skill_post_tap(
                                 &action_label,
-                                SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
-                            ));
+                                SkillPostTapExpectation::OrderChange,
+                            )? {
+                                Some(SkillPostTapOutcome::Unchanged) if !retry => {
+                                    retry = true;
+                                }
+                                None | Some(SkillPostTapOutcome::Unchanged) => {
+                                    return Ok(self.fail_skill_execution(
+                                        &action_label,
+                                        SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
+                                    ))
+                                }
+                                Some(outcome) => break outcome,
+                            }
                         };
-                        if outcome == SkillPostTapOutcome::Unchanged {
-                            return Ok(self.fail_skill_execution(
-                                &action_label,
-                                SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
-                            ));
-                        }
                         if matches!(outcome, SkillPostTapOutcome::AlreadyUsed) {
                             continue;
                         }
@@ -311,7 +308,7 @@ impl Runner {
             if self.is_cancelled() {
                 return Ok(None);
             }
-            let frame = self.next_skill_frame(
+            let mut frame = self.next_skill_frame(
                 &[
                     BATTLE_ACTION_MENU_ELEMENT,
                     ATTACK_BUTTON_ELEMENT,
@@ -322,6 +319,22 @@ impl Runner {
                 expectation.selection(),
                 None,
             )?;
+            if self.is_cancelled() {
+                return Ok(None);
+            }
+            // The menu can fade before the confirmation dialog becomes legible.
+            // Retain the observed activation unless a late dialog supersedes it.
+            if !confirming
+                && expectation == SkillPostTapExpectation::ActivationStart
+                && frame.as_ref().is_some_and(feedback::possible_late_dialog)
+            {
+                battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
+                if let Some(late) = self.next_skill_frame(&[], true, None, None)? {
+                    if late.dialog.as_ref().is_some_and(|d| d.found) {
+                        frame = Some(late);
+                    }
+                }
+            }
             if self.is_cancelled() {
                 return Ok(None);
             }
@@ -361,7 +374,10 @@ impl Runner {
                         }
                     }
                     None if expectation.reached(&frame) => {
-                        return Ok(Some(SkillPostTapOutcome::Observed(expectation)))
+                        if let Some(sample) = frame.selection_sample {
+                            return Ok(Some(SkillPostTapOutcome::OptionsReady(sample)));
+                        }
+                        return Ok(Some(SkillPostTapOutcome::Observed(expectation)));
                     }
                     None if confirming => {
                         if frame.dialog.is_some() {
@@ -480,58 +496,42 @@ impl Runner {
         probe_pos: Point,
     ) -> AutomationResult<bool> {
         let start = Instant::now();
-        loop {
-            if self.is_cancelled() {
-                return Ok(false);
-            }
-            self.emit_skill_tap_debug("点击换人槽位", tap_pos);
-            if !self.tap_at("Battle", tap_pos) {
-                return Ok(false);
-            }
-            battle_step!(
-                self,
-                "battle.poll_wait",
-                thread::sleep(ORDER_CHANGE_SELECTION_CONFIRM_DELAY)
-            );
-
-            let server = self.server;
-            match self
-                .sidecar()
-                .probe_order_change_selection(None, probe_pos.x, probe_pos.y, server)
-                .recoverable()?
-            {
-                Ok(probe) => {
-                    self.emit_local_debug(
+        let mut retry = StepRetry::default();
+        self.emit_skill_tap_debug("点击换人槽位", tap_pos);
+        if !self.tap_skill_step(tap_pos) {
+            return Ok(false);
+        }
+        battle_step!(
+            self,
+            "battle.poll_wait",
+            thread::sleep(ORDER_CHANGE_SELECTION_CONFIRM_DELAY)
+        );
+        while !self.is_cancelled() && start.elapsed() < ORDER_CHANGE_SELECTION_TIMEOUT {
+            let frame = self.next_skill_frame(
+                &[ORDER_CHANGE_CLOSE_BUTTON_ELEMENT],
+                false,
+                None,
+                Some(probe_pos),
+            )?;
+            if let Some(frame) = frame {
+                let selected = feedback::slot_state(&frame);
+                if selected == Some(true) {
+                    return Ok(true);
+                }
+                if retry.due(selected == Some(false), start.elapsed(), true) {
+                    self.emit_warn(
                         "Battle",
-                        &format!(
-                            "Order Change {line}选择 probe: selected={}, brightCount={}, sampleLumas={:?}",
-                            probe.selected, probe.bright_count, probe.sample_lumas
-                        ),
+                        &format!("Order Change {line}连续未选中，仅补点当前槽位"),
                     );
-                    if probe.selected {
-                        return Ok(true);
+                    if !self.tap_skill_step(tap_pos) {
+                        return Ok(false);
                     }
                 }
-                Err(err) => {
-                    self.emit_local_debug(
-                        "Battle",
-                        &format!("Order Change {line}选择 probe 失败: {err}"),
-                    );
-                }
             }
-
-            if start.elapsed() >= ORDER_CHANGE_SELECTION_TIMEOUT {
-                self.emit_warn(
-                    "Battle",
-                    &format!("Order Change {line}选择未确认，已超过确认时间"),
-                );
-                return Ok(false);
-            }
-            self.emit_warn(
-                "Battle",
-                &format!("Order Change {line}选择未确认，重新点击"),
-            );
+            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
         }
+        self.emit_warn("Battle", &format!("Order Change {line}选择未确认"));
+        Ok(false)
     }
 
     /// Tap the in-game "skip animation" button so the cut-in / buff
@@ -612,33 +612,10 @@ impl Runner {
         self.skip_after_skill()?;
         Ok(())
     }
-
-    fn execute_skill_selection(
-        &mut self,
-        selection: &crate::SkillSelection,
-        action_label: &str,
-    ) -> bool {
-        let Some(point) = skill_selection_option_position(selection) else {
-            return self
-                .fail_skill_execution(action_label, "技能二次选择配置无效或暂不支持该选项数量");
-        };
-        self.emit(
-            "Battle",
-            &format!(
-                "选择技能选项: {}",
-                selection.label.as_deref().unwrap_or("未命名选项")
-            ),
-        );
-        self.emit_skill_tap_debug("点击技能二次选择", point);
-        if !self.tap_skill_step(point) {
-            return self.fail_skill_execution(action_label, "点击技能二次选择失败");
-        }
-        battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
-        true
-    }
 }
 
 mod feedback;
+mod selection;
 use feedback::StepRetry;
 mod ordinary;
 use ordinary::{OrdinarySkill, SkillActor};

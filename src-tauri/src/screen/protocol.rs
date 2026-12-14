@@ -25,7 +25,6 @@ pub(super) enum SidecarCommand {
     LoadTemplates,
     OcrRegion,
     Ping,
-    ProbeOrderChangeSelection,
     ProbeSkillFrame,
     Quit,
     ReadBattleScene,

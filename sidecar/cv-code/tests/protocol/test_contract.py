@@ -207,3 +207,23 @@ def test_skill_frame_waits_for_new_pixels_and_handles_stream_restart(cv_session,
         assert result["frame"] == cursor
         assert result["elements"] == {"battle_action_menu": False, "attack_button": True}
     assert len(reads) == 4 and all(image is pixels for image in reads)
+
+
+def test_skill_frame_reports_panel_selection_and_order_change_cues():
+    from ..paths import SCREENSHOTS, SERVERS
+
+    shared = SERVERS / "shared"
+    folder = SCREENSHOTS / "battle/actions"
+    _, _, panel, target, order = exchange(
+        {"cmd": "load_config", "path": str(shared / "cv.json")},
+        {"cmd": "load_templates", "dir": str(shared / "templates"), "keyPrefix": "shared"},
+        {"cmd": "probe_skill_frame", "masterPanel": True, "imagePath": str(folder / "equipment.png")},
+        {"cmd": "probe_skill_frame", "imagePath": str(folder / "select.png"),
+         "selection": {"templateKey": "shared/battle/battle_close_button",
+                       "region": {"x": .822, "y": .161, "w": .074, "h": .1}}},
+        {"cmd": "probe_skill_frame", "imagePath": str(folder / "jp_order_change_confirm.png"),
+         "elements": ["order_change_close_button"], "slot": {"x": .264, "y": 368 / 1440}},
+    )
+    assert panel["masterPanel"] is True
+    assert target["selection"] is True and len(target["selectionSample"]) == 32
+    assert order["elements"]["order_change_close_button"] is True and order["slot"]["selected"] is True

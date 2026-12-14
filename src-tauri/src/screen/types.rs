@@ -246,6 +246,8 @@ pub(crate) struct SkillFrame {
     pub elements: std::collections::HashMap<String, bool>,
     pub dialog: Option<SkillUseDialogProbe>,
     pub selection: Option<bool>,
+    pub selection_sample: Option<[u8; 32]>,
+    pub master_panel: Option<bool>,
     pub slot: Option<OrderChangeSelectionProbe>,
     pub jpeg_b64: Option<String>,
 }

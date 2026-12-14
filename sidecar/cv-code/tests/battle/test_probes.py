@@ -96,3 +96,27 @@ def test_jp_actionable_battle_hud_respects_overlays(cv_session, filename, attack
         )["found"]
         is target
     )
+
+
+@pytest.mark.parametrize("width", (1280, 1600, 1920, 2560))
+@pytest.mark.parametrize("filename,opened", [
+    ("equipment.png", True),
+    ("cn_action_menu_real_capture.png", False),
+    ("cn_attack_button_six_enemies.png", False),
+    ("cn_attack_button_alt_layout.png", False),
+])
+def test_master_panel_uses_all_three_button_frames(width, filename, opened):
+    image = cv2.imread(str(SCREENSHOTS / "battle/actions" / filename))
+    image = cv2.resize(image, (width, round(width * 9 / 16)), interpolation=cv2.INTER_AREA)
+    assert cv_probes._master_panel_open(image) is opened
+
+
+def test_selection_sample_separates_a_changed_dialog_from_compression():
+    folder = SCREENSHOTS / "battle/actions"
+    original = cv2.imread(str(folder / "cn_skill_use_dialog_confirm.png"))
+    target = cv2.imread(str(folder / "select.png"))
+    compressed = cv2.imdecode(cv2.imencode(".jpg", original)[1], cv2.IMREAD_COLOR)
+    sample = cv_probes._selection_sample(original)
+    assert len(sample) == 32
+    assert sum(abs(a - b) for a, b in zip(sample, cv_probes._selection_sample(compressed))) < 8 * 32
+    assert sum(abs(a - b) for a, b in zip(sample, cv_probes._selection_sample(target))) > 20 * 32

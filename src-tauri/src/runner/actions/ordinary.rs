@@ -17,13 +17,18 @@ pub(super) struct OrdinarySkill<'a> {
 }
 
 pub(super) trait SkillIo {
-    fn press(&mut self, skill: &OrdinarySkill<'_>, retry: bool) -> bool;
+    fn press(&mut self, skill: &OrdinarySkill<'_>, retry: bool) -> AutomationResult<bool>;
     fn confirm(
         &mut self,
         label: &str,
         expected: SkillPostTapExpectation,
     ) -> AutomationResult<Option<SkillPostTapOutcome>>;
-    fn choose(&mut self, selection: &crate::SkillSelection, label: &str) -> bool;
+    fn choose(
+        &mut self,
+        selection: &crate::SkillSelection,
+        sample: Option<[u8; 32]>,
+        targeted: bool,
+    ) -> AutomationResult<Option<SkillPostTapExpectation>>;
     fn wait_target(&mut self, clicked: Option<Point>) -> AutomationResult<bool>;
     fn target(&mut self, point: Point) -> bool;
     fn wait_activation(&mut self) -> AutomationResult<bool>;
@@ -36,7 +41,7 @@ impl OrdinarySkill<'_> {
         let expected = skill_post_tap_expectation(self.selection, self.target, false);
         let mut retry = false;
         loop {
-            if !io.press(self, retry) {
+            if !io.press(self, retry)? {
                 let reason = match self.actor {
                     SkillActor::Servant => "点击技能按钮失败",
                     SkillActor::Master => "点击御主技能失败",
@@ -45,18 +50,24 @@ impl OrdinarySkill<'_> {
             }
             let can_retry = verify && !retry;
             retry = true;
-            let observed = match io.confirm(self.label, expected)? {
+            let outcome = io.confirm(self.label, expected)?;
+            let mut observed = match outcome {
                 Some(SkillPostTapOutcome::Unchanged) if can_retry => continue,
                 None | Some(SkillPostTapOutcome::Unchanged) => {
                     return Ok(io.fail(self.label, SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE))
                 }
                 Some(SkillPostTapOutcome::AlreadyUsed) => return Ok(true),
-                Some(SkillPostTapOutcome::Confirmed) => None,
+                Some(SkillPostTapOutcome::Confirmed | SkillPostTapOutcome::OptionsReady(_)) => None,
                 Some(SkillPostTapOutcome::Observed(stage)) => Some(stage),
             };
             if let Some(option) = self.selection {
-                if !io.choose(option, self.label) {
-                    return Ok(false);
+                let sample = match outcome {
+                    Some(SkillPostTapOutcome::OptionsReady(sample)) => Some(sample),
+                    _ => None,
+                };
+                observed = io.choose(option, sample, self.target.is_some())?;
+                if observed.is_none() {
+                    return Ok(io.fail(self.label, "技能二次选择未确认"));
                 }
             }
             if let Some(point) = self.target {
@@ -88,19 +99,15 @@ impl OrdinarySkill<'_> {
 }
 
 impl SkillIo for Runner {
-    fn press(&mut self, skill: &OrdinarySkill<'_>, retry: bool) -> bool {
+    fn press(&mut self, skill: &OrdinarySkill<'_>, retry: bool) -> AutomationResult<bool> {
         if retry {
             self.emit_warn("Battle", "技能点击未确认生效，重试一次");
         }
-        let label = match skill.actor {
-            SkillActor::Servant => "点击从者技能",
-            SkillActor::Master => "点击御主技能",
-        };
-        self.emit_skill_tap_debug(label, skill.button);
-        if !self.tap_skill_step(skill.button) {
-            return false;
+        if matches!(skill.actor, SkillActor::Master) {
+            return self.press_master_skill(skill.button, retry);
         }
-        true
+        self.emit_skill_tap_debug("点击从者技能", skill.button);
+        Ok(self.tap_skill_step(skill.button))
     }
     fn confirm(
         &mut self,
@@ -109,8 +116,13 @@ impl SkillIo for Runner {
     ) -> AutomationResult<Option<SkillPostTapOutcome>> {
         self.handle_skill_post_tap(label, expected)
     }
-    fn choose(&mut self, selection: &crate::SkillSelection, label: &str) -> bool {
-        self.execute_skill_selection(selection, label)
+    fn choose(
+        &mut self,
+        selection: &crate::SkillSelection,
+        sample: Option<[u8; 32]>,
+        targeted: bool,
+    ) -> AutomationResult<Option<SkillPostTapExpectation>> {
+        self.execute_skill_selection(selection, sample, targeted)
     }
     fn wait_target(&mut self, clicked: Option<Point>) -> AutomationResult<bool> {
         if let Some(point) = clicked {
