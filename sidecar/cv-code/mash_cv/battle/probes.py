@@ -122,7 +122,7 @@ def _master_panel_open(img: np.ndarray) -> bool | None:
 
 
 def _selection_sample(img: np.ndarray) -> list[int]:
-    """The option and ally dialogs can share the same close button."""
+    """Compare option contents only to guard against retrying a changed choice."""
     h, w = img.shape[:2]
     content = img[int(h * .36):int(h * .66), int(w * .23):int(w * .79)]
     gray = cv2.cvtColor(content, cv2.COLOR_BGR2GRAY)

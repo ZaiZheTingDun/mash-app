@@ -134,12 +134,12 @@ def test_master_panel_uses_all_three_button_frames(width, filename, opened):
     assert cv_probes._master_panel_open(image) is opened
 
 
-def test_selection_sample_separates_a_changed_dialog_from_compression():
+def test_selection_sample_only_allows_retrying_an_unchanged_choice():
     folder = SCREENSHOTS / "battle/actions"
-    original = cv2.imread(str(folder / "cn_skill_use_dialog_confirm.png"))
-    target = cv2.imread(str(folder / "select.png"))
+    original = cv2.imread(str(folder / "cn_skill_np_choice.png"))
+    target = cv2.imread(str(folder / "cn_spell_target.png"))
     compressed = cv2.imdecode(cv2.imencode(".jpg", original)[1], cv2.IMREAD_COLOR)
     sample = cv_probes._selection_sample(original)
     assert len(sample) == 32
     assert sum(abs(a - b) for a, b in zip(sample, cv_probes._selection_sample(compressed))) < 8 * 32
-    assert sum(abs(a - b) for a, b in zip(sample, cv_probes._selection_sample(target))) > 20 * 32
+    assert sum(abs(a - b) for a, b in zip(sample, cv_probes._selection_sample(target))) > 8 * 32

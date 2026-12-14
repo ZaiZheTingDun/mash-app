@@ -254,12 +254,6 @@ pub(crate) struct SkillFrame {
     pub jpeg_b64: Option<String>,
 }
 
-impl SkillFrame {
-    pub fn visible(&self, name: &str) -> Option<bool> {
-        self.elements.get(name).copied()
-    }
-}
-
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillUseDialogProbe {

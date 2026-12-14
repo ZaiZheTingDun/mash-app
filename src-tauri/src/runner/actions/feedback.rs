@@ -25,7 +25,24 @@ impl StepRetry {
     }
 }
 
+const PICKER_BUTTONS: [&str; 2] = [
+    SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
+    COMMAND_SPELL_CLOSE_BUTTON_ELEMENT,
+];
+
 impl SkillFrame {
+    /// Menus, confirmations and ally pickers can share a close button.
+    /// Both opening and closure require agreement on the same frame.
+    pub(in crate::runner) fn visible(&self, name: &str) -> Option<bool> {
+        let found = self.elements.get(name)?;
+        if PICKER_BUTTONS.contains(&name)
+            && self.elements.get(TARGET_PICKER_TITLE_ELEMENT)? != found
+        {
+            return None;
+        }
+        Some(*found)
+    }
+
     pub(in crate::runner) fn battle_dialog_open(&self) -> bool {
         self.visible(BATTLE_DIALOG_CLOSE_ELEMENT) == Some(true)
     }
@@ -111,21 +128,6 @@ fn panel_action(frame: Option<&SkillFrame>, retry: bool) -> PanelAction {
         Some(false) => PanelAction::Open,
         None if retry => PanelAction::Observe,
         None => PanelAction::Open,
-    }
-}
-
-const PICKER_BUTTONS: [&str; 2] = [
-    SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
-    COMMAND_SPELL_CLOSE_BUTTON_ELEMENT,
-];
-
-/// The command menu, confirmation and ally picker share a close button.
-/// Conflicting cues cannot justify tapping a target, retrying it or declaring closure.
-fn validate_picker(frame: &mut SkillFrame) {
-    for button in PICKER_BUTTONS {
-        if frame.visible(button) != frame.visible(TARGET_PICKER_TITLE_ELEMENT) {
-            frame.elements.remove(button);
-        }
     }
 }
 
@@ -230,13 +232,11 @@ impl Runner {
         dialog: bool,
         selection: Option<SelectionDialogKind>,
     ) -> AutomationResult<Option<SkillFrame>> {
-        let check_picker = matches!(self.server, Server::Cn | Server::Jp)
-            && elements.iter().any(|name| PICKER_BUTTONS.contains(name));
         let mut elements = elements.to_vec();
         if elements.contains(&BATTLE_ACTION_MENU_ELEMENT) {
             elements.push(BATTLE_DIALOG_CLOSE_ELEMENT);
         }
-        if check_picker {
+        if selection.is_some() || elements.iter().any(|name| PICKER_BUTTONS.contains(name)) {
             elements.push(TARGET_PICKER_TITLE_ELEMENT);
         }
         let request = json!({
@@ -253,11 +253,7 @@ impl Runner {
                 "region": skill_selection_close_region(kind),
             })),
         });
-        let mut frame = self.read_skill_frame(request)?;
-        if let Some(snapshot) = frame.as_mut().filter(|_| check_picker) {
-            validate_picker(snapshot);
-        }
-        Ok(frame)
+        self.read_skill_frame(request)
     }
 
     pub(super) fn next_order_change_frame(
@@ -338,7 +334,7 @@ impl SkillPostTapExpectation {
             Self::OrderChange => frame.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(true),
             Self::SelectionDialog(_) => {
                 frame.selection == Some(true)
-                    && frame.visible(TARGET_PICKER_TITLE_ELEMENT) != Some(true)
+                    && frame.visible(TARGET_PICKER_TITLE_ELEMENT) == Some(false)
             }
         }
     }
@@ -352,7 +348,7 @@ mod tests {
     fn background_controls_cannot_release_battle_or_retry_input_through_a_dialog() {
         let mut frame: SkillFrame = serde_json::from_value(json!({
             "elements": {"attack_button": true, "battle_action_menu": true, "battle_dialog_close_button": true,
-                         "skill_target_close_button": false, "order_change_close_button": false},
+                         "skill_target_close_button": false, "target_picker_title": false, "order_change_close_button": false},
             "dialog": {"found":false,"score":0.0,"meanLuma":0.0},
             "masterPanel": true
         })).unwrap();
@@ -383,6 +379,7 @@ mod tests {
             for (close, title, expected) in [
                 (true, Some(false), None), // spell menu / confirmation
                 (true, None, None),
+                (false, None, None),
                 (true, Some(true), Some(true)),
                 (false, Some(true), None),
                 (false, Some(false), Some(false)),
@@ -394,7 +391,6 @@ mod tests {
                         .elements
                         .insert(TARGET_PICKER_TITLE_ELEMENT.into(), value);
                 }
-                validate_picker(&mut frame);
                 assert_eq!(frame.visible(button), expected);
                 if button == SKILL_TARGET_CLOSE_BUTTON_ELEMENT {
                     assert_eq!(
@@ -528,7 +524,7 @@ mod tests {
     #[test]
     fn only_the_original_battle_hud_allows_replaying_the_skill() {
         let mut frame: SkillFrame = serde_json::from_value(json!({
-            "elements": {"attack_button": true, "battle_action_menu": true, "skill_target_close_button": false, "order_change_close_button": false},
+            "elements": {"attack_button": true, "battle_action_menu": true, "skill_target_close_button": false, "target_picker_title": false, "order_change_close_button": false},
             "dialog": {"found":false,"score":0.0,"meanLuma":0.0}
         })).unwrap();
         let expected = SkillPostTapExpectation::ActivationStart;
@@ -554,7 +550,7 @@ mod tests {
         }))
         .unwrap();
         assert!(!SkillPostTapExpectation::ActivationStart.reached(&frame));
-        assert!(SkillPostTapExpectation::TargetPicker.reached(&frame));
+        assert!(!SkillPostTapExpectation::TargetPicker.reached(&frame));
         assert!(!SkillPostTapExpectation::OrderChange.reached(&frame));
     }
 }

@@ -16,23 +16,16 @@ fn choice_state(
     targeted: bool,
     frame: &SkillFrame,
 ) -> ChoiceState {
-    let target = frame.visible(SKILL_TARGET_CLOSE_BUTTON_ELEMENT) == Some(true);
-    let title = frame.visible(TARGET_PICKER_TITLE_ELEMENT);
-    // The target title rules out another option tap even while its close
-    // button is still fading in. The two dialogs can share that button.
-    if title == Some(true) {
-        return if targeted && target {
-            ChoiceState::Advanced(SkillPostTapExpectation::TargetPicker)
-        } else {
-            ChoiceState::Unknown
-        };
+    if targeted && SkillPostTapExpectation::TargetPicker.reached(frame) {
+        return ChoiceState::Advanced(SkillPostTapExpectation::TargetPicker);
+    }
+    // A shared close button cannot identify the original options by itself.
+    if frame.visible(TARGET_PICKER_TITLE_ELEMENT) != Some(false) {
+        return ChoiceState::Unknown;
     }
     match frame.selection {
         Some(false) => {
-            if targeted && target {
-                return ChoiceState::Advanced(SkillPostTapExpectation::TargetPicker);
-            }
-            if !targeted && !target && SkillPostTapExpectation::ActivationStart.reached(frame) {
+            if !targeted && SkillPostTapExpectation::ActivationStart.reached(frame) {
                 return ChoiceState::Advanced(SkillPostTapExpectation::ActivationStart);
             }
             // The option closed, but the next stage may not have appeared yet.
@@ -47,10 +40,7 @@ fn choice_state(
                 .zip(current)
                 .map(|(old, new)| old.abs_diff(new) as usize)
                 .sum();
-            // Only servers without a title template need the legacy transition cue.
-            if title.is_none() && targeted && target && delta >= 20 * sample.len() {
-                ChoiceState::Advanced(SkillPostTapExpectation::TargetPicker)
-            } else if delta <= 8 * sample.len() {
+            if delta <= 8 * sample.len() {
                 ChoiceState::Same
             } else {
                 ChoiceState::Unknown
@@ -185,27 +175,23 @@ mod tests {
     }
 
     #[test]
-    fn overlapping_close_buttons_without_a_title_template_use_the_original_content_check() {
-        let mut frame = SkillFrame {
-            selection: Some(true),
-            ..Default::default()
-        };
+    fn missing_title_cannot_authorize_an_option_tap_retry_or_target() {
+        let kind = SelectionDialogKind::TreasureDevice;
+        let mut frame = SkillFrame::default();
         frame
             .elements
             .insert(SKILL_TARGET_CLOSE_BUTTON_ELEMENT.into(), true);
-        let state = |frame: &SkillFrame| {
-            choice_state(SelectionDialogKind::TreasureDevice, &[80; 32], true, frame)
-        };
-        assert_eq!(state(&frame), ChoiceState::Unknown);
-        frame.selection_sample = Some([85; 32]);
-        assert_eq!(state(&frame), ChoiceState::Same);
-        frame.selection_sample = Some([94; 32]);
-        assert_eq!(state(&frame), ChoiceState::Unknown);
-        frame.selection_sample = Some([110; 32]);
-        assert_eq!(
-            state(&frame),
-            ChoiceState::Advanced(SkillPostTapExpectation::TargetPicker)
-        );
+        for selection in [Some(true), Some(false), None] {
+            frame.selection = selection;
+            assert!(!SkillPostTapExpectation::SelectionDialog(kind).reached(&frame));
+            for sample in [Some([80; 32]), Some([130; 32]), None] {
+                frame.selection_sample = sample;
+                assert_eq!(
+                    choice_state(kind, &[80; 32], true, &frame),
+                    ChoiceState::Unknown
+                );
+            }
+        }
     }
 
     #[test]
@@ -214,6 +200,9 @@ mod tests {
             selection: Some(false),
             ..Default::default()
         };
+        frame
+            .elements
+            .insert(TARGET_PICKER_TITLE_ELEMENT.into(), false);
         frame
             .elements
             .insert(BATTLE_ACTION_MENU_ELEMENT.into(), false);
