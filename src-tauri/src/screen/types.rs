@@ -232,7 +232,31 @@ pub struct OrderChangeSelectionProbe {
     pub sample_lumas: Vec<f64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SkillCursor {
+    pub stream_id: String,
+    pub frame_id: u64,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct SkillFrame {
+    pub frame: Option<SkillCursor>,
+    pub elements: std::collections::HashMap<String, bool>,
+    pub dialog: Option<SkillUseDialogProbe>,
+    pub selection: Option<bool>,
+    pub slot: Option<OrderChangeSelectionProbe>,
+    pub jpeg_b64: Option<String>,
+}
+
+impl SkillFrame {
+    pub fn visible(&self, name: &str) -> Option<bool> {
+        self.elements.get(name).copied()
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillUseDialogProbe {
     pub found: bool,

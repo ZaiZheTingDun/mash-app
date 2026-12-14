@@ -23,6 +23,7 @@ NO_FRAME = {
     "find_interlude_rows": {},
     "read_region_luma": {"ok": False, "meanLuma": 0.0},
     "probe_order_change_selection": {"selected": False, "sampleLumas": []},
+    "probe_skill_frame": {"frame": None},
     "probe_skill_use_dialog": {"found": False, "score": 0.0},
     "read_battle_scene": {"scene": None, "total": None},
     "find_command_cards": {"cards": []},
@@ -157,3 +158,52 @@ def test_exit_releases_stream_and_worker_without_reply(cv_session, monkeypatch, 
     cv.main()
     assert sorted(closed) == ["stream", "worker"]
     assert capsys.readouterr().out == ""
+
+
+def test_skill_frame_groups_dialog_and_elements_without_inventing_negative_results():
+    from ..paths import CN_TEMPLATES, SCREENSHOTS
+
+    _, result = exchange(
+        {"cmd": "load_templates", "dir": CN_TEMPLATES},
+        {"cmd": "probe_skill_frame", "capture": True, "elements": ["missing"],
+         "imagePath": str(SCREENSHOTS / "battle/actions/cn_skill_use_dialog_confirm.png"),
+         "dialog": {"templateKey": "battle/dialog_skill_use",
+                    "dialogRegion": {"x": 0.421, "y": 0.211, "w": 0.135, "h": 0.08},
+                    "confirmRegion": {"x": 0.566, "y": 0.565, "w": 0.039, "h": 0.044}}},
+    )
+    assert result["frame"]["source"] == "image"
+    assert result["dialog"]["found"] and result["dialog"]["meanLuma"] > 210
+    assert result["elements"] == {}
+    assert result["jpegB64"]
+
+
+def test_skill_frame_waits_for_new_pixels_and_handles_stream_restart(cv_session, monkeypatch):
+    from mash_cv.commands import skill
+
+    pixels = np.zeros((32, 32, 3), dtype=np.uint8)
+    cursor = {"streamId": "live", "frameId": 10}
+    reads = []
+
+    def match(*args):
+        reads.append(args[3])
+        return {"found": args[-1] == "attack_button"}
+
+    def wait(frame_id, timeout):
+        assert timeout > 0
+        return (None, None) if frame_id == 10 else (pixels, cursor)
+
+    monkeypatch.setattr(skill, "_find_element_by_name", match)
+    cv_session.frames.stream = SimpleNamespace(
+        frame_cursor=lambda: cursor, wait_for_new_snapshot=wait, is_decoder_alive=lambda: True,
+        get_latest_snapshot=lambda: (pixels, cursor), stop=lambda: None,
+    )
+    probe = skill.probe_skill_frame
+    assert probe(cv_session, {"cursorOnly": True}) == {"frame": cursor}
+    cmd = {"elements": ["battle_action_menu", "attack_button"], "after": cursor}
+    assert probe(cv_session, cmd) == {"frame": None}
+    assert not reads
+    for after in ({"streamId": "live", "frameId": 9}, {"streamId": "previous", "frameId": 200}):
+        result = probe(cv_session, {**cmd, "after": after})
+        assert result["frame"] == cursor
+        assert result["elements"] == {"battle_action_menu": False, "attack_button": True}
+    assert len(reads) == 4 and all(image is pixels for image in reads)

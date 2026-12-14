@@ -97,7 +97,7 @@ impl SkillIo for Runner {
             SkillActor::Master => "点击御主技能",
         };
         self.emit_skill_tap_debug(label, skill.button);
-        if !self.tap_at("Battle", skill.button) {
+        if !self.tap_skill_step(skill.button) {
             return false;
         }
         battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_TAP_DELAY));
@@ -136,7 +136,7 @@ impl SkillIo for Runner {
     }
     fn target(&mut self, point: Point) -> bool {
         self.emit_skill_tap_debug("点击技能目标", point);
-        self.tap_at("Battle", point)
+        self.tap_skill_step(point)
     }
     fn wait_activation(&mut self) -> AutomationResult<bool> {
         self.wait_for_skill_activation_start()

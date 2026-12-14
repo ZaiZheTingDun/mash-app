@@ -411,19 +411,9 @@ impl Runner {
             if self.is_cancelled() {
                 return Ok(false);
             }
-            let found = match self
-                .sidecar()
-                .find_element_by_name(None, BATTLE_SCREEN, element)
-                .recoverable()?
-            {
-                Ok(matched) => Some(matched.found),
-                Err(err) => {
-                    eprintln!(
-                        "[runner] find_element_by_name({BATTLE_SCREEN}.{element}) failed: {err}"
-                    );
-                    None
-                }
-            };
+            let found = self
+                .next_skill_frame(&[element], false, None, None)?
+                .and_then(|frame| frame.visible(element));
             if found == Some(expected_found) {
                 return Ok(true);
             }
@@ -458,18 +448,20 @@ impl Runner {
             if self.is_cancelled() {
                 return Ok(false);
             }
-            let attack_visible = self
-                .sidecar()
-                .find_element_by_name(None, BATTLE_SCREEN, ATTACK_BUTTON_ELEMENT)
-                .recoverable()?
-                .map(|matched| matched.found)
-                .unwrap_or(false);
-            let menu_visible = self
-                .sidecar()
-                .find_element_by_name(None, BATTLE_SCREEN, BATTLE_ACTION_MENU_ELEMENT)
-                .recoverable()?
-                .map(|matched| matched.found)
-                .unwrap_or(false);
+            let frame = self.next_skill_frame(
+                &[ATTACK_BUTTON_ELEMENT, BATTLE_ACTION_MENU_ELEMENT],
+                false,
+                None,
+                None,
+            )?;
+            let attack_visible = frame
+                .as_ref()
+                .and_then(|f| f.visible(ATTACK_BUTTON_ELEMENT))
+                == Some(true);
+            let menu_visible = frame
+                .as_ref()
+                .and_then(|f| f.visible(BATTLE_ACTION_MENU_ELEMENT))
+                == Some(true);
             let visibility = (attack_visible, menu_visible);
             if last_visibility != Some(visibility) {
                 self.emit_local_debug(

@@ -26,7 +26,7 @@ pub(super) enum SidecarCommand {
     OcrRegion,
     Ping,
     ProbeOrderChangeSelection,
-    ProbeSkillUseDialog,
+    ProbeSkillFrame,
     Quit,
     ReadBattleScene,
     ReadBondLevelUp,

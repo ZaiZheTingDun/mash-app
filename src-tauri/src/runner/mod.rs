@@ -166,6 +166,7 @@ pub(crate) struct BattleResources {
 }
 
 pub struct Runner {
+    skill_cursor: Option<crate::screen::SkillCursor>,
     sidecar: Option<SidecarClient>,
     sidecar_cache: Arc<Mutex<Option<SidecarClient>>>,
     config: RunConfig,
@@ -250,6 +251,7 @@ impl Runner {
         Self {
             diagnostic_adb: adb,
             touch,
+            skill_cursor: None,
             sidecar: Some(sidecar),
             sidecar_cache,
             config,

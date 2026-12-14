@@ -80,11 +80,6 @@ pub(crate) fn classify_skill_use_dialog_probe(
     ))
 }
 
-pub(crate) fn display_skill_use_probe_image_path(path: Option<&PathBuf>) -> String {
-    path.map(|path| path.display().to_string())
-        .unwrap_or_else(|| "<live-frame>".to_string())
-}
-
 pub(crate) fn selection_dialog_kind(selection_type: &str) -> Option<SelectionDialogKind> {
     match selection_type {
         "SelectAddInfo" => Some(SelectionDialogKind::AddInfo),
