@@ -5,6 +5,7 @@ mod ap_recovery;
 mod attack_selection;
 mod battle_flow;
 mod battle_load;
+mod battle_simulation;
 mod card_recognition;
 mod command_codes;
 mod critical_attack;
