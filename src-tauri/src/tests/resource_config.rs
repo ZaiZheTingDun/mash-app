@@ -213,7 +213,7 @@ fn shared_cv_uses_the_server_team_confirm_template_path() {
 
 #[test]
 fn server_cv_inherits_battle_from_shared_config() {
-    for server in ["jp", "cn"] {
+    for (server, reference_width) in [("jp", 2560), ("cn", 1920), ("tw", 1920)] {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let config_path = manifest_dir
             .join("resources")
@@ -254,10 +254,7 @@ fn server_cv_inherits_battle_from_shared_config() {
         assert!(elements.contains_key("battle_action_menu"));
         let title = &elements["target_picker_title"];
         assert_eq!(title["template"], "battle/text_target_picker");
-        assert_eq!(
-            title["templateReferenceWidth"],
-            if server == "cn" { 1920 } else { 2560 }
-        );
+        assert_eq!(title["templateReferenceWidth"], reference_width);
         assert!(manifest_dir
             .join("resources/servers")
             .join(server)
