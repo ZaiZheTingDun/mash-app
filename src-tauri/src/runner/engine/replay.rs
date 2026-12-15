@@ -459,3 +459,35 @@ fn only_an_applied_habetrot_skill_retires_her_at_turn_end() {
         assert_eq!(ids, [Some(150), Some(after), Some(2)], "{response}");
     }
 }
+
+#[test]
+fn wave_first_visible_during_retry_preserves_the_np_and_advances_the_turn() {
+    let mut replay = Replay::new(
+        2,
+        json!([
+            {"id":"one","turns":[{"id":"first"}]},
+            {"id":"two","turns":[{"id":"second"},
+                {"id":"second-next","attackPriority":[{"id":"np","card":"servant_1_np"}]}]}
+        ]),
+    );
+    replay.game.lock().unwrap().selected = vec![Np(1), Card(0)];
+    replay.inject(Faults {
+        hide_wave_until: 1,
+        miss: [Card(1)].into(),
+        ..Default::default()
+    });
+    replay.takeover();
+    assert_eq!(replay.taps(), [Card(1), Card(1)]);
+    replay.next_turn();
+    assert_eq!(
+        &replay.taps()[2..],
+        &[Attack, Np(0), Card(0), Card(1)],
+        "must run wave 2 turn 2"
+    );
+    let (ids, _) = frontline_party_ids_and_supports(&replay.runner.normal_current_party_members());
+    assert_eq!(
+        ids,
+        [Some(150), Some(315), Some(2)],
+        "Arash submitted his NP"
+    );
+}

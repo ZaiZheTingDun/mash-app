@@ -577,6 +577,7 @@ fn confirmed_destination(
 
 struct PickFeedback<'a> {
     before: &'a Frame,
+    late_pair: Option<Frame>,
     entry: Option<&'a AttackTurn>,
     slot: Slot,
     retry: StepRetry,
@@ -593,6 +594,7 @@ impl<'a> PickFeedback<'a> {
     fn new(before: &'a Frame, slot: Slot) -> Self {
         Self {
             before,
+            late_pair: None,
             entry: None,
             slot,
             retry: StepRetry::new(before.frame.as_ref()),
@@ -627,6 +629,21 @@ impl<'a> PickFeedback<'a> {
         if f.submitted() {
             return Submitted;
         }
+        // A missed third tap can leave the same pair readable for several
+        // seconds. Save its first usable HUD, never an exit or a new hand.
+        if self.before.badges.len() == 2
+            && self.before.scene.is_none()
+            && self.late_pair.is_none()
+            && f.scene.is_some_and(|(m, n)| (1..=n).contains(&m))
+            && self.last == Observation::Unchanged
+            && self.retry.cursor().is_some_and(|last| {
+                f.frame
+                    .as_ref()
+                    .is_some_and(|c| c.stream_id == last.stream_id && c.frame_id > last.frame_id)
+            })
+        {
+            self.late_pair = Some(f.clone());
+        }
         // Long NP chains may outlast a normal tap. A missing hand buys
         // read-only time to observe the outcome, never an extra tap.
         self.awaiting_exit = self.before.badges.len() == 2
@@ -634,8 +651,12 @@ impl<'a> PickFeedback<'a> {
             && !f.return_visible
             && f.badges.is_empty()
             && f.dialog == Some(false);
-        if let Some((destination, cursor)) =
-            confirmed_destination(self.before, f, self.entry).zip(f.frame.as_ref())
+        if let Some((destination, cursor)) = confirmed_destination(
+            self.late_pair.as_ref().unwrap_or(self.before),
+            f,
+            self.entry,
+        )
+        .zip(f.frame.as_ref())
         {
             if last_exit.is_some_and(|(previous, frame)| {
                 previous == destination
@@ -769,6 +790,11 @@ impl Runner {
                 break;
             }
             let action = feedback.observe(fresh.as_ref(), elapsed);
+            if !self.advanced_mode && self.battle.last_screen_scene.is_none() {
+                if let Some(pair) = &feedback.late_pair {
+                    self.battle.align_takeover_scene(pair.scene);
+                }
+            }
             let Some(frame) = fresh else { continue };
             cursor = frame.frame.clone();
             match action {

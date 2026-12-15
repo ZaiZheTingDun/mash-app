@@ -721,3 +721,35 @@ fn final_pick_rejects_plain_return_stale_or_conflicting_exit_evidence() {
     };
     assert!(confirmed_destination(&one, &after_gap(2, 2, 2), None).is_none());
 }
+#[test]
+fn late_hud_requires_an_unchanged_pair_on_a_fresh_frame() {
+    let pair = ready_hand(1, &[Card(1), Card(2)]);
+    let observed = Frame {
+        scene: Some((1, 2)),
+        turn: Some(1),
+        ..ready_hand(2, &[Card(1), Card(2)])
+    };
+    let mut other_stream = observed.clone();
+    other_stream.frame.as_mut().unwrap().stream_id = "new".into();
+    let mut changed = observed.clone();
+    changed.hand.fill(255);
+    let stale = Frame {
+        frame: pair.frame.clone(),
+        ..observed.clone()
+    };
+    for frame in [other_stream, changed, stale, after_gap(2, 2, 2)] {
+        let mut feedback = PickFeedback::new(&pair, Card(0));
+        feedback.observe(Some(&frame), POLL);
+        assert!(feedback.late_pair.is_none());
+    }
+    let mut feedback = PickFeedback::new(&pair, Card(0));
+    assert_eq!(feedback.observe(Some(&observed), POLL), Wait);
+    assert_eq!(
+        feedback.observe(Some(&after_gap(3, 1, 2)), ACTION_DELAY),
+        Wait
+    );
+    assert_eq!(
+        feedback.observe(Some(&after_gap(4, 1, 2)), ACTION_DELAY + POLL),
+        Submitted
+    );
+}
