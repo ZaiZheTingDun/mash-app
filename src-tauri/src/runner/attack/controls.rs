@@ -283,6 +283,80 @@ impl Deal {
     }
 }
 
+/// A batch interlude started on Attack has to return to the battle HUD.
+/// The outer loop owns the deadline, so keep this input across its polls.
+#[derive(Default)]
+pub(in crate::runner) enum TakeoverReturn {
+    #[default]
+    Waiting,
+    Sent {
+        before: Box<Frame>,
+        retry: StepRetry,
+        sent_at: Instant,
+    },
+    Done,
+}
+
+impl TakeoverReturn {
+    pub(in crate::runner) fn missing(&mut self) {
+        if let Self::Sent { retry, .. } = self {
+            retry.missing();
+        }
+    }
+
+    fn should_tap(&mut self, frame: Option<Frame>, now: Instant) -> bool {
+        let Some(f) = frame.filter(|f| f.frame.is_some()) else {
+            self.missing();
+            return false;
+        };
+        match self {
+            Self::Waiting if f.submitted() => {
+                *self = Self::Done;
+                false
+            }
+            Self::Waiting if f.editable() => {
+                *self = Self::Sent {
+                    retry: StepRetry::new(f.frame.as_ref()),
+                    before: Box::new(f),
+                    sent_at: now,
+                };
+                true
+            }
+            Self::Sent {
+                before,
+                retry,
+                sent_at,
+            } => {
+                let state = if f.submitted()
+                    || !f.return_visible
+                    || !f.upright
+                    || !f.same_selection(before)
+                    || !f.same_hand(before)
+                    || f.dialog == Some(true)
+                    || f.animating()
+                {
+                    Observation::Unexpected
+                } else if f.editable() {
+                    Observation::Unchanged
+                } else {
+                    Observation::Unknown
+                };
+                let due = retry.due(
+                    state,
+                    f.frame.as_ref(),
+                    now.saturating_duration_since(*sent_at),
+                    ATTACK_SCREEN_WAIT_TIMEOUT,
+                );
+                if due || retry.cursor().is_none() {
+                    *self = Self::Done;
+                }
+                due
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Runner {
     pub(super) fn attack_observation(
         &mut self,
@@ -427,12 +501,28 @@ impl Runner {
         Ok(None)
     }
 
-    /// Interlude takeover already polls with its own deadline. Check the
-    /// current hand once, without starting a separate wait or adopting picks.
-    pub(in crate::runner) fn can_return_from_attack(&mut self) -> AutomationResult<bool> {
-        Ok(self
-            .attack_observation(None, false)?
-            .is_some_and(|f| f.editable()))
+    pub(in crate::runner) fn return_for_interlude(
+        &mut self,
+        pending: &mut TakeoverReturn,
+    ) -> AutomationResult<()> {
+        let after = match pending {
+            TakeoverReturn::Waiting => None,
+            TakeoverReturn::Sent { retry, .. } => retry.cursor(),
+            TakeoverReturn::Done => return Ok(()),
+        };
+        let frame = self.attack_observation(after, false)?;
+        if !pending.should_tap(frame, Instant::now()) {
+            return Ok(());
+        }
+        if matches!(pending, TakeoverReturn::Done) {
+            self.emit_warn("Attack", "确认仍是同一手牌，补点一次返回");
+        }
+        if !self.is_cancelled() && self.tap_at("Attack", ATTACK_SCREEN_RETURN) {
+            if let TakeoverReturn::Sent { sent_at, .. } = pending {
+                *sent_at = Instant::now();
+            }
+        }
+        Ok(())
     }
 
     pub(in crate::runner) fn can_skip_after_submission(&mut self) -> AutomationResult<bool> {
@@ -574,6 +664,64 @@ mod tests {
         frame.dialog = Some(false);
         frame.badges = ready_hand(2, &[Slot::Card(0), Slot::Card(1), Slot::Card(2)]).badges;
         assert!(frame.return_visible && !frame.editable());
+    }
+
+    #[test]
+    fn interlude_return_retries_once_only_after_two_fresh_unchanged_frames() {
+        let mut pending = TakeoverReturn::default();
+        let start = Instant::now();
+        let late = start + ATTACK_SCREEN_WAIT_TIMEOUT;
+        let hand = |i| Some(ready_hand(i, &[Slot::Card(1)]));
+        assert!(pending.should_tap(hand(1), start));
+        assert!(!pending.should_tap(hand(2), start + POLL));
+        assert!(!pending.should_tap(hand(3), start + POLL * 2));
+        for _ in 0..5 {
+            assert!(!pending.should_tap(hand(3), late));
+        }
+        assert!(!pending.should_tap(hand(4), late));
+        pending.missing();
+        assert!(!pending.should_tap(hand(5), late));
+        assert!(pending.should_tap(hand(6), late + POLL));
+        for id in 7..12 {
+            assert!(!pending.should_tap(hand(id), late + ATTACK_SCREEN_WAIT_TIMEOUT));
+        }
+    }
+
+    #[test]
+    fn interlude_return_retires_on_submission_change_dialog_or_reconnect() {
+        let start = Instant::now();
+        let late = start + ATTACK_SCREEN_WAIT_TIMEOUT;
+        let hand = |i| Some(ready_hand(i, &[]));
+        let mut reconnected = ready_hand(2, &[]);
+        reconnected.frame.as_mut().unwrap().stream_id = "other".into();
+        let submitted = ready_hand(2, &[Slot::Card(0), Slot::Card(1), Slot::Card(2)]);
+        let mut pending = TakeoverReturn::default();
+        assert!(!pending.should_tap(Some(submitted.clone()), start));
+        assert!(!pending.should_tap(hand(3), late));
+        for progress in [
+            submitted,
+            ready_hand(2, &[Slot::Card(0)]),
+            Frame {
+                dialog: Some(true),
+                ..ready_hand(2, &[])
+            },
+            Frame {
+                return_visible: false,
+                ..ready_hand(2, &[])
+            },
+            Frame {
+                hand: vec![30; 60],
+                ..ready_hand(2, &[])
+            },
+            reconnected,
+        ] {
+            let mut pending = TakeoverReturn::default();
+            assert!(pending.should_tap(hand(1), start));
+            assert!(!pending.should_tap(Some(progress), late));
+            for id in 3..6 {
+                assert!(!pending.should_tap(hand(id), late + POLL));
+            }
+        }
     }
 
     #[test]

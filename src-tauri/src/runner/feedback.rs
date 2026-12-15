@@ -29,6 +29,10 @@ impl StepRetry {
         }
     }
 
+    pub(super) fn cursor(&self) -> Option<&SkillCursor> {
+        self.last.as_ref()
+    }
+
     pub(super) fn missing(&mut self) {
         self.consecutive = 0;
     }

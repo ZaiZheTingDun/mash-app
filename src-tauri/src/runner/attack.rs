@@ -778,6 +778,7 @@ pub(crate) fn rect_center(r: &NormRect) -> Point {
 mod advanced_runtime;
 mod conditions;
 mod controls;
+pub(super) use controls::TakeoverReturn;
 mod decision;
 use decision::{AttackPreferences, AttackRead, AttackRules};
 mod critical;

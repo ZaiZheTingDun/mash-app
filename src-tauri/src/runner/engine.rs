@@ -227,6 +227,9 @@ impl Runner {
                     if matches!(self.battle.flow, BattleFlowState::AwaitingBattleLoad { .. }) {
                         self.transition_battle_flow(BattleFlowEvent::BattleLoadRetryDeferred);
                     }
+                    if let Some(runtime) = &mut self.interlude {
+                        runtime.missing_takeover_frame();
+                    }
                     unknown_count = unknown_count.saturating_add(1);
                     if unknown_count >= timeout {
                         return Err(e.context("画面识别持续失败"));

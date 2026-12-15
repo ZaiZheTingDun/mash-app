@@ -171,6 +171,7 @@ impl Attempt {
 pub(crate) struct InterludeRuntime {
     config: InterludeWorkflowConfig,
     phase: InterludePhase,
+    takeover_return: TakeoverReturn,
     active: Option<InterludeIdentity>,
     attempt: Option<Attempt>,
     skipped: Vec<InterludeIdentity>,
@@ -191,6 +192,7 @@ impl InterludeRuntime {
         Self {
             config,
             phase: InterludePhase::Starting,
+            takeover_return: TakeoverReturn::default(),
             active: None,
             attempt: None,
             skipped: Vec::new(),
@@ -207,8 +209,13 @@ impl InterludeRuntime {
         }
     }
 
+    pub(super) fn missing_takeover_frame(&mut self) {
+        self.takeover_return.missing();
+    }
+
     fn transition(&mut self, phase: InterludePhase) {
         self.phase = phase;
+        self.takeover_return = TakeoverReturn::default();
         self.last_row = None;
         self.waited = 0;
         self.scroll_page.clear();
@@ -406,13 +413,12 @@ impl Runner {
             && !matches!(screen, Screen::InterludeList | Screen::InterludeMap)
         {
             if screen == Screen::Unknown {
+                runtime.missing_takeover_frame();
                 return Ok(false);
             }
             if screen == Screen::Attack && matches!(runtime.config, InterludeWorkflowConfig::All) {
                 // Discard manual card picks and let the normal Battle route read the wave HUD.
-                if self.can_return_from_attack()? && !self.is_cancelled() {
-                    let _ = self.tap_at("Attack", ATTACK_SCREEN_RETURN);
-                }
+                self.return_for_interlude(&mut runtime.takeover_return)?;
                 self.wait_for_interlude(runtime, "Attack", "返回战斗画面以接续当前场次");
                 return Ok(true);
             }
