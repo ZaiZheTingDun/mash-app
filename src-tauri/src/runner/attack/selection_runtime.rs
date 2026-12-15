@@ -498,6 +498,46 @@ enum PickAction {
     Submitted,
 }
 
+/// After the last tap a slow stream may skip the entire chain. Never
+/// interpret a bare Battle screen (also visible after Back) as a turn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HandExit {
+    Result(Screen),
+    Wave(u32),
+    Turn(u32),
+}
+
+fn confirmed_destination(before: &Frame, current: &Frame) -> Option<HandExit> {
+    if before.badges.len() != 2
+        || current.return_visible
+        || current.upright
+        || !current.badges.is_empty()
+        || current.dialog != Some(false)
+    {
+        return None;
+    }
+    let screen = current.exit_screen.as_deref()?.parse::<Screen>().ok()?;
+    if is_battle_result_screen(screen) {
+        return Some(HandExit::Result(screen));
+    }
+    if screen != Screen::Battle
+        || current.attack != Some(true)
+        || current.menu != Some(true)
+        || current.battle_dialog != Some(false)
+    {
+        return None;
+    }
+    let ((wave, total), (next, count)) = before.scene.zip(current.scene)?;
+    if wave == 0 || count != total || next > count {
+        return None;
+    }
+    if next == wave.checked_add(1)? {
+        return Some(HandExit::Wave(next));
+    }
+    let (old, turn) = before.turn.zip(current.turn)?;
+    (next == wave && old > 0 && turn == old.checked_add(1)?).then_some(HandExit::Turn(turn))
+}
+
 struct PickFeedback<'a> {
     before: &'a Frame,
     slot: Slot,
@@ -507,6 +547,8 @@ struct PickFeedback<'a> {
     changed: Option<Frame>,
     last: Observation,
     retry_at: Option<Duration>,
+    exit: Option<(HandExit, SkillCursor)>,
+    awaiting_exit: bool,
 }
 
 impl<'a> PickFeedback<'a> {
@@ -520,11 +562,22 @@ impl<'a> PickFeedback<'a> {
             changed: None,
             last: Observation::Unknown,
             retry_at: None,
+            exit: None,
+            awaiting_exit: false,
+        }
+    }
+
+    fn timeout(&self) -> Duration {
+        if self.awaiting_exit {
+            SKILL_WAIT_TIMEOUT * 3
+        } else {
+            SKILL_WAIT_TIMEOUT
         }
     }
 
     fn observe(&mut self, frame: Option<&Frame>, elapsed: Duration) -> PickAction {
         use PickAction::*;
+        let last_exit = self.exit.take();
         let Some(f) = frame else {
             self.retry.missing();
             self.changed = None;
@@ -534,6 +587,28 @@ impl<'a> PickFeedback<'a> {
         self.last = f.after_pick(self.before, self.slot);
         if f.submitted() {
             return Submitted;
+        }
+        // Long NP chains may outlast a normal tap. A missing hand buys
+        // read-only time to observe the outcome, never an extra tap.
+        self.awaiting_exit = self.before.badges.len() == 2
+            && !f.upright
+            && !f.return_visible
+            && f.badges.is_empty()
+            && f.dialog == Some(false);
+        if let Some((destination, cursor)) =
+            confirmed_destination(self.before, f).zip(f.frame.as_ref())
+        {
+            if last_exit.is_some_and(|(previous, frame)| {
+                previous == destination
+                    && frame.stream_id == cursor.stream_id
+                    && frame.frame_id < cursor.frame_id
+            }) {
+                return Submitted;
+            }
+            self.exit = Some((destination, cursor.clone()));
+        }
+        if elapsed >= SKILL_WAIT_TIMEOUT {
+            return Wait;
         }
         if self.closing {
             return if f.editable() && !f.selected(self.slot) {
@@ -645,10 +720,10 @@ impl Runner {
         let start = Instant::now();
         let mut cursor = before.frame.clone();
         let mut feedback = PickFeedback::new(before, slot);
-        while !self.is_cancelled() && start.elapsed() < SKILL_WAIT_TIMEOUT {
+        while !self.is_cancelled() && start.elapsed() < feedback.timeout() {
             thread::sleep(POLL);
-            let fresh = self.attack_observation(cursor.as_ref(), false)?;
-            if self.is_cancelled() || start.elapsed() >= SKILL_WAIT_TIMEOUT {
+            let fresh = self.attack_snapshot(cursor.as_ref(), false, before.badges.len() == 2)?;
+            if self.is_cancelled() || start.elapsed() >= feedback.timeout() {
                 break;
             }
             let action = feedback.observe(fresh.as_ref(), start.elapsed());

@@ -494,3 +494,101 @@ fn a_confirmed_undo_can_continue_a_mixed_hand_without_returning() {
     }
     assert!(!feedback.retry.retried());
 }
+
+fn after_gap(id: u64, wave: u32, turn: u32) -> Frame {
+    Frame {
+        frame: ready_hand(id, &[]).frame,
+        exit_screen: Some("Battle".into()),
+        scene: Some((wave, 2)),
+        turn: Some(turn),
+        attack: Some(true),
+        menu: Some(true),
+        dialog: Some(false),
+        battle_dialog: Some(false),
+        ..Frame::default()
+    }
+}
+
+#[test]
+fn third_pick_can_miss_all_badges_and_still_reach_the_next_wave_turn_or_result() {
+    // CN recording: two slots at 78.786s, all chain evidence gone at 80.253s,
+    // wave 2/2 actionable at 90.154s. Do not deadlock inside the tap wait.
+    let before = Frame {
+        scene: Some((1, 2)),
+        turn: Some(1),
+        ..ready_hand(2342, &[Card(0), Card(1)])
+    };
+    for (wave, turn, result) in [(2, 1, false), (1, 2, false), (1, 1, true)] {
+        let mut feedback = PickFeedback::new(&before, Card(2));
+        let animation = Frame {
+            attack: Some(false),
+            menu: Some(false),
+            ..after_gap(2387, 1, 1)
+        };
+        assert_eq!(
+            feedback.observe(Some(&animation), Duration::from_millis(1500)),
+            Wait
+        );
+        assert_eq!(feedback.timeout(), Duration::from_secs(45));
+        for (id, expected) in [(2642, Wait), (2646, Submitted)] {
+            let mut f = after_gap(id, wave, turn);
+            if result {
+                f.exit_screen = Some("BattleResultBondLevelUp".into());
+                f.scene = None;
+                f.menu = Some(false);
+                f.attack = Some(false);
+            }
+            assert_eq!(
+                feedback.observe(
+                    Some(&f),
+                    Duration::from_millis(if result { 35000 } else { 11400 })
+                ),
+                expected
+            );
+        }
+        assert!(!feedback.retry.retried());
+    }
+}
+
+#[test]
+fn final_pick_rejects_plain_return_stale_or_conflicting_exit_evidence() {
+    let before = Frame {
+        scene: Some((1, 2)),
+        turn: Some(1),
+        ..ready_hand(1, &[Card(0), Np(2)])
+    };
+    let mut feedback = PickFeedback::new(&before, Card(2));
+    let mut other = after_gap(8, 2, 2);
+    other.frame.as_mut().unwrap().stream_id = "other".into();
+    for frame in [
+        Some(after_gap(2, 1, 1)),
+        Some(after_gap(3, 1, 1)),
+        Some(after_gap(4, 2, 2)),
+        Some(after_gap(4, 2, 2)),
+        None,
+        Some(after_gap(5, 2, 2)),
+        Some(Frame {
+            battle_dialog: Some(true),
+            ..after_gap(6, 2, 2)
+        }),
+        Some(after_gap(7, 2, 2)),
+        Some(other),
+        Some(Frame {
+            scene: Some((2, 3)),
+            ..after_gap(9, 2, 2)
+        }),
+        Some(after_gap(10, 1, 3)),
+        Some(after_gap(11, 1, 3)),
+    ] {
+        assert_eq!(
+            feedback.observe(frame.as_ref(), ATTACK_SUBMISSION_STUCK_TIMEOUT),
+            Wait
+        );
+    }
+    let one = Frame {
+        scene: before.scene,
+        turn: before.turn,
+        ..ready_hand(1, &[Card(0)])
+    };
+    assert!(confirmed_destination(&one, &after_gap(2, 2, 2)).is_none());
+}

@@ -1,6 +1,9 @@
+import cv2
+
 from mash_cv.battle.bond import _read_bond_level_up
 from mash_cv.battle.cards import DEFAULT_COMMAND_CARD_SLOTS, _find_command_cards
 from mash_cv.battle.noble_phantasms import DEFAULT_NP_CARD_SLOTS, _find_noble_phantasms
+from mash_cv.battle.predictions import _read_turn_count_model_label
 from mash_cv.battle.presentation import _load_command_card_frame
 from mash_cv.battle.probes import (
     ORDER_CHANGE_SELECTION_POINT_Y,
@@ -80,6 +83,27 @@ def probe_attack_frame(session: CvSession, cmd: dict) -> dict:
         result["menu"] = control("Battle", "battle_action_menu")
         result["attack"] = control("Battle", "attack_button")
         result["battleDialog"] = control("Battle", "battle_dialog_close_button")
+    # Only the pre-third-pick hand and an actual exit need the extra HUD
+    # read. Screen, wave and turn must describe the very same snapshot.
+    baseline = result["returnVisible"] and result["upright"] and len(result["badges"]) == 2
+    if (cmd.get("exitScreens") and close is False and not result["returnVisible"]
+            and not result["upright"] and not result["badges"] and not result["playedCards"]):
+        result["exitScreen"] = _detect_screen(session.settings, session.store, img, cmd["exitScreens"])["screen"]
+    if cmd.get("sceneRegion") and (baseline or (
+            result.get("exitScreen") == "Battle" and result.get("menu") and result.get("attack")
+            and result.get("battleDialog") is False)):
+        hud = _read_battle_scene(session.digits, session.store, img, cmd["sceneRegion"])
+        if hud.get("errorCode"):
+            return {"frame": info, **hud}
+        if hud.get("scene") and hud.get("total"):
+            result["scene"] = [hud["scene"], hud["total"]]
+            try:
+                turn = _read_turn_count_model_label(img)
+            except (OSError, ValueError, cv2.error):
+                # Turn digits are optional. Keep the wave and card evidence.
+                return result
+            if turn.isdecimal():
+                result["turn"] = int(turn)
     return result
 
 

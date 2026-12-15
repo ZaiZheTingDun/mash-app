@@ -265,9 +265,18 @@ impl Runner {
         after: Option<&SkillCursor>,
         battle: bool,
     ) -> AutomationResult<Option<Frame>> {
+        self.attack_snapshot(after, battle, false)
+    }
+
+    pub(super) fn attack_snapshot(
+        &mut self,
+        after: Option<&SkillCursor>,
+        battle: bool,
+        check_exit: bool,
+    ) -> AutomationResult<Option<Frame>> {
         let frame = self
             .sidecar()
-            .probe_attack_frame(after, battle)
+            .probe_attack_frame(after, battle, BATTLE_SCENE_REGION, check_exit)
             .recoverable()?
             .ok();
         Ok(frame.filter(|f| {

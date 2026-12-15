@@ -138,3 +138,18 @@ def test_newer_frame_is_required_for_progress(cv_session, monkeypatch):
     result = probe_attack_frame(cv_session, {"after": cursor})
     assert result["frame"] == newer and len(result["badges"]) == 3
     assert probe_attack_frame(cv_session, {"after": newer}) == {"frame": None}
+
+
+def test_missing_turn_model_preserves_selected_pair_and_wave(cv_session, monkeypatch):
+    from ..cv_helpers import BATTLE_SCENE_REGION
+    from mash_cv.commands import battle
+
+    def missing(_img):
+        raise FileNotFoundError("unavailable turn model")
+
+    load_battle(cv_session, "cn")
+    monkeypatch.setattr(battle, "_read_turn_count_model_label", missing)
+    result = probe_attack_frame(cv_session, {
+        "imagePath": str(ROOT / "cards/cn_order_two_growing.jpg"), "sceneRegion": BATTLE_SCENE_REGION,
+    })
+    assert len(result["badges"]) == 2 and result["scene"] == [1, 2] and "turn" not in result

@@ -304,3 +304,30 @@ def test_attack_probe_returns_slots_and_np_dialog_separately():
     ]
     assert not mixed["npUnavailable"] and not mixed["dialog"]
     assert blocked["npUnavailable"] and blocked["dialog"] and not blocked["badges"]
+
+
+def test_attack_probe_only_reports_progress_on_exit_from_the_hand():
+    from ..cv_helpers import BATTLE_SCENE_REGION
+    from ..paths import SCREENSHOTS, SERVERS
+
+    def request(file):
+        return {
+            "cmd": "probe_attack_frame", "imagePath": str(SCREENSHOTS / file),
+            "sceneRegion": BATTLE_SCENE_REGION, "checkBattle": True,
+            "exitScreens": ["Battle", "BattleResultBondLevelUp", "Attack"],
+        }
+
+    *_, before, battle, result, dialog = exchange(
+        {"cmd": "load_config", "path": str(SERVERS / "shared/cv.json")},
+        {"cmd": "load_config", "path": str(SERVERS / "cn/cv.json"), "merge": True},
+        {"cmd": "load_templates", "dir": str(SERVERS / "shared/templates"), "keyPrefix": "shared"},
+        {"cmd": "load_templates", "dir": str(SERVERS / "cn/templates"), "append": True},
+        request("battle/cards/cn_order_two_growing.jpg"),
+        request("battle/np/cn_gauge_100_100_200.png"),
+        request("battle_result/cn_bond_level_up.jpg"),
+        request("battle/np/cn_cannot_use_np.png"),
+    )
+    assert before["scene"] == [1, 2] and before["turn"] == 1 and "exitScreen" not in before
+    assert battle["exitScreen"] == "Battle" and battle["scene"] == [3, 3] and battle["turn"] == 4
+    assert result["exitScreen"] == "BattleResultBondLevelUp" and "scene" not in result
+    assert "exitScreen" not in dialog and "scene" not in dialog
