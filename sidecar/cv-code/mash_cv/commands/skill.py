@@ -11,6 +11,7 @@ from mash_cv.battle.probes import (
     _probe_skill_use_dialog,
     _selection_sample,
 )
+from mash_cv.battle.skill_feedback import probe_selection_enabled, probe_skill_icon
 from mash_cv.core.geometry import DEFAULT_REGION
 from mash_cv.core.session import CvSession
 from mash_cv.detection.elements import _find_element, _find_element_by_name
@@ -52,6 +53,8 @@ def probe_skill_frame(session: CvSession, cmd: dict) -> dict:
             ok, jpeg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
             if ok:
                 result["jpegB64"] = base64.b64encode(jpeg).decode("ascii")
+    if cmd.get("skillIcon") is not None:
+        result["skillIcon"] = probe_skill_icon(img, cmd["skillIcon"])
     if cmd.get("masterPanel"):
         result["masterPanel"] = _master_panel_open(img)
     if selection := cmd.get("selection"):
@@ -60,6 +63,8 @@ def probe_skill_frame(session: CvSession, cmd: dict) -> dict:
             result["selection"] = match["found"]
             if match["found"]:
                 result["selectionSample"] = _selection_sample(img)
+        if "option" in selection:
+            result["selectionEnabled"] = probe_selection_enabled(img, selection) if result.get("selection") else None
     if slot := cmd.get("slot"):
         marker = _probe_order_change_selection(img, slot["x"], slot["y"])
         if marker["ok"]:

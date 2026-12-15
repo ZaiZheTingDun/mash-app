@@ -1,5 +1,5 @@
 use super::*;
-use crate::screen::{SkillCursor, SkillFrame};
+use crate::screen::{SkillCursor, SkillFrame, SkillIconState};
 use serde_json::json;
 
 const PICKER_BUTTONS: [&str; 2] = [
@@ -24,7 +24,7 @@ impl SkillFrame {
         self.visible(BATTLE_DIALOG_CLOSE_ELEMENT) == Some(true)
     }
 
-    fn unchanged_skill_hud(&self) -> bool {
+    pub(super) fn unchanged_skill_hud(&self) -> bool {
         self.battle_ready()
             && self.visible(SKILL_TARGET_CLOSE_BUTTON_ELEMENT) == Some(false)
             && self.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(false)
@@ -38,6 +38,50 @@ impl SkillFrame {
         self.visible(ATTACK_BUTTON_ELEMENT) == Some(true)
             && self.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(true)
             && !self.battle_dialog_open()
+    }
+}
+
+/// Fingerprint of the clicked slot and its two neighbours on the same servant.
+/// A change of stream, servant or artwork invalidates the comparison.
+#[derive(Clone)]
+pub(super) struct ReadyIcon {
+    pub(super) point: Point,
+    sample: [u8; 32],
+    cursor: SkillCursor,
+}
+
+impl ReadyIcon {
+    fn before(point: Point, frame: &SkillFrame) -> Option<Self> {
+        let icon = frame.skill_icon.as_ref()?;
+        if icon.state != SkillIconState::Ready || !frame.unchanged_skill_hud() {
+            return None;
+        }
+        Some(Self {
+            point,
+            sample: icon.sample,
+            cursor: frame.frame.clone()?,
+        })
+    }
+
+    pub(super) fn state(&self, frame: &SkillFrame) -> SkillIconState {
+        let Some((cursor, icon)) = frame.frame.as_ref().zip(frame.skill_icon.as_ref()) else {
+            return SkillIconState::Unknown;
+        };
+        let delta: usize = self
+            .sample
+            .iter()
+            .zip(icon.sample)
+            .map(|(a, b)| usize::from(a.abs_diff(b)))
+            .sum();
+        if cursor.stream_id == self.cursor.stream_id
+            && cursor.frame_id > self.cursor.frame_id
+            && frame.unchanged_skill_hud()
+            && delta <= 6 * self.sample.len()
+        {
+            icon.state
+        } else {
+            SkillIconState::Unknown
+        }
     }
 }
 
@@ -282,14 +326,53 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
     }
 
     pub(super) fn tap_skill_step(&mut self, point: Point) -> bool {
+        self.mark_and_tap(point, json!({"cursorOnly": true})).0
+    }
+
+    pub(super) fn press_servant(&mut self, point: Point) -> (bool, Option<ReadyIcon>) {
+        let mut query = self.skill_frame_request(
+            &[
+                BATTLE_ACTION_MENU_ELEMENT,
+                ATTACK_BUTTON_ELEMENT,
+                SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
+                ORDER_CHANGE_CLOSE_BUTTON_ELEMENT,
+            ],
+            true,
+            None,
+        );
+        query["skillIcon"] = json!(point);
+        query["capture"] = json!(false);
+        self.mark_and_tap(point, query)
+    }
+
+    fn mark_and_tap(
+        &mut self,
+        point: Point,
+        query: serde_json::Value,
+    ) -> (bool, Option<ReadyIcon>) {
         if self.io.is_cancelled() {
-            return false;
+            return (false, None);
         }
         *self.io.cursor() = None;
-        match self.io.probe(json!({"cursorOnly": true})) {
-            Ok(mark) => *self.io.cursor() = mark.frame,
-            Err(err) => self.emit_local_debug("Battle", &format!("读取技能点击前帧号失败: {err}")),
+        let mut ready = None;
+        match self.io.probe(query) {
+            Ok(mark) => {
+                ready = ReadyIcon::before(point, &mark);
+                *self.io.cursor() = mark.frame;
+            }
+            Err(err) => {
+                self.emit_local_debug("Battle", &format!("读取技能点击前帧号失败: {err}"));
+            }
         }
+        if self.io.is_cancelled() {
+            return (false, None);
+        }
+        (self.tap_marked_skill(point), ready)
+    }
+
+    /// The last unchanged observation already identifies the exact, actionable
+    /// button. Do not lose a late picker by advancing the cursor a second time.
+    pub(super) fn tap_marked_skill(&mut self, point: Point) -> bool {
         if self.io.is_cancelled() {
             return false;
         }

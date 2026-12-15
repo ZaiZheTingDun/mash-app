@@ -6,17 +6,22 @@ struct Replay {
 }
 
 impl SkillIo for Replay {
-    fn press(&mut self, _: &OrdinarySkill<'_>, retry: bool) -> AutomationResult<bool> {
-        if retry {
+    fn press(
+        &mut self,
+        _: &OrdinarySkill<'_>,
+        retry: Option<&SkillPress>,
+    ) -> AutomationResult<Option<SkillPress>> {
+        if retry.is_some() {
             self.events.push("retry");
         }
         self.events.push("skill");
-        Ok(self.case != "cancel")
+        Ok((self.case != "cancel").then_some(SkillPress::Servant(None)))
     }
     fn confirm(
         &mut self,
         _: &OrdinarySkill<'_>,
         expected: SkillPostTapExpectation,
+        _: &SkillPress,
     ) -> AutomationResult<Option<SkillPostTapOutcome>> {
         self.events.push("confirm");
         if self.case == "option" {
@@ -27,7 +32,7 @@ impl SkillIo for Replay {
         }
         Ok(match self.case {
             "used" => Some(SkillPostTapOutcome::AlreadyUsed),
-            "option_target" | "option_stuck" => Some(SkillPostTapOutcome::OptionsReady([100; 32])),
+            "option_target" | "option_stuck" => Some(SkillPostTapOutcome::Observed(expected)),
             "cancel_confirm" | "frozen" => None,
             "unconfirmed" => Some(SkillPostTapOutcome::Unchanged),
             "lost" if !self.events.contains(&"retry") => Some(SkillPostTapOutcome::Unchanged),
@@ -39,7 +44,6 @@ impl SkillIo for Replay {
     fn choose(
         &mut self,
         _: &crate::SkillSelection,
-        _: Option<[u8; 32]>,
         _: bool,
     ) -> AutomationResult<Option<SkillPostTapExpectation>> {
         self.events.push("option");

@@ -162,6 +162,10 @@ fn classify_skill_use_dialog_luma_separates_confirm_and_already_used() {
     );
     assert_eq!(
         classify_skill_use_dialog_luma(182.0, 210.0),
+        SkillUseDialogState::Transition
+    );
+    assert_eq!(
+        classify_skill_use_dialog_luma(109.0, 210.0),
         SkillUseDialogState::AlreadyUsed
     );
 }

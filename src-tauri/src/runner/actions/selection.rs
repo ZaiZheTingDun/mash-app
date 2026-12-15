@@ -54,7 +54,6 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
     pub(super) fn execute_skill_selection(
         &mut self,
         selection: &crate::SkillSelection,
-        sample: Option<[u8; 32]>,
         targeted: bool,
     ) -> AutomationResult<Option<SkillPostTapExpectation>> {
         let (Some(point), Some(kind)) = (
@@ -66,16 +65,29 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         };
         // A game confirmation can close before the options become visible.
         let start = self.io.now();
-        let mut sample = sample;
+        let mut query = self.skill_frame_request(
+            &[
+                SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
+                BATTLE_ACTION_MENU_ELEMENT,
+            ],
+            true,
+            Some(kind),
+        );
+        query["selection"]["option"] = serde_json::json!(point);
+        query["selection"]["kind"] = serde_json::json!(selection.selection_type);
+        query["selection"]["optionCount"] = serde_json::json!(selection.option_count);
+        let mut sample = None;
         while sample.is_none() && self.io.now().duration_since(start) < SKILL_WAIT_TIMEOUT {
             if self.io.is_cancelled() {
                 return Ok(None);
             }
-            if let Some(frame) =
-                self.next_skill_frame(&[SKILL_TARGET_CLOSE_BUTTON_ELEMENT], true, Some(kind))?
-            {
+            if let Some(frame) = self.read_skill_frame(query.clone())? {
                 if SkillPostTapExpectation::SelectionDialog(kind).reached(&frame)
-                    && frame.dialog.as_ref().is_some_and(|d| !d.found)
+                    && frame.selection_enabled == Some(true)
+                    && frame
+                        .dialog
+                        .as_ref()
+                        .is_some_and(|d| !d.found && d.error.is_none())
                 {
                     sample = frame.selection_sample;
                 }
@@ -101,14 +113,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         let start = self.io.now();
         let mut retry = StepRetry::new(self.io.cursor().as_ref());
         while !self.io.is_cancelled() && self.io.now().duration_since(start) < SKILL_WAIT_TIMEOUT {
-            if let Some(frame) = self.next_skill_frame(
-                &[
-                    SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
-                    BATTLE_ACTION_MENU_ELEMENT,
-                ],
-                false,
-                Some(kind),
-            )? {
+            if let Some(frame) = self.read_skill_frame(query.clone())? {
                 let state = choice_state(kind, &sample, targeted, &frame);
                 if let ChoiceState::Advanced(stage) = state {
                     return Ok(Some(stage));
@@ -117,7 +122,13 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 if self.io.verify()
                     && elapsed < SKILL_WAIT_TIMEOUT
                     && retry.due(
-                        if state == ChoiceState::Same {
+                        if state == ChoiceState::Same
+                            && frame.selection_enabled == Some(true)
+                            && frame
+                                .dialog
+                                .as_ref()
+                                .is_some_and(|d| !d.found && d.error.is_none())
+                        {
                             Observation::Unchanged
                         } else {
                             Observation::Unknown

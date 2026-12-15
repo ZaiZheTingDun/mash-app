@@ -11,6 +11,7 @@ const SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE: &str = "等待技能响应超时，
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SkillUseDialogState {
     Confirm,
+    Transition,
     AlreadyUsed,
 }
 
@@ -18,7 +19,6 @@ pub(crate) enum SkillUseDialogState {
 pub(crate) enum SkillPostTapOutcome {
     Unchanged,
     MasterPanelOpen,
-    OptionsReady([u8; 32]),
     Confirmed,
     AlreadyUsed,
     Observed(SkillPostTapExpectation),
@@ -156,7 +156,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                         let outcome = match self.handle_skill_post_tap(
                             &action_label,
                             SkillPostTapExpectation::OrderChange,
-                            Some(pos),
+                            &SkillPress::Master(pos),
                         )? {
                             Some(SkillPostTapOutcome::MasterPanelOpen) => {
                                 return Ok(self.fail_skill_execution(
@@ -308,14 +308,20 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         &mut self,
         action_label: &str,
         expectation: SkillPostTapExpectation,
-        master_icon: Option<Point>,
+        press: &SkillPress,
     ) -> AutomationResult<Option<SkillPostTapOutcome>> {
         #[cfg(dev)]
         let _span = battle_span!(self, "battle.skill_response_wait").entered();
         let mut start = self.io.now();
         let mut confirming = false;
         let mut retry = StepRetry::new(self.io.cursor().as_ref());
-        let master = master_icon.is_some();
+        let (master_icon, servant) = match press {
+            SkillPress::Master(icon) => (Some(*icon), None),
+            SkillPress::Servant(before) => (None, before.as_ref()),
+            SkillPress::Retried(before) => (None, Some(before)),
+        };
+        let mut previous_gray = None;
+        let mut cooled = false;
         let mut panel = master_icon
             .map(|icon| feedback::MasterPanelRetry::new(icon, self.io.cursor().as_ref()));
         let mut query = self.skill_frame_request(
@@ -328,7 +334,10 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
             true,
             expectation.selection(),
         );
-        if master {
+        if let Some(icon) = servant {
+            query["skillIcon"] = serde_json::json!(icon.point);
+        }
+        if master_icon.is_some() {
             query["masterPanel"] = serde_json::Value::Bool(true);
         }
         loop {
@@ -356,6 +365,9 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 return Ok(None);
             }
             let elapsed = self.io.now().duration_since(start);
+            if elapsed >= SKILL_WAIT_TIMEOUT {
+                break;
+            }
             if let Some(panel) = &mut panel {
                 if panel.due(frame.as_ref(), self.io.cursor().as_ref(), elapsed) {
                     self.emit_warn("Battle", "御主技能面板仍展开，仅补点一次当前技能");
@@ -371,8 +383,22 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                     .dialog
                     .as_ref()
                     .and_then(classify_skill_use_dialog_probe);
+                let icon_state = servant
+                    .map(|s| s.state(&frame))
+                    .unwrap_or(SkillIconState::Unknown);
+                let on_cooldown = icon_state == SkillIconState::Cooldown;
+                let stable_cooldown = cooled && on_cooldown;
+                cooled = on_cooldown;
+                let disabled = dialog == Some(SkillUseDialogState::AlreadyUsed) && !confirming;
+                let stable_gray = disabled
+                    && previous_gray.as_ref() == frame.frame.as_ref().map(|f| &f.stream_id);
+                previous_gray = frame
+                    .frame
+                    .as_ref()
+                    .filter(|_| disabled)
+                    .map(|f| f.stream_id.clone());
                 match dialog {
-                    Some(SkillUseDialogState::AlreadyUsed) => {
+                    Some(SkillUseDialogState::AlreadyUsed) if stable_gray => {
                         self.emit(
                             "Battle",
                             &format!("{action_label}: 技能确认弹窗显示该技能已使用，已跳过"),
@@ -382,6 +408,15 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                         return Ok(self
                             .wait_for_attack_button("Battle", SKILL_WAIT_TIMEOUT)?
                             .then_some(SkillPostTapOutcome::AlreadyUsed));
+                    }
+                    Some(SkillUseDialogState::Transition | SkillUseDialogState::AlreadyUsed) => {
+                        // Fading in or pressed. A dimmed decision cannot authorize another tap.
+                        retry.due(
+                            Observation::Progressing,
+                            frame.frame.as_ref(),
+                            elapsed,
+                            Duration::ZERO,
+                        );
                     }
                     Some(SkillUseDialogState::Confirm) => {
                         if !confirming
@@ -407,26 +442,46 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                             continue;
                         }
                     }
-                    None if expectation.reached(&frame) => {
+                    None if expectation.reached(&frame)
+                        || (stable_cooldown
+                            && expectation == SkillPostTapExpectation::ActivationStart) =>
+                    {
                         self.emit_local_debug("Battle",&format!(
                             "{action_label} step={expectation:?} observed={:?} frame={:?} elapsedMs={}",
                             Observation::Complete,frame.frame,elapsed.as_millis()
                         ));
-                        if let Some(sample) = frame.selection_sample {
-                            return Ok(Some(SkillPostTapOutcome::OptionsReady(sample)));
-                        }
                         return Ok(Some(SkillPostTapOutcome::Observed(expectation)));
                     }
                     None if confirming => {
-                        if frame.dialog.is_some() {
-                            return Ok(Some(SkillPostTapOutcome::Confirmed));
+                        retry.missing();
+                        if frame
+                            .dialog
+                            .as_ref()
+                            .is_some_and(|d| !d.found && d.error.is_none())
+                        {
+                            retry.due(
+                                Observation::Progressing,
+                                frame.frame.as_ref(),
+                                elapsed,
+                                Duration::ZERO,
+                            );
+                            if expectation != SkillPostTapExpectation::ActivationStart {
+                                return Ok(Some(SkillPostTapOutcome::Confirmed));
+                            }
                         }
                     }
                     None => {
-                        if !master
+                        if matches!(press, SkillPress::Servant(Some(_)))
                             && self.io.verify()
                             && retry.due(
-                                if expectation.unchanged(&frame) {
+                                if on_cooldown
+                                    || frame.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(false)
+                                    || frame.visible(ATTACK_BUTTON_ELEMENT) == Some(false)
+                                {
+                                    Observation::Progressing
+                                } else if icon_state == SkillIconState::Ready
+                                    && expectation.unchanged(&frame)
+                                {
                                     Observation::Unchanged
                                 } else if frame.battle_dialog_open() {
                                     Observation::Unexpected
@@ -435,7 +490,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                                 },
                                 frame.frame.as_ref(),
                                 elapsed,
-                                SKILL_ACTIVATION_START_TIMEOUT,
+                                Duration::from_secs(3),
                             )
                         {
                             return Ok(Some(SkillPostTapOutcome::Unchanged));
@@ -444,29 +499,19 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 }
             } else {
                 retry.missing();
-            }
-            // The panel may have closed while the picker is still loading.
-            // Keep observing it without reopening or pressing another skill.
-            let timeout = if master && !confirming {
-                SKILL_WAIT_TIMEOUT
-            } else {
-                SKILL_ACTIVATION_START_TIMEOUT
-            };
-            if elapsed >= timeout {
-                if panel.as_ref().is_some_and(|p| p.still_open()) {
-                    return Ok(Some(SkillPostTapOutcome::MasterPanelOpen));
-                }
-                self.emit_local_debug(
-                    "Battle",
-                    &format!(
-                        "{action_label} 技能状态未确认 step={expectation:?} confirming={confirming} elapsedMs={} retried={}",
-                        elapsed.as_millis(),retry.retried()
-                    ),
-                );
-                return Ok(None);
+                previous_gray = None;
+                cooled = false;
             }
             self.io.sleep(SKILL_POLL_INTERVAL);
         }
+        if panel.as_ref().is_some_and(|p| p.still_open()) {
+            return Ok(Some(SkillPostTapOutcome::MasterPanelOpen));
+        }
+        self.emit_local_debug("Battle", &format!(
+            "{action_label} 技能状态未确认 step={expectation:?} confirming={confirming} elapsedMs={} retried={}",
+            self.io.now().duration_since(start).as_millis(),retry.retried()
+        ));
+        Ok(None)
     }
 
     fn execute_order_change(
@@ -635,25 +680,36 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
             return Ok(false);
         }
 
-        let frame = self.next_skill_frame(&[], true, None)?;
-        let state = frame
-            .as_ref()
-            .and_then(|f| f.dialog.as_ref())
-            .and_then(classify_skill_use_dialog_probe);
-        match state {
-            Some(SkillUseDialogState::AlreadyUsed) => {
-                let _ = self.tap_skip_animation_button("技能确认弹窗已使用，执行战斗跳过");
-                self.io.sleep(ACTION_DELAY);
-                Ok(true)
-            }
-            Some(SkillUseDialogState::Confirm) => {
-                if self.tap_skill_step(SKILL_USE_CONFIRM_POINT) {
-                    self.io.sleep(ACTION_DELAY);
+        let start = self.io.now();
+        let mut previous_gray = None;
+        while !self.io.is_cancelled() && self.io.now().duration_since(start) < SKILL_WAIT_TIMEOUT {
+            let frame = self.next_skill_frame(&[], true, None)?;
+            let state = frame
+                .as_ref()
+                .and_then(|f| f.dialog.as_ref())
+                .and_then(classify_skill_use_dialog_probe);
+            match state {
+                Some(SkillUseDialogState::AlreadyUsed) => {
+                    let stream = frame.and_then(|f| f.frame).map(|f| f.stream_id);
+                    if stream.is_some() && previous_gray == stream {
+                        let _ = self.tap_skip_animation_button("技能确认弹窗已使用，执行战斗跳过");
+                        self.io.sleep(ACTION_DELAY);
+                        return Ok(true);
+                    }
+                    previous_gray = stream;
                 }
-                Ok(false)
+                Some(SkillUseDialogState::Transition) => previous_gray = None,
+                Some(SkillUseDialogState::Confirm) => {
+                    if self.tap_skill_step(SKILL_USE_CONFIRM_POINT) {
+                        self.io.sleep(ACTION_DELAY);
+                    }
+                    return Ok(false);
+                }
+                None => return Ok(false),
             }
-            None => Ok(false),
+            self.io.sleep(SKILL_POLL_INTERVAL);
         }
+        Ok(true)
     }
 
     fn tap_skip_animation_button(&mut self, reason: &str) -> bool {
@@ -682,7 +738,8 @@ mod feedback;
 mod selection;
 use crate::runner::feedback::{Observation, StepRetry};
 mod ordinary;
-use ordinary::{OrdinarySkill, SkillActor};
+use crate::screen::SkillIconState;
+use ordinary::{OrdinarySkill, SkillActor, SkillPress};
 
 mod helpers;
 pub(crate) use helpers::*;

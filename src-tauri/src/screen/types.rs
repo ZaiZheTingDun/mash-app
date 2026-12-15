@@ -243,6 +243,21 @@ pub(crate) struct SkillCursor {
     pub frame_id: u64,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum SkillIconState {
+    Ready,
+    Cooldown,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct SkillIconProbe {
+    pub state: SkillIconState,
+    pub sample: [u8; 32],
+}
+
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct SkillFrame {
@@ -250,6 +265,8 @@ pub(crate) struct SkillFrame {
     pub elements: std::collections::HashMap<String, bool>,
     pub dialog: Option<SkillUseDialogProbe>,
     pub selection: Option<bool>,
+    pub selection_enabled: Option<bool>,
+    pub skill_icon: Option<SkillIconProbe>,
     pub selection_sample: Option<[u8; 32]>,
     pub master_panel: Option<bool>,
     pub slot: Option<OrderChangeSelectionProbe>,

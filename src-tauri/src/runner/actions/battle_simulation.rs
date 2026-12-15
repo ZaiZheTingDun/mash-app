@@ -95,7 +95,8 @@ impl Game {
         // Animation and transient slot/button cues are synthetic. The
         // remaining cues are checked against real images by pytest.
         let key = match self.screen {
-            "animation" => "menu",
+            "animation" | "cooldown" | "sealed" | "other_icon" | "reset" => "menu",
+            "choice_disabled" => "choice",
             "swap_empty" => "swap_front",
             "swap_waiting_back" | "swap_dim" => "swap_both",
             key => key,
@@ -128,7 +129,30 @@ impl Game {
             frame.selection = None;
             frame.selection_sample = None;
         } else if frame.selection.is_some() {
-            assert_eq!(req["selection"], case["probe"]["selection"]);
+            for field in ["templateKey", "region"] {
+                assert_eq!(req["selection"][field], case["probe"]["selection"][field]);
+            }
+            if !req["selection"]["option"].is_null() && frame.selection == Some(true) {
+                frame.selection_enabled = match self.screen {
+                    "choice_disabled" => Some(false),
+                    "choice" | "skill_add_info_settled" => Some(true),
+                    _ => None,
+                };
+            }
+        }
+        if !req["skillIcon"].is_null() && key == "menu" {
+            frame.skill_icon = Some(crate::screen::SkillIconProbe {
+                state: match self.screen {
+                    "cooldown" | "other_icon" => SkillIconState::Cooldown,
+                    "menu" | "reset" => SkillIconState::Ready,
+                    _ => SkillIconState::Unknown,
+                },
+                sample: [if self.screen == "other_icon" {
+                    170
+                } else {
+                    100
+                }; 32],
+            });
         }
         if req["slot"].is_null() {
             frame.slot = None;
@@ -181,12 +205,13 @@ impl SkillDevice for Game {
             decoded_at_ms: (ms > 0).then_some(ms),
             frame_id: ms / 10 + 1,
         };
-        if req["cursorOnly"] == true {
+        if req["cursorOnly"] == true || (req.get("after").is_none() && !req["skillIcon"].is_null())
+        {
             self.marked_at = Some(self.ms);
             self.last_frame = Some(cursor(self.ms).frame_id);
             return Ok(SkillFrame {
                 frame: Some(cursor(self.ms)),
-                ..Default::default()
+                ..self.snapshot(&req)
             });
         }
         if let Some(after) = req.get("after") {
@@ -228,7 +253,16 @@ impl SkillDevice for Game {
         .iter()
         .any(|p| (p.x, p.y) == (point.x, point.y))
         {
-            assert_eq!(marked, Some(self.ms), "tap without pre-input cursor");
+            if marked.is_none() {
+                // Servant retries reuse the latest validated pre-input frame.
+                assert!(SERVANT_SKILLS
+                    .iter()
+                    .flatten()
+                    .any(|p| (p.x, p.y) == (point.x, point.y)));
+                assert_eq!(self.last_frame, Some(self.ms / 10 + 1));
+            } else {
+                assert_eq!(marked, Some(self.ms), "tap without pre-input cursor");
+            }
             assert_eq!(self.cursor.as_ref().map(|c| c.frame_id), self.last_frame);
         }
         self.taps.push((self.ms, point));
@@ -337,13 +371,11 @@ fn all_servers_wait_for_target_then_resume_after_animation() {
 }
 
 #[test]
-#[ignore = "known regression: 2s response budget ends before a late picker"]
 fn late_target_keeps_the_original_observation_budget() {
     delayed_target(2300, false, "target");
 }
 
 #[test]
-#[ignore = "known regression: retry precedes the late picker"]
 fn late_target_does_not_repeat_the_skill() {
     delayed_target(2300, true, "target");
 }
@@ -367,9 +399,16 @@ fn only_retry_the_missed_confirmation_when_verified() {
 }
 
 #[test]
-#[ignore = "known regression: default verification off lost the confirmation retry"]
-fn missed_confirmation_with_default_settings_is_recoverable() {
-    lost_confirmation(false);
+fn missed_confirmation_with_default_settings_waits_without_retrying() {
+    let mut game = Game::new(
+        false,
+        [
+            (SKILL, vec![(300, "confirm")]),
+            (SKILL_USE_CONFIRM_POINT, vec![]),
+        ],
+    );
+    assert!(!game.run(json!([servant(false)])));
+    assert_eq!(game.taps.len(), 2);
 }
 
 #[test]
@@ -488,4 +527,46 @@ fn unexpected_picker_does_not_authorize_another_skill_or_hide_a_timeout() {
         .borrow()
         .iter()
         .any(|m| m.contains("retried=false")));
+}
+
+#[test]
+fn two_matching_cooldown_frames_allow_next_action_after_missing_animation() {
+    for verify in [false, true] {
+        let mut game = Game::new(
+            verify,
+            [
+                (SKILL, vec![(0, "cooldown"), (420, "menu")]),
+                (SKIP, vec![]),
+                (SERVANT_SKILLS[0][1], animation()),
+                (SKIP, vec![]),
+            ],
+        );
+        let mut second = servant(false);
+        second["skill"] = json!("skill_2");
+        game.completes(json!([servant(false), second]));
+        assert!(game.taps[1].0 >= 300 && game.taps[1].0 < 420);
+    }
+}
+
+#[test]
+fn changed_or_unreadable_icon_neither_retries_nor_confirms() {
+    for changes in [
+        vec![(0, "other_icon")],
+        vec![(0, "sealed")],
+        vec![(0, "cooldown"), (150, "reset")],
+    ] {
+        let mut game = Game::new(true, [(SKILL, changes)]);
+        assert!(!game.run(json!([servant(false)])));
+        assert_eq!(game.taps.len(), 1);
+    }
+}
+
+#[test]
+fn disabled_option_never_authorizes_a_tap() {
+    let mut game = Game::new(true, [(SERVANT_SKILLS[0][1], vec![(0, "choice_disabled")])]);
+    assert!(!game.run(
+        json!([{"id":"disabled","type":"servant","servant":"servant_1","skill":"skill_2",
+        "skillSelection":{"type":"commandTypeSelfTreasureDevice","index":2,"optionCount":3}}])
+    ));
+    assert_eq!(game.taps.len(), 1);
 }

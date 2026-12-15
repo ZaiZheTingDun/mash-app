@@ -55,7 +55,6 @@ fn bright_confirmation_leads_to_one_cast() {
 }
 
 #[test]
-#[ignore = "known issue: the first legible confirmation is still fading in and is skipped"]
 fn opening_confirmation_is_not_an_already_used_skill() {
     // #911 -> #912. The same enabled button crosses the luma threshold.
     confirm_cast(vec![
@@ -65,7 +64,6 @@ fn opening_confirmation_is_not_an_already_used_skill() {
 }
 
 #[test]
-#[ignore = "known issue: the pressed confirmation is classified as already used"]
 fn pressing_confirm_must_not_reclassify_the_skill_as_used() {
     // #947 -> #954. A pressed button dims while the dialog is closing.
     let mut game = Game::new(
@@ -87,7 +85,11 @@ fn pressing_confirm_must_not_reclassify_the_skill_as_used() {
     let mut executor = SkillExecutor { io: &mut game };
     assert!(executor.tap_skill_step(SERVANT_SKILLS[0][2]));
     let outcome = executor
-        .handle_skill_post_tap("玉兔", SkillPostTapExpectation::ActivationStart, None)
+        .handle_skill_post_tap(
+            "玉兔",
+            SkillPostTapExpectation::ActivationStart,
+            &SkillPress::Servant(None),
+        )
         .unwrap();
     assert!(
         matches!(
@@ -146,14 +148,18 @@ fn secondary_choice_waits_for_its_own_control_then_casts_once() {
         [
             (
                 SERVANT_SKILLS[0][1],
-                vec![(0, "skill_add_info_opening"), (67, "skill_add_info")],
+                vec![
+                    (0, "skill_add_info_opening"),
+                    (67, "skill_add_info"),
+                    (100, "skill_add_info_settled"),
+                ],
             ),
             choose_sun(),
             (SKIP, vec![]),
         ],
     );
     game.completes(json!([add_info()]));
-    assert!(game.taps[1].0 >= 67);
+    assert!(game.taps[1].0 >= 100);
 }
 
 fn missed_option(first: &'static str) {
@@ -161,7 +167,14 @@ fn missed_option(first: &'static str) {
     let mut game = Game::new(
         true,
         [
-            (SERVANT_SKILLS[0][1], vec![(0, first)]),
+            (
+                SERVANT_SKILLS[0][1],
+                if first == "skill_add_info_settled" {
+                    vec![(0, first)]
+                } else {
+                    vec![(0, first), (33, "skill_add_info_settled")]
+                },
+            ),
             (
                 SELECT_ADD_INFO_OPTIONS_2[1],
                 vec![(0, "skill_add_info_settled")],
@@ -180,7 +193,6 @@ fn missed_option_can_be_retried_on_a_settled_dialog() {
 }
 
 #[test]
-#[ignore = "known issue: the first legible choice differs too much from its settled appearance"]
 fn missed_option_can_be_retried_after_the_same_dialog_finishes_fading_in() {
     // #1371 is the first legible frame of the very same dialog.
     missed_option("skill_add_info");

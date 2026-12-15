@@ -61,10 +61,15 @@ pub(crate) fn classify_skill_use_dialog_luma(
     mean_luma: f64,
     threshold: f64,
 ) -> SkillUseDialogState {
-    if mean_luma < threshold {
+    // Recorded fade-in and pressed frames are around 194 and 202.
+    // A disabled decision is much darker (~109). Do not classify a black
+    // or partially sampled region as a disabled button.
+    if mean_luma >= threshold {
+        SkillUseDialogState::Confirm
+    } else if (80.0..=140.0).contains(&mean_luma) {
         SkillUseDialogState::AlreadyUsed
     } else {
-        SkillUseDialogState::Confirm
+        SkillUseDialogState::Transition
     }
 }
 
@@ -73,6 +78,9 @@ pub(crate) fn classify_skill_use_dialog_probe(
 ) -> Option<SkillUseDialogState> {
     if !probe.found {
         return None;
+    }
+    if probe.error.is_some() {
+        return Some(SkillUseDialogState::Transition);
     }
     Some(classify_skill_use_dialog_luma(
         probe.mean_luma,
