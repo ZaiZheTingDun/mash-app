@@ -102,10 +102,6 @@ impl BattleState {
         picks: &[Pick],
         mut np_slots: Option<Vec<usize>>,
     ) {
-        // An unknown takeover wave must not truncate an earlier wave's replay.
-        if self.last_screen_scene.is_none() {
-            return;
-        }
         // Badge order is spatial. Respect observed taps. Preselected NPs
         // precede them and use configured priority only as a tie-breaker.
         let key = (self.current_scene_index, self.current_turn_index);
@@ -127,12 +123,16 @@ impl BattleState {
                 (0, priority.unwrap_or(usize::MAX))
             });
         }
-        self.normal_submissions
-            .entry(key)
-            .or_insert(NormalSubmission {
-                prepared: self.executed_turn_key == Some(key),
-                np_slots,
-            });
+        let hand = NormalSubmission {
+            prepared: self.executed_turn_key == Some(key),
+            np_slots,
+        };
+        if self.last_screen_scene.is_some() {
+            self.normal_submissions.entry(key).or_insert(hand);
+        } else {
+            // Preserve even a confirmed empty list without writing to wave one.
+            self.pending_takeover.get_or_insert(hand);
+        }
     }
 }
 

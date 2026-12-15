@@ -273,6 +273,11 @@ impl Runner {
             if self.is_cancelled() {
                 return Ok(());
             }
+            // The editable pair before the last tap carries its own HUD.
+            // A subsequent confirmation frame may already show the next wave.
+            if !self.advanced_mode && before.badges.len() == 2 {
+                self.battle.align_takeover_scene(before.scene);
+            }
             let candidate = next_pick(
                 &plan,
                 &before,

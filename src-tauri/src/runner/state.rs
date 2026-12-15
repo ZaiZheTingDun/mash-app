@@ -54,6 +54,8 @@ pub(crate) struct BattleState {
     pub(crate) executed_turn_key: Option<(usize, usize)>,
     /// Observed hands keyed by (wave, turn), including direct takeovers.
     pub(super) normal_submissions: std::collections::BTreeMap<(usize, usize), NormalSubmission>,
+    /// The very first hand can be submitted before any wave is readable.
+    pub(super) pending_takeover: Option<NormalSubmission>,
     /// Whether we used the scene config (vs fallback) — drives card selection
     pub(crate) scene_config_used: bool,
     /// Consecutive command-card owner recognition failures across the current
@@ -130,6 +132,7 @@ impl BattleState {
             executed_scene_index: None,
             executed_turn_key: None,
             normal_submissions: Default::default(),
+            pending_takeover: None,
             scene_config_used: false,
             command_card_owner_failure_count: 0,
             command_card_owner_fallback_to_full_party: false,
@@ -273,8 +276,19 @@ impl BattleState {
         attack_returned_after_submit: bool,
     ) {
         if scene_changed {
+            // A first reading of wave 2+ cannot distinguish a takeover in
+            // this wave from a hand which just cleared the preceding one.
+            self.pending_takeover = None;
             self.current_turn_index = 0;
         } else if attack_returned_after_submit {
+            // Wave one cannot have been reached by clearing an earlier wave.
+            if let Some(hand) = self
+                .pending_takeover
+                .take()
+                .filter(|_| self.last_screen_scene == Some(1))
+            {
+                self.normal_submissions.entry((0, 0)).or_insert(hand);
+            }
             self.current_turn_index = self.current_turn_index.saturating_add(1);
         }
     }

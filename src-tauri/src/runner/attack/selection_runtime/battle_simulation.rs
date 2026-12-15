@@ -210,6 +210,35 @@ use PickAction::*;
 use Slot::{Card, Np};
 
 #[test]
+fn late_takeover_wave_belongs_to_the_editable_pair_before_the_last_tap() {
+    let pair = Frame {
+        scene: Some((2, 3)),
+        ..ready_hand(15, &[Card(1), Card(2)])
+    };
+    assert!(pair.editable());
+    for following in [2, 3] {
+        let mut battle = BattleState::new();
+        battle.align_takeover_scene(None);
+        battle.align_takeover_scene(pair.scene);
+        battle.record_normal_submission(&[], &[], pair.nps_after_last_pick(Card(0)));
+        let tick = tick_scene_state(
+            battle.last_screen_scene,
+            battle.current_scene_index,
+            None,
+            Some(following),
+        );
+        let changed = tick.current_scene_index != battle.current_scene_index;
+        battle.current_scene_index = tick.current_scene_index;
+        battle.last_screen_scene = tick.last_screen_scene;
+        battle.update_normal_turn(changed, true);
+        assert_eq!(battle.normal_submissions.len(), 1);
+        assert_eq!(battle.normal_submissions[&(1, 0)].np_slots, Some(vec![]));
+        assert_eq!(battle.current_turn_index, usize::from(following == 2));
+        assert_eq!(battle.current_scene_index, following as usize - 1);
+    }
+}
+
+#[test]
 fn submitted_nps_use_final_badges_or_the_last_confirmed_pair_on_a_missed_chain() {
     // A selected NP from a discarded hand does not survive re-entry.
     let before = ready_hand(1, &[Np(1), Card(0)]);
