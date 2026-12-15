@@ -99,7 +99,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
             return Ok(None);
         }
         let start = self.io.now();
-        let mut retry = StepRetry::default();
+        let mut retry = StepRetry::new(self.io.cursor().as_ref());
         while !self.io.is_cancelled() && self.io.now().duration_since(start) < SKILL_WAIT_TIMEOUT {
             if let Some(frame) = self.next_skill_frame(
                 &[
@@ -113,16 +113,27 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 if let ChoiceState::Advanced(stage) = state {
                     return Ok(Some(stage));
                 }
-                if retry.due(
-                    state == ChoiceState::Same,
-                    self.io.now().duration_since(start),
-                    self.io.verify(),
-                ) {
+                let elapsed = self.io.now().duration_since(start);
+                if self.io.verify()
+                    && elapsed < SKILL_WAIT_TIMEOUT
+                    && retry.due(
+                        if state == ChoiceState::Same {
+                            Observation::Unchanged
+                        } else {
+                            Observation::Unknown
+                        },
+                        frame.frame.as_ref(),
+                        elapsed,
+                        SKILL_ACTIVATION_START_TIMEOUT,
+                    )
+                {
                     self.emit_warn("Battle", "二次选择框未变化，仅重试当前选项");
                     if !self.tap_skill_step(point) {
                         return Ok(None);
                     }
                 }
+            } else {
+                retry.missing();
             }
             self.io.sleep(SKILL_POLL_INTERVAL);
         }

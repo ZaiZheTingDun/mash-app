@@ -6,8 +6,7 @@
 use super::*;
 
 const MASTER_PANEL_STILL_OPEN_MESSAGE: &str = "御主技能面板仍展开，未观察到技能响应";
-const SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE: &str =
-    "技能点击未观察到状态变化（请检查该技能目标选择是否正确，无目标请选择无目标）";
+const SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE: &str = "等待技能响应超时，尚未确认技能是否生效";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SkillUseDialogState {
@@ -315,7 +314,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         let _span = battle_span!(self, "battle.skill_response_wait").entered();
         let mut start = self.io.now();
         let mut confirming = false;
-        let mut retry = StepRetry::default();
+        let mut retry = StepRetry::new(self.io.cursor().as_ref());
         let master = master_icon.is_some();
         let mut panel = master_icon
             .map(|icon| feedback::MasterPanelRetry::new(icon, self.io.cursor().as_ref()));
@@ -385,14 +384,22 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                             .then_some(SkillPostTapOutcome::AlreadyUsed));
                     }
                     Some(SkillUseDialogState::Confirm) => {
-                        if !confirming || retry.due(true, elapsed, self.io.verify()) {
+                        if !confirming
+                            || (self.io.verify()
+                                && retry.due(
+                                    Observation::Unchanged,
+                                    frame.frame.as_ref(),
+                                    elapsed,
+                                    SKILL_ACTIVATION_START_TIMEOUT,
+                                ))
+                        {
                             if !self.tap_skill_step(SKILL_USE_CONFIRM_POINT) {
                                 return Ok(None);
                             }
                             if confirming {
                                 self.emit_warn("Battle", "技能确认弹窗仍可用，仅重试确认");
                             } else {
-                                retry = StepRetry::default();
+                                retry = StepRetry::new(self.io.cursor().as_ref());
                             }
                             confirming = true;
                             panel = None;
@@ -401,6 +408,10 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                         }
                     }
                     None if expectation.reached(&frame) => {
+                        self.emit_local_debug("Battle",&format!(
+                            "{action_label} step={expectation:?} observed={:?} frame={:?} elapsedMs={}",
+                            Observation::Complete,frame.frame,elapsed.as_millis()
+                        ));
                         if let Some(sample) = frame.selection_sample {
                             return Ok(Some(SkillPostTapOutcome::OptionsReady(sample)));
                         }
@@ -413,12 +424,26 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                     }
                     None => {
                         if !master
-                            && retry.due(expectation.unchanged(&frame), elapsed, self.io.verify())
+                            && self.io.verify()
+                            && retry.due(
+                                if expectation.unchanged(&frame) {
+                                    Observation::Unchanged
+                                } else if frame.battle_dialog_open() {
+                                    Observation::Unexpected
+                                } else {
+                                    Observation::Unknown
+                                },
+                                frame.frame.as_ref(),
+                                elapsed,
+                                SKILL_ACTIVATION_START_TIMEOUT,
+                            )
                         {
                             return Ok(Some(SkillPostTapOutcome::Unchanged));
                         }
                     }
                 }
+            } else {
+                retry.missing();
             }
             // The panel may have closed while the picker is still loading.
             // Keep observing it without reopening or pressing another skill.
@@ -434,8 +459,8 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 self.emit_local_debug(
                     "Battle",
                     &format!(
-                        "技能状态未确认: confirming={confirming}, elapsed={}ms",
-                        elapsed.as_millis()
+                        "{action_label} 技能状态未确认 step={expectation:?} confirming={confirming} elapsedMs={} retried={}",
+                        elapsed.as_millis(),retry.retried()
                     ),
                 );
                 return Ok(None);
@@ -541,12 +566,12 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         front_probe: Option<Point>,
     ) -> AutomationResult<bool> {
         let completing = front_probe.is_some();
-        let mut wait = feedback::SlotWait::default();
         let start = self.io.now();
         self.io.emit_skill_tap_debug("点击换人槽位", tap_pos);
         if !self.tap_skill_step(tap_pos) {
             return Ok(false);
         }
+        let mut wait = feedback::SlotWait::new(self.io.cursor().as_ref());
         self.io.sleep(ORDER_CHANGE_SELECTION_CONFIRM_DELAY);
         while !self.io.is_cancelled()
             && self.io.now().duration_since(start) < ORDER_CHANGE_SELECTION_TIMEOUT
@@ -578,6 +603,8 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                         }
                     }
                 }
+            } else {
+                wait.missing();
             }
             self.io.sleep(SKILL_POLL_INTERVAL);
         }
@@ -653,7 +680,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
 
 mod feedback;
 mod selection;
-use feedback::StepRetry;
+use crate::runner::feedback::{Observation, StepRetry};
 mod ordinary;
 use ordinary::{OrdinarySkill, SkillActor};
 

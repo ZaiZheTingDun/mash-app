@@ -2,29 +2,6 @@ use super::*;
 use crate::screen::{SkillCursor, SkillFrame};
 use serde_json::json;
 
-/// Only the current step can be replayed. A timeout without another
-/// matching frame, including a stalled decoder, never authorizes input.
-#[derive(Default)]
-pub(super) struct StepRetry {
-    consecutive: u32,
-    retried: bool,
-}
-
-impl StepRetry {
-    pub(super) fn due(&mut self, same: bool, elapsed: Duration, enabled: bool) -> bool {
-        self.consecutive = if same { self.consecutive + 1 } else { 0 };
-        if enabled
-            && !self.retried
-            && self.consecutive >= 2
-            && elapsed >= SKILL_ACTIVATION_START_TIMEOUT
-        {
-            self.retried = true;
-            return true;
-        }
-        false
-    }
-}
-
 const PICKER_BUTTONS: [&str; 2] = [
     SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
     COMMAND_SPELL_CLOSE_BUTTON_ELEMENT,
@@ -70,7 +47,6 @@ pub(super) fn possible_late_dialog(frame: &SkillFrame) -> bool {
         && frame.dialog.as_ref().is_some_and(|d| !d.found)
 }
 
-#[derive(Default)]
 pub(super) struct SlotWait {
     pub(super) saw_selected: bool,
     retry: StepRetry,
@@ -84,6 +60,15 @@ pub(super) enum SlotAction {
 }
 
 impl SlotWait {
+    pub(super) fn new(cursor: Option<&SkillCursor>) -> Self {
+        Self {
+            saw_selected: false,
+            retry: StepRetry::new(cursor),
+        }
+    }
+    pub(super) fn missing(&mut self) {
+        self.retry.missing();
+    }
     pub(super) fn observe(
         &mut self,
         frame: &SkillFrame,
@@ -110,10 +95,20 @@ impl SlotWait {
         });
         if selected == Some(true) {
             SlotAction::Ready
-        } else if self
-            .retry
-            .due(selected == Some(false), elapsed, !self.saw_selected)
-        {
+        } else if self.retry.due(
+            if self.saw_selected {
+                Observation::Progressing
+            } else if selected == Some(false) {
+                Observation::Unchanged
+            } else if frame.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(false) {
+                Observation::Unexpected
+            } else {
+                Observation::Unknown
+            },
+            frame.frame.as_ref(),
+            elapsed,
+            SKILL_ACTIVATION_START_TIMEOUT,
+        ) {
             SlotAction::Retry
         } else {
             SlotAction::Observe
@@ -145,7 +140,6 @@ fn panel_action(frame: Option<&SkillFrame>) -> PanelAction {
 /// the original panel on the same stream authorizes another icon tap.
 pub(super) struct MasterPanelRetry {
     pub(super) icon: Point,
-    last: Option<SkillCursor>,
     retry: StepRetry,
 }
 
@@ -153,13 +147,12 @@ impl MasterPanelRetry {
     pub(super) fn new(icon: Point, cursor: Option<&SkillCursor>) -> Self {
         Self {
             icon,
-            last: cursor.cloned(),
-            retry: StepRetry::default(),
+            retry: StepRetry::new(cursor),
         }
     }
 
     pub(super) fn still_open(&self) -> bool {
-        self.last.is_some() && self.retry.consecutive >= 2
+        self.retry.still_unchanged()
     }
 
     pub(super) fn due(
@@ -168,33 +161,35 @@ impl MasterPanelRetry {
         cursor: Option<&SkillCursor>,
         elapsed: Duration,
     ) -> bool {
-        let Some(frame) = frame else {
-            return self.retry.due(false, elapsed, true);
+        let state = match frame {
+            None => Observation::Unknown,
+            Some(f)
+                if f.master_panel == Some(false)
+                    || f.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(false)
+                    || f.visible(ATTACK_BUTTON_ELEMENT) == Some(false) =>
+            {
+                Observation::Progressing
+            }
+            Some(f)
+                if f.battle_dialog_open()
+                    || f.visible(TARGET_PICKER_TITLE_ELEMENT) == Some(true)
+                    || f.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(true)
+                    || f.dialog.as_ref().is_some_and(|d| d.found) =>
+            {
+                Observation::Unexpected
+            }
+            Some(f)
+                if f.master_panel == Some(true)
+                    && f.visible(BATTLE_DIALOG_CLOSE_ELEMENT) == Some(false)
+                    && f.unchanged_skill_hud() =>
+            {
+                Observation::Unchanged
+            }
+            _ => Observation::Unknown,
         };
-        let Some((last, current)) = self.last.as_mut().zip(cursor) else {
-            self.last = None;
-            return false;
-        };
-        if current.stream_id != last.stream_id
-            || current.frame_id <= last.frame_id
-            || frame.master_panel == Some(false)
-            || frame.battle_dialog_open()
-            || frame.visible(TARGET_PICKER_TITLE_ELEMENT) == Some(true)
-            || frame.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(true)
-            || frame.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(false)
-            || frame.visible(ATTACK_BUTTON_ELEMENT) == Some(false)
-        {
-            self.last = None;
-            return false;
-        }
-        last.frame_id = current.frame_id;
-        self.retry.due(
-            frame.master_panel == Some(true)
-                && frame.visible(BATTLE_DIALOG_CLOSE_ELEMENT) == Some(false)
-                && frame.unchanged_skill_hud(),
-            elapsed,
-            elapsed < SKILL_WAIT_TIMEOUT,
-        )
+        self.retry
+            .due(state, cursor, elapsed, SKILL_ACTIVATION_START_TIMEOUT)
+            && elapsed < SKILL_WAIT_TIMEOUT
     }
 }
 
@@ -251,7 +246,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
 
     pub(super) fn wait_target_closed(&mut self, point: Point) -> AutomationResult<bool> {
         let start = self.io.now();
-        let mut retry = StepRetry::default();
+        let mut retry = StepRetry::new(self.io.cursor().as_ref());
         while !self.io.is_cancelled() && self.io.now().duration_since(start) < SKILL_WAIT_TIMEOUT {
             let frame = self.next_skill_frame(&[SKILL_TARGET_CLOSE_BUTTON_ELEMENT], false, None)?;
             if let Some(frame) = frame {
@@ -259,16 +254,27 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 if visible == Some(false) {
                     return Ok(true);
                 }
-                if retry.due(
-                    visible == Some(true),
-                    self.io.now().duration_since(start),
-                    self.io.verify(),
-                ) {
+                let elapsed = self.io.now().duration_since(start);
+                if self.io.verify()
+                    && elapsed < SKILL_WAIT_TIMEOUT
+                    && retry.due(
+                        if visible == Some(true) {
+                            Observation::Unchanged
+                        } else {
+                            Observation::Unknown
+                        },
+                        frame.frame.as_ref(),
+                        elapsed,
+                        SKILL_ACTIVATION_START_TIMEOUT,
+                    )
+                {
                     self.emit_warn("Battle", "目标选择框仍在，仅重试技能目标");
                     if !self.tap_skill_step(point) {
                         return Ok(false);
                     }
                 }
+            } else {
+                retry.missing();
             }
             self.io.sleep(SKILL_POLL_INTERVAL);
         }
@@ -279,11 +285,23 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         if self.io.is_cancelled() {
             return false;
         }
+        *self.io.cursor() = None;
         match self.io.probe(json!({"cursorOnly": true})) {
             Ok(mark) => *self.io.cursor() = mark.frame,
             Err(err) => self.emit_local_debug("Battle", &format!("读取技能点击前帧号失败: {err}")),
         }
-        !self.io.is_cancelled() && self.io.tap(point)
+        if self.io.is_cancelled() {
+            return false;
+        }
+        let sent = self.io.now();
+        let accepted = self.io.tap(point);
+        let returned = self.io.now();
+        let cursor = self.io.cursor().clone();
+        self.emit_local_debug("Battle", &format!(
+            "技能输入 x={:.3} y={:.3} sent={sent:?} returned={returned:?} durationMs={} accepted={accepted} before={cursor:?}",
+            point.x,point.y,returned.duration_since(sent).as_millis()
+        ));
+        accepted
     }
 
     pub(in crate::runner) fn next_skill_frame(
@@ -349,10 +367,18 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 return Ok(None);
             }
         };
-        let Some(cursor) = snapshot.frame.take() else {
+        let Some(cursor) = snapshot.frame.as_ref() else {
             return Ok(None);
         };
-        *self.io.cursor() = Some(cursor);
+        if self.io.cursor().as_ref().is_some_and(|last| {
+            last.stream_id == cursor.stream_id && cursor.frame_id <= last.frame_id
+        }) {
+            return Ok(None);
+        }
+        *self.io.cursor() = Some(cursor.clone());
+        self.emit_local_debug("Battle", &format!(
+            "技能反馈 stream={} frame={} decodedAtMs={:?} menu={:?} attack={:?} dialog={:?} panel={:?} selection={:?}",
+            cursor.stream_id,cursor.frame_id,cursor.decoded_at_ms,snapshot.visible(BATTLE_ACTION_MENU_ELEMENT),snapshot.visible(ATTACK_BUTTON_ELEMENT),snapshot.dialog.as_ref().map(|d|d.found),snapshot.master_panel,snapshot.selection));
         if let Some(probe) = snapshot.dialog.as_ref().filter(|probe| probe.found) {
             self.emit_local_debug(
                 "Battle",
@@ -476,6 +502,13 @@ mod tests {
         assert!(!possible_late_dialog(&frame));
     }
 
+    fn mark(frame_id: u64) -> SkillCursor {
+        SkillCursor {
+            stream_id: "slot".into(),
+            frame_id,
+            decoded_at_ms: None,
+        }
+    }
     #[test]
     fn panel_and_slot_require_the_matching_screen() {
         let mut frame: SkillFrame = serde_json::from_value(json!({
@@ -490,13 +523,15 @@ mod tests {
         assert_eq!(panel_action(Some(&frame)), PanelAction::Open);
         frame.master_panel = None;
         assert_eq!(panel_action(Some(&frame)), PanelAction::Observe);
-        let mut wait = SlotWait::default();
+        let mut wait = SlotWait::new(Some(&mark(0)));
         let elapsed = SKILL_ACTIVATION_START_TIMEOUT;
         assert_eq!(wait.observe(&frame, false, elapsed), SlotAction::Observe);
         frame
             .elements
             .insert(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT.into(), true);
+        frame.frame = Some(mark(1));
         assert_eq!(wait.observe(&frame, false, elapsed), SlotAction::Observe);
+        frame.frame = Some(mark(2));
         assert_eq!(wait.observe(&frame, false, elapsed), SlotAction::Retry);
         frame.slot.as_mut().unwrap().selected = true;
         assert_eq!(wait.observe(&frame, false, elapsed), SlotAction::Ready);
@@ -528,8 +563,10 @@ mod tests {
             (Some(true), true, None, Ready),
         ] {
             let mut frame = pair_frame(front, back, enabled);
-            let mut wait = SlotWait::default();
+            let mut wait = SlotWait::new(Some(&mark(0)));
+            frame.frame = Some(mark(1));
             wait.observe(&frame, true, Duration::ZERO);
+            frame.frame = Some(mark(2));
             assert_eq!(
                 wait.observe(&frame, true, SKILL_ACTIVATION_START_TIMEOUT),
                 expected
@@ -546,7 +583,7 @@ mod tests {
 
     #[test]
     fn selected_slot_never_retries_during_a_delayed_button_transition() {
-        let mut wait = SlotWait::default();
+        let mut wait = SlotWait::new(Some(&mark(0)));
         let pending = pair_frame(Some(true), true, Some(false));
         let flicker = pair_frame(Some(true), false, Some(false));
         let ready = pair_frame(Some(true), true, Some(true));
@@ -564,18 +601,6 @@ mod tests {
             wait.observe(&ready, true, SKILL_ACTIVATION_START_TIMEOUT),
             SlotAction::Ready
         );
-    }
-
-    #[test]
-    fn only_a_persistent_positive_observation_can_retry_once() {
-        let mut retry = StepRetry::default();
-        let timeout = SKILL_ACTIVATION_START_TIMEOUT;
-        assert!(!retry.due(true, Duration::ZERO, true));
-        assert!(!retry.due(false, timeout, true));
-        assert!(!retry.due(true, timeout, true));
-        assert!(!retry.due(true, timeout, false));
-        assert!(retry.due(true, timeout, true));
-        assert!(!retry.due(true, timeout * 2, true));
     }
 
     #[test]

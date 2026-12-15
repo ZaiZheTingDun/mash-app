@@ -237,6 +237,8 @@ pub struct OrderChangeSelectionProbe {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SkillCursor {
+    #[serde(default, skip_serializing)]
+    pub decoded_at_ms: Option<u64>,
     pub stream_id: String,
     pub frame_id: u64,
 }

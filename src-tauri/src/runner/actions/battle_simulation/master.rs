@@ -150,6 +150,7 @@ fn master_retry_requires_consecutive_fresh_frames_on_the_same_stream() {
     }));
     let cursor = |stream: &str, frame_id| SkillCursor {
         stream_id: stream.to_owned(),
+        decoded_at_ms: None,
         frame_id,
     };
     let elapsed = SKILL_ACTIVATION_START_TIMEOUT;

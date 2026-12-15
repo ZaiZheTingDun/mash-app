@@ -12,6 +12,7 @@ mod coords;
 mod diagnostics;
 mod engine;
 mod fault_injection;
+mod feedback;
 mod grand;
 mod interlude;
 mod party;

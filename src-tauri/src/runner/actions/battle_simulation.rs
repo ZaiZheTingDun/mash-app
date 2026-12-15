@@ -37,6 +37,7 @@ struct Game {
     reads: usize,
     last_frame: Option<u64>,
     marked_at: Option<u64>,
+    messages: std::cell::RefCell<Vec<String>>,
 }
 
 impl Game {
@@ -57,6 +58,7 @@ impl Game {
             reads: 0,
             last_frame: None,
             marked_at: None,
+            messages: Default::default(),
         }
     }
 
@@ -176,6 +178,7 @@ impl SkillDevice for Game {
         // cursor until time advances, including the last frame before a tap.
         let cursor = |ms| SkillCursor {
             stream_id: "sim".into(),
+            decoded_at_ms: (ms > 0).then_some(ms),
             frame_id: ms / 10 + 1,
         };
         if req["cursorOnly"] == true {
@@ -259,7 +262,9 @@ impl SkillDevice for Game {
     fn failed(&mut self, message: &str) {
         self.failure = Some(message.into());
     }
-    fn log(&self, _: &str, _: LogLevel, _: &str) {}
+    fn log(&self, _: &str, _: LogLevel, message: &str) {
+        self.messages.borrow_mut().push(message.to_owned());
+    }
     fn emit_action(&self, _: &str, _: ActionLogMeta) {}
     fn emit_skill_tap_debug(&self, _: &str, _: Point) {}
 }
@@ -454,3 +459,33 @@ fn seeded_missed_inputs_and_delays_resume_without_repeating_accepted_steps() {
 mod dialogs;
 mod master;
 mod recording;
+
+#[test]
+fn feedback_records_timing_without_requiring_a_decode_timestamp() {
+    let mut game = Game::new(true, [(SKILL, animation()), (SKIP, vec![])]);
+    game.completes(json!([servant(false)]));
+    let log = game.messages.borrow().join("\n");
+    for expected in [
+        "sent=",
+        "returned=",
+        "decoded_at_ms: None",
+        "decodedAtMs=Some(",
+        "step=ActivationStart observed=Complete",
+    ] {
+        assert!(log.contains(expected), "{log}");
+    }
+    assert!(game.taps[1].0 < 500);
+}
+
+#[test]
+fn unexpected_picker_does_not_authorize_another_skill_or_hide_a_timeout() {
+    let mut game = Game::new(true, [(SKILL, vec![(0, "choice")])]);
+    assert!(!game.run(json!([servant(true)])));
+    assert_eq!(game.taps.len(), 1);
+    assert!(game.failure.as_deref().unwrap().contains("尚未确认"));
+    assert!(game
+        .messages
+        .borrow()
+        .iter()
+        .any(|m| m.contains("retried=false")));
+}
