@@ -861,7 +861,11 @@ impl Runner {
                 .cloned()
             {
                 let grand_servants = self.grand_servant_runtime_configs();
-                if grand_startup_can_run_before_attack(&scene, &grand_servants) {
+                if grand_startup_can_run_before_attack(
+                    &scene,
+                    &grand_servants,
+                    self.config.grand_class,
+                ) {
                     if !self.prepare_grand_startup_before_attack(&scene)? {
                         return Ok(());
                     }

@@ -108,9 +108,15 @@ fn check_lancer_startup(aoe_in_back: bool) {
     assert_eq!(change.front.as_deref(), Some("servant_2"));
     assert_eq!(change.back.as_deref(), Some("servant_5"));
     assert!(
-        !grand_startup_can_run_before_attack(&scene, &servants),
+        !grand_startup_can_run_before_attack(&scene, &servants, GrandClass::Lancer),
         "starting before reading the hand bypasses the planned swap"
     );
+    scene.grand_auto_order_change = Some(false);
+    assert!(grand_startup_can_run_before_attack(
+        &scene,
+        &servants,
+        GrandClass::Lancer
+    ));
 }
 
 #[test]
@@ -119,7 +125,6 @@ fn backline_single_lancer_waits_for_the_hand_before_swapping() {
 }
 
 #[test]
-#[ignore = "known issue: the startup gate only checks the first Lancer role"]
 fn backline_aoe_lancer_waits_for_the_hand_before_swapping() {
     check_lancer_startup(true);
 }

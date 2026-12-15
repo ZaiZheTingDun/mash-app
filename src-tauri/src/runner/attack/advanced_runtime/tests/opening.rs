@@ -144,7 +144,7 @@ fn grand_startup_routes_keep_action_order_and_control_only_turns_suppress_ready_
             None,
         )];
         assert_eq!(
-            grand_startup_can_run_before_attack(&scene, &servants),
+            grand_startup_can_run_before_attack(&scene, &servants, GrandClass::Saber),
             matches!(route, Route::Early)
         );
         assert_eq!(
@@ -332,7 +332,11 @@ fn ambiguous_grand_swap_plays_commands_then_starts_on_a_clear_hand() {
         .map(|slot| command_card(slot, None, Some("b"), None))
         .collect();
     let mut battle = BattleState::new();
-    assert!(!grand_startup_can_run_before_attack(&scene, &servants));
+    assert!(!grand_startup_can_run_before_attack(
+        &scene,
+        &servants,
+        GrandClass::Saber
+    ));
     assert!(grand_auto_order_change_action(
         &cards,
         &party,
