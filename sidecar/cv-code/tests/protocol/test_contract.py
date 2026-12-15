@@ -27,6 +27,7 @@ NO_FRAME = {
     "probe_skill_use_dialog": {"found": False, "score": 0.0},
     "read_battle_scene": {"scene": None, "total": None},
     "find_command_cards": {"cards": []},
+    "probe_attack_frame": {"frame": None},
     "find_noble_phantasms": {"slots": []},
     "find_supports": {"supports": []},
     "ocr_region": {"fragments": [], "fullText": ""},
@@ -282,3 +283,20 @@ def test_command_confirmation_and_target_share_only_the_close_button():
         assert confirm["elements"][button] and target["elements"][button]
     assert not confirm["elements"]["target_picker_title"]
     assert target["elements"]["target_picker_title"]
+
+
+def test_attack_probe_returns_order_and_np_dialog_separately():
+    from ..paths import SCREENSHOTS, SERVERS
+
+    *_, mixed, blocked = exchange(
+        {"cmd": "load_config", "path": str(SERVERS / "shared/cv.json")},
+        {"cmd": "load_config", "path": str(SERVERS / "cn/cv.json"), "merge": True},
+        {"cmd": "load_templates", "dir": str(SERVERS / "shared/templates"), "keyPrefix": "shared"},
+        {"cmd": "load_templates", "dir": str(SERVERS / "cn/templates"), "append": True},
+        {"cmd": "probe_attack_frame", "imagePath": str(SCREENSHOTS / "battle/cards/cn_order_np_then_card.png")},
+        {"cmd": "probe_attack_frame", "imagePath": str(SCREENSHOTS / "battle/np/cn_cannot_use_np.png")},
+    )
+    assert mixed["frame"] is None and mixed["speedTwo"] and "menu" not in mixed
+    assert mixed["badges"][1] == {"kind": "np", "slot": 2, "order": 1, "expanding": False}
+    assert not mixed["npUnavailable"] and not mixed["dialog"]
+    assert blocked["npUnavailable"] and blocked["dialog"] and not blocked["badges"]

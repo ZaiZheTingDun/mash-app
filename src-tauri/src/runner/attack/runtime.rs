@@ -201,48 +201,6 @@ impl Runner {
         )
     }
 
-    fn ensure_battle_speed_level_two(&mut self) -> AutomationResult<bool> {
-        let mut switch_requested = false;
-        loop {
-            if self.is_cancelled() {
-                return Ok(false);
-            }
-            let speed_two = match self
-                .sidecar()
-                .find_element_by_name(None, ATTACK_SCREEN, ATTACK_SCREEN_SPEED_2_ELEMENT)
-                .recoverable()?
-            {
-                Ok(matched) => matched.found,
-                Err(err) => {
-                    self.fail_action("Attack", "检测战斗速度", err.to_string());
-                    return Ok(false);
-                }
-            };
-            if speed_two {
-                return Ok(true);
-            }
-            let speed_one = match self
-                .sidecar()
-                .find_element_by_name(None, ATTACK_SCREEN, ATTACK_SCREEN_SPEED_1_ELEMENT)
-                .recoverable()?
-            {
-                Ok(matched) => matched.found,
-                Err(err) => {
-                    self.fail_action("Attack", "检测战斗速度", err.to_string());
-                    return Ok(false);
-                }
-            };
-            if speed_one && !switch_requested {
-                self.emit("Attack", "检测到战斗速度为一级，现在切换为二级。");
-                if !self.tap_at("Attack", ATTACK_SCREEN_SPEED_BUTTON) {
-                    return Ok(false);
-                }
-                switch_requested = true;
-            }
-            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
-        }
-    }
-
     pub(super) fn read_attack_state(
         &mut self,
         party_ids: &[Option<u32>; 3],
@@ -251,7 +209,7 @@ impl Runner {
         self.read_attack_state_for(party_ids, read)
     }
 
-    fn read_attack_state_for(
+    pub(super) fn read_attack_state_for(
         &mut self,
         party_ids: &[Option<u32>; 3],
         read: AttackRead,
@@ -286,9 +244,13 @@ impl Runner {
             command_card_candidate_ids(party_ids)
         };
 
-        let np_detection_mode = self.config.noble_phantasm_detection_mode;
-        let mut await_card_presentation =
-            should_wait_for_command_card_presentation(np_detection_mode);
+        let mut np_detection_mode = self.config.noble_phantasm_detection_mode;
+        if recognize_noble_phantasms && reads_np_gauge_before_attack(np_detection_mode)
+            && self.battle.pre_attack_nps.is_none() {
+            self.emit_warn("Attack", "接管选卡时无攻击前宝具条记录，本次按宝具卡识别");
+            np_detection_mode = NoblePhantasmDetectionMode::Card;
+        }
+        let mut await_card_presentation = true;
         let cards = if recognize_command_cards {
             self.emit_attack(
                 &format!("指令卡候选从者: {:?}", candidate_ids),

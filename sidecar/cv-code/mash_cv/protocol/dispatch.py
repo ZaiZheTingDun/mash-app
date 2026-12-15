@@ -33,6 +33,7 @@ HANDLERS = {
     "probe_skill_frame": skill.probe_skill_frame,
     "probe_skill_use_dialog": detection.probe_skill_use_dialog,
     "read_battle_scene": battle.read_battle_scene,
+    "probe_attack_frame": battle.probe_attack_frame,
     "find_command_cards": battle.find_command_cards,
     "find_noble_phantasms": battle.find_noble_phantasms,
     "find_supports": support.find_supports,

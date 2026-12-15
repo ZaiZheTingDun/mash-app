@@ -11,6 +11,7 @@ pub(super) enum SidecarCommand {
     ConfigureRecognitionDiagnostics,
     GetRecognitionDiagnostics,
     FindCommandCards,
+    ProbeAttackFrame,
     FindElement,
     FindElementByName,
     FindEnhancementServantGrid,

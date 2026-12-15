@@ -118,15 +118,9 @@ const ORDER_CHANGE_SELECTION_TIMEOUT: Duration = Duration::from_secs(3);
 /// Maximum time to suppress duplicate Battle-screen attack taps after tapping
 /// Attack and before the Attack screen classifier catches up.
 const ATTACK_SCREEN_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
-/// If the Attack screen is still visible this long after the runner issued
-/// three card taps, the game did not accept the complete chain. Return to
-/// Battle and retry the cached picks without repeating card recognition.
+/// Allow a delayed card tap time to appear before returning from a
+/// confirmed editable hand. Once submitted there is no return or replay.
 const ATTACK_SUBMISSION_STUCK_TIMEOUT: Duration = Duration::from_secs(5);
-/// The retried Attack screen must be observed repeatedly before cached taps
-/// are replayed. This avoids tapping through the card entrance animation on
-/// a device that just demonstrated a lag spike.
-const ATTACK_RETRY_SCREEN_STABLE_POLLS: u32 = 2;
-const ATTACK_RETRY_SCREEN_SETTLE: Duration = Duration::from_secs(1);
 const ATTACK_RETRY_NAVIGATION_TIMEOUT: Duration = Duration::from_secs(5);
 /// Short window after a skill tap where the Battle action menu should
 /// disappear if the game accepted the input. Keep this small so a missed
@@ -207,10 +201,6 @@ pub struct Runner {
     battle: BattleState,
     #[cfg(dev)]
     battle_trace: battle_trace::BattleTrace,
-    /// Exact three-card chain last submitted on the Attack screen. Kept until
-    /// the next submission so a stuck partial selection can return to Battle
-    /// and replay the same targets without repeating command-card/NP CV.
-    last_attack_plan: Option<AttackRetryPlan>,
     statistics: RunStatistics,
     settlement: Settlement,
     /// Pluggable touch-injection backend (see `touch::TouchBackend`).
@@ -279,7 +269,6 @@ impl Runner {
             battle: BattleState::new(),
             #[cfg(dev)]
             battle_trace: battle_trace::BattleTrace::new(run_id),
-            last_attack_plan: None,
             statistics: RunStatistics::new(run_recorder),
             settlement: Settlement::default(),
         }

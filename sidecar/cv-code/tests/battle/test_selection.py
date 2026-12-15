@@ -1,0 +1,108 @@
+"""Attack controls, presentation and selection on actual game frames."""
+
+import cv2
+import pytest
+
+from mash_cv.commands.battle import probe_attack_frame
+from mash_cv.battle.selection import observe_selection
+from ..paths import DATA_DIR, SCREENSHOTS
+from .test_skill_dialogs import load_battle
+
+
+ROOT = SCREENSHOTS / "battle"
+
+
+def frame(session, file):
+    return probe_attack_frame(session, {"imagePath": str(ROOT / file), "checkBattle": True})
+
+
+def test_entrance_and_hand_submission_use_distinct_controls(cv_session):
+    load_battle(cv_session, "cn")
+    battle = frame(cv_session, "actions/cn_action_menu_real_capture.png")
+    assert battle["attack"] and battle["menu"] and not battle["battleDialog"]
+    assert not battle["returnVisible"] and not battle["badges"]
+    target = frame(cv_session, "actions/cn_skill_target.jpg")
+    assert target["attack"] and target["menu"] and target["battleDialog"]
+    assert not target["npUnavailable"]
+    first = frame(cv_session, "actions/cn_speed_1.png")
+    assert first["speedOne"] and not first["speedTwo"]
+    assert first["upright"] and first["returnVisible"]
+    tilted = frame(cv_session, "cards/cn_command_tilted.jpg")
+    assert tilted["speedTwo"] and tilted["returnVisible"] and not tilted["upright"]
+    ready = frame(cv_session, "cards/cn_command_upright.jpg")
+    assert ready["upright"] and ready["returnVisible"] and not ready["badges"]
+    submitted = frame(cv_session, "cards/cn_order_submitted.jpg")
+    assert submitted["speedTwo"] and submitted["upright"] and not submitted["returnVisible"]
+    assert not submitted["playedCards"]
+    for phase in ("chain", "queue"):
+        playing = frame(cv_session, f"cards/cn_order_{phase}.jpg")
+        assert playing["playedCards"] and not playing["returnVisible"]
+        assert not playing["badges"] and not playing["upright"]
+
+
+@pytest.mark.parametrize("width", (1280, 1920, 2560))
+def test_animated_and_settled_badges_with_np_and_command_cards(cv_session, width):
+    load_battle(cv_session, "cn")
+
+    def snapshot(file, close=False):
+        source = cv2.imread(str(ROOT / file))
+        img = cv2.resize(source, (width, width * 9 // 16), interpolation=cv2.INTER_AREA)
+        return observe_selection(cv_session.store, img, close)
+
+    for count, label in enumerate(("one", "two", "three"), 1):
+        showing = snapshot(f"cards/cn_order_{label}_growing.jpg")
+        assert showing["returnVisible"] and not showing["playedCards"]
+        assert showing["badges"] == [
+            {"kind": "card", "slot": i, "order": i + 1 if i + 1 < count else None,
+             "expanding": i + 1 == count} for i in range(count)
+        ]
+    full = snapshot("cards/cn_order_three.jpg")
+    assert full["returnVisible"] and not full["playedCards"]
+    assert full["badges"] == [
+        {"kind": "card", "slot": i, "order": i + 1, "expanding": False}
+        for i in range(3)
+    ]
+    mixed = snapshot("cards/cn_order_np_then_card.png")
+    assert mixed["badges"] == [
+        {"kind": "card", "slot": 0, "order": 2, "expanding": False},
+        {"kind": "np", "slot": 2, "order": 1, "expanding": False},
+    ]
+    for name in ("cn_command_crit", "cn_command_no_np", "cn_command_sleep", "cn_command_seal"):
+        result = snapshot(f"cards/{name}.png" if name.endswith(("sleep", "seal")) else f"cards/{name}.jpg")
+        assert not result["badges"] and not result["playedCards"]
+    for phase in ("chain", "queue"):
+        assert snapshot(f"cards/cn_order_{phase}.jpg")["playedCards"]
+    assert snapshot("np/cn_cannot_use_np.png", True)["npUnavailable"]
+    assert not snapshot("np/cn_cannot_use_np.png")["npUnavailable"]
+    assert not snapshot("actions/cn_skill_use_dialog_confirm.png", True)["npUnavailable"]
+
+
+@pytest.mark.parametrize("server,file", [("jp", ROOT / "cards/jp_command.png"), ("tw", DATA_DIR / "tw/command_cards.jpg")])
+def test_shared_return_on_unselected_international_hand(cv_session, server, file):
+    load_battle(cv_session, server)
+    result = probe_attack_frame(cv_session, {"imagePath": str(file)})
+    assert result["returnVisible"] and result["upright"] and not result["badges"]
+    assert not result["playedCards"] and not result["npUnavailable"]
+
+
+def test_newer_frame_is_required_for_progress(cv_session, monkeypatch):
+    load_battle(cv_session, "cn")
+    cursor = {"streamId": "s", "frameId": 10}
+    newer = {"streamId": "s", "frameId": 11, "decodedAtMs": 1080}
+
+    class Frames:
+        def frame_cursor(self):
+            return newer
+
+        def is_decoder_alive(self):
+            return True
+
+        def wait_for_new_snapshot(self, after, timeout):
+            if after == 10:
+                return cv2.imread(str(ROOT / "cards/cn_order_three.jpg")), newer
+            return None, None
+
+    monkeypatch.setattr(cv_session.frames, "stream", Frames())
+    result = probe_attack_frame(cv_session, {"after": cursor})
+    assert result["frame"] == newer and len(result["badges"]) == 3
+    assert probe_attack_frame(cv_session, {"after": newer}) == {"frame": None}

@@ -7,9 +7,11 @@ from mash_cv.battle.probes import (
     _probe_order_change_selection,
 )
 from mash_cv.battle.scene import _read_battle_scene
+from mash_cv.battle.selection import observe_selection
 from mash_cv.core.geometry import DEFAULT_REGION
 from mash_cv.core.session import CvSession
 from mash_cv.core.templates import TemplateLoadError
+from mash_cv.detection.elements import _find_element_by_name
 
 
 def probe_order_change_selection(session: CvSession, cmd: dict) -> dict:
@@ -32,6 +34,45 @@ def read_battle_scene(session: CvSession, cmd: dict) -> dict:
         cmd.get("region", DEFAULT_REGION),
         debug=bool(cmd.get("debug", False)),
     )
+
+
+def probe_attack_frame(session: CvSession, cmd: dict) -> dict:
+    """Collect all controls on the same frame and return its stream cursor."""
+    stream = session.frames.stream
+    if cmd.get("imagePath") or stream is None:
+        img, err = session.frames.load_frame(cmd)
+        if img is None:
+            return {"frame": None, "error": err}
+        info = None
+    else:
+        cursor = stream.frame_cursor()
+        after = cmd.get("after")
+        if after and cursor and cursor["streamId"] == after["streamId"]:
+            img, info = stream.wait_for_new_snapshot(after["frameId"], .1)
+        else:
+            img, info = stream.get_latest_snapshot()
+        if img is None:
+            if not stream.is_decoder_alive():
+                return {"frame": None, "error": "scrcpy decoder thread stopped (stream is dead)"}
+            return {"frame": None}
+
+    def control(screen: str, element: str) -> bool | None:
+        found = _find_element_by_name(
+            session.ocr_service, session.settings, session.store, img, screen, element
+        )
+        return None if found.get("error") else found["found"]
+
+    close = control("Attack", "cannot_use_np_close_button")
+    result = observe_selection(session.store, img, close is True)
+    result["frame"] = info
+    result["dialog"] = close
+    result["speedTwo"] = control("Attack", "battle_speed_2")
+    result["speedOne"] = control("Attack", "battle_speed_1")
+    if cmd.get("checkBattle"):
+        result["menu"] = control("Battle", "battle_action_menu")
+        result["attack"] = control("Battle", "attack_button")
+        result["battleDialog"] = control("Battle", "battle_dialog_close_button")
+    return result
 
 
 def find_command_cards(session: CvSession, cmd: dict) -> dict:

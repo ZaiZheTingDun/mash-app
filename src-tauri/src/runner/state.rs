@@ -17,6 +17,9 @@ pub(crate) struct BattleState {
     /// Submission/last skip time while waiting for attack animations. Cleared
     /// as soon as Battle becomes actionable or another page is recognized.
     attack_animation_skip_at: Option<Instant>,
+    /// Returning from a stalled hand is allowed only once per turn, even
+    /// when a late navigation response sends us through the outer router.
+    pub(crate) selection_return_used: bool,
     /// Which battle-scene config index we're executing (0-based into the
     /// `scenes` vec). One config block = one battle scene as labeled in
     /// the HUD's `BATTLE m/n`.
@@ -108,6 +111,7 @@ impl BattleState {
         Self {
             flow: BattleFlowState::PreBattle,
             attack_animation_skip_at: None,
+            selection_return_used: false,
             current_scene_index: 0,
             current_turn_index: 0,
             last_screen_scene: None,
@@ -142,6 +146,7 @@ impl BattleState {
             self.flow = transition.next;
             if let BattleFlowEvent::AttackCardsSubmitted { at } = event {
                 self.attack_animation_skip_at = Some(at);
+                self.selection_return_used = false;
             } else if !matches!(self.flow, BattleFlowState::AwaitingAttackResolution { .. }) {
                 self.attack_animation_skip_at = None;
             }
@@ -159,8 +164,8 @@ impl BattleState {
             self.attack_animation_skip_at = None;
             return false;
         }
-        // A lingering card screen belongs to the existing stuck-selection
-        // recovery path. Do not tap it or disarm before animations start.
+        // The speed control can still be visible after order three.
+        // Never tap or return on the lingering card screen.
         if screen == Screen::Attack {
             return false;
         }
@@ -365,6 +370,7 @@ pub(crate) fn battle_flow_transition(
             BattleFlowState::PreBattle
             | BattleFlowState::AwaitingBattleLoad { .. }
             | BattleFlowState::BattleReady
+            | BattleFlowState::AttackScreen
             | BattleFlowState::AwaitingAttackResolution { .. },
             BattleFlowEvent::BattleActionable,
         ) => Some(BattleFlowState::BattleReady),

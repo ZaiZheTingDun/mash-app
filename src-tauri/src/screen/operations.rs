@@ -399,6 +399,7 @@ impl SidecarClient {
 }
 
 mod battle;
+pub(crate) use battle::{AttackBadge, AttackObservation, AttackSlotKind};
 mod enhancement;
 mod interlude;
 mod rank_up_quest;

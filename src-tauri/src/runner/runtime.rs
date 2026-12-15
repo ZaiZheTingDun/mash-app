@@ -202,15 +202,7 @@ impl Runner {
             return Ok(false);
         }
         self.capture_before_attack_if_enabled()?;
-        if !battle_step!(
-            self,
-            "battle.tap_attack",
-            self.tap_at("Battle", ATTACK_BUTTON)
-        ) {
-            return Ok(false);
-        }
-        self.transition_battle_flow(BattleFlowEvent::AttackButtonTapped { at: Instant::now() });
-        Ok(true)
+        battle_step!(self, "battle.tap_attack", self.enter_attack())
     }
 
     pub(crate) fn swipe_at(

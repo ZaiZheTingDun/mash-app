@@ -20,8 +20,6 @@ impl Replay {
             BattleFlowEvent::BattleActionable,
             BattleFlowEvent::AttackButtonTapped { at },
             BattleFlowEvent::AttackScreenDetected,
-            // All three taps were issued, but the game missed the last one.
-            BattleFlowEvent::AttackCardsSubmitted { at },
         ] {
             assert!(battle.transition(event).accepted);
         }
@@ -32,7 +30,7 @@ impl Replay {
                 now,
                 ATTACK_SUBMISSION_STUCK_TIMEOUT,
             ),
-            AttackSubmissionWaitGate::TimedOut
+            AttackSubmissionWaitGate::NotWaiting
         );
         Self {
             battle,
@@ -81,10 +79,6 @@ impl RetryIo for Replay {
 
     fn transition(&mut self, event: BattleFlowEvent) {
         assert!(self.battle.transition(event).accepted, "{event:?}");
-    }
-
-    fn settle(&mut self, delay: Duration) {
-        self.now += delay;
     }
 
     fn read_live_nps(&mut self) -> AutomationResult<Option<Vec<NoblePhantasmMatch>>> {
@@ -162,7 +156,6 @@ fn retry_can_use_the_gauge_sampled_when_reopening_attack() {
 }
 
 #[test]
-#[ignore = "known issue: late return to Battle is counted as a completed attack"]
 fn late_return_to_battle_does_not_consume_a_turn() {
     let mut io = Replay::stuck(Duration::from_millis(5_500));
     let cached = plan(vec![]);
@@ -182,7 +175,6 @@ fn late_return_to_battle_does_not_consume_a_turn() {
 }
 
 #[test]
-#[ignore = "known issue: command-only retry requires a pre-attack NP cache"]
 fn command_only_retry_does_not_require_a_pre_attack_gauge() {
     let mut io = Replay::stuck(Duration::from_millis(600));
     let cached = plan(vec![]);
@@ -207,4 +199,192 @@ fn command_only_retry_does_not_require_a_pre_attack_gauge() {
         "ordinary cards have no NP cache to refresh"
     );
     assert_eq!(pick_labels(&retry.unwrap()), pick_labels(&cached.picks));
+}
+use super::super::controls::ready_hand;
+use PickAction::*;
+use Slot::{Card, Np};
+
+#[test]
+fn takeover_repeats_neither_a_selected_card_nor_a_selected_np() {
+    let hand = plan(vec![Pick::Np {
+        slot: 2,
+        point: rect_center(&np_slot(2, true).card_region),
+        from_priority: "servant_3_np".into(),
+    }]);
+    for (selected, expected) in [
+        (vec![], Np(2)),
+        (vec![Np(2)], Card(0)),
+        (vec![Np(2), Card(0)], Card(1)),
+        (vec![Card(0), Np(2)], Card(1)),
+        (vec![Card(1), Card(4)], Np(2)),
+    ] {
+        let frame = ready_hand(1, &selected);
+        let pick = next_pick(&hand, &frame, &HashSet::new(), false).unwrap();
+        assert_eq!(Slot::from(&pick), expected);
+    }
+}
+
+#[test]
+fn order_change_or_undo_restarts_from_the_observed_prefix_after_two_frames() {
+    let before = ready_hand(1, &[Card(1), Card(2)]);
+    for selected in [vec![Card(1)], vec![Card(2), Card(1)], vec![]] {
+        let mut feedback = PickFeedback::new(&before, Card(3));
+        assert_eq!(
+            feedback.observe(Some(&ready_hand(2, &selected)), POLL),
+            Wait
+        );
+        assert_eq!(
+            feedback.observe(Some(&ready_hand(3, &selected)), ATTACK_SCREEN_WAIT_TIMEOUT),
+            Observe
+        );
+        assert!(!feedback.retry.retried());
+    }
+}
+
+#[test]
+fn no_replay_after_selection_progress_missing_frames_or_inconsistent_artwork() {
+    let before = ready_hand(1, &[Card(0)]);
+    let mut feedback = PickFeedback::new(&before, Card(1));
+    let mut growing = ready_hand(2, &[Card(0), Card(1)]);
+    growing.badges[1].expanding = true;
+    growing.badges[1].order = None;
+    assert_eq!(feedback.observe(Some(&growing), POLL), Wait);
+    assert_eq!(feedback.observe(None, ATTACK_SCREEN_WAIT_TIMEOUT), Wait);
+    assert_eq!(
+        feedback.observe(
+            Some(&ready_hand(3, &[Card(0), Card(1)])),
+            ATTACK_SUBMISSION_STUCK_TIMEOUT
+        ),
+        Observe
+    );
+    assert!(!feedback.retry.retried());
+
+    let mut feedback = PickFeedback::new(&before, Np(1));
+    for id in 2..6 {
+        let mut altered = ready_hand(id, &[Card(0)]);
+        altered.np_faces[6..12].fill(200);
+        assert_eq!(
+            feedback.observe(Some(&altered), ATTACK_SUBMISSION_STUCK_TIMEOUT),
+            Wait
+        );
+    }
+    assert!(!feedback.retry.retried());
+}
+
+#[test]
+fn missed_card_retries_only_the_current_pick_then_waits_before_recovery() {
+    let before = ready_hand(1, &[Card(0)]);
+    let mut feedback = PickFeedback::new(&before, Card(1));
+    for (id, ms, expected) in [
+        (2, 2900, Wait),
+        (3, 3000, Retry),
+        (4, 4500, Wait),
+        (5, 5000, Recover),
+    ] {
+        assert_eq!(
+            feedback.observe(Some(&ready_hand(id, &[Card(0)])), Duration::from_millis(ms)),
+            expected
+        );
+    }
+    assert!(feedback.retry.retried());
+    let mut feedback = PickFeedback::new(&before, Card(1));
+    for (id, expected) in [(2, Wait), (3, Retry), (4, Wait)] {
+        assert_eq!(
+            feedback.observe(
+                Some(&ready_hand(id, &[Card(0)])),
+                ATTACK_SUBMISSION_STUCK_TIMEOUT
+            ),
+            expected
+        );
+    }
+    assert_eq!(
+        feedback.observe(
+            Some(&ready_hand(5, &[Card(0), Card(1)])),
+            ATTACK_SUBMISSION_STUCK_TIMEOUT
+        ),
+        Observe
+    );
+}
+
+#[test]
+fn only_specific_np_notice_is_closed_once_then_replaced_with_an_unselected_card() {
+    let before = ready_hand(1, &[Card(0)]);
+    let mut feedback = PickFeedback::new(&before, Np(2));
+    let dialog = Frame {
+        dialog: Some(true),
+        ..ready_hand(2, &[])
+    };
+    assert_eq!(feedback.observe(Some(&dialog), POLL), Wait);
+    assert!(!feedback.closing);
+    let unavailable = Frame {
+        dialog: Some(true),
+        np_unavailable: true,
+        ..ready_hand(3, &[])
+    };
+    assert_eq!(feedback.observe(Some(&unavailable), POLL * 2), CloseNotice);
+    assert_eq!(
+        feedback.observe(Some(&unavailable), ATTACK_SCREEN_WAIT_TIMEOUT),
+        Wait
+    );
+    let selected = ready_hand(5, &[Card(0), Card(1)]);
+    assert_eq!(
+        feedback.observe(Some(&selected), ATTACK_SUBMISSION_STUCK_TIMEOUT),
+        Substitute
+    );
+    let hand = plan(vec![]);
+    let replacement = next_pick(&hand, &selected, &HashSet::from([Np(2)]), false).unwrap();
+    assert_eq!(Slot::from(&replacement), Card(2));
+    let mut card = PickFeedback::new(&before, Card(1));
+    assert_eq!(card.observe(Some(&unavailable), POLL), Wait);
+}
+
+#[test]
+fn unknown_or_missing_return_does_not_confirm_a_turn_but_a_chain_does() {
+    let before = ready_hand(1, &[Card(0), Card(1)]);
+    let mut feedback = PickFeedback::new(&before, Card(2));
+    for f in [
+        Frame::default(),
+        Frame {
+            return_visible: false,
+            ..ready_hand(2, &[])
+        },
+        Frame {
+            attack: Some(true),
+            menu: Some(true),
+            ..Frame::default()
+        },
+    ] {
+        assert_eq!(
+            feedback.observe(Some(&f), ATTACK_SUBMISSION_STUCK_TIMEOUT),
+            Wait
+        );
+    }
+    let playing = Frame {
+        played_cards: true,
+        ..Frame::default()
+    };
+    assert_eq!(
+        feedback.observe(Some(&playing), ATTACK_SUBMISSION_STUCK_TIMEOUT),
+        Submitted
+    );
+    assert!(!feedback.retry.retried());
+}
+
+#[test]
+fn confirmed_submission_never_returns_or_advances_twice() {
+    let mut io = Replay::stuck(Duration::from_millis(100));
+    io.transition(BattleFlowEvent::AttackCardsSubmitted { at: io.now });
+    io.now += Duration::from_secs(8);
+    assert!(prepare_retry(
+        &mut io,
+        &plan(vec![]),
+        NoblePhantasmDetectionMode::Card,
+        false
+    )
+    .unwrap()
+    .is_none());
+    assert_eq!(io.reopened, 0);
+    io.observe_same_wave();
+    io.observe_same_wave();
+    assert_eq!(io.battle.current_turn_index, 1);
 }

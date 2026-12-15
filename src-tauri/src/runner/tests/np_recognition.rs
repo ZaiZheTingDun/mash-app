@@ -69,15 +69,6 @@ fn np_recognition_diagnostics_joins_digit_and_sequence_results() {
 }
 
 #[test]
-fn command_card_presentation_wait_is_skipped_for_card_np_detection() {
-    use crate::commands::settings::NoblePhantasmDetectionMode::{Card, Gauge, GaugeBeforeAttack};
-
-    assert!(!should_wait_for_command_card_presentation(Card));
-    assert!(should_wait_for_command_card_presentation(Gauge));
-    assert!(should_wait_for_command_card_presentation(GaugeBeforeAttack));
-}
-
-#[test]
 fn card_np_detection_mode_uses_legacy_card_ready_signal() {
     let mut nps = vec![
         np_slot_with_detectors(0, false, Some(true), Some(false)),

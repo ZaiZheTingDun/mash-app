@@ -26,11 +26,11 @@ impl FollowupIo for Runner {
     }
     fn open_attack(&mut self, message: &str) -> AutomationResult<bool> {
         self.emit("Battle", message);
+        self.transition_battle_flow(BattleFlowEvent::BattleActionable);
         if !self.tap_attack_button()? {
             return Ok(false);
         }
-        thread::sleep(ACTION_DELAY);
-        Ok(true)
+        self.ensure_battle_speed_level_two()
     }
     fn read_hand(&mut self, party: &[Option<u32>; 3]) -> AutomationResult<Option<AttackFrame>> {
         self.read_attack_state(party)
@@ -355,7 +355,7 @@ impl Runner {
                             "Attack",
                             &format!("启动条件未满足，执行控制行动 {}", control_index + 1),
                         );
-                        if !self.tap_at("Attack", ATTACK_SCREEN_RETURN) {
+                        if !self.return_from_attack_if_editable()? {
                             return Ok(());
                         }
                         thread::sleep(ACTION_DELAY);
@@ -419,7 +419,7 @@ impl Runner {
                 let (prep_turn, (startup_party_ids, startup_party_supports)) =
                     self.prepare_grand_startup(&scene, route);
                 if !prep_turn.preparation_actions.is_empty() {
-                    if !self.tap_at("Attack", ATTACK_SCREEN_RETURN) {
+                    if !self.return_from_attack_if_editable()? {
                         return Ok(());
                     }
                     thread::sleep(ACTION_DELAY);
@@ -477,7 +477,7 @@ impl Runner {
                         "Attack",
                         &format!("自动战斗执行本回合控制行动 {next_control_count}"),
                     );
-                    if !self.tap_at("Attack", ATTACK_SCREEN_RETURN) {
+                    if !self.return_from_attack_if_editable()? {
                         return Ok(());
                     }
                     thread::sleep(ACTION_DELAY);
@@ -560,7 +560,7 @@ impl Runner {
                     "Attack",
                     &format!("高级规则 {} 命中，返回执行准备行动", rule_index + 1),
                 );
-                if !self.tap_at("Attack", ATTACK_SCREEN_RETURN) {
+                if !self.return_from_attack_if_editable()? {
                     return Ok(());
                 }
                 thread::sleep(ACTION_DELAY);
@@ -589,10 +589,13 @@ impl Runner {
                 }
 
                 self.emit("Battle", "高级规则准备行动完成，重新进入指令卡");
+                self.transition_battle_flow(BattleFlowEvent::BattleActionable);
                 if !self.tap_attack_button()? {
                     return Ok(());
                 }
-                thread::sleep(ACTION_DELAY);
+                if !self.ensure_battle_speed_level_two()? {
+                    return Ok(());
+                }
                 let Some((next_cards, next_nps)) = self.read_attack_state(&party_ids)? else {
                     return Ok(());
                 };

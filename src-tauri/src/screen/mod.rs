@@ -16,6 +16,7 @@ pub use client::{SidecarClient, TemplateLoadSpec};
 pub use error::CvError;
 pub(crate) use input::{ScrcpyControl, ScrcpyTouchEvent};
 pub(crate) use operations::{GrandCeArtwork, GrandCeObservation, OwnedGrandCeFrame};
+pub(crate) use operations::{AttackBadge, AttackObservation, AttackSlotKind};
 pub use types::*;
 
 pub const SIDECAR_STARTUP_REDOWNLOAD_MESSAGE: &str =

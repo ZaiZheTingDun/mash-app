@@ -200,7 +200,7 @@ impl Runner {
 
             // Battle needs an attack-button probe first; other observations
             // either keep animation skips running (Unknown) or stop them.
-            if screen != Screen::Battle && !self.skip_attack_animation_if_due(screen, false) {
+            if screen != Screen::Battle && !self.skip_attack_animation_if_due(screen, false)? {
                 return Ok(());
             }
 
@@ -263,6 +263,7 @@ impl Runner {
                     self.handle_battle()?;
                 }
                 Screen::Attack => {
+                    let just_entered = last_detected_screen != screen;
                     unknown_count = 0;
                     last_detected_screen = screen;
                     #[cfg(dev)]
@@ -272,14 +273,20 @@ impl Runner {
                         match attack_submission_wait_gate(
                             self.battle.attack_submission_started_at(),
                             Instant::now(),
-                            ATTACK_SUBMISSION_STUCK_TIMEOUT,
+                            SKILL_WAIT_TIMEOUT.max(POLL_INTERVAL.saturating_mul(timeout)),
                         ) {
                             AttackSubmissionWaitGate::TimedOut => {
-                                self.recover_stuck_attack_selection()?;
+                                self.fail_action(
+                                    "Attack",
+                                    "等待已提交的攻击",
+                                    "仍停留在选卡界面，未再次点击或返回".into(),
+                                );
                             }
                             AttackSubmissionWaitGate::Waiting
                             | AttackSubmissionWaitGate::NotWaiting => {
-                                self.emit("Attack", "已提交本轮选卡，等待攻击动画");
+                                if just_entered {
+                                    self.emit("Attack", "已提交本轮选卡，等待攻击动画");
+                                }
                             }
                         }
                     } else {
@@ -424,18 +431,24 @@ impl Runner {
         transition
     }
 
-    fn skip_attack_animation_if_due(&mut self, screen: Screen, actionable: bool) -> bool {
+    fn skip_attack_animation_if_due(
+        &mut self,
+        screen: Screen,
+        actionable: bool,
+    ) -> AutomationResult<bool> {
         if self
             .battle
             .attack_animation_skip_due(screen, actionable, Instant::now())
+            && self.can_skip_after_submission()?
+            && !self.is_cancelled()
         {
-            return battle_step!(
+            return Ok(battle_step!(
                 self,
                 "battle.skip_animation",
                 self.tap_skip_animation_button("出卡后等待战斗动作")
-            );
+            ));
         }
-        true
+        Ok(true)
     }
 
     /// Consume transient screen observations after a successful start tap.
@@ -515,7 +528,7 @@ impl Runner {
             return Ok(());
         };
 
-        if !self.skip_attack_animation_if_due(Screen::Battle, attack_present) {
+        if !self.skip_attack_animation_if_due(Screen::Battle, attack_present)? {
             return Ok(());
         }
 
@@ -744,7 +757,6 @@ impl Runner {
         if !self.tap_attack_button()? {
             return Ok(());
         }
-        battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
-        Ok(())
+        self.handle_attack()
     }
 }
