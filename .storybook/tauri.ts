@@ -161,6 +161,7 @@ export async function invoke(command: string, args?: PreviewArgs) {
     case "set_skill_editor_layout":
       return args?.value;
     case "open_bond_level_up_screenshot_folder":
+    case "restart_after_update":
       return null;
     case "current_profile":
       return profile;

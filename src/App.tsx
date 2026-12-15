@@ -30,6 +30,7 @@ import { SettingsPage, type SettingsSection } from "./features/settings/Settings
 import { SelfCheckDialog } from "./features/settings/SelfCheckDialog";
 import { DeviceResolutionDialog } from "./features/device-resolution/DeviceResolutionDialog";
 import { PacketCapturePage } from "./features/packet-capture/PacketCapturePage";
+import { UpdateRestartDialog } from "./features/settings/UpdateRestartDialog";
 import { useApplicationUpdate } from "./features/settings/useApplicationUpdate";
 import { createInitialProjectSlots } from "./features/team/projectSlots";
 import { featureToggles } from "./featureToggles";
@@ -303,7 +304,7 @@ function App({
     };
   }, [refreshBattleDailyStatistics, startupReady]);
 
-  const { checkForUpdates, updateProps } = useApplicationUpdate(
+  const { checkForUpdates, updateProps, restartDialogProps } = useApplicationUpdate(
     appendOperationLog, handleOperationLogOpenChange, handleUpdateLogOpenChange,
   );
   const openResourceManager = useCallback(() => {
@@ -771,6 +772,7 @@ function App({
         onUpdateLogOpenChange={handleUpdateLogOpenChange}
         onLogEntry={appendOperationLog}
       />
+      {restartDialogProps && <UpdateRestartDialog {...restartDialogProps} />}
       <ConfirmationDialog open={pendingMystic !== null} title="更换御主礼装" action="确认更换"
         onCancel={() => setPendingMystic(null)}
         onConfirm={() => {

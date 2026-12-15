@@ -66,6 +66,7 @@ pub fn run() {
     let mut telemetry = telemetry::init();
 
     tauri::Builder::default()
+        .manage(profiles::shared_resources::PendingRestart::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -133,6 +134,8 @@ pub fn run() {
             profiles::windows::open_debug_canvas,
             profiles::shared_resources::begin_application_update,
             profiles::shared_resources::finish_application_update,
+            profiles::shared_resources::pending_restart_version,
+            profiles::shutdown::restart_after_update,
             profiles::debug_preferences::load_debug_page_preferences,
             profiles::debug_preferences::save_debug_page_preferences,
             commands::settings::check_application_update,

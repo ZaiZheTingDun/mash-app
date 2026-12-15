@@ -89,6 +89,21 @@ const snapshots: Record<string, Snapshot> = {
   },
   "status-bar--running": { views: [desktop, narrow], target: statusBar },
   "status-bar--installing": { views: [narrow], target: statusBar },
+  "status-bar--restart-pending": {
+    views: [desktop, narrow],
+    target: page => page.getByRole("alertdialog", { name: "更新安装完成" }),
+    prepare: async ({ page, target }) => {
+      const restart = page.getByRole("button", { name: "重启生效" });
+      await restart.click();
+      const later = target.getByRole("button", { name: "稍后重启" });
+      await expect(later).toBeFocused();
+      await later.click();
+      await expect(restart).toBeFocused();
+      await restart.click();
+      await expect(later).toBeFocused();
+      await expect(target.getByRole("button", { name: "立即重启" })).toBeInViewport({ ratio: 1 });
+    },
+  },
 };
 
 async function renderStory(page: Page, id: string, view: View) {
