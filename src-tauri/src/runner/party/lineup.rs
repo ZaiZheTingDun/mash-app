@@ -366,20 +366,26 @@ pub(crate) fn apply_attack_card_lineup_change(
     }
 }
 
+pub(super) fn configured_np_slot(card: &AttackCard) -> Option<usize> {
+    let name = card.card.as_deref()?.strip_suffix("_np")?;
+    parse_index(name, "servant_").filter(|index| *index < 3)
+}
+
 pub(crate) fn apply_attack_card_member_lineup_change(
     members: &mut [Option<PartyMemberRuntime>; 6],
     card: &AttackCard,
     np_use_counts: &mut HashMap<PartyMemberRuntime, u32>,
 ) {
-    let Some(source_index) = card
-        .card
-        .as_deref()
-        .and_then(|value| value.strip_suffix("_np"))
-        .and_then(|value| parse_index(value, "servant_"))
-        .filter(|index| *index < 3)
-    else {
-        return;
-    };
+    if let Some(slot) = configured_np_slot(card) {
+        apply_np_slot_lineup_change(members, slot, np_use_counts);
+    }
+}
+
+pub(super) fn apply_np_slot_lineup_change(
+    members: &mut [Option<PartyMemberRuntime>; 6],
+    source_index: usize,
+    np_use_counts: &mut HashMap<PartyMemberRuntime, u32>,
+) {
     let Some(member) = members[source_index].clone() else {
         return;
     };

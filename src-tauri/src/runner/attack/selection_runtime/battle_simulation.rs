@@ -210,6 +210,21 @@ use PickAction::*;
 use Slot::{Card, Np};
 
 #[test]
+fn submitted_nps_use_final_badges_or_the_last_confirmed_pair_on_a_missed_chain() {
+    // A selected NP from a discarded hand does not survive re-entry.
+    let before = ready_hand(1, &[Np(1), Card(0)]);
+    let cleared = ready_hand(2, &[Card(1), Card(0)]);
+    let all_cards = ready_hand(3, &[Card(1), Card(0), Card(2)]);
+    let takeover = ready_hand(4, &[Card(1), Np(2), Np(0)]);
+    assert_eq!(all_cards.submitted_nps(), Some(vec![]));
+    assert_eq!(takeover.submitted_nps(), Some(vec![0, 2]));
+    assert_eq!(before.nps_after_last_pick(Card(3)), Some(vec![1]));
+    assert_eq!(cleared.nps_after_last_pick(Card(2)), Some(vec![]));
+    assert_eq!(cleared.nps_after_last_pick(Np(2)), Some(vec![2]));
+    assert_eq!(ready_hand(5, &[Card(0)]).nps_after_last_pick(Np(1)), None);
+}
+
+#[test]
 fn takeover_repeats_neither_a_selected_card_nor_a_selected_np() {
     let hand = plan(vec![Pick::Np {
         slot: 2,

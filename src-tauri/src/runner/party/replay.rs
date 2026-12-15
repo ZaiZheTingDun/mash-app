@@ -86,29 +86,88 @@ pub(crate) fn normal_current_party_ids_from(
             is_support: false,
         });
     }
-    let full = normal_current_party_members_from(
-        members,
-        scenes,
-        current_scene_index,
-        current_turn_index,
-        executed_turn_key,
-    );
+    let mut battle = BattleState::new();
+    battle.current_scene_index = current_scene_index;
+    battle.current_turn_index = current_turn_index;
+    battle.executed_turn_key = executed_turn_key;
+    let full = normal_current_party_members_from(members, scenes, &battle);
     let ids = party_member_ids(&full);
     [ids[0], ids[1], ids[2]]
 }
 
+impl BattleState {
+    pub(in crate::runner) fn record_normal_submission(
+        &mut self,
+        scenes: &[BattleScene],
+        picks: &[Pick],
+        mut slots: Vec<usize>,
+    ) {
+        // Badge order is spatial. Respect observed taps. Preselected NPs
+        // precede them and use configured priority only as a tie-breaker.
+        let key = (self.current_scene_index, self.current_turn_index);
+        let turn = normal_turn_for_current_scene(scenes, key.0, key.1);
+        slots.sort_by_key(|&slot| {
+            // Re-entry can clear a selection, so use the last observed tap.
+            if let Some(index) = picks
+                .iter()
+                .rposition(|p| matches!(p, Pick::Np { slot: i, .. } if *i as usize == slot))
+            {
+                return (1, index);
+            }
+            let priority = turn.and_then(|turn| {
+                turn.attack_priority
+                    .iter()
+                    .position(|c| configured_np_slot(c) == Some(slot))
+            });
+            (0, priority.unwrap_or(usize::MAX))
+        });
+        self.submitted_nps.entry(key).or_insert(slots);
+    }
+}
+
+/// Configuration previews (including MCP) have no submitted hand.
 pub(crate) fn apply_completed_turn_lineup_changes(
     members: &mut [Option<PartyMemberRuntime>; 6],
     original_members: &[Option<PartyMemberRuntime>; 6],
     turn: &BattleTurn,
     np_use_counts: &mut HashMap<PartyMemberRuntime, u32>,
 ) {
-    for card in &turn.attack_priority {
-        apply_attack_card_member_lineup_change(members, card, np_use_counts);
+    replay_completed_turn(members, original_members, Some(turn), None, np_use_counts);
+}
+
+fn replay_completed_turn(
+    members: &mut [Option<PartyMemberRuntime>; 6],
+    original_members: &[Option<PartyMemberRuntime>; 6],
+    turn: Option<&BattleTurn>,
+    submitted: Option<&[usize]>,
+    np_use_counts: &mut HashMap<PartyMemberRuntime, u32>,
+) {
+    if let Some(slots) = submitted {
+        // An earlier NP may have removed a later NP's owner. Its replacement
+        // did not play the card that was selected for the old occupant.
+        let owners = frontline_party_members(members);
+        for &slot in slots {
+            if owners[slot] == members[slot] {
+                apply_np_slot_lineup_change(members, slot, np_use_counts);
+            }
+        }
+    } else if let Some(turn) = turn {
+        // Starting in a later wave gives no observations for prior waves.
+        for card in &turn.attack_priority {
+            apply_attack_card_member_lineup_change(members, card, np_use_counts);
+        }
     }
-    for action in turn_preparation_actions(turn) {
-        if let Some(resolved) = resolve_available_member_action(members, original_members, action) {
-            apply_party_member_lineup_change_at(members, &resolved, ChangeOrderTiming::EndOfTurn);
+    if let Some(turn) = turn {
+        for action in turn_preparation_actions(turn) {
+            if let Some(resolved) =
+                resolve_available_member_action(members, original_members, action)
+            {
+                apply_party_member_lineup_change_at(
+                    members,
+                    &resolved,
+                    ChangeOrderTiming::EndOfTurn,
+                );
+            }
         }
     }
 }
@@ -116,30 +175,32 @@ pub(crate) fn apply_completed_turn_lineup_changes(
 pub(crate) fn normal_current_party_members_from(
     mut members: [Option<PartyMemberRuntime>; 6],
     scenes: &[BattleScene],
-    current_scene_index: usize,
-    current_turn_index: usize,
-    executed_turn_key: Option<(usize, usize)>,
+    battle: &BattleState,
 ) -> [Option<PartyMemberRuntime>; 6] {
     let original_members = members.clone();
     let mut np_use_counts: HashMap<PartyMemberRuntime, u32> = HashMap::new();
-    for (scene_index, scene) in scenes.iter().enumerate() {
-        if scene_index > current_scene_index {
-            break;
-        }
-        for (turn_index, turn) in scene.turns.iter().enumerate() {
-            let before_current_scene = scene_index < current_scene_index;
-            let before_current_turn =
-                scene_index == current_scene_index && turn_index < current_turn_index;
-            let is_current_turn =
-                scene_index == current_scene_index && turn_index == current_turn_index;
-            let prep_has_executed = before_current_scene
-                || before_current_turn
-                || executed_turn_key == Some((scene_index, turn_index));
-            if !prep_has_executed && !is_current_turn {
-                continue;
-            }
-
-            if prep_has_executed {
+    for (scene_index, scene) in scenes
+        .iter()
+        .enumerate()
+        .take(battle.current_scene_index + 1)
+    {
+        // Clear a wave early or reuse its last attack past the configured
+        // turns: only the observed turns completed, and prep never repeats.
+        let current = scene_index == battle.current_scene_index;
+        let completed = if current {
+            battle.current_turn_index
+        } else {
+            battle
+                .submitted_nps
+                .range((scene_index, 0)..=(scene_index, usize::MAX))
+                .next_back()
+                .map_or(scene.turns.len(), |(&(_, last), _)| last + 1)
+        };
+        for turn_index in 0..completed + usize::from(current) {
+            let key = (scene_index, turn_index);
+            let turn = scene.turns.get(turn_index);
+            let prepared = turn_index < completed || battle.executed_turn_key == Some(key);
+            if let Some(turn) = turn.filter(|_| prepared) {
                 for action in turn_preparation_actions(turn) {
                     if let Some(resolved) =
                         resolve_available_member_action(&members, &original_members, action)
@@ -149,17 +210,15 @@ pub(crate) fn normal_current_party_members_from(
                 }
             }
 
-            if before_current_scene || before_current_turn {
-                apply_completed_turn_lineup_changes(
+            if turn_index < completed {
+                replay_completed_turn(
                     &mut members,
                     &original_members,
                     turn,
+                    battle.submitted_nps.get(&key).map(Vec::as_slice),
                     &mut np_use_counts,
                 );
             }
-        }
-        if scene_index == current_scene_index {
-            break;
         }
     }
     members

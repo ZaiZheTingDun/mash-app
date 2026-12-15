@@ -365,8 +365,8 @@ impl Runner {
                     previous.as_ref().and_then(|frame| frame.frame.as_ref()),
                     false,
                 )?;
-                if current.as_ref().is_some_and(|frame| frame.submitted()) {
-                    self.mark_hand_submitted(&[]);
+                if let Some(submitted) = current.as_ref().filter(|frame| frame.submitted()) {
+                    self.mark_hand_submitted(&[], submitted.submitted_nps());
                     return Ok(None);
                 }
                 let stable = previous

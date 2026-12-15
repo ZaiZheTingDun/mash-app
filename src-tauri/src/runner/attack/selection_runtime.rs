@@ -392,11 +392,12 @@ impl Runner {
                     plan.picks.retain(|p| Slot::from(p) != slot);
                     before = current;
                 }
-                PickOutcome::Submitted => {
+                PickOutcome::Submitted(slots) => {
+                    let slots = slots.or_else(|| before.nps_after_last_pick(slot));
                     history.push(submitted_pick);
                     #[cfg(dev)]
                     drop(submission);
-                    self.mark_hand_submitted(&history);
+                    self.mark_hand_submitted(&history, slots);
                     return Ok(());
                 }
                 PickOutcome::Recover if !self.battle.selection_return_used => {
@@ -676,7 +677,7 @@ impl<'a> PickFeedback<'a> {
 enum PickOutcome {
     Observed(Frame),
     Unavailable(Frame),
-    Submitted,
+    Submitted(Option<Vec<usize>>),
     Recover,
     Stop,
 }
@@ -688,7 +689,7 @@ impl Runner {
         while !self.is_cancelled() && at.elapsed() < SKILL_WAIT_TIMEOUT {
             if let Some(frame) = self.attack_observation(cursor.as_ref(), false)? {
                 if frame.submitted() {
-                    self.mark_hand_submitted(&[]);
+                    self.mark_hand_submitted(&[], frame.submitted_nps());
                     return Ok(None);
                 }
                 if frame.editable() && (!frame.revealing || at.elapsed() >= Duration::from_secs(1))
@@ -730,7 +731,7 @@ impl Runner {
             let Some(frame) = fresh else { continue };
             cursor = frame.frame.clone();
             match action {
-                PickAction::Submitted => return Ok(PickOutcome::Submitted),
+                PickAction::Submitted => return Ok(PickOutcome::Submitted(frame.submitted_nps())),
                 PickAction::Observe => return Ok(PickOutcome::Observed(frame)),
                 PickAction::Substitute => return Ok(PickOutcome::Unavailable(frame)),
                 PickAction::CloseNotice => {

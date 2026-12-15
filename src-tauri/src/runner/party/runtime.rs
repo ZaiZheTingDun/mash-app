@@ -54,22 +54,15 @@ impl Runner {
         let full = normal_current_party_members_from(
             self.build_full_party_members(),
             &self.scenes,
-            self.battle.current_scene_index,
-            self.battle.current_turn_index,
-            self.battle.executed_turn_key,
+            &self.battle,
         );
         frontline_party_members(&full)
     }
 
     pub(crate) fn resolve_normal_turn_for_current_members(&self, turn: &BattleTurn) -> BattleTurn {
         let original_members = self.build_full_party_members();
-        let mut members = normal_current_party_members_from(
-            original_members.clone(),
-            &self.scenes,
-            self.battle.current_scene_index,
-            self.battle.current_turn_index,
-            self.battle.executed_turn_key,
-        );
+        let mut members =
+            normal_current_party_members_from(original_members.clone(), &self.scenes, &self.battle);
         let mut preparation_actions = Vec::new();
 
         for action in turn_preparation_actions(turn) {

@@ -45,6 +45,9 @@ pub(crate) struct BattleState {
     /// Normal-mode turn config that has already had preparation actions
     /// executed. Advanced mode continues to use `executed_scene_index`.
     pub(crate) executed_turn_key: Option<(usize, usize)>,
+    /// Confirmed NP slots for each normal-mode (wave, turn). An empty hand
+    /// here means that three ordinary cards were committed, not missing data.
+    pub(super) submitted_nps: std::collections::BTreeMap<(usize, usize), Vec<usize>>,
     /// Whether we used the scene config (vs fallback) — drives card selection
     pub(crate) scene_config_used: bool,
     /// Consecutive command-card owner recognition failures across the current
@@ -120,6 +123,7 @@ impl BattleState {
             initial_hud_wait_started_at: None,
             executed_scene_index: None,
             executed_turn_key: None,
+            submitted_nps: Default::default(),
             scene_config_used: false,
             command_card_owner_failure_count: 0,
             command_card_owner_fallback_to_full_party: false,

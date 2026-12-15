@@ -32,8 +32,14 @@ fn wave_two_skill(last_executed_turn: usize) -> Option<Action> {
         normal_scene("wave_1", vec![normal_turn(vec![], vec![]), second_turn]),
         normal_scene("wave_2", vec![normal_turn(vec![skill], vec![])]),
     ];
-    let executed = Some((0, last_executed_turn));
-    let current = normal_current_party_members_from(original.clone(), &scenes, 1, 0, executed);
+    let mut battle = BattleState::new();
+    for index in 0..=last_executed_turn {
+        battle.current_turn_index = index;
+        battle.record_normal_submission(&scenes, &[], Vec::new());
+    }
+    battle.current_scene_index = 1;
+    battle.update_normal_turn(true, true);
+    let current = normal_current_party_members_from(original.clone(), &scenes, &battle);
     let skill = &scenes[1].turns[0].preparation_actions[0];
     resolve_available_member_action(&current, &original, skill)
 }
@@ -55,7 +61,6 @@ fn completed_order_change_keeps_the_incoming_member_and_support_target() {
 }
 
 #[test]
-#[ignore = "known issue: crossing waves replays a swap on a skipped turn"]
 fn clearing_wave_one_early_does_not_cast_wavers_skill_on_merlins_slot() {
     let resolved = wave_two_skill(0);
     assert!(

@@ -183,13 +183,8 @@ fn normal_attack_replays_the_previous_np_before_matching_the_replacements_comman
             panic!("missing normal turn")
         };
         // Rebuild from the original party on each attack, just as the runner does.
-        let members = normal_current_party_members_from(
-            build_party_members(&config),
-            &scenes,
-            battle.current_scene_index,
-            battle.current_turn_index,
-            battle.executed_turn_key,
-        );
+        let members =
+            normal_current_party_members_from(build_party_members(&config), &scenes, &battle);
         let (party_ids, party_supports) =
             frontline_party_ids_and_supports(&frontline_party_members(&members));
         assert_eq!(party_supports, [false, true, false]);
@@ -204,6 +199,13 @@ fn normal_attack_replays_the_previous_np_before_matching_the_replacements_comman
         .play(&mut replay, Some(&turn.attack_priority))
         .unwrap();
         assert!(replay.skips.into_inner().is_empty());
+        let marks: Vec<_> = replay
+            .submitted
+            .iter()
+            .map(super::super::controls::Slot::from)
+            .collect();
+        let hand = super::super::controls::ready_hand(1, &marks);
+        battle.record_normal_submission(&scenes, &replay.submitted, hand.submitted_nps().unwrap());
         (party_ids, read.ids, replay.submitted)
     };
 

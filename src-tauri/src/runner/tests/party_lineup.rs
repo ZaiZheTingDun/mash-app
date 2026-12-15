@@ -39,6 +39,87 @@ fn normal_current_party_ids_apply_executed_order_change_before_attack() {
 }
 
 #[test]
+fn ordinary_card_substitution_keeps_arash_and_skips_the_reserves_next_skill() {
+    let original = [
+        frontline_member("arash", 0, 16, false),
+        frontline_member("ally", 1, 150, false),
+        frontline_member("support", 2, 1, true),
+        frontline_member("waver", 3, 37, false),
+        None,
+        None,
+    ];
+    let scenes: Vec<BattleScene> = serde_json::from_value(serde_json::json!([{
+        "id":"wave", "turns":[
+            {"id":"before","attackPriority":[{"id":"retire","card":"servant_1_np"}]},
+            {"id":"after","preparationActions":[{"id":"buff","type":"servant",
+                "servant":"servant_1","servantMemberId":"waver","servantId":37,"skill":"skill_1"}]}
+        ]
+    }]))
+    .unwrap();
+    let mut battle = BattleState::new();
+    battle.record_normal_submission(&scenes, &[], vec![]);
+    battle.record_normal_submission(&scenes, &[], vec![0]); // duplicate report must not overwrite
+    battle.update_normal_turn(false, true);
+    let members = normal_current_party_members_from(original.clone(), &scenes, &battle);
+    assert_eq!(members, original);
+    let action = &scenes[0].turns[1].preparation_actions[0];
+    assert!(resolve_available_member_action(&members, &original, action).is_none());
+}
+
+#[test]
+fn only_submitted_nps_count_toward_second_use_even_beyond_configured_turns() {
+    let original = [
+        frontline_member("snake", 0, 463, false),
+        frontline_member("ally", 1, 150, false),
+        frontline_member("support", 2, 1, true),
+        frontline_member("reserve", 3, 37, false),
+        None,
+        None,
+    ];
+    let np = serde_json::from_value(serde_json::json!({"id":"np","card":"servant_1_np"})).unwrap();
+    let scenes = [
+        normal_scene("wave_1", vec![normal_turn(vec![], vec![np])]),
+        normal_scene("wave_2", vec![normal_turn(vec![], vec![])]),
+    ];
+    let mut battle = BattleState::new();
+    for slots in [vec![], vec![0]] {
+        battle.record_normal_submission(&scenes, &[], slots);
+        battle.update_normal_turn(false, true);
+        let full = normal_current_party_members_from(original.clone(), &scenes, &battle);
+        assert_eq!(full, original);
+    }
+    battle.record_normal_submission(&scenes, &[], vec![0]);
+    battle.current_scene_index = 1;
+    battle.update_normal_turn(true, true);
+    let full = normal_current_party_members_from(original.clone(), &scenes, &battle);
+    assert_eq!(full[0], original[3]);
+}
+
+#[test]
+fn manual_np_slots_follow_configured_order_only_until_tap_order_is_known() {
+    let scenes: Vec<BattleScene> = serde_json::from_value(serde_json::json!([{
+        "id":"wave", "turns":[{"id":"a","attackPriority":[
+            {"id":"first","card":"servant_2_np"}, {"id":"second","card":"servant_1_np"}
+        ]}]
+    }]))
+    .unwrap();
+    let mut battle = BattleState::new();
+    battle.record_normal_submission(&scenes, &[], vec![0, 1]);
+    assert_eq!(battle.submitted_nps[&(0, 0)], [1, 0]);
+    let pick = |slot| Pick::Np {
+        slot,
+        point: Point::new(0.5, 0.5),
+        from_priority: String::new(),
+    };
+    battle.update_normal_turn(false, true);
+    battle.record_normal_submission(&scenes, &[pick(0), pick(1)], vec![0, 1, 2]);
+    assert_eq!(battle.submitted_nps[&(0, 1)], [2, 0, 1]);
+    battle.update_normal_turn(false, true);
+    battle.record_normal_submission(&scenes, &[pick(0), pick(1), pick(0)], vec![0, 1]);
+    assert_eq!(battle.submitted_nps[&(0, 2)], [1, 0]);
+}
+
+#[test]
 fn normal_current_party_ids_apply_previous_scene_np_retreat_before_attack() {
     let scene_1 = normal_scene(
         "scene_1",

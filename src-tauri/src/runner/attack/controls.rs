@@ -48,6 +48,29 @@ impl Frame {
         self.played_cards || (self.badges.len() == 3 && self.valid_slots())
     }
 
+    pub(super) fn submitted_nps(&self) -> Option<Vec<usize>> {
+        (self.badges.len() == 3 && self.valid_slots()).then(|| self.selected_nps())
+    }
+
+    fn selected_nps(&self) -> Vec<usize> {
+        (0..3)
+            .filter(|&i| self.selected(Slot::Np(i as u32)))
+            .collect()
+    }
+
+    /// The chain or next wave can be the first evidence of submission.
+    /// Only the last confirmed pair and its final pick belong to this hand.
+    pub(super) fn nps_after_last_pick(&self, slot: Slot) -> Option<Vec<usize>> {
+        if self.badges.len() != 2 || self.selected(slot) {
+            return None;
+        }
+        let mut slots = self.selected_nps();
+        if let Slot::Np(index @ 0..=2) = slot {
+            slots.push(index as usize);
+        }
+        Some(slots)
+    }
+
     fn animating(&self) -> bool {
         self.badges.iter().any(|b| b.expanding)
     }
@@ -210,6 +233,7 @@ impl Deal {
     fn observe(&mut self, frame: Option<Frame>, elapsed: Duration) -> Presentation {
         use Presentation::*;
         if frame.as_ref().is_some_and(Frame::submitted) {
+            self.previous = frame;
             return Submitted;
         }
         if elapsed >= SKILL_WAIT_TIMEOUT {
@@ -359,7 +383,10 @@ impl Runner {
             match action {
                 Presentation::Ready => return Ok(!self.is_cancelled()),
                 Presentation::Submitted => {
-                    self.mark_hand_submitted(&[]);
+                    self.mark_hand_submitted(
+                        &[],
+                        deal.previous.as_ref().and_then(Frame::submitted_nps),
+                    );
                     return Ok(false);
                 }
                 Presentation::SwitchSpeed | Presentation::RetrySpeed => {
@@ -410,15 +437,20 @@ impl Runner {
             .is_some_and(|f| f.left_hand()))
     }
 
-    pub(super) fn mark_hand_submitted(&mut self, picks: &[Pick]) {
-        let _transition = self
+    pub(super) fn mark_hand_submitted(&mut self, picks: &[Pick], np_slots: Option<Vec<usize>>) {
+        let transition = self
             .transition_battle_flow(BattleFlowEvent::AttackCardsSubmitted { at: Instant::now() });
-        #[cfg(dev)]
-        if _transition.accepted {
-            self.battle_trace.record_submission(picks);
+        if !transition.accepted {
+            return;
         }
-        #[cfg(not(dev))]
-        let _ = picks;
+        if !self.advanced_mode {
+            if let Some(slots) = np_slots {
+                self.battle
+                    .record_normal_submission(&self.scenes, picks, slots);
+            }
+        }
+        #[cfg(dev)]
+        self.battle_trace.record_submission(picks);
         self.battle.scene_config_used = false;
     }
 }
