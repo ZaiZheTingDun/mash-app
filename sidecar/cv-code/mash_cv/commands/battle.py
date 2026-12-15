@@ -83,17 +83,24 @@ def probe_attack_frame(session: CvSession, cmd: dict) -> dict:
         result["menu"] = control("Battle", "battle_action_menu")
         result["attack"] = control("Battle", "attack_button")
         result["battleDialog"] = control("Battle", "battle_dialog_close_button")
-    # Only the pre-third-pick hand and an actual exit need the extra HUD
-    # read. Screen, wave and turn must describe the very same snapshot.
+    # The right NP can cover TURN on the hand. Read the unobstructed HUD
+    # on the very frame that authorizes the Attack tap, without another IPC.
     baseline = result["returnVisible"] and result["upright"] and len(result["badges"]) == 2
-    if (cmd.get("exitScreens") and close is False and not result["returnVisible"]
-            and not result["upright"] and not result["badges"] and not result["playedCards"]):
+    outside_hand = (close is False and not result["returnVisible"] and not result["upright"]
+                    and not result["badges"] and not result["playedCards"])
+    if cmd.get("exitScreens") and outside_hand:
         result["exitScreen"] = _detect_screen(session.settings, session.store, img, cmd["exitScreens"])["screen"]
-    if cmd.get("sceneRegion") and (baseline or (
-            result.get("exitScreen") == "Battle" and result.get("menu") and result.get("attack")
-            and result.get("battleDialog") is False)):
-        hud = _read_battle_scene(session.digits, session.store, img, cmd["sceneRegion"])
+    actionable = outside_hand and result.get("menu") and result.get("attack") and result.get("battleDialog") is False
+    entry = actionable and not cmd.get("exitScreens")
+    if cmd.get("sceneRegion") and (baseline or entry or (actionable and result.get("exitScreen") == "Battle")):
+        try:
+            hud = _read_battle_scene(session.digits, session.store, img, cmd["sceneRegion"])
+        except (TemplateLoadError, OSError, ValueError, cv2.error):
+            if entry:
+                return result
+            raise
         if hud.get("errorCode"):
+            # A reported shadow-mode mismatch remains a diagnostic failure.
             return {"frame": info, **hud}
         if hud.get("scene") and hud.get("total"):
             result["scene"] = [hud["scene"], hud["total"]]

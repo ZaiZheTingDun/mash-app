@@ -63,6 +63,21 @@ fn prepare_retry(
     )))
 }
 
+impl BattleState {
+    fn take_attack_turn(&mut self, first: &Frame) -> Option<AttackTurn> {
+        let turn = self.attack_turn.take()?;
+        // Check the artwork before the first pick moves any portraits.
+        // Both reads may see the same snapshot on a slow stream.
+        let dealt = turn.dealt.as_ref()?;
+        let (a, b) = (dealt.frame.as_ref()?, first.frame.as_ref()?);
+        (a.stream_id == b.stream_id
+            && a.frame_id <= b.frame_id
+            && first.same_selection(dealt)
+            && first.same_hand(dealt))
+        .then_some(turn)
+    }
+}
+
 impl Runner {
     /// One policy for both the original hand and a hand reopened after a
     /// missed pick. Never merge readings across windows, modes or hands.
@@ -266,6 +281,7 @@ impl Runner {
         let Some(mut before) = self.wait_editable(None)? else {
             return Ok(());
         };
+        let mut turn = self.battle.take_attack_turn(&before);
 
         // Bounded even if someone is also tapping the game and repeatedly
         // changing their selection. Reconcile from the actual badges each time.
@@ -384,7 +400,8 @@ impl Runner {
             {
                 return Ok(());
             }
-            let outcome = self.confirm_pick(screen, &before, slot, point, &mut retried)?;
+            let outcome =
+                self.confirm_pick(screen, &before, slot, point, &mut retried, turn.as_ref())?;
             match outcome {
                 PickOutcome::Observed(current) => {
                     if current.selected(slot) {
@@ -432,6 +449,7 @@ impl Runner {
                     let Some(current) = self.wait_editable(None)? else {
                         return Ok(());
                     };
+                    turn = self.battle.take_attack_turn(&current);
                     before = current;
                 }
                 PickOutcome::Recover => {
@@ -513,7 +531,11 @@ enum HandExit {
     Turn(u32),
 }
 
-fn confirmed_destination(before: &Frame, current: &Frame) -> Option<HandExit> {
+fn confirmed_destination(
+    before: &Frame,
+    current: &Frame,
+    entry: Option<&AttackTurn>,
+) -> Option<HandExit> {
     if before.badges.len() != 2
         || current.return_visible
         || current.upright
@@ -540,12 +562,22 @@ fn confirmed_destination(before: &Frame, current: &Frame) -> Option<HandExit> {
     if next == wave.checked_add(1)? {
         return Some(HandExit::Wave(next));
     }
-    let (old, turn) = before.turn.zip(current.turn)?;
+    let old = before.turn.or_else(|| {
+        let hud = entry?;
+        let (a, b) = before.frame.as_ref().zip(current.frame.as_ref())?;
+        (hud.scene == (wave, total)
+            && hud.tap.stream_id == a.stream_id
+            && a.stream_id == b.stream_id
+            && a.frame_id < b.frame_id)
+            .then_some(hud.turn)
+    })?;
+    let turn = current.turn?;
     (next == wave && old > 0 && turn == old.checked_add(1)?).then_some(HandExit::Turn(turn))
 }
 
 struct PickFeedback<'a> {
     before: &'a Frame,
+    entry: Option<&'a AttackTurn>,
     slot: Slot,
     retry: StepRetry,
     closing: bool,
@@ -561,6 +593,7 @@ impl<'a> PickFeedback<'a> {
     fn new(before: &'a Frame, slot: Slot) -> Self {
         Self {
             before,
+            entry: None,
             slot,
             retry: StepRetry::new(before.frame.as_ref()),
             closing: false,
@@ -602,7 +635,7 @@ impl<'a> PickFeedback<'a> {
             && f.badges.is_empty()
             && f.dialog == Some(false);
         if let Some((destination, cursor)) =
-            confirmed_destination(self.before, f).zip(f.frame.as_ref())
+            confirmed_destination(self.before, f, self.entry).zip(f.frame.as_ref())
         {
             if last_exit.is_some_and(|(previous, frame)| {
                 previous == destination
@@ -722,10 +755,12 @@ impl Runner {
         slot: Slot,
         point: Point,
         retried: &mut HashSet<Slot>,
+        entry: Option<&AttackTurn>,
     ) -> AutomationResult<PickOutcome> {
         let start = Instant::now();
         let mut cursor = before.frame.clone();
         let mut feedback = PickFeedback::new(before, slot);
+        feedback.entry = entry;
         while !self.is_cancelled() && start.elapsed() < feedback.timeout() {
             thread::sleep(POLL);
             let fresh = self.attack_snapshot(cursor.as_ref(), false, before.badges.len() == 2)?;

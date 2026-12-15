@@ -287,16 +287,30 @@ def test_command_confirmation_and_target_share_only_the_close_button():
 
 
 def test_attack_probe_returns_slots_and_np_dialog_separately():
+    from ..cv_helpers import BATTLE_SCENE_REGION
     from ..paths import SCREENSHOTS, SERVERS
 
-    *_, mixed, blocked = exchange(
+    def request(file, check_battle):
+        return {
+            "cmd": "probe_attack_frame", "imagePath": str(SCREENSHOTS / "battle" / file),
+            "sceneRegion": BATTLE_SCENE_REGION, "checkBattle": check_battle,
+        }
+
+    *_, entry, target, mixed, blocked = exchange(
         {"cmd": "load_config", "path": str(SERVERS / "shared/cv.json")},
         {"cmd": "load_config", "path": str(SERVERS / "cn/cv.json"), "merge": True},
         {"cmd": "load_templates", "dir": str(SERVERS / "shared/templates"), "keyPrefix": "shared"},
         {"cmd": "load_templates", "dir": str(SERVERS / "cn/templates"), "append": True},
-        {"cmd": "probe_attack_frame", "imagePath": str(SCREENSHOTS / "battle/cards/cn_order_np_then_card.png")},
+        request("actions/cn_attack_button_six_enemies.png", True),
+        request("actions/cn_skill_target.jpg", True),
+        request("cards/cn_order_np_then_card.png", False),
         {"cmd": "probe_attack_frame", "imagePath": str(SCREENSHOTS / "battle/np/cn_cannot_use_np.png")},
     )
+    # The right NP hides TURN on this hand, but not on the Battle frame.
+    assert entry["attack"] and entry["menu"] and not entry["battleDialog"]
+    assert entry["scene"] == [1, 1] and entry["turn"] == 1 and "exitScreen" not in entry
+    assert target["battleDialog"] and "scene" not in target
+    assert mixed["scene"] == [1, 1] and "turn" not in mixed
     assert mixed["frame"] is None and mixed["speedTwo"] and "menu" not in mixed
     assert mixed["badges"] == [
         {"kind": "card", "slot": 0, "expanding": False},

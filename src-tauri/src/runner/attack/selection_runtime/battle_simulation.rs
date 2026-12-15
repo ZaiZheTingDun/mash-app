@@ -554,6 +554,91 @@ fn after_gap(id: u64, wave: u32, turn: u32) -> Frame {
 }
 
 #[test]
+fn right_np_hiding_turn_uses_the_entry_hud_only_after_two_fresh_next_turn_frames() {
+    let hud = |id, turn| Frame {
+        scene: Some((1, 1)),
+        ..after_gap(id, 1, turn)
+    };
+    let entry = Frame {
+        exit_screen: None,
+        ..hud(1, 1)
+    };
+    let mut battle = Replay::stuck(Duration::ZERO).battle;
+    let dealt = ready_hand(2, &[]);
+    battle.attack_turn = AttackTurn::from_tap(&entry).and_then(|t| t.bind(&dealt));
+    let turn = battle.take_attack_turn(&dealt).unwrap();
+    assert!(battle.take_attack_turn(&dealt).is_none());
+    let pair = Frame {
+        scene: entry.scene,
+        ..ready_hand(4, &[Card(0), Np(2)])
+    };
+    let mut feedback = PickFeedback::new(&pair, Card(1));
+    feedback.entry = Some(&turn);
+    // The entire chain and queue were missed. Only the animation and two
+    // actionable frames from the next turn survive the gap.
+    let animation = Frame {
+        frame: ready_hand(5, &[]).frame,
+        dialog: Some(false),
+        ..Frame::default()
+    };
+    assert_eq!(
+        feedback.observe(Some(&animation), Duration::from_secs(2)),
+        Wait
+    );
+    assert_eq!(feedback.timeout(), Duration::from_secs(45));
+    let late = Duration::from_secs(25);
+    assert_eq!(feedback.observe(Some(&hud(6, 2)), late), Wait);
+    assert_eq!(feedback.observe(Some(&hud(7, 2)), late + POLL), Submitted);
+    assert!(!feedback.retry.retried());
+}
+
+#[test]
+fn entry_turn_cannot_override_direct_evidence_or_cross_hands_streams_or_waves() {
+    let mut battle = Replay::stuck(Duration::ZERO).battle;
+    let entry = after_gap(1, 1, 3);
+    let dealt = ready_hand(2, &[]);
+    let baseline = || AttackTurn::from_tap(&entry).unwrap().bind(&dealt);
+    assert!(battle.take_attack_turn(&dealt).is_none());
+    assert!(baseline().unwrap().bind(&ready_hand(3, &[])).is_none());
+    battle.attack_turn = baseline();
+    let mut changed = ready_hand(3, &[]);
+    changed.hand.fill(40);
+    assert!(battle.take_attack_turn(&changed).is_none());
+    battle.attack_turn = baseline();
+    let turn = battle.take_attack_turn(&dealt);
+    let mut pair = ready_hand(4, &[Card(0), Np(2)]);
+    for scene in [None, Some((1, 3)), Some((2, 2))] {
+        pair.scene = scene;
+        let exit = Frame {
+            scene,
+            ..after_gap(5, 1, 4)
+        };
+        assert!(confirmed_destination(&pair, &exit, turn.as_ref()).is_none());
+    }
+    pair.scene = entry.scene;
+    pair.turn = Some(4);
+    let exit = after_gap(5, 1, 4);
+    assert!(confirmed_destination(&pair, &exit, turn.as_ref()).is_none());
+    pair.turn = None;
+    assert!(confirmed_destination(&pair, &exit, None).is_none());
+    assert!(confirmed_destination(&pair, &exit, turn.as_ref()).is_some());
+    let mut feedback = PickFeedback::new(&pair, Card(1));
+    feedback.entry = turn.as_ref();
+    for id in 5..=8 {
+        let mut current = after_gap(id, 1, if id <= 6 { 3 } else { 4 });
+        if id > 6 {
+            current.frame.as_mut().unwrap().stream_id = "reconnected".into();
+        }
+        assert_eq!(feedback.observe(Some(&current), ACTION_DELAY), Wait);
+    }
+    pair.frame.as_mut().unwrap().stream_id = "other".into();
+    assert!(confirmed_destination(&pair, &exit, turn.as_ref()).is_none());
+    battle.attack_turn = baseline();
+    battle.transition(BattleFlowEvent::AttackCardsSubmitted { at: Instant::now() });
+    assert!(battle.attack_turn.is_none());
+}
+
+#[test]
 fn third_pick_can_miss_all_badges_and_still_reach_the_next_wave_turn_or_result() {
     // CN recording: two slots at 78.786s, all chain evidence gone at 80.253s,
     // wave 2/2 actionable at 90.154s. Do not deadlock inside the tap wait.
@@ -634,5 +719,5 @@ fn final_pick_rejects_plain_return_stale_or_conflicting_exit_evidence() {
         turn: before.turn,
         ..ready_hand(1, &[Card(0)])
     };
-    assert!(confirmed_destination(&one, &after_gap(2, 2, 2)).is_none());
+    assert!(confirmed_destination(&one, &after_gap(2, 2, 2), None).is_none());
 }

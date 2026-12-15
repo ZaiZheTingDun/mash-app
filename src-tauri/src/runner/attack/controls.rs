@@ -213,6 +213,29 @@ impl Frame {
     }
 }
 
+impl AttackTurn {
+    pub(super) fn from_tap(frame: &Frame) -> Option<Self> {
+        Some(Self {
+            tap: frame.frame.clone()?,
+            scene: frame.scene?,
+            turn: frame.turn?,
+            dealt: None,
+        })
+    }
+
+    pub(super) fn bind(mut self, hand: &Frame) -> Option<Self> {
+        let cursor = hand.frame.as_ref()?;
+        if self.dealt.is_some()
+            || cursor.stream_id != self.tap.stream_id
+            || cursor.frame_id <= self.tap.frame_id
+        {
+            return None;
+        }
+        self.dealt = Some(hand.clone());
+        Some(self)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Presentation {
     Wait,
@@ -390,18 +413,21 @@ impl Runner {
         let start = Instant::now();
         let mut cursor = None;
         let mut retry: Option<(StepRetry, Instant)> = None;
+        let mut turn = None;
         let mut leaving = false;
         while !self.is_cancelled() && start.elapsed() < SKILL_WAIT_TIMEOUT {
             let frame = self.attack_observation(cursor.as_ref(), true)?;
             let state = frame.as_ref().map_or(Observation::Unknown, Frame::entering);
-            if let Some(f) = frame {
-                cursor = f.frame;
+            if let Some(f) = &frame {
+                cursor = f.frame.clone();
             }
             if self.is_cancelled() || start.elapsed() >= SKILL_WAIT_TIMEOUT {
                 break;
             }
             if state == Observation::Complete {
                 self.transition_battle_flow(BattleFlowEvent::AttackScreenDetected);
+                // A direct takeover never had an Attack tap of our own.
+                self.battle.attack_turn = turn;
                 return Ok(true);
             }
             if let Some((step, at)) = &mut retry {
@@ -415,6 +441,7 @@ impl Runner {
                     if self.is_cancelled() || !self.tap_at("Battle", ATTACK_BUTTON) {
                         return Ok(false);
                     }
+                    turn = frame.as_ref().and_then(AttackTurn::from_tap);
                 }
             } else if state == Observation::Progressing {
                 leaving = true;
@@ -423,6 +450,7 @@ impl Runner {
                     return Ok(false);
                 }
                 let at = Instant::now();
+                turn = frame.as_ref().and_then(AttackTurn::from_tap);
                 self.transition_battle_flow(BattleFlowEvent::AttackButtonTapped { at });
                 retry = Some((StepRetry::new(cursor.as_ref()), at));
             }
@@ -450,6 +478,7 @@ impl Runner {
     /// separate budgets. Taking over a ready partial hand never toggles speed.
     pub(super) fn wait_for_dealt_hand(&mut self) -> AutomationResult<Option<Frame>> {
         let mut deal = Deal::default();
+        let turn = self.battle.attack_turn.take();
         let started = Instant::now();
         let mut cursor = None;
         while !self.is_cancelled() {
@@ -459,7 +488,12 @@ impl Runner {
             }
             let action = deal.observe(frame, started.elapsed());
             match action {
-                Presentation::Ready => return Ok(deal.previous.filter(|_| !self.is_cancelled())),
+                Presentation::Ready => {
+                    if let Some(hand) = &deal.previous {
+                        self.battle.attack_turn = turn.and_then(|t| t.bind(hand));
+                    }
+                    return Ok(deal.previous.filter(|_| !self.is_cancelled()));
+                }
                 Presentation::Submitted => {
                     self.mark_hand_submitted(
                         &[],

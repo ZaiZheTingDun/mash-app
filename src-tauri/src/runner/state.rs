@@ -28,6 +28,7 @@ pub(crate) struct BattleState {
     /// Returning from a stalled hand is allowed only once per turn, even
     /// when a late navigation response sends us through the outer router.
     pub(crate) selection_return_used: bool,
+    pub(super) attack_turn: Option<AttackTurn>,
     /// Which battle-scene config index we're executing (0-based into the
     /// `scenes` vec). One config block = one battle scene as labeled in
     /// the HUD's `BATTLE m/n`.
@@ -73,6 +74,14 @@ pub(crate) struct BattleState {
     /// keep its user warning to one log entry per quest.
     pub(crate) pre_attack_np_warning_emitted: bool,
     grand_scenes: HashMap<usize, GrandSceneProgress>,
+}
+
+/// One Attack tap and the hand dealt in response. Consumed on first selection.
+pub(super) struct AttackTurn {
+    pub(super) tap: crate::screen::SkillCursor,
+    pub(super) scene: (u32, u32),
+    pub(super) turn: u32,
+    pub(super) dealt: Option<crate::screen::AttackObservation>,
 }
 
 /// A count of zero is a valid startup checkpoint. Only None means we
@@ -125,6 +134,7 @@ impl BattleState {
             flow: BattleFlowState::PreBattle,
             attack_animation_skip_at: None,
             selection_return_used: false,
+            attack_turn: None,
             current_scene_index: 0,
             current_turn_index: 0,
             last_screen_scene: None,
@@ -159,6 +169,9 @@ impl BattleState {
         let transition = battle_flow_transition(self.flow, event);
         if transition.accepted {
             self.flow = transition.next;
+            if !matches!(self.flow, BattleFlowState::AttackScreen) {
+                self.attack_turn = None;
+            }
             if let BattleFlowEvent::AttackCardsSubmitted { at } = event {
                 self.attack_animation_skip_at = Some(at);
                 self.spells.submitted();

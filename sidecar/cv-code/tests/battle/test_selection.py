@@ -153,3 +153,35 @@ def test_missing_turn_model_preserves_selected_pair_and_wave(cv_session, monkeyp
         "imagePath": str(ROOT / "cards/cn_order_two_growing.jpg"), "sceneRegion": BATTLE_SCENE_REGION,
     })
     assert len(result["badges"]) == 2 and result["scene"] == [1, 2] and "turn" not in result
+
+
+def test_optional_entry_hud_failure_preserves_actionable_controls(cv_session, monkeypatch):
+    from ..cv_helpers import BATTLE_SCENE_REGION
+    from mash_cv.commands import battle
+    from mash_cv.core.templates import TemplateLoadError
+
+    def missing(*_args):
+        raise TemplateLoadError("battle/text_battle_label")
+
+    load_battle(cv_session, "cn")
+    monkeypatch.setattr(battle, "_read_battle_scene", missing)
+    result = probe_attack_frame(cv_session, {
+        "imagePath": str(ROOT / "actions/cn_attack_button_six_enemies.png"),
+        "sceneRegion": BATTLE_SCENE_REGION, "checkBattle": True,
+    })
+    assert result["attack"] and result["menu"] and not result["battleDialog"]
+    assert "scene" not in result and "turn" not in result
+
+
+def test_entry_hud_keeps_explicit_shadow_mismatches(cv_session, monkeypatch):
+    from ..cv_helpers import BATTLE_SCENE_REGION
+    from mash_cv.commands import battle
+
+    mismatch = {"errorCode": "shadow_mismatch", "error": "different waves"}
+    load_battle(cv_session, "cn")
+    monkeypatch.setattr(battle, "_read_battle_scene", lambda *_args: mismatch)
+    result = probe_attack_frame(cv_session, {
+        "imagePath": str(ROOT / "actions/cn_attack_button_six_enemies.png"),
+        "sceneRegion": BATTLE_SCENE_REGION, "checkBattle": True,
+    })
+    assert result["errorCode"] == "shadow_mismatch" and "attack" not in result
