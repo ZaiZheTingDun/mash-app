@@ -81,6 +81,17 @@ def test_animated_and_settled_badges_with_np_and_command_cards(cv_session, width
     assert not snapshot("actions/cn_skill_use_dialog_confirm.png", True)["npUnavailable"]
 
 
+@pytest.mark.parametrize("size", [(960, 540), (1280, 720), (1600, 896), (1920, 1080), (2560, 1440)])
+def test_gold_portrait_on_unselected_cards_is_not_a_badge(cv_session, size):
+    load_battle(cv_session, "cn")
+    source = cv2.imread(str(ROOT / "cards/cn_command_sleep_blonde.png"))
+    img = cv2.resize(source, size, interpolation=cv2.INTER_AREA)
+    attack = _detect_screen(cv_session.settings, cv_session.store, img, ["Attack"])
+    result = observe_selection(cv_session.store, img, False, return_visible=attack["screen"] == "Attack")
+    assert result["returnVisible"] and result["upright"]
+    assert not result["badges"] and not result["playedCards"]
+
+
 @pytest.mark.parametrize("server,file", [("jp", ROOT / "cards/jp_command.png"), ("tw", DATA_DIR / "tw/command_cards.jpg")])
 def test_shared_return_on_unselected_international_hand(cv_session, server, file):
     load_battle(cv_session, server)

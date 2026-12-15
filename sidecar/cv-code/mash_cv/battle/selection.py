@@ -36,21 +36,20 @@ def _badge_radius(frame: np.ndarray, x: int, y: int) -> int:
     blue, green, red = cv2.split(radial.astype(np.int16))
     gold = (red >= 145) & (green >= 126) & (green >= blue + 9) & (red >= green) & (blue >= 65)
     bright_edge = gold & (green - np.roll(green, -4, axis=1) > 35) & (green - np.roll(green, 4, axis=1) > 35)
-    edge = cv2.dilate(bright_edge.astype(np.uint8), np.ones((1, 6), np.uint8)).mean(axis=0)[43:104].max()
-    near = cv2.dilate(gold.astype(np.uint8), np.ones((1, 6), np.uint8))
-    coverage = near.mean(axis=0)[43:104]
-    # Translucent labels over green and blue card art can reduce contrast
-    # at one edge. Require both the disc and the gold band at its own scale.
-    # Do not relax NP slots: the glow behind an NP can also form a circle.
-    if edge < .42:
-        if y != _COMMAND_CENTERS[0][1]:
-            return 0
-        settled = ((value < 110).mean() > .29 and (value > 188).mean() > .12
-                   and coverage[:11].max() > .53 and edge > .17)
-        moving = ((value > 188).mean() > .20 and coverage[11:].max() > .59 and edge > .36)
-        if not (settled or moving):
-            return 0
-    return int(coverage.argmax() + 43) if coverage.max() >= .52 else 0
+    # Bright edges and gold coverage must belong to the same radius. A gold
+    # portrait can have a bright outer edge and an unrelated inner band.
+    kernel = np.ones((1, 6), np.uint8)
+    edge = cv2.dilate(bright_edge.astype(np.uint8), kernel).mean(axis=0)[43:104]
+    coverage = cv2.dilate(gold.astype(np.uint8), kernel).mean(axis=0)[43:104]
+    valid = (coverage >= .52) & (edge >= .42)
+    if y == _COMMAND_CENTERS[0][1]:
+        # Only translucent command badges need weaker edges. Check the dark
+        # inner disk on settled badges separately from the expanding label.
+        if (value < 110).mean() > .29 and (value > 188).mean() > .12 and (green[:, 10:37] < 120).mean() > .5:
+            valid[:11] |= (coverage[:11] > .53) & (edge[:11] > .17)
+        if (value > 188).mean() > .20:
+            valid[11:] |= (coverage[11:] > .59) & (edge[11:] > .36)
+    return int(np.argmax(coverage * valid) + 43) if valid.any() else 0
 
 
 def _played_cards(gray: np.ndarray) -> bool:
