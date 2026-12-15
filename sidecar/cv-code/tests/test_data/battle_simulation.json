@@ -383,6 +383,89 @@
         "dialog": {"found": false, "score": 0.15, "meanLuma": 0.0},
         "selection": false
       }
+    },
+    "swap_35_empty": {
+      "image": "screenshots/battle/actions/cn_swap_35_empty.jpg",
+      "server": "cn",
+      "probe": {
+        "slot": {"x": 0.41953125, "y": 0.25555555555555554}
+      },
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": false, "order_change_close_button": true,
+          "target_picker_title": false, "command_spell_close_button": false
+        },
+        "dialog": {"found": false, "score": 0.23, "meanLuma": 0.0},
+        "slot": {"selected": false, "brightCount": 0, "sampleLumas": [15.45]}
+      }
+    },
+    "swap_35_front": {
+      "image": "screenshots/battle/actions/cn_swap_35_front.jpg",
+      "server": "cn",
+      "probe": {
+        "slot": {"x": 0.41953125, "y": 0.25555555555555554}
+      },
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": false, "order_change_close_button": true,
+          "target_picker_title": false, "command_spell_close_button": false
+        },
+        "dialog": {"found": false, "score": 0.24, "meanLuma": 0.0},
+        "slot": {"selected": true, "brightCount": 1, "sampleLumas": [246.16]}
+      }
+    },
+    "swap_35_dim": {
+      "image": "screenshots/battle/actions/cn_swap_35_dim.jpg",
+      "server": "cn",
+      "probe": {
+        "slot": {"x": 0.73203125, "y": 0.25555555555555554},
+        "frontSlot": {"x": 0.41953125, "y": 0.25555555555555554}
+      },
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": false, "order_change_close_button": true,
+          "target_picker_title": false, "command_spell_close_button": false
+        },
+        "dialog": {"found": false, "score": 0.24, "meanLuma": 0.0},
+        "slot": {"selected": true, "brightCount": 1, "sampleLumas": [246.19], "frontSelected": true, "confirmEnabled": false}
+      }
+    },
+    "swap_35_fading": {
+      "image": "screenshots/battle/actions/cn_swap_35_fading.jpg",
+      "server": "cn",
+      "probe": {
+        "slot": {"x": 0.73203125, "y": 0.25555555555555554},
+        "frontSlot": {"x": 0.41953125, "y": 0.25555555555555554}
+      },
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": false, "order_change_close_button": true,
+          "target_picker_title": false, "command_spell_close_button": false
+        },
+        "dialog": {"found": false, "score": 0.24, "meanLuma": 0.0},
+        "slot": {"selected": true, "brightCount": 1, "sampleLumas": [246.41], "frontSelected": true, "confirmEnabled": null}
+      }
+    },
+    "swap_35_ready": {
+      "image": "screenshots/battle/actions/cn_swap_35_ready.jpg",
+      "server": "cn",
+      "probe": {
+        "slot": {"x": 0.73203125, "y": 0.25555555555555554},
+        "frontSlot": {"x": 0.41953125, "y": 0.25555555555555554}
+      },
+      "result": {
+        "elements": {
+          "battle_action_menu": true, "attack_button": true, "battle_dialog_close_button": true,
+          "skill_target_close_button": false, "order_change_close_button": true,
+          "target_picker_title": false, "command_spell_close_button": false
+        },
+        "dialog": {"found": false, "score": 0.24, "meanLuma": 0.0},
+        "slot": {"selected": true, "brightCount": 1, "sampleLumas": [246.41], "frontSelected": true, "confirmEnabled": true}
+      }
     }
   }
 }

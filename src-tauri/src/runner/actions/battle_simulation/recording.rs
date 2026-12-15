@@ -185,3 +185,34 @@ fn missed_option_can_be_retried_after_the_same_dialog_finishes_fading_in() {
     // #1371 is the first legible frame of the very same dialog.
     missed_option("skill_add_info");
 }
+
+#[test]
+fn order_change_waits_for_the_recorded_pair_without_toggling_either_slot() {
+    // #1667, 1708, 1738, 1741, 1743. The second SELECT marker precedes
+    // the lit button by 166 ms. Also delay the response so that the first
+    // 500 ms poll lands on the dim button instead of the final state.
+    for delay in [0, 460] {
+        let mut game = Game::new(
+            true,
+            [
+                (EQUIPMENT_BUTTON, vec![(0, "master")]),
+                (EQUIPMENT_SKILLS[2], vec![(0, "swap_35_empty")]),
+                (ORDER_CHANGE_SLOTS[2], vec![(0, "swap_35_front")]),
+                (
+                    ORDER_CHANGE_SLOTS[4],
+                    vec![
+                        (delay, "swap_35_dim"),
+                        (delay + 101, "swap_35_fading"),
+                        (delay + 166, "swap_35_ready"),
+                    ],
+                ),
+                (ORDER_CHANGE_CONFIRM, cast_animation(200, 3397, 3564)),
+            ],
+        );
+        game.completes(json!([{
+            "id":"swap", "type":"equipment", "skill":"skill_3",
+            "orderChange":{"front":"servant_3", "back":"servant_5"}
+        }]));
+        assert!(game.taps[4].0 - game.taps[3].0 >= delay + 166);
+    }
+}
