@@ -129,9 +129,7 @@ impl SlotWait {
         let selected = marker.and_then(|m| {
             // A lit button with a missing marker could mean a different pair.
             if completing
-                && (m.front_selected != Some(true)
-                    || m.confirm_enabled
-                        .is_some_and(|enabled| enabled != m.selected))
+                && (m.front_selected != Some(true) || m.confirm_enabled != Some(m.selected))
             {
                 return None;
             }
@@ -249,27 +247,18 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         let start = self.io.now();
         let mut opening = false;
         while !self.io.is_cancelled() {
-            if panel.as_ref().is_some_and(SkillFrame::battle_dialog_open) {
-                // Leave the pending dialog to the response loop. No icon was
-                // tapped here, so there is no pre-input cursor to retry from.
-                *self.io.cursor() = None;
-                return Ok(true);
-            }
             let elapsed = self.io.now().duration_since(start);
             let action = panel_action(panel.as_ref());
-            // Preserve a single best-effort attempt if only the icon borders
-            // are inconclusive. A definitely closed panel needs more time.
-            let uncertain_icons = action == PanelAction::Observe
-                && elapsed >= SKILL_ACTIVATION_START_TIMEOUT
-                && panel.as_ref().is_some_and(SkillFrame::battle_ready);
-            if action == PanelAction::Press || (opening && uncertain_icons) {
+            // A partially visible panel or an unrelated overlay is not an
+            // instruction to switch the panel or confirm a different action.
+            if action == PanelAction::Press {
                 break;
             }
             if elapsed >= SKILL_WAIT_TIMEOUT {
                 self.emit_warn("Battle", "等待御主技能面板展开超时");
                 return Ok(false);
             }
-            if !opening && (action == PanelAction::Open || uncertain_icons) {
+            if !opening && action == PanelAction::Open {
                 self.emit("Battle", "打开御主技能面板");
                 self.io
                     .emit_skill_tap_debug("点击御主技能面板", EQUIPMENT_BUTTON);
@@ -642,8 +631,8 @@ mod tests {
             (Some(true), false, Some(true), Observe),
             (Some(true), true, Some(false), Observe),
             (None, true, Some(true), Observe),
-            // Unknown brightness alone must not block two matching markers.
-            (Some(true), true, None, Ready),
+            (Some(true), true, None, Observe),
+            (Some(true), false, None, Observe),
         ] {
             let mut frame = pair_frame(front, back, enabled);
             let mut wait = SlotWait::new(Some(&mark(0)));

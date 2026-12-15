@@ -612,31 +612,47 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
     ) -> AutomationResult<bool> {
         let completing = front_probe.is_some();
         let start = self.io.now();
-        self.io.emit_skill_tap_debug("点击换人槽位", tap_pos);
-        if !self.tap_skill_step(tap_pos) {
-            return Ok(false);
+        // A selection may already be visible when resuming an open dialog.
+        // Never tap that marker again, even if the decision is still fading.
+        let current = loop {
+            if self.io.is_cancelled() || self.io.now().duration_since(start) >= SKILL_WAIT_TIMEOUT {
+                return Ok(false);
+            }
+            if let Some(frame) = self.next_order_change_frame(probe_pos, front_probe)? {
+                if frame.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(true)
+                    && frame.slot.is_some()
+                {
+                    break frame;
+                }
+            }
+            self.io.sleep(SKILL_POLL_INTERVAL);
+        };
+        let mut wait;
+        let start = self.io.now();
+        if current.slot.as_ref().is_some_and(|s| s.selected) {
+            wait = feedback::SlotWait::new(None);
+            if wait.observe(&current, completing, Duration::ZERO) == feedback::SlotAction::Ready {
+                return Ok(true);
+            }
+        } else {
+            self.io.emit_skill_tap_debug("点击换人槽位", tap_pos);
+            if !self.tap_skill_step(tap_pos) {
+                return Ok(false);
+            }
+            wait = feedback::SlotWait::new(self.io.cursor().as_ref());
+            self.io.sleep(ORDER_CHANGE_SELECTION_CONFIRM_DELAY);
         }
-        let mut wait = feedback::SlotWait::new(self.io.cursor().as_ref());
-        self.io.sleep(ORDER_CHANGE_SELECTION_CONFIRM_DELAY);
         while !self.io.is_cancelled()
-            && self.io.now().duration_since(start) < ORDER_CHANGE_SELECTION_TIMEOUT
+            && self.io.now().duration_since(start)
+                < if wait.saw_selected {
+                    SKILL_WAIT_TIMEOUT
+                } else {
+                    ORDER_CHANGE_SELECTION_TIMEOUT
+                }
         {
             if let Some(frame) = self.next_order_change_frame(probe_pos, front_probe)? {
                 match wait.observe(&frame, completing, self.io.now().duration_since(start)) {
-                    feedback::SlotAction::Ready => {
-                        if completing
-                            && frame
-                                .slot
-                                .as_ref()
-                                .is_some_and(|m| m.confirm_enabled.is_none())
-                        {
-                            self.emit_local_debug(
-                                "Battle",
-                                "换人按钮亮度未知，已同帧确认前后排选中",
-                            );
-                        }
-                        return Ok(true);
-                    }
+                    feedback::SlotAction::Ready => return Ok(true),
                     feedback::SlotAction::Observe => {}
                     feedback::SlotAction::Retry => {
                         self.emit_warn(

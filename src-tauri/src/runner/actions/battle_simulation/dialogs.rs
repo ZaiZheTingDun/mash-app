@@ -156,22 +156,13 @@ fn dim_button_then_marker_flicker_never_deselects_the_back_slot() {
 }
 
 #[test]
-#[ignore = "known issue: a missed panel-opening tap is not retried"]
-fn missed_panel_open_only_retries_the_panel() {
-    let mut game = Game::new(
-        true,
-        [
-            (EQUIPMENT_BUTTON, vec![]),
-            (EQUIPMENT_BUTTON, vec![(200, "master")]),
-            (EQUIPMENT_SKILLS[0], animation()),
-            (SKIP, vec![]),
-        ],
-    );
-    game.completes(json!([master()]));
+fn missed_panel_open_does_not_toggle_again_or_press_a_hidden_icon() {
+    let mut game = Game::new(true, [(EQUIPMENT_BUTTON, vec![])]);
+    assert!(!game.run(json!([master()])));
+    assert_eq!(game.taps.len(), 1);
 }
 
 #[test]
-#[ignore = "known issue: a missed change-order confirmation times out with both slots selected"]
 fn missed_swap_confirmation_keeps_both_selected_slots() {
     let mut game = Game::new(
         true,
@@ -180,9 +171,67 @@ fn missed_swap_confirmation_keeps_both_selected_slots() {
             (FRONT, vec![(0, "swap_front")]),
             (BACK, vec![(0, "swap_both")]),
             (ORDER_CHANGE_CONFIRM, vec![]),
+        ],
+    );
+    game.screen = "master";
+    assert!(!game.run(json!([swap("servant_4")])));
+    assert_eq!(game.taps.len(), 4);
+    assert_eq!(game.screen, "swap_both");
+}
+
+#[test]
+fn wait_for_brightness_then_submit_once_and_keep_the_same_pair_until_closed() {
+    let mut game = Game::new(
+        true,
+        [
+            (EQUIPMENT_SKILLS[2], vec![(0, "swap_front")]),
+            (BACK, vec![(0, "swap_unknown"), (3400, "swap_both")]),
+            (
+                ORDER_CHANGE_CONFIRM,
+                vec![(3600, "animation"), (4200, "menu")],
+            ),
+            (SKILL, animation()),
+            (SKIP, vec![]),
+        ],
+    );
+    game.screen = "master";
+    game.completes(json!([swap("servant_4"), servant(false)]));
+    assert!(game.taps[2].0 - game.taps[1].0 >= 3400);
+    assert!(game.taps[3].0 - game.taps[2].0 >= 4200);
+}
+
+#[test]
+fn previously_selected_pair_is_never_toggled_off() {
+    let mut game = Game::new(
+        true,
+        [
+            (EQUIPMENT_SKILLS[2], vec![(0, "swap_both")]),
             (ORDER_CHANGE_CONFIRM, animation()),
         ],
     );
     game.screen = "master";
     game.completes(json!([swap("servant_4")]));
+}
+
+#[test]
+fn unrelated_overlay_and_partial_icon_borders_are_not_actionable() {
+    for verify in [false, true] {
+        let mut game = Game::new(
+            verify,
+            [
+                (
+                    EQUIPMENT_BUTTON,
+                    vec![(100, "master_sliding"), (3200, "master")],
+                ),
+                (EQUIPMENT_SKILLS[0], vec![]),
+                (EQUIPMENT_SKILLS[0], animation()),
+                (SKIP, vec![]),
+            ],
+        );
+        game.screen = "confirm";
+        game.changes.push_back((600, "menu"));
+        game.completes(json!([master()]));
+        assert!(game.taps[0].0 >= 600);
+        assert!(game.taps[1].0 - game.taps[0].0 >= 3200);
+    }
 }

@@ -97,6 +97,8 @@ impl Game {
         let key = match self.screen {
             "animation" | "cooldown" | "sealed" | "other_icon" | "reset" => "menu",
             "choice_disabled" => "choice",
+            "master_sliding" => "master",
+            "swap_unknown" => "swap_both",
             "swap_empty" => "swap_front",
             "swap_waiting_back" | "swap_dim" => "swap_both",
             key => key,
@@ -122,7 +124,7 @@ impl Game {
         } else {
             assert_eq!(req["dialog"], frames()["common"]["dialog"]);
         }
-        if req["masterPanel"] != true {
+        if req["masterPanel"] != true || self.screen == "master_sliding" {
             frame.master_panel = None;
         }
         if req["selection"].is_null() {
@@ -157,6 +159,24 @@ impl Game {
         if req["slot"].is_null() {
             frame.slot = None;
         } else {
+            // The real front-only capture contains no back SELECT marker.
+            // Synthesize the opposite probe on this same layout.
+            if matches!(self.screen, "swap_front" | "swap_35_front") && !req["frontSlot"].is_null()
+            {
+                assert_eq!(req["frontSlot"], case["probe"]["slot"]);
+                let slot = frame.slot.as_mut().unwrap();
+                slot.selected = false;
+                slot.front_selected = Some(true);
+                slot.confirm_enabled = Some(false);
+                return frame;
+            }
+            if self.screen == "swap_both" && req["frontSlot"].is_null() {
+                assert_eq!(req["slot"], case["probe"]["frontSlot"]);
+                return frame;
+            }
+            if self.screen == "swap_unknown" {
+                frame.slot.as_mut().unwrap().confirm_enabled = None;
+            }
             for field in ["slot", "frontSlot"] {
                 assert_eq!(req[field], case["probe"][field], "{field} on {key}");
             }
