@@ -172,6 +172,7 @@ fn normal_attack_replays_the_previous_np_before_matching_the_replacements_comman
     }]))
     .unwrap();
     let mut battle = BattleState::new();
+    battle.last_screen_scene = Some(1);
     let mut play = |index, cards: &[CommandCardMatch], nps: &[NoblePhantasmMatch]| {
         battle.current_turn_index = index;
         battle.executed_turn_key = Some((battle.current_scene_index, index));

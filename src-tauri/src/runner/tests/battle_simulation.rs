@@ -33,6 +33,7 @@ fn wave_two_skill(last_executed_turn: usize) -> Option<Action> {
         normal_scene("wave_2", vec![normal_turn(vec![skill], vec![])]),
     ];
     let mut battle = BattleState::new();
+    battle.last_screen_scene = Some(1);
     for index in 0..=last_executed_turn {
         battle.current_turn_index = index;
         battle.record_normal_submission(&scenes, &[], Vec::new());

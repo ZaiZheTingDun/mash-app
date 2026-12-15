@@ -368,9 +368,13 @@ impl Runner {
         Ok(false)
     }
 
+    pub(super) fn ensure_battle_speed_level_two(&mut self) -> AutomationResult<bool> {
+        Ok(self.wait_for_dealt_hand()?.is_some())
+    }
+
     /// The optional speed switch and required dealing observations have
     /// separate budgets. Taking over a ready partial hand never toggles speed.
-    pub(super) fn ensure_battle_speed_level_two(&mut self) -> AutomationResult<bool> {
+    pub(super) fn wait_for_dealt_hand(&mut self) -> AutomationResult<Option<Frame>> {
         let mut deal = Deal::default();
         let started = Instant::now();
         let mut cursor = None;
@@ -381,13 +385,13 @@ impl Runner {
             }
             let action = deal.observe(frame, started.elapsed());
             match action {
-                Presentation::Ready => return Ok(!self.is_cancelled()),
+                Presentation::Ready => return Ok(deal.previous.filter(|_| !self.is_cancelled())),
                 Presentation::Submitted => {
                     self.mark_hand_submitted(
                         &[],
                         deal.previous.as_ref().and_then(Frame::submitted_nps),
                     );
-                    return Ok(false);
+                    return Ok(None);
                 }
                 Presentation::SwitchSpeed | Presentation::RetrySpeed => {
                     self.emit(
@@ -399,7 +403,7 @@ impl Runner {
                         },
                     );
                     if self.is_cancelled() || !self.tap_at("Attack", ATTACK_SCREEN_SPEED_BUTTON) {
-                        return Ok(false);
+                        return Ok(None);
                     }
                 }
                 Presentation::TimedOut => {
@@ -414,13 +418,13 @@ impl Runner {
                             ),
                         );
                     }
-                    return Ok(false);
+                    return Ok(None);
                 }
                 Presentation::Wait => {}
             }
             thread::sleep(POLL);
         }
-        Ok(false)
+        Ok(None)
     }
 
     /// Interlude takeover already polls with its own deadline. Check the

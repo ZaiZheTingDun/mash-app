@@ -72,14 +72,26 @@ impl Runner {
     }
 
     pub(crate) fn handle_attack(&mut self) -> AutomationResult<()> {
-        if !battle_step!(
-            self,
-            "battle.speed_check",
-            self.ensure_battle_speed_level_two()
-        )? {
+        let Some(dealt) = battle_step!(self, "battle.speed_check", self.wait_for_dealt_hand())?
+        else {
             return Ok(());
-        }
+        };
 
+        if !self.advanced_mode && !self.scenes.is_empty() && self.battle.last_screen_scene.is_none()
+        {
+            // Prefer the dealt frame. With fewer than two picks the ordinary
+            // attack probe skips the HUD, so read it once before choosing.
+            let scene = match dealt.scene {
+                Some(scene) => Some(scene),
+                None => self
+                    .sidecar()
+                    .read_battle_scene(None, BATTLE_SCENE_REGION)
+                    .recoverable()?
+                    .ok()
+                    .flatten(),
+            };
+            self.battle.align_takeover_scene(scene);
+        }
         let decision = self.attack_decision();
         let read = decision.recognition();
         let preferences = decision.preferences;
@@ -102,7 +114,14 @@ impl Runner {
                 let Some((cards, nps)) = self.read_attack_state_for(&party_ids, read)? else {
                     return Ok(());
                 };
-                return self.handle_advanced_attack(plan, cards, nps, party_ids, party_supports);
+                return self.handle_advanced_attack(
+                    plan,
+                    &dealt,
+                    cards,
+                    nps,
+                    party_ids,
+                    party_supports,
+                );
             }
         };
         let party_members = self.normal_current_party_members();

@@ -239,6 +239,28 @@ impl BattleState {
         }
     }
 
+    // A takeover on the card screen can bypass the first Battle HUD read.
+    // Align the wave without claiming we ran its preparation actions.
+    pub(super) fn align_takeover_scene(&mut self, scene: Option<(u32, u32)>) {
+        if self.last_screen_scene.is_some() {
+            return;
+        }
+        let Some((wave, total)) = scene else {
+            return;
+        };
+        if !(1..=total).contains(&wave) {
+            return;
+        }
+        let tick = tick_scene_state(
+            None,
+            self.current_scene_index,
+            self.executed_scene_index,
+            Some(wave),
+        );
+        self.last_screen_scene = tick.last_screen_scene;
+        self.current_scene_index = tick.current_scene_index;
+    }
+
     pub(super) fn update_normal_turn(
         &mut self,
         scene_changed: bool,

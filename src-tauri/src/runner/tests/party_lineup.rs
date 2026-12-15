@@ -57,6 +57,7 @@ fn ordinary_card_substitution_keeps_arash_and_skips_the_reserves_next_skill() {
     }]))
     .unwrap();
     let mut battle = BattleState::new();
+    battle.last_screen_scene = Some(1);
     battle.record_normal_submission(&scenes, &[], vec![]);
     battle.record_normal_submission(&scenes, &[], vec![0]); // duplicate report must not overwrite
     battle.update_normal_turn(false, true);
@@ -82,6 +83,7 @@ fn only_submitted_nps_count_toward_second_use_even_beyond_configured_turns() {
         normal_scene("wave_2", vec![normal_turn(vec![], vec![])]),
     ];
     let mut battle = BattleState::new();
+    battle.last_screen_scene = Some(1);
     for slots in [vec![], vec![0]] {
         battle.record_normal_submission(&scenes, &[], slots);
         battle.update_normal_turn(false, true);
@@ -96,6 +98,53 @@ fn only_submitted_nps_count_toward_second_use_even_beyond_configured_turns() {
 }
 
 #[test]
+fn taking_over_wave_two_never_replaces_wave_one_with_the_manual_hand() {
+    let original = [
+        frontline_member("arash", 0, 16, false),
+        frontline_member("ally", 1, 150, false),
+        frontline_member("support", 2, 1, true),
+        frontline_member("reserve", 3, 37, false),
+        None,
+        None,
+    ];
+    let scenes: Vec<BattleScene> = serde_json::from_value(serde_json::json!([
+        {"id":"wave1", "turns":[{"id":"one"}, {"id":"two",
+            "attackPriority":[{"id":"retire","card":"servant_1_np"}]}]},
+        {"id":"wave2", "turns":[{"id":"three"}]},
+        {"id":"wave3", "turns":[{"id":"four"}]}
+    ]))
+    .unwrap();
+    for scene in [Some((2, 3)), None, Some((0, 3)), Some((4, 3))] {
+        let mut battle = BattleState::new();
+        battle.align_takeover_scene(scene);
+        assert!(battle.executed_turn_key.is_none());
+        battle.record_normal_submission(&scenes, &[], vec![]);
+        if scene == Some((2, 3)) {
+            assert_eq!(battle.current_scene_index, 1);
+            assert_eq!(battle.submitted_nps[&(1, 0)], Vec::<usize>::new());
+            battle.align_takeover_scene(Some((1, 3)));
+            assert_eq!(battle.last_screen_scene, Some(2));
+        } else {
+            assert!(battle.submitted_nps.is_empty());
+            assert!(battle.last_screen_scene.is_none());
+        }
+        let tick = tick_scene_state(
+            battle.last_screen_scene,
+            battle.current_scene_index,
+            None,
+            Some(3),
+        );
+        battle.current_scene_index = tick.current_scene_index;
+        battle.update_normal_turn(true, true);
+        let full = normal_current_party_members_from(original.clone(), &scenes, &battle);
+        assert_eq!(
+            full[0], original[3],
+            "wave one's second turn still retires Arash"
+        );
+    }
+}
+
+#[test]
 fn manual_np_slots_follow_configured_order_only_until_tap_order_is_known() {
     let scenes: Vec<BattleScene> = serde_json::from_value(serde_json::json!([{
         "id":"wave", "turns":[{"id":"a","attackPriority":[
@@ -104,6 +153,7 @@ fn manual_np_slots_follow_configured_order_only_until_tap_order_is_known() {
     }]))
     .unwrap();
     let mut battle = BattleState::new();
+    battle.last_screen_scene = Some(1);
     battle.record_normal_submission(&scenes, &[], vec![0, 1]);
     assert_eq!(battle.submitted_nps[&(0, 0)], [1, 0]);
     let pick = |slot| Pick::Np {

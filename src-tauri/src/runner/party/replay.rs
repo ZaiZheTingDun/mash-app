@@ -102,6 +102,10 @@ impl BattleState {
         picks: &[Pick],
         mut slots: Vec<usize>,
     ) {
+        // An unknown takeover wave must not truncate an earlier wave's replay.
+        if self.last_screen_scene.is_none() {
+            return;
+        }
         // Badge order is spatial. Respect observed taps. Preselected NPs
         // precede them and use configured priority only as a tie-breaker.
         let key = (self.current_scene_index, self.current_turn_index);

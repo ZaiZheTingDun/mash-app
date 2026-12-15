@@ -380,3 +380,66 @@ fn ambiguous_grand_swap_plays_commands_then_starts_on_a_clear_hand() {
     assert_eq!(io.frontline().0, [Some(99), Some(10), Some(30)]);
     assert!(battle.grand_progress().started());
 }
+
+#[test]
+fn partial_grand_hand_preserves_pending_startup_and_control_until_an_empty_hand() {
+    use crate::runner::attack::controls::{ready_hand, Slot};
+    let scene = opening_scene();
+    let mut battle = BattleState::new();
+    let mut io = Opening::new();
+    let (party, supports) = io.frontline();
+    let (cards, nps) = io.read_hand(&party).unwrap().unwrap();
+    let hand = ready_hand(1, &[Slot::Card(0), Slot::Np(2)]);
+    let empty = ready_hand(2, &[]);
+
+    let progress = battle.grand_progress();
+    assert_eq!(
+        grand_preparation(&hand, &scene, progress),
+        GrandPreparation::None
+    );
+    let followup = GrandFollowup {
+        scene: &scene,
+        strategy: &opening_strategy(10),
+        servants: &[grand_config(10, "buster", "damage")],
+        class: GrandClass::Saber,
+        prefer_crit: false,
+        code_mode: CommandCodeMode::Strict,
+        allow_np: progress.started(),
+    };
+    let picks = followup.choose(&cards, &nps, &party, &supports, &mut |_| unreachable!());
+    io.submit(&picks, &cards, &party).unwrap();
+    // The full priority list goes to tap_picks, which skips the actual
+    // selected slots. A ready NP must not run ahead of startup.
+    assert_eq!(io.picks, ["C2", "C3", "C0"]);
+    assert!(io.actions.is_empty());
+    assert!(progress.next_turn(&scene).is_none());
+    assert_eq!(
+        grand_preparation(&empty, &scene, progress),
+        GrandPreparation::Startup
+    );
+
+    let startup = GrandStartup::prepare(
+        &scene,
+        progress.controls,
+        &io.members,
+        StartupRoute::BeforeAttack,
+        |_, _, _| {},
+    );
+    *battle.grand_progress_mut() = startup.progress;
+    assert!(io.perform_actions(&startup.turn).unwrap());
+    assert_eq!(io.actions, ["control1", "turn1"]);
+
+    // If already started, never return to execute the next control on a
+    // partially chosen hand or lose it by incrementing the control count.
+    let progress = battle.grand_progress();
+    assert_eq!(
+        grand_preparation(&hand, &scene, progress),
+        GrandPreparation::None
+    );
+    assert_eq!(
+        grand_preparation(&empty, &scene, progress),
+        GrandPreparation::Control
+    );
+    assert_eq!(progress.controls, 1);
+    assert_eq!(progress.next_turn(&scene).unwrap().0, 2);
+}

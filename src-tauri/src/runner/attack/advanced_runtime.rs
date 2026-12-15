@@ -1,6 +1,7 @@
 //! Advanced-mode attack rule execution and fallback handling.
 
 use super::*;
+use crate::screen::AttackObservation;
 
 type Frontline = ([Option<u32>; 3], [bool; 3]);
 type AttackFrame = (Vec<CommandCardMatch>, Vec<NoblePhantasmMatch>);
@@ -56,6 +57,31 @@ pub(super) struct AdvancedPlan {
     pub scene: Option<AdvancedBattleScene>,
     pub strategy: Option<GrandCardStrategy>,
     pub preferences: AttackPreferences,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum GrandPreparation {
+    Startup,
+    Control,
+    None,
+}
+
+fn grand_preparation(
+    hand: &AttackObservation,
+    scene: &AdvancedBattleScene,
+    progress: &GrandSceneProgress,
+) -> GrandPreparation {
+    // Returning would discard the player's picks. A partial hand is not
+    // evidence that any configured skill or auto-swap has already run.
+    if !hand.badges.is_empty() {
+        GrandPreparation::None
+    } else if !progress.started() {
+        GrandPreparation::Startup
+    } else if progress.controls < scene.control_actions.len() {
+        GrandPreparation::Control
+    } else {
+        GrandPreparation::None
+    }
 }
 
 struct GrandFollowup<'a> {
@@ -287,6 +313,7 @@ impl Runner {
     pub(super) fn handle_advanced_attack(
         &mut self,
         plan: AdvancedPlan,
+        dealt: &AttackObservation,
         cards: Vec<CommandCardMatch>,
         nps: Vec<NoblePhantasmMatch>,
         party_ids: [Option<u32>; 3],
@@ -355,8 +382,8 @@ impl Runner {
             };
             let progress = self.battle.grand_progress();
             let executed_control_count = progress.controls;
-            // handle_attack has just read these cards with this scene's current frontline.
-            if !progress.started() {
+            let preparation = grand_preparation(dealt, &scene, progress);
+            if preparation == GrandPreparation::Startup {
                 let automatic = scene.grand_auto_order_change == Some(true);
                 if !automatic
                     && !advanced_startup_conditions_match(
@@ -479,7 +506,7 @@ impl Runner {
                 return Ok(());
             }
 
-            if executed_control_count < scene.control_actions.len() {
+            if preparation == GrandPreparation::Control {
                 let active_actions = progress.active_actions(&scene);
                 let (control_actions, control_party_members) = self
                     .advanced_actions_and_members_after(
@@ -540,11 +567,16 @@ impl Runner {
                 self.tap_picks("Attack", &picks, &cards, &control_party_ids)?;
                 return Ok(());
             }
+            if !dealt.badges.is_empty() {
+                self.emit("Attack", "保留已选卡，跳过本手准备行动并补足剩余卡位");
+            }
+            let allow_np = progress.started();
             let picks = battle_step!(
                 self,
                 "battle.card_decision",
-                followup(true).choose(&cards, &nps, &party_ids, &party_supports, &mut |skip| self
-                    .emit_skipped_code(skip))
+                followup(allow_np)
+                    .choose(&cards, &nps, &party_ids, &party_supports, &mut |skip| self
+                        .emit_skipped_code(skip))
             );
             self.tap_picks("Attack", &picks, &cards, &party_ids)?;
             return Ok(());
