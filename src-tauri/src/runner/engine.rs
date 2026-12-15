@@ -117,7 +117,11 @@ impl Runner {
                 return Ok(());
             }
 
-            let detection = if support_trace.is_active() {
+            // Until settlement, the AP probe owns this flow. A quantity
+            // dialog can otherwise route to the Battle visible behind it.
+            let detection = if self.statistics.ap_recovery.is_some() {
+                Ok(Screen::APRecovery)
+            } else if support_trace.is_active() {
                 support_trace.in_scope(|| {
                     support_phase!("support.detect_screen", self.sidecar().detect(None))
                 })
@@ -160,8 +164,6 @@ impl Runner {
                 }
                 self.release_support_ocr()?;
             }
-
-            self.resolve_pending_ap_recovery(screen);
 
             if self.handle_interlude_screen(screen)? {
                 let finished = matches!(*self.run.state.lock().unwrap(), RunnerState::Finished);

@@ -23,6 +23,7 @@ NO_FRAME = {
     "find_interlude_rows": {},
     "read_region_luma": {"ok": False, "meanLuma": 0.0},
     "probe_order_change_selection": {"selected": False, "sampleLumas": []},
+    "probe_ap_recovery": {"frame": None},
     "probe_skill_frame": {"frame": None},
     "probe_skill_use_dialog": {"found": False, "score": 0.0},
     "read_battle_scene": {"scene": None, "total": None},

@@ -3,6 +3,7 @@
 //! Process lifecycle and transport live in `client`; individual CV requests
 //! live in `operations`. Callers continue to use the stable exports here.
 
+pub(crate) mod ap_recovery;
 mod client;
 mod error;
 mod input;

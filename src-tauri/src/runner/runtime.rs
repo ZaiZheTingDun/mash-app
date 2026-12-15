@@ -137,8 +137,8 @@ impl Runner {
         let _ = self.app_handle.emit("battle-run-progress", progress);
     }
 
-    pub(crate) fn record_ap_recovery_usage(&mut self, item: ApRecoveryItem) {
-        self.run.record_recovery(item);
+    pub(crate) fn record_ap_recovery_usage(&mut self, item: ApRecoveryItem, quantity: u32) {
+        self.run.record_recovery(item, quantity);
         self.emit_run_progress();
     }
 

@@ -1,4 +1,5 @@
 from mash_cv.commands import (
+    ap_recovery,
     battle,
     detection,
     enhancement,
@@ -12,6 +13,7 @@ from mash_cv.core.session import CvSession
 
 HANDLERS = {
     "ping": system.ping,
+    "probe_ap_recovery": ap_recovery.probe_ap_recovery,
     "configure_recognition_diagnostics": system.configure_recognition_diagnostics,
     "get_recognition_diagnostics": system.get_recognition_diagnostics,
     "load_templates": system.load_templates,

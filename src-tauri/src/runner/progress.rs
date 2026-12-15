@@ -88,17 +88,17 @@ impl BattleRunHandle {
         self.progress.lock().unwrap().completed_runs
     }
 
-    pub(super) fn record_recovery(&self, item: ApRecoveryItem) {
+    pub(super) fn record_recovery(&self, item: ApRecoveryItem, quantity: u32) {
         self.progress
             .lock()
             .unwrap()
             .ap_recovery_usage
-            .increment(item);
+            .add(item, quantity);
     }
 }
 
 pub(super) struct RunStatistics {
-    pub(super) pending_ap_recovery_item: Option<ApRecoveryItem>,
+    pub(super) ap_recovery: Option<super::ap_recovery::ApRecovery>,
     pub(super) five_star_ce_drop_count: u32,
     pub(super) recorder: Option<BattleRunRecorder>,
     last_checkpoint: Instant,
@@ -107,7 +107,7 @@ pub(super) struct RunStatistics {
 impl RunStatistics {
     pub(super) fn new(recorder: Option<BattleRunRecorder>) -> Self {
         Self {
-            pending_ap_recovery_item: None,
+            ap_recovery: None,
             five_star_ce_drop_count: 0,
             recorder,
             last_checkpoint: Instant::now(),
@@ -167,7 +167,7 @@ mod tests {
         let statistics = RunStatistics::new(Some(recorder));
         let run = BattleRunHandle::new(id, RunnerState::Running, Some(2));
         let mut settlement = Settlement::default();
-        run.record_recovery(ApRecoveryItem::Gold);
+        run.record_recovery(ApRecoveryItem::Gold, 1);
         for round in 1..=2 {
             settlement.observe(Screen::BattleResultBond);
             assert!(settlement.begin_bond());
