@@ -143,13 +143,18 @@ impl ProfileRuntime {
 /// handle through background work so changing focus cannot redirect them.
 #[derive(Clone)]
 pub(crate) struct ProfileApp {
+    #[cfg(not(test))]
     app: AppHandle,
+    #[cfg(test)]
+    app: Option<AppHandle>,
     runtime: Arc<ProfileRuntime>,
     label: String,
 }
 
 impl ProfileApp {
     pub(crate) fn new(app: AppHandle, runtime: Arc<ProfileRuntime>, label: String) -> Self {
+        #[cfg(test)]
+        let app = Some(app);
         Self {
             app,
             runtime,
@@ -164,7 +169,24 @@ impl ProfileApp {
     }
 
     pub(crate) fn global(&self) -> &AppHandle {
+        #[cfg(test)]
+        return self.app.as_ref().expect("offline profile has no desktop");
+        #[cfg(not(test))]
         &self.app
+    }
+
+    #[cfg(test)]
+    pub(crate) fn offline(root: &Path) -> Self {
+        let profiles = super::Profiles::load(root, "Replay", Server::Cn).unwrap();
+        let profile = profiles.default_profile().unwrap();
+        let runtime =
+            ProfileRuntime::load(&profile, profiles.data_root(profile.id).unwrap().0, root)
+                .unwrap();
+        Self {
+            app: None,
+            runtime: Arc::new(runtime),
+            label: "replay".into(),
+        }
     }
 
     pub(crate) fn id(&self) -> Uuid {
@@ -180,11 +202,11 @@ impl ProfileApp {
     }
 
     pub(crate) fn window(&self) -> Option<tauri::WebviewWindow> {
-        self.app.get_webview_window(&self.label)
+        self.global().get_webview_window(&self.label)
     }
 
     pub(crate) fn file_dialog(&self) -> FileDialogBuilder<Wry> {
-        crate::platform::with_file_dialog_parent(self.app.dialog().file(), self.window())
+        crate::platform::with_file_dialog_parent(self.global().dialog().file(), self.window())
     }
 
     pub(crate) fn state<T: ProfileValue>(&self) -> ProfileStateRef<'_, T> {
@@ -204,7 +226,11 @@ impl ProfileApp {
         event: &str,
         payload: S,
     ) -> tauri::Result<()> {
-        self.app
+        #[cfg(test)]
+        if self.app.is_none() {
+            return Ok(());
+        }
+        self.global()
             .emit_to(EventTarget::webview_window(&self.label), event, payload)
     }
 }

@@ -36,10 +36,19 @@ pub(in crate::runner) trait SkillDevice {
 
 impl SkillDevice for Runner {
     fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(now) = self.replay_time {
+            return now;
+        }
         Instant::now()
     }
 
     fn sleep(&mut self, delay: Duration) {
+        #[cfg(test)]
+        if let Some(now) = &mut self.replay_time {
+            *now += delay;
+            return;
+        }
         battle_step!(self, "battle.poll_wait", thread::sleep(delay));
     }
 

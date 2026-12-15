@@ -757,17 +757,18 @@ impl Runner {
         retried: &mut HashSet<Slot>,
         entry: Option<&AttackTurn>,
     ) -> AutomationResult<PickOutcome> {
-        let start = Instant::now();
+        let start = self.now();
         let mut cursor = before.frame.clone();
         let mut feedback = PickFeedback::new(before, slot);
         feedback.entry = entry;
-        while !self.is_cancelled() && start.elapsed() < feedback.timeout() {
-            thread::sleep(POLL);
+        while !self.is_cancelled() && self.now() - start < feedback.timeout() {
+            self.sleep(POLL);
             let fresh = self.attack_snapshot(cursor.as_ref(), false, before.badges.len() == 2)?;
-            if self.is_cancelled() || start.elapsed() >= feedback.timeout() {
+            let elapsed = self.now() - start;
+            if self.is_cancelled() || elapsed >= feedback.timeout() {
                 break;
             }
-            let action = feedback.observe(fresh.as_ref(), start.elapsed());
+            let action = feedback.observe(fresh.as_ref(), elapsed);
             let Some(frame) = fresh else { continue };
             cursor = frame.frame.clone();
             match action {

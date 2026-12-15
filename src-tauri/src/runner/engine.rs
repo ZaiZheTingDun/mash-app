@@ -898,6 +898,9 @@ impl Runner {
 }
 
 #[cfg(test)]
+mod replay;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use BattleReadiness::*;

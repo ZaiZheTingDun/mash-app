@@ -719,8 +719,10 @@ mod tests {
     use super::*;
     use crate::automation_error::{AutomationError, AutomationResult, AutomationResultExt};
 
+    type Reply = dyn FnMut(&serde_json::Value) -> Result<serde_json::Value, CvError> + Send + Sync;
+
     pub(super) struct SidecarScript {
-        replies: std::collections::VecDeque<serde_json::Value>,
+        respond: Box<Reply>,
         requests: Vec<serde_json::Value>,
     }
 
@@ -730,17 +732,29 @@ mod tests {
             request: &serde_json::Value,
         ) -> Result<serde_json::Value, CvError> {
             self.requests.push(request.clone());
-            self.replies
-                .pop_front()
-                .ok_or_else(|| format!("unexpected sidecar request: {request}").into())
+            (self.respond)(request)
         }
     }
 
     impl SidecarClient {
         pub(crate) fn scripted(replies: impl IntoIterator<Item = serde_json::Value>) -> Self {
+            let mut replies: std::collections::VecDeque<_> = replies.into_iter().collect();
+            Self::responding(move |request| {
+                replies
+                    .pop_front()
+                    .ok_or_else(|| format!("unexpected sidecar request: {request}").into())
+            })
+        }
+
+        pub(crate) fn responding(
+            respond: impl FnMut(&serde_json::Value) -> Result<serde_json::Value, CvError>
+                + Send
+                + Sync
+                + 'static,
+        ) -> Self {
             let mut client = client_without_process();
             client.script = Some(SidecarScript {
-                replies: replies.into_iter().collect(),
+                respond: Box::new(respond),
                 requests: Vec::new(),
             });
             client

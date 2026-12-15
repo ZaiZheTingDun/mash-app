@@ -161,6 +161,8 @@ pub(crate) struct BattleResources {
 }
 
 pub struct Runner {
+    #[cfg(test)]
+    replay_time: Option<Instant>,
     skill_cursor: Option<crate::screen::SkillCursor>,
     sidecar: Option<SidecarClient>,
     sidecar_cache: Arc<Mutex<Option<SidecarClient>>>,
@@ -240,6 +242,8 @@ impl Runner {
         let rank_up_quest = config.rank_up_quest.clone().map(RankUpQuestRuntime::new);
         let interlude = config.interlude.map(InterludeRuntime::new);
         Self {
+            #[cfg(test)]
+            replay_time: None,
             diagnostic_adb: adb,
             touch,
             skill_cursor: None,
