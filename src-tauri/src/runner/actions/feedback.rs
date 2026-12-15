@@ -270,7 +270,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 self.emit("Battle", "打开御主技能面板");
                 self.io
                     .emit_skill_tap_debug("点击御主技能面板", EQUIPMENT_BUTTON);
-                if !self.tap_skill_step(EQUIPMENT_BUTTON) {
+                if !self.tap_skill_step(EQUIPMENT_BUTTON)? {
                     return Ok(false);
                 }
                 opening = true;
@@ -282,7 +282,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         // A failed cursor read must not leave the preceding panel tap eligible
         // for an icon retry.
         *self.io.cursor() = None;
-        Ok(self.tap_skill_step(button))
+        self.tap_skill_step(button)
     }
 
     pub(super) fn wait_target_closed(&mut self, point: Point) -> AutomationResult<bool> {
@@ -312,7 +312,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                     )
                 {
                     self.emit_warn("Battle", "目标选择框仍在，仅重试技能目标");
-                    if !self.tap_skill_step(point) {
+                    if !self.tap_skill_step(point)? {
                         return Ok(false);
                     }
                 }
@@ -324,11 +324,14 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         Ok(false)
     }
 
-    pub(super) fn tap_skill_step(&mut self, point: Point) -> bool {
-        self.mark_and_tap(point, json!({"cursorOnly": true})).0
+    pub(super) fn tap_skill_step(&mut self, point: Point) -> AutomationResult<bool> {
+        Ok(self.mark_and_tap(point, json!({"cursorOnly": true}))?.0)
     }
 
-    pub(super) fn press_servant(&mut self, point: Point) -> (bool, Option<ReadyIcon>) {
+    pub(super) fn press_servant(
+        &mut self,
+        point: Point,
+    ) -> AutomationResult<(bool, Option<ReadyIcon>)> {
         let mut query = self.skill_response_request(SkillPostTapExpectation::ActivationStart);
         query["skillIcon"] = json!(point);
         query["capture"] = json!(false);
@@ -339,13 +342,15 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         &mut self,
         point: Point,
         query: serde_json::Value,
-    ) -> (bool, Option<ReadyIcon>) {
+    ) -> AutomationResult<(bool, Option<ReadyIcon>)> {
         if self.io.is_cancelled() {
-            return (false, None);
+            return Ok((false, None));
         }
         *self.io.cursor() = None;
         let mut ready = None;
-        match self.io.probe(query) {
+        // A transient cursor gap only disables retries. A missing required
+        // template must propagate before sending an input we cannot verify.
+        match self.io.probe(query).recoverable()? {
             Ok(mark) => {
                 ready = ReadyIcon::before(point, &mark);
                 *self.io.cursor() = mark.frame;
@@ -355,9 +360,9 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
             }
         }
         if self.io.is_cancelled() {
-            return (false, None);
+            return Ok((false, None));
         }
-        (self.tap_marked_skill(point), ready)
+        Ok((self.tap_marked_skill(point), ready))
     }
 
     /// The last unchanged observation already identifies the exact, actionable

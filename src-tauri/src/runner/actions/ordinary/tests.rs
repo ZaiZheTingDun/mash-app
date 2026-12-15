@@ -67,9 +67,9 @@ impl SkillIo for Replay {
             Ok(self.case != "stuck")
         }
     }
-    fn target(&mut self, _: Point) -> bool {
+    fn target(&mut self, _: Point) -> AutomationResult<bool> {
         self.events.push("target");
-        true
+        Ok(true)
     }
     fn wait_activation(&mut self, _: &SkillPress) -> AutomationResult<bool> {
         self.events.push("activation");

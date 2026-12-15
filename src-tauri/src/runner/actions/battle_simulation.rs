@@ -35,6 +35,7 @@ struct Game {
     cursor: Option<SkillCursor>,
     frozen_until: u64,
     errors: usize,
+    mark_error: Option<CvError>,
     failure: Option<String>,
     fail_tap: Option<usize>,
     reads: usize,
@@ -60,6 +61,7 @@ impl Game {
             cursor: None,
             frozen_until: 0,
             errors: 0,
+            mark_error: None,
             failure: None,
             fail_tap: None,
             reads: 0,
@@ -288,6 +290,10 @@ impl SkillDevice for Game {
         if req["cursorOnly"] == true || (req.get("after").is_none() && !req["skillIcon"].is_null())
         {
             self.marked_at = Some(self.ms);
+            if let Some(error) = self.mark_error.take() {
+                self.last_frame = None;
+                return Err(error);
+            }
             self.last_frame = Some(cursor(self.ms).frame_id);
             return Ok(SkillFrame {
                 frame: Some(cursor(self.ms)),
@@ -716,4 +722,35 @@ pub(in crate::runner) fn prepare_interrupted_turn(battle: &mut BattleState) {
     assert_eq!(game.taps.len(), 13);
     battle.spells = game.spells;
     battle.executed_turn_key = Some((battle.current_scene_index, battle.current_turn_index));
+}
+
+#[test]
+fn required_template_failure_before_a_servant_tap_propagates_without_input() {
+    for verify in [false, true] {
+        let turn = serde_json::from_value(json!({
+            "id": "t1", "preparationActions": [servant(false)]
+        }))
+        .unwrap();
+        let mut game = Game::new(verify, []);
+        game.mark_error = Some(CvError::TemplateLoad {
+            message: "missing template".into(),
+            key: Some(SKILL_USE_DIALOG_TEMPLATE.into()),
+            path: None,
+        });
+        let result = SkillExecutor { io: &mut game }.execute_turn_skills(&turn);
+        assert!(matches!(
+            result,
+            Err(crate::automation_error::AutomationError::Cv(CvError::TemplateLoad {key, ..}))
+                if key.as_deref() == Some(SKILL_USE_DIALOG_TEMPLATE)
+        ));
+        assert_eq!(game.reads, 1);
+        assert!(game.taps.is_empty());
+    }
+}
+
+#[test]
+fn transient_cursor_failure_allows_the_first_servant_tap() {
+    let mut game = Game::new(true, [(SKILL, animation()), (SKIP, vec![])]);
+    game.mark_error = Some(CvError::Other("temporary read failure".into()));
+    game.completes(json!([servant(false)]));
 }

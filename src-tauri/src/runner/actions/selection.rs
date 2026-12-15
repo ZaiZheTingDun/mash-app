@@ -107,7 +107,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
             ),
         );
         self.io.emit_skill_tap_debug("点击技能二次选择", point);
-        if !self.tap_skill_step(point) {
+        if !self.tap_skill_step(point)? {
             return Ok(None);
         }
         let start = self.io.now();
@@ -139,7 +139,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                     )
                 {
                     self.emit_warn("Battle", "二次选择框未变化，仅重试当前选项");
-                    if !self.tap_skill_step(point) {
+                    if !self.tap_skill_step(point)? {
                         return Ok(None);
                     }
                 }

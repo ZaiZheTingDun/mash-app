@@ -40,7 +40,7 @@ pub(super) trait SkillIo {
         targeted: bool,
     ) -> AutomationResult<Option<SkillPostTapExpectation>>;
     fn wait_target(&mut self, clicked: Option<Point>) -> AutomationResult<bool>;
-    fn target(&mut self, point: Point) -> bool;
+    fn target(&mut self, point: Point) -> AutomationResult<bool>;
     fn wait_activation(&mut self, press: &SkillPress) -> AutomationResult<bool>;
     fn finish(&mut self) -> AutomationResult<bool>;
     fn fail(&mut self, label: &str, reason: &str) -> bool;
@@ -89,7 +89,7 @@ impl OrdinarySkill<'_> {
                 }
                 // The skill may already have fired. No failures past this tap
                 // can safely send another activation.
-                if !io.target(point) {
+                if !io.target(point)? {
                     return Ok(io.fail(self.label, "点击技能目标失败"));
                 }
                 if !io.wait_target(Some(point))? {
@@ -128,7 +128,7 @@ impl<D: SkillDevice> SkillIo for SkillExecutor<'_, D> {
                 .then(|| SkillPress::Retried(icon.clone())));
         }
         self.io.emit_skill_tap_debug("点击从者技能", skill.button);
-        let (sent, icon) = self.press_servant(skill.button);
+        let (sent, icon) = self.press_servant(skill.button)?;
         Ok(sent.then_some(SkillPress::Servant(icon)))
     }
     fn confirm(
@@ -159,7 +159,7 @@ impl<D: SkillDevice> SkillIo for SkillExecutor<'_, D> {
             )
         }
     }
-    fn target(&mut self, point: Point) -> bool {
+    fn target(&mut self, point: Point) -> AutomationResult<bool> {
         self.io.emit_skill_tap_debug("点击技能目标", point);
         self.tap_skill_step(point)
     }

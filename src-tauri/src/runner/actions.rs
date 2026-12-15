@@ -351,7 +351,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 if panel.due(frame.as_ref(), self.io.cursor().as_ref(), elapsed) {
                     self.emit_warn("Battle", "御主技能面板仍展开，仅补点一次当前技能");
                     self.io.emit_skill_tap_debug("补点御主技能", panel.icon);
-                    if !self.tap_skill_step(panel.icon) {
+                    if !self.tap_skill_step(panel.icon)? {
                         return Ok(None);
                     }
                     continue;
@@ -407,7 +407,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                                     SKILL_ACTIVATION_START_TIMEOUT,
                                 ))
                         {
-                            if !self.tap_skill_step(SKILL_USE_CONFIRM_POINT) {
+                            if !self.tap_skill_step(SKILL_USE_CONFIRM_POINT)? {
                                 return Ok(None);
                             }
                             if confirming {
@@ -564,7 +564,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         }
 
         self.emit("Battle", "Order Change 点击进行更替");
-        if !self.tap_skill_step(ORDER_CHANGE_CONFIRM) {
+        if !self.tap_skill_step(ORDER_CHANGE_CONFIRM)? {
             return Ok(false);
         }
         self.emit_debug("Battle", "等待换人框关闭");
@@ -616,7 +616,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
             }
         } else {
             self.io.emit_skill_tap_debug("点击换人槽位", tap_pos);
-            if !self.tap_skill_step(tap_pos) {
+            if !self.tap_skill_step(tap_pos)? {
                 return Ok(false);
             }
             start = self.io.now();
@@ -640,7 +640,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                             "Battle",
                             &format!("Order Change {line}连续未选中，仅补点当前槽位"),
                         );
-                        if !self.tap_skill_step(tap_pos) {
+                        if !self.tap_skill_step(tap_pos)? {
                             return Ok(false);
                         }
                         // A late retry still needs a full observation window.

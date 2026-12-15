@@ -83,7 +83,7 @@ fn pressing_confirm_must_not_reclassify_the_skill_as_used() {
         ],
     );
     let mut executor = SkillExecutor { io: &mut game };
-    assert!(executor.tap_skill_step(SERVANT_SKILLS[0][2]));
+    assert!(executor.tap_skill_step(SERVANT_SKILLS[0][2]).unwrap());
     let outcome = executor
         .handle_skill_post_tap(
             "玉兔",

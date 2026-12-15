@@ -75,9 +75,14 @@ impl SpellProgress {
 }
 
 impl<D: SkillDevice> SkillExecutor<'_, D> {
-    fn send_spell_step(&mut self, key: &SpellKey, point: Point, step: Step) -> bool {
+    fn send_spell_step(
+        &mut self,
+        key: &SpellKey,
+        point: Point,
+        step: Step,
+    ) -> AutomationResult<bool> {
         if self.io.is_cancelled() {
-            return false;
+            return Ok(false);
         }
         let sent = self.io.now();
         self.io.spells().pending = Some(Pending {
@@ -97,7 +102,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         target: Point,
     ) -> AutomationResult<bool> {
         if self.io.spells().pending.is_none()
-            && !self.send_spell_step(&key, COMMAND_SPELL_BUTTON, Step::Menu)
+            && !self.send_spell_step(&key, COMMAND_SPELL_BUTTON, Step::Menu)?
         {
             return Ok(self.fail_skill_execution(label, "打开令咒菜单未确认"));
         }
@@ -190,7 +195,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                     _ => None,
                 };
                 if let Some((point, step)) = next {
-                    if !self.send_spell_step(&key, point, step) {
+                    if !self.send_spell_step(&key, point, step)? {
                         return Ok(self.fail_skill_execution(label, step.description()));
                     }
                     last = None;
