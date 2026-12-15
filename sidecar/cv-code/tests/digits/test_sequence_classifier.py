@@ -160,6 +160,7 @@ def test_sequence_np_shadow_stops_on_full_number_disagreement(cv_session, monkey
         include_sequence_recognition=True,
     )
     assert result["slots"] == []
+    assert result["errorCode"] == "shadow_mismatch"
     assert "CNN-CTC 影子模式不一致" in result["error"]
     assert "宝具1=999" in result["error"]
     assert "宝具2=999" in result["error"]

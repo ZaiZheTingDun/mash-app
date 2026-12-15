@@ -64,76 +64,82 @@ fn prepare_retry(
 }
 
 impl Runner {
-    /// Read the bottom NP gauges while the Battle screen is still visible.
-    /// A one-second median-sample window avoids treating a transient dialogue
-    /// overlay or visual effect as the final readiness state.
-    pub(crate) fn read_noble_phantasm_gauges(
+    /// One policy for both the original hand and a hand reopened after a
+    /// missed pick. Never merge readings across windows, modes or hands.
+    pub(super) fn read_current_nps(
         &mut self,
         screen: &str,
-        use_digit_readiness: bool,
+        mode: NoblePhantasmDetectionMode,
     ) -> AutomationResult<Option<Vec<NoblePhantasmMatch>>> {
-        loop {
-            let started = Instant::now();
-            let mut samples: Vec<Vec<NoblePhantasmMatch>> = Vec::new();
-
-            loop {
-                let sample = match if use_digit_readiness {
-                    battle_step!(
-                        self,
-                        "battle.recognize_np",
+        use NoblePhantasmDetectionMode::*;
+        let started = Instant::now();
+        let mut attempts = 0;
+        while !self.is_cancelled() {
+            attempts += 1;
+            let window = Instant::now();
+            let mut samples = Vec::new();
+            let nps = loop {
+                let read = battle_step!(
+                    self,
+                    "battle.recognize_np",
+                    if mode == GaugeBeforeAttack {
                         self.sidecar().find_battle_noble_phantasms(None, None)
-                    )
-                    .recoverable()?
-                } else {
-                    battle_step!(
-                        self,
-                        "battle.recognize_np",
+                    } else {
                         self.sidecar().find_noble_phantasms(None, None)
-                    )
-                    .recoverable()?
-                } {
-                    Ok(n) => n,
-                    Err(err) => {
-                        self.fail_action(screen, "读取宝具数字", err.to_string());
-                        return Ok(None);
                     }
-                };
-
-                samples.push(sample);
-
+                )
+                .recoverable()?;
                 if self.is_cancelled() {
                     return Ok(None);
                 }
-                if np_gauge_sample_window_complete(started.elapsed(), samples.len()) {
-                    break;
+                let sample = match read {
+                    Ok(nps) => nps,
+                    Err(error) => {
+                        if samples.is_empty() && attempts == 1 {
+                            self.emit_warn(screen, &format!("宝具读取暂时失败，重新采样：{error}"));
+                        }
+                        Vec::new()
+                    }
+                };
+                if mode == Card {
+                    break sample;
+                }
+                // Failed reads count towards the end of the sampling window
+                // but never contribute a vote for any slot.
+                samples.push(sample);
+                if np_gauge_sample_window_complete(window.elapsed(), samples.len()) {
+                    break if mode == GaugeBeforeAttack {
+                        aggregate_np_gauge_digit_samples(&samples)
+                    } else {
+                        aggregate_np_gauge_samples(&samples)
+                    };
                 }
                 battle_step!(
                     self,
                     "battle.poll_wait",
                     thread::sleep(NP_GAUGE_SAMPLE_INTERVAL)
                 );
-            }
-
-            let nps = if use_digit_readiness {
-                aggregate_np_gauge_digit_samples(&samples)
-            } else {
-                aggregate_np_gauge_samples(&samples)
+                if self.is_cancelled() {
+                    return Ok(None);
+                }
             };
             self.emit_np_recognition_diagnostics(screen, &nps);
-            let read_complete = if use_digit_readiness {
-                np_gauge_digit_read_complete(&nps)
-            } else {
-                np_gauge_read_complete(&nps)
-            };
-            if read_complete {
-                return Ok(Some(nps));
+            if let Some(known) = usable_np_read(nps, mode, attempts, started.elapsed()) {
+                if known.len() < 3 {
+                    self.emit_warn(
+                        screen,
+                        &format!(
+                            "宝具读数仍不完整，仅使用已确认的 {} 个槽位，其余位置由普通卡补足",
+                            known.len()
+                        ),
+                    );
+                }
+                return Ok(Some(known));
             }
-            if self.is_cancelled() {
-                return Ok(None);
-            }
-            self.emit(screen, "宝具数字未识别完整，等待遮挡消失后重试");
+            self.emit(screen, "宝具读数不完整，等待遮挡消失后重试");
             battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
         }
+        Ok(None)
     }
 
     /// Capture NP readiness before the attack button changes the screen to
@@ -155,7 +161,9 @@ impl Runner {
             );
             self.battle.pre_attack_np_warning_emitted = true;
         }
-        let Some(nps) = self.read_noble_phantasm_gauges("Battle", true)? else {
+        let Some(nps) =
+            self.read_current_nps("Battle", NoblePhantasmDetectionMode::GaugeBeforeAttack)?
+        else {
             return Ok(false);
         };
         self.battle.pre_attack_nps = Some(nps);
@@ -495,7 +503,7 @@ struct PickFeedback<'a> {
     slot: Slot,
     retry: StepRetry,
     closing: bool,
-    saw_marker: bool,
+    marked: Option<Frame>,
     changed: Option<Frame>,
     last: Observation,
     retry_at: Option<Duration>,
@@ -508,7 +516,7 @@ impl<'a> PickFeedback<'a> {
             slot,
             retry: StepRetry::new(before.frame.as_ref()),
             closing: false,
-            saw_marker: false,
+            marked: None,
             changed: None,
             last: Observation::Unknown,
             retry_at: None,
@@ -537,21 +545,30 @@ impl<'a> PickFeedback<'a> {
         if f.np_unavailable
             && f.dialog == Some(true)
             && matches!(self.slot, Slot::Np(_))
-            && !self.saw_marker
+            && self.marked.is_none()
         {
             self.closing = true;
             return CloseNotice;
         }
-        self.saw_marker |= f.selected(self.slot);
-        if f.editable() && f.selected(self.slot) {
-            return Observe;
+        if f.selected(self.slot) {
+            if f.editable() && f.retains_selection(self.before) {
+                return Observe;
+            }
+            self.marked = Some(f.clone());
         }
-        if f.editable() && (self.saw_marker || !f.same_selection(self.before)) {
-            // Require a repeat before treating a missing badge as an undo.
-            if self
-                .changed
-                .as_ref()
-                .is_some_and(|p| f.same_selection(p) && f.same_hand(p))
+        if f.editable() && (self.marked.is_some() || !f.same_selection(self.before)) {
+            // While the third ring appears, one of the three badges may be
+            // missed. If the underlying art is unchanged, wait for the chain
+            // rather than tapping a possibly selected card.
+            let final_pick = self.before.badges.len() == 2;
+            let lost_ring = self.marked.as_ref().is_some_and(|marked| {
+                f.lost_mark_on_unchanged_art(self.before) || f.lost_mark_on_unchanged_art(marked)
+            });
+            if (!final_pick || (elapsed >= ACTION_DELAY && !lost_ring))
+                && self
+                    .changed
+                    .as_ref()
+                    .is_some_and(|p| f.same_selection(p) && f.same_hand(p))
             {
                 return Observe;
             }
@@ -648,7 +665,7 @@ impl Runner {
                     }
                 }
                 PickAction::Retry if retried.insert(slot) => {
-                    self.emit_warn(screen, "确认手牌和已选顺序未变，仅补点当前未选卡");
+                    self.emit_warn(screen, "确认手牌和已选槽位未变，仅补点当前未选卡");
                     if self.is_cancelled() || !self.tap_at(screen, point) {
                         return Ok(PickOutcome::Stop);
                     }
@@ -721,34 +738,7 @@ impl RetryIo for Runner {
     }
 
     fn read_live_nps(&mut self) -> AutomationResult<Option<Vec<NoblePhantasmMatch>>> {
-        if self.config.noble_phantasm_detection_mode == NoblePhantasmDetectionMode::Gauge {
-            return self.read_noble_phantasm_gauges("Attack", false);
-        }
-        loop {
-            let mut nps = match battle_step!(
-                self,
-                "battle.recognize_np",
-                self.sidecar().find_noble_phantasms(None, None)
-            )
-            .recoverable()?
-            {
-                Ok(n) => n,
-                Err(err) => {
-                    self.fail_action("Attack", "重试时识别宝具卡", err.to_string());
-                    return Ok(None);
-                }
-            };
-            self.emit_np_recognition_diagnostics("Attack", &nps);
-            apply_np_detection_mode(&mut nps, NoblePhantasmDetectionMode::Card);
-            if np_card_read_complete(&nps) {
-                return Ok(Some(nps));
-            }
-            if self.is_cancelled() {
-                return Ok(None);
-            }
-            self.emit("Attack", "重试时宝具卡尚未识别完整，等待卡面稳定后重试");
-            battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
-        }
+        self.read_current_nps("Attack", self.config.noble_phantasm_detection_mode)
     }
 }
 

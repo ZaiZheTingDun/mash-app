@@ -23,10 +23,10 @@ impl AutomationError {
         }
     }
 
-    fn is_template_load_failure(&self) -> bool {
+    fn is_fatal_recognition_error(&self) -> bool {
         match self {
-            Self::Cv(CvError::TemplateLoad { .. }) => true,
-            Self::Context { source, .. } => source.is_template_load_failure(),
+            Self::Cv(CvError::TemplateLoad { .. } | CvError::ShadowMismatch(_)) => true,
+            Self::Context { source, .. } => source.is_fatal_recognition_error(),
             _ => false,
         }
     }
@@ -94,8 +94,8 @@ impl From<&str> for AutomationError {
     }
 }
 
-/// Preserve existing retries for ordinary errors; required-template failures
-/// escape the enclosing step through `?` before any fallback can consume them.
+/// Missing required templates and explicit shadow-mode mismatches must
+/// escape the enclosing step before any retry or partial read can consume them.
 pub(crate) trait AutomationResultExt<T> {
     fn recoverable(self) -> AutomationResult<Result<T, AutomationError>>;
     fn context(self, message: impl Into<String>) -> AutomationResult<T>;
@@ -104,7 +104,7 @@ pub(crate) trait AutomationResultExt<T> {
 impl<T, E: Into<AutomationError>> AutomationResultExt<T> for Result<T, E> {
     fn recoverable(self) -> AutomationResult<Result<T, AutomationError>> {
         match self.map_err(Into::into) {
-            Err(error) if error.is_template_load_failure() => Err(error),
+            Err(error) if error.is_fatal_recognition_error() => Err(error),
             result => Ok(result),
         }
     }
@@ -136,7 +136,7 @@ mod tests {
         let mut acted = false;
         let error = step(&mut acted).context("执行战斗步骤").unwrap_err();
         assert!(!acted);
-        assert!(error.is_template_load_failure());
+        assert!(error.is_fatal_recognition_error());
         let AutomationError::Context { source, .. } = error else {
             panic!()
         };
@@ -190,7 +190,7 @@ mod tests {
             .unwrap_err();
         let source = error.source().unwrap().source().unwrap();
         assert!(source.downcast_ref::<base64::DecodeError>().is_some());
-        assert!(!error.is_template_load_failure());
+        assert!(!error.is_fatal_recognition_error());
 
         let error = std::time::UNIX_EPOCH
             .duration_since(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))
@@ -200,6 +200,6 @@ mod tests {
         assert!(source
             .downcast_ref::<std::time::SystemTimeError>()
             .is_some());
-        assert!(!error.is_template_load_failure());
+        assert!(!error.is_fatal_recognition_error());
     }
 }

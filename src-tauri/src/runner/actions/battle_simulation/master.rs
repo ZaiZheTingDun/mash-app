@@ -61,6 +61,24 @@ fn master_panel_closing_before_a_late_picker_does_not_authorize_another_tap() {
 }
 
 #[test]
+fn a_title_glitch_without_a_close_button_requires_new_panel_evidence() {
+    for verify in [false, true] {
+        let mut game = Game::new(
+            verify,
+            [
+                (BUFF, vec![(0, "master_title_glitch"), (40, "master")]),
+                (BUFF, vec![(120, "jp_target")]),
+                (TARGET, animation()),
+                (SKIP, vec![]),
+            ],
+        );
+        game.screen = "master";
+        game.completes(arctic_buff());
+        assert!(game.taps[1].0 >= 2000);
+    }
+}
+
+#[test]
 fn second_icon_has_one_retry_even_if_both_inputs_are_missed() {
     for verify in [false, true] {
         let mut game = Game::new(verify, [(BUFF, vec![]), (BUFF, vec![])]);
@@ -155,12 +173,20 @@ fn master_retry_requires_consecutive_fresh_frames_on_the_same_stream() {
     };
     let elapsed = SKILL_ACTIVATION_START_TIMEOUT;
     for interrupted in [cursor("a", 1), cursor("b", 2)] {
-        let mut retry = feedback::MasterPanelRetry::new(BUFF, Some(&cursor("a", 0)));
+        let mut retry = feedback::MasterPanelRetry::new(
+            BUFF,
+            Some(&cursor("a", 0)),
+            SkillPostTapExpectation::TargetPicker,
+        );
         assert!(!retry.due(Some(&frame), Some(&cursor("a", 1)), elapsed));
         assert!(!retry.due(Some(&frame), Some(&interrupted), elapsed));
         assert!(!retry.due(Some(&frame), Some(&cursor("a", 3)), elapsed));
     }
-    let mut retry = feedback::MasterPanelRetry::new(BUFF, Some(&cursor("a", 0)));
+    let mut retry = feedback::MasterPanelRetry::new(
+        BUFF,
+        Some(&cursor("a", 0)),
+        SkillPostTapExpectation::TargetPicker,
+    );
     assert!(!retry.due(Some(&frame), Some(&cursor("a", 1)), elapsed));
     assert!(!retry.due(None, None, elapsed));
     assert!(!retry.due(Some(&frame), Some(&cursor("a", 2)), elapsed));

@@ -39,24 +39,18 @@ def _badge_radius(frame: np.ndarray, x: int, y: int) -> int:
     edge = cv2.dilate(bright_edge.astype(np.uint8), np.ones((1, 6), np.uint8)).mean(axis=0)[43:104].max()
     near = cv2.dilate(gold.astype(np.uint8), np.ones((1, 6), np.uint8))
     coverage = near.mean(axis=0)[43:104]
-    # A blue command card can mask the edge under a settled badge. NP
-    # glows also have bright circular edges, so never relax those slots.
-    settled = (y == _COMMAND_CENTERS[0][1] and (value < 110).mean() > .36
-               and (value > 188).mean() > .12 and coverage[:11].max() > .69 and edge > .20)
-    if edge < .42 and not settled:
-        return 0
+    # Translucent labels over green and blue card art can reduce contrast
+    # at one edge. Require both the disc and the gold band at its own scale.
+    # Do not relax NP slots: the glow behind an NP can also form a circle.
+    if edge < .42:
+        if y != _COMMAND_CENTERS[0][1]:
+            return 0
+        settled = ((value < 110).mean() > .29 and (value > 188).mean() > .12
+                   and coverage[:11].max() > .53 and edge > .17)
+        moving = ((value > 188).mean() > .20 and coverage[11:].max() > .59 and edge > .36)
+        if not (settled or moving):
+            return 0
     return int(coverage.argmax() + 43) if coverage.max() >= .52 else 0
-
-
-def _badge_number(store: TemplateStore, gray: np.ndarray, x: int, y: int) -> int | None:
-    roi = gray[y - 23:y + 23, x - 48:x + 48]
-    scores = [_match(store, roi, f"battle/action_order_{i}", 82, 28) for i in (1, 2, 3)]
-    best = max(scores)
-    # Do not assign an ordinal from the slot's position. Other locales may
-    # have a different label. The caller still knows which slots are marked.
-    if best < .57 or best - sorted(scores)[1] < .025:
-        return None
-    return scores.index(best) + 1
 
 
 def _played_cards(gray: np.ndarray) -> bool:
@@ -76,34 +70,31 @@ def _played_cards(gray: np.ndarray) -> bool:
     return False
 
 
-def observe_selection(store: TemplateStore, img: np.ndarray, close_visible: bool) -> dict:
+def observe_selection(
+    store: TemplateStore, img: np.ndarray, close_visible: bool, *, return_visible: bool
+) -> dict:
     frame = cv2.resize(img, (960, 540), interpolation=cv2.INTER_AREA)
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    back = _match(store, gray[480:, 835:920], "shared/battle/attack_return", 37, 35)
     unavailable = close_visible and _match(
         store, gray[220:289, 370:590], "battle/cannot_use_np", 174, 34
     ) >= .78
     upright = _command_cards_upright(frame, list(DEFAULT_COMMAND_CARD_SLOTS))
     badges = []
-    if not close_visible and (back >= .61 or upright):
+    if not close_visible and (return_visible or upright):
         for kind, centers in (("card", _COMMAND_CENTERS), ("np", _NP_CENTERS)):
             for slot, (x, y) in enumerate(centers):
                 radius = _badge_radius(frame, x, y)
-                order = None if radius > 53 else _badge_number(store, gray, x, y)
-                if order or radius:
-                    badges.append({
-                        "kind": kind, "slot": slot, "expanding": radius > 53,
-                        "order": order,
-                    })
+                if radius:
+                    badges.append({"kind": kind, "slot": slot, "expanding": radius > 53})
     # Re-check artwork from each card before any retry, excluding the moving
     # top labels and the NP reveal. This is supplementary evidence only.
     hand = cv2.resize(gray[305:421], (20, 3), interpolation=cv2.INTER_AREA)
     np_cards = [cv2.resize(gray[y-45:y+20, x-44:x+44], (3, 2), interpolation=cv2.INTER_AREA)
                 for x, y in _NP_CENTERS]
     return {
-        "playedCards": not close_visible and not upright and back < .61 and _played_cards(gray),
+        "playedCards": not close_visible and not upright and not return_visible and _played_cards(gray),
         "npFaces": np.stack(np_cards).flatten().tolist(),
-        "returnVisible": back >= .61,
+        "returnVisible": return_visible,
         "upright": upright,
         "revealing": _np_cards_revealing(frame),
         "npUnavailable": unavailable,

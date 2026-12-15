@@ -12,6 +12,7 @@ from mash_cv.core.geometry import DEFAULT_REGION
 from mash_cv.core.session import CvSession
 from mash_cv.core.templates import TemplateLoadError
 from mash_cv.detection.elements import _find_element_by_name
+from mash_cv.detection.screen import _detect_screen
 
 
 def probe_order_change_selection(session: CvSession, cmd: dict) -> dict:
@@ -63,11 +64,18 @@ def probe_attack_frame(session: CvSession, cmd: dict) -> dict:
         return None if found.get("error") else found["found"]
 
     close = control("Attack", "cannot_use_np_close_button")
-    result = observe_selection(session.store, img, close is True)
+    # The shared Attack rule matches the return arrow. Reuse its exact crop,
+    # scale and threshold on this frame, including when a dialog covers the hand.
+    attack = _detect_screen(session.settings, session.store, img, ["Attack"])
+    result = observe_selection(session.store, img, close is True, return_visible=attack["screen"] == "Attack")
     result["frame"] = info
     result["dialog"] = close
-    result["speedTwo"] = control("Attack", "battle_speed_2")
-    result["speedOne"] = control("Attack", "battle_speed_1")
+    for field, element in (("speedTwo", "battle_speed_2"), ("speedOne", "battle_speed_1")):
+        try:
+            result[field] = control("Attack", element)
+        except TemplateLoadError:
+            # Unknown speed must not trigger a toggle or prevent card selection.
+            result[field] = None
     if cmd.get("checkBattle"):
         result["menu"] = control("Battle", "battle_action_menu")
         result["attack"] = control("Battle", "attack_button")

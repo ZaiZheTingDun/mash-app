@@ -16,6 +16,7 @@ from mash_cv.battle.probes import (
 from mash_cv.battle.skill_feedback import probe_selection_enabled, probe_skill_icon
 from mash_cv.core.geometry import DEFAULT_REGION
 from mash_cv.core.session import CvSession
+from mash_cv.core.templates import TemplateLoadError
 from mash_cv.detection.elements import _find_element, _find_element_by_name
 
 
@@ -49,7 +50,14 @@ def probe_skill_frame(session: CvSession, cmd: dict) -> dict:
     if cmd.get("enemyTarget"):
         names.extend(("battle_action_menu", "attack_button", "battle_dialog_close_button"))
     for name in dict.fromkeys(names):
-        match = _find_element_by_name(session.ocr_service, session.settings, session.store, img, "Battle", name)
+        try:
+            match = _find_element_by_name(session.ocr_service, session.settings, session.store, img, "Battle", name)
+        except TemplateLoadError:
+            # An unavailable picker title cannot authorize a target or rule
+            # one out. Keep independent dialog and activation cues intact.
+            if name != "target_picker_title":
+                raise
+            continue
         # Unknown elements must never be treated as evidence of disappearance.
         if not match.get("error"):
             result["elements"][name] = match["found"]

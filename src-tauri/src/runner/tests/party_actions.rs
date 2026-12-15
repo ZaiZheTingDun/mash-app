@@ -17,6 +17,7 @@ fn grand_auto_order_change_targets_front_servant_with_most_cards() {
             &[grand_config_at(4, 99, "buster", "damage")],
             grand_class,
         )
+        .unwrap()
         .unwrap();
 
         match action {
@@ -44,6 +45,7 @@ fn grand_auto_order_change_skips_when_main_grand_is_frontline() {
         &[grand_config_at(0, 99, "buster", "damage")],
         GrandClass::Saber,
     )
+    .unwrap()
     .is_none());
 }
 
@@ -72,6 +74,7 @@ fn lancer_auto_order_change_brings_aoe_forward_without_removing_front_single() {
         ],
         GrandClass::Lancer,
     )
+    .unwrap()
     .unwrap();
 
     match action {
@@ -101,6 +104,7 @@ fn grand_auto_order_change_uses_support_ownership_when_counting_cards() {
         &[grand_config_at(4, 99, "buster", "damage")],
         GrandClass::Saber,
     )
+    .unwrap()
     .unwrap();
 
     match action {
@@ -480,4 +484,59 @@ fn action_frontline_available_rejects_missing_frontline_target() {
     };
 
     assert!(!action_frontline_available(&ids, &action));
+}
+
+#[test]
+fn grand_auto_order_change_waits_only_if_unknown_cards_can_change_the_winner() {
+    // The first two allies have the same ID. Only the second is a support.
+    let choose = |owners: [Option<usize>; 5]| {
+        let ids = [Some(10), Some(10), Some(30)];
+        let supports = [false, true, false];
+        let cards: Vec<_> = owners
+            .into_iter()
+            .enumerate()
+            .map(|(slot, owner)| {
+                command_card_with_support(
+                    slot as u32,
+                    owner.and_then(|i| ids[i]),
+                    owner.is_some_and(|i| supports[i]),
+                    Some("a"),
+                    None,
+                )
+            })
+            .collect();
+        grand_auto_order_change_action(
+            &cards,
+            &ids,
+            &supports,
+            &[grand_config_at(4, 99, "buster", "damage")],
+            GrandClass::Saber,
+        )
+        .map(|result| {
+            let Some(Action::Equipment {
+                order_change: Some(swap),
+                ..
+            }) = result
+            else {
+                panic!("expected an available backline target");
+            };
+            (swap.front.unwrap(), swap.front_is_support)
+        })
+    };
+    let (own, support, other) = (Some(0), Some(1), Some(2));
+    assert!(choose([None; 5]).is_err());
+    // The unknown can move the lead away from the support by tying on the left.
+    assert!(choose([support, support, own, other, None]).is_err());
+    assert_eq!(
+        choose([own, own, support, other, None]).unwrap(),
+        ("servant_1".into(), false)
+    );
+    assert_eq!(
+        choose([support, support, support, None, None]).unwrap(),
+        ("servant_2".into(), true)
+    );
+    assert_eq!(
+        choose([support, support, support, own, other]).unwrap(),
+        ("servant_2".into(), true)
+    );
 }

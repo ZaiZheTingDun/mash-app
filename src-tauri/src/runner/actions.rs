@@ -266,16 +266,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
             SkillPress::Servant(Some(icon)) | SkillPress::Retried(icon) => Some(icon),
             _ => None,
         };
-        let mut query = self.skill_frame_request(
-            &[
-                BATTLE_ACTION_MENU_ELEMENT,
-                ATTACK_BUTTON_ELEMENT,
-                SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
-                ORDER_CHANGE_CLOSE_BUTTON_ELEMENT,
-            ],
-            true,
-            None,
-        );
+        let mut query = self.skill_response_request(SkillPostTapExpectation::ActivationStart);
         if let Some(icon) = before {
             query["skillIcon"] = serde_json::json!(icon.point);
         }
@@ -319,18 +310,10 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         };
         let mut previous_gray = None;
         let mut cooled = false;
-        let mut panel = master_icon
-            .map(|icon| feedback::MasterPanelRetry::new(icon, self.io.cursor().as_ref()));
-        let mut query = self.skill_frame_request(
-            &[
-                BATTLE_ACTION_MENU_ELEMENT,
-                ATTACK_BUTTON_ELEMENT,
-                SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
-                ORDER_CHANGE_CLOSE_BUTTON_ELEMENT,
-            ],
-            true,
-            expectation.selection(),
-        );
+        let mut panel = master_icon.map(|icon| {
+            feedback::MasterPanelRetry::new(icon, self.io.cursor().as_ref(), expectation)
+        });
+        let mut query = self.skill_response_request(expectation);
         if let Some(icon) = servant {
             query["skillIcon"] = serde_json::json!(icon.point);
         }

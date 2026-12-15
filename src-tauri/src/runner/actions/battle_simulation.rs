@@ -37,6 +37,7 @@ struct Game {
     errors: usize,
     failure: Option<String>,
     reads: usize,
+    requested_picker: bool,
     last_frame: Option<u64>,
     marked_at: Option<u64>,
     messages: std::cell::RefCell<Vec<String>>,
@@ -60,6 +61,7 @@ impl Game {
             errors: 0,
             failure: None,
             reads: 0,
+            requested_picker: false,
             last_frame: None,
             marked_at: None,
             messages: Default::default(),
@@ -100,9 +102,10 @@ impl Game {
         // remaining cues are checked against real images by pytest.
         let key = match self.screen {
             "animation" | "cooldown" | "sealed" | "other_icon" | "reset" => "menu",
-            "choice_disabled" => "choice",
+            "target_missing_title" => "target",
+            "choice_disabled" | "choice_title_glitch" => "choice",
             "spell_menu" | "spell_blocked" | "spell_restore" | "spell_disabled" => "spell_confirm",
-            "master_sliding" => "master",
+            "master_sliding" | "master_title_glitch" => "master",
             "swap_unknown" => "swap_both",
             "swap_empty" => "swap_front",
             "swap_waiting_back" | "swap_dim" => "swap_both",
@@ -116,6 +119,14 @@ impl Game {
                 .elements
                 .values_mut()
                 .for_each(|visible| *visible = false);
+        }
+        if self.screen == "target_missing_title" {
+            frame.elements.remove(TARGET_PICKER_TITLE_ELEMENT);
+        }
+        if matches!(self.screen, "choice_title_glitch" | "master_title_glitch") {
+            frame
+                .elements
+                .insert(TARGET_PICKER_TITLE_ELEMENT.into(), true);
         }
         // A probe never provides extra information that the caller did not
         // request. This catches missing title/close checks in the real query.
@@ -175,7 +186,7 @@ impl Game {
             if !req["selection"]["option"].is_null() && frame.selection == Some(true) {
                 frame.selection_enabled = match self.screen {
                     "choice_disabled" => Some(false),
-                    "choice" | "skill_add_info_settled" => Some(true),
+                    "choice" | "choice_title_glitch" | "skill_add_info_settled" => Some(true),
                     _ => None,
                 };
             }
@@ -258,6 +269,11 @@ impl SkillDevice for Game {
 
     fn probe(&mut self, req: Value) -> Result<SkillFrame, CvError> {
         self.reads += 1;
+        self.requested_picker |= req["excludeSpellTarget"] == true
+            || req["commandSpell"] == true
+            || req["elements"]
+                .as_array()
+                .is_some_and(|elements| elements.iter().any(|e| e == TARGET_PICKER_TITLE_ELEMENT));
         assert!(self.reads < 500, "polling without progress");
         // New frame every 10 ms. Repeated reads must observe the same
         // cursor until time advances, including the last frame before a tap.
@@ -431,6 +447,39 @@ fn late_target_keeps_the_original_observation_budget() {
 #[test]
 fn late_target_does_not_repeat_the_skill() {
     delayed_target(2300, true, "target");
+}
+
+#[test]
+fn an_unreadable_picker_never_authorizes_a_target_or_replaying_the_skill() {
+    for verify in [false, true] {
+        let mut game = Game::new(
+            verify,
+            [
+                (SKILL, vec![(100, "confirm")]),
+                (SKILL_USE_CONFIRM_POINT, vec![(100, "target_missing_title")]),
+            ],
+        );
+        assert!(!game.run(json!([servant(true)])));
+        assert!(game.steps.is_empty());
+        assert!(game.requested_picker);
+        assert!(game
+            .failure
+            .as_deref()
+            .unwrap()
+            .contains("目标选择框出现超时"));
+        assert!((15_000..17_000).contains(&game.ms));
+
+        let mut recovered = Game::new(
+            verify,
+            [
+                (SKILL, vec![(100, "target_missing_title"), (2700, "target")]),
+                (TARGET, animation()),
+                (SKIP, vec![]),
+            ],
+        );
+        recovered.completes(json!([servant(true)]));
+        assert!(recovered.taps[1].0 >= 2700);
+    }
 }
 
 fn lost_confirmation(verify: bool) {

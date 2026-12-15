@@ -318,38 +318,78 @@ class TestDetectScreen:
         result = cv_screen._detect_screen(cv_session.settings, cv_session.store, img)
         assert result["screen"] == "Attack"
 
-    def test_cn_speed_one_card_screen_detects_as_attack(self, cv_session):
-        templates_dir = SERVERS / "cn/templates"
-        cv_json = SERVERS / "cn/cv.json"
-        screenshot = SCREENSHOTS / "battle/actions/cn_speed_1.png"
+    @pytest.mark.parametrize(("server", "file"), [
+        ("cn", SCREENSHOTS / "battle/actions/cn_speed_1.png"),
+        ("cn", SCREENSHOTS / "battle/cards/cn_command_upright.jpg"),
+        ("jp", SCREENSHOTS / "battle/cards/jp_command.png"),
+        ("tw", DATA_DIR / "tw/command_cards.jpg"),
+    ])
+    def test_attack_uses_return_arrow_when_speed_is_obscured(self, cv_session, server, file):
+        from ..battle.test_skill_dialogs import load_battle
 
-        cv_session.store.load_templates(str(templates_dir))
-        cv_session.settings.load_config(str(cv_json))
-        img = cv2.imread(str(screenshot))
+        load_battle(cv_session, server)
+        img = cv2.imread(str(file))
         assert img is not None
+        for size in ((960, 540), (1280, 720), (1600, 896), (1600, 904), (1920, 1080), (2560, 1440)):
+            frame = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+            w, h = size
+            frame[:int(h * .14), int(w * .85):] = 0
+            result = cv_screen._detect_screen(cv_session.settings, cv_session.store, frame)
+            assert result["screen"] == "Attack", (size, result)
+            assert result["score"] >= .8
 
-        for frame in (
-            img,
-            cv2.resize(img, (2560, 1440), interpolation=cv2.INTER_CUBIC),
-        ):
-            result = cv_screen._detect_screen(
-                cv_session.settings,
-                cv_session.store,
-                frame,
-                [
-                    "Battle",
-                    "Attack",
-                    "BattleResultBond",
-                    "BattleResultBondLevelUp",
-                    "BattleResultExp",
-                    "BattleResultExpLevelUp",
-                    "BattleResultMasterLevelUp",
-                    "BattleResultLoot",
-                    "BattleResultLootEvent",
-                ],
-            )
-            assert result["screen"] == "Attack"
-            assert result["score"] >= 0.30
+    @pytest.mark.parametrize(("server", "file"), [
+        ("cn", SCREENSHOTS / "battle/actions/cn_speed_1.png"),
+        ("cn", SCREENSHOTS / "battle/cards/cn_command_upright.jpg"),
+        ("jp", SCREENSHOTS / "battle/cards/jp_command.png"),
+        ("tw", DATA_DIR / "tw/command_cards.jpg"),
+    ])
+    def test_button_edge_and_cards_recover_without_arrow_or_speed(self, cv_session, monkeypatch, server, file):
+        from ..battle.test_skill_dialogs import load_battle
+        from mash_cv.commands.battle import probe_attack_frame
+
+        load_battle(cv_session, server)
+        original = cv_session.store.get_template
+
+        def without_arrow(key):
+            if key == "shared/battle/attack_return":
+                raise TemplateLoadError(key)
+            return original(key)
+
+        def screen(image):
+            return cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"]
+
+        src = cv2.imread(str(file))
+        for w, h in ((1280, 720), (1600, 896), (1600, 904), (1920, 1080), (2560, 1440)):
+            img = cv2.resize(src, (w, h), interpolation=cv2.INTER_AREA)
+            img[:int(.14 * h), int(.85 * w):] = 0
+            img[int(.9 * h):, int(.87 * w):int(.957 * w)] = 0
+            assert screen(img) == "Attack"
+            # A blue button alone, or five cards alone, cannot establish an editable hand.
+            hidden = img.copy()
+            hidden[int(.9 * h):, int(.95 * w):] = 0
+            assert screen(hidden) != "Attack"
+            img[int(.5 * h):int(.85 * h)] = 0
+            assert screen(img) != "Attack"
+
+        monkeypatch.setattr(cv_session.store, "get_template", without_arrow)
+        assert screen(src) == "Attack"
+        assert probe_attack_frame(cv_session, {"imagePath": str(file)})["returnVisible"]
+        if server == "cn":
+            for phase in ("submitted", "chain", "queue"):
+                assert screen(cv2.imread(str(SCREENSHOTS / f"battle/cards/cn_order_{phase}.jpg"))) != "Attack"
+            notice = SCREENSHOTS / "battle/np/cn_cannot_use_np.png"
+            assert probe_attack_frame(cv_session, {"imagePath": str(notice)})["dialog"]
+
+    def test_lingering_speed_does_not_route_submitted_hand_back_to_attack(self, cv_session):
+        from ..battle.test_skill_dialogs import load_battle
+
+        load_battle(cv_session, "cn")
+        frame = cv2.imread(str(SCREENSHOTS / "battle/cards/cn_order_submitted.jpg"))
+        assert cv_elements._find_element_by_name(
+            cv_session.ocr_service, cv_session.settings, cv_session.store, frame, "Attack", "battle_speed_2",
+        )["found"]
+        assert cv_screen._detect_screen(cv_session.settings, cv_session.store, frame)["screen"] == "Battle"
 
     def test_battle_speed_templates_probe_level_two_before_level_one(self, cv_session):
         screenshots = SCREENSHOTS
@@ -389,9 +429,6 @@ class TestDetectScreen:
             "Attack",
             "battle_speed_2",
         )["found"]
-        assert (
-            cv_screen._detect_screen(cv_session.settings, cv_session.store, speed_two)["screen"] == "Attack"
-        )
 
     @pytest.mark.parametrize(
         ("server", "screenshot_name", "level", "optimal_scale"),

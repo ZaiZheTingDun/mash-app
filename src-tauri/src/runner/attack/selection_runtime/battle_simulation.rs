@@ -230,9 +230,9 @@ fn takeover_repeats_neither_a_selected_card_nor_a_selected_np() {
 }
 
 #[test]
-fn order_change_or_undo_restarts_from_the_observed_prefix_after_two_frames() {
+fn changed_slots_or_undo_restart_from_the_observed_selection_after_two_frames() {
     let before = ready_hand(1, &[Card(1), Card(2)]);
-    for selected in [vec![Card(1)], vec![Card(2), Card(1)], vec![]] {
+    for selected in [vec![Card(1)], vec![Card(2), Np(1)], vec![]] {
         let mut feedback = PickFeedback::new(&before, Card(3));
         assert_eq!(
             feedback.observe(Some(&ready_hand(2, &selected)), POLL),
@@ -252,7 +252,6 @@ fn no_replay_after_selection_progress_missing_frames_or_inconsistent_artwork() {
     let mut feedback = PickFeedback::new(&before, Card(1));
     let mut growing = ready_hand(2, &[Card(0), Card(1)]);
     growing.badges[1].expanding = true;
-    growing.badges[1].order = None;
     assert_eq!(feedback.observe(Some(&growing), POLL), Wait);
     assert_eq!(feedback.observe(None, ATTACK_SCREEN_WAIT_TIMEOUT), Wait);
     assert_eq!(
@@ -427,4 +426,71 @@ fn pending_ap_and_spell_resolve_once_before_reopening_and_playing_the_same_turn(
     io.observe_same_wave();
     assert_eq!(io.battle.current_turn_index, 1);
     assert_eq!(run.progress_snapshot().ap_recovery_usage.copper, 2);
+}
+
+#[test]
+fn slot_scan_order_is_not_the_action_order_and_does_not_cancel_the_hand() {
+    let before = ready_hand(1, &[Np(2), Card(0)]);
+    let scanned = ready_hand(2, &[Card(0), Np(2)]);
+    assert!(scanned.same_selection(&before));
+    assert!(scanned.editable() && !scanned.submitted());
+    let mut feedback = PickFeedback::new(&before, Card(1));
+    assert_eq!(feedback.observe(Some(&scanned), POLL), Wait);
+    let mut last = ready_hand(3, &[Card(0), Card(1), Np(2)]);
+    last.badges[1].expanding = true;
+    assert_eq!(feedback.observe(Some(&last), POLL * 2), Submitted);
+    assert!(!feedback.retry.retried());
+}
+
+#[test]
+fn third_ring_cannot_trigger_a_fourth_tap_if_an_earlier_ring_disappears() {
+    let before = ready_hand(1, &[Np(0), Card(0)]);
+    let mut feedback = PickFeedback::new(&before, Card(1));
+    for id in 2..6 {
+        let partial = ready_hand(id, &[Card(0), Card(1)]);
+        assert_eq!(feedback.observe(Some(&partial), POLL * id as u32), Wait);
+    }
+    // The old two marks may be the only ones readable again. That is
+    // not proof that the third tap failed either.
+    for id in 6..9 {
+        let partial = ready_hand(id, &[Np(0), Card(0)]);
+        assert_eq!(feedback.observe(Some(&partial), POLL * id as u32), Wait);
+    }
+    let chain = Frame {
+        played_cards: true,
+        ..Frame::default()
+    };
+    assert_eq!(feedback.observe(Some(&chain), POLL * 9), Submitted);
+    assert!(!feedback.retry.retried());
+}
+
+#[test]
+fn only_three_distinct_slots_or_playback_confirm_submission() {
+    for slots in [
+        vec![Card(1), Np(1)],
+        vec![Card(1), Card(1), Np(1)],
+        vec![Card(5), Card(1), Np(1)],
+    ] {
+        let hand = ready_hand(10, &slots);
+        assert!(!hand.submitted());
+        assert_eq!(hand.editable(), slots.len() == 2);
+    }
+    for slots in [[Card(1), Np(1), Card(0)], [Np(2), Np(0), Np(1)]] {
+        assert!(ready_hand(11, &slots).submitted());
+    }
+}
+
+#[test]
+fn a_confirmed_undo_can_continue_a_mixed_hand_without_returning() {
+    let before = ready_hand(1, &[Np(0), Card(0)]);
+    let mut feedback = PickFeedback::new(&before, Card(1));
+    for (id, expected) in [(2, Wait), (3, Observe)] {
+        let mut current = ready_hand(id, &[Card(0), Card(1)]);
+        current.np_faces[..6].fill(200);
+        assert_eq!(
+            feedback.observe(Some(&current), ACTION_DELAY * id as u32),
+            expected
+        );
+    }
+    assert!(!feedback.retry.retried());
 }

@@ -12,6 +12,39 @@ pub(crate) fn np_gauge_digit_read_complete(nps: &[NoblePhantasmMatch]) -> bool {
     nps.len() == 3 && nps.iter().all(|np| np.gauge_hundreds_visible.is_some())
 }
 
+/// Keep the latest observation only. A missing slot must match neither a
+/// "ready" nor a "not ready" condition, even if another detector has a value.
+pub(crate) fn usable_np_read(
+    mut nps: Vec<NoblePhantasmMatch>,
+    mode: NoblePhantasmDetectionMode,
+    attempts: usize,
+    elapsed: Duration,
+) -> Option<Vec<NoblePhantasmMatch>> {
+    use NoblePhantasmDetectionMode::*;
+    let complete = match mode {
+        Card => np_card_read_complete(&nps),
+        Gauge => np_gauge_read_complete(&nps),
+        GaugeBeforeAttack => np_gauge_digit_read_complete(&nps),
+    };
+    let valid_slot = |slot| nps.iter().filter(|np| np.slot == slot).count() == 1;
+    let unique = [valid_slot(0), valid_slot(1), valid_slot(2)];
+    if !(complete && unique.iter().all(|&ok| ok))
+        && (attempts < 3 || elapsed < BATTLE_HUD_READ_TIMEOUT)
+    {
+        return None;
+    }
+    nps.retain(|np| {
+        unique.get(np.slot as usize) == Some(&true)
+            && match mode {
+                Card => np.card_ready.is_some(),
+                Gauge => np.np_glow_score.is_some(),
+                GaugeBeforeAttack => np.gauge_hundreds_visible.is_some(),
+            }
+    });
+    apply_np_detection_mode(&mut nps, mode);
+    Some(nps)
+}
+
 pub(crate) fn apply_np_detection_mode(
     nps: &mut [NoblePhantasmMatch],
     mode: NoblePhantasmDetectionMode,

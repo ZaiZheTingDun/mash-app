@@ -30,7 +30,7 @@ PNG keys preserve their relative path without the extension. Shared templates re
 - `shared/templates/screen_team_party.png` → `shared/screen_team_party`
 - `jp/templates/battle/button_attack.png` → `battle/button_attack`
 
-Templates may be referenced from `cv.json` or directly by recognition code. Missing referenced templates produce an error.
+Templates may be referenced from `cv.json` or directly by recognition code. Missing required templates produce an error. For attack detection, the button's right rim and gradient plus five upright cards provide an independent check when the return arrow is absent. An unavailable speed or target-title template leaves that cue unknown.
 
 ## cv.json schema
 
@@ -72,7 +72,7 @@ Example of a merged screen configuration:
 }
 ```
 
-Detection supports a single `template`, alternative `templates` (OR), or `requiredTemplates` (AND, scored by the weakest match). Ordered `templateOptions` accept the first passing option. Matching screens are ranked by `priority`, then score; no match returns `Unknown`.
+Detection supports a single `template`, alternative `templates` (OR), or `requiredTemplates` (AND, scored by the weakest match). For `template` and `templates`, `templateCrop` selects a normalized part of the template before scaling. The shared `Attack` rule uses the return arrow inside the button so the battle background and localized text do not affect matching. Ordered `templateOptions` accept the first passing option. Matching screens are ranked by `priority`, then score; no match returns `Unknown`.
 
 Use elements for states such as dialog visibility or menu readiness. Do not add a variant merely to represent a status flag.
 

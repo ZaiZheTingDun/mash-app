@@ -27,6 +27,25 @@ fn retry_only_the_missed_choice_even_when_the_ally_picker_shares_its_close_icon(
 }
 
 #[test]
+fn a_title_glitch_over_the_original_options_does_not_authorize_an_ally_tap() {
+    let mut game = Game::new(
+        true,
+        [
+            (SERVANT_SKILLS[0][1], vec![(150, "choice")]),
+            (
+                NP_SELECTION_OPTIONS_3[2],
+                vec![(0, "choice_title_glitch"), (40, "choice")],
+            ),
+            (NP_SELECTION_OPTIONS_3[2], vec![(300, "target")]),
+            (TARGET, animation()),
+            (SKIP, vec![]),
+        ],
+    );
+    game.completes(json!([option(true)]));
+    assert!(game.taps[2].0 - game.taps[1].0 >= 2000);
+}
+
+#[test]
 fn confirmed_choice_can_start_animation_without_a_target() {
     let mut game = Game::new(
         true,
@@ -56,6 +75,7 @@ fn open_master_panel_only_if_closed_and_wait_for_its_icons() {
     );
     game.completes(json!([master()]));
     assert!(game.taps[1].0 >= 750);
+    assert!(!game.requested_picker);
 
     let mut open = Game::new(true, [(EQUIPMENT_SKILLS[0], animation()), (SKIP, vec![])]);
     open.screen = "master";
@@ -92,6 +112,7 @@ fn order_change_retries_only_the_unmarked_slot() {
         ]);
         let mut game = Game::new(false, steps);
         game.completes(json!([swap("servant_4"), servant(false)]));
+        assert!(!game.requested_picker);
         let confirm = game.taps.len() - 3;
         assert!(game.taps[confirm + 1].0 - game.taps[confirm].0 >= 1500);
     }

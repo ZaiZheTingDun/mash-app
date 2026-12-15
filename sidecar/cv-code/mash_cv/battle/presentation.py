@@ -5,6 +5,7 @@ from typing import Optional
 import cv2
 import numpy as np
 
+from mash_cv.battle.cards import DEFAULT_COMMAND_CARD_SLOTS
 from mash_cv.battle.noble_phantasms import (
     DEFAULT_NP_CARD_SLOTS,
     NP_CANNY_HIGH,
@@ -42,6 +43,30 @@ def _command_cards_upright(img: np.ndarray, regions: list[dict]) -> bool:
         if edges.sum(axis=0).max() < 0.68 * height:
             return False
     return bool(regions)
+
+
+def has_return_button_edge(img: np.ndarray) -> bool:
+    """The right end of the blue button is independent of its arrow and label."""
+    h, w = img.shape[:2]
+    end = img[round(h * 494 / 540):round(h * 530 / 540), round(w * 920 / 960):round(w * 942 / 960)]
+    if not end.size:
+        return False
+    # Across the button, look for a bright top rim, cyan fading to dark
+    # blue, and the warm lower rim. A solid blue patch is not sufficient.
+    rows = cv2.resize(end, (1, 36), interpolation=cv2.INTER_AREA)[:, 0].astype(np.float32)
+    upper = rows[12:16].mean(axis=0)
+    lower = rows[22:25].mean(axis=0)
+    bottom = rows[27:35]
+    if not (
+        rows[2:10].min(axis=1).max() > 150
+        and upper[0] - upper[2] > 115 and upper[1] - upper[2] > 75
+        and lower[0] - lower[2] > 92 and upper[1] - lower[1] > 17
+        and (bottom[:, 2] - bottom[:, 0]).max() > 5
+        and bottom.min(axis=1).max() > 85
+    ):
+        return False
+    # A similar button in another menu must not outrank that screen.
+    return _command_cards_upright(img, list(DEFAULT_COMMAND_CARD_SLOTS))
 
 
 def _np_cards_revealing(img: np.ndarray) -> bool:

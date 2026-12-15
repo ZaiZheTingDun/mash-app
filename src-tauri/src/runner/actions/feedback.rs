@@ -12,7 +12,7 @@ impl SkillFrame {
     /// Both opening and closure require agreement on the same frame.
     pub(in crate::runner) fn visible(&self, name: &str) -> Option<bool> {
         let found = self.elements.get(name)?;
-        if name == SKILL_TARGET_CLOSE_BUTTON_ELEMENT && *found && self.spell_target == Some(true) {
+        if name == SKILL_TARGET_CLOSE_BUTTON_ELEMENT && *found && self.spell_target != Some(false) {
             return None;
         }
         if PICKER_BUTTONS.contains(&name)
@@ -28,8 +28,10 @@ impl SkillFrame {
     }
 
     pub(super) fn unchanged_skill_hud(&self) -> bool {
+        // The broad battle close region includes the ally picker and the
+        // swap window. Neither the HUD nor the icon depends on a localized title.
         self.battle_ready()
-            && self.visible(SKILL_TARGET_CLOSE_BUTTON_ELEMENT) == Some(false)
+            && self.visible(BATTLE_DIALOG_CLOSE_ELEMENT) == Some(false)
             && self.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(false)
             && self
                 .dialog
@@ -185,13 +187,19 @@ fn panel_action(frame: Option<&SkillFrame>) -> PanelAction {
 /// the original panel on the same stream authorizes another icon tap.
 pub(super) struct MasterPanelRetry {
     pub(super) icon: Point,
+    expectation: SkillPostTapExpectation,
     retry: StepRetry,
 }
 
 impl MasterPanelRetry {
-    pub(super) fn new(icon: Point, cursor: Option<&SkillCursor>) -> Self {
+    pub(super) fn new(
+        icon: Point,
+        cursor: Option<&SkillCursor>,
+        expectation: SkillPostTapExpectation,
+    ) -> Self {
         Self {
             icon,
+            expectation,
             retry: StepRetry::new(cursor),
         }
     }
@@ -217,17 +225,14 @@ impl MasterPanelRetry {
             }
             Some(f)
                 if f.battle_dialog_open()
-                    || f.visible(TARGET_PICKER_TITLE_ELEMENT) == Some(true)
                     || f.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(true)
                     || f.dialog.as_ref().is_some_and(|d| d.found) =>
             {
                 Observation::Unexpected
             }
-            Some(f)
-                if f.master_panel == Some(true)
-                    && f.visible(BATTLE_DIALOG_CLOSE_ELEMENT) == Some(false)
-                    && f.unchanged_skill_hud() =>
-            {
+            // An isolated title match on an otherwise open panel is
+            // inconclusive. Require fresh unchanged frames after it.
+            Some(f) if f.master_panel == Some(true) && self.expectation.unchanged(f) => {
                 Observation::Unchanged
             }
             _ => Observation::Unknown,
@@ -324,16 +329,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
     }
 
     pub(super) fn press_servant(&mut self, point: Point) -> (bool, Option<ReadyIcon>) {
-        let mut query = self.skill_frame_request(
-            &[
-                BATTLE_ACTION_MENU_ELEMENT,
-                ATTACK_BUTTON_ELEMENT,
-                SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
-                ORDER_CHANGE_CLOSE_BUTTON_ELEMENT,
-            ],
-            true,
-            None,
-        );
+        let mut query = self.skill_response_request(SkillPostTapExpectation::ActivationStart);
         query["skillIcon"] = json!(point);
         query["capture"] = json!(false);
         self.mark_and_tap(point, query)
@@ -389,6 +385,21 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
     ) -> AutomationResult<Option<SkillFrame>> {
         let request = self.skill_frame_request(elements, dialog, selection);
         self.read_skill_frame(request)
+    }
+
+    pub(super) fn skill_response_request(
+        &self,
+        expectation: SkillPostTapExpectation,
+    ) -> serde_json::Value {
+        let mut elements = vec![
+            BATTLE_ACTION_MENU_ELEMENT,
+            ATTACK_BUTTON_ELEMENT,
+            ORDER_CHANGE_CLOSE_BUTTON_ELEMENT,
+        ];
+        if expectation == SkillPostTapExpectation::TargetPicker {
+            elements.push(SKILL_TARGET_CLOSE_BUTTON_ELEMENT);
+        }
+        self.skill_frame_request(&elements, true, expectation.selection())
     }
 
     pub(super) fn skill_frame_request(
@@ -483,7 +494,16 @@ impl SkillPostTapExpectation {
 
     pub(super) fn unchanged(self, frame: &SkillFrame) -> bool {
         frame.unchanged_skill_hud()
-            && (self.selection().is_none() || frame.selection == Some(false))
+            && match self {
+                Self::TargetPicker => {
+                    frame.visible(SKILL_TARGET_CLOSE_BUTTON_ELEMENT) == Some(false)
+                }
+                Self::SelectionDialog(_) => {
+                    frame.selection == Some(false)
+                        && frame.visible(TARGET_PICKER_TITLE_ELEMENT) == Some(false)
+                }
+                Self::ActivationStart | Self::OrderChange => true,
+            }
     }
 
     pub(super) fn reached(self, frame: &SkillFrame) -> bool {
@@ -546,7 +566,10 @@ mod tests {
                 (false, Some(true), None),
                 (false, Some(false), Some(false)),
             ] {
-                let mut frame = SkillFrame::default();
+                let mut frame = SkillFrame {
+                    spell_target: Some(false),
+                    ..Default::default()
+                };
                 frame.elements.insert(button.into(), close);
                 if let Some(value) = title {
                     frame
@@ -561,6 +584,21 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn ambiguous_spell_origin_cannot_authorize_a_skill_target() {
+        let mut frame = SkillFrame::default();
+        for element in [
+            SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
+            TARGET_PICKER_TITLE_ELEMENT,
+        ] {
+            frame.elements.insert(element.into(), true);
+        }
+        for source in [None, Some(true)] {
+            frame.spell_target = source;
+            assert!(!SkillPostTapExpectation::TargetPicker.reached(&frame));
         }
     }
 
@@ -684,7 +722,7 @@ mod tests {
     #[test]
     fn only_the_original_battle_hud_allows_replaying_the_skill() {
         let mut frame: SkillFrame = serde_json::from_value(json!({
-            "elements": {"attack_button": true, "battle_action_menu": true, "skill_target_close_button": false, "target_picker_title": false, "order_change_close_button": false},
+            "elements": {"attack_button": true, "battle_action_menu": true, "battle_dialog_close_button": false, "order_change_close_button": false},
             "dialog": {"found":false,"score":0.0,"meanLuma":0.0}
         })).unwrap();
         let expected = SkillPostTapExpectation::ActivationStart;
@@ -693,11 +731,25 @@ mod tests {
             !SkillPostTapExpectation::SelectionDialog(SelectionDialogKind::AddInfo)
                 .unchanged(&frame)
         );
+        let picker = SkillPostTapExpectation::TargetPicker;
+        assert!(!picker.unchanged(&frame));
+        frame
+            .elements
+            .insert(SKILL_TARGET_CLOSE_BUTTON_ELEMENT.into(), false);
+        assert!(!picker.unchanged(&frame));
+        frame
+            .elements
+            .insert(TARGET_PICKER_TITLE_ELEMENT.into(), false);
+        assert!(picker.unchanged(&frame));
         frame
             .elements
             .insert(SKILL_TARGET_CLOSE_BUTTON_ELEMENT.into(), true);
+        assert!(!picker.unchanged(&frame));
+        frame
+            .elements
+            .insert(BATTLE_DIALOG_CLOSE_ELEMENT.into(), true);
         assert!(!expected.unchanged(&frame));
-        frame.elements.remove(SKILL_TARGET_CLOSE_BUTTON_ELEMENT);
+        frame.elements.remove(BATTLE_DIALOG_CLOSE_ELEMENT);
         assert!(!expected.unchanged(&frame));
     }
 

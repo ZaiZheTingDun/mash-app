@@ -92,6 +92,24 @@ impl GrandFollowup<'_> {
         )
     }
 
+    /// Play this hand without consuming startup, control, or Turn 1 actions.
+    fn play_before_start<R: FollowupIo>(
+        &self,
+        runner: &mut R,
+        cards: &[CommandCardMatch],
+        party: &[Option<u32>; 3],
+        supports: &[bool; 3],
+    ) -> AutomationResult<()> {
+        let picks = {
+            #[cfg(dev)]
+            let _span = runner.decision_span().entered();
+            self.choose(cards, &[], party, supports, &mut |skip| {
+                runner.skipped(skip)
+            })
+        };
+        runner.submit(&picks, cards, party)
+    }
+
     fn play<R: FollowupIo>(
         &self,
         runner: &mut R,
@@ -384,29 +402,36 @@ impl Runner {
                     }
 
                     self.emit("Attack", "启动条件未满足，按自动优先级攻击且不释放宝具");
-                    let picks = battle_step!(
+                    return followup(false).play_before_start(
                         self,
-                        "battle.card_decision",
-                        followup(false).choose(
-                            &cards,
-                            &nps,
-                            &party_ids,
-                            &party_supports,
-                            &mut |skip| self.emit_skipped_code(skip)
-                        )
+                        &cards,
+                        &party_ids,
+                        &party_supports,
                     );
-                    self.tap_picks("Attack", &picks, &cards, &party_ids)?;
-                    return Ok(());
                 }
 
                 let swap = if automatic {
-                    grand_auto_order_change_action(
+                    match grand_auto_order_change_action(
                         &cards,
                         &party_ids,
                         &party_supports,
                         &grand_servants,
                         self.config.grand_class,
-                    )
+                    ) {
+                        Ok(action) => action,
+                        Err(AmbiguousCardCounts) => {
+                            self.emit_warn(
+                                "Attack",
+                                "指令卡归属不完整，无法确定换位对象，本回合只出普通卡，下回合重新判断",
+                            );
+                            return followup(false).play_before_start(
+                                self,
+                                &cards,
+                                &party_ids,
+                                &party_supports,
+                            );
+                        }
+                    }
                 } else {
                     None
                 };

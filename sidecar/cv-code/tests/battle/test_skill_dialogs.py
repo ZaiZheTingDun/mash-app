@@ -68,6 +68,39 @@ def test_localized_target_title(cv_session, server, filename, expected, width):
         assert match["found"] is expected, match
 
 
+@pytest.mark.parametrize("server,path,modal,swap", [
+    ("cn", ACTIONS / "cn_skill_cooldown_580.jpg", False, False),
+    ("jp", ACTIONS / "equipment.png", False, False),
+    ("tw", DATA_DIR / "tw/battle_wave_1_retry.jpg", False, False),
+    ("jp", ACTIONS / "jp_order_change_confirm.png", True, True),
+    ("cn", ACTIONS / "cn_spell_target.png", True, False),
+    ("jp", ACTIONS / "select.png", True, False),
+    ("tw", DATA_DIR / "tw/skill_target.png", True, False),
+])
+def test_battle_controls_and_swap_do_not_need_the_picker_template(cv_session, server, path, modal, swap):
+    load_battle(cv_session, server)
+    # Simulate a missing localized PNG, including the lazy disk lookup.
+    del cv_session.store.templates["battle/text_target_picker"]
+    cv_session.store.template_dirs.clear()
+    request = {
+        "imagePath": str(path),
+        "elements": ["battle_action_menu", "attack_button", "order_change_close_button",
+                     "battle_dialog_close_button"],
+        "dialog": SIMULATION["common"]["dialog"],
+        "masterPanel": True,
+    }
+    result = probe_skill_frame(cv_session, request)
+    assert result["elements"]["battle_dialog_close_button"] is modal
+    assert result["elements"]["order_change_close_button"] is swap
+    assert "target_picker_title" not in result["elements"]
+    if path.name == "equipment.png":
+        assert result["masterPanel"] is True
+    # A picker request still returns independent evidence from the same
+    # frame. Neither absence nor ownership of a picker is established.
+    checked = probe_skill_frame(cv_session, {**request, "excludeSpellTarget": True})
+    assert checked == {**result, "spellTarget": None}
+
+
 @pytest.mark.parametrize("filename,opened", [
     ("cn_spell_np_confirm.png", True),
     ("cn_spell_target.png", True),

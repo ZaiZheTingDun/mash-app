@@ -410,7 +410,7 @@ impl Runner {
             }
             if screen == Screen::Attack && matches!(runtime.config, InterludeWorkflowConfig::All) {
                 // Discard manual card picks and let the normal Battle route read the wave HUD.
-                if self.sidecar().detect(None)? == Screen::Attack {
+                if self.can_return_from_attack()? && !self.is_cancelled() {
                     let _ = self.tap_at("Attack", ATTACK_SCREEN_RETURN);
                 }
                 self.wait_for_interlude(runtime, "Attack", "返回战斗画面以接续当前场次");

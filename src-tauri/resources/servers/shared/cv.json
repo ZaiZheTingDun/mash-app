@@ -280,6 +280,14 @@
       }
     },
     "Attack": {
+      "detect": {
+        "template": "shared/battle/attack_return",
+        "templateReferenceWidth": 1920,
+        "templateCrop": { "x": 0.30, "y": 0.10, "w": 0.64, "h": 0.81 },
+        "region": { "x": 0.87, "y": 0.889, "w": 0.088, "h": 0.111 },
+        "threshold": 0.8,
+        "priority": 10
+      },
       "variants": {
         "main": {
           "elements": {

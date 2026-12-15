@@ -36,10 +36,16 @@ impl Frame {
         self.badges.iter().any(|b| Slot::from(b) == slot)
     }
 
+    fn valid_slots(&self) -> bool {
+        self.badges.iter().enumerate().all(|(index, badge)| {
+            let slot = Slot::from(badge);
+            matches!(slot, Slot::Card(0..=4) | Slot::Np(0..=2))
+                && !self.badges[..index].iter().any(|b| Slot::from(b) == slot)
+        })
+    }
+
     pub(super) fn submitted(&self) -> bool {
-        self.played_cards
-            || self.badges.len() == 3
-            || self.badges.iter().any(|b| b.order == Some(3))
+        self.played_cards || (self.badges.len() == 3 && self.valid_slots())
     }
 
     fn animating(&self) -> bool {
@@ -51,16 +57,26 @@ impl Frame {
             && self.upright
             && self.dialog == Some(false)
             && self.badges.len() < 3
-            && self
-                .badges
-                .iter()
-                .all(|b| b.order.is_none_or(|n| n as usize <= self.badges.len()))
+            && self.valid_slots()
             && !self.animating()
             && !self.submitted()
     }
 
+    // CV reports slots in scan order, which says nothing about tap order.
+    // Preserve the game's existing choices and continue from the unmarked slots.
+    pub(super) fn retains_selection(&self, before: &Frame) -> bool {
+        before.badges.iter().all(|b| self.selected(Slot::from(b)))
+    }
+
     pub(super) fn same_selection(&self, other: &Frame) -> bool {
-        self.badges == other.badges
+        self.badges.len() == other.badges.len() && self.retains_selection(other)
+    }
+
+    pub(super) fn lost_mark_on_unchanged_art(&self, before: &Frame) -> bool {
+        before.badges.iter().any(|b| {
+            let slot = Slot::from(b);
+            !self.selected(slot) && self.same_slot(before, slot)
+        })
     }
 
     pub(super) fn same_hand(&self, other: &Frame) -> bool {
@@ -97,17 +113,7 @@ impl Frame {
     }
 
     fn dealt_after(&self, prev: &Self, elapsed: Duration) -> bool {
-        self.editable()
-            && prev.editable()
-            && self.same_selection(prev)
-            && self.same_hand(prev)
-            && self
-                .frame
-                .as_ref()
-                .zip(prev.frame.as_ref())
-                .is_some_and(|(next, prior)| {
-                    next.stream_id == prior.stream_id && next.frame_id > prior.frame_id
-                })
+        same_editable_command_hand(prev, self)
             && (elapsed >= Duration::from_secs(1)
                 || (!self.revealing
                     && !prev.revealing
@@ -127,16 +133,18 @@ impl Frame {
     }
 
     fn entering(&self) -> Observation {
-        if self.submitted()
-            || self.return_visible
+        if self.submitted() || self.return_visible {
+            Observation::Complete
+        } else if self.battle_dialog == Some(true) || self.dialog == Some(true) {
+            Observation::Unexpected
+        } else if self.menu == Some(false)
+            || self.attack == Some(false)
             || self.upright
             || self.speed_one == Some(true)
             || self.speed_two == Some(true)
         {
-            Observation::Complete
-        } else if self.battle_dialog == Some(true) || self.dialog == Some(true) {
-            Observation::Unexpected
-        } else if self.menu == Some(false) || self.attack == Some(false) {
+            // Cards and speed arrows can linger after the return button is gone.
+            // Suppress a repeat Attack tap without declaring the hand open.
             Observation::Progressing
         } else if self.attack == Some(true)
             && self.menu == Some(true)
@@ -161,7 +169,7 @@ impl Frame {
         }
     }
 
-    /// A vanished badge, newly selected slot, or reordering invalidates the
+    /// A vanished badge or newly selected slot invalidates the
     /// previous retry baseline even when the card controls are still visible.
     pub(super) fn after_pick(&self, before: &Frame, slot: Slot) -> Observation {
         if self.submitted() || self.selected(slot) {
@@ -379,6 +387,14 @@ impl Runner {
         Ok(false)
     }
 
+    /// Interlude takeover already polls with its own deadline. Check the
+    /// current hand once, without starting a separate wait or adopting picks.
+    pub(in crate::runner) fn can_return_from_attack(&mut self) -> AutomationResult<bool> {
+        Ok(self
+            .attack_observation(None, false)?
+            .is_some_and(|f| f.editable()))
+    }
+
     pub(in crate::runner) fn can_skip_after_submission(&mut self) -> AutomationResult<bool> {
         Ok(self
             .attack_observation(None, true)?
@@ -414,8 +430,7 @@ pub(super) fn ready_hand(id: u64, slots: &[Slot]) -> Frame {
         speed_two: Some(true),
         badges: slots
             .iter()
-            .enumerate()
-            .map(|(index, slot)| {
+            .map(|slot| {
                 let (kind, slot) = match slot {
                     Slot::Card(i) => (AttackSlotKind::Card, *i),
                     Slot::Np(i) => (AttackSlotKind::Np, *i),
@@ -423,7 +438,6 @@ pub(super) fn ready_hand(id: u64, slots: &[Slot]) -> Frame {
                 AttackBadge {
                     kind,
                     slot,
-                    order: Some(index as u8 + 1),
                     expanding: false,
                 }
             })
@@ -488,6 +502,33 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn entry_uses_return_instead_of_lingering_speed_or_cards() {
+        let mut frame = ready_hand(1, &[]);
+        frame.return_visible = false;
+        assert_eq!(frame.entering(), Observation::Progressing);
+        frame.upright = false;
+        assert_eq!(frame.entering(), Observation::Progressing);
+        frame.speed_one = None;
+        frame.speed_two = None;
+        frame.return_visible = true;
+        assert_eq!(frame.entering(), Observation::Complete);
+        assert!(!frame.editable());
+    }
+
+    #[test]
+    fn takeover_can_return_with_partial_picks_but_not_through_a_dialog_or_submission() {
+        let mut frame = ready_hand(1, &[Slot::Card(0), Slot::Card(1)]);
+        frame.speed_one = None;
+        frame.speed_two = None;
+        assert!(frame.editable());
+        frame.dialog = Some(true);
+        assert!(frame.return_visible && !frame.editable());
+        frame.dialog = Some(false);
+        frame.badges = ready_hand(2, &[Slot::Card(0), Slot::Card(1), Slot::Card(2)]).badges;
+        assert!(frame.return_visible && !frame.editable());
     }
 
     #[test]

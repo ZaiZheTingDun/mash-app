@@ -26,6 +26,86 @@ pub(super) fn support_select_entry_wait(previous: Screen, current: Screen) -> Op
         .then_some(Duration::from_secs(2))
 }
 
+/// Recognizing the Battle label says nothing about whether the controls
+/// are back. Keep this deadline across repeated Battle and Unknown frames.
+#[derive(Default)]
+struct BattleWait {
+    started: Option<Instant>,
+    warned: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum BattleReadiness {
+    Ready,
+    Wait,
+    Warn,
+    TimedOut,
+}
+
+impl BattleWait {
+    fn change_screen(&mut self, screen: Screen) {
+        if !matches!(screen, Screen::Battle | Screen::Unknown) {
+            *self = Self::default();
+        }
+    }
+
+    fn observe(
+        &mut self,
+        actionable: bool,
+        submitted: bool,
+        now: Instant,
+        timeout_count: u32,
+    ) -> BattleReadiness {
+        if actionable {
+            *self = Self::default();
+            return BattleReadiness::Ready;
+        }
+        let elapsed = now.saturating_duration_since(*self.started.get_or_insert(now));
+        // A chain can contain three long NP animations. Don't apply the
+        // timeout for a single skill to the whole chain on slow devices.
+        let minimum = if submitted {
+            SKILL_WAIT_TIMEOUT * 3
+        } else {
+            SKILL_WAIT_TIMEOUT
+        };
+        let budget = minimum.max(POLL_INTERVAL.saturating_mul(timeout_count));
+        if elapsed >= budget * 2 {
+            BattleReadiness::TimedOut
+        } else if elapsed >= budget && !self.warned {
+            self.warned = true;
+            BattleReadiness::Warn
+        } else {
+            BattleReadiness::Wait
+        }
+    }
+}
+
+/// A button may linger for several frames after a skill or an Attack tap.
+/// Only a confirmed animation without a modal is eligible for a skip probe.
+#[derive(Debug, PartialEq, Eq)]
+enum BattleControls {
+    Ready,
+    Dialog,
+    Animating,
+    Uncertain,
+}
+
+fn battle_controls(frame: Option<&crate::screen::SkillFrame>) -> BattleControls {
+    let Some(f) = frame else {
+        return BattleControls::Uncertain;
+    };
+    match (
+        f.visible(BATTLE_DIALOG_CLOSE_ELEMENT),
+        f.visible(ATTACK_BUTTON_ELEMENT),
+        f.visible(BATTLE_ACTION_MENU_ELEMENT),
+    ) {
+        (Some(true), _, _) => BattleControls::Dialog,
+        (Some(false), Some(true), Some(true)) => BattleControls::Ready,
+        (Some(false), Some(false), Some(false)) => BattleControls::Animating,
+        _ => BattleControls::Uncertain,
+    }
+}
+
 impl BattleRunHandle {
     /// The accepted transition is the only point that records a team. Running
     /// status is visible before disk I/O, so a concurrent stop cannot erase it.
@@ -108,6 +188,7 @@ impl Runner {
 
         let mut unknown_count: u32 = 0;
         let mut last_detected_screen = Screen::Unknown;
+        let mut battle_wait = BattleWait::default();
 
         loop {
             self.checkpoint_run_statistics_if_due();
@@ -141,14 +222,24 @@ impl Runner {
             let screen = match detection.recoverable()? {
                 Ok(s) => s,
                 Err(e) => {
-                    self.transition_lifecycle(RunnerLifecycleEvent::Failed {
-                        message: e.to_string(),
-                    });
-                    self.emit("", &format!("画面识别失败: {e}"));
-                    self.save_recognition_failure(&e.to_string());
-                    return Ok(());
+                    // A failed read is not an Unknown screen: do not run any
+                    // popup/animation tap against the previous screen.
+                    if matches!(self.battle.flow, BattleFlowState::AwaitingBattleLoad { .. }) {
+                        self.transition_battle_flow(BattleFlowEvent::BattleLoadRetryDeferred);
+                    }
+                    unknown_count = unknown_count.saturating_add(1);
+                    if unknown_count >= timeout {
+                        return Err(e.context("画面识别持续失败"));
+                    }
+                    self.emit_warn(
+                        "CV",
+                        &format!("画面识别暂时失败，重新读取 ({unknown_count}/{timeout})：{e}"),
+                    );
+                    support_trace.wait_for_poll(POLL_INTERVAL);
+                    continue;
                 }
             };
+            battle_wait.change_screen(screen);
 
             #[cfg(dev)]
             self.battle_trace.observe_exit(screen, self.is_cancelled());
@@ -262,7 +353,7 @@ impl Runner {
                     #[cfg(dev)]
                     self.battle_trace
                         .begin(self.run.completed_runs().saturating_add(1), "resumed");
-                    self.handle_battle()?;
+                    self.handle_battle(&mut battle_wait)?;
                 }
                 Screen::Attack => {
                     let just_entered = last_detected_screen != screen;
@@ -492,7 +583,32 @@ impl Runner {
         )
     }
 
-    fn handle_battle(&mut self) -> AutomationResult<()> {
+    fn wait_for_battle_progress(&mut self, wait: &mut BattleWait, reason: &str) -> bool {
+        match wait.observe(
+            false,
+            self.battle.awaiting_attack_resolution(),
+            Instant::now(),
+            self.config.unknown_screen_timeout_count,
+        ) {
+            BattleReadiness::TimedOut => {
+                let message = format!("{reason}超时，仍无法确认战斗可操作，未重放行动");
+                self.transition_lifecycle(RunnerLifecycleEvent::Failed {
+                    message: message.clone(),
+                });
+                self.emit("Battle", &message);
+                self.save_recognition_failure(&message);
+                return false;
+            }
+            BattleReadiness::Warn => self.emit_warn(
+                "Battle",
+                &format!("{reason}时间较长，仍在自动重试。如有遮挡，移除后会继续"),
+            ),
+            _ => self.emit("Battle", &format!("{reason}…")),
+        }
+        true
+    }
+
+    fn handle_battle(&mut self, wait: &mut BattleWait) -> AutomationResult<()> {
         match attack_screen_wait_gate(
             self.battle.attack_screen_wait_started_at(),
             Instant::now(),
@@ -511,41 +627,30 @@ impl Runner {
 
         // A modal can leave the entire Battle HUD visible. Even the animation
         // skip tap must wait, and an entry probe must not consume a skill frame.
-        let Ok(frame) = battle_step!(
+        let frame = battle_step!(
             self,
             "battle.actionable_probe",
             self.sidecar().probe_skill_frame(serde_json::json!({
-                "elements": [ATTACK_BUTTON_ELEMENT, BATTLE_DIALOG_CLOSE_ELEMENT]
+                "elements": [ATTACK_BUTTON_ELEMENT, BATTLE_ACTION_MENU_ELEMENT, BATTLE_DIALOG_CLOSE_ELEMENT]
             }))
         )
         .recoverable()?
-        else {
-            return Ok(());
-        };
-        if frame.battle_dialog_open() {
-            self.emit("Battle", "等待战斗弹窗关闭…");
-            return Ok(());
-        }
-        let Some(attack_present) = frame.visible(ATTACK_BUTTON_ELEMENT) else {
-            return Ok(());
-        };
-
-        if !self.skip_attack_animation_if_due(Screen::Battle, attack_present)? {
-            return Ok(());
-        }
-
-        if !attack_present {
-            self.emit("Battle", "等待战斗动作…");
+        .ok();
+        let controls = battle_controls(frame.as_ref());
+        if controls != BattleControls::Ready {
+            let reason = match controls {
+                BattleControls::Dialog => "等待战斗弹窗关闭",
+                BattleControls::Animating => "等待战斗动作",
+                _ => "等待重新识别战斗控件",
+            };
+            if self.wait_for_battle_progress(wait, reason) && controls == BattleControls::Animating
+            {
+                self.skip_attack_animation_if_due(Screen::Battle, false)?;
+            }
             return Ok(());
         }
-
-        let attack_returned_after_submit = self.battle.awaiting_attack_resolution();
-        if !attack_returned_after_submit {
-            self.transition_battle_flow(BattleFlowEvent::BattleActionable);
-        }
-        #[cfg(dev)]
-        if attack_returned_after_submit {
-            self.battle_trace.begin_hud_wait();
+        if !self.skip_attack_animation_if_due(Screen::Battle, true)? {
+            return Ok(());
         }
 
         // Read the current battle scene (m of n) from the BATTLE label HUD.
@@ -558,10 +663,28 @@ impl Runner {
         {
             Ok(scene) => scene,
             Err(error) => {
-                self.fail_action("Battle", "读取战斗场次", error.to_string());
+                if wait.started.is_none() {
+                    self.emit_warn("Battle", &format!("战斗场次读取暂时失败：{error}"));
+                }
+                self.wait_for_battle_progress(wait, "等待读取战斗场次");
                 return Ok(());
             }
         };
+        wait.observe(
+            true,
+            self.battle.awaiting_attack_resolution(),
+            Instant::now(),
+            self.config.unknown_screen_timeout_count,
+        );
+        let attack_returned_after_submit = self.battle.awaiting_attack_resolution();
+        if !attack_returned_after_submit {
+            self.transition_battle_flow(BattleFlowEvent::BattleActionable);
+        }
+        #[cfg(dev)]
+        if attack_returned_after_submit {
+            self.battle_trace.begin_hud_wait();
+        }
+
         let now = Instant::now();
         let requires_initial_scene = !self.advanced_mode && !self.scenes.is_empty();
         match self
@@ -766,5 +889,79 @@ impl Runner {
             return Ok(());
         }
         self.handle_attack()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use BattleReadiness::*;
+
+    #[test]
+    fn lingering_attack_does_not_authorize_another_turn_or_an_animation_skip() {
+        let mut frame = crate::screen::SkillFrame::default();
+        assert_eq!(battle_controls(None), BattleControls::Uncertain);
+        frame.elements.insert(ATTACK_BUTTON_ELEMENT.into(), true);
+        frame
+            .elements
+            .insert(BATTLE_DIALOG_CLOSE_ELEMENT.into(), false);
+        frame
+            .elements
+            .insert(BATTLE_ACTION_MENU_ELEMENT.into(), false);
+        assert_eq!(battle_controls(Some(&frame)), BattleControls::Uncertain);
+        frame.elements.insert(ATTACK_BUTTON_ELEMENT.into(), false);
+        assert_eq!(battle_controls(Some(&frame)), BattleControls::Animating);
+        frame.elements.insert(ATTACK_BUTTON_ELEMENT.into(), true);
+        frame
+            .elements
+            .insert(BATTLE_ACTION_MENU_ELEMENT.into(), true);
+        assert_eq!(battle_controls(Some(&frame)), BattleControls::Ready);
+        frame
+            .elements
+            .insert(BATTLE_DIALOG_CLOSE_ELEMENT.into(), true);
+        assert_eq!(battle_controls(Some(&frame)), BattleControls::Dialog);
+    }
+
+    #[test]
+    fn repeated_battle_does_not_hide_a_stuck_dialog_and_success_clears_the_wait() {
+        let start = Instant::now();
+        let mut wait = BattleWait::default();
+        let budget = POLL_INTERVAL * 100;
+        assert_eq!(wait.observe(false, false, start, 100), Wait);
+        for screen in [Screen::Battle, Screen::Unknown, Screen::Battle] {
+            wait.change_screen(screen);
+        }
+        assert_eq!(wait.observe(false, false, start + budget, 100), Warn);
+        assert_eq!(
+            wait.observe(false, false, start + budget + POLL_INTERVAL, 100),
+            Wait
+        );
+        assert_eq!(
+            wait.observe(false, false, start + budget * 2, 100),
+            TimedOut
+        );
+        assert_eq!(wait.observe(true, false, start + budget * 2, 100), Ready);
+        assert_eq!(wait.observe(false, false, start + budget * 3, 100), Wait);
+        wait.change_screen(Screen::Attack);
+        assert_eq!(wait.observe(false, false, start + budget * 6, 100), Wait);
+    }
+
+    #[test]
+    fn a_long_np_chain_can_resume_even_at_the_deadline() {
+        let start = Instant::now();
+        let mut wait = BattleWait::default();
+        assert_eq!(wait.observe(false, true, start, 1), Wait);
+        assert_eq!(
+            wait.observe(false, true, start + SKILL_WAIT_TIMEOUT * 2, 1),
+            Wait
+        );
+        assert_eq!(
+            wait.observe(false, true, start + SKILL_WAIT_TIMEOUT * 3, 1),
+            Warn
+        );
+        assert_eq!(
+            wait.observe(true, true, start + SKILL_WAIT_TIMEOUT * 6, 1),
+            Ready
+        );
     }
 }

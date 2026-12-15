@@ -16,7 +16,21 @@ fn choice_state(
     targeted: bool,
     frame: &SkillFrame,
 ) -> ChoiceState {
+    let same_options = frame.selection == Some(true)
+        && frame.selection_sample.is_some_and(|current| {
+            let delta: usize = sample
+                .iter()
+                .zip(current)
+                .map(|(old, new)| old.abs_diff(new) as usize)
+                .sum();
+            delta <= 8 * sample.len()
+        });
     if targeted && SkillPostTapExpectation::TargetPicker.reached(frame) {
+        // A shared X and a transient title cannot override the original
+        // option artwork or a positively identified option control.
+        if same_options || frame.selection_enabled.is_some() {
+            return ChoiceState::Unknown;
+        }
         return ChoiceState::Advanced(SkillPostTapExpectation::TargetPicker);
     }
     // A shared close button cannot identify the original options by itself.
@@ -31,22 +45,8 @@ fn choice_state(
             // The option closed, but the next stage may not have appeared yet.
             ChoiceState::Advanced(SkillPostTapExpectation::SelectionDialog(kind))
         }
-        Some(true) => {
-            let Some(current) = frame.selection_sample else {
-                return ChoiceState::Unknown;
-            };
-            let delta: usize = sample
-                .iter()
-                .zip(current)
-                .map(|(old, new)| old.abs_diff(new) as usize)
-                .sum();
-            if delta <= 8 * sample.len() {
-                ChoiceState::Same
-            } else {
-                ChoiceState::Unknown
-            }
-        }
-        None => ChoiceState::Unknown,
+        Some(true) if same_options => ChoiceState::Same,
+        _ => ChoiceState::Unknown,
     }
 }
 
@@ -183,7 +183,15 @@ mod tests {
         frame
             .elements
             .insert(SKILL_TARGET_CLOSE_BUTTON_ELEMENT.into(), true);
-        for sample in [Some([80; 32]), None] {
+        frame.spell_target = Some(false);
+        assert_eq!(state(&frame), ChoiceState::Unknown);
+        frame.selection_sample = Some([130; 32]);
+        for enabled in [true, false] {
+            frame.selection_enabled = Some(enabled);
+            assert_eq!(state(&frame), ChoiceState::Unknown);
+        }
+        frame.selection_enabled = None;
+        for sample in [Some([130; 32]), None] {
             frame.selection_sample = sample;
             assert_eq!(
                 state(&frame),

@@ -80,6 +80,7 @@ class TestReadBattleScene:
 
         assert result["scene"] is None
         assert result["total"] is None
+        assert result["errorCode"] == "shadow_mismatch"
         assert "图像识别影子模式不一致" in result["error"]
 
     def test_battle_screenshot_reads_one_of_three(self, cv_session):

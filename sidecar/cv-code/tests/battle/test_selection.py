@@ -5,6 +5,7 @@ import pytest
 
 from mash_cv.commands.battle import probe_attack_frame
 from mash_cv.battle.selection import observe_selection
+from mash_cv.detection.screen import _detect_screen
 from ..paths import DATA_DIR, SCREENSHOTS
 from .test_skill_dialogs import load_battle
 
@@ -40,36 +41,39 @@ def test_entrance_and_hand_submission_use_distinct_controls(cv_session):
         assert not playing["badges"] and not playing["upright"]
 
 
-@pytest.mark.parametrize("width", (1280, 1920, 2560))
+@pytest.mark.parametrize("width", (960, 1080, 1280, 1600, 1920, 2560))
 def test_animated_and_settled_badges_with_np_and_command_cards(cv_session, width):
     load_battle(cv_session, "cn")
 
     def snapshot(file, close=False):
         source = cv2.imread(str(ROOT / file))
         img = cv2.resize(source, (width, width * 9 // 16), interpolation=cv2.INTER_AREA)
-        return observe_selection(cv_session.store, img, close)
+        attack = _detect_screen(cv_session.settings, cv_session.store, img, ["Attack"])
+        return observe_selection(cv_session.store, img, close, return_visible=attack["screen"] == "Attack")
 
     for count, label in enumerate(("one", "two", "three"), 1):
         showing = snapshot(f"cards/cn_order_{label}_growing.jpg")
         assert showing["returnVisible"] and not showing["playedCards"]
         assert showing["badges"] == [
-            {"kind": "card", "slot": i, "order": i + 1 if i + 1 < count else None,
-             "expanding": i + 1 == count} for i in range(count)
+            {"kind": "card", "slot": i, "expanding": i + 1 == count} for i in range(count)
         ]
     full = snapshot("cards/cn_order_three.jpg")
     assert full["returnVisible"] and not full["playedCards"]
     assert full["badges"] == [
-        {"kind": "card", "slot": i, "order": i + 1, "expanding": False}
+        {"kind": "card", "slot": i, "expanding": False}
         for i in range(3)
     ]
     mixed = snapshot("cards/cn_order_np_then_card.png")
     assert mixed["badges"] == [
-        {"kind": "card", "slot": 0, "order": 2, "expanding": False},
-        {"kind": "np", "slot": 2, "order": 1, "expanding": False},
+        {"kind": "card", "slot": 0, "expanding": False},
+        {"kind": "np", "slot": 2, "expanding": False},
     ]
     for name in ("cn_command_crit", "cn_command_no_np", "cn_command_sleep", "cn_command_seal"):
         result = snapshot(f"cards/{name}.png" if name.endswith(("sleep", "seal")) else f"cards/{name}.jpg")
         assert not result["badges"] and not result["playedCards"]
+    # These two empty hands have large gold highlights near the badge radius.
+    for file in ("np/noble_phantasm.png", "np/selection_wave_1_of_2.png"):
+        assert not snapshot(file)["badges"]
     for phase in ("chain", "queue"):
         assert snapshot(f"cards/cn_order_{phase}.jpg")["playedCards"]
     assert snapshot("np/cn_cannot_use_np.png", True)["npUnavailable"]
@@ -83,6 +87,23 @@ def test_shared_return_on_unselected_international_hand(cv_session, server, file
     result = probe_attack_frame(cv_session, {"imagePath": str(file)})
     assert result["returnVisible"] and result["upright"] and not result["badges"]
     assert not result["playedCards"] and not result["npUnavailable"]
+
+
+def test_missing_speed_templates_do_not_hide_an_editable_hand(cv_session, monkeypatch):
+    from mash_cv.core.templates import TemplateLoadError
+
+    load_battle(cv_session, "cn")
+    original = cv_session.store.get_template
+
+    def without_speed(key):
+        if key.startswith("battle/button_battle_speed_"):
+            raise TemplateLoadError(key)
+        return original(key)
+
+    monkeypatch.setattr(cv_session.store, "get_template", without_speed)
+    hand = frame(cv_session, "actions/cn_speed_1.png")
+    assert hand["returnVisible"] and hand["upright"] and not hand["dialog"]
+    assert hand["speedOne"] is None and hand["speedTwo"] is None
 
 
 def test_newer_frame_is_required_for_progress(cv_session, monkeypatch):

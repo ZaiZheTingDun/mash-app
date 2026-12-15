@@ -58,6 +58,7 @@ class TestFindNoblePhantasms:
         )
 
         assert result["slots"] == []
+        assert result["errorCode"] == "shadow_mismatch"
         assert "图像识别影子模式不一致" in result["error"]
         assert "影子模式数字验证：回合=4" in result["error"]
         assert "宝具1[百=未识别 十=未识别 个=未识别]" in result["error"]

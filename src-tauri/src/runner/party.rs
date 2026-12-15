@@ -47,30 +47,43 @@ pub(crate) fn frontline_party_ids_and_supports(
     )
 }
 
+#[derive(Debug)]
+pub(crate) struct AmbiguousCardCounts;
+
 fn front_slot_with_most_cards_excluding(
     cards: &[CommandCardMatch],
     party_ids: &[Option<u32>; 3],
     party_supports: &[bool; 3],
     excluded: &HashSet<(u32, bool)>,
-) -> Option<usize> {
+) -> Result<Option<usize>, AmbiguousCardCounts> {
     let mut counts = [0usize; 3];
+    let mut unknown = 0;
     for card in cards {
-        let Some(servant_id) = card.servant_id else {
-            continue;
-        };
-        if let Some(index) = party_ids
-            .iter()
-            .position(|party_id| *party_id == Some(servant_id))
-            .filter(|index| party_supports[*index] == card.is_support)
-        {
+        let owner = card.servant_id.and_then(|id| {
+            (0..3).find(|&index| {
+                party_ids[index] == Some(id) && party_supports[index] == card.is_support
+            })
+        });
+        if let Some(index) = owner {
             counts[index] += 1;
+        } else {
+            unknown += 1;
         }
     }
-    (0..3)
-        .filter(|index| {
-            party_ids[*index].is_some_and(|id| !excluded.contains(&(id, party_supports[*index])))
-        })
-        .max_by_key(|index| (counts[*index], std::cmp::Reverse(*index)))
+
+    let mut eligible = (0..3).filter(|&index| {
+        party_ids[index].is_some_and(|id| !excluded.contains(&(id, party_supports[index])))
+    });
+    let rank = |index: usize, extra: usize| (counts[index] + extra, std::cmp::Reverse(index));
+    let Some(winner) = eligible.clone().max_by_key(|&index| rank(index, 0)) else {
+        return Ok(None);
+    };
+    // Keep the leftmost tie break. The winner is certain only if even giving
+    // every unknown card to one competitor cannot change the result.
+    if eligible.any(|other| other != winner && rank(other, unknown) > rank(winner, 0)) {
+        return Err(AmbiguousCardCounts);
+    }
+    Ok(Some(winner))
 }
 
 pub(crate) fn grand_auto_order_change_action(
@@ -79,16 +92,21 @@ pub(crate) fn grand_auto_order_change_action(
     party_supports: &[bool; 3],
     grand_servants: &[GrandServantRuntimeConfig],
     grand_class: GrandClass,
-) -> Option<Action> {
-    let target = grand_strategy(grand_class).auto_order_change_target(grand_servants)?;
+) -> Result<Option<Action>, AmbiguousCardCounts> {
+    let Some(target) = grand_strategy(grand_class).auto_order_change_target(grand_servants) else {
+        return Ok(None);
+    };
     let protected_front: HashSet<(u32, bool)> = grand_servants
         .iter()
         .filter(|config| config.slot_index < 3)
         .map(|config| (config.servant_id, config.is_support))
         .collect();
-    let front_index =
-        front_slot_with_most_cards_excluding(cards, party_ids, party_supports, &protected_front)?;
-    Some(Action::Equipment {
+    let Some(front_index) =
+        front_slot_with_most_cards_excluding(cards, party_ids, party_supports, &protected_front)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(Action::Equipment {
         id: "auto_grand_order_change".into(),
         skill: Some("skill_3".into()),
         target: None,
@@ -105,7 +123,7 @@ pub(crate) fn grand_auto_order_change_action(
             back_servant_id: Some(target.servant_id),
             back_is_support: target.is_support,
         }),
-    })
+    }))
 }
 
 /// Parse a template-key style servant name like ``"servant_215"`` into its

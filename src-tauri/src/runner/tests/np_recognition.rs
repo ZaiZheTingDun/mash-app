@@ -311,3 +311,60 @@ fn np_gauge_read_retries_until_all_three_slots_have_glow_scores() {
     assert!(!np_gauge_read_complete(&complete[..2]));
     assert!(!np_gauge_read_complete(&[]));
 }
+
+#[test]
+fn incomplete_np_reads_wait_then_keep_only_known_slots_for_both_conditions() {
+    use crate::commands::settings::NoblePhantasmDetectionMode::*;
+    for mode in [Card, Gauge, GaugeBeforeAttack] {
+        let mut known = np_slot_with_detectors(0, true, Some(true), Some(true));
+        known.gauge_hundreds_visible = Some(true);
+        let mut unknown = np_slot_with_detectors(1, true, Some(true), Some(true));
+        unknown.gauge_hundreds_visible = Some(true);
+        match mode {
+            Card => unknown.card_ready = None,
+            Gauge => unknown.np_glow_score = None,
+            GaugeBeforeAttack => unknown.gauge_hundreds_visible = None,
+        }
+        let partial = vec![known.clone(), unknown];
+        assert!(usable_np_read(partial.clone(), mode, 2, SKILL_WAIT_TIMEOUT).is_none());
+        assert!(usable_np_read(partial.clone(), mode, 3, Duration::ZERO).is_none());
+        let nps = usable_np_read(partial, mode, 3, BATTLE_HUD_READ_TIMEOUT).unwrap();
+        assert_eq!(nps.len(), 1);
+        assert!(nps[0].ready && nps[0].slot == 0);
+        for ready in [true, false] {
+            let condition = crate::AdvancedNpSlotCondition {
+                servant: "servant_2".into(),
+                ready,
+                member_id: None,
+                servant_id: None,
+                is_support: false,
+            };
+            assert!(!np_condition_matches(&condition, &nps));
+        }
+        let duplicate = vec![known.clone(), known];
+        assert!(usable_np_read(duplicate, mode, 3, BATTLE_HUD_READ_TIMEOUT)
+            .unwrap()
+            .is_empty());
+    }
+}
+
+#[test]
+fn late_complete_np_read_wins_and_failed_samples_do_not_vote() {
+    use crate::commands::settings::NoblePhantasmDetectionMode::*;
+    let slots: Vec<_> = (0..3)
+        .map(|id| np_slot_with_detectors(id, false, Some(true), None))
+        .collect();
+    let recovered = usable_np_read(slots, Card, 2, Duration::from_secs(1)).unwrap();
+    assert!(recovered.iter().all(|slot| slot.ready));
+    let samples = vec![
+        vec![np_slot_with_gauge_digits(0, Some(true))],
+        vec![],
+        vec![],
+    ];
+    let partial = aggregate_np_gauge_digit_samples(&samples);
+    assert!(
+        usable_np_read(partial, GaugeBeforeAttack, 3, BATTLE_HUD_READ_TIMEOUT)
+            .unwrap()
+            .is_empty()
+    );
+}

@@ -286,7 +286,7 @@ def test_command_confirmation_and_target_share_only_the_close_button():
     assert target["elements"]["target_picker_title"]
 
 
-def test_attack_probe_returns_order_and_np_dialog_separately():
+def test_attack_probe_returns_slots_and_np_dialog_separately():
     from ..paths import SCREENSHOTS, SERVERS
 
     *_, mixed, blocked = exchange(
@@ -298,6 +298,9 @@ def test_attack_probe_returns_order_and_np_dialog_separately():
         {"cmd": "probe_attack_frame", "imagePath": str(SCREENSHOTS / "battle/np/cn_cannot_use_np.png")},
     )
     assert mixed["frame"] is None and mixed["speedTwo"] and "menu" not in mixed
-    assert mixed["badges"][1] == {"kind": "np", "slot": 2, "order": 1, "expanding": False}
+    assert mixed["badges"] == [
+        {"kind": "card", "slot": 0, "expanding": False},
+        {"kind": "np", "slot": 2, "expanding": False},
+    ]
     assert not mixed["npUnavailable"] and not mixed["dialog"]
     assert blocked["npUnavailable"] and blocked["dialog"] and not blocked["badges"]

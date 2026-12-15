@@ -91,7 +91,8 @@ fn check_lancer_startup(aoe_in_back: bool) {
         &[false; 3],
         &servants,
         GrandClass::Lancer,
-    );
+    )
+    .unwrap();
     let Some(Action::Equipment {
         order_change: Some(change),
         ..

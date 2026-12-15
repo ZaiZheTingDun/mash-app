@@ -346,6 +346,14 @@ impl SidecarClient {
     }
 
     fn check_response(&mut self, response: &serde_json::Value) -> CvResult<()> {
+        if response["errorCode"].as_str() == Some("shadow_mismatch") {
+            return Err(CvError::ShadowMismatch(
+                response["error"]
+                    .as_str()
+                    .unwrap_or("影子模式识别结果不一致")
+                    .to_owned(),
+            ));
+        }
         if let Some(error) = template_response_error(response) {
             self.healthy = false;
             return Err(error);
@@ -449,7 +457,12 @@ impl SidecarClient {
             Err(error) => {
                 self.healthy = false;
                 if !cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-                    log_stream_start_without_sidecar_diagnostics(app, adb, &req, &error.to_string());
+                    log_stream_start_without_sidecar_diagnostics(
+                        app,
+                        adb,
+                        &req,
+                        &error.to_string(),
+                    );
                 }
                 return Err(error);
             }
@@ -959,6 +972,20 @@ mod tests {
         let cache = Mutex::new(None);
         client.return_to_cache(Some(&cache));
         assert!(cache.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn shadow_disagreement_stops_recovery_without_discarding_the_stream() {
+        let mut client = client_without_process();
+        let response =
+            serde_json::json!({"errorCode": "shadow_mismatch", "error": "调试结果不一致"});
+        let error = client
+            .check_response(&response)
+            .context("战斗识别")
+            .recoverable()
+            .unwrap_err();
+        assert_eq!(error.to_string(), "战斗识别: 调试结果不一致");
+        assert!(client.is_healthy());
     }
 
     #[test]

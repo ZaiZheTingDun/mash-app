@@ -9,6 +9,7 @@ pub enum CvError {
         key: Option<String>,
         path: Option<String>,
     },
+    ShadowMismatch(String),
     Other(String),
 }
 
@@ -18,7 +19,7 @@ impl fmt::Display for CvError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TemplateLoad { message, .. } => write!(f, "模板加载失败: {message}"),
-            Self::Other(message) => f.write_str(message),
+            Self::ShadowMismatch(message) | Self::Other(message) => f.write_str(message),
         }
     }
 }

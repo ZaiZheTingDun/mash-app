@@ -14,7 +14,6 @@ pub(crate) enum AttackSlotKind {
 pub(crate) struct AttackBadge {
     pub kind: AttackSlotKind,
     pub slot: u32,
-    pub order: Option<u8>,
     pub expanding: bool,
 }
 
