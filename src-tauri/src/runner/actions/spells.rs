@@ -183,7 +183,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                             if let Some(pending) = self.io.spells().pending.as_mut() {
                                 pending.skipped = true;
                             }
-                            let _ = self.tap_skip_animation_button("令咒后跳过动画");
+                            self.tap_skip_animation_button("令咒后跳过动画");
                         }
                         None
                     }

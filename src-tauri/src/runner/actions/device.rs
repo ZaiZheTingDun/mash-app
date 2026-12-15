@@ -21,7 +21,8 @@ pub(in crate::runner) trait SkillDevice {
         false
     }
     fn save_capture(&self, _jpeg: &str) {}
-    fn tap(&mut self, point: Point) -> bool;
+    // The executor decides whether an input is required or only skips animation.
+    fn try_tap(&mut self, point: Point) -> Result<(), String>;
     fn failed(&mut self, message: &str);
     fn log(&self, screen: &str, level: LogLevel, message: &str);
     fn emit_action(&self, message: &str, action: ActionLogMeta);
@@ -74,8 +75,8 @@ impl SkillDevice for Runner {
         }
     }
 
-    fn tap(&mut self, point: Point) -> bool {
-        self.tap_at("Battle", point)
+    fn try_tap(&mut self, point: Point) -> Result<(), String> {
+        self.try_tap_at(point)
     }
 
     fn failed(&mut self, message: &str) {

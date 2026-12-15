@@ -293,8 +293,8 @@ impl Runner {
 
             // Battle needs an attack-button probe first; other observations
             // either keep animation skips running (Unknown) or stop them.
-            if screen != Screen::Battle && !self.skip_attack_animation_if_due(screen, false)? {
-                return Ok(());
+            if screen != Screen::Battle {
+                self.skip_attack_animation_if_due(screen, false)?;
             }
 
             self.settlement.observe(screen);
@@ -528,20 +528,20 @@ impl Runner {
         &mut self,
         screen: Screen,
         actionable: bool,
-    ) -> AutomationResult<bool> {
+    ) -> AutomationResult<()> {
         if self
             .battle
             .attack_animation_skip_due(screen, actionable, Instant::now())
             && self.can_skip_after_submission()?
             && !self.is_cancelled()
         {
-            return Ok(battle_step!(
+            battle_step!(
                 self,
                 "battle.skip_animation",
                 self.tap_skip_animation_button("出卡后等待战斗动作")
-            ));
+            );
         }
-        Ok(true)
+        Ok(())
     }
 
     /// Consume transient screen observations after a successful start tap.
@@ -649,9 +649,7 @@ impl Runner {
             }
             return Ok(());
         }
-        if !self.skip_attack_animation_if_due(Screen::Battle, true)? {
-            return Ok(());
-        }
+        self.skip_attack_animation_if_due(Screen::Battle, true)?;
 
         // Read the current battle scene (m of n) from the BATTLE label HUD.
         let screen_scene = match battle_step!(
@@ -835,8 +833,9 @@ impl Runner {
                 self.battle.current_turn_index,
             ) {
                 if !over_configured_turns {
-                    self.select_enemy_target(turn_cfg.enemy_target.as_deref())?;
-                    if self.is_cancelled() {
+                    if !self.select_enemy_target(turn_cfg.enemy_target.as_deref())?
+                        || self.is_cancelled()
+                    {
                         return Ok(());
                     }
                 }
@@ -877,8 +876,7 @@ impl Runner {
                 tick.needs_exec,
             )
             .map(str::to_owned);
-            self.select_enemy_target(target.as_deref())?;
-            if self.is_cancelled() {
+            if !self.select_enemy_target(target.as_deref())? || self.is_cancelled() {
                 return Ok(());
             }
         }

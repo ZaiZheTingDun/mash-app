@@ -36,6 +36,7 @@ struct Game {
     frozen_until: u64,
     errors: usize,
     failure: Option<String>,
+    fail_tap: Option<usize>,
     reads: usize,
     requested_picker: bool,
     last_frame: Option<u64>,
@@ -60,6 +61,7 @@ impl Game {
             frozen_until: 0,
             errors: 0,
             failure: None,
+            fail_tap: None,
             reads: 0,
             requested_picker: false,
             last_frame: None,
@@ -317,7 +319,7 @@ impl SkillDevice for Game {
         Ok(frame)
     }
 
-    fn tap(&mut self, point: Point) -> bool {
+    fn try_tap(&mut self, point: Point) -> Result<(), String> {
         assert!(!self.is_cancelled(), "input after cancellation: {point:?}");
         let marked = self.marked_at.take();
         if (point.x, point.y) != (SKIP.x, SKIP.y) {
@@ -346,6 +348,9 @@ impl SkillDevice for Game {
             self.screen,
             self.taps
         );
+        if self.fail_tap == Some(self.taps.len()) {
+            return Err("touch transport error".into());
+        }
         if !changes.is_empty() {
             assert!(
                 self.changes.is_empty(),
@@ -359,7 +364,7 @@ impl SkillDevice for Game {
             );
             self.advance(0);
         }
-        true
+        Ok(())
     }
 
     fn failed(&mut self, message: &str) {

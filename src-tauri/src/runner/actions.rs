@@ -50,11 +50,11 @@ impl Runner {
         SkillExecutor { io: self }.execute_turn_skills(turn)
     }
 
-    pub(crate) fn select_enemy_target(&mut self, target: Option<&str>) -> AutomationResult<()> {
+    pub(crate) fn select_enemy_target(&mut self, target: Option<&str>) -> AutomationResult<bool> {
         SkillExecutor { io: self }.select_enemy_target(target)
     }
 
-    pub(super) fn tap_skip_animation_button(&mut self, reason: &str) -> bool {
+    pub(super) fn tap_skip_animation_button(&mut self, reason: &str) {
         SkillExecutor { io: self }.tap_skip_animation_button(reason)
     }
 
@@ -242,8 +242,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                     }
                 }
                 Action::EnemyTarget { target, .. } => {
-                    self.select_enemy_target(target.as_deref())?;
-                    if self.io.is_cancelled() {
+                    if !self.select_enemy_target(target.as_deref())? || self.io.is_cancelled() {
                         return Ok(false);
                     }
                 }
@@ -383,7 +382,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                             "Battle",
                             &format!("{action_label}: 技能确认弹窗显示该技能已使用，已跳过"),
                         );
-                        let _ = self.tap_skip_animation_button("技能确认弹窗已使用，跳过该技能");
+                        self.tap_skip_animation_button("技能确认弹窗已使用，跳过该技能");
                         self.io.sleep(ACTION_DELAY);
                         return Ok(self
                             .wait_for_attack_button("Battle", SKILL_WAIT_TIMEOUT)?
@@ -662,9 +661,17 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         Ok(false)
     }
 
-    fn tap_skip_animation_button(&mut self, reason: &str) -> bool {
+    fn tap_skip_animation_button(&mut self, reason: &str) {
+        if self.io.is_cancelled() {
+            return;
+        }
         self.emit_local_debug("Battle", &format!("点击战斗跳过区: {reason}"));
-        self.io.tap(SKIP_ANIMATION_BUTTON)
+        if let Err(error) = self.io.try_tap(SKIP_ANIMATION_BUTTON) {
+            self.emit_warn(
+                "Battle",
+                &format!("{reason}点击失败，继续等待画面恢复（{error}）"),
+            );
+        }
     }
 }
 

@@ -308,3 +308,69 @@ fn choice_closure_can_be_followed_by_cooldown_without_a_visible_animation() {
         .battle_ready());
     assert!((300..950).contains(&(game.taps[2].0 - game.taps[1].0)));
 }
+
+#[test]
+fn failed_enemy_input_stops_before_a_spell_or_skill_even_without_cancellation() {
+    for attempt in [1, 2] {
+        // The simulated marker starts on enemy 1 and never moves to enemy 3.
+        let mut game = Game::new(false, (0..attempt).map(|_| (ENEMY_TARGETS[2], vec![])));
+        game.fail_tap = Some(attempt);
+        assert!(!game.run(json!([
+            {"id":"e","type":"enemyTarget","target":"enemy_3"},
+            {"id":"np","type":"commandSpell","spell":"np_release","target":"servant_2"},
+            servant(false)
+        ])));
+        assert!(!game.is_cancelled());
+        assert_eq!(game.taps.len(), attempt);
+        assert!(game
+            .failure
+            .as_deref()
+            .unwrap()
+            .contains("touch transport error"));
+    }
+}
+
+#[test]
+fn skill_and_spell_skip_errors_only_warn_and_wait_for_the_hud() {
+    for (action, mut steps) in [
+        (
+            servant(false),
+            vec![(SKILL, vec![(0, "animation"), (1600, "menu")])],
+        ),
+        (
+            json!({"id":"np","type":"commandSpell","spell":"np_release","target":"servant_2"}),
+            vec![
+                (COMMAND_SPELL_BUTTON, vec![(0, "spell_menu")]),
+                (COMMAND_SPELL_OPTIONS[0], vec![(0, "spell_confirm")]),
+                (COMMAND_SPELL_CONFIRM, vec![(0, "spell_target")]),
+                (TARGET, vec![(0, "animation"), (1600, "menu")]),
+            ],
+        ),
+    ] {
+        steps.push((SKIP, vec![]));
+        let fail_at = steps.len();
+        steps.extend([(SKILL, animation()), (SKIP, vec![])]);
+        let mut game = Game::new(false, steps);
+        game.fail_tap = Some(fail_at);
+        game.completes(json!([action, servant(false)]));
+        assert!(game.taps[fail_at].0 - game.taps[fail_at - 2].0 >= 1600);
+        assert!(game
+            .messages
+            .borrow()
+            .iter()
+            .any(|message| message.contains("touch transport error")));
+    }
+}
+
+#[test]
+fn post_submission_skip_failure_does_not_fail_the_run() {
+    let mut game = Game::new(false, [(SKIP, vec![])]);
+    game.fail_tap = Some(1);
+    SkillExecutor { io: &mut game }.tap_skip_animation_button("出卡后等待战斗动作");
+    assert!(game.failure.is_none());
+    assert!(game
+        .messages
+        .borrow()
+        .iter()
+        .any(|message| message.contains("touch transport error")));
+}

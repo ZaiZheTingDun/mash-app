@@ -67,19 +67,19 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         Ok(frame)
     }
 
-    pub(super) fn select_enemy_target(&mut self, target: Option<&str>) -> AutomationResult<()> {
+    pub(super) fn select_enemy_target(&mut self, target: Option<&str>) -> AutomationResult<bool> {
         let Some(slot) = target
             .and_then(|s| s.strip_prefix("enemy_"))
             .and_then(|s| s.parse::<u8>().ok())
             .filter(|n| (1..=6).contains(n))
         else {
-            return Ok(());
+            return Ok(true);
         };
         let Some(point) = enemy_target_position(target) else {
-            return Ok(());
+            return Ok(true);
         };
         if self.io.is_cancelled() {
-            return Ok(());
+            return Ok(false);
         }
         let before = self.enemy_frame()?;
         let original = before.as_ref().and_then(|f| f.enemy_target.as_ref());
@@ -90,10 +90,10 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 "Battle",
                 &format!("当前画面不适用敌方目标 {slot}，跳过选敌"),
             );
-            return Ok(());
+            return Ok(true);
         }
         if original.is_some_and(|p| p.selected == Some(slot)) {
-            return Ok(());
+            return Ok(true);
         }
 
         // Preserve the configured first tap when the optional marker is
@@ -101,7 +101,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         let mut retry = StepRetry::new(before.as_ref().and_then(|f| f.frame.as_ref()));
         self.emit("Battle", &format!("选择敌方目标 {slot}"));
         if !self.tap_marked_skill(point) {
-            return Ok(());
+            return Ok(false);
         }
         let start = self.io.now();
         let mut deadline = start + BATTLE_HUD_READ_TIMEOUT;
@@ -118,10 +118,10 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 }
                 let state = enemy_feedback(original, &frame, slot);
                 match state {
-                    Observation::Complete => return Ok(()),
+                    Observation::Complete => return Ok(true),
                     Observation::Unexpected => {
                         self.emit_debug("Battle", "敌方布局、波次或画面已变化，不再选取原目标");
-                        return Ok(());
+                        return Ok(true);
                     }
                     _ => {}
                 }
@@ -136,7 +136,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                         &format!("同一波次仍选中其他敌人，补选目标 {slot}"),
                     );
                     if !self.tap_marked_skill(point) {
-                        return Ok(());
+                        return Ok(false);
                     }
                     deadline = self.io.now() + SKILL_ACTIVATION_START_TIMEOUT;
                 }
@@ -158,7 +158,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 &format!("未确认选中敌方目标 {slot}，最后可见标记为 {last}，{status}，继续执行"),
             );
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -246,14 +246,14 @@ mod tests {
             }
             Ok(self.frames.pop_front().unwrap_or_default())
         }
-        fn tap(&mut self, p: Point) -> bool {
+        fn try_tap(&mut self, p: Point) -> Result<(), String> {
             assert!(!self.is_cancelled());
             let i = ENEMY_TARGETS
                 .iter()
                 .position(|v| v.x == p.x && v.y == p.y)
                 .unwrap();
             self.inputs.push((self.elapsed, i + 1));
-            true
+            Ok(())
         }
         fn failed(&mut self, message: &str) {
             panic!("selection interrupted automation: {message}")

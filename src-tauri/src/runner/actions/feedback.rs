@@ -367,8 +367,14 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
             return false;
         }
         let sent = self.io.now();
-        let accepted = self.io.tap(point);
+        let result = self.io.try_tap(point);
         let returned = self.io.now();
+        let accepted = result.is_ok();
+        if let Err(error) = result {
+            let message = format!("点击失败: {error}");
+            self.io.failed(&message);
+            self.emit_warn("Battle", &message);
+        }
         let cursor = self.io.cursor().clone();
         self.emit_local_debug("Battle", &format!(
             "技能输入 x={:.3} y={:.3} sent={sent:?} returned={returned:?} durationMs={} accepted={accepted} before={cursor:?}",
