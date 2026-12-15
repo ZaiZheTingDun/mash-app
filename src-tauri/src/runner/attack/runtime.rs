@@ -93,131 +93,151 @@ impl Runner {
             self.battle.align_takeover_scene(scene);
         }
         let decision = self.attack_decision();
+        if let AttackRules::Advanced { scene, strategy } = decision.rules {
+            let read = decision.recognition();
+            let (party_ids, party_supports) = scene
+                .filter(|_| strategy.is_some())
+                .map(|scene| self.advanced_current_frontline(scene))
+                .unwrap_or_else(|| {
+                    frontline_party_ids_and_supports(&frontline_party_members(
+                        &self.build_full_party_members(),
+                    ))
+                });
+            let plan = super::advanced_runtime::AdvancedPlan {
+                scene: scene.cloned(),
+                strategy: strategy.cloned(),
+                preferences: decision.preferences,
+            };
+            let Some((cards, nps)) = self.read_attack_state_for(&party_ids, read)? else {
+                return Ok(());
+            };
+            return self.handle_advanced_attack(
+                plan,
+                &dealt,
+                cards,
+                nps,
+                party_ids,
+                party_supports,
+            );
+        }
+        let Some(plan) = self.read_normal_plan()? else {
+            return Ok(());
+        };
+        self.submit_attack_plan("Attack", plan)
+    }
+
+    /// The recognition request, front line and priorities all belong to
+    /// the same wave, including critical and custom normal-battle turns.
+    pub(super) fn read_normal_plan(&mut self) -> AutomationResult<Option<AttackPlan>> {
+        let decision = self.attack_decision();
+        let AttackRules::Normal(turn) = decision.rules else {
+            return Ok(None);
+        };
+        let current_turn = turn.cloned();
         let read = decision.recognition();
         let preferences = decision.preferences;
-        let current_turn = match decision.rules {
-            AttackRules::Normal(turn) => turn.cloned(),
-            AttackRules::Advanced { scene, strategy } => {
-                let (party_ids, party_supports) = scene
-                    .filter(|_| strategy.is_some())
-                    .map(|scene| self.advanced_current_frontline(scene))
-                    .unwrap_or_else(|| {
-                        frontline_party_ids_and_supports(&frontline_party_members(
-                            &self.build_full_party_members(),
-                        ))
-                    });
-                let plan = super::advanced_runtime::AdvancedPlan {
-                    scene: scene.cloned(),
-                    strategy: strategy.cloned(),
-                    preferences,
-                };
-                let Some((cards, nps)) = self.read_attack_state_for(&party_ids, read)? else {
-                    return Ok(());
-                };
-                return self.handle_advanced_attack(
-                    plan,
-                    &dealt,
-                    cards,
-                    nps,
-                    party_ids,
-                    party_supports,
-                );
-            }
-        };
         let party_members = self.normal_current_party_members();
         let (party_ids, party_supports) = frontline_party_ids_and_supports(&party_members);
         let Some((cards, nps)) = self.read_attack_state_for(&party_ids, read)? else {
-            return Ok(());
+            return Ok(None);
         };
-        Ok(
-            match current_turn
-                .as_ref()
-                .map(|turn| turn.attack_mode)
-                .unwrap_or_default()
-            {
-                AttackMode::Normal => {
-                    self.emit("Attack", "普通模式：按配置的攻击优先级选卡");
-                    self.pick_and_tap_attack_cards(
-                        &cards,
-                        &nps,
-                        &party_ids,
-                        &party_supports,
-                        current_turn
-                            .as_ref()
-                            .map(|turn| turn.attack_priority.as_slice()),
-                    )?;
+        let picks = match current_turn
+            .as_ref()
+            .map(|turn| turn.attack_mode)
+            .unwrap_or_default()
+        {
+            AttackMode::Normal => {
+                self.emit("Attack", "普通模式：按配置的攻击优先级选卡");
+                NormalAttackHand {
+                    cards: &cards,
+                    nps: &nps,
+                    party_ids: &party_ids,
+                    party_supports: &party_supports,
+                    preferences,
                 }
-                AttackMode::Critical => {
-                    let strategy = current_turn
+                .picks(
+                    self,
+                    current_turn
                         .as_ref()
-                        .map(|turn| &turn.critical_strategy)
-                        .cloned()
-                        .unwrap_or_default();
-                    let (picks, summary) = battle_step!(
-                        self,
-                        "battle.card_decision",
-                        choose_critical_picks(&cards, &party_members, &strategy)
-                    );
-                    let selection = match summary.bonus {
-                        Some(CriticalBonusType::MightyChain) => "精湛连携 +20% 暴击率",
-                        Some(CriticalBonusType::QuickChain) => "迅击连携 +20% 暴击率",
-                        Some(CriticalBonusType::QuickFirst) => "首张迅击 +20% 暴击率",
-                        None => match summary.chain {
-                            Some(CriticalChainType::Buster) => "力击连携",
-                            Some(CriticalChainType::Arts) => "技击连携",
-                            _ => "无额外暴击率加成",
-                        },
-                    };
-                    self.emit(
+                        .map(|turn| turn.attack_priority.as_slice()),
+                )
+            }
+            AttackMode::Critical => {
+                let strategy = current_turn
+                    .as_ref()
+                    .map(|turn| &turn.critical_strategy)
+                    .cloned()
+                    .unwrap_or_default();
+                let (picks, summary) = battle_step!(
+                    self,
+                    "battle.card_decision",
+                    choose_critical_picks(&cards, &party_members, &strategy)
+                );
+                let selection = match summary.bonus {
+                    Some(CriticalBonusType::MightyChain) => "精湛连携 +20% 暴击率",
+                    Some(CriticalBonusType::QuickChain) => "迅击连携 +20% 暴击率",
+                    Some(CriticalBonusType::QuickFirst) => "首张迅击 +20% 暴击率",
+                    None => match summary.chain {
+                        Some(CriticalChainType::Buster) => "力击连携",
+                        Some(CriticalChainType::Arts) => "技击连携",
+                        _ => "无额外暴击率加成",
+                    },
+                };
+                self.emit(
+                    "Attack",
+                    &format!(
+                        "暴击模式：{selection}，成员顺序 {}",
+                        if summary.owner_labels.is_empty() {
+                            "待补位".into()
+                        } else {
+                            summary.owner_labels.join(" → ")
+                        }
+                    ),
+                );
+                if summary.relaxed_alternation {
+                    self.emit_warn(
                         "Attack",
                         &format!(
-                            "暴击模式：{selection}，成员顺序 {}",
-                            if summary.owner_labels.is_empty() {
-                                "待补位".into()
-                            } else {
-                                summary.owner_labels.join(" → ")
-                            }
+                            "暴击模式因{}，放宽相邻成员限制并补足选卡",
+                            summary.relaxed_reason.unwrap_or("无法确认可交错的三张卡")
                         ),
                     );
-                    if summary.relaxed_alternation {
-                        self.emit_warn(
-                            "Attack",
-                            &format!(
-                                "暴击模式因{}，放宽相邻成员限制并补足选卡",
-                                summary.relaxed_reason.unwrap_or("无法确认可交错的三张卡")
-                            ),
-                        );
-                    }
-                    self.tap_picks("Attack", &picks, &cards, &party_ids)?;
                 }
-                AttackMode::Advanced => {
-                    let strategy = current_turn
-                        .as_ref()
-                        .map(|turn| &turn.advanced_card_strategy)
-                        .cloned()
-                        .unwrap_or_default();
-                    let (picks, matched_rule) = battle_step!(
-                        self,
-                        "battle.card_decision",
-                        choose_ordinary_advanced_picks_with_crit(
-                            &cards,
-                            &nps,
-                            &party_members,
-                            &strategy,
-                            preferences.prefer_crit,
-                            preferences.code_mode,
-                            &mut |skip| self.emit_skipped_code(skip),
-                        )
-                    );
-                    if let Some(rule) = matched_rule {
-                        self.emit("Attack", &format!("高级模式：命中 {rule}"));
-                    } else {
-                        self.emit("Attack", "高级模式：无规则命中，按可行动卡从左至右补位");
-                    }
-                    self.tap_picks("Attack", &picks, &cards, &party_ids)?;
+                picks
+            }
+            AttackMode::Advanced => {
+                let strategy = current_turn
+                    .as_ref()
+                    .map(|turn| &turn.advanced_card_strategy)
+                    .cloned()
+                    .unwrap_or_default();
+                let (picks, matched_rule) = battle_step!(
+                    self,
+                    "battle.card_decision",
+                    choose_ordinary_advanced_picks_with_crit(
+                        &cards,
+                        &nps,
+                        &party_members,
+                        &strategy,
+                        preferences.prefer_crit,
+                        preferences.code_mode,
+                        &mut |skip| self.emit_skipped_code(skip),
+                    )
+                );
+                if let Some(rule) = matched_rule {
+                    self.emit("Attack", &format!("高级模式：命中 {rule}"));
+                } else {
+                    self.emit("Attack", "高级模式：无规则命中，按可行动卡从左至右补位");
                 }
-            },
-        )
+                picks
+            }
+        };
+        Ok(Some(AttackPlan {
+            scene_index: self.battle.current_scene_index,
+            picks,
+            cards,
+            party_ids,
+        }))
     }
 
     pub(super) fn read_attack_state(

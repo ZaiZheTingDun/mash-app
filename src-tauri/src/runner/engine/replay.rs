@@ -89,6 +89,9 @@ enum FrameFault {
 struct Faults {
     // Number of touches before the HUD can be read, including ignored ones.
     hide_wave_until: usize,
+    // Intermittent HUD obscuration and a stream gap covering the whole chain.
+    pair_reads_left: Option<usize>,
+    skip_chain_to_next_wave: bool,
     // Acknowledge the touch without changing any selection.
     miss: std::collections::VecDeque<Tap>,
     // Keep publishing the previous selection until this feedback arrives.
@@ -166,6 +169,16 @@ impl Game {
                 "frame":frame,"attack":true,"menu":true,"dialog":false,
                 "battleDialog":false,"scene":wave.map(|w|[w,3])
             }),
+            "probe_attack_frame"
+                if self.faults.skip_chain_to_next_wave
+                    && self.selected.len() == 3
+                    && !req["exitScreens"].is_null() =>
+            {
+                json!({
+                    "frame":frame,"dialog":false,"battleDialog":false,"attack":true,"menu":true,
+                    "exitScreen":"Battle","scene":[self.wave+1,3]
+                })
+            }
             "probe_attack_frame" => {
                 let fault = (!self.taps.is_empty())
                     .then(|| self.faults.feedback.pop_front())
@@ -188,9 +201,18 @@ impl Game {
                         json!({"kind":kind,"slot":slot,"expanding":false})
                     })
                     .collect();
+                let pair = wave.filter(|_| badges.len() == 2).filter(|_| {
+                    if let Some(count) = &mut self.faults.pair_reads_left {
+                        if *count == 0 {
+                            return false;
+                        }
+                        *count -= 1;
+                    }
+                    true
+                });
                 json!({"frame":frame, "badges":badges, "dialog":false, "upright":true,
                     "returnVisible":true, "speedTwo":true, "hand":vec![80;20],
-                    "npFaces":vec![60;18], "scene":wave.filter(|_|badges.len()==2).map(|w|[w,3])})
+                    "npFaces":vec![60;18], "scene":pair.map(|w|[w,3])})
             }
             _ => panic!("unexpected sidecar command {req}"),
         }
@@ -490,4 +512,99 @@ fn wave_first_visible_during_retry_preserves_the_np_and_advances_the_turn() {
         [Some(150), Some(315), Some(2)],
         "Arash submitted his NP"
     );
+}
+
+#[test]
+fn reopened_ordinary_hand_does_not_require_the_previous_waves_gauge() {
+    // Identify the wave before tapping, before retrying or only after retrying.
+    for hide_wave_until in 2..=4 {
+        use crate::commands::settings::NoblePhantasmDetectionMode;
+        let mut replay = Replay::new(
+            2,
+            json!([
+                {"id":"one","turns":[{"id":"first","attackPriority":[{"id":"np","card":"servant_1_np"}]}]},
+                {"id":"two","turns":[{"id":"second"}]}
+            ]),
+        );
+        replay.runner.config.noble_phantasm_detection_mode =
+            NoblePhantasmDetectionMode::GaugeBeforeAttack;
+        replay.inject(Faults {
+            hide_wave_until,
+            miss: [Card(1), Card(1)].into(),
+            ..Default::default()
+        });
+        replay.takeover();
+        assert_eq!(
+            replay.taps(),
+            [
+                Np(0),
+                Card(0),
+                Card(1),
+                Card(1),
+                Back,
+                Attack,
+                Card(0),
+                Card(1),
+                Card(2)
+            ]
+        );
+        assert!(replay.runner.battle.awaiting_attack_resolution());
+    }
+}
+
+#[test]
+fn refreshed_priority_can_select_a_new_np_without_toggling_existing_cards() {
+    for late_retry in [false, true] {
+        let mut replay = Replay::new(
+            2,
+            json!([
+                {"id":"one","turns":[{"id":"first"}]},
+                {"id":"two","turns":[{"id":"second","attackPriority":[{"id":"np","card":"servant_2_np"}]}]}
+            ]),
+        );
+        replay.inject(Faults {
+            hide_wave_until: if late_retry { 3 } else { 2 },
+            miss: if late_retry {
+                [Card(2)].into()
+            } else {
+                Default::default()
+            },
+            ..Default::default()
+        });
+        replay.takeover();
+        let mut expected = vec![Card(0), Card(1)];
+        if late_retry {
+            expected.push(Card(2));
+        }
+        expected.push(Np(1));
+        assert_eq!(replay.taps(), expected);
+        assert!(replay.runner.battle.awaiting_attack_resolution());
+    }
+}
+
+#[test]
+fn refreshed_hand_keeps_the_only_pair_hud_when_the_chain_is_missed() {
+    for late_retry in [false, true] {
+        let mut replay = Replay::new(
+            2,
+            json!([
+                {"id":"one","turns":[{"id":"first"}]},
+                {"id":"two","turns":[{"id":"second"}]}
+            ]),
+        );
+        replay.inject(Faults {
+            hide_wave_until: if late_retry { 3 } else { 2 },
+            miss: if late_retry {
+                [Card(2)].into()
+            } else {
+                Default::default()
+            },
+            pair_reads_left: Some(1),
+            skip_chain_to_next_wave: true,
+            ..Default::default()
+        });
+        replay.takeover();
+        assert_eq!(replay.taps().len(), if late_retry { 4 } else { 3 });
+        assert!(replay.runner.battle.awaiting_attack_resolution());
+    }
 }

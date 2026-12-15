@@ -42,7 +42,8 @@ pub(crate) enum Pick {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct AttackRetryPlan {
+pub(crate) struct AttackPlan {
+    scene_index: usize,
     picks: Vec<Pick>,
     cards: Vec<CommandCardMatch>,
     party_ids: [Option<u32>; 3],

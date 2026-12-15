@@ -107,12 +107,13 @@ impl RetryIo for Replay {
     }
 }
 
-fn plan(mut picks: Vec<Pick>) -> AttackRetryPlan {
+fn plan(mut picks: Vec<Pick>) -> AttackPlan {
     let cards: Vec<_> = (0..5)
         .map(|slot| command_card(slot, Some(10), Some("b"), None))
         .collect();
     fill_remaining(&mut picks, &cards, &mut HashSet::new(), false);
-    AttackRetryPlan {
+    AttackPlan {
+        scene_index: 0,
         picks,
         cards,
         party_ids: [Some(10), Some(20), Some(30)],
@@ -721,6 +722,7 @@ fn final_pick_rejects_plain_return_stale_or_conflicting_exit_evidence() {
     };
     assert!(confirmed_destination(&one, &after_gap(2, 2, 2), None).is_none());
 }
+
 #[test]
 fn late_hud_requires_an_unchanged_pair_on_a_fresh_frame() {
     let pair = ready_hand(1, &[Card(1), Card(2)]);
@@ -752,4 +754,21 @@ fn late_hud_requires_an_unchanged_pair_on_a_fresh_frame() {
         feedback.observe(Some(&after_gap(4, 1, 2)), ACTION_DELAY + POLL),
         Submitted
     );
+}
+
+#[test]
+fn refreshed_pair_never_mixes_conflicting_waves_or_turns() {
+    let pair = Frame {
+        scene: Some((1, 2)),
+        turn: Some(4),
+        ..ready_hand(1, &[Card(0), Np(1)])
+    };
+    let mut current = ready_hand(2, &[Card(0), Np(1)]);
+    current.scene = Some((2, 2));
+    retain_pair_hud(&mut current, &pair);
+    assert_eq!((current.scene, current.turn), (Some((2, 2)), None));
+    current.scene = None;
+    current.turn = Some(5);
+    retain_pair_hud(&mut current, &pair);
+    assert_eq!((current.scene, current.turn), (None, Some(5)));
 }

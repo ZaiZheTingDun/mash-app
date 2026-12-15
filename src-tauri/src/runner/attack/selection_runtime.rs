@@ -18,23 +18,30 @@ trait RetryIo {
     fn decision_span(&self) -> tracing::Span;
 }
 
-fn prepare_retry(
-    io: &mut impl RetryIo,
-    plan: &AttackRetryPlan,
-    mode: NoblePhantasmDetectionMode,
-    prefer_crit: bool,
-) -> AutomationResult<Option<Vec<Pick>>> {
+fn reopen_for_retry(io: &mut impl RetryIo) -> AutomationResult<bool> {
     if io.battle().awaiting_attack_resolution() {
-        return Ok(None);
+        return Ok(false);
     }
     if !io.return_to_battle(ATTACK_RETRY_NAVIGATION_TIMEOUT)? {
-        return Ok(None);
+        return Ok(false);
     }
     io.transition(BattleFlowEvent::BattleActionable);
     if !io.reopen_attack()? {
-        return Ok(None);
+        return Ok(false);
     }
     io.transition(BattleFlowEvent::AttackScreenDetected);
+    Ok(true)
+}
+
+fn prepare_retry(
+    io: &mut impl RetryIo,
+    plan: &AttackPlan,
+    mode: NoblePhantasmDetectionMode,
+    prefer_crit: bool,
+) -> AutomationResult<Option<Vec<Pick>>> {
+    if !reopen_for_retry(io)? {
+        return Ok(None);
+    }
     if !plan.picks.iter().any(|p| matches!(p, Pick::Np { .. })) {
         return Ok(Some(plan.picks.clone()));
     }
@@ -262,19 +269,30 @@ impl Runner {
         cards: &[CommandCardMatch],
         party_ids: &[Option<u32>; 3],
     ) -> AutomationResult<()> {
+        self.submit_attack_plan(
+            screen,
+            AttackPlan {
+                scene_index: self.battle.current_scene_index,
+                picks: picks.to_vec(),
+                cards: cards.to_vec(),
+                party_ids: *party_ids,
+            },
+        )
+    }
+
+    pub(super) fn submit_attack_plan(
+        &mut self,
+        screen: &str,
+        mut plan: AttackPlan,
+    ) -> AutomationResult<()> {
         #[cfg(dev)]
         let submission = battle_span!(self, "battle.submit_cards").entered();
-        if picks.is_empty() {
+        if plan.picks.is_empty() {
             self.emit(screen, "未能选出任何卡，跳过");
             self.battle.scene_config_used = false;
             return Ok(());
         }
 
-        let mut plan = AttackRetryPlan {
-            picks: picks.to_vec(),
-            cards: cards.to_vec(),
-            party_ids: *party_ids,
-        };
         let mut retried = HashSet::new();
         let mut unavailable = HashSet::new();
         let mut history: Vec<Pick> = Vec::new();
@@ -293,6 +311,23 @@ impl Runner {
             // A subsequent confirmation frame may already show the next wave.
             if !self.advanced_mode && before.badges.len() == 2 {
                 self.battle.align_takeover_scene(before.scene);
+            }
+            if plan.scene_index != self.battle.current_scene_index {
+                // A late wave changes the party, recognition mode and priority
+                // together. Preserve actual taps and the per-slot retry budget.
+                let Some(fresh) = self.read_normal_plan()? else {
+                    return Ok(());
+                };
+                let Some(mut current) = self.wait_editable(before.frame.as_ref())? else {
+                    return Ok(());
+                };
+                if !same_editable_command_hand(&before, &current) {
+                    self.emit_warn(screen, "重新识别期间已选槽位或手牌变化，重新核对当前选卡");
+                    return Ok(());
+                }
+                retain_pair_hud(&mut current, &before);
+                plan = fresh;
+                before = current;
             }
             let candidate = next_pick(
                 &plan,
@@ -366,7 +401,7 @@ impl Runner {
                         kind: AttackLogPickKind::Np,
                         slot,
                         suit: None,
-                        servant_id: party_ids.get(slot as usize).copied().flatten(),
+                        servant_id: plan.party_ids.get(slot as usize).copied().flatten(),
                     },
                 ),
             };
@@ -383,7 +418,7 @@ impl Runner {
                     &msg,
                     AttackLogMeta {
                         command_code,
-                        front_servant_ids: *party_ids,
+                        front_servant_ids: plan.party_ids,
                         candidate_servant_ids: None,
                         command_cards: None,
                         ready_np_slots: None,
@@ -427,25 +462,10 @@ impl Runner {
                     #[cfg(dev)]
                     self.battle_trace.begin_retry();
                     self.emit_warn(screen, "确认选卡仍可编辑，返回并重新核对本轮牌面");
-                    let mode = self.config.noble_phantasm_detection_mode;
-                    let prefer = self.config.prefer_higher_critical_chance;
-                    let Some(fresh_picks) = prepare_retry(self, &plan, mode, prefer)? else {
+                    let Some(fresh) = self.recover_attack_plan(screen, plan)? else {
                         return Ok(());
                     };
-                    let mut read = self.attack_decision().recognition();
-                    read.recognize_noble_phantasms = false;
-                    let Some((cards, _)) = self.read_attack_state_for(&plan.party_ids, read)?
-                    else {
-                        return Ok(());
-                    };
-                    // No preparation action is executed during recovery. If
-                    // the hand changed, never replay a stale physical slot.
-                    if !same_cards(&plan.cards, &cards) {
-                        self.emit_warn(screen, "重进后牌面已变，废弃原选卡顺序");
-                        return Ok(());
-                    }
-                    plan.cards = cards;
-                    plan.picks = fresh_picks;
+                    plan = fresh;
                     let Some(current) = self.wait_editable(None)? else {
                         return Ok(());
                     };
@@ -477,7 +497,7 @@ impl Runner {
 }
 
 fn next_pick(
-    plan: &AttackRetryPlan,
+    plan: &AttackPlan,
     current: &Frame,
     blocked: &HashSet<Slot>,
     prefer_crit: bool,
@@ -495,6 +515,23 @@ fn next_pick(
                 .into_iter()
                 .find(eligible)
         })
+}
+
+/// Carry only previously observed HUD values across a verified re-read.
+/// A conflicting wave or turn must not inherit evidence from an older frame.
+fn retain_pair_hud(current: &mut Frame, earlier: &Frame) {
+    if earlier.badges.len() != 2
+        || earlier.scene.is_none()
+        || current
+            .scene
+            .zip(earlier.scene)
+            .is_some_and(|(a, b)| a != b)
+        || current.turn.zip(earlier.turn).is_some_and(|(a, b)| a != b)
+    {
+        return;
+    }
+    current.scene = current.scene.or(earlier.scene);
+    current.turn = current.turn.or(earlier.turn);
 }
 
 fn same_cards(old: &[CommandCardMatch], new: &[CommandCardMatch]) -> bool {
@@ -769,6 +806,40 @@ impl Runner {
         Ok(None)
     }
 
+    fn recover_attack_plan(
+        &mut self,
+        screen: &str,
+        mut plan: AttackPlan,
+    ) -> AutomationResult<Option<AttackPlan>> {
+        // The HUD may have appeared only *after* the one allowed retry.
+        // Reopening now samples gauges for the newly identified wave.
+        if plan.scene_index != self.battle.current_scene_index {
+            if !reopen_for_retry(self)? {
+                return Ok(None);
+            }
+            return self.read_normal_plan();
+        }
+        let mode = self.config.noble_phantasm_detection_mode;
+        let prefer = self.config.prefer_higher_critical_chance;
+        let Some(fresh_picks) = prepare_retry(self, &plan, mode, prefer)? else {
+            return Ok(None);
+        };
+        let mut read = self.attack_decision().recognition();
+        read.recognize_noble_phantasms = false;
+        let Some((cards, _)) = self.read_attack_state_for(&plan.party_ids, read)? else {
+            return Ok(None);
+        };
+        // No preparation action is executed during recovery. If
+        // the hand changed, never replay a stale physical slot.
+        if !same_cards(&plan.cards, &cards) {
+            self.emit_warn(screen, "重进后牌面已变，废弃原选卡顺序");
+            return Ok(None);
+        }
+        plan.cards = cards;
+        plan.picks = fresh_picks;
+        Ok(Some(plan))
+    }
+
     fn confirm_pick(
         &mut self,
         screen: &str,
@@ -780,6 +851,7 @@ impl Runner {
     ) -> AutomationResult<PickOutcome> {
         let start = self.now();
         let mut cursor = before.frame.clone();
+        let sent_scene = self.battle.current_scene_index;
         let mut feedback = PickFeedback::new(before, slot);
         feedback.entry = entry;
         while !self.is_cancelled() && self.now() - start < feedback.timeout() {
@@ -808,6 +880,17 @@ impl Runner {
                     }
                 }
                 PickAction::Retry if retried.insert(slot) => {
+                    if self.battle.current_scene_index != sent_scene {
+                        // Only the confirmed retry authorizes another input.
+                        // Let the outer loop choose it under the corrected plan.
+                        let mut frame = frame;
+                        if let Some(pair) = &feedback.late_pair {
+                            if same_editable_command_hand(pair, &frame) {
+                                retain_pair_hud(&mut frame, pair);
+                            }
+                        }
+                        return Ok(PickOutcome::Observed(frame));
+                    }
                     self.emit_warn(screen, "确认手牌和已选槽位未变，仅补点当前未选卡");
                     if self.is_cancelled() || !self.tap_at(screen, point) {
                         return Ok(PickOutcome::Stop);
