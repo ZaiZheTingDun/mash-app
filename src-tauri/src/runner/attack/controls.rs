@@ -538,10 +538,8 @@ impl Runner {
             return;
         }
         if !self.advanced_mode {
-            if let Some(slots) = np_slots {
-                self.battle
-                    .record_normal_submission(&self.scenes, picks, slots);
-            }
+            self.battle
+                .record_normal_submission(&self.scenes, picks, np_slots);
         }
         #[cfg(dev)]
         self.battle_trace.record_submission(picks);

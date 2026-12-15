@@ -100,7 +100,7 @@ impl BattleState {
         &mut self,
         scenes: &[BattleScene],
         picks: &[Pick],
-        mut slots: Vec<usize>,
+        mut np_slots: Option<Vec<usize>>,
     ) {
         // An unknown takeover wave must not truncate an earlier wave's replay.
         if self.last_screen_scene.is_none() {
@@ -110,22 +110,29 @@ impl BattleState {
         // precede them and use configured priority only as a tie-breaker.
         let key = (self.current_scene_index, self.current_turn_index);
         let turn = normal_turn_for_current_scene(scenes, key.0, key.1);
-        slots.sort_by_key(|&slot| {
-            // Re-entry can clear a selection, so use the last observed tap.
-            if let Some(index) = picks
-                .iter()
-                .rposition(|p| matches!(p, Pick::Np { slot: i, .. } if *i as usize == slot))
-            {
-                return (1, index);
-            }
-            let priority = turn.and_then(|turn| {
-                turn.attack_priority
+        if let Some(slots) = &mut np_slots {
+            slots.sort_by_key(|&slot| {
+                // Re-entry can clear a selection, so use the last observed tap.
+                if let Some(index) = picks
                     .iter()
-                    .position(|c| configured_np_slot(c) == Some(slot))
+                    .rposition(|p| matches!(p, Pick::Np { slot: i, .. } if *i as usize == slot))
+                {
+                    return (1, index);
+                }
+                let priority = turn.and_then(|turn| {
+                    turn.attack_priority
+                        .iter()
+                        .position(|c| configured_np_slot(c) == Some(slot))
+                });
+                (0, priority.unwrap_or(usize::MAX))
             });
-            (0, priority.unwrap_or(usize::MAX))
-        });
-        self.submitted_nps.entry(key).or_insert(slots);
+        }
+        self.normal_submissions
+            .entry(key)
+            .or_insert(NormalSubmission {
+                prepared: self.executed_turn_key == Some(key),
+                np_slots,
+            });
     }
 }
 
@@ -195,16 +202,22 @@ pub(crate) fn normal_current_party_members_from(
             battle.current_turn_index
         } else {
             battle
-                .submitted_nps
+                .normal_submissions
                 .range((scene_index, 0)..=(scene_index, usize::MAX))
                 .next_back()
                 .map_or(scene.turns.len(), |(&(_, last), _)| last + 1)
         };
         for turn_index in 0..completed + usize::from(current) {
             let key = (scene_index, turn_index);
-            let turn = scene.turns.get(turn_index);
-            let prepared = turn_index < completed || battle.executed_turn_key == Some(key);
-            if let Some(turn) = turn.filter(|_| prepared) {
+            let submission = battle.normal_submissions.get(&key);
+            // Only infer preparation from the plan for turns we never observed.
+            // A hand taken over after Attack can have NPs but no preparation.
+            let prepared = submission.map_or(
+                turn_index < completed || battle.executed_turn_key == Some(key),
+                |hand| hand.prepared,
+            );
+            let prepared_turn = scene.turns.get(turn_index).filter(|_| prepared);
+            if let Some(turn) = prepared_turn {
                 for action in turn_preparation_actions(turn) {
                     if let Some(resolved) =
                         resolve_available_member_action(&members, &original_members, action)
@@ -218,8 +231,8 @@ pub(crate) fn normal_current_party_members_from(
                 replay_completed_turn(
                     &mut members,
                     &original_members,
-                    turn,
-                    battle.submitted_nps.get(&key).map(Vec::as_slice),
+                    prepared_turn,
+                    submission.and_then(|hand| hand.np_slots.as_deref()),
                     &mut np_use_counts,
                 );
             }

@@ -9,6 +9,13 @@ use super::*;
 // Battle state
 // ---------------------------------------------------------------------------
 
+pub(super) struct NormalSubmission {
+    /// Starting on the hand skips this turn's configured preparation.
+    pub(super) prepared: bool,
+    /// Some([]) confirms three command cards. A chain alone may not reveal the slots.
+    pub(super) np_slots: Option<Vec<usize>>,
+}
+
 pub(crate) struct BattleState {
     pub(super) spells: actions::SpellProgress,
     /// Explicit finite state for the battle runner's screen/action flow.
@@ -45,9 +52,8 @@ pub(crate) struct BattleState {
     /// Normal-mode turn config that has already had preparation actions
     /// executed. Advanced mode continues to use `executed_scene_index`.
     pub(crate) executed_turn_key: Option<(usize, usize)>,
-    /// Confirmed NP slots for each normal-mode (wave, turn). An empty hand
-    /// here means that three ordinary cards were committed, not missing data.
-    pub(super) submitted_nps: std::collections::BTreeMap<(usize, usize), Vec<usize>>,
+    /// Observed hands keyed by (wave, turn), including direct takeovers.
+    pub(super) normal_submissions: std::collections::BTreeMap<(usize, usize), NormalSubmission>,
     /// Whether we used the scene config (vs fallback) — drives card selection
     pub(crate) scene_config_used: bool,
     /// Consecutive command-card owner recognition failures across the current
@@ -123,7 +129,7 @@ impl BattleState {
             initial_hud_wait_started_at: None,
             executed_scene_index: None,
             executed_turn_key: None,
-            submitted_nps: Default::default(),
+            normal_submissions: Default::default(),
             scene_config_used: false,
             command_card_owner_failure_count: 0,
             command_card_owner_fallback_to_full_party: false,

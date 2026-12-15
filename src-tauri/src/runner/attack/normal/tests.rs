@@ -206,7 +206,7 @@ fn normal_attack_replays_the_previous_np_before_matching_the_replacements_comman
             .map(super::super::controls::Slot::from)
             .collect();
         let hand = super::super::controls::ready_hand(1, &marks);
-        battle.record_normal_submission(&scenes, &replay.submitted, hand.submitted_nps().unwrap());
+        battle.record_normal_submission(&scenes, &replay.submitted, hand.submitted_nps());
         (party_ids, read.ids, replay.submitted)
     };
 
