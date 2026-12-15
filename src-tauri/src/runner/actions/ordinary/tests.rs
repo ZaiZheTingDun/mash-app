@@ -15,7 +15,7 @@ impl SkillIo for Replay {
     }
     fn confirm(
         &mut self,
-        _: &str,
+        _: &OrdinarySkill<'_>,
         expected: SkillPostTapExpectation,
     ) -> AutomationResult<Option<SkillPostTapOutcome>> {
         self.events.push("confirm");
@@ -115,17 +115,29 @@ fn replay(actor: SkillActor, case: &'static str, verify: bool, ok: bool, expecte
 
 #[test]
 fn ordinary_skills_only_retry_before_confirming_a_target() {
+    // A generic unchanged HUD never authorizes reopening the master panel.
+    for case in ["lost", "unconfirmed"] {
+        replay(SkillActor::Master, case, true, false, "skill confirm fail");
+    }
+    replay(
+        SkillActor::Servant,
+        "lost",
+        true,
+        true,
+        "skill confirm retry skill confirm skip attack",
+    );
+    replay(
+        SkillActor::Servant,
+        "unconfirmed",
+        true,
+        false,
+        "skill confirm retry skill confirm fail",
+    );
     for actor in [SkillActor::Servant, SkillActor::Master] {
         for (case, verify, ok, steps) in [
             ("cancel_confirm", false, false, "skill confirm fail"),
             ("cancel_confirm", true, false, "skill confirm fail"),
             ("frozen", true, false, "skill confirm fail"),
-            (
-                "lost",
-                true,
-                true,
-                "skill confirm retry skill confirm skip attack",
-            ),
             ("cancel_target", false, false, "skill confirm visible fail"),
             ("cancel_target", true, false, "skill confirm visible fail"),
             ("plain", false, true, "skill confirm skip attack"),
@@ -140,12 +152,6 @@ fn ordinary_skills_only_retry_before_confirming_a_target() {
             ("late", false, false, "skill confirm visible fail"),
             ("late", true, false, "skill confirm visible fail"),
             ("unconfirmed", false, false, "skill confirm fail"),
-            (
-                "unconfirmed",
-                true,
-                false,
-                "skill confirm retry skill confirm fail",
-            ),
             ("no_activation", false, true, "skill confirm skip attack"),
             (
                 "no_activation",

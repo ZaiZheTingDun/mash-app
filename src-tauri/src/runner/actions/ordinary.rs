@@ -20,7 +20,7 @@ pub(super) trait SkillIo {
     fn press(&mut self, skill: &OrdinarySkill<'_>, retry: bool) -> AutomationResult<bool>;
     fn confirm(
         &mut self,
-        label: &str,
+        skill: &OrdinarySkill<'_>,
         expected: SkillPostTapExpectation,
     ) -> AutomationResult<Option<SkillPostTapOutcome>>;
     fn choose(
@@ -48,11 +48,14 @@ impl OrdinarySkill<'_> {
                 };
                 return Ok(io.fail(self.label, reason));
             }
-            let can_retry = verify && !retry;
+            let can_retry = verify && !retry && matches!(self.actor, SkillActor::Servant);
             retry = true;
-            let outcome = io.confirm(self.label, expected)?;
+            let outcome = io.confirm(self, expected)?;
             let mut observed = match outcome {
                 Some(SkillPostTapOutcome::Unchanged) if can_retry => continue,
+                Some(SkillPostTapOutcome::MasterPanelOpen) => {
+                    return Ok(io.fail(self.label, MASTER_PANEL_STILL_OPEN_MESSAGE));
+                }
                 None | Some(SkillPostTapOutcome::Unchanged) => {
                     return Ok(io.fail(self.label, SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE))
                 }
@@ -100,21 +103,22 @@ impl OrdinarySkill<'_> {
 
 impl<D: SkillDevice> SkillIo for SkillExecutor<'_, D> {
     fn press(&mut self, skill: &OrdinarySkill<'_>, retry: bool) -> AutomationResult<bool> {
+        if matches!(skill.actor, SkillActor::Master) {
+            return self.press_master_skill(skill.button);
+        }
         if retry {
             self.emit_warn("Battle", "技能点击未确认生效，重试一次");
-        }
-        if matches!(skill.actor, SkillActor::Master) {
-            return self.press_master_skill(skill.button, retry);
         }
         self.io.emit_skill_tap_debug("点击从者技能", skill.button);
         Ok(self.tap_skill_step(skill.button))
     }
     fn confirm(
         &mut self,
-        label: &str,
+        skill: &OrdinarySkill<'_>,
         expected: SkillPostTapExpectation,
     ) -> AutomationResult<Option<SkillPostTapOutcome>> {
-        self.handle_skill_post_tap(label, expected)
+        let icon = matches!(skill.actor, SkillActor::Master).then_some(skill.button);
+        self.handle_skill_post_tap(skill.label, expected, icon)
     }
     fn choose(
         &mut self,

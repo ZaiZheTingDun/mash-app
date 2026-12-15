@@ -5,6 +5,7 @@
 
 use super::*;
 
+const MASTER_PANEL_STILL_OPEN_MESSAGE: &str = "御主技能面板仍展开，未观察到技能响应";
 const SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE: &str =
     "技能点击未观察到状态变化（请检查该技能目标选择是否正确，无目标请选择无目标）";
 
@@ -17,6 +18,7 @@ pub(crate) enum SkillUseDialogState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SkillPostTapOutcome {
     Unchanged,
+    MasterPanelOpen,
     OptionsReady([u8; 32]),
     Confirmed,
     AlreadyUsed,
@@ -149,28 +151,27 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                         },
                     );
                     if let Some(change) = order_change {
-                        let mut retry = false;
-                        let outcome = loop {
-                            if !self.press_master_skill(pos, retry)? {
-                                return Ok(
-                                    self.fail_skill_execution(&action_label, "点击御主技能失败")
-                                );
+                        if !self.press_master_skill(pos)? {
+                            return Ok(self.fail_skill_execution(&action_label, "点击御主技能失败"));
+                        }
+                        let outcome = match self.handle_skill_post_tap(
+                            &action_label,
+                            SkillPostTapExpectation::OrderChange,
+                            Some(pos),
+                        )? {
+                            Some(SkillPostTapOutcome::MasterPanelOpen) => {
+                                return Ok(self.fail_skill_execution(
+                                    &action_label,
+                                    MASTER_PANEL_STILL_OPEN_MESSAGE,
+                                ));
                             }
-                            match self.handle_skill_post_tap(
-                                &action_label,
-                                SkillPostTapExpectation::OrderChange,
-                            )? {
-                                Some(SkillPostTapOutcome::Unchanged) if !retry => {
-                                    retry = true;
-                                }
-                                None | Some(SkillPostTapOutcome::Unchanged) => {
-                                    return Ok(self.fail_skill_execution(
-                                        &action_label,
-                                        SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
-                                    ))
-                                }
-                                Some(outcome) => break outcome,
+                            None | Some(SkillPostTapOutcome::Unchanged) => {
+                                return Ok(self.fail_skill_execution(
+                                    &action_label,
+                                    SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
+                                ))
                             }
+                            Some(outcome) => outcome,
                         };
                         if matches!(outcome, SkillPostTapOutcome::AlreadyUsed) {
                             continue;
@@ -308,26 +309,34 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         &mut self,
         action_label: &str,
         expectation: SkillPostTapExpectation,
+        master_icon: Option<Point>,
     ) -> AutomationResult<Option<SkillPostTapOutcome>> {
         #[cfg(dev)]
         let _span = battle_span!(self, "battle.skill_response_wait").entered();
         let mut start = self.io.now();
         let mut confirming = false;
         let mut retry = StepRetry::default();
+        let master = master_icon.is_some();
+        let mut panel = master_icon
+            .map(|icon| feedback::MasterPanelRetry::new(icon, self.io.cursor().as_ref()));
+        let mut query = self.skill_frame_request(
+            &[
+                BATTLE_ACTION_MENU_ELEMENT,
+                ATTACK_BUTTON_ELEMENT,
+                SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
+                ORDER_CHANGE_CLOSE_BUTTON_ELEMENT,
+            ],
+            true,
+            expectation.selection(),
+        );
+        if master {
+            query["masterPanel"] = serde_json::Value::Bool(true);
+        }
         loop {
             if self.io.is_cancelled() {
                 return Ok(None);
             }
-            let mut frame = self.next_skill_frame(
-                &[
-                    BATTLE_ACTION_MENU_ELEMENT,
-                    ATTACK_BUTTON_ELEMENT,
-                    SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
-                    ORDER_CHANGE_CLOSE_BUTTON_ELEMENT,
-                ],
-                true,
-                expectation.selection(),
-            )?;
+            let mut frame = self.read_skill_frame(query.clone())?;
             if self.io.is_cancelled() {
                 return Ok(None);
             }
@@ -348,6 +357,16 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 return Ok(None);
             }
             let elapsed = self.io.now().duration_since(start);
+            if let Some(panel) = &mut panel {
+                if panel.due(frame.as_ref(), self.io.cursor().as_ref(), elapsed) {
+                    self.emit_warn("Battle", "御主技能面板仍展开，仅补点一次当前技能");
+                    self.io.emit_skill_tap_debug("补点御主技能", panel.icon);
+                    if !self.tap_skill_step(panel.icon) {
+                        return Ok(None);
+                    }
+                    continue;
+                }
+            }
             if let Some(frame) = frame {
                 let dialog = frame
                     .dialog
@@ -376,6 +395,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                                 retry = StepRetry::default();
                             }
                             confirming = true;
+                            panel = None;
                             start = self.io.now();
                             continue;
                         }
@@ -392,13 +412,25 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                         }
                     }
                     None => {
-                        if retry.due(expectation.unchanged(&frame), elapsed, self.io.verify()) {
+                        if !master
+                            && retry.due(expectation.unchanged(&frame), elapsed, self.io.verify())
+                        {
                             return Ok(Some(SkillPostTapOutcome::Unchanged));
                         }
                     }
                 }
             }
-            if elapsed >= SKILL_ACTIVATION_START_TIMEOUT {
+            // The panel may have closed while the picker is still loading.
+            // Keep observing it without reopening or pressing another skill.
+            let timeout = if master && !confirming {
+                SKILL_WAIT_TIMEOUT
+            } else {
+                SKILL_ACTIVATION_START_TIMEOUT
+            };
+            if elapsed >= timeout {
+                if panel.as_ref().is_some_and(|p| p.still_open()) {
+                    return Ok(Some(SkillPostTapOutcome::MasterPanelOpen));
+                }
                 self.emit_local_debug(
                     "Battle",
                     &format!(

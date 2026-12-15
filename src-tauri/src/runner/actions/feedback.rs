@@ -1,5 +1,5 @@
 use super::*;
-use crate::screen::SkillFrame;
+use crate::screen::{SkillCursor, SkillFrame};
 use serde_json::json;
 
 /// Only the current step can be replayed. A timeout without another
@@ -45,6 +45,16 @@ impl SkillFrame {
 
     pub(in crate::runner) fn battle_dialog_open(&self) -> bool {
         self.visible(BATTLE_DIALOG_CLOSE_ELEMENT) == Some(true)
+    }
+
+    fn unchanged_skill_hud(&self) -> bool {
+        self.battle_ready()
+            && self.visible(SKILL_TARGET_CLOSE_BUTTON_ELEMENT) == Some(false)
+            && self.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(false)
+            && self
+                .dialog
+                .as_ref()
+                .is_some_and(|d| !d.found && d.error.is_none())
     }
 
     pub(in crate::runner) fn battle_ready(&self) -> bool {
@@ -118,68 +128,124 @@ enum PanelAction {
     Observe,
 }
 
-fn panel_action(frame: Option<&SkillFrame>, retry: bool) -> PanelAction {
-    if frame.is_some_and(SkillFrame::battle_dialog_open) {
-        return PanelAction::Observe;
+fn panel_action(frame: Option<&SkillFrame>) -> PanelAction {
+    match frame {
+        Some(frame) if frame.battle_dialog_open() => PanelAction::Observe,
+        Some(frame) if frame.battle_ready() && frame.master_panel == Some(true) => {
+            PanelAction::Press
+        }
+        Some(frame) if frame.battle_ready() && frame.master_panel == Some(false) => {
+            PanelAction::Open
+        }
+        _ => PanelAction::Observe,
     }
-    let hud = frame.filter(|f| f.battle_ready());
-    match hud.and_then(|f| f.master_panel) {
-        Some(true) => PanelAction::Press,
-        Some(false) => PanelAction::Open,
-        None if retry => PanelAction::Observe,
-        None => PanelAction::Open,
+}
+
+/// A button inside the open panel can be missed while it slides in. Only
+/// the original panel on the same stream authorizes another icon tap.
+pub(super) struct MasterPanelRetry {
+    pub(super) icon: Point,
+    last: Option<SkillCursor>,
+    retry: StepRetry,
+}
+
+impl MasterPanelRetry {
+    pub(super) fn new(icon: Point, cursor: Option<&SkillCursor>) -> Self {
+        Self {
+            icon,
+            last: cursor.cloned(),
+            retry: StepRetry::default(),
+        }
+    }
+
+    pub(super) fn still_open(&self) -> bool {
+        self.last.is_some() && self.retry.consecutive >= 2
+    }
+
+    pub(super) fn due(
+        &mut self,
+        frame: Option<&SkillFrame>,
+        cursor: Option<&SkillCursor>,
+        elapsed: Duration,
+    ) -> bool {
+        let Some(frame) = frame else {
+            return self.retry.due(false, elapsed, true);
+        };
+        let Some((last, current)) = self.last.as_mut().zip(cursor) else {
+            self.last = None;
+            return false;
+        };
+        if current.stream_id != last.stream_id
+            || current.frame_id <= last.frame_id
+            || frame.master_panel == Some(false)
+            || frame.battle_dialog_open()
+            || frame.visible(TARGET_PICKER_TITLE_ELEMENT) == Some(true)
+            || frame.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(true)
+            || frame.visible(BATTLE_ACTION_MENU_ELEMENT) == Some(false)
+            || frame.visible(ATTACK_BUTTON_ELEMENT) == Some(false)
+        {
+            self.last = None;
+            return false;
+        }
+        last.frame_id = current.frame_id;
+        self.retry.due(
+            frame.master_panel == Some(true)
+                && frame.visible(BATTLE_DIALOG_CLOSE_ELEMENT) == Some(false)
+                && frame.unchanged_skill_hud(),
+            elapsed,
+            elapsed < SKILL_WAIT_TIMEOUT,
+        )
     }
 }
 
 impl<D: SkillDevice> SkillExecutor<'_, D> {
-    pub(super) fn press_master_skill(
-        &mut self,
-        button: Point,
-        retry: bool,
-    ) -> AutomationResult<bool> {
+    pub(super) fn press_master_skill(&mut self, button: Point) -> AutomationResult<bool> {
         let query = || {
             json!({
                 "masterPanel": true,
                 "elements": [BATTLE_ACTION_MENU_ELEMENT, ATTACK_BUTTON_ELEMENT, BATTLE_DIALOG_CLOSE_ELEMENT],
             })
         };
-        // Inspect the current panel without consuming a possible late response.
-        // On Observe, handle_skill_post_tap can still read that response.
-        let panel = self.io.probe(query()).recoverable()?.ok();
-        match panel_action(panel.as_ref(), retry) {
-            PanelAction::Observe => {
-                self.emit_debug("Battle", "御主面板或战斗界面已变化，继续观察技能响应");
+        let mut panel = self.io.probe(query()).recoverable()?.ok();
+        let start = self.io.now();
+        let mut opening = false;
+        while !self.io.is_cancelled() {
+            if panel.as_ref().is_some_and(SkillFrame::battle_dialog_open) {
+                // Leave the pending dialog to the response loop. No icon was
+                // tapped here, so there is no pre-input cursor to retry from.
+                *self.io.cursor() = None;
                 return Ok(true);
             }
-            PanelAction::Press => {}
-            PanelAction::Open => {
+            let elapsed = self.io.now().duration_since(start);
+            let action = panel_action(panel.as_ref());
+            // Preserve a single best-effort attempt if only the icon borders
+            // are inconclusive. A definitely closed panel needs more time.
+            let uncertain_icons = action == PanelAction::Observe
+                && elapsed >= SKILL_ACTIVATION_START_TIMEOUT
+                && panel.as_ref().is_some_and(SkillFrame::battle_ready);
+            if action == PanelAction::Press || (opening && uncertain_icons) {
+                break;
+            }
+            if elapsed >= SKILL_WAIT_TIMEOUT {
+                self.emit_warn("Battle", "等待御主技能面板展开超时");
+                return Ok(false);
+            }
+            if !opening && (action == PanelAction::Open || uncertain_icons) {
                 self.emit("Battle", "打开御主技能面板");
                 self.io
                     .emit_skill_tap_debug("点击御主技能面板", EQUIPMENT_BUTTON);
                 if !self.tap_skill_step(EQUIPMENT_BUTTON) {
                     return Ok(false);
                 }
-                let start = self.io.now();
-                while !self.io.is_cancelled() {
-                    self.io.sleep(ACTION_DELAY);
-                    let frame = self.read_skill_frame(query())?;
-                    if frame.as_ref().is_some_and(SkillFrame::battle_dialog_open) {
-                        return Ok(true);
-                    }
-                    if panel_action(frame.as_ref(), retry) == PanelAction::Press {
-                        break;
-                    }
-                    if self.io.now().duration_since(start) >= SKILL_ACTIVATION_START_TIMEOUT {
-                        if retry && panel_action(frame.as_ref(), true) == PanelAction::Observe {
-                            return Ok(true);
-                        }
-                        self.emit_debug("Battle", "未确认御主面板展开，继续通过技能响应判断");
-                        break;
-                    }
-                }
+                opening = true;
             }
+            self.io.sleep(ACTION_DELAY);
+            panel = self.read_skill_frame(query())?;
         }
         self.io.emit_skill_tap_debug("点击御主技能", button);
+        // A failed cursor read must not leave the preceding panel tap eligible
+        // for an icon retry.
+        *self.io.cursor() = None;
         Ok(self.tap_skill_step(button))
     }
 
@@ -226,6 +292,16 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         dialog: bool,
         selection: Option<SelectionDialogKind>,
     ) -> AutomationResult<Option<SkillFrame>> {
+        let request = self.skill_frame_request(elements, dialog, selection);
+        self.read_skill_frame(request)
+    }
+
+    pub(super) fn skill_frame_request(
+        &self,
+        elements: &[&str],
+        dialog: bool,
+        selection: Option<SelectionDialogKind>,
+    ) -> serde_json::Value {
         let mut elements = elements.to_vec();
         if elements.contains(&BATTLE_ACTION_MENU_ELEMENT) {
             elements.push(BATTLE_DIALOG_CLOSE_ELEMENT);
@@ -233,7 +309,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         if selection.is_some() || elements.iter().any(|name| PICKER_BUTTONS.contains(name)) {
             elements.push(TARGET_PICKER_TITLE_ELEMENT);
         }
-        let request = json!({
+        json!({
             "elements": elements,
             "dialog": dialog.then(|| json!({
                 "templateKey": SKILL_USE_DIALOG_TEMPLATE,
@@ -246,8 +322,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 "templateKey": SKILL_SELECTION_CLOSE_BUTTON_TEMPLATE,
                 "region": skill_selection_close_region(kind),
             })),
-        });
-        self.read_skill_frame(request)
+        })
     }
 
     pub(super) fn next_order_change_frame(
@@ -262,7 +337,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         }))
     }
 
-    fn read_skill_frame(
+    pub(super) fn read_skill_frame(
         &mut self,
         mut request: serde_json::Value,
     ) -> AutomationResult<Option<SkillFrame>> {
@@ -303,13 +378,7 @@ impl SkillPostTapExpectation {
     }
 
     pub(super) fn unchanged(self, frame: &SkillFrame) -> bool {
-        frame.battle_ready()
-            && frame.visible(SKILL_TARGET_CLOSE_BUTTON_ELEMENT) == Some(false)
-            && frame.visible(ORDER_CHANGE_CLOSE_BUTTON_ELEMENT) == Some(false)
-            && frame
-                .dialog
-                .as_ref()
-                .is_some_and(|d| !d.found && d.error.is_none())
+        frame.unchanged_skill_hud()
             && (self.selection().is_none() || frame.selection == Some(false))
     }
 
@@ -344,7 +413,7 @@ mod tests {
         assert!(frame.battle_dialog_open());
         assert!(!frame.battle_ready());
         assert!(!SkillPostTapExpectation::ActivationStart.unchanged(&frame));
-        assert_eq!(panel_action(Some(&frame), true), PanelAction::Observe);
+        assert_eq!(panel_action(Some(&frame)), PanelAction::Observe);
         frame
             .elements
             .insert(BATTLE_ACTION_MENU_ELEMENT.into(), false);
@@ -357,7 +426,7 @@ mod tests {
             .elements
             .insert(BATTLE_ACTION_MENU_ELEMENT.into(), true);
         assert!(frame.battle_ready());
-        assert_eq!(panel_action(Some(&frame), false), PanelAction::Press);
+        assert_eq!(panel_action(Some(&frame)), PanelAction::Press);
         frame.elements.remove(BATTLE_DIALOG_CLOSE_ELEMENT);
         assert!(frame.battle_ready());
     }
@@ -414,14 +483,13 @@ mod tests {
             "elements":{"battle_action_menu":true}
         }))
         .unwrap();
-        assert_eq!(panel_action(Some(&frame), true), PanelAction::Observe);
+        assert_eq!(panel_action(Some(&frame)), PanelAction::Observe);
         frame.elements.insert(ATTACK_BUTTON_ELEMENT.into(), true);
-        assert_eq!(panel_action(Some(&frame), true), PanelAction::Press);
-        assert_eq!(panel_action(Some(&frame), false), PanelAction::Press);
+        assert_eq!(panel_action(Some(&frame)), PanelAction::Press);
         frame.master_panel = Some(false);
-        assert_eq!(panel_action(Some(&frame), true), PanelAction::Open);
+        assert_eq!(panel_action(Some(&frame)), PanelAction::Open);
         frame.master_panel = None;
-        assert_eq!(panel_action(Some(&frame), true), PanelAction::Observe);
+        assert_eq!(panel_action(Some(&frame)), PanelAction::Observe);
         let mut wait = SlotWait::default();
         let elapsed = SKILL_ACTIVATION_START_TIMEOUT;
         assert_eq!(wait.observe(&frame, false, elapsed), SlotAction::Observe);

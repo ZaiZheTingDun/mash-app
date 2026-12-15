@@ -156,7 +156,7 @@ fn dim_button_then_marker_flicker_never_deselects_the_back_slot() {
 }
 
 #[test]
-#[ignore = "known issue: a missed panel tap sends the skill to a closed panel"]
+#[ignore = "known issue: a missed panel-opening tap is not retried"]
 fn missed_panel_open_only_retries_the_panel() {
     let mut game = Game::new(
         true,
