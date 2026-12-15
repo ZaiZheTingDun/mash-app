@@ -297,7 +297,7 @@ impl SkillDevice for Game {
             if self.last_frame.is_some() {
                 assert_eq!(after["streamId"], self.cursor.as_ref().unwrap().stream_id);
             }
-            if self.ms < self.frozen_until {
+            if self.ms < self.frozen_until || self.screen == "frozen" {
                 self.advance(100);
                 return Ok(SkillFrame::default());
             }

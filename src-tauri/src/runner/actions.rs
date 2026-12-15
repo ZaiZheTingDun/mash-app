@@ -608,8 +608,9 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
             self.io.sleep(SKILL_POLL_INTERVAL);
         };
         let mut wait;
-        let start = self.io.now();
+        let mut start;
         if current.slot.as_ref().is_some_and(|s| s.selected) {
+            start = self.io.now();
             wait = feedback::SlotWait::new(None);
             if wait.observe(&current, completing, Duration::ZERO) == feedback::SlotAction::Ready {
                 return Ok(true);
@@ -619,6 +620,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
             if !self.tap_skill_step(tap_pos) {
                 return Ok(false);
             }
+            start = self.io.now();
             wait = feedback::SlotWait::new(self.io.cursor().as_ref());
             self.io.sleep(ORDER_CHANGE_SELECTION_CONFIRM_DELAY);
         }
@@ -642,6 +644,9 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                         if !self.tap_skill_step(tap_pos) {
                             return Ok(false);
                         }
+                        // A late retry still needs a full observation window.
+                        // Keep the original SlotWait so it cannot tap again.
+                        start = self.io.now();
                     }
                 }
             } else {

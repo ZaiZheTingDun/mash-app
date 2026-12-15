@@ -119,6 +119,39 @@ fn order_change_retries_only_the_unmarked_slot() {
 }
 
 #[test]
+fn late_order_change_retry_gets_its_own_feedback_window_but_no_third_tap() {
+    for delay in [Some(100), Some(2550), None] {
+        let mut steps = vec![
+            (EQUIPMENT_SKILLS[2], vec![(0, "swap_empty")]),
+            (FRONT, vec![(0, "swap_front")]),
+            // After a stall the two fresh unselected observations arrive
+            // 2500 and 2800 ms after the missed tap. The next poll is at 3100.
+            (BACK, vec![(0, "frozen"), (2450, "swap_waiting_back")]),
+            (
+                BACK,
+                delay.map(|ms| (ms, "swap_both")).into_iter().collect(),
+            ),
+        ];
+        if delay.is_some() {
+            steps.push((ORDER_CHANGE_CONFIRM, animation()));
+        }
+        let mut game = Game::new(false, steps);
+        game.screen = "master";
+        let actions = json!([swap("servant_4")]);
+        if let Some(delay) = delay {
+            game.completes(actions);
+            assert!(game.taps[4].0 - game.taps[3].0 >= delay);
+        } else {
+            assert!(!game.run(actions));
+            assert!(game.failure.is_some());
+            assert!(game.steps.is_empty());
+            assert!((3000..3300).contains(&(game.ms - game.taps[3].0)));
+        }
+        assert_eq!(game.taps[3].0 - game.taps[2].0, 2800);
+    }
+}
+
+#[test]
 fn missing_front_marker_never_toggles_the_selected_back_or_submits_the_wrong_pair() {
     let mut game = Game::new(
         true,
