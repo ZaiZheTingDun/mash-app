@@ -63,7 +63,27 @@ fn identify(x: u32, y: u32) -> Tap {
     Other(x, y)
 }
 
+#[derive(Clone, Copy)]
+enum FrameFault {
+    Missing,
+    Duplicate,
+    Unreadable,
+    Delayed,
+}
+
+#[derive(Default)]
+struct Faults {
+    // Number of touches before the HUD can be read, including ignored ones.
+    hide_wave_until: usize,
+    // Acknowledge the touch without changing any selection.
+    miss: std::collections::VecDeque<Tap>,
+    // Keep publishing the previous selection until this feedback arrives.
+    feedback: std::collections::VecDeque<FrameFault>,
+}
+
 struct Game {
+    faults: Faults,
+    prior: Vec<Tap>,
     wave: u32,
     frame: u64,
     hand_open: bool,
@@ -74,6 +94,11 @@ struct Game {
 impl Game {
     fn tap(&mut self, input: Tap) {
         self.taps.push(input);
+        self.prior.clone_from(&self.selected);
+        if self.faults.miss.front() == Some(&input) {
+            self.faults.miss.pop_front();
+            return;
+        }
         match input {
             Attack | Back => {
                 self.hand_open = input == Attack;
@@ -94,8 +119,9 @@ impl Game {
     fn reply(&mut self, req: &Value) -> Value {
         self.frame += 1;
         let frame = json!({"streamId":"game","frameId":self.frame});
+        let wave = (self.taps.len() >= self.faults.hide_wave_until).then_some(self.wave);
         match req["cmd"].as_str().unwrap() {
-            "read_battle_scene" => json!({"scene":self.wave, "total":3}),
+            "read_battle_scene" => json!({"scene":wave, "total":3}),
             "find_command_cards" => json!({"cards":cards()}),
             "find_noble_phantasms" => json!({"slots":nps()}),
             "probe_skill_frame" => json!({"frame":frame,"elements":{
@@ -104,11 +130,20 @@ impl Game {
             }}),
             "probe_attack_frame" if !self.hand_open => json!({
                 "frame":frame,"attack":true,"menu":true,"dialog":false,
-                "battleDialog":false,"scene":[self.wave,3]
+                "battleDialog":false,"scene":wave.map(|w|[w,3])
             }),
             "probe_attack_frame" => {
-                let badges: Vec<_> = self
-                    .selected
+                let fault = (!self.taps.is_empty())
+                    .then(|| self.faults.feedback.pop_front())
+                    .flatten();
+                let selection = match fault {
+                    Some(FrameFault::Missing) => return json!({"frame":null}),
+                    Some(FrameFault::Duplicate) => return json!({"frame":req["after"]}),
+                    Some(FrameFault::Unreadable) => return json!({"frame":frame}),
+                    Some(FrameFault::Delayed) => &self.prior,
+                    None => &self.selected,
+                };
+                let badges: Vec<_> = selection
                     .iter()
                     .map(|t| {
                         let (kind, slot) = match t {
@@ -121,7 +156,7 @@ impl Game {
                     .collect();
                 json!({"frame":frame, "badges":badges, "dialog":false, "upright":true,
                     "returnVisible":true, "speedTwo":true, "hand":vec![80;20],
-                    "npFaces":vec![60;18], "scene":(badges.len()==2).then_some([self.wave,3])})
+                    "npFaces":vec![60;18], "scene":wave.filter(|_|badges.len()==2).map(|w|[w,3])})
             }
             _ => panic!("unexpected sidecar command {req}"),
         }
@@ -165,6 +200,8 @@ struct Replay {
 impl Replay {
     fn new(wave: u32, scenes: Value) -> Self {
         let game = Arc::new(Mutex::new(Game {
+            faults: Faults::default(),
+            prior: vec![],
             wave,
             frame: 0,
             hand_open: true,
@@ -235,6 +272,10 @@ impl Replay {
         }
     }
 
+    fn inject(&self, faults: Faults) {
+        self.game.lock().unwrap().faults = faults;
+    }
+
     fn takeover(&mut self) {
         self.runner
             .transition_battle_flow(BattleFlowEvent::AttackScreenDetected);
@@ -279,4 +320,34 @@ fn takeover_keeps_a_manual_card_and_executes_the_next_turn() {
         [Card(0), Card(1), Attack, Np(1), Card(0), Card(1)]
     );
     assert!(replay.runner.battle.awaiting_attack_resolution());
+}
+
+#[test]
+fn delayed_feedback_with_frame_gaps_does_not_toggle_a_selected_card() {
+    use FrameFault::*;
+    let mut replay = Replay::new(1, json!([{"id":"wave","turns":[{"id":"one"}]}]));
+    replay.inject(Faults {
+        feedback: [Delayed, Missing, Duplicate, Unreadable, Delayed].into(),
+        ..Default::default()
+    });
+    replay.takeover();
+    assert_eq!(replay.taps(), [Card(0), Card(1), Card(2)]);
+    assert!(replay.runner.battle.awaiting_attack_resolution());
+}
+
+#[test]
+fn a_missed_pick_is_retried_only_once_per_slot() {
+    for (i, pick) in [Card(0), Card(1), Card(2)].into_iter().enumerate() {
+        let mut replay = Replay::new(1, json!([{"id":"wave","turns":[{"id":"one"}]}]));
+        replay.inject(Faults {
+            hide_wave_until: 1,
+            miss: [pick].into(),
+            ..Default::default()
+        });
+        replay.takeover();
+        let mut expected = vec![Card(0), Card(1), Card(2)];
+        expected.insert(i, pick);
+        assert_eq!(replay.taps(), expected);
+        assert!(replay.runner.battle.awaiting_attack_resolution());
+    }
 }
