@@ -452,3 +452,4 @@ fn seeded_missed_inputs_and_delays_resume_without_repeating_accepted_steps() {
 }
 
 mod dialogs;
+mod recording;
