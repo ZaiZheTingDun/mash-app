@@ -127,6 +127,9 @@ fn takeover_does_not_swap_in_waver_before_his_next_skill() {
         battle.align_takeover_scene(Some((2, 3)));
         if prepared {
             battle.executed_turn_key = Some((1, 0));
+            battle
+                .applied_actions
+                .insert(0, scenes[1].turns[0].preparation_actions[0].clone());
         }
         battle.record_normal_submission(&scenes, &[], slots);
         battle.update_normal_turn(false, true);
@@ -167,6 +170,33 @@ fn takeover_skips_unused_end_of_turn_skills_but_replays_observed_nps() {
     let full = normal_current_party_members_from(original.clone(), &scenes, &battle);
     assert_eq!(full[0], original[3], "Arash's submitted NP counts");
     assert_eq!(full[1], original[1], "Habetrot did not use skill 3");
+}
+
+#[test]
+fn a_replacement_with_the_same_id_does_not_inherit_the_casters_retirement() {
+    // Chen Gong sacrifices our Habetrot. The support copy filling her slot
+    // must not receive the end-of-turn effect of the removed member.
+    let original = [
+        frontline_member("own", 0, 315, false),
+        frontline_member("gong", 1, 258, false),
+        frontline_member("ally", 2, 150, false),
+        frontline_member("support", 3, 315, true),
+        frontline_member("reserve", 4, 37, false),
+        None,
+    ];
+    let scenes = [normal_scene("wave", vec![normal_turn(vec![], vec![])])];
+    let mut battle = BattleState::new();
+    battle.align_takeover_scene(Some((1, 1)));
+    battle.executed_turn_key = Some((0, 0));
+    battle.applied_actions.insert(0,serde_json::from_value(serde_json::json!({
+        "id":"retire","type":"servant","servant":"servant_1","servantMemberId":"own","skill":"skill_3",
+        "target":"servant_3"
+    })).unwrap());
+    battle.record_normal_submission(&scenes, &[], Some(vec![1]));
+    battle.update_normal_turn(false, true);
+    let members = normal_current_party_members_from(original.clone(), &scenes, &battle);
+    assert_eq!(members[0], original[3]);
+    assert_eq!(members[3], original[4]);
 }
 
 #[test]

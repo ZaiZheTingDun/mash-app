@@ -37,6 +37,13 @@ fn wave_two_skill(last_executed_turn: usize) -> Option<Action> {
     for index in 0..=last_executed_turn {
         battle.current_turn_index = index;
         battle.executed_turn_key = Some((0, index));
+        battle.applied_actions.extend(
+            scenes[0].turns[index]
+                .preparation_actions
+                .iter()
+                .cloned()
+                .enumerate(),
+        );
         battle.record_normal_submission(&scenes, &[], Some(Vec::new()));
     }
     battle.current_scene_index = 1;

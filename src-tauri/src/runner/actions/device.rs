@@ -14,6 +14,7 @@ pub(in crate::runner) trait SkillDevice {
     fn sleep(&mut self, delay: Duration);
     fn is_cancelled(&self) -> bool;
     fn verify(&self) -> bool;
+    fn record_lineup_action(&mut self, _index: usize, _action: &Action) {}
     fn spells(&mut self) -> &mut SpellProgress;
     fn cursor(&mut self) -> &mut Option<SkillCursor>;
     fn probe(&mut self, request: Value) -> Result<SkillFrame, CvError>;
@@ -58,6 +59,12 @@ impl SkillDevice for Runner {
 
     fn verify(&self) -> bool {
         self.config.verify_skill_activation
+    }
+
+    fn record_lineup_action(&mut self, index: usize, action: &Action) {
+        if !self.advanced_mode {
+            self.battle.applied_actions.insert(index, action.clone());
+        }
     }
 
     fn spells(&mut self) -> &mut SpellProgress {

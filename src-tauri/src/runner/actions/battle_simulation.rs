@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 type Change = (u64, &'static str);
 type Step = (Point, Vec<Change>);
 
-fn frames() -> &'static Value {
+pub(in crate::runner) fn frames() -> &'static Value {
     static DATA: OnceLock<Value> = OnceLock::new();
     DATA.get_or_init(|| {
         serde_json::from_str(include_str!(concat!(
@@ -26,6 +26,7 @@ struct Game {
     ms: u64,
     stream: &'static str,
     spells: SpellProgress,
+    applied: Vec<(usize, Action)>,
     screen: &'static str,
     changes: VecDeque<Change>,
     steps: VecDeque<Step>,
@@ -52,6 +53,7 @@ impl Game {
             ms: 0,
             stream: "sim",
             spells: Default::default(),
+            applied: vec![],
             screen: "menu",
             changes: VecDeque::new(),
             steps: steps.into_iter().collect(),
@@ -264,6 +266,10 @@ impl SkillDevice for Game {
     fn verify(&self) -> bool {
         self.verify
     }
+    fn record_lineup_action(&mut self, index: usize, action: &Action) {
+        self.applied.push((index, action.clone()));
+    }
+
     fn spells(&mut self) -> &mut SpellProgress {
         &mut self.spells
     }
@@ -720,6 +726,11 @@ pub(in crate::runner) fn prepare_interrupted_turn(battle: &mut BattleState) {
     game.cancel_at = None;
     game.completes(turn);
     assert_eq!(game.taps.len(), 13);
+    assert!(matches!(
+        game.applied.as_slice(),
+        [(1, Action::Servant { .. }), (3, Action::Equipment { .. })]
+    ));
+    battle.applied_actions.extend(game.applied);
     battle.spells = game.spells;
     battle.executed_turn_key = Some((battle.current_scene_index, battle.current_turn_index));
 }

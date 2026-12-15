@@ -11,7 +11,7 @@ use super::*;
 
 pub(super) struct NormalSubmission {
     /// Starting on the hand skips this turn's configured preparation.
-    pub(super) prepared: bool,
+    pub(super) preparation: Option<Vec<Action>>,
     /// Some([]) confirms three command cards. A chain alone may not reveal the slots.
     pub(super) np_slots: Option<Vec<usize>>,
 }
@@ -53,6 +53,9 @@ pub(crate) struct BattleState {
     /// Normal-mode turn config that has already had preparation actions
     /// executed. Advanced mode continues to use `executed_scene_index`.
     pub(crate) executed_turn_key: Option<(usize, usize)>,
+    /// Resolved actions completed in this hand. Keep the prefix across
+    /// command-spell recovery, and never apply the same step twice.
+    pub(super) applied_actions: std::collections::BTreeMap<usize, Action>,
     /// Observed hands keyed by (wave, turn), including direct takeovers.
     pub(super) normal_submissions: std::collections::BTreeMap<(usize, usize), NormalSubmission>,
     /// The very first hand can be submitted before any wave is readable.
@@ -141,6 +144,7 @@ impl BattleState {
             initial_hud_wait_started_at: None,
             executed_scene_index: None,
             executed_turn_key: None,
+            applied_actions: Default::default(),
             normal_submissions: Default::default(),
             pending_takeover: None,
             scene_config_used: false,

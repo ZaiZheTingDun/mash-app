@@ -127,8 +127,10 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                         selection: skill_selection.as_ref(),
                     };
                     let verify = self.io.verify();
-                    if !skill.play(self, verify)? {
-                        return Ok(false);
+                    match skill.play(self, verify)? {
+                        SkillResult::Applied => self.io.record_lineup_action(index, action),
+                        SkillResult::AlreadyUsed => continue,
+                        SkillResult::Failed => return Ok(false),
                     }
                 }
                 Action::Equipment {
@@ -192,6 +194,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                         if !self.wait_for_attack_button("Battle", SKILL_WAIT_TIMEOUT)? {
                             return Ok(self.fail_skill_execution(&action_label, "等待攻击按钮超时"));
                         }
+                        self.io.record_lineup_action(index, action);
                         self.io.sleep(ORDER_CHANGE_EXTRA_SETTLE);
                     } else {
                         let skill = OrdinarySkill {
@@ -202,7 +205,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                             selection: None,
                         };
                         let verify = self.io.verify();
-                        if !skill.play(self, verify)? {
+                        if skill.play(self, verify)? == SkillResult::Failed {
                             return Ok(false);
                         }
                     }
@@ -680,7 +683,7 @@ mod selection;
 use crate::runner::feedback::{Observation, StepRetry};
 mod ordinary;
 use crate::screen::SkillIconState;
-use ordinary::{OrdinarySkill, SkillActor, SkillPress};
+use ordinary::{OrdinarySkill, SkillActor, SkillPress, SkillResult};
 
 mod helpers;
 pub(crate) use helpers::*;

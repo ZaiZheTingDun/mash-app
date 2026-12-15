@@ -79,9 +79,9 @@ impl SkillIo for Replay {
         self.events.extend(["skip", "attack"]);
         Ok(self.case != "no_attack")
     }
-    fn fail(&mut self, _: &str, _: &str) -> bool {
+    fn fail(&mut self, _: &str, _: &str) -> SkillResult {
         self.events.push("fail");
-        false
+        SkillResult::Failed
     }
 }
 
@@ -113,7 +113,14 @@ fn replay(actor: SkillActor, case: &'static str, verify: bool, ok: bool, expecte
         .then_some(Point::new(0.5, 0.3)),
         selection: case.starts_with("option").then_some(&selection),
     };
-    assert_eq!(skill.play(&mut io, verify).unwrap(), ok, "{case}");
+    let result = if !ok {
+        SkillResult::Failed
+    } else if case == "used" {
+        SkillResult::AlreadyUsed
+    } else {
+        SkillResult::Applied
+    };
+    assert_eq!(skill.play(&mut io, verify).unwrap(), result, "{case}");
     assert_eq!(io.events.join(" "), expected, "{case}");
 }
 

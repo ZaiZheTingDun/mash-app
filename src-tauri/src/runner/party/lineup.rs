@@ -289,36 +289,33 @@ pub(crate) fn apply_party_member_lineup_change_at(
         return;
     }
 
-    let Action::Servant { servant, skill, .. } = action else {
-        return;
-    };
-    let Some(source_index) = servant
-        .as_deref()
-        .and_then(|value| parse_index(value, "servant_"))
-        .filter(|index| *index < 3)
-    else {
-        return;
-    };
-    let (Some(member), Some(skill)) = (members[source_index].as_ref(), skill.as_deref()) else {
-        return;
-    };
-    for rule in change_order_rules() {
-        if Some(rule.servant_id) != member.servant_id {
-            continue;
-        }
-        if rule.timing != timing {
-            continue;
-        }
-        if let ChangeOrderTrigger::ServantSkill {
-            skill: trigger_skill,
-        } = &rule.trigger
-        {
-            if trigger_skill == skill {
-                apply_member_change_order_effect(members, source_index, &rule.effect);
-                return;
-            }
-        }
+    if let Some((source, effect)) = skill_lineup_effect(members, action, timing) {
+        apply_member_change_order_effect(members, source, effect);
     }
+}
+
+pub(super) fn skill_lineup_effect(
+    members: &[Option<PartyMemberRuntime>; 6],
+    action: &Action,
+    timing: ChangeOrderTiming,
+) -> Option<(usize, &'static ChangeOrderEffect)> {
+    let Action::Servant {
+        servant,
+        skill: Some(skill),
+        ..
+    } = action
+    else {
+        return None;
+    };
+    let slot = parse_index(servant.as_deref()?, "servant_").filter(|s| *s < 3)?;
+    let id = members[slot].as_ref()?.servant_id?;
+    change_order_rules().iter().find_map(|rule| {
+        let ChangeOrderTrigger::ServantSkill { skill: expected } = &rule.trigger else {
+            return None;
+        };
+        (rule.servant_id == id && rule.timing == timing && expected == skill)
+            .then_some((slot, &rule.effect))
+    })
 }
 
 #[cfg(test)]

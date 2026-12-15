@@ -12,6 +12,9 @@ enum Tap {
     Np(u32),
     Attack,
     Back,
+    Skill(usize, usize),
+    Target(usize),
+    Skip,
     Other(u32, u32),
 }
 use Tap::*;
@@ -60,6 +63,17 @@ fn identify(x: u32, y: u32) -> Tap {
             return Np(n.slot);
         }
     }
+    for (i, skills) in SERVANT_SKILLS.iter().enumerate() {
+        if let Some(j) = skills.iter().position(|&p| hit(p)) {
+            return Skill(i, j);
+        }
+    }
+    if let Some(i) = SKILL_TARGETS.iter().position(|&p| hit(p)) {
+        return Target(i);
+    }
+    if hit(SKIP_ANIMATION_BUTTON) {
+        return Skip;
+    }
     Other(x, y)
 }
 
@@ -83,6 +97,7 @@ struct Faults {
 
 struct Game {
     faults: Faults,
+    skill_response: Option<&'static str>,
     prior: Vec<Tap>,
     wave: u32,
     frame: u64,
@@ -112,7 +127,7 @@ impl Game {
                     self.selected.push(input);
                 }
             }
-            Other(..) => {}
+            Skill(..) | Target(_) | Skip | Other(..) => {}
         }
     }
 
@@ -124,10 +139,29 @@ impl Game {
             "read_battle_scene" => json!({"scene":wave, "total":3}),
             "find_command_cards" => json!({"cards":cards()}),
             "find_noble_phantasms" => json!({"slots":nps()}),
-            "probe_skill_frame" => json!({"frame":frame,"elements":{
-                (ATTACK_BUTTON_ELEMENT):true, (BATTLE_ACTION_MENU_ELEMENT):true,
-                (BATTLE_DIALOG_CLOSE_ELEMENT):false
-            }}),
+            "probe_skill_frame" => {
+                let key = if matches!(self.taps.last(), Some(Skill(..))) {
+                    self.skill_response.unwrap_or("menu")
+                } else {
+                    "menu"
+                };
+                let mut out = actions::battle_simulation::frames()["frames"][key]["result"].clone();
+                out["frame"] = frame;
+                if req["excludeSpellTarget"] == true && key == "target" {
+                    out["spellTarget"] = json!(false);
+                }
+                for name in ["selection", "dialog", "masterPanel"] {
+                    if req[name].is_null() {
+                        out[name] = Value::Null;
+                    }
+                }
+                out["elements"].as_object_mut().unwrap().retain(|name, _| {
+                    req["elements"]
+                        .as_array()
+                        .is_some_and(|v| v.iter().any(|e| e == name))
+                });
+                out
+            }
             "probe_attack_frame" if !self.hand_open => json!({
                 "frame":frame,"attack":true,"menu":true,"dialog":false,
                 "battleDialog":false,"scene":wave.map(|w|[w,3])
@@ -167,9 +201,9 @@ struct Touch(Arc<Mutex<Game>>, Arc<BattleRunHandle>);
 impl TouchBackend for Touch {
     fn tap(&mut self, x: u32, y: u32) -> Result<(), String> {
         let tap = identify(x, y);
-        self.0.lock().unwrap().tap(tap);
-        // End a scenario at the first preparation input, before any skill dialog.
-        if matches!(tap, Other(..)) {
+        let mut game = self.0.lock().unwrap();
+        game.tap(tap);
+        if matches!(tap, Other(..)) || (matches!(tap, Skill(..)) && game.skill_response.is_none()) {
             self.1.request_stop();
         }
         Ok(())
@@ -201,6 +235,7 @@ impl Replay {
     fn new(wave: u32, scenes: Value) -> Self {
         let game = Arc::new(Mutex::new(Game {
             faults: Faults::default(),
+            skill_response: None,
             prior: vec![],
             wave,
             frame: 0,
@@ -349,5 +384,78 @@ fn a_missed_pick_is_retried_only_once_per_slot() {
         expected.insert(i, pick);
         assert_eq!(replay.taps(), expected);
         assert!(replay.runner.battle.awaiting_attack_resolution());
+    }
+}
+
+#[test]
+fn skipped_preparation_never_retires_a_servant_who_joins_after_an_np() {
+    // T1 was taken over without swapping. Habetrot is still in reserve
+    // when T2 filters her skill, and joins only after Arash's NP.
+    let mut replay = Replay::new(
+        1,
+        json!([{"id":"wave","turns":[
+            {"id":"one","preparationActions":[{"id":"swap","type":"equipment","skill":"skill_3",
+                "orderChange":{"front":"servant_1","frontMemberId":"slot-1","frontServantId":150,
+                    "back":"servant_4","backMemberId":"slot-4","backServantId":315}}]},
+            {"id":"two","preparationActions":[{"id":"retire","type":"servant",
+                "servant":"servant_1","servantId":315,"servantMemberId":"slot-4","skill":"skill_3",
+                "target":"servant_3","targetMemberId":"slot-3","targetIsSupport":true}],
+                "attackPriority":[{"id":"arash","card":"servant_2_np"}]},
+            {"id":"three","preparationActions":[{"id":"buff","type":"servant",
+                "servant":"servant_1","servantId":37,"servantMemberId":"slot-5","skill":"skill_2"}]}
+        ]}]),
+    );
+    replay.takeover();
+    replay.next_turn();
+    assert_eq!(
+        replay.taps(),
+        [Card(0), Card(1), Card(2), Attack, Np(1), Card(0), Card(1)]
+    );
+    replay.next_turn();
+    assert_eq!(
+        &replay.taps()[7..],
+        &[Attack, Card(0), Card(1), Card(2)],
+        "Waver is still in reserve; never press his skill on Habetrot"
+    );
+    let (ids, _) = frontline_party_ids_and_supports(&replay.runner.normal_current_party_members());
+    assert_eq!(ids, [Some(150), Some(315), Some(2)]);
+}
+
+#[test]
+fn only_an_applied_habetrot_skill_retires_her_at_turn_end() {
+    for (response, after) in [("target", 37), ("used", 315)] {
+        let mut replay = Replay::new(
+            1,
+            json!([{"id":"wave","turns":[
+                {"id":"one","attackPriority":[{"id":"arash","card":"servant_2_np"}]},
+                {"id":"two","preparationActions":[{"id":"retire","type":"servant",
+                    "servant":"servant_2","servantId":315,"servantMemberId":"slot-4","skill":"skill_3",
+                    "target":"servant_3","targetMemberId":"slot-3","targetIsSupport":true}]},
+                {"id":"three"}
+            ]}]),
+        );
+        replay.game.lock().unwrap().skill_response = Some(response);
+        replay.takeover();
+        replay.next_turn();
+        replay.next_turn();
+        let mut expected = vec![Np(1), Card(0), Card(1), Skill(1, 2)];
+        if response == "target" {
+            expected.push(Target(2));
+        }
+        expected.extend([
+            Skip,
+            Attack,
+            Card(0),
+            Card(1),
+            Card(2),
+            Attack,
+            Card(0),
+            Card(1),
+            Card(2),
+        ]);
+        assert_eq!(replay.taps(), expected);
+        let (ids, _) =
+            frontline_party_ids_and_supports(&replay.runner.normal_current_party_members());
+        assert_eq!(ids, [Some(150), Some(after), Some(2)], "{response}");
     }
 }

@@ -22,6 +22,13 @@ pub(super) enum SkillPress {
     Retried(feedback::ReadyIcon),
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SkillResult {
+    Applied,
+    AlreadyUsed,
+    Failed,
+}
+
 pub(super) trait SkillIo {
     fn press(
         &mut self,
@@ -43,11 +50,15 @@ pub(super) trait SkillIo {
     fn target(&mut self, point: Point) -> AutomationResult<bool>;
     fn wait_activation(&mut self, press: &SkillPress) -> AutomationResult<bool>;
     fn finish(&mut self) -> AutomationResult<bool>;
-    fn fail(&mut self, label: &str, reason: &str) -> bool;
+    fn fail(&mut self, label: &str, reason: &str) -> SkillResult;
 }
 
 impl OrdinarySkill<'_> {
-    pub(super) fn play(&self, io: &mut impl SkillIo, verify: bool) -> AutomationResult<bool> {
+    pub(super) fn play(
+        &self,
+        io: &mut impl SkillIo,
+        verify: bool,
+    ) -> AutomationResult<SkillResult> {
         let expected = skill_post_tap_expectation(self.selection, self.target, false);
         let mut retry = None;
         loop {
@@ -71,7 +82,7 @@ impl OrdinarySkill<'_> {
                 None | Some(SkillPostTapOutcome::Unchanged) => {
                     return Ok(io.fail(self.label, SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE))
                 }
-                Some(SkillPostTapOutcome::AlreadyUsed) => return Ok(true),
+                Some(SkillPostTapOutcome::AlreadyUsed) => return Ok(SkillResult::AlreadyUsed),
                 Some(SkillPostTapOutcome::Confirmed) => None,
                 Some(SkillPostTapOutcome::Observed(stage)) => Some(stage),
             };
@@ -104,7 +115,7 @@ impl OrdinarySkill<'_> {
             if !io.finish()? {
                 return Ok(io.fail(self.label, "等待攻击按钮超时"));
             }
-            return Ok(true);
+            return Ok(SkillResult::Applied);
         }
     }
 }
@@ -174,8 +185,9 @@ impl<D: SkillDevice> SkillIo for SkillExecutor<'_, D> {
         self.io.sleep(ACTION_DELAY);
         self.wait_for_attack_button("Battle", SKILL_WAIT_TIMEOUT)
     }
-    fn fail(&mut self, label: &str, reason: &str) -> bool {
-        self.fail_skill_execution(label, reason)
+    fn fail(&mut self, label: &str, reason: &str) -> SkillResult {
+        self.fail_skill_execution(label, reason);
+        SkillResult::Failed
     }
 }
 
