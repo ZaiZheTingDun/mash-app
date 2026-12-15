@@ -10,6 +10,7 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 pub(crate) struct BattleState {
+    pub(super) spells: actions::SpellProgress,
     /// Explicit finite state for the battle runner's screen/action flow.
     /// Counters below are context carried by this state machine; transient
     /// "where are we in the flow?" facts live in `flow` instead of booleans.
@@ -109,6 +110,7 @@ impl GrandSceneProgress {
 impl BattleState {
     pub(crate) fn new() -> Self {
         Self {
+            spells: Default::default(),
             flow: BattleFlowState::PreBattle,
             attack_animation_skip_at: None,
             selection_return_used: false,
@@ -146,6 +148,7 @@ impl BattleState {
             self.flow = transition.next;
             if let BattleFlowEvent::AttackCardsSubmitted { at } = event {
                 self.attack_animation_skip_at = Some(at);
+                self.spells.submitted();
                 self.selection_return_used = false;
             } else if !matches!(self.flow, BattleFlowState::AwaitingAttackResolution { .. }) {
                 self.attack_animation_skip_at = None;

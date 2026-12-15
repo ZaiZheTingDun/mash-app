@@ -121,7 +121,7 @@ const ATTACK_SCREEN_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
 /// Allow a delayed card tap time to appear before returning from a
 /// confirmed editable hand. Once submitted there is no return or replay.
 const ATTACK_SUBMISSION_STUCK_TIMEOUT: Duration = Duration::from_secs(5);
-const ATTACK_RETRY_NAVIGATION_TIMEOUT: Duration = Duration::from_secs(5);
+const ATTACK_RETRY_NAVIGATION_TIMEOUT: Duration = Duration::from_secs(10);
 /// Short window after a skill tap where the Battle action menu should
 /// disappear if the game accepted the input. Keep this small so a missed
 /// tap retries promptly instead of stalling the whole turn.

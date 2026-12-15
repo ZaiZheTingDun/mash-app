@@ -258,6 +258,35 @@ pub(crate) struct SkillIconProbe {
     pub sample: [u8; 32],
 }
 
+#[derive(Clone, Copy, PartialEq, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum SpellDialog {
+    Menu,
+    NpRelease,
+    Restore,
+    Target,
+    #[serde(other)]
+    #[default]
+    Unknown,
+}
+
+#[derive(Default, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct CommandSpellProbe {
+    pub state: SpellDialog,
+    pub enabled: Option<bool>,
+    pub menu_enabled: [Option<bool>; 2],
+}
+
+#[derive(Default, Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct EnemyTargetProbe {
+    pub layout: Option<u8>,
+    pub visible: [bool; 6],
+    pub selected: Option<u8>,
+    pub wave: Option<u32>,
+}
+
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct SkillFrame {
@@ -267,6 +296,9 @@ pub(crate) struct SkillFrame {
     pub selection: Option<bool>,
     pub selection_enabled: Option<bool>,
     pub skill_icon: Option<SkillIconProbe>,
+    pub command_spell: Option<CommandSpellProbe>,
+    pub spell_target: Option<bool>,
+    pub enemy_target: Option<EnemyTargetProbe>,
     pub selection_sample: Option<[u8; 32]>,
     pub master_panel: Option<bool>,
     pub slot: Option<OrderChangeSelectionProbe>,

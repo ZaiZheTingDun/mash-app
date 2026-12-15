@@ -119,7 +119,7 @@ fn command_spell_waits_for_the_ally_title_after_confirmation() {
     let mut game = Game::new(
         true,
         [
-            (COMMAND_SPELL_BUTTON, vec![]),
+            (COMMAND_SPELL_BUTTON, vec![(900, "spell_menu")]),
             (COMMAND_SPELL_OPTIONS[0], vec![(300, "spell_confirm")]),
             (COMMAND_SPELL_CONFIRM, vec![(1200, "spell_target")]),
             (TARGET, animation()),
@@ -234,4 +234,23 @@ fn unrelated_overlay_and_partial_icon_borders_are_not_actionable() {
         assert!(game.taps[0].0 >= 600);
         assert!(game.taps[1].0 - game.taps[0].0 >= 3200);
     }
+}
+
+#[test]
+fn choice_closure_can_be_followed_by_cooldown_without_a_visible_animation() {
+    let mut game = Game::new(
+        true,
+        [
+            (SERVANT_SKILLS[0][1], vec![(0, "choice")]),
+            (NP_SELECTION_OPTIONS_3[2], vec![(0, "cooldown")]),
+            (SKIP, vec![]),
+        ],
+    );
+    assert!(game.run(json!([option(false)])));
+    assert!(game.steps.is_empty());
+    assert_eq!(game.screen, "cooldown");
+    assert!(game
+        .snapshot(&json!({"elements":frames()["common"]["elements"]}))
+        .battle_ready());
+    assert!((300..950).contains(&(game.taps[2].0 - game.taps[1].0)));
 }

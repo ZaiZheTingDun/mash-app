@@ -245,8 +245,10 @@ impl Runner {
         };
 
         let mut np_detection_mode = self.config.noble_phantasm_detection_mode;
-        if recognize_noble_phantasms && reads_np_gauge_before_attack(np_detection_mode)
-            && self.battle.pre_attack_nps.is_none() {
+        if recognize_noble_phantasms
+            && reads_np_gauge_before_attack(np_detection_mode)
+            && self.battle.pre_attack_nps.is_none()
+        {
             self.emit_warn("Attack", "接管选卡时无攻击前宝具条记录，本次按宝具卡识别");
             np_detection_mode = NoblePhantasmDetectionMode::Card;
         }

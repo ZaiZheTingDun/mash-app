@@ -9,7 +9,7 @@ use crate::screen::{AttackObservation as Frame, SkillCursor};
 /// transitions and the decision about which NP reading to use.
 trait RetryIo {
     fn return_to_battle(&mut self, timeout: Duration) -> AutomationResult<bool>;
-    fn reopen_attack(&mut self, timeout: Duration) -> AutomationResult<bool>;
+    fn reopen_attack(&mut self) -> AutomationResult<bool>;
     fn transition(&mut self, event: BattleFlowEvent);
     fn read_live_nps(&mut self) -> AutomationResult<Option<Vec<NoblePhantasmMatch>>>;
     fn battle(&self) -> &BattleState;
@@ -31,7 +31,7 @@ fn prepare_retry(
         return Ok(None);
     }
     io.transition(BattleFlowEvent::BattleActionable);
-    if !io.reopen_attack(ATTACK_RETRY_NAVIGATION_TIMEOUT)? {
+    if !io.reopen_attack()? {
         return Ok(None);
     }
     io.transition(BattleFlowEvent::AttackScreenDetected);
@@ -679,17 +679,16 @@ impl RetryIo for Runner {
             return Ok(false);
         }
         battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
-        if !self.wait_for_attack_button("Battle", timeout)?
-            && !self.is_cancelled()
-            && !self.wait_for_attack_button("Battle", timeout)?
-        {
-            self.emit_warn("Attack", "选卡重试返回 Battle 超时，稍后继续恢复");
+        if !self.wait_for_attack_button("Battle", timeout)? {
+            if !self.is_cancelled() {
+                self.emit_warn("Attack", "等待返回战斗界面超时，尚未提交本轮攻击");
+            }
             return Ok(false);
         }
         Ok(true)
     }
 
-    fn reopen_attack(&mut self, _timeout: Duration) -> AutomationResult<bool> {
+    fn reopen_attack(&mut self) -> AutomationResult<bool> {
         if self.is_cancelled() || !self.tap_attack_button()? {
             return Ok(false);
         }

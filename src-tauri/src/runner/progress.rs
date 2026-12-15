@@ -105,6 +105,10 @@ pub(super) struct RunStatistics {
 }
 
 impl RunStatistics {
+    pub(super) fn pending_screen(&self) -> Option<Screen> {
+        self.ap_recovery.as_ref().map(|_| Screen::APRecovery)
+    }
+
     pub(super) fn new(recorder: Option<BattleRunRecorder>) -> Self {
         Self {
             ap_recovery: None,

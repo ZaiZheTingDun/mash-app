@@ -329,3 +329,27 @@ fn no_evidence_after_retry_does_not_invent_depletion_or_authorize_more_taps() {
     };
     assert!(message.contains("已补选一次") && message.contains("列表上半页"));
 }
+
+/// Feed a misleading background battle before the confirmed quest departure.
+pub(in crate::runner) fn enter_after_pending_recovery(run: &BattleRunHandle) {
+    let mut r = Replay::new(&[Copper]);
+    r.start_copper(2);
+    assert!(matches!(
+        r.send(1100, 2, dialog(Copper, 2)),
+        Decide(Copper, 2)
+    ));
+    let mut stats = RunStatistics::new(None);
+    stats.ap_recovery = Some(r.flow);
+    let other = RunStatistics::new(None);
+    assert_eq!(other.pending_screen(), None);
+    assert_eq!(stats.pending_screen(), Some(Screen::APRecovery));
+    r.flow = stats.ap_recovery.take().unwrap();
+    assert!(matches!(r.send(1900, 3, screen("Battle")), Wait));
+    assert!(matches!(r.send(2500, 4, dialog(Copper, 2)), Wait));
+    assert_eq!(run.progress_snapshot().ap_recovery_usage.copper, 0);
+    let Confirmed(item, quantity) = r.send(3100, 5, screen("SupportSelect")) else {
+        panic!("expected confirmed AP recovery")
+    };
+    run.record_recovery(item, quantity);
+    assert!(matches!(r.send(3500, 6, screen("SupportSelect")), Wait));
+}

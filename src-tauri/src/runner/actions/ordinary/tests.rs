@@ -71,7 +71,7 @@ impl SkillIo for Replay {
         self.events.push("target");
         true
     }
-    fn wait_activation(&mut self) -> AutomationResult<bool> {
+    fn wait_activation(&mut self, _: &SkillPress) -> AutomationResult<bool> {
         self.events.push("activation");
         Ok(self.case != "no_activation")
     }

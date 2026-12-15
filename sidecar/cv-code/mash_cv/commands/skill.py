@@ -4,6 +4,8 @@ import base64
 
 import cv2
 
+from mash_cv.battle.command_spells import probe_command_spell, spell_picker_source
+from mash_cv.battle.enemy_target import probe_enemy_target
 from mash_cv.battle.probes import (
     _master_panel_open,
     _order_change_confirm_enabled,
@@ -39,11 +41,27 @@ def probe_skill_frame(session: CvSession, cmd: dict) -> dict:
             return {"frame": None}
 
     result = {"frame": info, "elements": {}}
-    for name in cmd.get("elements", []):
+    names = list(cmd.get("elements", []))
+    if cmd.get("commandSpell"):
+        names.extend(("command_spell_close_button", "target_picker_title"))
+    if cmd.get("excludeSpellTarget"):
+        names.append("target_picker_title")
+    if cmd.get("enemyTarget"):
+        names.extend(("battle_action_menu", "attack_button", "battle_dialog_close_button"))
+    for name in dict.fromkeys(names):
         match = _find_element_by_name(session.ocr_service, session.settings, session.store, img, "Battle", name)
         # Unknown elements must never be treated as evidence of disappearance.
         if not match.get("error"):
             result["elements"][name] = match["found"]
+    if cmd.get("commandSpell"):
+        result["commandSpell"] = probe_command_spell(img, result["elements"], session.ocr_service.current_server)
+    if cmd.get("excludeSpellTarget"):
+        picker = result["elements"].get("target_picker_title")
+        result["spellTarget"] = spell_picker_source(img) if picker is True else None
+    if cmd.get("enemyTarget"):
+        result["enemyTarget"] = probe_enemy_target(
+            img, session.digits, session.store, result["elements"], session.ocr_service.current_server,
+        )
     if dialog := cmd.get("dialog"):
         result["dialog"] = _probe_skill_use_dialog(
             session.store, img, dialog["templateKey"], dialog.get("dialogRegion", DEFAULT_REGION),

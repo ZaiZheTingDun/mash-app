@@ -119,8 +119,8 @@ impl Runner {
 
             // Until settlement, the AP probe owns this flow. A quantity
             // dialog can otherwise route to the Battle visible behind it.
-            let detection = if self.statistics.ap_recovery.is_some() {
-                Ok(Screen::APRecovery)
+            let detection = if let Some(pending) = self.statistics.pending_screen() {
+                Ok(pending)
             } else if support_trace.is_active() {
                 support_trace.in_scope(|| {
                     support_phase!("support.detect_screen", self.sidecar().detect(None))
@@ -713,6 +713,9 @@ impl Runner {
             ) {
                 if !over_configured_turns {
                     self.select_enemy_target(turn_cfg.enemy_target.as_deref())?;
+                    if self.is_cancelled() {
+                        return Ok(());
+                    }
                 }
             }
         }
@@ -752,6 +755,9 @@ impl Runner {
             )
             .map(str::to_owned);
             self.select_enemy_target(target.as_deref())?;
+            if self.is_cancelled() {
+                return Ok(());
+            }
         }
 
         // Click the attack button

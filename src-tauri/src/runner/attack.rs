@@ -387,7 +387,9 @@ fn advanced_rule_requires_np_recognition(rule: &AdvancedRule) -> bool {
 }
 
 pub(crate) fn rule_command_code_ids(rules: &[crate::GrandCardRuleConfig]) -> Vec<u32> {
-    rules.iter().flat_map(|rule| &rule.slots)
+    rules
+        .iter()
+        .flat_map(|rule| &rule.slots)
         .filter(|slot| slot.kind != "np")
         .filter_map(|slot| slot.command_code_id)
         .collect()
@@ -397,18 +399,26 @@ pub(crate) fn turn_command_code_ids(turn: &BattleTurn) -> Vec<u32> {
     match turn.attack_mode {
         AttackMode::Critical => Vec::new(),
         AttackMode::Advanced => rule_command_code_ids(&turn.advanced_card_strategy.custom_rules),
-        AttackMode::Normal => turn.attack_priority.iter()
+        AttackMode::Normal => turn
+            .attack_priority
+            .iter()
             .filter(|entry| attack_card_requires_command_card_recognition(entry))
             .filter_map(|entry| entry.command_code_id)
             .collect(),
     }
 }
 
-pub(crate) fn command_code_read_warning(ids: &[u32], read: &crate::screen::CommandCardRead) -> Option<String> {
+pub(crate) fn command_code_read_warning(
+    ids: &[u32],
+    read: &crate::screen::CommandCardRead,
+) -> Option<String> {
     if let Some(error) = &read.command_code_error {
         return Some(format!("纹章识别失败：{error}，按纹章行动设置继续"));
     }
-    let missing: Vec<_> = ids.iter().filter(|id| !read.loaded_command_code_ids.contains(id)).collect();
+    let missing: Vec<_> = ids
+        .iter()
+        .filter(|id| !read.loaded_command_code_ids.contains(id))
+        .collect();
     (!missing.is_empty()).then(|| format!("纹章素材不可用 {missing:?}，按纹章行动设置继续"))
 }
 

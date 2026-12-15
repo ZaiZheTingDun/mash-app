@@ -15,9 +15,17 @@ impl Replay {
         let mut battle = BattleState::new();
         battle.last_screen_scene = Some(1);
         battle.executed_turn_key = Some((0, 0));
+        assert!(
+            battle
+                .transition(BattleFlowEvent::BattleActionable)
+                .accepted
+        );
+        Self::from_prepared(battle, return_delay)
+    }
+
+    fn from_prepared(mut battle: BattleState, return_delay: Duration) -> Self {
         let at = Instant::now();
         for event in [
-            BattleFlowEvent::BattleActionable,
             BattleFlowEvent::AttackButtonTapped { at },
             BattleFlowEvent::AttackScreenDetected,
         ] {
@@ -69,7 +77,7 @@ impl RetryIo for Replay {
         Ok(self.now == self.battle_ready_at)
     }
 
-    fn reopen_attack(&mut self, _: Duration) -> AutomationResult<bool> {
+    fn reopen_attack(&mut self) -> AutomationResult<bool> {
         self.reopened += 1;
         self.battle.pre_attack_nps = self.gauge_at_reopen.take();
         self.transition(BattleFlowEvent::AttackButtonTapped { at: self.now });
@@ -160,14 +168,11 @@ fn late_return_to_battle_does_not_consume_a_turn() {
     let mut io = Replay::stuck(Duration::from_millis(5_500));
     let cached = plan(vec![]);
     let retry = prepare_retry(&mut io, &cached, NoblePhantasmDetectionMode::Card, false).unwrap();
-    if let Some(picks) = retry {
-        assert_eq!(pick_labels(&picks), pick_labels(&cached.picks));
-    } else {
-        // The wait ended before Battle appeared. The next outer-loop poll
-        // sees a valid, unchanged HUD, even though no attack has played.
-        io.now = io.battle_ready_at;
-        io.observe_same_wave();
-    }
+    assert_eq!(
+        pick_labels(&retry.expect("late return must reopen the hand")),
+        pick_labels(&cached.picks)
+    );
+    assert_eq!(io.reopened, 1);
     assert_eq!(
         io.battle.current_turn_index, 0,
         "returning did not play the hand"
@@ -387,4 +392,39 @@ fn confirmed_submission_never_returns_or_advances_twice() {
     io.observe_same_wave();
     io.observe_same_wave();
     assert_eq!(io.battle.current_turn_index, 1);
+}
+
+#[test]
+fn pending_ap_and_spell_resolve_once_before_reopening_and_playing_the_same_turn() {
+    use crate::runner::{actions, ap_recovery};
+    let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, None);
+    ap_recovery::replay::enter_after_pending_recovery(&run);
+    let mut battle = BattleState::new();
+    battle.last_screen_scene = Some(1);
+    assert!(
+        battle
+            .transition(BattleFlowEvent::BattleActionable)
+            .accepted
+    );
+    actions::battle_simulation::prepare_interrupted_turn(&mut battle);
+    let mut io = Replay::from_prepared(battle, Duration::from_millis(5500));
+    let hand = plan(vec![]);
+    let picks = prepare_retry(&mut io, &hand, NoblePhantasmDetectionMode::Card, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(io.reopened, 1);
+    assert_eq!(io.battle.executed_turn_key, Some((0, 0)));
+    assert_eq!(io.battle.current_turn_index, 0);
+    let slots: Vec<_> = picks.iter().map(Slot::from).collect();
+    let before = ready_hand(1, &slots[..2]);
+    let mut feedback = PickFeedback::new(&before, slots[2]);
+    assert_eq!(
+        feedback.observe(Some(&ready_hand(2, &slots)), POLL),
+        Submitted
+    );
+    io.transition(BattleFlowEvent::AttackCardsSubmitted { at: io.now });
+    io.observe_same_wave();
+    io.observe_same_wave();
+    assert_eq!(io.battle.current_turn_index, 1);
+    assert_eq!(run.progress_snapshot().ap_recovery_usage.copper, 2);
 }

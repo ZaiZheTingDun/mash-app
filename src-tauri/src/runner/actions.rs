@@ -39,6 +39,9 @@ pub(crate) enum SelectionDialogKind {
     SelfTreasureDevice,
 }
 
+mod enemy;
+mod spells;
+pub(super) use spells::SpellProgress;
 mod device;
 pub(super) use device::{SkillDevice, SkillExecutor};
 
@@ -78,7 +81,13 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
     fn execute_turn_skills(&mut self, turn: &BattleTurn) -> AutomationResult<bool> {
         #[cfg(dev)]
         let _span = battle_span!(self, "battle.skills").entered();
-        for action in turn_preparation_actions(turn) {
+        let Some(resume) = self.io.spells().resume_index(turn) else {
+            return Ok(self.fail_skill_execution("令咒", "前一令咒行动仍待确认，未执行新的行动"));
+        };
+        for (index, action) in turn_preparation_actions(turn).enumerate().skip(resume) {
+            if self.io.is_cancelled() {
+                return Ok(false);
+            }
             match action {
                 Action::Servant {
                     servant,
@@ -198,11 +207,8 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                         }
                     }
                 }
-                // Command Spell (令咒) walks four full-screen modals:
-                // button → spell row → 决定 confirm → ally target picker,
-                // settling between each step because each tap pops or
-                // pushes a modal.
                 Action::CommandSpell {
+                    id,
                     spell,
                     target,
                     target_servant_id,
@@ -224,59 +230,22 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                             target_servant_id: *target_servant_id,
                         },
                     );
-                    if !self.io.tap(COMMAND_SPELL_BUTTON) {
-                        return Ok(self.fail_skill_execution(&action_label, "点击令咒按钮失败"));
-                    }
-                    self.io.sleep(COMMAND_SPELL_DIALOG_SETTLE);
-
-                    if !self.io.tap(COMMAND_SPELL_OPTIONS[option_idx]) {
-                        return Ok(self.fail_skill_execution(&action_label, "选择令咒行动失败"));
-                    }
-                    self.io.sleep(COMMAND_SPELL_DIALOG_SETTLE);
-
-                    self.emit("Battle", "确认令咒");
-                    if !self.tap_skill_step(COMMAND_SPELL_CONFIRM) {
-                        return Ok(self.fail_skill_execution(&action_label, "确认令咒失败"));
-                    }
-                    self.io.sleep(COMMAND_SPELL_DIALOG_SETTLE);
-
-                    self.emit_debug("Battle", "等待令咒目标选择框出现");
-                    if !self.wait_for_element_visible(
-                        "Battle",
-                        COMMAND_SPELL_CLOSE_BUTTON_ELEMENT,
-                        SKILL_WAIT_TIMEOUT,
-                        "等待令咒目标选择框出现…",
-                        "等待令咒目标选择框出现超时",
-                    )? {
-                        return Ok(
-                            self.fail_skill_execution(&action_label, "等待令咒目标选择框出现超时")
-                        );
-                    }
-
-                    if !self.tap_skill_step(target_pos) {
-                        return Ok(self.fail_skill_execution(&action_label, "点击令咒目标失败"));
-                    }
-                    self.emit_debug("Battle", "等待令咒目标选择框关闭");
-                    if !self.wait_for_element_hidden(
-                        "Battle",
-                        COMMAND_SPELL_CLOSE_BUTTON_ELEMENT,
-                        SKILL_WAIT_TIMEOUT,
-                        "等待令咒目标选择框关闭…",
-                        "等待令咒目标选择框关闭超时",
-                    )? {
-                        return Ok(
-                            self.fail_skill_execution(&action_label, "等待令咒目标选择框关闭超时")
-                        );
-                    }
-
-                    self.skip_after_skill()?;
-
-                    if !self.wait_for_attack_button("Battle", SKILL_WAIT_TIMEOUT)? {
-                        return Ok(self.fail_skill_execution(&action_label, "等待攻击按钮超时"));
+                    let key = spells::SpellKey {
+                        turn: turn.id.clone(),
+                        index,
+                        id: id.clone(),
+                        option: option_idx,
+                        target: target.clone(),
+                    };
+                    if !self.execute_spell(key, &action_label, option_idx, target_pos)? {
+                        return Ok(false);
                     }
                 }
                 Action::EnemyTarget { target, .. } => {
                     self.select_enemy_target(target.as_deref())?;
+                    if self.io.is_cancelled() {
+                        return Ok(false);
+                    }
                 }
             }
         }
@@ -290,18 +259,46 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         false
     }
 
-    fn wait_for_skill_activation_start(&mut self) -> AutomationResult<bool> {
-        if !self.io.verify() {
-            return Ok(true);
+    // A choice can close between polls and hide the entire animation. Keep
+    // using the original icon, without ever re-entering the skill tap step.
+    fn wait_for_skill_activation_start(&mut self, press: &SkillPress) -> AutomationResult<bool> {
+        let before = match press {
+            SkillPress::Servant(Some(icon)) | SkillPress::Retried(icon) => Some(icon),
+            _ => None,
+        };
+        let mut query = self.skill_frame_request(
+            &[
+                BATTLE_ACTION_MENU_ELEMENT,
+                ATTACK_BUTTON_ELEMENT,
+                SKILL_TARGET_CLOSE_BUTTON_ELEMENT,
+                ORDER_CHANGE_CLOSE_BUTTON_ELEMENT,
+            ],
+            true,
+            None,
+        );
+        if let Some(icon) = before {
+            query["skillIcon"] = serde_json::json!(icon.point);
         }
-        self.emit_debug("Battle", "等待战斗菜单隐藏…");
-        Ok(self.wait_for_element_hidden(
-            "Battle",
-            BATTLE_ACTION_MENU_ELEMENT,
-            SKILL_ACTIVATION_START_TIMEOUT,
-            "等待战斗菜单隐藏…",
-            SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
-        )?)
+        let start = self.io.now();
+        let mut cooled = false;
+        while !self.io.is_cancelled() && self.io.now().duration_since(start) < SKILL_WAIT_TIMEOUT {
+            let frame = self.read_skill_frame(query.clone())?;
+            if frame
+                .as_ref()
+                .is_some_and(|f| SkillPostTapExpectation::ActivationStart.reached(f))
+            {
+                return Ok(true);
+            }
+            let now = before
+                .zip(frame.as_ref())
+                .is_some_and(|(icon, f)| icon.state(f) == SkillIconState::Cooldown);
+            if now && cooled {
+                return Ok(true);
+            }
+            cooled = now;
+            self.io.sleep(SKILL_POLL_INTERVAL);
+        }
+        Ok(false)
     }
 
     fn handle_skill_post_tap(
@@ -677,76 +674,9 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         Ok(false)
     }
 
-    /// Tap the in-game "skip animation" button so the cut-in / buff
-    /// effect plays at full speed. The button is in the top-right corner
-    /// and is safe to tap whether or not an animation is currently
-    /// playing -- on a normal Battle frame this region is the turn-counter
-    /// pill which has no interactive effect.
-    fn skip_after_skill(&mut self) -> AutomationResult<()> {
-        if self.handle_pending_skill_use_dialog_before_skip()? {
-            return Ok(());
-        }
-        let _ = self.tap_skip_animation_button("普通技能后跳过");
-        self.io.sleep(ACTION_DELAY);
-        Ok(())
-    }
-
-    fn handle_pending_skill_use_dialog_before_skip(&mut self) -> AutomationResult<bool> {
-        if self.io.is_cancelled() {
-            return Ok(false);
-        }
-
-        let start = self.io.now();
-        let mut previous_gray = None;
-        while !self.io.is_cancelled() && self.io.now().duration_since(start) < SKILL_WAIT_TIMEOUT {
-            let frame = self.next_skill_frame(&[], true, None)?;
-            let state = frame
-                .as_ref()
-                .and_then(|f| f.dialog.as_ref())
-                .and_then(classify_skill_use_dialog_probe);
-            match state {
-                Some(SkillUseDialogState::AlreadyUsed) => {
-                    let stream = frame.and_then(|f| f.frame).map(|f| f.stream_id);
-                    if stream.is_some() && previous_gray == stream {
-                        let _ = self.tap_skip_animation_button("技能确认弹窗已使用，执行战斗跳过");
-                        self.io.sleep(ACTION_DELAY);
-                        return Ok(true);
-                    }
-                    previous_gray = stream;
-                }
-                Some(SkillUseDialogState::Transition) => previous_gray = None,
-                Some(SkillUseDialogState::Confirm) => {
-                    if self.tap_skill_step(SKILL_USE_CONFIRM_POINT) {
-                        self.io.sleep(ACTION_DELAY);
-                    }
-                    return Ok(false);
-                }
-                None => return Ok(false),
-            }
-            self.io.sleep(SKILL_POLL_INTERVAL);
-        }
-        Ok(true)
-    }
-
     fn tap_skip_animation_button(&mut self, reason: &str) -> bool {
         self.emit_local_debug("Battle", &format!("点击战斗跳过区: {reason}"));
         self.io.tap(SKIP_ANIMATION_BUTTON)
-    }
-
-    fn select_enemy_target(&mut self, target: Option<&str>) -> AutomationResult<()> {
-        let Some(point) = enemy_target_position(target) else {
-            return Ok(());
-        };
-        self.emit(
-            "Battle",
-            &format!("选择敌方目标: {}", target.unwrap_or("?")),
-        );
-        if !self.io.tap(point) {
-            return Ok(());
-        }
-        self.io.sleep(ACTION_DELAY);
-        self.skip_after_skill()?;
-        Ok(())
     }
 }
 
@@ -761,4 +691,4 @@ mod helpers;
 pub(crate) use helpers::*;
 
 #[cfg(test)]
-mod battle_simulation;
+pub(super) mod battle_simulation;

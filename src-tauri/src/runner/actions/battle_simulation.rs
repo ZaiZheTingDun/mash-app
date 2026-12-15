@@ -24,6 +24,8 @@ fn frames() -> &'static Value {
 struct Game {
     origin: Instant,
     ms: u64,
+    stream: &'static str,
+    spells: SpellProgress,
     screen: &'static str,
     changes: VecDeque<Change>,
     steps: VecDeque<Step>,
@@ -45,6 +47,8 @@ impl Game {
         Self {
             origin: Instant::now(),
             ms: 0,
+            stream: "sim",
+            spells: Default::default(),
             screen: "menu",
             changes: VecDeque::new(),
             steps: steps.into_iter().collect(),
@@ -97,6 +101,7 @@ impl Game {
         let key = match self.screen {
             "animation" | "cooldown" | "sealed" | "other_icon" | "reset" => "menu",
             "choice_disabled" => "choice",
+            "spell_menu" | "spell_blocked" | "spell_restore" | "spell_disabled" => "spell_confirm",
             "master_sliding" => "master",
             "swap_unknown" => "swap_both",
             "swap_empty" => "swap_front",
@@ -119,6 +124,39 @@ impl Game {
                 .as_array()
                 .is_some_and(|list| list.iter().any(|e| e == name))
         });
+        if req["enemyTarget"] == true {
+            let enemy = ENEMY_TARGETS[1];
+            let switched = self
+                .taps
+                .iter()
+                .any(|(_, p)| (p.x, p.y) == (enemy.x, enemy.y));
+            frame.enemy_target = Some(crate::screen::EnemyTargetProbe {
+                layout: Some(3),
+                visible: [true, true, true, false, false, false],
+                selected: Some(if switched { 2 } else { 1 }),
+                wave: Some(1),
+            });
+        }
+        if req["commandSpell"] == true {
+            use crate::screen::SpellDialog::*;
+            let state = match self.screen {
+                "spell_menu" | "spell_blocked" => Menu,
+                "spell_confirm" | "spell_disabled" => NpRelease,
+                "spell_restore" => Restore,
+                "spell_target" => Target,
+                _ => Unknown,
+            };
+            frame.command_spell = Some(crate::screen::CommandSpellProbe {
+                state,
+                enabled: Some(self.screen != "spell_disabled"),
+                menu_enabled: [Some(self.screen != "spell_blocked"); 2],
+            });
+        }
+        if req["excludeSpellTarget"] == true
+            && frame.elements.get(TARGET_PICKER_TITLE_ELEMENT) == Some(&true)
+        {
+            frame.spell_target = Some(self.screen == "spell_target");
+        }
         if req["dialog"].is_null() {
             frame.dialog = None;
         } else {
@@ -211,6 +249,9 @@ impl SkillDevice for Game {
     fn verify(&self) -> bool {
         self.verify
     }
+    fn spells(&mut self) -> &mut SpellProgress {
+        &mut self.spells
+    }
     fn cursor(&mut self) -> &mut Option<SkillCursor> {
         &mut self.cursor
     }
@@ -220,8 +261,9 @@ impl SkillDevice for Game {
         assert!(self.reads < 500, "polling without progress");
         // New frame every 10 ms. Repeated reads must observe the same
         // cursor until time advances, including the last frame before a tap.
+        let stream = self.stream;
         let cursor = |ms| SkillCursor {
-            stream_id: "sim".into(),
+            stream_id: stream.into(),
             decoded_at_ms: (ms > 0).then_some(ms),
             frame_id: ms / 10 + 1,
         };
@@ -237,7 +279,7 @@ impl SkillDevice for Game {
         if let Some(after) = req.get("after") {
             assert_eq!(after["frameId"].as_u64(), self.last_frame);
             if self.last_frame.is_some() {
-                assert_eq!(after["streamId"], "sim");
+                assert_eq!(after["streamId"], self.cursor.as_ref().unwrap().stream_id);
             }
             if self.ms < self.frozen_until {
                 self.advance(100);
@@ -262,22 +304,13 @@ impl SkillDevice for Game {
     fn tap(&mut self, point: Point) -> bool {
         assert!(!self.is_cancelled(), "input after cancellation: {point:?}");
         let marked = self.marked_at.take();
-        // Direct animation skips and initial command-spell taps do not
-        // consume a cursor. All skill steps must mark before touching.
-        if ![
-            SKIP,
-            COMMAND_SPELL_BUTTON,
-            COMMAND_SPELL_OPTIONS[0],
-            COMMAND_SPELL_OPTIONS[1],
-        ]
-        .iter()
-        .any(|p| (p.x, p.y) == (point.x, point.y))
-        {
+        if (point.x, point.y) != (SKIP.x, SKIP.y) {
             if marked.is_none() {
-                // Servant retries reuse the latest validated pre-input frame.
+                // Servant retries and enemy taps reuse the validated frame.
                 assert!(SERVANT_SKILLS
                     .iter()
                     .flatten()
+                    .chain(ENEMY_TARGETS.iter())
                     .any(|p| (p.x, p.y) == (point.x, point.y)));
                 assert_eq!(self.last_frame, Some(self.ms / 10 + 1));
             } else {
@@ -515,6 +548,7 @@ fn seeded_missed_inputs_and_delays_resume_without_repeating_accepted_steps() {
     }
 }
 
+mod command_spells;
 mod dialogs;
 mod master;
 mod recording;
@@ -589,4 +623,43 @@ fn disabled_option_never_authorizes_a_tap() {
         "skillSelection":{"type":"commandTypeSelfTreasureDevice","index":2,"optionCount":3}}])
     ));
     assert_eq!(game.taps.len(), 1);
+}
+
+/// Exercise the production preparation loop and return its actual spell
+/// checkpoint to the hand replay. An interruption occurs after the decision.
+pub(in crate::runner) fn prepare_interrupted_turn(battle: &mut BattleState) {
+    let turn = json!([
+        {"type":"enemyTarget","id":"e","target":"enemy_2"},
+        servant(false),
+        {"type":"commandSpell","id":"np","spell":"np_release","target":"servant_2"},
+        {"type":"equipment","id":"swap","skill":"skill_3","orderChange":{"front":"servant_2","back":"servant_4"}}
+    ]);
+    let mut game = Game::new(
+        true,
+        [
+            (ENEMY_TARGETS[1], vec![]),
+            (SKILL, animation()),
+            (SKIP, vec![]),
+            (COMMAND_SPELL_BUTTON, vec![(0, "spell_menu")]),
+            (COMMAND_SPELL_OPTIONS[0], vec![(0, "spell_confirm")]),
+            (COMMAND_SPELL_CONFIRM, vec![(3500, "spell_target")]),
+            (TARGET, animation()),
+            (SKIP, vec![]),
+            (EQUIPMENT_BUTTON, vec![(0, "master")]),
+            (EQUIPMENT_SKILLS[2], vec![(0, "swap_empty")]),
+            (ORDER_CHANGE_SLOTS[1], vec![(0, "swap_front")]),
+            (ORDER_CHANGE_SLOTS[3], vec![(0, "swap_both")]),
+            (ORDER_CHANGE_CONFIRM, animation()),
+        ],
+    );
+    game.spells = std::mem::take(&mut battle.spells);
+    game.cancel_at = Some(2100);
+    assert!(!game.run(turn.clone()));
+    assert_eq!(game.taps.len(), 6);
+    game.stream = "second decoder";
+    game.cancel_at = None;
+    game.completes(turn);
+    assert_eq!(game.taps.len(), 13);
+    battle.spells = game.spells;
+    battle.executed_turn_key = Some((battle.current_scene_index, battle.current_turn_index));
 }

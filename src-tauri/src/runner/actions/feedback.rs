@@ -12,6 +12,9 @@ impl SkillFrame {
     /// Both opening and closure require agreement on the same frame.
     pub(in crate::runner) fn visible(&self, name: &str) -> Option<bool> {
         let found = self.elements.get(name)?;
+        if name == SKILL_TARGET_CLOSE_BUTTON_ELEMENT && *found && self.spell_target == Some(true) {
+            return None;
+        }
         if PICKER_BUTTONS.contains(&name)
             && self.elements.get(TARGET_PICKER_TITLE_ELEMENT)? != found
         {
@@ -291,7 +294,9 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
                 if self.io.verify()
                     && elapsed < SKILL_WAIT_TIMEOUT
                     && retry.due(
-                        if visible == Some(true) {
+                        if frame.spell_target == Some(true) {
+                            Observation::Unexpected
+                        } else if visible == Some(true) && frame.spell_target == Some(false) {
                             Observation::Unchanged
                         } else {
                             Observation::Unknown
@@ -401,6 +406,7 @@ impl<D: SkillDevice> SkillExecutor<'_, D> {
         }
         json!({
             "elements": elements,
+            "excludeSpellTarget": elements.contains(&SKILL_TARGET_CLOSE_BUTTON_ELEMENT),
             "dialog": dialog.then(|| json!({
                 "templateKey": SKILL_USE_DIALOG_TEMPLATE,
                 "dialogRegion": SKILL_USE_DIALOG_REGION,

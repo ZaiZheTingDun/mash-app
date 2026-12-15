@@ -41,7 +41,7 @@ pub(super) trait SkillIo {
     ) -> AutomationResult<Option<SkillPostTapExpectation>>;
     fn wait_target(&mut self, clicked: Option<Point>) -> AutomationResult<bool>;
     fn target(&mut self, point: Point) -> bool;
-    fn wait_activation(&mut self) -> AutomationResult<bool>;
+    fn wait_activation(&mut self, press: &SkillPress) -> AutomationResult<bool>;
     fn finish(&mut self) -> AutomationResult<bool>;
     fn fail(&mut self, label: &str, reason: &str) -> bool;
 }
@@ -97,7 +97,7 @@ impl OrdinarySkill<'_> {
                 }
             } else if verify
                 && observed != Some(SkillPostTapExpectation::ActivationStart)
-                && !io.wait_activation()?
+                && !io.wait_activation(&press)?
             {
                 return Ok(io.fail(self.label, SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE));
             }
@@ -163,8 +163,8 @@ impl<D: SkillDevice> SkillIo for SkillExecutor<'_, D> {
         self.io.emit_skill_tap_debug("点击技能目标", point);
         self.tap_skill_step(point)
     }
-    fn wait_activation(&mut self) -> AutomationResult<bool> {
-        self.wait_for_skill_activation_start()
+    fn wait_activation(&mut self, press: &SkillPress) -> AutomationResult<bool> {
+        self.wait_for_skill_activation_start(press)
     }
     fn finish(&mut self) -> AutomationResult<bool> {
         if self.io.is_cancelled() {

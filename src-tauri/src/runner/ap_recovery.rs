@@ -543,4 +543,4 @@ impl Runner {
 }
 
 #[cfg(test)]
-mod replay;
+pub(super) mod replay;
