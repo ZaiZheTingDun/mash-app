@@ -1,18 +1,18 @@
-//! Gesture generation for the pinned scrcpy control protocol.
+//! Gesture generation shared by scrcpy and native streams.
 //! Coordinates on the wire belong to the video, not the physical display.
 
 use super::{TouchBackend, TouchTiming};
-use crate::screen::{ScrcpyControl, ScrcpyTouchEvent};
+use crate::screen::{StreamControl, StreamTouchEvent};
 
 const DRAG_PRESS_MS: u32 = 80;
 
-pub struct ScrcpyTouchBackend {
-    control: ScrcpyControl,
+pub struct StreamTouchBackend {
+    control: StreamControl,
     screen_size: (u32, u32),
 }
 
-impl ScrcpyTouchBackend {
-    pub fn new(control: ScrcpyControl, screen_size: (u32, u32)) -> Self {
+impl StreamTouchBackend {
+    pub fn new(control: StreamControl, screen_size: (u32, u32)) -> Self {
         Self {
             control,
             screen_size,
@@ -38,7 +38,7 @@ impl ScrcpyTouchBackend {
     }
 }
 
-impl TouchBackend for ScrcpyTouchBackend {
+impl TouchBackend for StreamTouchBackend {
     fn timing(&self) -> TouchTiming {
         TouchTiming::Streamed
     }
@@ -62,7 +62,7 @@ impl TouchBackend for ScrcpyTouchBackend {
     }
 
     fn name(&self) -> &'static str {
-        "scrcpy"
+        self.control.source
     }
 }
 
@@ -73,7 +73,7 @@ fn gesture_events(
     video: (u32, u32),
     swipe_ms: u32,
     settle_ms: u32,
-) -> Result<Vec<ScrcpyTouchEvent>, String> {
+) -> Result<Vec<StreamTouchEvent>, String> {
     // Establish contact before dragging. Stationary taps/long presses keep
     // their requested duration, and ordinary swipes keep their existing shape.
     let press_ms = if swipe_ms > 0 && settle_ms > 0 && from != to {
@@ -101,7 +101,7 @@ fn gesture_events(
     };
     let from = project(from);
     let to = project(to);
-    let event = |action, point: (u32, u32), at_ms| ScrcpyTouchEvent {
+    let event = |action, point: (u32, u32), at_ms| StreamTouchEvent {
         action,
         x: point.0,
         y: point.1,

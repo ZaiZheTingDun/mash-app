@@ -1,3 +1,4 @@
+import { generalConnection, nativeConnection } from "./test/deviceConnection";
 import type { ThresholdKey } from "./features/settings/recognitionSettingsModel";
 import { commandEditorDevBridge } from "./commandEditorDevMock";
 import { createInitialProjectSlots } from "./features/team/projectSlots";
@@ -294,6 +295,7 @@ function debugSettings() {
   };
 }
 
+let deviceConnection = generalConnection;
 async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promise<T> {
   switch (cmd) {
     case "get_window_chrome":
@@ -673,7 +675,12 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       } as T;
     case "import_configurations":
       return { importedProjects: [] } as T;
-    case "check_adb":
+    case "get_device_connection": return deviceConnection as T;
+    case "set_device_backend":
+      deviceConnection = { ...(args.backend === "adb" ? generalConnection : nativeConnection), revision: deviceConnection.revision + 1 };
+      return deviceConnection as T;
+    case "check_device":
+      if (deviceConnection.backend === "mumu") return { connected: true, deviceName: "MuMu #0" } as T;
       return { connected: selectedAdbSerial != null, deviceName: selectedAdbSerial } as T;
     case "pending_restart_version":
     case "check_application_update":
@@ -711,9 +718,8 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       deviceResolutionOverridden = false;
       return { before, after: deviceResolutionStatus(), verified: true, message: "已恢复设备默认分辨率" } as T;
     }
-    case "get_selected_adb_device":
-      return selectedAdbSerial as T;
-    case "refresh_adb_devices_with_previews":
+    case "refresh_devices":
+      if (deviceConnection.backend === "mumu") return [{ serial: "0", selected: true, description: "MuMu · 运行中", previewPath: "" }] as T;
       if (selectedAdbSerial == null && connectedAdbSerials.has(defaultAdbSerial)) {
         selectedAdbSerial = defaultAdbSerial;
       }
@@ -723,7 +729,8 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
         previewPath: "/tmp/mash-dev-adb-preview.png",
         selected: selectedAdbSerial === serial,
       })) as T;
-    case "select_adb_device":
+    case "select_device":
+      if (deviceConnection.backend === "mumu") return { connected: true, deviceName: "MuMu #0" } as T;
       selectedAdbSerial = String(args.serial);
       return { connected: true, deviceName: selectedAdbSerial } as T;
     case "connect_adb_device": {

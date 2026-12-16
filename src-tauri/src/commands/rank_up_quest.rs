@@ -1,6 +1,4 @@
-use crate::adb;
 use crate::commands::debug::{ensure_debug_sidecar, DebugSidecar};
-use crate::commands::settings::AdbDeviceSettings;
 use crate::device_operation::DeviceOperationCoordinator;
 use crate::paths::profile_data_dir;
 use crate::profiles::shared_resources::ProfileWork;
@@ -34,7 +32,6 @@ pub(crate) struct RankUpQuestCaptureResult {
 #[tauri::command]
 pub(crate) fn capture_rank_up_quest_page(
     app: crate::ProfileApp,
-    adb_settings: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     server_state: crate::ProfileState<Mutex<Server>>,
     coordinator: crate::ProfileState<DeviceOperationCoordinator>,
     debug_sidecar: crate::ProfileState<DebugSidecar>,
@@ -44,10 +41,11 @@ pub(crate) fn capture_rank_up_quest_page(
     coordinator.require_idle()?;
     let server = *server_state.lock().unwrap();
 
-    let selected_serial = adb_settings.lock().unwrap().selected_adb_serial.clone();
-    let mut adb_dev = adb::Adb::new(&app, selected_serial);
-    adb_dev.connect_for_game()?;
-    let temporary = adb_dev.screenshot_to_file()?;
+    let connection = crate::device::manager::acquire(&app)?;
+    let device = connection
+        .target(&app)?
+        .connect(&app, crate::device::ConnectionPurpose::Capture)?;
+    let temporary = device.screenshot_to_file(&app)?;
 
     ensure_debug_sidecar(&app, &debug_sidecar, server)?;
     let mut sidecar_guard = debug_sidecar.0.lock().unwrap();

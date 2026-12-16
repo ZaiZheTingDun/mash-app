@@ -1,5 +1,4 @@
 //! Independent Reqable preparation; no catalogs or CV runtime.
-use crate::commands::settings::AdbDeviceSettings;
 use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator};
 use crate::operation_log;
 use crate::packet_capture::{
@@ -27,18 +26,19 @@ pub(crate) struct PacketCaptureWorkspace {
 pub(crate) async fn get_packet_capture_apps(
     app: crate::ProfileApp,
     server: crate::ProfileState<Mutex<crate::Server>>,
-    settings: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     coordinator: crate::ProfileState<DeviceOperationCoordinator>,
     responses: crate::ProfileState<ResponseStore>,
     targets: crate::ProfileState<CaptureTargetStore>,
 ) -> Result<CaptureAppList, String> {
+    let connection = crate::device::manager::capture(&app)?;
     let lease = coordinator.reserve(DeviceOperation::ConfigurePacketCapture)?;
     responses.ensure_client_selection_allowed()?;
     let server = *server.lock().unwrap();
-    let selected = settings.lock().unwrap().selected_adb_serial.clone();
+    let selected = connection.serial.clone();
     let targets = targets.inner().clone();
-    let adb_path = crate::adb::resolve_adb_path(&app);
+    let adb_path = connection.executable.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _session = connection;
         let _lease = lease;
         let result = targets.list(server, &adb_path, selected.as_deref());
         if let Some(warning) = targets.take_warning() {
@@ -57,20 +57,21 @@ pub(crate) async fn select_packet_capture_app(
     serial: String,
     package_name: String,
     server_state: crate::ProfileState<Mutex<crate::Server>>,
-    settings: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     coordinator: crate::ProfileState<DeviceOperationCoordinator>,
     responses: crate::ProfileState<ResponseStore>,
     targets: crate::ProfileState<CaptureTargetStore>,
 ) -> Result<CaptureAppList, String> {
+    let connection = crate::device::manager::capture(&app)?;
     let lease = coordinator.reserve(DeviceOperation::ConfigurePacketCapture)?;
     responses.ensure_client_selection_allowed()?;
     if server != *server_state.lock().unwrap() {
         return Err("服务器已切换，请刷新客户端列表后重试".into());
     }
-    let selected = settings.lock().unwrap().selected_adb_serial.clone();
+    let selected = connection.serial.clone();
     let targets = targets.inner().clone();
-    let adb_path = crate::adb::resolve_adb_path(&app);
+    let adb_path = connection.executable.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _session = connection;
         let _lease = lease;
         let result = targets.select(
             server,
@@ -128,10 +129,12 @@ pub(crate) async fn setup_packet_capture(
 
 #[tauri::command]
 pub(crate) async fn get_packet_capture_workspace(
+    app: crate::ProfileApp,
     responses: crate::ProfileState<ResponseStore>,
     history: crate::ProfileState<Arc<HistoryStore>>,
     work: crate::ProfileState<ProfileWork>,
 ) -> Result<PacketCaptureWorkspace, String> {
+    let _connection = crate::device::manager::capture(&app)?;
     let lease = work.reserve_io()?;
     let responses = responses.inner().clone();
     let history = history.inner().clone();
@@ -256,11 +259,13 @@ pub(crate) async fn stop_packet_capture(app: crate::ProfileApp) -> Result<(), St
 }
 
 pub(crate) async fn stop_capture(app: crate::ProfileApp, intent: StopIntent) -> Result<(), String> {
+    let connection = crate::device::manager::capture(&app)?;
     let coordinator = app.state::<DeviceOperationCoordinator>().inner().clone();
     let responses = app.state::<ResponseStore>().inner().clone();
-    let adb_path = crate::adb::resolve_adb_path(&app);
+    let adb_path = connection.executable.clone();
     let log_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _session = connection;
         packet_capture::stop_task(
             &adb_path,
             &coordinator,
@@ -300,17 +305,21 @@ pub(crate) async fn install_capture_certificate(
 
 #[tauri::command]
 pub(crate) fn get_packet_capture_authorization(
+    app: crate::ProfileApp,
     authorization: crate::ProfileState<packet_capture::AuthorizationStore>,
-) -> Option<packet_capture::AuthorizationPrompt> {
-    authorization.prompt()
+) -> Result<Option<packet_capture::AuthorizationPrompt>, String> {
+    let _connection = crate::device::manager::capture(&app)?;
+    Ok(authorization.prompt())
 }
 
 #[tauri::command]
 pub(crate) fn submit_packet_capture_api_key(
+    app: crate::ProfileApp,
     request_id: String,
     key: String,
     authorization: crate::ProfileState<packet_capture::AuthorizationStore>,
 ) -> Result<(), String> {
+    let _connection = crate::device::manager::capture(&app)?;
     authorization.submit(&request_id, &key)
 }
 
@@ -396,10 +405,14 @@ pub(crate) async fn configure_packet_capture(
 }
 
 fn watch_profile_response(app: crate::ProfileApp, generation: u64) {
+    let Ok(connection) = crate::device::manager::capture(&app) else {
+        return;
+    };
     let responses = app.state::<ResponseStore>().inner().clone();
     let history = app.state::<Arc<HistoryStore>>().inner().clone();
-    let adb_path = crate::adb::resolve_adb_path(&app);
+    let adb_path = connection.executable.clone();
     tauri::async_runtime::spawn(async move {
+        let _connection = connection;
         while let Some(watch_poll) = responses.begin_watch_poll(generation) {
             let responses = responses.clone();
             let history = history.clone();

@@ -4,8 +4,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::adb;
-use crate::commands::settings::{AdbDeviceSettings, RecognitionSettings};
+use crate::commands::settings::RecognitionSettings;
 use crate::craft_essence_enhancement_runner::CraftEssenceEnhancementRunnerHandle;
 use crate::enhancement_runner::{
     EnhancementRunnerHandle, SERVANT_FACE_MATCH_CROP, SERVANT_FACE_TEMPLATE_SIZE,

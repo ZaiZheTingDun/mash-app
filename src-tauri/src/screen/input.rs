@@ -7,7 +7,7 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ScrcpyTouchEvent {
+pub(crate) struct StreamTouchEvent {
     pub action: u8,
     pub x: u32,
     pub y: u32,
@@ -15,13 +15,14 @@ pub(crate) struct ScrcpyTouchEvent {
 }
 
 #[derive(Clone)]
-pub(crate) struct ScrcpyControl {
+pub(crate) struct StreamControl {
     transport: Arc<Mutex<SidecarTransport>>,
     stream_id: String,
+    pub source: &'static str,
     pub size: (u32, u32),
 }
 
-impl ScrcpyControl {
+impl StreamControl {
     pub(super) fn from_stream_response(
         transport: Arc<Mutex<SidecarTransport>>,
         response: &serde_json::Value,
@@ -37,16 +38,25 @@ impl ScrcpyControl {
             return None;
         }
         Some(Self {
+            source: if control["source"] == "mumu" {
+                "mumu"
+            } else {
+                "scrcpy"
+            },
             transport,
             stream_id: stream_id.to_string(),
             size: (u32::from(width), u32::from(height)),
         })
     }
 
-    pub fn send(&mut self, events: &[ScrcpyTouchEvent]) -> Result<(), String> {
+    pub fn send(&mut self, events: &[StreamTouchEvent]) -> Result<(), String> {
         let duration = events.last().map_or(0, |event| event.at_ms);
         let request = request(
-            SidecarCommand::ScrcpyTouch,
+            if self.source == "mumu" {
+                SidecarCommand::Touch
+            } else {
+                SidecarCommand::ScrcpyTouch
+            },
             serde_json::json!({
                 "streamId": self.stream_id,
                 "width": self.size.0,
@@ -65,7 +75,8 @@ impl ScrcpyControl {
             .map_err(|error| error.to_string())?;
         if response["ok"].as_bool() != Some(true) {
             return Err(format!(
-                "scrcpy touch failed: {}",
+                "{} touch failed: {}",
+                self.source,
                 response["error"].as_str().unwrap_or("unknown error")
             ));
         }
@@ -86,18 +97,18 @@ mod tests {
             next_id: 1,
         }));
         let mut response = serde_json::json!({"width":1920,"height":1080,"control":{"version":1,"streamId":"session"}});
-        assert!(ScrcpyControl::from_stream_response(transport.clone(), &response).is_some());
+        assert!(StreamControl::from_stream_response(transport.clone(), &response).is_some());
         response["width"] = serde_json::json!(65536);
-        assert!(ScrcpyControl::from_stream_response(transport.clone(), &response).is_none());
+        assert!(StreamControl::from_stream_response(transport.clone(), &response).is_none());
         response["width"] = serde_json::json!(1920);
         response["control"]["version"] = serde_json::json!(2);
-        assert!(ScrcpyControl::from_stream_response(transport.clone(), &response).is_none());
-        assert!(ScrcpyControl::from_stream_response(transport, &serde_json::json!({})).is_none());
+        assert!(StreamControl::from_stream_response(transport.clone(), &response).is_none());
+        assert!(StreamControl::from_stream_response(transport, &serde_json::json!({})).is_none());
     }
 
     #[test]
     fn touch_event_fields_match_python_protocol() {
-        let event = serde_json::to_value(ScrcpyTouchEvent {
+        let event = serde_json::to_value(StreamTouchEvent {
             action: 2,
             x: 40,
             y: 80,

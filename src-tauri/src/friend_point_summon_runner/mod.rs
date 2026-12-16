@@ -11,10 +11,9 @@ pub use lifecycle::{
 };
 use observation::{current_screen_name, ObservedScreen};
 
-use crate::adb::Adb;
 use crate::automation_error::{AutomationResult, AutomationResultExt};
 use crate::screen::{Point, SidecarClient};
-use crate::touch::{self, TouchBackend};
+use crate::touch::TouchBackend;
 use crate::Server;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -82,7 +81,7 @@ pub struct FriendPointSummonRunner {
 impl FriendPointSummonRunner {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
-        adb: Adb,
+        touch: Box<dyn TouchBackend>,
         sidecar: SidecarClient,
         app_handle: crate::ProfileApp,
         state: Arc<Mutex<FriendPointSummonRunnerState>>,
@@ -91,7 +90,6 @@ impl FriendPointSummonRunner {
         sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
         home_reference: Arc<Mutex<Option<HomeReference>>>,
     ) -> Self {
-        let touch = touch::build(&adb, &sidecar, &app_handle, screen_size);
         Self {
             sidecar: Some(sidecar),
             sidecar_cache,

@@ -1,5 +1,4 @@
 //! Snapshot and prepare a device target while retaining exclusive ownership.
-use crate::commands::settings::AdbDeviceSettings;
 use crate::device_operation::{DeviceOperation, DeviceOperationLease, OperationCancellation};
 use crate::packet_capture::{CaptureClientContext, CaptureTargetStore, ResponseStore};
 use crate::Server;
@@ -28,24 +27,20 @@ impl CaptureOperation {
         app: &crate::ProfileApp,
         operation: DeviceOperation,
     ) -> Result<Self, String> {
+        let session = crate::device::manager::capture(app)?;
         let lease = app
             .state::<crate::device_operation::DeviceOperationCoordinator>()
             .reserve(operation)?;
         let cancellation = lease.cancellation();
         let server = *app.state::<Mutex<Server>>().lock().unwrap();
-        let selected = app
-            .state::<Mutex<AdbDeviceSettings>>()
-            .lock()
-            .unwrap()
-            .selected_adb_serial
-            .clone();
+        let selected = session.serial;
         Ok(Self {
             lease,
             server,
             selected,
             targets: app.state::<CaptureTargetStore>().inner().clone(),
             responses: app.state::<ResponseStore>().inner().clone(),
-            adb_path: crate::adb::resolve_adb_path(app),
+            adb_path: session.executable,
             cancellation,
         })
     }

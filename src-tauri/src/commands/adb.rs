@@ -21,13 +21,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
 pub(crate) mod resolution;
-
-#[derive(serde::Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AdbStatus {
-    pub(crate) connected: bool,
-    pub(crate) device_name: Option<String>,
-}
+use crate::device::manager::{DevicePreview as AdbDevicePreview, DeviceStatus as AdbStatus};
 
 #[derive(serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -35,16 +29,6 @@ pub(crate) struct AdbResetResult {
     serial: String,
     ok: bool,
     message: String,
-}
-
-#[derive(serde::Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AdbDevicePreview {
-    pub(crate) serial: String,
-    pub(crate) description: String,
-    pub(crate) preview_path: String,
-    pub(crate) selected: bool,
-    pub(crate) selected_mumu: bool,
 }
 
 fn with_png_extension(path: PathBuf) -> PathBuf {
@@ -60,23 +44,25 @@ fn with_png_extension(path: PathBuf) -> PathBuf {
 }
 
 #[tauri::command]
-pub(crate) async fn save_adb_screenshot(
+pub(crate) async fn save_device_screenshot(
     app: crate::ProfileApp,
     state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
 ) -> Result<Option<String>, String> {
     let screenshot_path = {
         let _work = app.state::<ProfileWork>().reserve_io()?;
         let snapshot = state.lock().unwrap().clone();
-        let mut adb_dev = adb::Adb::new(&app, snapshot.selected_adb_serial);
-        adb_dev.connect_for_game()?;
+        let connection = crate::device::manager::acquire(&app)?;
+        let device = connection
+            .target(&app)?
+            .connect(&app, crate::device::ConnectionPurpose::Capture)?;
         persist_auto_selected_serial(
             &app,
             &state,
-            adb_dev.serial(),
+            device.connected_serial(),
             None,
             snapshot.selection_revision,
         )?;
-        adb_dev.screenshot_to_file()?
+        device.screenshot_to_file(&app)?
     };
 
     let target = app
@@ -100,11 +86,11 @@ pub(crate) async fn save_adb_screenshot(
     Ok(Some(target.to_string_lossy().into_owned()))
 }
 
-#[tauri::command]
 pub(crate) async fn check_adb(
     app: crate::ProfileApp,
     state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     debug_state: crate::ProfileState<DebugSidecar>,
+    connection: crate::device::manager::Lease,
 ) -> Result<Option<AdbStatus>, String> {
     let Ok(work) = app.state::<ProfileWork>().reserve_io() else {
         // A paused poll cannot say whether the device is still connected.
@@ -112,7 +98,7 @@ pub(crate) async fn check_adb(
     };
     // Keep ownership during the subprocess even if the IPC future is dropped,
     // and during the subsequent selection write if the caller is still alive.
-    let work = Arc::new(work);
+    let work = Arc::new((work, connection));
     let worker_work = work.clone();
     let adb_path = adb::resolve_adb_path(&app);
     let snapshot = state.lock().unwrap().clone();
@@ -181,14 +167,6 @@ async fn poll_adb_status(
     .map_err(|e| format!("ADB 状态检查任务失败: {e}"))
 }
 
-#[tauri::command]
-pub(crate) fn get_selected_adb_device(
-    state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
-) -> Option<String> {
-    state.lock().unwrap().selected_adb_serial.clone()
-}
-
-#[tauri::command]
 pub(crate) fn select_adb_device(
     app: crate::ProfileApp,
     state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
@@ -294,11 +272,13 @@ pub(crate) async fn connect_adb_device(
     host: String,
     port: String,
 ) -> Result<String, String> {
+    let connection = crate::device::manager::general(&app)?;
     let serial = manual_adb_endpoint(&host, &port)?;
     let work = app.state::<ProfileWork>().reserve_io()?;
     let adb_path = adb::resolve_adb_path(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let _work = work;
+        let _connection = connection;
         let output = platform::output_with_timeout(
             adb::adb_command(&adb_path).args(["connect", serial.as_str()]),
             Duration::from_secs(10),
@@ -332,11 +312,11 @@ fn scan_online_adb_devices(
     Ok((devices, selected))
 }
 
-#[tauri::command]
 pub(crate) async fn refresh_adb_devices_with_previews(
     app: crate::ProfileApp,
     state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     debug_state: crate::ProfileState<DebugSidecar>,
+    connection: crate::device::manager::Lease,
 ) -> Result<Vec<AdbDevicePreview>, String> {
     let work = app.state::<ProfileWork>().reserve_io()?;
     let app_for_task = app.clone();
@@ -387,12 +367,12 @@ pub(crate) async fn refresh_adb_devices_with_previews(
                 preview_path: preview_path.to_string_lossy().into_owned(),
             });
         }
-        Ok::<_, String>((previews, selected, work))
+        Ok::<_, String>((previews, selected, work, connection))
     })
     .await
     .map_err(|e| format!("ADB 设备扫描任务失败: {e}"))??;
 
-    let (mut previews, selected, _work) = previews;
+    let (mut previews, selected, _work, _connection) = previews;
     persist_auto_selected_serial(
         &app,
         &state,
@@ -428,6 +408,7 @@ pub(crate) async fn reset_adb_connection(
     state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     coordinator: crate::ProfileState<DeviceOperationCoordinator>,
 ) -> Result<AdbResetResult, String> {
+    let _connection = crate::device::manager::general(&app)?;
     let work = app.state::<ProfileWork>().reserve_io()?;
     let (serial, lease) = reserve_selected_adb_reset(&state, &coordinator)?;
     let adb_path = adb::resolve_adb_path(&app);

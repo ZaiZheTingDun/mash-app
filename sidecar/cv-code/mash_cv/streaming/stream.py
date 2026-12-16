@@ -20,7 +20,6 @@ import subprocess
 import sys
 import threading
 import time
-import uuid
 from collections import deque
 from typing import Optional
 
@@ -31,6 +30,7 @@ import numpy as np
 # non-stream commands from loading a second FFmpeg stack during cold start.
 import av
 
+from mash_cv.streaming.protocol import FrameBuffer
 from mash_cv.host.process import (
     clean_external_env,
     external_process_scope,
@@ -86,7 +86,7 @@ def _ensure_tcp_connected(adb_path: str, serial: Optional[str], timeout: float) 
     time.sleep(0.2)
 
 
-class ScrcpyStream:
+class ScrcpyStream(FrameBuffer):
     """Manages a single device-side scrcpy server and its decoded frame cache."""
 
     def __init__(
@@ -120,13 +120,8 @@ class ScrcpyStream:
         self._decode_thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
 
-        self._latest_frame: Optional[np.ndarray] = None
-        self._latest_lock = threading.Lock()
-        self._frame_changed = threading.Condition(self._latest_lock)
-        self._stream_id = uuid.uuid4().hex
-        self._frame_id = 0
+        super().__init__()
         self._first_frame_size: Optional[tuple[int, int]] = None
-        self._decoded_at_ms = None
         self._color_metadata_fallback_logged = False
         self.startup_stage = "adb_connection"
         self._startup_deadline = 0.0
@@ -268,34 +263,15 @@ class ScrcpyStream:
     # -- frame access --------------------------------------------------------
 
     def _publish_frame(self, bgr: np.ndarray) -> None:
-        with self._frame_changed:
+        with self._latest_lock:
             if self._first_frame_size is None:
                 self._first_frame_size = (bgr.shape[1], bgr.shape[0])
-            self._latest_frame = bgr
-            self._frame_id += 1
-            self._decoded_at_ms = int(time.time() * 1000)
-            self._frame_changed.notify_all()
-
-    def get_latest_snapshot(self):
-        """Pixels and identity are read together under the frame lock."""
-        with self._latest_lock:
-            if self._latest_frame is None:
-                return None, None
-            image = self._latest_frame.copy()
-            return image, {"source": "scrcpy", "streamId": self._stream_id,
-                           "frameId": self._frame_id, "decodedAtMs": self._decoded_at_ms,
-                           "width": image.shape[1], "height": image.shape[0]}
-
-    def get_latest_bgr(self) -> Optional[np.ndarray]:
-        with self._latest_lock:
-            if self._latest_frame is None:
-                return None
-            return self._latest_frame.copy()
+            super()._publish_frame(bgr)
 
     def wait_for_new_snapshot(self, frame_id: int, timeout: float):
         """Wait for a newer decoded frame without periodically copying the old one."""
-        with self._frame_changed:
-            changed = self._frame_changed.wait_for(
+        with self._latest_lock:
+            changed = self._latest_lock.wait_for(
                 lambda: self._frame_id > frame_id or self._stop_event.is_set(),
                 timeout=timeout,
             )
@@ -361,6 +337,12 @@ class ScrcpyStream:
             and self._server_proc is not None
             and self._server_proc.poll() is None
         )
+
+    source = "scrcpy"
+    stopped_error = "scrcpy decoder thread stopped (stream is dead)"
+
+    def is_alive(self) -> bool:
+        return self.is_decoder_alive()
 
     def is_decoder_alive(self) -> bool:
         """Return True iff the H.264 decode thread is still running.

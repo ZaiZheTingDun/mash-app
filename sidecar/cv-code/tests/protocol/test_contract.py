@@ -157,3 +157,18 @@ def test_exit_releases_stream_and_worker_without_reply(cv_session, monkeypatch, 
     cv.main()
     assert sorted(closed) == ["stream", "worker"]
     assert capsys.readouterr().out == ""
+
+
+def test_native_commands_reject_bad_targets_without_starting_android():
+    start, snapshot, unknown, touch, ping = exchange(
+        {"id": 21, "cmd": "start_mumu_stream", "source": "scrcpy", "jarPath": __file__},
+        {"id": 22, "cmd": "mumu_snapshot"},
+        {"id": 23, "cmd": "start_stream", "source": "other"},
+        {"id": 24, "cmd": "touch"},
+        {"id": 25, "cmd": "ping"},
+    )
+    assert start["id"] == 21 and not start["ok"] and "MuMu" in start["error"]
+    assert snapshot["id"] == 22 and not snapshot["ok"] and "MuMu" in snapshot["error"]
+    assert "unsupported stream source" in unknown["error"]
+    assert touch["error"] == "stream not started"
+    assert ping["ok"]

@@ -42,17 +42,17 @@ export function useDebugCapture(log: DebugLog) {
 
   const handleConnectStream = useCallback(async () => {
     setConnectingStream(true);
-    log("连接 scrcpy debug 视频流…");
+    log("连接 设备视频流…");
     try {
       const status = await invoke<DebugStreamStatusDto>("debug_stream_connect");
       setStreamStatus(status);
       log(
         status.screenSize
-          ? `scrcpy 已连接 | ${status.screenSize.w}×${status.screenSize.h}`
-          : "scrcpy 已连接"
+          ? `设备视频流 已连接 | ${status.screenSize.w}×${status.screenSize.h}`
+          : "设备视频流 已连接"
       );
     } catch (err) {
-      log(`连接 scrcpy 失败: ${err}`, "error");
+      log(`连接 设备视频流 失败: ${err}`, "error");
     } finally {
       setConnectingStream(false);
     }
@@ -66,14 +66,14 @@ export function useDebugCapture(log: DebugLog) {
 
   const disconnectStream = useCallback(async () => {
     setDisconnectingStream(true);
-    log("断开 scrcpy debug 视频流…");
+    log("断开 设备视频流…");
     try {
       const status = await invoke<DebugStreamStatusDto>("debug_stream_disconnect");
       resetStream(status);
-      log("scrcpy 已断开");
+      log("设备视频流 已断开");
       return true;
     } catch (err) {
-      log(`断开 scrcpy 失败: ${err}`, "error");
+      log(`断开 设备视频流 失败: ${err}`, "error");
       return false;
     } finally {
       setDisconnectingStream(false);

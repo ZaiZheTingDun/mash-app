@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { fn, userEvent, within } from "storybook/test";
-import { previewDiagnostic } from "../.storybook/tauri";
+import { previewDiagnostic, previewNative } from "../.storybook/tauri";
 import { GrandOutputSettings } from "../src/features/advanced/AdvancedGrandOutputSettings";
 import { CommandCodeSelect } from "../src/features/battle/CommandCodeSelect";
 import { FormationShareFeedback } from "../src/features/projects/FormationShareFeedback";
@@ -63,6 +63,13 @@ export const Diagnostic: Story = {
   beforeEach: previewDiagnostic,
   render: () => <RecognitionDiagnosticActions />,
   play: openDialog("识别失败诊断", "识别失败诊断"),
+};
+
+export const Native: Story = {
+  name: "选择 MuMu 实例",
+  beforeEach: previewNative,
+  render: () => <DeviceSelector runnerRunning={false} />,
+  play: openDialog("选择 MuMu 实例", /MuMu · 实例 #0/, "选择设备"),
 };
 
 export const Adb: Story = {
