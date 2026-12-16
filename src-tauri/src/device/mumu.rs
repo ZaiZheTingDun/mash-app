@@ -250,6 +250,19 @@ mod tests {
     }
 
     #[test]
+    fn failed_native_disconnect_discards_the_process_even_after_running_clears() {
+        let mut client = SidecarClient::scripted([
+            json!({"ok":true,"width":1920,"height":1080,"displayId":7,
+            "control":{"version":1,"streamId":"native-1","source":"mumu"}}),
+            json!({"ok":false,"running":false,"error":"SDK did not disconnect"}),
+        ]);
+        client.start_mumu(&game_binding()).unwrap();
+        assert!(client.stop_stream().is_err());
+        assert!(!client.is_healthy());
+        assert_eq!(client.stream_size(), None);
+    }
+
+    #[test]
     fn missing_native_control_rejects_stream_instead_of_falling_back() {
         let mut client = SidecarClient::scripted([
             json!({"ok":true,"width":1920,"height":1080,"displayId":0}),

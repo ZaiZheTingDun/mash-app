@@ -130,3 +130,46 @@ def test_blocked_renderer_cannot_supply_stale_pixels_or_input():
     assert stream.get_latest_bgr() is None
     assert stream.wait_for_frame(timeout=0) is None
     assert stream._stop.is_set()
+
+def test_start_acknowledgement_follows_publication(monkeypatch):
+    stream = native.MumuStream(dict(CMD, control=False, packageName=None))
+    first = np.zeros((2, 3, 3), np.uint8)
+
+    class Reader:
+        def bgr(self):
+            return first
+
+    monkeypatch.setattr(native, "Capture", lambda *_: Reader())
+    stream._ready.add_done_callback(lambda _: stream._requests.put(None))
+    published = []
+
+    def observe(frame):
+        published.append(stream._ready.done())
+
+    monkeypatch.setattr(stream, "_publish_frame", observe)
+    stream._produce(object())
+    assert published == [False]
+    assert stream._ready.result() == (3, 2)
+
+
+def test_native_gesture_uses_absolute_deadlines(monkeypatch):
+    stream = native.MumuStream(CMD)
+    elapsed = 0.0
+    contacts = []
+
+    def wait(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+        return False
+
+    def down(x, y):
+        nonlocal elapsed
+        contacts.append(elapsed)
+        elapsed += 0.015
+
+    from types import SimpleNamespace
+    monkeypatch.setattr(native, "time", SimpleNamespace(monotonic=lambda: elapsed))
+    monkeypatch.setattr(stream._stop, "wait", wait)
+    events = [dict(action=a, x=1, y=1, atMs=t) for a, t in [(0, 0), (2, 40), (1, 120)]]
+    stream._gesture(events, down, lambda: contacts.append(elapsed))
+    assert contacts == pytest.approx([0, 0.04, 0.12])

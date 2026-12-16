@@ -179,10 +179,12 @@ class MumuStream(FrameBuffer):
                 height, width = frame.shape[:2]
                 if not self._ready.done():
                     self.width, self.height = width, height
-                    self._ready.set_result((width, height))
                 elif (width, height) != (self.width, self.height):
                     raise ValueError("MuMu resolution changed, reconnect")
                 self._publish_frame(frame)
+                # The start acknowledgement promises an immediately readable frame.
+                if not self._ready.done() and not self._stop.is_set():
+                    self._ready.set_result((width, height))
                 continue
             if request is None:
                 return
@@ -211,13 +213,17 @@ class MumuStream(FrameBuffer):
             future.set_result(None)
 
     def _gesture(self, events, down, up):
-        previous = 0
+        started = time.monotonic()
+        contact = False
         try:
             for event in events:
-                if self._stop.wait((event["atMs"] - previous) / 1000):
+                # atMs is relative to DOWN. SDK call latency must not accumulate.
+                remaining = started + event["atMs"] / 1000 - time.monotonic()
+                if self._stop.wait(max(0, remaining)):
                     raise RuntimeError("MuMu gesture cancelled")
-                previous = event["atMs"]
                 if event["action"] != 1:
+                    contact = True
                     down(event["x"], event["y"])
         finally:
-            up()
+            if contact:
+                up()

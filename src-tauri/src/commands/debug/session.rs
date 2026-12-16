@@ -166,6 +166,9 @@ pub(super) fn reuse_or_start<T>(
             }
         }
         if let Err(e) = client.stop_stream() {
+            if !client.is_healthy() {
+                return Err(format!("设备视频流停止失败，请重新连接：{e}"));
+            }
             eprintln!("[debug] stop low-resolution/stale stream failed: {e}");
         }
     }

@@ -38,10 +38,10 @@ impl StreamControl {
             return None;
         }
         Some(Self {
-            source: if control["source"] == "mumu" {
-                "mumu"
-            } else {
-                "scrcpy"
+            source: match control.get("source").map(|value| value.as_str()) {
+                Some(Some("mumu")) => "mumu",
+                None | Some(Some("scrcpy")) => "scrcpy",
+                _ => return None,
             },
             transport,
             stream_id: stream_id.to_string(),
@@ -97,6 +97,16 @@ mod tests {
             next_id: 1,
         }));
         let mut response = serde_json::json!({"width":1920,"height":1080,"control":{"version":1,"streamId":"session"}});
+        assert!(StreamControl::from_stream_response(transport.clone(), &response).is_some());
+        for invalid in [
+            serde_json::json!("unknown"),
+            serde_json::json!(false),
+            serde_json::Value::Null,
+        ] {
+            response["control"]["source"] = invalid;
+            assert!(StreamControl::from_stream_response(transport.clone(), &response).is_none());
+        }
+        response["control"]["source"] = serde_json::json!("scrcpy");
         assert!(StreamControl::from_stream_response(transport.clone(), &response).is_some());
         response["width"] = serde_json::json!(65536);
         assert!(StreamControl::from_stream_response(transport.clone(), &response).is_none());
