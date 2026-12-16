@@ -16,7 +16,7 @@ MuMu 的状态栏反映实例运行状态。开始任务前需在所选实例中
 - [Python 采集线程](../sidecar/cv-code/mash_cv/streaming/mumu.py)持有 SDK 句柄。预览和保存使用 `mumu_snapshot`，任务和调试预览使用 `start_mumu_stream`。两个命令独立于 Android 启动协议，旧版 sidecar 无法识别命令时直接报告错误。两种视频源共用[最新帧缓存](../sidecar/cv-code/mash_cv/streaming/protocol.py)和[手势轨迹](../src-tauri/src/touch/gesture.rs)。
 - 触摸绑定本次视频流 ID 和尺寸。原生采集与手势串行执行，抬手后刷新画面。采集错误可在原实例内有限重连。显示屏或尺寸变化时停止旧会话，需重新连接。执行结果不确定的手势不会自动重放。
 - [跨窗口设备锁](../src-tauri/src/device_operation/shared.rs)按规范化安装目录和实例编号区分 MuMu 设备。若实例信息包含有效的本地端口，还会同时占用对应的回环地址锁。这只使用 Manager 返回的元数据，不连接端口。端口缺失或通用连接使用其他别名时，无法保证跨连接方式互斥。
-- 抓包由可选的 `CaptureProvider` 注册，当前只有通用后端提供。MuMu 模式在所有前端入口提示「抓包功能很快会上线」，Rust 在创建抓包任务和启动后台监听前检查能力。读取本地编队导入来源不依赖在线设备。MuMu 模式暂不支持重置系统分辨率。
+- 抓包由可选的 [CaptureBackend](../src-tauri/src/device/capture.rs) 提供，当前仅通用连接支持。抓包启动及后台轮询共用同一个连接会话，最后一个监听任务退出后才允许切换后端。MuMu 模式在所有前端入口提示「抓包功能很快会上线」，Rust 在创建抓包任务和启动后台监听前检查能力。读取本地编队导入来源不依赖在线设备。MuMu 模式暂不支持重置系统分辨率。
 
 ## 实机验收
 

@@ -14,6 +14,14 @@ pub(super) trait DeviceBackend: Sync {
         None
     }
     fn target(&self, app: &ProfileApp, selection: &Selection) -> Result<DeviceTarget, String>;
+    fn connect_for_export(
+        &self,
+        app: &ProfileApp,
+        selection: &Selection,
+    ) -> Result<crate::device::DeviceSession, String> {
+        self.target(app, selection)?
+            .connect(app, crate::device::ConnectionPurpose::Capture)
+    }
     fn status(&self, app: ProfileApp, lease: Lease) -> Task<Option<DeviceStatus>>;
     fn discover(&self, app: ProfileApp, lease: Lease) -> Task<Vec<DevicePreview>>;
     fn select(
@@ -42,6 +50,26 @@ impl DeviceBackend for Android {
         Ok(DeviceTarget::from_settings(
             &app.state::<Mutex<AdbDeviceSettings>>().lock().unwrap(),
         ))
+    }
+    fn connect_for_export(
+        &self,
+        app: &ProfileApp,
+        _: &Selection,
+    ) -> Result<crate::device::DeviceSession, String> {
+        // Preserve the Android auto-selection policy. The revision must come
+        // from the same snapshot as the target, even during a concurrent poll.
+        let state = app.command_state::<Mutex<AdbDeviceSettings>>();
+        let snapshot = state.lock().unwrap().clone();
+        let device = DeviceTarget::from_settings(&snapshot)
+            .connect(app, crate::device::ConnectionPurpose::Capture)?;
+        adb::persist_auto_selected_serial(
+            app,
+            &state,
+            device.connected_serial(),
+            None,
+            snapshot.selection_revision,
+        )?;
+        Ok(device)
     }
     fn status(&self, app: ProfileApp, lease: Lease) -> Task<Option<DeviceStatus>> {
         Box::pin(async move {
@@ -136,7 +164,7 @@ impl DeviceBackend for MuMu {
                 Ok(list
                     .into_iter()
                     .map(|vm| {
-                        let preview = client.as_mut().and_then(|c| {
+                        let preview = client.as_mut().filter(|c| c.is_healthy()).and_then(|c| {
                             mumu::Binding::for_instance(root, &vm)
                                 .and_then(|binding| c.mumu_snapshot(&binding))
                                 .ok()

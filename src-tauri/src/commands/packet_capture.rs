@@ -34,13 +34,10 @@ pub(crate) async fn get_packet_capture_apps(
     let lease = coordinator.reserve(DeviceOperation::ConfigurePacketCapture)?;
     responses.ensure_client_selection_allowed()?;
     let server = *server.lock().unwrap();
-    let selected = connection.serial.clone();
     let targets = targets.inner().clone();
-    let adb_path = connection.executable.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _session = connection;
         let _lease = lease;
-        let result = targets.list(server, &adb_path, selected.as_deref());
+        let result = connection.list(&targets, server);
         if let Some(warning) = targets.take_warning() {
             operation_log::emit(&app, LogLevel::Warn, warning);
         }
@@ -67,19 +64,10 @@ pub(crate) async fn select_packet_capture_app(
     if server != *server_state.lock().unwrap() {
         return Err("服务器已切换，请刷新客户端列表后重试".into());
     }
-    let selected = connection.serial.clone();
     let targets = targets.inner().clone();
-    let adb_path = connection.executable.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _session = connection;
         let _lease = lease;
-        let result = targets.select(
-            server,
-            &adb_path,
-            selected.as_deref(),
-            &serial,
-            &package_name,
-        );
+        let result = connection.select(&targets, server, &serial, &package_name);
         if let Some(warning) = targets.take_warning() {
             operation_log::emit(&app, LogLevel::Warn, warning);
         }
@@ -98,11 +86,8 @@ pub(crate) async fn setup_packet_capture(
     let log_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let target = operation.prepare(client_context.as_ref())?;
-        let configured = packet_capture::setup(
-            target.server,
-            &target.package,
-            &operation.adb_path,
-            Some(&target.serial),
+        let configured = operation.session.setup(
+            &target,
             &mut |level, message| {
                 if operation.cancellation.is_cancelled() && level == LogLevel::Info {
                     return;
@@ -262,19 +247,11 @@ pub(crate) async fn stop_capture(app: crate::ProfileApp, intent: StopIntent) -> 
     let connection = crate::device::manager::capture(&app)?;
     let coordinator = app.state::<DeviceOperationCoordinator>().inner().clone();
     let responses = app.state::<ResponseStore>().inner().clone();
-    let adb_path = connection.executable.clone();
     let log_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _session = connection;
-        packet_capture::stop_task(
-            &adb_path,
-            &coordinator,
-            &responses,
-            intent,
-            &mut |level, message| {
-                operation_log::emit(&log_app, level, message);
-            },
-        )
+        connection.stop(&coordinator, &responses, intent, &mut |level, message| {
+            operation_log::emit(&log_app, level, message);
+        })
     })
     .await
     .map_err(|error| {
@@ -291,13 +268,7 @@ pub(crate) async fn install_capture_certificate(
     let operation = CaptureOperation::reserve(&app, DeviceOperation::InstallCaptureCertificate)?;
     tauri::async_runtime::spawn_blocking(move || {
         let target = operation.prepare(None)?;
-        packet_capture::install(
-            target.server,
-            &target.package,
-            &operation.adb_path,
-            Some(&target.serial),
-            &operation.cancellation,
-        )
+        operation.session.install(&target, &operation.cancellation)
     })
     .await
     .map_err(|error| format!("证书安装任务失败：{error}"))?
@@ -329,26 +300,13 @@ pub(crate) async fn start_packet_capture(
     client_context: Option<CaptureClientContext>,
 ) -> Result<CaptureStarted, String> {
     let operation = CaptureOperation::reserve(&app, DeviceOperation::StartPacketCapture)?;
-    let authorization = app
-        .state::<packet_capture::AuthorizationStore>()
-        .inner()
-        .clone();
-    let keys = packet_capture::ApiKeyStore::new(
-        crate::paths::profile_data_dir(&app).join("packet-capture/api-keys.json"),
-    );
-    let jar_path = crate::resolve_scrcpy_jar(&app).unwrap_or_default();
     let log_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let target = operation.prepare(client_context.as_ref())?;
-        let result = packet_capture::start_capture(
-            target.server,
-            &target.package,
-            &operation.adb_path,
-            Some(&target.serial),
+        let result = operation.session.start(
+            &app,
+            &target,
             &operation.cancellation,
-            &keys,
-            &jar_path,
-            &authorization,
             &mut |message| {
                 if !operation.cancellation.is_cancelled() {
                     operation_log::emit(&log_app, LogLevel::Info, message);
@@ -369,7 +327,7 @@ pub(crate) async fn start_packet_capture(
         }
         let session = operation.lease.begin_capture_session()?;
         let generation = result.begin_response_watch(&operation.responses, Some(session));
-        watch_profile_response(log_app.clone(), generation);
+        watch_profile_response(log_app.clone(), generation, operation.session);
         operation_log::emit_debug(
             &log_app,
             operation_log::DebugSource::App,
@@ -388,13 +346,9 @@ pub(crate) async fn configure_packet_capture(
     let operation = CaptureOperation::reserve(&app, DeviceOperation::ConfigurePacketCapture)?;
     tauri::async_runtime::spawn_blocking(move || {
         let target = operation.prepare(None)?;
-        let configured = packet_capture::configure(
-            target.server,
-            &target.package,
-            &operation.adb_path,
-            Some(&target.serial),
-            &operation.cancellation,
-        )?;
+        let configured = operation
+            .session
+            .configure(&target, &operation.cancellation)?;
         operation
             .responses
             .set_warnings(configured.warnings.clone());
@@ -404,23 +358,22 @@ pub(crate) async fn configure_packet_capture(
     .map_err(|error| format!("Reqable 配置任务失败：{error}"))?
 }
 
-fn watch_profile_response(app: crate::ProfileApp, generation: u64) {
-    let Ok(connection) = crate::device::manager::capture(&app) else {
-        return;
-    };
+fn watch_profile_response(
+    app: crate::ProfileApp,
+    generation: u64,
+    session: crate::device::capture::CaptureSession,
+) {
     let responses = app.state::<ResponseStore>().inner().clone();
     let history = app.state::<Arc<HistoryStore>>().inner().clone();
-    let adb_path = connection.executable.clone();
     tauri::async_runtime::spawn(async move {
-        let _connection = connection;
         while let Some(watch_poll) = responses.begin_watch_poll(generation) {
             let responses = responses.clone();
             let history = history.clone();
-            let adb_path = adb_path.clone();
+            let session = session.clone();
             let app = app.clone();
             let poll = tauri::async_runtime::spawn_blocking(move || {
                 let _watch_poll = watch_poll;
-                let capture = responses.poll(generation, &adb_path, &mut |message| {
+                let capture = session.poll(&responses, generation, &mut |message| {
                     operation_log::emit_debug(&app, operation_log::DebugSource::App, message);
                 });
                 if let Err(error) = history.sync(&capture) {

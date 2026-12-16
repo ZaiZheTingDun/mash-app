@@ -2,6 +2,7 @@
 //! frame dimensions and control handles belong only to the connected session.
 
 pub(crate) mod android;
+pub(crate) mod capture;
 pub(crate) mod manager;
 pub(crate) mod mumu;
 

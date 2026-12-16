@@ -1,7 +1,6 @@
 //! ADB-facing IPC commands.
 //!
-//! This module owns direct ADB status checks, selected-device recovery,
-//! and raw screenshot export. It stays separate from the lower-level adb module,
+//! This module owns direct ADB status checks and selected-device recovery. It stays separate from the lower-level adb module,
 //! which contains the reusable device connection and input primitives.
 
 use crate::adb;
@@ -29,61 +28,6 @@ pub(crate) struct AdbResetResult {
     serial: String,
     ok: bool,
     message: String,
-}
-
-fn with_png_extension(path: PathBuf) -> PathBuf {
-    if path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
-    {
-        path
-    } else {
-        path.with_extension("png")
-    }
-}
-
-#[tauri::command]
-pub(crate) async fn save_device_screenshot(
-    app: crate::ProfileApp,
-    state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
-) -> Result<Option<String>, String> {
-    let screenshot_path = {
-        let _work = app.state::<ProfileWork>().reserve_io()?;
-        let snapshot = state.lock().unwrap().clone();
-        let connection = crate::device::manager::acquire(&app)?;
-        let device = connection
-            .target(&app)?
-            .connect(&app, crate::device::ConnectionPurpose::Capture)?;
-        persist_auto_selected_serial(
-            &app,
-            &state,
-            device.connected_serial(),
-            None,
-            snapshot.selection_revision,
-        )?;
-        device.screenshot_to_file(&app)?
-    };
-
-    let target = app
-        .file_dialog()
-        .add_filter("PNG", &["png"])
-        .set_title("保存原始截图")
-        .set_file_name("mash-screenshot.png")
-        .blocking_save_file();
-
-    let Some(target) = target else {
-        let _ = fs::remove_file(&screenshot_path);
-        return Ok(None);
-    };
-    let target = with_png_extension(target.into_path().map_err(|e| e.to_string())?);
-    if let Err(err) = fs::copy(&screenshot_path, &target) {
-        let _ = fs::remove_file(&screenshot_path);
-        return Err(format!("failed to save screenshot: {err}"));
-    }
-    let _ = fs::remove_file(&screenshot_path);
-
-    Ok(Some(target.to_string_lossy().into_owned()))
 }
 
 pub(crate) async fn check_adb(
@@ -416,6 +360,7 @@ pub(crate) async fn reset_adb_connection(
     tauri::async_runtime::spawn_blocking(move || {
         let _work = work;
         let _lease = lease;
+        let _session = _connection;
         let report = |message: String| {
             eprintln!("[adb-reset] {message}");
             let _ = app.emit("adb-reset-status", message);
@@ -526,7 +471,7 @@ fn recover_adb_device(
     Err(format!("{error}。{hint}"))
 }
 
-fn persist_auto_selected_serial(
+pub(crate) fn persist_auto_selected_serial(
     app: &crate::ProfileApp,
     state: &crate::ProfileState<Mutex<AdbDeviceSettings>>,
     serial: Option<&str>,
@@ -1093,25 +1038,5 @@ mod tests {
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         release_tx.send(()).unwrap();
         assert!(tauri::async_runtime::block_on(pending).unwrap().connected);
-    }
-
-    #[test]
-    fn screenshot_save_path_keeps_or_adds_png_extension() {
-        assert_eq!(
-            with_png_extension(PathBuf::from("/tmp/capture.png")),
-            PathBuf::from("/tmp/capture.png")
-        );
-        assert_eq!(
-            with_png_extension(PathBuf::from("/tmp/capture.PNG")),
-            PathBuf::from("/tmp/capture.PNG")
-        );
-        assert_eq!(
-            with_png_extension(PathBuf::from("/tmp/capture")),
-            PathBuf::from("/tmp/capture.png")
-        );
-        assert_eq!(
-            with_png_extension(PathBuf::from("/tmp/capture.jpg")),
-            PathBuf::from("/tmp/capture.png")
-        );
     }
 }

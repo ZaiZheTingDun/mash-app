@@ -258,7 +258,7 @@ pub fn run() {
             device::manager::select_device,
             commands::adb::connect_adb_device,
             commands::adb::reset_adb_connection,
-            commands::adb::save_device_screenshot,
+            device::manager::screenshot::save_device_screenshot,
             commands::adb::resolution::get_device_resolution,
             commands::adb::resolution::reset_device_resolution,
             commands::emulator::get_emulator_options,

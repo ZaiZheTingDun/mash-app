@@ -76,6 +76,7 @@ enum CaptureProvider {
     Android,
 }
 mod backend;
+pub(crate) mod screenshot;
 use backend::DeviceBackend;
 
 impl Backend {
@@ -246,29 +247,29 @@ pub(crate) fn general(app: &ProfileApp) -> Result<Lease, String> {
     Ok(lease)
 }
 
-/// Only a registered capture provider can construct this session. Keep the
-/// connection pinned for the whole worker, including background watch polls.
-pub(crate) struct CaptureSession {
-    _connection: Lease,
-    pub executable: PathBuf,
-    pub serial: Option<String>,
+#[cfg(test)]
+pub(crate) fn test_capture() -> super::capture::CaptureSession {
+    super::capture::android(
+        DeviceManager::default().begin(false, None).unwrap(),
+        "unused-adb".into(),
+        Some("selected-device".into()),
+    )
 }
 
-pub(crate) fn capture(app: &ProfileApp) -> Result<CaptureSession, String> {
+pub(crate) fn capture(app: &ProfileApp) -> Result<super::capture::CaptureSession, String> {
     let lease = acquire(app)?;
-    let backend = lease.selected.backend;
-    let (tools, provider) = backend.descriptor();
+    let (tools, provider) = lease.selected.backend.descriptor();
     match provider {
-        Some(CaptureProvider::Android) => Ok(CaptureSession {
-            _connection: lease,
-            executable: crate::adb::resolve_adb_path(app),
-            serial: app
-                .state::<Mutex<AdbDeviceSettings>>()
-                .lock()
-                .unwrap()
-                .selected_adb_serial
-                .clone(),
-        }),
+        Some(CaptureProvider::Android) => {
+            let DeviceTarget::Adb { serial } = lease.target(app)? else {
+                return Err("抓包能力与所选设备不匹配".into());
+            };
+            Ok(super::capture::android(
+                lease,
+                crate::adb::resolve_adb_path(app),
+                serial,
+            ))
+        }
         None => Err(format!(
             "unsupportedCapability: {}",
             tools.capture_notice.unwrap_or("当前连接方式不支持抓包")
@@ -333,6 +334,28 @@ pub(crate) fn get_device_connection(app: ProfileApp) -> Connection {
         .connection()
 }
 
+// Previously selected or manually added directories can outlive an installation.
+// Failed automatic discovery must leave the native file picker accessible.
+fn choose_installation(
+    requested: Option<String>,
+    known: &[String],
+    validate: impl Fn(&std::path::Path) -> Result<(), String>,
+) -> Result<Option<PathBuf>, String> {
+    match (requested, known) {
+        (Some(path), _) if known.contains(&path) => {
+            let root = PathBuf::from(path);
+            validate(&root)?;
+            Ok(Some(root))
+        }
+        (Some(_), _) => Err("请选择已发现或手动添加的 MuMu 安装目录".into()),
+        (None, [path]) => {
+            let root = PathBuf::from(path);
+            Ok(validate(&root).ok().map(|_| root))
+        }
+        (None, _) => Ok(None),
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn set_device_backend(
     app: ProfileApp,
@@ -350,17 +373,11 @@ pub(crate) async fn set_device_backend(
         && (install_path.is_some() || lease.selected.install_path.is_none())
     {
         let options = emulator::get_emulator_options(app.command_state()).await?;
-        let root = match install_path {
-            Some(path) if options.installations.contains(&path) => Some(PathBuf::from(path)),
-            Some(_) => return Err("请选择已发现或手动添加的 MuMu 安装目录".into()),
-            None if options.installations.len() == 1 => {
-                Some(PathBuf::from(&options.installations[0]))
-            }
-            None => None,
-        };
-        if let Some(path) = &root {
-            crate::platform::validate_mumu_installation(path)?;
-        }
+        let root = choose_installation(
+            install_path,
+            &options.installations,
+            crate::platform::validate_mumu_installation,
+        )?;
         if lease.selected.install_path != root {
             lease.selected.install_path = root;
             lease.selected.vm_index = None;
@@ -461,6 +478,22 @@ mod tests {
         assert!(DeviceManager::load(primary.path()).is_err());
     }
     #[test]
+    fn stale_automatic_installation_does_not_block_browsing_for_a_replacement() {
+        let known = vec!["old".into()];
+        let missing = |_: &std::path::Path| Err("missing".to_owned());
+        assert_eq!(choose_installation(None, &known, missing).unwrap(), None);
+        assert!(choose_installation(Some("old".into()), &known, missing).is_err());
+        assert!(choose_installation(Some("unknown".into()), &known, |_| Ok(())).is_err());
+        assert_eq!(
+            choose_installation(None, &known, |_| Ok(())).unwrap(),
+            Some("old".into())
+        );
+        assert_eq!(
+            choose_installation(None, &["a".into(), "b".into()], |_| Ok(())).unwrap(),
+            None
+        );
+    }
+    #[test]
     fn only_a_single_running_instance_can_be_selected_automatically() {
         use serde_json::json;
         let mut data = json!({"1":{"index":1,"is_process_started":false},"2":{"index":2,"is_process_started":true,"is_android_started":true}});
@@ -472,6 +505,17 @@ mod tests {
         data["1"]["is_android_started"] = json!(true);
         assert!(unique_running(&mumu::parse_instances(data).unwrap()).is_none());
         assert!(unique_running(&[]).is_none());
+    }
+    #[test]
+    fn capture_watch_keeps_the_original_backend_pinned_until_its_last_worker_exits() {
+        let manager = DeviceManager::default();
+        let lease = manager.begin(false, None).unwrap();
+        let provider = super::super::capture::android(lease, "unused".into(), None);
+        let poll = provider.clone();
+        drop(provider);
+        assert!(manager.begin(true, Some(0)).is_err());
+        drop(poll);
+        assert!(manager.begin(true, Some(0)).is_ok());
     }
     #[test]
     fn switches_exclude_operations_and_reject_late_selection() {
