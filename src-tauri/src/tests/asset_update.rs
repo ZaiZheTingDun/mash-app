@@ -31,7 +31,7 @@ fn build_assets_remote_manifest(latest: u32, patches: &str) -> AssetsRemoteManif
 #[test]
 fn assets_app_manifest_parses_target_version_and_latest_url() {
     let manifest = parse_assets_app_manifest(ASSETS_MANIFEST_JSON).unwrap();
-    assert_eq!(manifest.assets_version, 24);
+    assert_eq!(manifest.assets_version, 25);
     assert_eq!(
         manifest.latest_url,
         "https://mash.xiaotongx.com/mash/assets/latest.json"
@@ -45,7 +45,7 @@ fn assets_app_manifest_allows_manual_patch_to_target_version() {
         .manual_import
         .patches
         .iter()
-        .any(|patch| patch.from == 23 && patch.to == manifest.assets_version));
+        .any(|patch| patch.from == 24 && patch.to == manifest.assets_version));
 }
 
 #[test]
