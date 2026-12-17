@@ -150,6 +150,10 @@ pub(crate) fn battle_statistics_path(app: &crate::ProfileApp) -> PathBuf {
     profile_data_dir(app).join("battle_statistics.sqlite3")
 }
 
+pub(crate) fn servant_enhancement_queue_path(app: &tauri::AppHandle) -> PathBuf {
+    app_data_dir(app).join("servant_enhancement_queue.json")
+}
+
 pub(crate) fn interlude_task_config_path(app: &crate::ProfileApp) -> PathBuf {
     profile_data_dir(app).join("interlude_task.json")
 }

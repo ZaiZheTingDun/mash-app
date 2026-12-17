@@ -144,6 +144,80 @@ def _find_all_template_matches(
     return sorted(distinct, key=lambda match: (match["y"], match["x"]))
 
 
+def _probe_template(store: TemplateStore, img: np.ndarray, cmd: dict) -> dict:
+    """Match one UI template inside a small region for fast polling loops.
+
+    The scaled template is cached per store so repeated 10-30 ms probes do not
+    re-read and rescale the PNG each call.
+    """
+    h, w = img.shape[:2]
+    region = cmd.get("region") or {}
+    region = {
+        "x": float(region.get("x", 0.0)),
+        "y": float(region.get("y", 0.0)),
+        "w": float(region.get("w", 1.0)),
+        "h": float(region.get("h", 1.0)),
+    }
+    threshold = float(cmd.get("threshold", 0.80))
+    template_key = str(cmd.get("templateKey", ""))
+    template_path = cmd.get("templatePath")
+    if not template_key and not template_path:
+        return {"found": False, "score": 0.0, "error": "missing template"}
+    if not template_path:
+        path = store.template_path_for_key(template_key)
+        if path is None:
+            return {"found": False, "score": 0.0, "error": f"template not found: {template_key}"}
+    else:
+        path = str(template_path)
+    reference_width = cmd.get("templateReferenceWidth")
+    cache_key = (path, w, h, float(reference_width or 0.0))
+    template = store.probe_cache.get(cache_key)
+    if template is None:
+        raw = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+        if raw is None:
+            return {"found": False, "score": 0.0, "error": f"template load failed: {path}"}
+        if reference_width:
+            scale = w / float(reference_width)
+            if abs(scale - 1.0) > 1e-3:
+                raw = cv2.resize(
+                    raw,
+                    (max(1, round(raw.shape[1] * scale)), max(1, round(raw.shape[0] * scale))),
+                    interpolation=cv2.INTER_AREA,
+                )
+        template = raw
+        if len(store.probe_cache) > 64:
+            store.probe_cache.clear()
+        store.probe_cache[cache_key] = template
+    rx = max(0, int(round(region["x"] * w)))
+    ry = max(0, int(round(region["y"] * h)))
+    rw = max(1, min(int(round(region["w"] * w)), w - rx))
+    rh = max(1, min(int(round(region["h"] * h)), h - ry))
+    roi = img[ry : ry + rh, rx : rx + rw]
+    if roi.size == 0:
+        return {"found": False, "score": 0.0, "error": "empty region"}
+    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY) if roi.ndim == 3 else roi
+    th, tw = template.shape[:2]
+    if th > gray.shape[0] or tw > gray.shape[1]:
+        return {"found": False, "score": 0.0, "error": "template larger than region"}
+    result = cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED)
+    _, score, _, loc = cv2.minMaxLoc(result)
+    left = rx + int(loc[0])
+    top = ry + int(loc[1])
+    return {
+        "found": float(score) >= threshold,
+        "score": float(score),
+        "x": (left + tw / 2.0) / w,
+        "y": (top + th / 2.0) / h,
+        "region": {
+            "x": left / w,
+            "y": top / h,
+            "w": tw / w,
+            "h": th / h,
+        },
+        "templateSize": {"w": tw, "h": th},
+    }
+
+
 def _named_targets(screen: dict) -> list[tuple[str, dict]]:
     targets: list[tuple[str, dict]] = []
     detect = screen.get("detect")

@@ -631,11 +631,13 @@ mod craft_essence;
 mod enhancement;
 mod friend_point;
 mod lottery_draw;
+mod servant_enhancement;
 mod startup;
 pub(crate) use craft_essence::*;
 pub(crate) use enhancement::*;
 pub(crate) use friend_point::*;
 pub(crate) use lottery_draw::*;
+pub(crate) use servant_enhancement::*;
 pub(crate) use startup::AutomationSession;
 use startup::{prepare_automation_session, StartupFeedback};
 

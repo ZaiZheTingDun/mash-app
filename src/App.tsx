@@ -24,6 +24,7 @@ import { InterludePage } from "./features/interlude/InterludePage";
 import { AutoBattlePage } from "./features/auto-battle/AutoBattlePage";
 import { HomePage } from "./features/home/HomePage";
 import { BenchPage } from "./features/bench/BenchPage";
+import { EnhancementPage } from "./features/enhancement/EnhancementPage";
 import { StatusBar } from "./features/status/StatusBar";
 import { useProjects } from "./features/projects/useProjects";
 import { ProjectBar } from "./features/projects/ProjectBar";
@@ -80,6 +81,7 @@ type View =
   | "team"
   | "command"
   | "battle"
+  | "enhancement"
   | "craftEssenceEnhancement"
   | "friendPointSummon"
   | "lotteryDraw"
@@ -489,6 +491,10 @@ function App({
     setView("autoBattle");
   }, []);
 
+  const handleOpenServantEnhancement = useCallback(() => {
+    setView("enhancement");
+  }, []);
+
   const handleOpenSettings = useCallback(() => {
     if (isNavigationLocked()) return;
     setSettingsSection("basic");
@@ -618,6 +624,7 @@ function App({
               onOpenCraftEssenceEnhancement={handleOpenCraftEssenceEnhancement}
               onOpenRankUpQuest={handleOpenRankUpQuest}
               onOpenInterlude={handleOpenInterlude}
+              onOpenServantEnhancement={handleOpenServantEnhancement}
               onOpenAutoBattle={handleOpenAutoBattle}
               onOpenBench={featureToggles.bench ? handleOpenBench : undefined}
             />
@@ -655,6 +662,13 @@ function App({
               onBack={handleOpenHome}
               onAutomationStart={() => handleBattleAutomationStart(null)}
               onAutomationStartFailed={handleBattleAutomationStartFailed}
+              onLogEntry={appendOperationLog}
+            />
+          ) : view === "enhancement" ? (
+            <EnhancementPage
+              servants={servants}
+              onBack={handleOpenHome}
+              onAutomationStart={handleStandaloneAutomationStart}
               onLogEntry={appendOperationLog}
             />
           ) : view === "craftEssenceEnhancement" &&

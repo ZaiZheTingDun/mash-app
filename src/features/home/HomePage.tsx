@@ -24,6 +24,7 @@ interface HomePageProps {
   onOpenCraftEssenceEnhancement: () => void;
   onOpenRankUpQuest: () => void;
   onOpenInterlude: () => void;
+  onOpenServantEnhancement: () => void;
   onOpenAutoBattle: () => void;
   onOpenBench?: () => void;
 }
@@ -45,6 +46,7 @@ export function HomePage({
   onOpenCraftEssenceEnhancement,
   onOpenRankUpQuest,
   onOpenInterlude,
+  onOpenServantEnhancement,
   onOpenAutoBattle,
   onOpenBench,
 }: HomePageProps) {
@@ -218,6 +220,7 @@ export function HomePage({
               {showEnhancement && (
                 <TaskCard appearance="enhance" number="03" caption="ENHANCE" title="强化" description="概念礼装强化" onClick={onOpenCraftEssenceEnhancement} />
               )}
+              <TaskCard appearance="enhance" number="04" caption="SERVANT" title="从者强化" description="从者自动升级" onClick={onOpenServantEnhancement} />
             </>
           )}
         </nav>

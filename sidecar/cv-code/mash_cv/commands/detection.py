@@ -10,8 +10,12 @@ from mash_cv.core.matching import _match_template_region_multiscale, _resize_tem
 from mash_cv.core.sampling import _read_region_luma
 from mash_cv.core.session import CvSession
 from mash_cv.core.templates import TemplateStore, _read_template_image
-from mash_cv.core.text import _ocr_region
-from mash_cv.detection.elements import _find_element, _find_element_by_name
+from mash_cv.core.text import _ocr_region, _recognize_strips
+from mash_cv.detection.elements import (
+    _find_element,
+    _find_element_by_name,
+    _probe_template,
+)
 from mash_cv.detection.screen import _detect_screen
 
 
@@ -152,6 +156,20 @@ def ocr_region(session: CvSession, cmd: dict) -> dict:
         cmd.get("region", DEFAULT_REGION),
         scale=float(cmd.get("scale", 1.0)),
     )
+
+
+def probe_template(session: CvSession, cmd: dict) -> dict:
+    img, err = session.frames.load_frame(cmd)
+    if img is None:
+        return {"found": False, "score": 0.0, "error": err}
+    return _probe_template(session.store, img, cmd)
+
+
+def recognize_strips(session: CvSession, cmd: dict) -> dict:
+    img, err = session.frames.load_frame(cmd)
+    if img is None:
+        return {"texts": [], "error": err}
+    return _recognize_strips(session.ocr_service, img, cmd.get("regions") or [])
 
 
 def find_region(session: CvSession, cmd: dict) -> dict:

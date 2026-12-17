@@ -90,7 +90,12 @@ def _detect_item_grid_anchors(
 
 
 def _infer_item_grid_cells(
-    anchors: list[dict], region: dict, img_w: int, img_h: int
+    anchors: list[dict],
+    region: dict,
+    img_w: int,
+    img_h: int,
+    *,
+    clamp_to_list_top: bool = False,
 ) -> tuple[list[dict], Optional[dict], Optional[str]]:
     if not anchors:
         return [], None, "no_anchors"
@@ -107,8 +112,11 @@ def _infer_item_grid_cells(
     ref_card_x = float(ref["x"]) - ITEM_GRID_ANCHOR_OFFSET_X
     ref_card_y = float(ref["y"]) - ITEM_GRID_ANCHOR_OFFSET_Y
     list_top = float(region["y"])
+    # The CN anchor is the card's bottom bar, not the same vertical offset as
+    # the JP "Servant" bar. Clamp a reference that computes above the visible
+    # list to the list top instead of skipping a whole row.
     if ref_card_y < list_top:
-        ref_card_y += ITEM_GRID_ROW_PITCH
+        ref_card_y = list_top if clamp_to_list_top else ref_card_y + ITEM_GRID_ROW_PITCH
 
     row0_y = ref_card_y
     col0_x = ref_card_x - ref_col * ITEM_GRID_COL_PITCH
@@ -166,7 +174,13 @@ def _find_item_grid(store: TemplateStore, img: np.ndarray, cmd: dict) -> dict:
         gray_threshold,
         reference_width,
     )
-    cells, reference_anchor, grid_error = _infer_item_grid_cells(anchors, region, w, h)
+    cells, reference_anchor, grid_error = _infer_item_grid_cells(
+        anchors,
+        region,
+        w,
+        h,
+        clamp_to_list_top=anchor_key == ITEM_GRID_DEFAULT_ANCHOR_TEMPLATE,
+    )
     fail_reason = anchor_error or grid_error
     return {
         "found": bool(cells),

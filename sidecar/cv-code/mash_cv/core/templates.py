@@ -113,6 +113,14 @@ class TemplateStore:
         # the face template cache (``face_cache``) — verifying multiple rows in
         # one call resizes the template once and reuses it for every row.
         self.ce_template_cache: dict[tuple[str, int, int], np.ndarray] = {}
+        # Cache: (template_path, frame_w, frame_h, reference_width) -> grayscale
+        # ndarray. Used by ``probe_template`` polling loops so a 10-30 ms probe
+        # does not re-read and rescale the template each call.
+        self.probe_cache: dict[tuple, np.ndarray] = {}
+        # Cache: (template path, template size, template crop) -> greyscale
+        # enhancement face template already resized/cropped for the current
+        # frame grid.
+        self.enhancement_face_cache: dict[tuple, np.ndarray] = {}
 
     def scale_static_template_for_image(
         self,
@@ -157,6 +165,9 @@ class TemplateStore:
         template_key: Optional[str] = None,
         template_scale: float = 1.0,
         template_reference_width: Optional[float] = None,
+        mask: Optional[np.ndarray] = None,
+        precomputed_gray: Optional[tuple] = None,
+        pyramid: bool = False,
     ) -> dict:
         return matching._score_template_region(
             img,
@@ -166,6 +177,9 @@ class TemplateStore:
             template_key,
             template_scale,
             template_reference_width,
+            mask,
+            precomputed_gray,
+            pyramid,
             static_template_keys=self.static_template_keys,
             template_masks=self.template_masks,
         )

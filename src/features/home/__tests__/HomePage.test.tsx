@@ -37,6 +37,7 @@ function renderHome(overrides: Partial<React.ComponentProps<typeof HomePage>> = 
       onOpenCraftEssenceEnhancement={vi.fn()}
       onOpenRankUpQuest={vi.fn()}
       onOpenInterlude={vi.fn()}
+      onOpenServantEnhancement={vi.fn()}
       onOpenAutoBattle={vi.fn()}
       {...overrides}
     />,
@@ -49,16 +50,20 @@ describe("HomePage", () => {
     const onOpenTeam = vi.fn();
     const onOpenCraftEssenceEnhancement = vi.fn();
     const onOpenRankUpQuest = vi.fn();
+    const onOpenServantEnhancement = vi.fn();
     const onOpenAutoBattle = vi.fn();
     renderHome({
       onOpenTeam,
       onOpenCraftEssenceEnhancement,
       onOpenRankUpQuest,
+      onOpenServantEnhancement,
       onOpenAutoBattle,
     });
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "强化" }));
     expect(onOpenCraftEssenceEnhancement).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "从者强化" }));
+    expect(onOpenServantEnhancement).toHaveBeenCalledOnce();
     await user.click(screen.getByRole("button", { name: "战斗" }));
     await user.click(screen.getByRole("button", { name: "编队/开始" }));
     expect(onOpenTeam).toHaveBeenCalledOnce();
