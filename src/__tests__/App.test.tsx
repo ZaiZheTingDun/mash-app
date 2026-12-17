@@ -1342,7 +1342,7 @@ describe("App active project restore", () => {
         completedBatches: 2, summonedCount: 200,
       });
       expect(screen.getAllByRole("definition").map(item => item.textContent)).toEqual(["2批", "200次"]);
-      expect(screen.getByLabelText("召唤批次")).toHaveValue(3);
+      expect(screen.getByLabelText("召唤批次")).toHaveValue("3");
       expect(screen.getByLabelText("出售 4 星狗粮")).toBeChecked();
       expect(screen.getByLabelText("出售 4 星狗粮")).toBeDisabled();
     } else {

@@ -48,6 +48,27 @@ describe("FriendPointSummonPage", () => {
     expect(invoke).toHaveBeenCalledWith("stop_friend_point_summon_automation");
   });
 
+  it("never starts an unlimited task from malformed or out-of-range batches", () => {
+    const onAutomationStart = vi.fn();
+    renderTaskWindow(<FriendPointSummonPage onBack={vi.fn()} onAutomationStart={onAutomationStart} />);
+    const input = screen.getByLabelText("召唤批次");
+    const start = screen.getByRole("button", { name: "开始" });
+    for (const value of ["2e", "-", "3e-", "0", "1.5", "4294967296"]) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.click(start);
+      expect(input).toHaveValue(value);
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByRole("alert")).toHaveTextContent("整数批次");
+    }
+    expect(onAutomationStart).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("start_friend_point_summon_automation", expect.anything());
+    fireEvent.change(input, { target: { value: "2" } });
+    fireEvent.click(start);
+    expect(invoke).toHaveBeenCalledWith("start_friend_point_summon_automation", {
+      options: expect.objectContaining({ batchLimit: 2 }),
+    });
+  });
+
   it.each(["light", "dark"] as const)("submits only explicitly selected cleanup options in %s mode", (appearance) => {
     renderTaskWindow(<Theme appearance={appearance}><FriendPointSummonPage onBack={vi.fn()} /></Theme>);
     fireEvent.change(screen.getByLabelText("召唤批次"), { target: { value: "3" } });

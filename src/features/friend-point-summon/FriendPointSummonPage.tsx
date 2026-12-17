@@ -43,6 +43,9 @@ export function FriendPointSummonPage({
   const active = running ? initiator : undefined;
   const cleanupOnly = active?.cleanupOnly ?? draftCleanupOnly;
   const limit = active ? String(active.batchLimit ?? "") : draftLimit;
+  // Keep incomplete numeric input (e.g. "2e") distinct from an unlimited plan.
+  const batchLimit = cleanupOnly || limit === "" ? null : Number(limit);
+  const invalidLimit = batchLimit !== null && (!/^\d+$/.test(limit) || batchLimit < 1 || batchLimit > 0xffff_ffff);
   const sellServants = active?.sellServants ?? draftSellServants;
   const emberStars = active?.emberStars ?? draftEmberStars;
   const craftMode = active ? active.craftMode : draftCraftMode;
@@ -55,17 +58,18 @@ export function FriendPointSummonPage({
 
   const handleStart = useCallback(() => {
     setCommandError("");
+    if (invalidLimit) return;
     onAutomationStart?.();
     const options: FriendPointSummonOptions = {
       cleanupOnly, sellServants, emberStars, craftMode,
-      batchLimit: cleanupOnly || limit === "" ? null : Number(limit),
+      batchLimit,
     };
     void start(() => invoke("start_friend_point_summon_automation", { options }), options).catch((reason) => {
       const message = `启动失败: ${String(reason)}`;
       onLogEntry?.(message);
       setCommandError(message);
     });
-  }, [cleanupOnly, limit, sellServants, emberStars, craftMode, onAutomationStart, onLogEntry, start]);
+  }, [cleanupOnly, batchLimit, invalidLimit, sellServants, emberStars, craftMode, onAutomationStart, onLogEntry, start]);
 
   const handleStop = useCallback(() => {
     setCommandError("");
@@ -98,11 +102,13 @@ export function FriendPointSummonPage({
               <Flex align="center" gap="3" wrap="wrap" my="2">
                 <Text as="label" htmlFor="friend-limit" size="2">召唤批次</Text>
                 <TextField.Root
-                  id="friend-limit" type="number" min="1" step="1" placeholder="不限"
+                  id="friend-limit" inputMode="numeric" aria-invalid={invalidLimit} placeholder="不限"
                   className="friend-point-limit" value={limit} disabled={running}
                   onChange={(event) => setLimit(event.target.value)}
                 />
-                <Text size="2" color="gray">每批 100 次，留空持续抽取</Text>
+                {invalidLimit
+                  ? <Text size="2" color="red" role="alert">请输入 1 至 4294967295 之间的整数批次</Text>
+                  : <Text size="2" color="gray">每批 100 次，留空持续抽取</Text>}
               </Flex>
             )}
             <Text as="p" size="2" color="gray" className="friend-point-summon-note">
