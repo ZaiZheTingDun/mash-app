@@ -1,3 +1,4 @@
+import { ConfirmationDialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Box, Button, Flex, Text } from "@radix-ui/themes";
 import { ImageIcon, ReloadIcon } from "@radix-ui/react-icons";
@@ -6,7 +7,8 @@ import { PageHeader } from "../../components/common/PageHeader";
 import { SectionHeading } from "../../components/common/SectionHeading";
 import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
-import { convertFileSrc, invoke, listen } from "../../tauri";
+import { convertFileSrc, invoke } from "../../tauri";
+import { useTaskStatus } from "../status/useWindowTasks";
 import { ProjectBar } from "../projects/ProjectBar";
 import type { Server } from "../../types/server";
 import type {
@@ -15,14 +17,7 @@ import type {
   RankUpQuestCaptureResult,
   RankUpQuestMode,
 } from "../../types/rankUpQuest";
-import { isAutomationTerminal, type AutomationStatus } from "../../types/automation";
-import { buildProjectRunConfig } from "../battle/projectRunConfig";
-
-interface AutomationEvent {
-  status: AutomationStatus;
-  currentScreen: string;
-  message: string;
-}
+import type { RunSettingsPatch } from "../../types/project";
 
 interface RankUpQuestPageProps extends Omit<ComponentProps<typeof ProjectBar>, "disabled" | "headerStyle"> {
   server: Server | null;
@@ -56,16 +51,19 @@ function RankUpQuestServerPage({
   onAutomationStart,
   onAutomationStartFailed,
   onLogEntry,
-  mode,
+  mode: draftMode,
   setMode,
   ...projectBarProps
 }: RankUpQuestPageProps & { mode: RankUpQuestMode; setMode: (mode: RankUpQuestMode) => void }) {
   const [capture, setCapture] = useState<RankUpQuestCaptureResult | InterludeCaptureResult | null>(null);
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
-  const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [currentScreen, setCurrentScreen] = useState("");
+  const { snapshot, starting, busy, start, initiator, refresh } = useTaskStatus().battle;
+  const startCommand = interlude ? "start_interlude_automation" : "start_rank_up_quest_automation";
+  const running = initiator?.command === startCommand && (starting || busy);
+  const mode = running ? initiator.mode : draftMode;
+  const currentScreen = !starting && snapshot?.currentScreen;
   const captureRequest = useRef(0);
   const title = interlude ? "幕间物语" : "强化任务";
   const selectableLabel = interlude ? "选择幕间物语" : "选择可强化任务";
@@ -77,18 +75,6 @@ function RankUpQuestServerPage({
     () => projects.find((project) => project.id === activeProjectId) ?? null,
     [activeProjectId, projects],
   );
-
-  useEffect(() => {
-    const unlisten = listen<AutomationEvent>("automation-status", (event) => {
-      setCurrentScreen(event.payload.currentScreen);
-      if (isAutomationTerminal(event.payload)) {
-        setRunning(false);
-      }
-    });
-    return () => {
-      void unlisten.then((fn) => fn());
-    };
-  }, []);
 
   const capturePage = useCallback(() => {
     const request = ++captureRequest.current;
@@ -111,50 +97,48 @@ function RankUpQuestServerPage({
       });
   }, [interlude]);
 
-  const handleStart = useCallback(() => {
-    if (!selectedProject || !canUseServer) return;
-    if (mode === "single" && (!capture || !selectedCandidateId)) return;
-    if (
-      selectedProject.apRecoveryItems?.includes("rainbow") &&
-      !window.confirm(`当前队伍允许使用圣晶石恢复行动力。确认开始${title}自动化？`)
-    ) {
-      return;
-    }
+  const [pendingStart, setPendingStart] = useState<{
+    command: typeof startCommand;
+    request: {
+      projectId: string;
+      overrides: RunSettingsPatch;
+      workflow: { mode: RankUpQuestMode; captureId: string | null; candidateId: string | null };
+    };
+  } | null>(null);
 
+  function startQuest({ command, request }: NonNullable<typeof pendingStart>) {
+    setPendingStart(null);
     setError(null);
-    setRunning(true);
-    setCurrentScreen("");
     onAutomationStart?.();
-    const config = buildProjectRunConfig(selectedProject, {
-      repeatMission: false,
-      maxMissionRuns: null,
-    });
-    invoke(interlude ? "start_interlude_automation" : "start_rank_up_quest_automation", {
-      config,
-      workflow: {
-        mode,
-        captureId: mode === "single" ? capture?.captureId ?? null : null,
-        candidateId: mode === "single" ? selectedCandidateId : null,
-      },
-    }).catch((value) => {
+    void start(() => invoke(command, request), { command, mode: request.workflow.mode }).catch((value) => {
       const message = `启动失败: ${String(value)}`;
       setError(message);
-      setRunning(false);
       onLogEntry?.(message);
       onAutomationStartFailed?.();
     });
-  }, [
-    capture,
-    canUseServer,
-    interlude,
-    mode,
-    onAutomationStart,
-    onAutomationStartFailed,
-    onLogEntry,
-    selectedCandidateId,
-    selectedProject,
-    title,
-  ]);
+  }
+
+  function handleStart() {
+    if (!selectedProject || !canUseServer) return;
+    if (mode === "single" && (!capture || !selectedCandidateId)) return;
+    const pending = {
+      command: startCommand,
+      request: {
+        projectId: selectedProject.id,
+        overrides: {
+          apRecoveryItems: selectedProject.apRecoveryItems ?? [],
+          apRecoveryLimits: selectedProject.apRecoveryLimits,
+        },
+        workflow: {
+          mode,
+          captureId: mode === "single" ? capture?.captureId ?? null : null,
+          candidateId: mode === "single" ? selectedCandidateId : null,
+        },
+      },
+    } as const;
+    if (pending.request.overrides.apRecoveryItems.includes("rainbow")) setPendingStart(pending);
+    else startQuest(pending);
+  }
 
   const canStart =
     !running &&
@@ -175,6 +159,11 @@ function RankUpQuestServerPage({
 
   return (
     <main className="main-content-inner workspace-page battle-page rank-up-quest-page" aria-label={title}>
+      <ConfirmationDialog open={pendingStart !== null} title="确认开始任务" action="确认开始"
+        onCancel={() => setPendingStart(null)}
+        onConfirm={() => { if (pendingStart) startQuest(pendingStart); }}>
+        当前队伍允许使用圣晶石恢复行动力。确认开始{title}自动化？
+      </ConfirmationDialog>
       <PageHeader title={title} english={interlude ? "INTERLUDE" : "RANK UP QUEST"} onBack={onBack} backDisabled={running}>
         <ProjectBar {...projectBarProps} projects={projects} activeProjectId={activeProjectId} headerStyle disabled={running} />
       </PageHeader>
@@ -262,7 +251,7 @@ function RankUpQuestServerPage({
           {statusMessage}
         </FooterNote>
         <TaskActionButton label={running ? "停止" : `开始${title}`} running={running} disabled={!running && !canStart}
-          onClick={running ? () => void invoke("stop_automation") : handleStart} />
+          onClick={running ? () => void invoke("stop_automation").then(refresh) : handleStart} />
       </Flex>
     </main>
   );

@@ -94,6 +94,12 @@ export async function runReleaseCommand(commandLineArgs) {
     case "promote":
       await promoteRelease(readCandidate(args[0]), args[0]);
       break;
+    case "prune-r2-beta":
+    case "prune-github-beta": {
+      const { runCleanup } = await import("./post-publish/cleanup.mjs");
+      runCleanup(command, args[0]);
+      break;
+    }
     case "sync":
       syncMetadata(readJson(args[0]));
       break;

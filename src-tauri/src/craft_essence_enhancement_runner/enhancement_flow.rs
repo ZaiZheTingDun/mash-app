@@ -176,19 +176,16 @@ impl CraftEssenceEnhancementRunner {
             thread::sleep(Duration::from_millis(500));
             return true;
         }
-        if !enhancement_confirm_can_arm(self.strategy_stage, self.materials_committed) {
-            self.fail(
-                "EnhancementConfirmDialog",
-                format!(
-                    "当前策略阶段或素材提交状态不允许执行强化: {:?}",
-                    self.strategy_stage
-                ),
-            );
-            return false;
-        }
-        self.emit("EnhancementConfirmDialog", "确认执行概念礼装强化");
-        if !self.tap_at("EnhancementConfirmDialog", ENHANCE_CONFIRM_BUTTON) {
-            return false;
+        match confirm_enhancement(self.strategy_stage, self.materials.committed, |point| {
+            self.emit("EnhancementConfirmDialog", "确认执行概念礼装强化");
+            self.tap_at("EnhancementConfirmDialog", point)
+        }) {
+            Ok(true) => {}
+            Ok(false) => return false,
+            Err(message) => {
+                self.fail("EnhancementConfirmDialog", message);
+                return false;
+            }
         }
         self.pending_enhancement_stage = Some(self.strategy_stage);
         self.awaiting_enhancement_return = true;
@@ -202,7 +199,7 @@ impl CraftEssenceEnhancementRunner {
 
     pub(super) fn handle_enhanced_material_warning_dialog(&mut self) -> bool {
         if self.pending_enhancement_stage.is_some()
-            || !enhancement_confirm_can_arm(self.strategy_stage, self.materials_committed)
+            || !enhancement_confirm_can_arm(self.strategy_stage, self.materials.committed)
         {
             self.fail(
                 "EnhancedMaterialWarningDialog",
@@ -349,8 +346,8 @@ impl CraftEssenceEnhancementRunner {
                     self.post_enhancement_target_read_failures = 0;
                     self.enhance_open_attempts = 0;
                     self.completed_enhancements += 1;
-                    self.materials_committed = false;
-                    self.material_seen_cells.clear();
+                    self.materials.committed = false;
+                    self.materials.seen.clear();
                     match completed_stage {
                         StrategyStage::BombBaseSelected => {
                             self.strategy_stage = StrategyStage::FindBombBaseToLock;
@@ -408,7 +405,7 @@ impl CraftEssenceEnhancementRunner {
                         }
                         StrategyStage::BombSelectedForFeed => {
                             self.packet_fingerprints.clear();
-                            self.packet_feed_remaining.clear();
+                            self.materials.remaining.clear();
                             self.feed_inventory_packets = false;
                             self.strategy_stage = StrategyStage::InspectBomb;
                         }
@@ -497,4 +494,17 @@ impl CraftEssenceEnhancementRunner {
             },
         )
     }
+}
+
+pub(super) fn confirm_enhancement(
+    stage: StrategyStage,
+    committed: bool,
+    tap: impl FnOnce(Point) -> bool,
+) -> Result<bool, String> {
+    if !enhancement_confirm_can_arm(stage, committed) {
+        return Err(format!(
+            "当前策略阶段或素材提交状态不允许执行强化: {stage:?}"
+        ));
+    }
+    Ok(tap(ENHANCE_CONFIRM_BUTTON))
 }

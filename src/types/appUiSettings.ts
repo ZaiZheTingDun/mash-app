@@ -3,6 +3,11 @@ export type SkillEditorLayout = "guided" | "simple";
 
 export const DEFAULT_BATTLE_START_PANEL: BattleStartPanel = "operationLog";
 
+export interface RecentBattleProjects {
+  limit: number;
+  projectIds: string[];
+}
+
 export interface ServantPickerSettings {
   layout: "list" | "grid";
   gridSize: "small" | "medium" | "large";

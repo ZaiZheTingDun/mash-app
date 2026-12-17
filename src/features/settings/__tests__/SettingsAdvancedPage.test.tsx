@@ -12,6 +12,7 @@ vi.mock("../../../tauri", () => ({ invoke: vi.fn() }));
 
 const SETTINGS: RecognitionSettings = {
   autoFriendRequest: false,
+  commandCodeMode: "strict",
   noblePhantasmDetectionMode: "card",
   supportCeThreshold: 0.7,
   supportCeFullGateThreshold: 0.6,
@@ -170,4 +171,18 @@ describe("SettingsAdvancedPage", () => {
     expect(fallback).toBeChecked();
   });
 
+});
+
+it("shows strict by default and saves the preferred command code action", async () => {
+  vi.mocked(invoke).mockImplementation(async (command, args) =>
+    command === "set_command_code_mode"
+      ? { ...SETTINGS, commandCodeMode: (args as { value: string }).value }
+      : SETTINGS);
+  const user = userEvent.setup();
+  renderWithTheme(<SettingsAdvancedPage active />);
+  expect(await screen.findByText("严格模式")).toBeInTheDocument();
+  await user.click(screen.getByRole("combobox", { name: "纹章行动" }));
+  await user.click(screen.getByRole("option", { name: "优先模式" }));
+  expect(invoke).toHaveBeenCalledWith("set_command_code_mode", { value: "prefer" });
+  expect(await screen.findByText("该指令卡优先匹配指令卡颜色+纹章，纹章识别失败时会继续按颜色选择")).toBeInTheDocument();
 });

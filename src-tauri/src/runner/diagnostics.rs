@@ -92,8 +92,8 @@ pub(crate) fn battle_before_attack_screenshot_filename(
 impl Runner {
     pub(crate) fn save_recognition_failure(&mut self, message: &str) {
         let app = self.app_handle.clone();
-        let serial = self.diagnostic_adb.serial().map(str::to_string);
-        let device = self.diagnostic_adb.diagnostic_device_info();
+        let serial = self.device.connected_serial().map(str::to_string);
+        let device = self.device.diagnostic_device_info();
         self.sidecar().recognition_device = device;
         if let Err(error) = crate::recognition_diagnostics::save_failure(
             &app,
@@ -142,7 +142,7 @@ impl Runner {
         let path = dir.join(battle_before_attack_screenshot_filename(
             std::time::SystemTime::now(),
             self.server,
-            self.completed_mission_runs,
+            self.run.completed_runs(),
             self.battle.current_scene_index,
             self.battle.current_turn_index,
         ));

@@ -1,3 +1,4 @@
+import { generalConnection } from "./deviceConnection";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
@@ -116,6 +117,10 @@ vi.mock("@tauri-apps/api/core", () => ({
         return [];
       case "get_active_project_id":
         return null;
+      case "get_recent_battle_projects":
+        return { limit: 5, projectIds: [] };
+      case "set_recent_battle_project_limit":
+        return args?.limit;
       case "get_servant_picker_settings":
         return { ...servantPickerMock };
       case "update_servant_picker_settings":
@@ -142,6 +147,10 @@ vi.mock("@tauri-apps/api/core", () => ({
         return "violet";
       case "set_app_color_theme":
         return args?.value ?? "violet";
+      case "get_app_font_scale":
+        return 100;
+      case "set_app_font_scale":
+        return args?.value;
       case "get_mystic_code_gender":
         return "female";
       case "set_mystic_code_gender":
@@ -254,13 +263,12 @@ vi.mock("@tauri-apps/api/core", () => ({
             },
           ],
         };
-      case "check_adb":
+      case "get_device_connection": return generalConnection;
+      case "check_device":
         return { connected: false, deviceName: null };
-      case "get_selected_adb_device":
-        return null;
-      case "refresh_adb_devices_with_previews":
+      case "refresh_devices":
         return [];
-      case "select_adb_device":
+      case "select_device":
         return { connected: true, deviceName: args?.serial };
       case "connect_adb_device":
         return `${args?.host}:${args?.port}`;
@@ -332,7 +340,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       case "should_check_updates_today":
         return false;
       case "get_packet_capture_workspace":
-        return { capture: { phase: "idle", serial: null, message: "" }, history: { records: [], defaultRecordId: null } };
+        return { capture: { phase: "idle", serial: null, message: "" }, history: { revision: 0, records: [], defaultRecordId: null } };
       case "mark_update_checked_today":
         return null;
       // Default to "no portrait on disk" so component tests render

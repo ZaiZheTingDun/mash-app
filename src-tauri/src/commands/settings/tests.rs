@@ -388,3 +388,15 @@ fn update_notes_keep_valid_history_and_fall_back_for_older_feeds() {
         Some("旧清单中的目标版本")
     );
 }
+
+#[test]
+fn command_code_mode_is_strict_for_legacy_and_isolated_between_profiles() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    std::fs::write(a.path().join("recognition_settings.json"), "{}").unwrap();
+    assert_eq!(load_recognition_settings(a.path()).unwrap().command_code_mode, CommandCodeMode::Strict);
+    let preferred = RecognitionSettings { command_code_mode: CommandCodeMode::Prefer, ..Default::default() };
+    write_json_atomic(&a.path().join("recognition_settings.json"), &preferred, "识别设置").unwrap();
+    assert_eq!(load_recognition_settings(a.path()).unwrap().command_code_mode, CommandCodeMode::Prefer);
+    assert_eq!(load_recognition_settings(b.path()).unwrap().command_code_mode, CommandCodeMode::Strict);
+}

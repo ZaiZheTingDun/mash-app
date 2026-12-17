@@ -1,157 +1,66 @@
-# AGENTS.md
+# Mash 项目约定
 
-## Project Overview
+Mash 是基于 Tauri、React 和 TypeScript 的桌面应用。前端使用 Vite 和 [package.json](package.json) 锁定的 pnpm 版本，Rust 后端通过 Python sidecar 执行图像识别。
 
-**mash** is a desktop application built with **Tauri 2** (Rust backend) + **React 18** (TypeScript frontend) + **Vite 6**. It uses **pnpm** as the package manager (pinned version in `package.json`).
+## 实现范围与失败处理
 
-## Implementation Scope and Failure Handling
+- 实现需求或计划之外的内容前，说明拟增加的内容、原因和影响，等待用户确认。
+- 不引入用户未要求的前置条件、阻断条件或限制。必要的校验必须有明确依据。
+- 区分已确认不满足的条件和无法验证的条件。辅助检查失败、格式无法识别或临时错误不应直接阻断主流程，可采用警告、有限次重试或手动继续。
+- 完成报告列出新增限制。没有新增限制时明确写明“无”。
 
-- Before implementing anything not covered by the requirements or plan, explain the proposed addition, its rationale, and its impact, and wait for user confirmation.
-- Do not introduce unrequested prerequisites, blocking conditions, or limits. Necessary validation must have a clear basis.
-- Distinguish confirmed unmet conditions from conditions that cannot be verified. Failed auxiliary checks, unrecognized formats, or transient errors should not directly block the main workflow; consider warnings, bounded retries, or a manual path instead.
-- Tests should verify requirements and user-visible behavior, rather than merely lock in implementation choices. Completion reports must list any new restrictions, or explicitly state "None".
+## 代码审查
 
-## Code Review Rules
+- 要求修复前，明确受支持的入口、触发条件、执行顺序和用户能观察到的影响。核实默认设置、模态框、权限和当前状态是否允许触发。
+- 对测试构造的场景，核实用户能否通过受支持的入口满足相同的前置条件。
+- 区分已复现、通过完整调用路径确认和未验证的问题。未验证的场景不列为必修项，不阻止合并。
+- 新增锁、提前返回或禁用控件时，说明受影响的操作、需求或协议依据，以及重试或恢复路径。限制范围和持续时间保持最小。
+- 后续复审仅检查已确认的问题及其修复直接引入的回归。
 
-- Establish production reachability before requesting a fix. Identify the supported entry point, trigger conditions, execution order, and observable impact. Check default settings, modal behavior, permissions, and state constraints that may prevent the scenario.
-- State whether the issue was reproduced, established by a complete production call path, or remains unverified. For scenarios constructed in tests, establish that the same preconditions can occur through a supported production entry point to establish reachability. Defer unverified scenarios and exclude them from required fixes and merge blockers.
-- For a new lock, early return, or disabled control, name the affected user action and the requirement or protocol that justifies the restriction. Use the narrowest scope and shortest duration needed, and describe any available retry or recovery path. Limit follow-up reviews to confirmed findings and regressions directly introduced by their fixes.
+## 模块与职责
 
-## Directory Structure
+| 范围 | 约定与入口 |
+| --- | --- |
+| [前端](src/AGENTS.md) | `src/` 下的组件、页面、样式和交互。根目录的 `stories/` 和 `.storybook/` 也遵循 [Storybook 约定](src/AGENTS.md#storybook)。 |
+| [Rust 后端](src-tauri/AGENTS.md) | `src-tauri/src/` 下的 Tauri 命令、数据持久化、设备通信和自动化执行器。 |
+| [识别业务](sidecar/cv-code/AGENTS.md#架构) | `sidecar/cv-code/` 下的 Python 协议、识别逻辑和测试数据。 |
+| [原生运行时](sidecar/cv-runtime/AGENTS.md) | `sidecar/cv-runtime/` 下的 Python 依赖、OCR 模型、启动器和打包工具。 |
+| [应用资源](src-tauri/resources/README.md) | `src-tauri/resources/servers/{jp,cn,tw,shared}/` 存放各服务器及共享的识别配置或模板。 |
+| [构建与发布](docs/distribution.md) | `scripts/{macos,windows,shared}/` 存放平台入口和共享脚本。 |
 
-```
-src/                              # React frontend
-  main.tsx                        # Entry point, wraps app in Radix <Theme>
-  App.tsx                         # Top-level layout, stage routing, servant loading
-  styles/                         # CSS entrypoint and feature-oriented style modules/subdirectories
-  components/common/              # Shared component primitives used across features
-  features/                       # Feature-owned UI, helpers, and sibling __tests__ folders
-  test/                           # Shared frontend test helpers (setup.ts, renderWithTheme.tsx)
-  types/                          # Shared TypeScript interfaces
-src-tauri/                        # Tauri / Rust backend
-  src/
-    main.rs                       # Thin entry: calls mash_lib::run()
-    lib.rs                        # Tauri builder, managed state, plugin/menu setup, command registration
-    commands/                     # Domain commands; larger domains use sibling subdirectories
-      automation/                 # Battle/enhancement/CE/friend-point lifecycle commands
-      catalog/                    # CE catalog, servant metadata, and skill helpers
-      debug/                      # Session/capture plus battle/NP/support/enhancement diagnostics
-      assets/, projects/, runtime/ # Download, persistence, and runtime-resolution helpers
-    adb.rs                        # ADB device connection, tap, swipe
-    screen.rs, screen/            # Sidecar client, protocol, CV DTOs, and operation groups
-      operations/                 # Battle/support/enhancement/template-matching IPC
-    runner/                       # Battle automation runner modules and shared tests
-      actions/                    # Skill/action helper functions
-      attack/                     # Selection, critical, NP, condition, and runtime modules
-      grand/                      # Grand-class strategies and rule engine
-      party/                      # Lineup, resolution, replay, and identity runtime
-      support/                    # Support-selection runtime
-    enhancement_runner/           # Servant-enhancement runtime helpers
-    craft_essence_enhancement_runner/ # CE enhancement policy/material/runtime helpers
-    touch/                        # Low-level touch event helpers
-    resources/                    # Embedded catalog JSON used by Rust
-  resources/                      # Bundled runtime assets (see resources/README.md)
-    runtime-manifest.json         # Required external mash-cv artifact versions
-    servers/{jp,cn,shared}/       # Per-server/shared CV config and PNG templates
-    images/                       # Bundled UI/game-derived image assets
-    scrcpy/                       # Pinned scrcpy-server.jar for realtime streaming
-  capabilities/                   # Tauri permission capabilities
-  tauri.conf.json                 # Tauri app configuration
-  Cargo.toml                      # Rust dependencies
-sidecar/cv-code/                  # App-bundled Python business code
-  mash_cv/                        # Package source (cv.py REPL, stream.py, region_tool.py)
-  tests/                          # pytest suite + sample screenshots/templates
-  build_code.py                   # Internal code candidate ZIP
-sidecar/cv-runtime/               # Independently versioned native runtime
-  models/                         # OCR models
-  pyproject.toml, poetry.lock      # Shared locked Python environment
-  runtime_launcher.py             # Frozen launcher for app-bundled code
-  build_runtime.py                # Native PyInstaller builder
-  tests/                          # Native build and frozen runtime checks
-scripts/{macos,windows,shared}/   # Platform entry points and shared release helpers
-```
+## 状态管理与 IPC
 
-## Tech Stack
+- Rust 是业务状态的唯一可信来源，负责业务校验、默认值、计算、状态变更、副作用和持久化。
+- 前端通过 [src/tauri.ts](src/tauri.ts) 的 `invoke` 读取和修改业务状态，根据命令返回值、事件或重新读取的结果渲染界面。禁止用 HTTP 替代 Tauri IPC。
+- React 负责条件渲染、格式化和布局。本地状态仅用于输入草稿、弹窗、动画、焦点等临时交互，不持久化，也不通过逐层传参维护第二套业务状态。
+- 前后端 JSON 字段使用 camelCase。修改 IPC 数据结构时，同步更新 Rust serde 定义和 [TypeScript 接口](src/types/)，保持字段名、类型和可选性一致。
 
-| Layer             | Choice                                                |
-| ----------------- | ----------------------------------------------------- |
-| Desktop runtime   | Tauri 2                                               |
-| Frontend          | React 18, TypeScript (strict mode)                    |
-| Bundler           | Vite 6                                                |
-| Package manager   | pnpm (pinned)                                         |
-| UI framework      | Radix UI Themes + @radix-ui/react-icons               |
-| Drag & drop       | @dnd-kit (core, sortable, utilities)                  |
-| IPC bridge        | `invoke` from `@tauri-apps/api/core`                  |
-| Persistence       | Rust file I/O to `app_data_dir()` (JSON files)        |
-| Device control    | ADB (Android Debug Bridge)                            |
-| Image recognition | Python sidecar (`mash-cv`) — OpenCV + NumPy + PyAV    |
-| Device streaming  | scrcpy 2.7 server (pushed over ADB, decoded via PyAV) |
+## 开发命令
 
-## Development Commands
+以下命令在仓库根目录执行，完整环境配置见[贡献指南](CONTRIBUTING.md)。
 
-```bash
-pnpm install          # Install frontend dependencies
-pnpm tauri dev        # Start Tauri dev mode (Vite + Rust hot reload)
-pnpm tauri build      # Production build
-pnpm dev              # Vite-only dev server (no Tauri shell)
-pnpm lint             # Run ESLint
-pnpm test             # Run the frontend Vitest suite (jsdom + RTL)
-pnpm test:watch       # Watch-mode for the same suite
-pnpm build            # Lint + type-check + Vitest + Vite build (in that order)
-```
+| 用途 | 命令 |
+| --- | --- |
+| 安装前端依赖 | `pnpm install` |
+| 启动 Tauri 开发环境 | `pnpm tauri dev` |
+| 启动浏览器预览 | `pnpm dev` |
+| 检查前端代码 | `pnpm lint` |
+| 构建桌面应用 | `pnpm tauri build` |
 
-Backend Rust tests (run from repo root):
+## 测试
 
-```bash
-cargo test --manifest-path src-tauri/Cargo.toml    # Unit tests under #[cfg(test)]
-```
+- 测试验证需求和用户可观察的行为。新增行为、命令、组件、serde 数据结构、CV 计算逻辑或边界情况时补充测试。
+- 修改后运行受影响层的测试。新增 Tauri 命令、sidecar REPL 指令或 serde 字段等跨层改动，运行以下全部三套测试。
+- 调整视觉效果时，除非用户明确要求，否则不使用实体设备验证。
 
-Sidecar commands (run from `sidecar/cv-runtime/`):
+| 层 | 在仓库根目录执行 |
+| --- | --- |
+| 前端 | `pnpm test` 或 `pnpm build`（ESLint、类型检查、Vitest 和 Vite 构建）。Story 另按[前端约定](src/AGENTS.md#storybook)验证。 |
+| Rust | `cargo test --manifest-path src-tauri/Cargo.toml` |
+| Python 业务代码和原生运行时 | `cd sidecar/cv-runtime && poetry run pytest` |
 
-```bash
-poetry install --no-root    # Install locked Python deps
-poetry run pytest           # Run business + runtime test suites
-poetry run python build_runtime.py # Build the native runtime ZIP
-python ../cv-code/build_code.py    # Build the internal code candidate ZIP
-```
+仅以下情况可以省略新增测试。
 
-## Testing
-
-Three independent test runners cover the three layers — none of them require an ADB device, scrcpy stream, or PyInstaller-bundled sidecar:
-
-- **Frontend** — Vitest + `@testing-library/react` + jsdom. See `src/AGENTS.md` for setup and conventions.
-- **Rust** — `cargo test` against sibling `tests.rs` modules and local `#[cfg(test)]` blocks. See `src-tauri/AGENTS.md` for conventions.
-- **Python sidecar** — pytest under `sidecar/cv-code/tests/`. See `sidecar/cv-code/AGENTS.md` for conventions.
-
-`pnpm build` runs `eslint . && tsc && vitest run && vite build` in order, so a broken test fails the production build (and therefore `pnpm tauri build`). Always run the layer-appropriate test command after edits. The Vite dev server runs on port **1420** with `strictPort: true`.
-
-### Test-First Expectation
-
-**Every change must consider tests.** Before opening a PR or marking a task done, ask:
-
-1. **Does this change need a new test?** New behavior, new commands, new components, new serde shapes, new CV math, new edge cases — yes, write one. The seed suites in each layer are the templates to follow.
-2. **Does this change break an existing test?** Run the relevant suite locally:
-   - Frontend / TS edits → `pnpm test` (or `pnpm build` for full lint+types+test+build).
-   - Rust edits in `src-tauri/` → `cargo test --manifest-path src-tauri/Cargo.toml`.
-   - Python edits in `sidecar/` → `cd sidecar/cv-runtime && poetry run pytest`.
-3. **Does this change cross layers?** (e.g. a new Tauri command, a new sidecar REPL verb, a new serde field.) Run **all three** suites; type alignment between Rust serde structs and TS interfaces is one of the easiest things to silently break.
-
-The only acceptable reasons to skip writing a test are: (a) the change is purely cosmetic (CSS, Chinese copy, comment tweaks), (b) the surface is genuinely untestable without a live ADB device / scrcpy stream / PyInstaller bundle (document this in the PR), or (c) the change is a pure rename whose behaviour is already pinned by an existing test.
-
-For visual adjustments, do not use a physical device for validation unless the user explicitly requests it.
-
-## Architecture: Backend-Owned State
-
-The Rust backend is the single source of truth for all application state. The frontend is a pure rendering layer.
-
-- **All state lives in the backend.** Store, mutate, validate, and persist data in Rust. The frontend never independently creates, modifies, or derives authoritative state.
-- **Frontend reads state via `invoke()`.** Components fetch the current state from Rust commands and render it. They do not cache or transform it into a separate local model.
-- **User actions dispatch to the backend.** When the user interacts with the UI (click, drag, input), the frontend calls an `invoke()` command that performs the mutation in Rust, then re-fetches or receives the updated state to re-render.
-- **No business logic in React.** Validation, defaults, computed values, and side effects belong in Rust. React components should contain only presentation logic (conditional rendering, formatting, layout).
-- **React local state is only for transient UI concerns** — dialog open/close, input field drafts before submission, animation flags, hover/focus tracking. These are never persisted or shared across components via prop drilling as a substitute for backend state.
-
-## Cross-Layer Conventions
-
-- **JSON field naming**: camelCase on the wire — Rust structs use `#[serde(rename = "...")]` to match TypeScript field names.
-
-See `src/AGENTS.md` for React/TypeScript conventions, `src-tauri/AGENTS.md` for Rust/Tauri conventions, and `sidecar/cv-code/AGENTS.md` for Python sidecar conventions.
+- 纯外观或文字改动，如 CSS、中文文案或注释调整。
+- 必须依赖在线 ADB 设备、scrcpy 实时串流或 PyInstaller 打包产物才能测试。需在 PR 中说明。
+- 仅重命名，且已有测试覆盖相应行为。

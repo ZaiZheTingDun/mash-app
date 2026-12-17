@@ -1,11 +1,13 @@
+import { generalConnection } from "../../../test/deviceConnection";
 import { useState } from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type Event } from "@tauri-apps/api/event";
 import { renderWithTheme } from "../../../test/renderWithTheme";
 import { SettingsPage, type SettingsSection } from "../SettingsPage";
-import type { AssetBundleImportResult, AssetBundleStatus } from "../../../types/assets";
+import type { AssetBundleImportResult, AssetBundleStatus, AssetDownloadProgress } from "../../../types/assets";
 import type { SelfCheckStatus } from "../../../types/selfCheck";
 import type { Project } from "../../../types/project";
 import type { ExportableConfigs } from "../../../types/dataManagement";
@@ -125,12 +127,14 @@ function resourceAssetStatus(version: number): AssetBundleStatus {
 
 describe("SettingsPage", () => {
   afterEach(() => {
+    vi.mocked(listen).mockImplementation(async () => () => {});
     vi.unstubAllEnvs();
     vi.doUnmock("../../../../src-tauri/tauri.conf.json");
   });
 
   beforeEach(() => {
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "get_device_connection") return generalConnection;
       if (cmd === "get_self_check_status") return selfCheckStatus;
       if (cmd === "get_runtime_status") return { installed: true };
       if (cmd === "get_asset_bundle_status") return { installed: true };
@@ -391,12 +395,107 @@ describe("SettingsPage", () => {
 
   it("switches to resource management from the left navigation", async () => {
     const user = userEvent.setup();
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "get_self_check_status") return selfCheckStatus;
+      if (cmd === "get_runtime_status") return { installed: true, installedRuntimeVersion: "0.2.0" };
+      if (cmd === "get_asset_bundle_status") return resourceAssetStatus(2);
+      return null;
+    });
     renderWithTheme(<SettingsHarness />);
 
     await user.click(screen.getByRole("button", { name: "资源管理" }));
 
-    expect(await screen.findByText("CV 运行时")).toBeInTheDocument();
-    expect(screen.getByText("素材包")).toBeInTheDocument();
+    const runtime = within(await screen.findByRole("region", { name: "CV 运行时" }));
+    expect(await runtime.findByText("已安装 · v0.2.0")).toBeVisible();
+    expect(runtime.getByRole("button", { name: "重新下载" })).toBeVisible();
+    expect(runtime.getByRole("button", { name: "从本地导入" })).toBeVisible();
+
+    const assets = within(screen.getByRole("region", { name: "素材包" }));
+    expect(assets.getByText("已安装 · v2")).toBeVisible();
+    expect(assets.getByText("从者 12 个文件 · 礼装 8 个文件")).toBeVisible();
+    expect(assets.getByRole("button", { name: "重新下载" })).toBeVisible();
+    expect(assets.getByRole("button", { name: "从本地导入" })).toBeVisible();
+  });
+
+  it("replaces the asset update action with cancellation and shows progress in the resource row", async () => {
+    let reportProgress!: (event: Event<AssetDownloadProgress>) => void;
+    vi.mocked(listen).mockImplementation(async (name, handler) => {
+      if (name === "asset-download-progress") {
+        reportProgress = handler as typeof reportProgress;
+      }
+      return () => {};
+    });
+    let rejectDownload!: (reason: unknown) => void;
+    const download = new Promise<never>((_resolve, reject) => {
+      rejectDownload = reject;
+    });
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "get_runtime_status") return { installed: true, installedRuntimeVersion: "0.2.0" };
+      if (cmd === "get_asset_bundle_status") {
+        return { ...resourceAssetStatus(1), updateDownloadSize: 20 * 1024 * 1024 };
+      }
+      if (cmd === "download_asset_bundles") return download;
+      if (cmd === "cancel_asset_operation") rejectDownload("下载已取消");
+      return null;
+    });
+    const user = userEvent.setup();
+
+    renderWithTheme(<SettingsHarness initialSection="resources" />);
+    const assets = within(screen.getByRole("region", { name: "素材包" }));
+    expect(await assets.findByText(/v1 → v2 · 20.0 MB/)).toBeVisible();
+    await user.click(assets.getByRole("button", { name: "在线更新" }));
+
+    expect(assets.getByRole("button", { name: "取消下载" })).toBeEnabled();
+    expect(assets.queryByRole("button", { name: /在线更新|下载中/ })).not.toBeInTheDocument();
+    expect(assets.getByRole("progressbar", { name: "素材包下载进度" })).not.toHaveAttribute("value");
+    act(() => reportProgress({
+      event: "asset-download-progress",
+      id: 1,
+      payload: {
+        kind: "素材包",
+        phase: "downloading",
+        downloadedBytes: 10 * 1024 * 1024,
+        totalBytes: 20 * 1024 * 1024,
+        bytesPerSecond: null,
+        etaSeconds: null,
+      },
+    }));
+    expect(assets.getByRole("progressbar", { name: "素材包下载进度" })).toHaveAttribute("value", "50");
+    expect(assets.getByText("正在下载 素材包：10.0 MB / 20.0 MB")).toBeVisible();
+    await user.click(assets.getByRole("button", { name: "取消下载" }));
+
+    expect(invoke).toHaveBeenCalledWith("cancel_asset_operation");
+    expect(await assets.findByText("在线更新已取消。")).toBeVisible();
+    expect(assets.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(assets.getByRole("button", { name: "在线更新" })).toBeEnabled();
+  });
+
+  it("shows CV runtime download progress without a download status button", async () => {
+    let finishDownload!: () => void;
+    const download = new Promise((resolve) => {
+      finishDownload = () => resolve({ installed: [] });
+    });
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "get_runtime_status") return { installed: true, installedRuntimeVersion: "0.2.0" };
+      if (cmd === "get_asset_bundle_status") return resourceAssetStatus(2);
+      if (cmd === "download_runtime_bundles") return download;
+      return null;
+    });
+    const user = userEvent.setup();
+
+    renderWithTheme(<SettingsHarness initialSection="resources" />);
+    const runtime = within(screen.getByRole("region", { name: "CV 运行时" }));
+    await runtime.findByText("已安装 · v0.2.0");
+    await user.click(runtime.getByRole("button", { name: "重新下载" }));
+
+    expect(invoke).toHaveBeenCalledWith("download_runtime_bundles", { force: true });
+    expect(runtime.getByRole("progressbar", { name: "CV 运行时下载进度" })).toBeVisible();
+    expect(runtime.queryByRole("button", { name: /下载中|重新下载/ })).not.toBeInTheDocument();
+
+    finishDownload();
+    expect(await runtime.findByText("CV 运行时已是最新。")).toBeVisible();
+    expect(runtime.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(runtime.getByRole("button", { name: "重新下载" })).toBeEnabled();
   });
 
   it("blocks leaving resource management until an imported old bundle is updated", async () => {
@@ -448,15 +547,16 @@ describe("SettingsPage", () => {
 
     const close = await screen.findByRole("button", { name: "关闭设置" });
     await waitFor(() => expect(close).toBeEnabled());
-    await user.click(within(screen.getByText("素材包").parentElement!).getByRole("button", { name: "从本地导入" }));
+    const assets = within(screen.getByRole("region", { name: "素材包" }));
+    await user.click(assets.getByRole("button", { name: "从本地导入" }));
 
-    expect(await screen.findByRole("button", { name: "导入中…" })).toBeInTheDocument();
+    expect(await assets.findByRole("button", { name: "取消导入" })).toBeInTheDocument();
     expect(close).toBeDisabled();
     await user.keyboard("{Escape}");
     expect(onOpenChange).not.toHaveBeenCalled();
 
     finishImport();
-    expect(await screen.findByText("需要更新素材包 v1 → v2")).toBeInTheDocument();
+    expect(await assets.findByText(/v1 → v2/)).toBeInTheDocument();
     expect(close).toBeDisabled();
     expect(screen.getByRole("button", { name: "基础设置" })).toBeDisabled();
 
@@ -484,6 +584,69 @@ describe("SettingsPage", () => {
     expect(screen.getByRole("button", { name: "导出队伍" })).toBeInTheDocument();
   });
 
+  it("auto-saves the recent team limit without a button and retries on the next edit", async () => {
+    const user = userEvent.setup();
+    let limit = 5;
+    let fail = true;
+    vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      if (cmd === "get_recent_battle_projects") return { limit, projectIds: [] };
+      if (cmd === "set_recent_battle_project_limit") {
+        if (fail) throw new Error("写入失败");
+        limit = (args as { limit: number }).limit;
+        return limit;
+      }
+      return null;
+    });
+    const first = renderWithTheme(<SettingsHarness initialSection="dataManagement" />);
+    const input = await screen.findByDisplayValue("5");
+    expect(input).toHaveAccessibleName("最近使用的队伍数量");
+    expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
+    await user.clear(input);
+    await user.type(input, "-1");
+    await user.clear(input);
+    expect(invoke).not.toHaveBeenCalledWith("set_recent_battle_project_limit", expect.anything());
+    await user.type(input, "0");
+    expect(await screen.findByRole("alert")).toHaveTextContent("写入失败");
+    expect(input).toHaveValue(0);
+    fail = false;
+    await user.clear(input);
+    await user.type(input, "0");
+    expect(await screen.findByText("已自动保存")).toBeInTheDocument();
+    expect(input).toHaveFocus();
+    expect(screen.queryByRole("alert")).toBeNull();
+    first.unmount();
+    renderWithTheme(<SettingsHarness initialSection="dataManagement" />);
+    expect(await screen.findByDisplayValue("0")).toBeInTheDocument();
+  });
+
+  it("keeps the latest recent team limit when typing and reopening during a slow save", async () => {
+    const user = userEvent.setup();
+    let limit = 5;
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      if (cmd === "get_recent_battle_projects") return { limit, projectIds: [] };
+      if (cmd === "set_recent_battle_project_limit") {
+        const next = (args as { limit: number }).limit;
+        if (next === 1) await pending;
+        limit = next;
+        return limit;
+      }
+      return null;
+    });
+    const first = renderWithTheme(<SettingsHarness initialSection="dataManagement" />);
+    const input = await screen.findByDisplayValue("5");
+    await user.clear(input);
+    await user.type(input, "12");
+    expect(input).toHaveValue(12);
+    expect(invoke).toHaveBeenCalledWith("set_recent_battle_project_limit", { limit: 1 });
+    first.unmount();
+    renderWithTheme(<SettingsHarness initialSection="dataManagement" />);
+    await act(async () => finish());
+    expect(await screen.findByDisplayValue("12")).toBeInTheDocument();
+    expect(limit).toBe(12);
+  });
+
   it("opens account management from settings navigation", async () => {
     const user = userEvent.setup();
     renderWithTheme(<SettingsHarness />);
@@ -501,9 +664,9 @@ describe("SettingsPage", () => {
 
     const appearance = screen.getByRole("region", { name: "外观" });
     expect(within(appearance).getAllByRole("combobox").map((control) => control.getAttribute("aria-label")))
-      .toEqual(["主题", "技能设置", "御主性别"]);
+      .toEqual(["主题", "字号", "技能设置", "御主性别"]);
     const runtime = screen.getByRole("region", { name: "运行" });
-    expect(within(runtime).getByRole("combobox", { name: "触控方式" })).toBeInTheDocument();
+    expect(await within(runtime).findByRole("combobox", { name: "触控方式" })).toBeInTheDocument();
     expect(within(runtime).getByRole("combobox", { name: "自动展开" })).toBeInTheDocument();
     expect(within(runtime).getByRole("switch", { name: "额外职阶筛选" })).toBeInTheDocument();
     expect(within(runtime).getByText("此为国服特有功能").tagName).toBe("STRONG");
@@ -980,6 +1143,7 @@ describe("SettingsPage", () => {
   it("shows groups vertically in catalog order and lets each group collapse and expand", async () => {
     const user = userEvent.setup();
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "get_recent_battle_projects") return { limit: 5, projectIds: ["p1"] };
       if (cmd === "list_exportable_configs") return groupedExportableConfigs;
       return null;
     });
@@ -987,6 +1151,7 @@ describe("SettingsPage", () => {
 
     await user.click(screen.getByRole("button", { name: "导出队伍" }));
     const dialog = await screen.findByRole("dialog", { name: "导出队伍" });
+    expect(within(dialog).queryByText("最近使用")).toBeNull();
     expect(
       Array.from(
         dialog.querySelectorAll(".settings-export-section[data-export-section]"),

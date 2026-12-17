@@ -1,5 +1,23 @@
 {
   "screens": {
+    "BattleResultFriendRequest": {
+      "variants": {
+        "main": {
+          "elements": {
+            "friend_request": {
+              "template": "battle-result/text_battle_result_friend_request",
+              "region": {
+                "x": 0.62,
+                "y": 0.806,
+                "w": 0.157,
+                "h": 0.095
+              },
+              "threshold": 0.85
+            }
+          }
+        }
+      }
+    },
     "TeamConfirm": {
       "detect": {
         "requiredTemplates": [

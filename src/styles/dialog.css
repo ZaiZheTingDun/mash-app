@@ -1,0 +1,153 @@
+/* Radix mounts the overlay and its theme on the same Portal element. */
+.rt-BaseDialogOverlay:has(.mash-dialog)::before {
+  background: var(--mash-color-overlay-scrim);
+}
+.rt-BaseDialogOverlay:has(.servant-dialog, .bond-picker):not(:has(~ .rt-BaseDialogOverlay[data-state="open"]))::before {
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+.rt-BaseDialogOverlay:has(.mash-dialog):has(~ .rt-BaseDialogOverlay[data-state="open"])::before {
+  background: transparent;
+}
+.rt-BaseDialogOverlay:has(.mash-dialog:not(.support-settings-drawer)) .rt-BaseDialogScrollPadding {
+  min-width: 0;
+  padding: var(--mash-space-16);
+}
+
+.radix-themes .rt-BaseDialogContent.mash-dialog:not(.support-settings-drawer) {
+  color: var(--mash-color-text-primary);
+  background: var(--mash-color-surface-default);
+  border: 1px solid var(--mash-color-border-default);
+  border-radius: var(--mash-radius-3);
+  box-shadow: 0 12px 36px -8px var(--mash-color-dialog-shadow), 0 2px 6px var(--mash-color-dialog-shadow);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.mash-dialog:where(:not(.support-settings-drawer, .settings-dialog, .bond-dialog)) {
+  --dialog-content-padding: var(--mash-space-20);
+  max-height: calc(100dvh - 32px);
+  overscroll-behavior: contain;
+}
+.mash-dialog .mash-dialog-title:not(.sr-only, .support-settings-accessible-title) {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font-size: var(--mash-font-size-17);
+  line-height: var(--mash-line-24);
+  font-weight: 650;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.mash-dialog .mash-dialog-title:not(.sr-only, .support-settings-accessible-title)::before {
+  content: "";
+  flex: none;
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  margin: 0 0 0 2px;
+  transform: rotate(45deg);
+  border: 1.5px solid var(--mash-color-accent-default);
+}
+.mash-dialog .mash-dialog-title:not(.sr-only, .support-settings-accessible-title)::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  margin-left: var(--mash-space-3);
+  background: var(--mash-color-axis-subtle);
+}
+.mash-dialog > p.rt-Text:not(.sr-only) {
+  font-size: var(--mash-text-body-size);
+  line-height: var(--mash-text-body-line);
+  overflow-wrap: anywhere;
+}
+.mash-dialog :is(.rt-Button, .rt-IconButton, .rt-TextFieldRoot, .rt-TextAreaRoot) {
+  border-radius: var(--mash-radius-3);
+}
+.mash-dialog .rt-TextFieldRoot {
+  min-height: max(34px, var(--mash-text-body-line) + 12px);
+}
+.mash-dialog :is(.rt-TextFieldRoot, .rt-TextAreaRoot):where(.rt-variant-surface):not(:has(:disabled, [aria-invalid=true])) {
+  background: var(--mash-color-surface-subtle);
+  box-shadow: inset 0 0 0 1px var(--mash-color-border-default);
+  font-size: var(--mash-text-body-size);
+  color: var(--mash-color-text-primary);
+}
+.mash-dialog :is(.rt-TextFieldRoot, .rt-TextAreaRoot):where(.rt-variant-surface):not(:has(:disabled, [aria-invalid=true])):focus-within {
+  outline: none;
+  background: var(--mash-color-surface-default);
+  box-shadow: inset 0 0 0 1px var(--mash-color-accent-default), 0 0 0 2px var(--mash-color-surface-selected);
+}
+.mash-dialog :is(.rt-TextFieldInput, .rt-TextAreaInput) { font-size: inherit; }
+.mash-dialog :is(.rt-TextFieldInput, .rt-TextAreaInput)::placeholder {
+  color: var(--mash-color-text-muted);
+}
+.mash-dialog .mash-select {
+  font-size: var(--mash-text-body-size);
+  width: 100%;
+  min-width: 0;
+  min-height: max(32px, var(--mash-text-body-line) + 8px);
+  border-color: var(--mash-color-axis-default);
+  padding-bottom: var(--mash-space-4);
+}
+.mash-dialog .mash-select::after {
+  width: 5px;
+  height: 5px;
+  right: 0;
+  background: var(--mash-color-surface-default);
+  border-color: var(--mash-color-node-default);
+}
+.mash-dialog .mash-dialog-actions {
+  row-gap: var(--mash-space-8);
+}
+.mash-dialog-actions > .rt-Button {
+  min-width: 72px;
+  min-height: 32px;
+  max-width: 100%;
+  height: auto;
+  margin: 0;
+  box-sizing: border-box;
+  font-weight: 550;
+  padding: var(--mash-space-6) var(--mash-space-14);
+  font-size: var(--mash-text-body-size);
+  line-height: var(--mash-text-body-line);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mash-dialog .mash-dialog-actions > .rt-Button.rt-variant-solid:where(:not([data-accent-color]), [data-accent-color=""], [data-accent-color="blue"]):enabled {
+  background: var(--mash-color-accent-foreground);
+  color: var(--mash-color-text-inverse);
+}
+.mash-dialog-actions > .rt-Button.rt-variant-solid[data-accent-color="red"]:not(:disabled) {
+  background: var(--mash-color-status-danger);
+  color: var(--mash-color-text-inverse);
+}
+.mash-dialog-actions > .rt-Button.rt-variant-solid:enabled:hover {
+  filter: brightness(1.04);
+}
+.mash-dialog-actions > .rt-Button[data-accent-color="gray"]:where(:not(:disabled)) {
+  min-width: 56px;
+  color: var(--mash-color-text-secondary);
+  background: transparent;
+}
+.mash-dialog-actions > .rt-Button[data-accent-color="gray"]:hover:not(:disabled) {
+  background: var(--mash-color-surface-selected);
+}
+.mash-picker-header {
+  display: flex;
+  align-items: center;
+  gap: var(--mash-space-12);
+  margin-bottom: var(--mash-space-14);
+}
+.mash-picker-header > .rt-IconButton {
+  padding: 0;
+  width: 26px;
+  height: 26px;
+  margin: 0 -5px 0 0;
+  color: var(--mash-color-text-muted);
+}
+.mash-picker-header > .rt-Heading { flex: 1; }
+.mash-picker-count {
+  color: var(--mash-color-text-muted);
+  font-size: var(--mash-text-label-size);
+  font-variant-numeric: tabular-nums;
+}

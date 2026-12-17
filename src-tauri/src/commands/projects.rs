@@ -13,9 +13,10 @@ use std::sync::{Arc, MutexGuard};
 pub(crate) struct ProjectStoreLock {
     mutex: Mutex<()>,
     work: Arc<ProfileWork>,
+    autofill: Mutex<HashMap<String, autofill::Pending>>,
 }
 
-struct ProjectStoreGuard<'a> {
+pub(crate) struct ProjectStoreGuard<'a> {
     _lock: MutexGuard<'a, ()>,
     _work: ProfileWorkLease,
 }
@@ -24,12 +25,13 @@ impl ProjectStoreLock {
     pub(crate) fn new(work: Arc<ProfileWork>) -> Self {
         Self {
             mutex: Mutex::new(()),
+            autofill: Mutex::new(HashMap::new()),
             work,
         }
     }
 
     /// Keep the account open until the transaction releases its project lock.
-    fn lock(&self) -> Result<ProjectStoreGuard<'_>, String> {
+    pub(crate) fn lock(&self) -> Result<ProjectStoreGuard<'_>, String> {
         let work = self.work.reserve_io()?;
         let lock = self.mutex.lock().map_err(|error| error.to_string())?;
         Ok(ProjectStoreGuard {
@@ -218,31 +220,48 @@ pub(crate) fn duplicate_project(
     Ok(project)
 }
 
-/// Replace the stored project entry whose ``id`` matches ``project.id`` with
-/// the supplied value. Used by the team-builder support slot to persist the
-/// pinned servant id without a dedicated single-field setter (so future
-/// project-level fields don't each need their own command).
-#[tauri::command]
-pub(crate) fn update_project(app: crate::ProfileApp, project: Project) -> Result<Project, String> {
-    let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-    let mut projects = read_projects(&app)?;
-    let Some(index) = projects.iter().position(|item| item.id == project.id) else {
-        return Err(format!("project not found: {}", project.id));
-    };
-    projects[index] = normalize_project(project);
-    let project = &mut projects[index];
+fn check_grand_bond_selection(app: &crate::ProfileApp, project: &mut Project) -> Result<(), String> {
     if project.support_grand_craft_essence_ids[1].is_some() {
-        let server = *app.state::<Mutex<Server>>().lock().unwrap();
+        let server = *app
+            .state::<Mutex<Server>>()
+            .lock()
+            .map_err(|error| error.to_string())?;
         let picker = crate::commands::catalog::craft_essence_picker_data(
-            &app,
+            app,
             server,
             true,
             project.support_servant_id,
         )?;
         normalize_grand_bond_selection(project, picker.craft_essences.first().map(|ce| ce.id));
     }
-    write_projects(&app, &projects)?;
-    Ok(projects[index].clone())
+    Ok(())
+}
+
+fn update_preserving_slot_equipment(previous: &Project, project: Project) -> Project {
+    let mut next = normalize_project(project);
+    for slot in &mut next.slots {
+        let previous_slot = previous.slots.iter().find(|old| old.id == slot.id);
+        slot.owned_craft_essence_mlb = previous_slot
+            .filter(|old| {
+                slot.kind == "servant"
+                    && slot.craft_essence_id.is_some()
+                    && old.craft_essence_id == slot.craft_essence_id
+            })
+            .and_then(|old| old.owned_craft_essence_mlb);
+        // A replacement keeps the ordinary CE but resets the old servant's Grand equipment.
+        if let Some(old) = previous_slot.filter(|old| {
+            slot.kind == "servant" && old.kind == "servant"
+                && old.servant_id == slot.servant_id && slot.servant_id.is_some()
+        }) {
+            slot.owned_grand_mode = old.owned_grand_mode;
+            slot.owned_grand_bond_craft_essence_id = old.owned_grand_bond_craft_essence_id;
+            slot.owned_grand_craft_essence_id = old.owned_grand_craft_essence_id;
+            slot.owned_grand_craft_essence_mlb = old.owned_grand_craft_essence_mlb;
+        } else {
+            slot.clear_owned_grand();
+        }
+    }
+    next
 }
 
 fn normalize_grand_bond_selection(project: &mut Project, allowed_id: Option<u32>) {
@@ -296,6 +315,7 @@ pub(crate) fn delete_project(app: crate::ProfileApp, id: String) -> Result<(), S
     write_projects(&app, &projects)?;
     remove_project_from_catalog(&mut catalog, &id);
     write_project_catalog(&app, &catalog)?;
+    remove_recent_battle_project(&app, &id);
     let dir = profile_data_dir(&app).join("projects").join(&id);
     if dir.exists() {
         let _ = fs::remove_dir_all(&dir);
@@ -341,6 +361,7 @@ pub(crate) fn load_advanced_battle_scenes(
     load_advanced_battle_scenes_from_root(&profile_data_dir(&app), &project_id)
 }
 
+pub(crate) mod autofill;
 mod catalog;
 pub(crate) use catalog::*;
 
@@ -351,12 +372,18 @@ mod recognition;
 pub(crate) use recognition::*;
 
 mod member_references;
+mod formation;
+pub(crate) use formation::*;
+mod project_patch;
+pub(crate) use project_patch::*;
 
 mod command_editor;
 pub(crate) use command_editor::*;
 
 mod ui_settings;
 pub(crate) use ui_settings::*;
+mod recent_battle;
+pub(crate) use recent_battle::*;
 
 mod startup;
 pub(crate) use startup::*;
@@ -366,8 +393,12 @@ pub(crate) use config_transfer::*;
 
 mod formation_share;
 mod import_commit;
+mod owned_grand;
 mod snapshots;
-pub(crate) use snapshots::{read_config_snapshot, save_new_config};
+pub(crate) use owned_grand::*;
+pub(crate) use snapshots::{
+    read_config_snapshot, read_config_snapshot_from_root, read_desktop_snapshot_from_root, save_new_config,
+};
 pub(crate) use formation_share::*;
 
 // ---------------------------------------------------------------------------
@@ -381,26 +412,13 @@ pub(crate) struct DeleteSlotServantResult {
 }
 
 #[tauri::command]
-pub(crate) fn delete_slot_servant(
+pub(crate) async fn delete_slot_servant(
     app: crate::ProfileApp,
     project_id: String,
     slot_id: String,
 ) -> Result<DeleteSlotServantResult, String> {
-    let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-    let mut projects = read_projects(&app)?;
-    let idx = projects
-        .iter()
-        .position(|p| p.id == project_id)
-        .ok_or_else(|| format!("project not found: {project_id}"))?;
-    clear_project_slot_servant(&mut projects[idx], &slot_id)?;
-
-    let saved_project = normalize_project(projects[idx].clone());
-    projects[idx] = saved_project.clone();
-    write_projects(&app, &projects)?;
-
-    Ok(DeleteSlotServantResult {
-        project: saved_project,
-    })
+    let project = mutate_formation(app, project_id, FormationChange::ClearServant { slot_id }).await?;
+    Ok(DeleteSlotServantResult { project })
 }
 
 pub(crate) fn clear_project_slot_servant(
@@ -415,6 +433,7 @@ pub(crate) fn clear_project_slot_servant(
     let is_support = slot.kind == "support";
     slot.servant_id = None;
     slot.servant_variant_key = None;
+    slot.clear_owned_grand();
     slot.craft_essence_id = None;
     slot.craft_essence_ids.clear();
     slot.craft_essence_multi_select = false;

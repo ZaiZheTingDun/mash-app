@@ -13,6 +13,7 @@ resources/
     shared/{cv.json,templates/}
     jp/{cv.json,templates/}
     cn/{cv.json,templates/}
+    tw/{cv.json,templates/}
   images/                     Bundled UI images
   scrcpy/scrcpy-server.jar     Pinned streaming server
   adb/                        Platform-specific ADB binaries
@@ -22,7 +23,7 @@ Tauri resource maps preserve installed paths. Common resources belong in `tauri.
 
 ## Server configuration and templates
 
-The app loads `servers/shared/` first, then the selected JP or CN bundle. Shared `cv.json` is deep-merged with the server config. Server selection is persisted in `server_settings.json`.
+The app loads `servers/shared/` first, then the selected JP, CN, or TW bundle. Shared `cv.json` is deep-merged with the server config. Server selection is persisted in the account's `server_settings.json`. Game data uses the shared `assets/catalogs/` summaries and regional detail files beside the existing servant, craft essence, and mystic code assets.
 
 PNG keys preserve their relative path without the extension. Shared templates receive a `shared/` prefix; for example:
 
@@ -77,7 +78,7 @@ Use elements for states such as dialog visibility or menu readiness. Do not add 
 
 ## Adding a template
 
-1. Crop a PNG from a screenshot of the target server into `servers/<jp|cn>/templates/`. Use `shared/` for server-neutral templates.
+1. Crop a PNG from a screenshot of the target server into `servers/<jp|cn|tw>/templates/`. Use `shared/` for server-neutral templates.
 2. Reference the relative key in `cv.json` or the detector.
 3. Account for frame resolution when scaling templates; source PNG pixels are not runtime coordinates.
 4. Add an offline fixture and test, including a 1920×1080 downscaled case. Restart the development app to reload resources.

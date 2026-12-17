@@ -23,6 +23,7 @@ import {
   validatePlan,
 } from "../shared/app-release.mjs";
 import { digest, platforms } from "../shared/release-artifacts.mjs";
+import { pruneBetaR2Releases } from "../shared/app-release/post-publish/retention.ts";
 
 
 function createReleaseFixture(t) {
@@ -268,6 +269,14 @@ test("execution rejects edited plans, destination changes and newer releases but
   assert.throws(() => validatePlan(plan, release.env), /Newer app tag/);
 });
 
+test("manual app releases have no skipped change-selection job upstream of the build", () => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/app-release.yml", import.meta.url), "utf8");
+  const changes = workflow.match(/^  changes:\r?\n(?:    .*\r?\n)+/m)?.[0];
+  assert.ok(changes, "Expected the release change-selection job");
+  assert.match(changes, /^    uses: \.\/\.github\/workflows\/changes\.yml$/m);
+  assert.doesNotMatch(changes, /^    if:/m, "Skipping changes also skips downstream release jobs");
+});
+
 test("stable release planning emits pinned job outputs and fails immediately for a blocked plan", (t) => {
   const release = createReleaseFixture(t);
   const planFile = path.join(release.directory, "plan.json");
@@ -306,54 +315,6 @@ test("stable release planning emits pinned job outputs and fails immediately for
   assert.match(blocked.stderr, /Release plan is blocked:.*CHANGELOG.md/);
   assert.equal(JSON.parse(fs.readFileSync(planFile, "utf8")).ready, false);
   assert.match(fs.readFileSync(summaryFile, "utf8"), /BLOCKED/);
-});
-
-test("Beta skips documentation-only pushes and keeps mixed or unverified pushes eligible", {
-  skip: process.platform === "win32",
-}, t => {
-  const release = createReleaseFixture(t);
-  const workflow = fs.readFileSync(new URL("../../.github/workflows/app-release.yml", import.meta.url), "utf8");
-  const step = workflow.split("        id: beta_changes\n")[1].split("\n      - ")[0];
-  const command = step.split("        run: |\n")[1];
-  const output = path.join(release.directory, "github-output");
-  const summaryFile = path.join(release.directory, "github-summary");
-  const checkPush = before => {
-    fs.writeFileSync(output, "");
-    const result = spawnSync("/bin/bash", ["-e", "-c", command], {
-      env: {
-        ...process.env,
-        BEFORE_SHA: before,
-        AFTER_SHA: release.git("rev-parse", "HEAD"),
-        GITHUB_OUTPUT: output,
-        GITHUB_STEP_SUMMARY: summaryFile,
-      },
-      encoding: "utf8",
-    });
-    assert.ifError(result.error);
-    assert.equal(result.status, 0, result.stderr);
-    return { output: fs.readFileSync(output, "utf8"), stdout: result.stdout };
-  };
-
-  const before = release.git("rev-parse", "HEAD");
-  release.write("CHANGELOG.md", "Updated notes\n");
-  release.write("src/AGENTS.md", "Updated instructions\n");
-  release.write("docs/diagram.png", "documentation image");
-  release.write("README.mdx", "New guide\n");
-  release.commit();
-  assert.equal(checkPush(before).output, "docs_only=true\n");
-
-  release.write("src/feature.ts", "export const feature = true;\n");
-  release.commit();
-  assert.equal(checkPush(before).output, "");
-
-  const beforeMove = release.git("rev-parse", "HEAD");
-  fs.renameSync("src/feature.ts", "docs/example.ts");
-  release.commit();
-  assert.equal(checkPush(beforeMove).output, "");
-
-  const unverified = checkPush("0".repeat(40));
-  assert.equal(unverified.output, "");
-  assert.match(unverified.stdout, /::warning::Could not compare the push commits/);
 });
 
 test("a Beta run uses its source and build number, with a separate app identity and update feed", (t) => {
@@ -644,17 +605,22 @@ test("Beta publication retains the three newest complete R2 versions after the f
   assert.equal(store.objects.get(feed).bytes.toString(), previous);
   assert.ok(!store.calls.some(({ operation }) => operation === "delete-object"));
 
-  const promote = (aws = store.aws) => promoteRelease(receipt, release.candidate, aws, () => {});
+  const promote = () => promoteRelease(receipt, release.candidate, store.aws, () => {});
+  const prune = (aws = store.aws) => pruneBetaR2Releases(receipt.plan, aws);
+  await promote();
+  assert.equal(JSON.parse(store.objects.get(feed).bytes).version, "1.0.0-beta.12");
+  assert.ok(!store.calls.some(({ operation }) => operation === "delete-object"));
+
   const expiredInstaller = `${versions}v1.0.0-beta.8/windows-x86_64/installer.exe`;
-  await assert.rejects(promote((args) => {
+  assert.throws(() => prune((args) => {
     if (args[1] === "delete-object" && args.at(-1) === expiredInstaller) throw new Error("R2 delete interrupted");
     return store.aws(args);
   }), /R2 delete interrupted/);
   assert.equal(JSON.parse(store.objects.get(feed).bytes).version, "1.0.0-beta.12");
   assert.ok(!store.objects.has(`${versions}v1.0.0-beta.8/latest.json`));
 
-  await promote();
-  await promote();
+  prune();
+  prune();
   const changed = store.calls.filter(({ operation }) => ["put-object", "delete-object"].includes(operation));
   assert.ok(changed.every(({ key }) => key === feed || key.startsWith(versions)));
   const published = JSON.parse(store.objects.get(feed).bytes);
@@ -700,6 +666,83 @@ test("uploads verify runtime and immutable artifact bytes through R2 without pub
     uploadRelease(receipt, release.candidate, store.aws),
     /R2 object SHA-256 mismatch/,
   );
+});
+
+test("stable promotion retains ten R2 releases without duplicating versioned installers", async t => {
+  const release = createReleaseFixture(t);
+  const receipt = release.assembled(release.plan({ prefix: "custom/mash" }));
+  const { prefix } = receipt.plan;
+  const store = fakeStore();
+  const versionPrefix = `${prefix}/releases/versions/`;
+  const installerPrefix = `${prefix}/downloads/versions/`;
+  const versions = Array.from({ length: 11 }, (_, i) => `1.0.${i + 1}`);
+  const history = new Map(versions.map(version => {
+    const keys = [
+      `${versionPrefix}v${version}/latest.json`,
+      `${versionPrefix}v${version}/release.json`,
+      `${versionPrefix}v${version}/darwin-aarch64/Mash.app.tar.gz`,
+      `${versionPrefix}v${version}/darwin-aarch64/Mash.app.tar.gz.sig`,
+      `${versionPrefix}v${version}/darwin-aarch64/Mash_${version}_aarch64.dmg`,
+      `${versionPrefix}v${version}/windows-x86_64/Mash_${version}_x64-setup.exe`,
+    ];
+    for (const key of keys) store.seed(key, "historical file");
+    return [version, keys];
+  }));
+  const expiredInstaller = `${versionPrefix}v1.0.2/windows-aarch64/Mash_1.0.2_arm64-setup.exe`;
+  const abandoned = `${versionPrefix}v1.0.12/windows-x86_64/partial.exe`;
+  store.seed(expiredInstaller, "old Arm installer");
+  store.seed(abandoned, "unpublished file");
+  const protectedKeys = [
+    `${prefix}/releases/beta/versions/v1.0.1-beta.1/latest.json`,
+    `${prefix}/runtime/mash-cv/runtime/old.zip`,
+    `${prefix}/downloads/latest/Mash_x64.dmg`,
+    `${installerPrefix}Mash_1.0.1_x64-setup.exe`,
+    `${versionPrefix}v1.2.0/release.json`,
+    `mash/releases/versions/v1.0.1/latest.json`,
+  ];
+  for (const key of protectedKeys) store.seed(key, "protected file");
+  for (const [platform, runtime] of Object.entries(receipt.plan.runtimes)) {
+    store.seed(new URL(runtime.runtimeUrl).pathname.slice(1), `runtime ${platform}`);
+  }
+  await uploadRelease(receipt, release.candidate, store.aws);
+  const promote = (aws = store.aws) => promoteRelease(receipt, release.candidate, aws, () => {});
+  await assert.rejects(promote(args => {
+    if (args[1] === "get-object" && args.includes(`${prefix}/downloads/latest/Mash_aarch64.dmg`)) {
+      throw new Error("installer verification failed");
+    }
+    return store.aws(args);
+  }), /installer verification failed/);
+  assert.ok(!store.calls.some(({ operation }) => operation === "delete-object"));
+
+  const warn = t.mock.method(console, "warn", () => {});
+  await promote(args => {
+    if (args[1] === "delete-object" && args.includes(expiredInstaller)) throw new Error("delete interrupted");
+    return store.aws(args);
+  });
+  assert.ok(warn.mock.calls.length > 0);
+  assert.match(warn.mock.calls[0].arguments[0], /Stable R2 retention did not finish/);
+  assert.ok(store.objects.has(expiredInstaller));
+  assert.ok(!store.objects.has(`${versionPrefix}v1.0.2/latest.json`));
+  await promote();
+
+  for (const [version, keys] of history) {
+    for (const key of keys) assert.equal(store.objects.has(key), versions.slice(-9).includes(version), key);
+  }
+  for (const key of [expiredInstaller, abandoned]) assert.ok(!store.objects.has(key), key);
+  for (const key of protectedKeys) assert.equal(store.objects.get(key).bytes.toString(), "protected file", key);
+  const current = receipt.plan.appVersion;
+  for (const path of ["releases/stable/latest.json", "releases/windows-stable/latest.json", `releases/versions/v${current}/latest.json`]) {
+    const manifest = JSON.parse(store.objects.get(`${prefix}/${path}`).bytes);
+    assert.equal(manifest.version, current);
+    for (const { url } of Object.values(manifest.platforms)) {
+      assert.ok(store.objects.has(decodeURIComponent(new URL(url).pathname.slice(1))));
+    }
+  }
+  assert.ok(!store.calls.some(({ args }) => args.some(arg => arg.startsWith(installerPrefix))));
+  for (const [platform, name] of [["darwin-aarch64", "aarch64.dmg"], ["windows-x86_64", "x64-setup.exe"]]) {
+    const installer = store.objects.get(`${versionPrefix}v${current}/${platform}/Mash_${current}_${name}`);
+    assert.deepEqual(store.objects.get(`${prefix}/downloads/latest/Mash_${name}`).bytes, installer.bytes);
+  }
 });
 
 test("both channels are validated before writes, and successful promotion can resume", async (t) => {

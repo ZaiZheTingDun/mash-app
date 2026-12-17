@@ -1,9 +1,11 @@
+import { generalConnection, nativeConnection } from "../../../test/deviceConnection";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Theme } from "@radix-ui/themes";
 import { screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type Event } from "@tauri-apps/api/event";
-import { renderWithTheme } from "../../../test/renderWithTheme";
+import { renderTaskWindow } from "../../../test/renderTaskWindow";
 import { StatusBar } from "../StatusBar";
 import type { Servant } from "../../../types/servant";
 import type { AutomationStatus } from "../../../types/automation";
@@ -94,7 +96,8 @@ describe("StatusBar", () => {
     let polls = 0;
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") {
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") {
         polls += 1;
         return new Promise((resolve, reject) => {
           resolveQuery = resolve;
@@ -103,7 +106,7 @@ describe("StatusBar", () => {
       }
       return null;
     });
-    const view = renderWithTheme(<StatusBar />);
+    const view = renderTaskWindow(<StatusBar />);
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
       expect(polls).toBe(1);
@@ -138,10 +141,11 @@ describe("StatusBar", () => {
       .mockResolvedValue({ connected: false, deviceName: null });
     vi.mocked(invoke).mockImplementation(async (command: string) => {
       if (command === "get_server") return "JP";
-      if (command === "check_adb") return poll();
+      if (command === "get_device_connection") return generalConnection;
+      if (command === "check_device") return poll();
       return null;
     });
-    const view = renderWithTheme(<StatusBar />);
+    const view = renderTaskWindow(<StatusBar />);
 
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -161,11 +165,12 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "CN";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb")
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device")
         return { connected: false, deviceName: null };
       return null;
     });
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     expect(await screen.findByRole("button", { name: "国服" })).toBeInTheDocument();
   });
@@ -174,12 +179,13 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "CN";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb")
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device")
         return { connected: true, deviceName: "127.0.0.1:5555" };
       return null;
     });
 
-    const { container } = renderWithTheme(<StatusBar />);
+    const { container } = renderTaskWindow(<StatusBar />);
 
     const connectionButton = await screen.findByRole("button", { name: "游戏已连接" });
     const serverButton = await screen.findByRole("button", { name: "国服" });
@@ -192,7 +198,7 @@ describe("StatusBar", () => {
   it("shows an empty run-status panel and closes it", async () => {
     const onOpenChange = vi.fn();
     const user = userEvent.setup();
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         battleRunStatusOpen
         onBattleRunStatusOpenChange={onOpenChange}
@@ -205,7 +211,7 @@ describe("StatusBar", () => {
   });
 
   it("renders completed runs, frozen duration, estimate and non-zero recovery items", () => {
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         battleRunStatusOpen
         battleRunStatus={{
@@ -238,14 +244,14 @@ describe("StatusBar", () => {
   });
 
   it("keeps the run-status trigger styling aligned with the operation-log trigger", () => {
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     expect(screen.getByRole("button", { name: "操作日志" })).toHaveClass("status-log-btn");
     expect(screen.getByRole("button", { name: "运行状态" })).toHaveClass("status-run-btn");
   });
 
   it("shows persisted daily battle totals as compact rows", () => {
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         battleRunStatusOpen
         battleDailyStatistics={{
@@ -273,13 +279,14 @@ describe("StatusBar", () => {
     expect(screen.getByAltText("赤铜果实")).toBeInTheDocument();
   });
 
-  it("dispatches set_server with the chosen value and reverts on backend rejection", async () => {
+  it.each(["light", "dark"] as const)("displays the confirmed server and keeps it on backend rejection in %s mode", async theme => {
     // The first switch succeeds; the second rejection must not notify pages.
     let setServerCallCount = 0;
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb")
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device")
         return { connected: false, deviceName: null };
       if (cmd === "set_server") {
         setServerCallCount += 1;
@@ -291,39 +298,64 @@ describe("StatusBar", () => {
       return null;
     });
 
-    // Silence the deliberate console.error from the rejection branch so
-    // it doesn't pollute the test output.
-    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-
     const user = userEvent.setup();
     const onServerChange = vi.fn();
-    renderWithTheme(<StatusBar onServerChange={onServerChange} />);
+    renderTaskWindow(<Theme appearance={theme}><StatusBar onServerChange={onServerChange} /></Theme>);
     const serverButton = await screen.findByRole("button", { name: "日服" });
     await waitFor(() => expect(onServerChange).toHaveBeenCalledWith("JP"));
     await user.click(serverButton);
+    await user.click(await screen.findByRole("menuitemradio", { name: "台服" }));
 
     await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("set_server", { value: "CN" });
+      expect(invoke).toHaveBeenCalledWith("set_server", { value: "TW" });
     });
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "国服" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "台服" })).toBeInTheDocument();
     });
-    expect(onServerChange.mock.calls).toEqual([["JP"], ["CN"]]);
+    expect(onServerChange.mock.calls).toEqual([["JP"], ["TW"]]);
 
-    // The second toggle is rejected by the backend — UI must revert.
-    await user.click(screen.getByRole("button", { name: "国服" }));
+    // The backend rejects the second change, so pages keep the confirmed server.
+    await user.click(screen.getByRole("button", { name: "台服" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "日服" }));
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("set_server", { value: "JP" });
     });
-    // After the rejection settles, the button snaps back to the
-    // previous value (CN) so the UI stays consistent with backend state.
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "国服" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "台服" })).toBeInTheDocument();
     });
-    expect(errSpy).toHaveBeenCalled();
-    expect(onServerChange.mock.calls).toEqual([["JP"], ["CN"]]);
-    errSpy.mockRestore();
+    expect(await screen.findByRole("alert")).toHaveTextContent("runner is busy");
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(onServerChange.mock.calls).toEqual([["JP"], ["TW"]]);
+    await user.click(screen.getByRole("button", { name: "台服" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "日服" }));
+    expect(await screen.findByRole("button", { name: "日服" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onServerChange.mock.calls).toEqual([["JP"], ["TW"], ["JP"]]);
+  });
+
+  it.each(["stopped", "error"])("keeps the lottery device busy until %s, including in-flight clicks", async terminal => {
+    let update!: (status: string) => void;
+    vi.mocked(listen).mockImplementation(async (event, handler) => {
+      if (event === "lottery-draw-status") {
+        update = status => handler({ event, id: 0, payload: { status } } as Parameters<typeof handler>[0]);
+      }
+      return () => {};
+    });
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command === "get_server") return "CN";
+      if (command === "get_lottery_draw_status") return { status: "starting" };
+      return null;
+    });
+    renderTaskWindow(<StatusBar />);
+    const selector = await screen.findByRole("button", { name: "国服" });
+    await waitFor(() => expect(selector).toBeDisabled());
+    act(() => update("running"));
+    expect(selector).toBeDisabled();
+    act(() => update("stopping"));
+    expect(selector).toBeDisabled();
+    act(() => update(terminal));
+    expect(selector).toBeEnabled();
   });
 
   it("disables the server button while the runner is Running", async () => {
@@ -331,12 +363,13 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb")
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device")
         return { connected: false, deviceName: null };
       return null;
     });
 
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     const trigger = await screen.findByRole("button", { name: "日服" });
     expect(trigger).not.toBeDisabled();
@@ -355,16 +388,46 @@ describe("StatusBar", () => {
     });
   });
 
+  it("isolates task events and late status results in two account windows", async () => {
+    const subscribers: AutomationListener[] = [];
+    vi.mocked(listen).mockImplementation(async (event, handler) => {
+      if (event === "friend-point-summon-automation-status") subscribers.push(handler as AutomationListener);
+      return () => {};
+    });
+    const event = "friend-point-summon-automation-status";
+    let finishRead!: () => void;
+    const read = new Promise((resolve) => { finishRead = () => resolve({ status: "running" }); });
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command === "get_server") return "CN";
+      if (command === "get_friend_point_summon_automation_status") return read;
+      return null;
+    });
+    renderTaskWindow(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "国服" })).toHaveLength(2));
+    const [first, second] = screen.getAllByRole("button", { name: "国服" });
+    act(() => subscribers[0]({ event, id: 1, payload: { status: "running" } }));
+    expect(first).toBeDisabled();
+    expect(second).toBeEnabled();
+    act(() => subscribers[0]({ event, id: 2, payload: { status: "finished" } }));
+    await act(async () => finishRead());
+    expect(first).toBeEnabled();
+    expect(second).toBeDisabled();
+    act(() => subscribers[1]({ event, id: 3, payload: { status: "idle" } }));
+    expect(second).toBeEnabled();
+  });
+
   it("also disables the server button while enhancement automation is running", async () => {
     const enhancement = captureAutomationListener("enhancement-automation-status");
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
 
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     const trigger = await screen.findByRole("button", { name: "日服" });
     expect(trigger).not.toBeDisabled();
@@ -394,11 +457,12 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "CN";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
 
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
     const trigger = await screen.findByRole("button", { name: "国服" });
 
     for (const event of [
@@ -429,12 +493,13 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
     const onThemeChange = vi.fn();
     const user = userEvent.setup();
-    const { rerender } = renderWithTheme(
+    const { rerender } = renderTaskWindow(
       <StatusBar theme="light" themePreference="light" onThemeChange={onThemeChange} />
     );
 
@@ -465,7 +530,7 @@ describe("StatusBar", () => {
 
   it("opens the author support dialog with WeChat and Alipay images", async () => {
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar onOpenDebug={() => {}} />);
+    renderTaskWindow(<StatusBar onOpenDebug={() => {}} />);
 
     const supportButton = screen.getByRole("button", { name: "支持作者" });
     const debugButton = screen.getByRole("button", { name: "CV 调试" });
@@ -488,12 +553,13 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
     const onOpenChange = vi.fn();
     const user = userEvent.setup();
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         operationLogs={[
           { time: "12:34:56", message: "队伍就绪，点击开始任务", level: "info" },
@@ -514,7 +580,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "get_servant_face_path") {
         const { servantId } = args as { servantId: number };
         return `/tmp/face-${servantId}.png`;
@@ -522,7 +589,7 @@ describe("StatusBar", () => {
       return null;
     });
 
-    const { container } = renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         servants={LOG_SERVANTS}
         operationLogOpen
@@ -538,7 +605,7 @@ describe("StatusBar", () => {
           },
           {
             time: "19:53:25",
-            message: "指令卡: C1=q/S3:309 C2=b/S3:309 C3=a/S2:16",
+            message: "指令卡: C1=q/S3:309 C2=b/S3:309 C3=a/S2:16 C4=?/unknown",
             level: "info",
             attack: {
               frontServantIds: [284, 16, 309],
@@ -546,6 +613,7 @@ describe("StatusBar", () => {
                 { slot: 0, suit: "q", servantId: 309, isSupport: false, isStunned: false },
                 { slot: 1, suit: "b", servantId: 309, isSupport: false, isStunned: true },
                 { slot: 2, suit: "a", servantId: 16, isSupport: false, isStunned: false },
+                { slot: 3, suit: null, servantId: null, isSupport: false, isStunned: false },
               ],
             },
           },
@@ -565,16 +633,24 @@ describe("StatusBar", () => {
         faceId: 800309,
       });
     });
-    expect(container.querySelector(".operation-log-suit-dot--q")).not.toBeNull();
-    expect(container.querySelector(".operation-log-suit-dot--b")).not.toBeNull();
-    expect(container.querySelector(".operation-log-suit-dot--a")).not.toBeNull();
+    for (const [label, suit] of [
+      ["Quick", "q"],
+      ["Buster", "b"],
+      ["Arts", "a"],
+      ["未知色卡", "unknown"],
+    ]) {
+      const dot = screen.getByLabelText(label);
+      expect(dot).toHaveClass(`operation-log-suit-dot--${suit}`);
+      expect(dot).toHaveAttribute("title", label);
+    }
   });
 
   it("renders servant skills, targets, and order changes with icons", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "get_servant_face_path") {
         const { servantId } = args as { servantId: number };
         return `/tmp/face-${servantId}.png`;
@@ -589,7 +665,7 @@ describe("StatusBar", () => {
       return null;
     });
 
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         servants={LOG_SERVANTS}
         operationLogOpen
@@ -637,12 +713,13 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "get_servant_face_path") return null;
       return null;
     });
 
-    const { container } = renderWithTheme(
+    const { container } = renderTaskWindow(
       <StatusBar
         servants={LOG_SERVANTS}
         operationLogOpen
@@ -670,12 +747,13 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "get_servant_face_path") return null;
       return null;
     });
 
-    const { container } = renderWithTheme(
+    const { container } = renderTaskWindow(
       <StatusBar
         servants={LOG_SERVANTS}
         operationLogOpen
@@ -726,17 +804,41 @@ describe("StatusBar", () => {
     expect(container.querySelectorAll(".operation-log-face")).toHaveLength(4);
   });
 
+  it("shows the requested code next to the suit and distinguishes a strict skip from a submitted pick", () => {
+    const card = { step: 1, total: 3, fromPriority: "servant_1_buster", kind: "card" as const, slot: 1, suit: "b" };
+    const frontServantIds: [null, null, null] = [null, null, null];
+    const entries = (["matched", "colorFallback", "strictSkip"] as const).map((outcome, i) => ({
+      time: "12:00:00", level: "info" as const,
+      message: outcome === "strictSkip" ? "第 1 手：纹章 #103 未命中，严格模式跳过" : "选择指令卡",
+      attack: { frontServantIds, selectedPick: outcome === "strictSkip" ? null : card,
+        commandCode: { id: 101 + i, name: i === 1 ? "火箭拳" : "万圣节帽", iconPath: `/icons/${101 + i}.png`, suit: "b", outcome } },
+    }));
+    renderTaskWindow(<StatusBar operationLogOpen operationLogs={entries} />);
+    for (const { attack } of entries) {
+      const code = attack.commandCode;
+      const image = screen.getAllByRole("img", { name: code.name }).find(icon => icon.parentElement?.dataset.outcome === code.outcome)!;
+      expect(image.parentElement).toHaveAttribute("title", code.name);
+      expect(image).toHaveAttribute("src", expect.stringContaining(code.iconPath));
+      expect(image.parentElement).toHaveAttribute("data-outcome", code.outcome);
+      expect(image.parentElement?.previousElementSibling).toHaveClass("operation-log-suit-dot--b");
+    }
+    expect(screen.getByText("按颜色补选")).toBeVisible();
+    expect(screen.getByText(/严格模式跳过/)).toBeVisible();
+    expect(screen.getAllByText("指令卡二")).toHaveLength(2);
+  });
+
   it("opens a popover from the left status bar group and exposes settings inside it", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
     const onOpenSettings = vi.fn();
     const user = userEvent.setup();
 
-    renderWithTheme(<StatusBar onOpenSettings={onOpenSettings} />);
+    renderTaskWindow(<StatusBar onOpenSettings={onOpenSettings} />);
 
     expect(screen.queryByRole("button", { name: "设置" })).not.toBeInTheDocument();
     const trigger = screen.getByRole("button", { name: "管理账号配置" });
@@ -764,7 +866,8 @@ describe("StatusBar", () => {
       .mockResolvedValueOnce({ serial, ok: true, message: success });
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "reset_adb_connection") {
         reportStep?.({
           event: "adb-reset-status",
@@ -778,7 +881,7 @@ describe("StatusBar", () => {
     const onLogEntry = vi.fn();
     const onOpenChange = vi.fn();
     const user = userEvent.setup();
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar onLogEntry={onLogEntry} onOperationLogOpenChange={onOpenChange} />,
     );
 
@@ -806,13 +909,14 @@ describe("StatusBar", () => {
       .mockResolvedValueOnce({ serial, ok: true, message: `ADB 连接已恢复：${serial}` });
     vi.mocked(invoke).mockImplementation(async (command: string) => {
       if (command === "get_server") return "JP";
-      if (command === "check_adb") return { connected: true, deviceName: serial };
+      if (command === "get_device_connection") return generalConnection;
+      if (command === "check_device") return { connected: true, deviceName: serial };
       if (command === "reset_adb_connection") return reset();
       return null;
     });
     const onLogEntry = vi.fn();
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar onLogEntry={onLogEntry} />);
+    renderTaskWindow(<StatusBar onLogEntry={onLogEntry} />);
 
     await user.click(await screen.findByRole("button", { name: /游戏已连接/ }));
     const resetButton = screen.getByRole("button", { name: "重置 ADB" });
@@ -835,19 +939,20 @@ describe("StatusBar", () => {
     const poll = vi.fn(() => ({ connected: true, deviceName: original }));
     vi.mocked(invoke).mockImplementation(async (command: string) => {
       if (command === "get_server") return "JP";
-      if (command === "check_adb") return poll();
+      if (command === "get_device_connection") return generalConnection;
+      if (command === "check_device") return poll();
       if (command === "reset_adb_connection") {
         return new Promise((resolve) => { finishReset = resolve; });
       }
-      if (command === "refresh_adb_devices_with_previews") {
+      if (command === "refresh_devices") {
         return [{ serial: local, description: "", previewPath: "/tmp/emulator.png", selected: false }];
       }
-      if (command === "select_adb_device") return { connected: true, deviceName: local };
+      if (command === "select_device") return { connected: true, deviceName: local };
       return null;
     });
     const onLogEntry = vi.fn();
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar onLogEntry={onLogEntry} />);
+    renderTaskWindow(<StatusBar onLogEntry={onLogEntry} />);
 
     await user.click(await screen.findByRole("button", { name: /游戏已连接/ }));
     await user.click(screen.getByRole("button", { name: "重置 ADB" }));
@@ -870,8 +975,9 @@ describe("StatusBar", () => {
     let resolveDevices: (value: unknown) => void = () => {};
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
-      if (cmd === "refresh_adb_devices_with_previews") {
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
+      if (cmd === "refresh_devices") {
         return new Promise((resolve) => {
           resolveDevices = resolve;
         });
@@ -879,13 +985,13 @@ describe("StatusBar", () => {
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
 
     expect(screen.getByText("正在读取现有 ADB 设备…")).toBeInTheDocument();
-    expect(invoke).toHaveBeenCalledWith("refresh_adb_devices_with_previews");
+    expect(invoke).toHaveBeenCalledWith("refresh_devices", { expectedRevision: 0 });
 
     act(() => {
       resolveDevices([
@@ -908,10 +1014,11 @@ describe("StatusBar", () => {
     let resolvePoll: (value: unknown) => void = () => {};
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") {
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") {
         return new Promise((resolve) => { resolvePoll = resolve; });
       }
-      if (cmd === "refresh_adb_devices_with_previews") {
+      if (cmd === "refresh_devices") {
         return [
           {
             serial: "emulator-5554",
@@ -922,7 +1029,7 @@ describe("StatusBar", () => {
           },
         ];
       }
-      if (cmd === "select_adb_device") {
+      if (cmd === "select_device") {
         const serial = typeof args === "object" && args != null && "serial" in args
           ? (args as { serial: string }).serial
           : null;
@@ -931,7 +1038,7 @@ describe("StatusBar", () => {
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
@@ -939,58 +1046,66 @@ describe("StatusBar", () => {
     expect(screen.queryByText("所选 MuMu 设备")).not.toBeInTheDocument();
 
     await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("select_adb_device", { serial: "emulator-5554" });
+      expect(invoke).toHaveBeenCalledWith("select_device", { expectedRevision: 0, serial: "emulator-5554" });
     });
     expect(await screen.findByText("游戏已连接")).toBeInTheDocument();
     await act(async () => { resolvePoll({ connected: false, deviceName: null }); });
     expect(screen.getByRole("button", { name: "游戏已连接" })).toBeInTheDocument();
   });
 
-  it("shows an empty adb device state with a rescan action", async () => {
+  it("offers one rescan action after an ADB scan fails and after an empty result", async () => {
+    let scans = 0;
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
-      if (cmd === "refresh_adb_devices_with_previews") return [];
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
+      if (cmd === "refresh_devices") {
+        if (++scans === 1) throw new Error("设备扫描失败");
+        return [];
+      }
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
 
+    expect(await screen.findByText(/设备扫描失败/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "重新扫描" }));
     expect(await screen.findByText("未检测到可用 ADB 设备")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "重新扫描" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "重新扫描" })).toBeEnabled();
   });
 
   it("rescans an empty list without running a connection check", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
-      if (cmd === "refresh_adb_devices_with_previews") return [];
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
+      if (cmd === "refresh_devices") return [];
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
     await screen.findByText("未检测到可用 ADB 设备");
 
     const scanCalls = () => vi.mocked(invoke).mock.calls
-      .filter(([command]) => command === "refresh_adb_devices_with_previews");
+      .filter(([command]) => command === "refresh_devices");
     const pollCount = vi.mocked(invoke).mock.calls
-      .filter(([command]) => command === "check_adb").length;
-    expect(scanCalls()).toEqual([["refresh_adb_devices_with_previews"]]);
+      .filter(([command]) => command === "check_device").length;
+    expect(scanCalls()).toEqual([["refresh_devices", { expectedRevision: 0 }]]);
 
-    await user.click(screen.getAllByRole("button", { name: "重新扫描" })[0]);
+    await user.click(screen.getByRole("button", { name: "重新扫描" }));
 
     await screen.findByText("未检测到可用 ADB 设备");
     expect(scanCalls()).toEqual([
-      ["refresh_adb_devices_with_previews"],
-      ["refresh_adb_devices_with_previews"],
+      ["refresh_devices", { expectedRevision: 0 }],
+      ["refresh_devices", { expectedRevision: 0 }],
     ]);
-    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "check_adb"))
+    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "check_device"))
       .toHaveLength(pollCount);
   });
 
@@ -999,21 +1114,22 @@ describe("StatusBar", () => {
     let added = false;
     vi.mocked(invoke).mockImplementation(async (cmd: string, args) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "connect_adb_device") {
         expect(args).toEqual({ host, port: "5565" });
         added = true;
         return serial;
       }
-      if (cmd === "refresh_adb_devices_with_previews") {
+      if (cmd === "refresh_devices") {
         if (!added) return [];
-        expect(args).toBeUndefined();
+        expect(args).toEqual({ expectedRevision: 0 });
         return [{ serial, description: "", previewPath: "/tmp/adb-preview.png", selected: false }];
       }
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
@@ -1041,19 +1157,20 @@ describe("StatusBar", () => {
     let attempts = 0;
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "connect_adb_device") {
         attempts += 1;
         if (attempts === 1) throw new Error("Connection refused");
         return serial;
       }
-      if (cmd === "refresh_adb_devices_with_previews") {
+      if (cmd === "refresh_devices") {
         return attempts < 2 ? [] : [{ serial, description: "", previewPath: "/tmp/adb-preview.png", selected: false }];
       }
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
@@ -1071,13 +1188,14 @@ describe("StatusBar", () => {
     const connection = new Promise<string>((resolve) => { resolveConnection = resolve; });
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "connect_adb_device") return connection;
-      if (cmd === "refresh_adb_devices_with_previews") return [];
+      if (cmd === "refresh_devices") return [];
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(<StatusBar />);
+    renderTaskWindow(<StatusBar />);
 
     await user.click(screen.getByRole("button", { name: /游戏未连接/ }));
     await user.click(screen.getByRole("button", { name: "选择设备" }));
@@ -1096,11 +1214,12 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         operationLogs={[
           { time: "12:34:56", message: "用户可见消息", level: "info" },
@@ -1125,11 +1244,12 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
     const user = userEvent.setup();
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         operationLogs={[
           { time: "12:34:56", message: "用户可见消息", level: "info" },
@@ -1151,12 +1271,13 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
     const onInstallUpdate = vi.fn();
     const user = userEvent.setup();
-    renderWithTheme(
+    renderTaskWindow(
       <StatusBar
         operationLogOpen
         availableUpdate={{ version: "2.0.0", currentVersion: "1.0.0" }}
@@ -1168,4 +1289,48 @@ describe("StatusBar", () => {
 
     expect(onInstallUpdate).toHaveBeenCalledTimes(1);
   });
+});
+
+it("uses native polling and instance selection without exposing Android controls", async () => {
+  vi.mocked(listen).mockImplementation(async () => () => {});
+  vi.mocked(invoke).mockImplementation(async command => {
+    if (command === "get_device_connection") return nativeConnection;
+    if (command === "check_device") return { connected: true, deviceName: "MuMu #0" };
+    if (command === "refresh_devices") return [{ serial: "1", description: "测试实例 · 未启动", previewPath: "" }];
+    if (command === "select_device") return { connected: false, deviceName: "测试实例 #1 · 未启动" };
+    return null;
+  });
+  const user = userEvent.setup();
+  renderTaskWindow(<StatusBar />);
+  await user.click(await screen.findByRole("button", { name: /MuMu · 实例 #0/ }));
+  expect(screen.queryByText("重置 ADB")).toBeNull();
+  expect(screen.getByText("发现安装目录")).toBeVisible();
+  await user.click(screen.getByText("选择设备"));
+  expect(screen.queryByText("手动添加")).toBeNull();
+  await user.click(await screen.findByRole("button", { name: /测试实例/ }));
+  expect(invoke).toHaveBeenCalledWith("select_device", { serial: "1", expectedRevision: 1 });
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.includes("adb"))).toBe(false);
+});
+
+it("switches the popover and the next status query to the selected backend", async () => {
+  vi.mocked(listen).mockImplementation(async () => () => {});
+  let current = generalConnection;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "get_device_connection") return current;
+    if (command === "set_device_backend") {
+      expect(args).toMatchObject({ backend: "mumu", expectedRevision: 0 });
+      current = nativeConnection;
+      return current;
+    }
+    if (command === "check_device") return { connected: true, deviceName: current.backend };
+    return null;
+  });
+  const user = userEvent.setup();
+  renderTaskWindow(<StatusBar />);
+  await user.click(await screen.findByRole("button", { name: /游戏已连接/ }));
+  expect(screen.getByText("重置 ADB")).toBeVisible();
+  await user.click(screen.getByRole("radio", { name: "MuMu" }));
+  expect(await screen.findByRole("button", { name: /MuMu · 实例 #0/ })).toBeVisible();
+  expect(screen.queryByText("重置 ADB")).toBeNull();
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "check_device")).toHaveLength(2);
 });

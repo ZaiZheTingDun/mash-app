@@ -22,14 +22,19 @@ pub(crate) use filesystem::{copy_symlink, extract_zip_symlink, make_runtime_exec
 #[cfg(desktop)]
 pub(crate) use menu::configure_app_menu;
 pub(crate) use mumu::{
-    discover_mumu_installations, is_mumu_device, matching_mumu_adb_serials, resolve_mumu_display,
-    supports_emulator_selection, validate_mumu_installation, MuMuLookupState,
+    discover_mumu_installations, instance_query, is_mumu_device, matching_mumu_adb_serials,
+    resolve_mumu_display, supports_emulator_selection, validate_mumu_installation, InstanceQuery,
+    MuMuCaptureTarget, MuMuLookupState,
 };
 pub(crate) use process::{external_command, output_with_timeout};
 pub(crate) use updater::application_updater;
 
 pub(crate) fn app_update_needs_closed_windows() -> bool {
     cfg!(windows)
+}
+
+pub(crate) fn app_update_offers_restart() -> bool {
+    cfg!(target_os = "macos")
 }
 
 #[cfg(not(desktop))]

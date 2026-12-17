@@ -25,13 +25,29 @@ CV 识别代码随 App 内置；只有 Python 解释器、原生依赖和 OCR �
 
 CI 的 runtime 下载、产物回读、通道和直接下载入口校验统一走 R2 API，不把 runner 对公开 CDN 的访问结果作为发布门槛。App 清单与安装包下载地址继续使用公开 CDN；API 校验确认存储内容一致，不证明每个用户的 CDN 访问结果。
 
+正式版发布完成并回读验证更新通道及最新安装包后，流水线在 R2 保留当前版本和最近九个旧版本，按版本号清理 `releases/versions/` 下的更新产物和安装包。版本化安装包只存放在 `releases/versions/v<版本号>/<平台>/` 下，Windows 的 EXE 同时用于安装和更新，macOS 分别提供 DMG 安装包和应用更新包。官网固定下载地址仍使用 `downloads/latest/`。更高版本的待发布产物留给对应发布处理。GitHub Release 仍可下载历史安装包。若清理中断，流水线记录警告，下次正式发布会继续清理。
+
 ### Beta 自动发布
 
-合并到 `main` 后，[App release](../.github/workflows/app-release.yml) 会按对应的提交排队构建 Mash Beta。如果推送只改动了 `docs/` 下的文件或 `.md`、`.mdx` 文档，流水线会跳过 Beta 构建和发布。版本号在该提交的 App 版本后直接加上 `-beta.<GitHub Actions 运行编号>`，例如 `0.33.0-beta.148`。无需准备 Beta 更新说明或合并版本同步 PR。
+合并到 `main` 后，[App release](../.github/workflows/app-release.yml) 会按对应的提交排队构建 Mash Beta。PR 和 `main` 推送共用一套[路径规则](../.github/workflows/changes.yml)。
+
+| 改动范围 | CI 检查 | `main` Beta |
+| --- | --- | --- |
+| `docs/`、`openspec/` 或任意目录中的 `.md` 文件 | 结果检查 | 跳过 |
+| 仅改发布后处理，可同时改文档 | 发布脚本和工作流检查 | 跳过 |
+| 应用源码、安装包内容、签名、打包或运行时 | 受影响的检查 | 构建 |
+| `frontend.yml`、`rust.yml`、`cv.yml` | 各自定义的检查及工作流检查 | 构建 |
+| 其他工作流文件、未归类的根目录配置或其他未知路径、无法完整比较 | 全部 | 构建 |
+
+应用源码按所属目录触发检查。`src/` 和 `public/` 对应前端，`src-tauri/` 对应 Rust，`sidecar/cv-code/` 对应 CV 源码测试，`sidecar/cv-runtime/` 还会触发 CV runtime 打包。`scripts/` 的一般改动运行发布脚本检查。一个 PR 或推送包含多类变更时，运行各类要求的检查。保留规则及独立清理脚本位于 `scripts/shared/app-release/post-publish/`，清理动作为 `.github/actions/app-release-post-publish/`，对应的独立测试位于 `scripts/__tests__/app-release-post-publish/`。新增签名、打包或候选生成逻辑应放在现有构建相关路径。
+
+Beta 版本号在该提交的 App 版本后直接加上 `-beta.<GitHub Actions 运行编号>`，例如 `0.33.0-beta.148`。无需准备 Beta 更新说明或合并版本同步 PR。
 
 Windows x64 和 macOS Apple Silicon 都通过现有的测试、CV runtime 兼容性检查和更新包签名校验后，流水线创建 `beta/v<version>` 标签和 GitHub 预发行版。首次从预发行版下载安装，后续由 Beta 检查 `releases/beta/latest.json`。Beta 图标在 Mash 原图上叠加 `BETA` 标记，并使用独立的 App 标识和数据目录。首次启动时需要单独下载资源和 CV runtime。
 
-R2 上的 Beta 产物位于 `<R2_PREFIX>/releases/beta/versions/`。新清单写入并回读验证后，流水线保留当前版本和最近两个完整的旧版本，清理其余 Beta 版本目录及残留文件。若清理失败，可重试发布 job，或由下一次成功发布继续清理。GitHub 预发行版及其附件继续保留。
+R2 上的 Beta 产物位于 `<R2_PREFIX>/releases/beta/versions/`。新清单写入并回读验证后，流水线保留当前版本和最近两个完整的旧版本，清理其余 Beta 版本目录及残留文件。若清理失败，可重试发布 job，或由下一次成功发布继续清理。
+
+Beta 更新清单写入并回读验证后，`Clean up GitHub Beta releases` job 按发布时间保留最近三个 GitHub Beta 预发行版，删除更早的 Beta Release 及附件，保留 Git 标签。R2 清理失败时仍会运行这个 job。在 GitHub Actions 中可单独重跑它，每次都会重新读取当前 Release 列表。
 
 ## 发布入口
 

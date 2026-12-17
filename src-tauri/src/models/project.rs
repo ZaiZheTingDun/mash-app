@@ -30,6 +30,17 @@ pub struct ProjectSlot {
     /// the support-select screen, party slots store it for future use.
     #[serde(default)]
     pub craft_essence_id: Option<u32>,
+    /// Tier actually assigned to this owned CE by a local formation preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owned_craft_essence_mlb: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owned_grand_mode: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owned_grand_bond_craft_essence_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owned_grand_craft_essence_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owned_grand_craft_essence_mlb: Option<bool>,
     /// Ordered allow-list used by ordinary support selection. Legacy
     /// projects only carry `craft_essence_id`; normalization migrates that
     /// value into this list. The UI and runner cap it at ten unique ids.
@@ -39,6 +50,15 @@ pub struct ProjectSlot {
     pub craft_essence_multi_select: bool,
     #[serde(default = "default_true")]
     pub craft_essence_mlb_required: bool,
+}
+
+impl ProjectSlot {
+    pub(crate) fn clear_owned_grand(&mut self) {
+        self.owned_grand_mode = false;
+        self.owned_grand_bond_craft_essence_id = None;
+        self.owned_grand_craft_essence_id = None;
+        self.owned_grand_craft_essence_mlb = None;
+    }
 }
 
 fn default_true() -> bool {
@@ -54,6 +74,11 @@ pub(crate) fn default_project_slots() -> Vec<ProjectSlot> {
         servant_id: None,
         servant_variant_key: None,
         craft_essence_id: None,
+        owned_craft_essence_mlb: None,
+        owned_grand_mode: false,
+        owned_grand_bond_craft_essence_id: None,
+        owned_grand_craft_essence_id: None,
+        owned_grand_craft_essence_mlb: None,
         craft_essence_ids: Vec::new(),
         craft_essence_multi_select: false,
         craft_essence_mlb_required: true,
@@ -205,6 +230,8 @@ impl Default for GrandCardStrategy {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct GrandCardRuleSlotConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_code_id: Option<u32>,
     #[serde(default)]
     pub member_id: Option<String>,
     #[serde(default)]

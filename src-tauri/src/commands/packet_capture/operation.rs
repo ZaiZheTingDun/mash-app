@@ -1,22 +1,14 @@
 //! Snapshot and prepare a device target while retaining exclusive ownership.
-use crate::commands::settings::AdbDeviceSettings;
+use crate::device::capture::{CaptureSession, CaptureTarget};
 use crate::device_operation::{DeviceOperation, DeviceOperationLease, OperationCancellation};
 use crate::packet_capture::{CaptureClientContext, CaptureTargetStore, ResponseStore};
 use crate::Server;
-use std::{path::PathBuf, sync::Mutex};
-
-#[derive(Debug)]
-pub(super) struct CaptureTarget {
-    pub(super) server: Server,
-    pub(super) serial: String,
-    pub(super) package: String,
-}
+use std::sync::Mutex;
 
 pub(super) struct CaptureOperation {
     server: Server,
-    selected: Option<String>,
+    pub(super) session: CaptureSession,
     targets: CaptureTargetStore,
-    pub(super) adb_path: PathBuf,
     pub(super) cancellation: OperationCancellation,
     pub(super) responses: ResponseStore,
     // Keep ownership through worker cleanup and release it after the other fields.
@@ -28,24 +20,18 @@ impl CaptureOperation {
         app: &crate::ProfileApp,
         operation: DeviceOperation,
     ) -> Result<Self, String> {
+        let session = crate::device::manager::capture(app)?;
         let lease = app
             .state::<crate::device_operation::DeviceOperationCoordinator>()
             .reserve(operation)?;
         let cancellation = lease.cancellation();
         let server = *app.state::<Mutex<Server>>().lock().unwrap();
-        let selected = app
-            .state::<Mutex<AdbDeviceSettings>>()
-            .lock()
-            .unwrap()
-            .selected_adb_serial
-            .clone();
         Ok(Self {
             lease,
             server,
-            selected,
+            session,
             targets: app.state::<CaptureTargetStore>().inner().clone(),
             responses: app.state::<ResponseStore>().inner().clone(),
-            adb_path: crate::adb::resolve_adb_path(app),
             cancellation,
         })
     }
@@ -54,14 +40,7 @@ impl CaptureOperation {
         &self,
         expected: Option<&CaptureClientContext>,
     ) -> Result<CaptureTarget, String> {
-        self.prepare_using(|| {
-            self.targets.resolve(
-                self.server,
-                &self.adb_path,
-                self.selected.as_deref(),
-                expected,
-            )
-        })
+        self.prepare_using(|| self.session.resolve(&self.targets, self.server, expected))
     }
 
     fn prepare_using(
@@ -71,7 +50,7 @@ impl CaptureOperation {
         self.cancellation.check()?;
         self.responses.ensure_client_selection_allowed()?;
         let (serial, package) = resolve()?;
-        self.cancellation.bind_device(&serial)?;
+        self.session.reserve(&self.cancellation, &serial)?;
         self.cancellation.check()?;
         // Failed resolution or cancellation must preserve the previous response.
         self.responses.reset();

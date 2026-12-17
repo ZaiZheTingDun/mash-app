@@ -8,10 +8,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
-};
+use std::sync::{Arc, Mutex};
 use tauri::{Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
@@ -58,12 +55,18 @@ struct AccountWindow {
     _lease: File,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum QuitAction {
+    Exit,
+    Restart,
+}
+
 #[derive(Default)]
 pub(crate) struct ProfileWindows {
     open_gate: Mutex<()>,
     windows: Mutex<HashMap<String, AccountWindow>>,
     recent: Mutex<Option<String>>,
-    quitting: AtomicBool,
+    quit_action: Mutex<Option<QuitAction>>,
 }
 
 pub(crate) fn is_account_window(label: &str) -> bool {
@@ -143,22 +146,23 @@ impl ProfileWindows {
         self.windows.lock().unwrap().remove(label);
     }
 
-    pub(crate) fn begin_quit(&self, app: &tauri::AppHandle) -> Vec<ProfileApp> {
+    pub(super) fn begin_quit(&self, app: &tauri::AppHandle, action: QuitAction) -> Vec<ProfileApp> {
         let _opening = self.open_gate.lock().unwrap();
-        self.quitting.store(true, Ordering::Release);
+        self.quit_action.lock().unwrap().get_or_insert(action);
         self.all(app)
     }
 
     pub(crate) fn cancel_quit(&self) {
-        self.quitting.store(false, Ordering::Release);
+        *self.quit_action.lock().unwrap() = None;
     }
 
-    pub(crate) fn quit_is_drained(&self) -> bool {
-        self.is_quitting() && self.windows.lock().unwrap().is_empty()
+    pub(super) fn drained_quit_action(&self) -> Option<QuitAction> {
+        let action = (*self.quit_action.lock().unwrap())?;
+        self.windows.lock().unwrap().is_empty().then_some(action)
     }
 
     fn is_quitting(&self) -> bool {
-        self.quitting.load(Ordering::Acquire)
+        self.quit_action.lock().unwrap().is_some()
     }
 
     fn focus_existing(&self, app: &tauri::AppHandle, window: &WebviewWindow) -> Result<(), String> {
@@ -246,10 +250,7 @@ fn focus(window: &WebviewWindow) -> tauri::Result<()> {
 }
 
 fn title(profile: &Profile) -> String {
-    let region = match profile.server {
-        crate::Server::Cn => "国服",
-        crate::Server::Jp => "日服",
-    };
+    let region = profile.server.label();
     format!("Mash · {} · {region}", profile.name)
 }
 
@@ -419,6 +420,40 @@ pub(crate) fn close_account_windows(app: &ProfileApp) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restart_waits_for_all_accounts_and_is_forgotten_if_quit_is_cancelled() {
+        let root = tempfile::tempdir().unwrap();
+        let profiles = Profiles::load(root.path(), "主号", crate::Server::Jp).unwrap();
+        let windows = ProfileWindows::default();
+        for profile in [
+            profiles.default_profile().unwrap(),
+            profiles.create("小号".into(), crate::Server::Cn).unwrap(),
+        ] {
+            let runtime = ProfileRuntime::load(
+                &profile,
+                profiles.data_root(profile.id).unwrap().0,
+                root.path(),
+            )
+            .unwrap();
+            windows.windows.lock().unwrap().insert(
+                profile.name,
+                AccountWindow {
+                    runtime: Arc::new(runtime),
+                    _lease: claim(root.path(), profile.id).unwrap().unwrap(),
+                },
+            );
+        }
+        *windows.quit_action.lock().unwrap() = Some(QuitAction::Restart);
+        windows.remove("小号");
+        assert_eq!(windows.drained_quit_action(), None);
+        windows.cancel_quit();
+        assert!(!windows.is_quitting());
+        windows.remove("主号");
+        assert_eq!(windows.drained_quit_action(), None);
+        *windows.quit_action.lock().unwrap() = Some(QuitAction::Restart);
+        assert_eq!(windows.drained_quit_action(), Some(QuitAction::Restart));
+    }
 
     #[test]
     fn updater_capability_covers_both_account_window_labels() {

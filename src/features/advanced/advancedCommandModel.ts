@@ -254,6 +254,7 @@ export function normalizeRuleSlot(slot: Partial<GrandCardRuleSlotConfig> | undef
     servantId: typeof slot?.servantId === "number" ? slot.servantId : null,
     isSupport: slot?.isSupport === true,
     grandServant: slot?.grandServant === true,
+    ...(kind !== "np" && slot?.commandCodeId != null ? { commandCodeId: slot.commandCodeId } : {}),
     kind: kinds.includes(kind as GrandRuleKind) ? (kind as GrandRuleKind) : "any",
     color: colors.includes(color as GrandRuleColor) ? (color as GrandRuleColor) : "any",
   };

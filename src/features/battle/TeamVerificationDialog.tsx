@@ -1,5 +1,6 @@
+import { AlertDialog } from "../../components/common/MashDialog";
 import { useEffect, useRef, useState } from "react";
-import { AlertDialog, Button, Flex, Text } from "@radix-ui/themes";
+import { Button, Text } from "@radix-ui/themes";
 import { invoke, listen } from "../../tauri";
 import type { TeamVerificationReport } from "../../types/teamVerification";
 
@@ -7,6 +8,12 @@ const KIND_LABELS = {
   servant: "从者",
   craftEssence: "概念礼装",
   mysticCode: "御主礼装",
+};
+
+const GRAND_CE_SLOT_LABELS = {
+  normal: "通常礼装",
+  bond: "羁绊礼装",
+  rewardBonus: "报酬提升礼装",
 };
 
 export function TeamVerificationDialog() {
@@ -82,17 +89,17 @@ export function TeamVerificationDialog() {
             <li key={index}>
               <Text size="2">
                 {issue.slotIndex != null ? `第 ${issue.slotIndex + 1} 位` : ""}
-                {KIND_LABELS[issue.kind]}：{issue.expectedName} — {issue.reason}
+                {issue.grandCeSlot ? GRAND_CE_SLOT_LABELS[issue.grandCeSlot] : KIND_LABELS[issue.kind]}：{issue.expectedName} — {issue.reason}
               </Text>
             </li>
           ))}
         </ul>
         {error != null && <Text as="p" size="2" color="red" role="alert">{error}</Text>}
-        <Flex justify="end" gap="3" mt="4" wrap="wrap">
+        <AlertDialog.Actions mt="4">
           <Button type="button" color="gray" variant="soft" disabled={busy} onClick={() => void submit("stop")}>停止任务</Button>
           <Button type="button" variant="soft" disabled={busy} onClick={() => void submit("retry")}>重新检查</Button>
           <Button type="button" disabled={busy} onClick={() => void submit("skip")}>跳过检测并继续</Button>
-        </Flex>
+        </AlertDialog.Actions>
       </AlertDialog.Content>
     </AlertDialog.Root>
   );

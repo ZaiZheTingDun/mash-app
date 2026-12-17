@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, Spinner, Text } from "@radix-ui/themes";
+import { DownloadIcon, UploadIcon } from "@radix-ui/react-icons";
 import { invoke, listen } from "../../tauri";
+import { SettingsResourceAction, SettingsResourceRow } from "./SettingsResourceRow";
 import type {
   RuntimeDownloadInstallResult,
   RuntimeDownloadProgress,
@@ -10,6 +12,7 @@ import type {
 
 interface RuntimeBundleButtonProps {
   status?: RuntimeStatus | null;
+  layout?: "setup" | "settings";
   onInstalled?: () => void;
   onBusyChange?: (busy: boolean) => void;
 }
@@ -21,6 +24,20 @@ function statusText(status: RuntimeStatus | null): string {
     ? `${status.installedRuntimeVersion} → ${status.requiredRuntimeVersion}`
     : status.requiredRuntimeVersion;
   return `CV 运行时未就绪：需要 ${version}`;
+}
+
+function settingsDescription(status: RuntimeStatus | null) {
+  if (!status) return "安装状态未知";
+  if (status.installed) return `已安装 · v${status.installedRuntimeVersion ?? status.requiredRuntimeVersion}`;
+  if (!status.requiredRuntimeVersion) return <Text color="amber">未安装</Text>;
+  const requiredVersion = `v${status.requiredRuntimeVersion}`;
+  return (
+    <Text color="amber">
+      {status.installedRuntimeVersion
+        ? `需要更新 · v${status.installedRuntimeVersion} → ${requiredVersion}`
+        : `未安装 · 需要 ${requiredVersion}`}
+    </Text>
+  );
 }
 
 function formatBytes(value: number): string {
@@ -89,6 +106,7 @@ function progressPercent(progress: RuntimeDownloadProgress | null): number | nul
 
 export function RuntimeBundleButton({
   status: controlledStatus,
+  layout = "setup",
   onInstalled,
   onBusyChange,
 }: RuntimeBundleButtonProps) {
@@ -181,6 +199,44 @@ export function RuntimeBundleButton({
   }, [onInstalled, refreshStatus]);
 
   const progressValue = progressPercent(downloadProgress);
+
+  if (layout === "settings") {
+    const downloading = busyAction === "download";
+    const importing = busyAction === "import";
+    const downloadUrl = status && !status.runtimeInstalled ? status.runtimeDownloadUrl : null;
+    return (
+      <SettingsResourceRow
+        label="CV 运行时"
+        description={settingsDescription(status)}
+        progress={downloading ? {
+          value: progressValue,
+          label: downloadProgress ? progressLabel(downloadProgress) : "正在准备下载…",
+        } : undefined}
+        feedback={(downloadUrl || message) && (
+          <>
+            {downloadUrl && <Text size="1" color="gray">{downloadUrl}</Text>}
+            {message && (
+              <Text size="1" color={message.includes("失败：") ? "red" : "gray"} role="status">{message}</Text>
+            )}
+          </>
+        )}
+      >
+        {!downloading && (
+          <SettingsResourceAction
+            variant={needsInstall ? "soft" : "ghost"}
+            disabled={busy || !status}
+            onClick={handleDownload}
+          >
+            <DownloadIcon />{needsInstall ? "开始下载" : "重新下载"}
+          </SettingsResourceAction>
+        )}
+        <SettingsResourceAction disabled={busy || !status} onClick={handleImport}>
+          {importing ? <Spinner size="1" /> : <UploadIcon />}
+          {importing ? "导入中…" : "从本地导入"}
+        </SettingsResourceAction>
+      </SettingsResourceRow>
+    );
+  }
 
   return (
     <div className="asset-import-block runtime-import-block">

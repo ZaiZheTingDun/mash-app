@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type Event } from "@tauri-apps/api/event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renderWithTheme } from "../../../test/renderWithTheme";
+import { renderTaskWindow } from "../../../test/renderTaskWindow";
 import { FriendPointSummonPage } from "../FriendPointSummonPage";
 
 describe("FriendPointSummonPage", () => {
@@ -12,7 +12,7 @@ describe("FriendPointSummonPage", () => {
 
   it("shows the shared page header, summon details and initial progress", () => {
     const onBack = vi.fn();
-    renderWithTheme(<FriendPointSummonPage onBack={onBack} />);
+    renderTaskWindow(<FriendPointSummonPage onBack={onBack} />);
 
     expect(screen.getByRole("heading", { name: "友情点召唤", level: 1 })).toBeInTheDocument();
     const mode = screen.getByRole("region", { name: "召唤方式" });
@@ -30,7 +30,7 @@ describe("FriendPointSummonPage", () => {
 
   it("starts and stops the friendship point automation", async () => {
     const onAutomationStart = vi.fn();
-    renderWithTheme(<FriendPointSummonPage onBack={vi.fn()} onAutomationStart={onAutomationStart} />);
+    renderTaskWindow(<FriendPointSummonPage onBack={vi.fn()} onAutomationStart={onAutomationStart} />);
 
     fireEvent.click(screen.getByRole("button", { name: "开始" }));
     await waitFor(() => {
@@ -48,7 +48,7 @@ describe("FriendPointSummonPage", () => {
   it("restores the start action and back navigation when startup fails", async () => {
     vi.mocked(invoke).mockRejectedValueOnce("设备未连接");
     const onLogEntry = vi.fn();
-    renderWithTheme(<FriendPointSummonPage onBack={vi.fn()} onLogEntry={onLogEntry} />);
+    renderTaskWindow(<FriendPointSummonPage onBack={vi.fn()} onLogEntry={onLogEntry} />);
 
     fireEvent.click(screen.getByRole("button", { name: "开始" }));
 
@@ -74,7 +74,7 @@ describe("FriendPointSummonPage", () => {
       return () => {};
     });
 
-    renderWithTheme(<FriendPointSummonPage onBack={vi.fn()} />);
+    renderTaskWindow(<FriendPointSummonPage onBack={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "开始" }));
 
     await waitFor(() => expect(eventHandler).toBeDefined());
@@ -120,5 +120,27 @@ describe("FriendPointSummonPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "开始" }));
     expect(within(progress).getAllByRole("definition").map((item) => item.textContent)).toEqual(["0批", "0次"]);
+  });
+
+  it("displays unknown progress for a running snapshot and retains stop across a failed refresh", async () => {
+    const read = vi.fn()
+      .mockResolvedValueOnce({ status: "running" })
+      .mockRejectedValueOnce("窗口暂时无响应")
+      .mockResolvedValueOnce({ status: "running" });
+    vi.mocked(invoke).mockImplementation(async (command) =>
+      command === "get_friend_point_summon_automation_status" ? read() : null);
+    const page = <FriendPointSummonPage onBack={vi.fn()} />;
+    const view = renderTaskWindow(page);
+    expect(await screen.findByRole("button", { name: "停止" })).toBeEnabled();
+    expect(screen.getAllByRole("definition").map(item => item.textContent)).toEqual(["—批", "—次"]);
+    view.rerender(<div />);
+    view.rerender(page);
+    expect(await screen.findByRole("alert")).toHaveTextContent("窗口暂时无响应");
+    expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "停止" }));
+    expect(invoke).toHaveBeenCalledWith("stop_friend_point_summon_automation");
+    expect(read).toHaveBeenCalledTimes(3);
   });
 });

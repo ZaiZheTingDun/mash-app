@@ -6,15 +6,22 @@ use base64::Engine;
 pub(crate) fn save_stream_resolution_failure(
     app: &crate::ProfileApp,
     sidecar: &mut crate::screen::SidecarClient,
-    adb: &crate::adb::Adb,
+    device: &crate::device::DeviceSession,
     size: (u32, u32),
     reason: &str,
 ) -> Result<(), String> {
     let (report, missing) =
         resolution_report(sidecar.get_frame_png(0.0).map_err(|e| e.to_string()), size);
-    sidecar.recognition_device = adb.diagnostic_device_info();
-    sidecar.recognition_device["display"] = adb.diagnostic_display_info();
-    save_report(app, sidecar, reason, adb.serial(), report, missing)
+    sidecar.recognition_device = device.diagnostic_device_info();
+    sidecar.recognition_device["display"] = device.diagnostic_display_info();
+    save_report(
+        app,
+        sidecar,
+        reason,
+        device.connected_serial(),
+        report,
+        missing,
+    )
 }
 
 fn resolution_report(frame: Result<Vec<u8>, String>, size: (u32, u32)) -> (Value, Vec<String>) {
@@ -46,9 +53,18 @@ fn resolution_report(frame: Result<Vec<u8>, String>, size: (u32, u32)) -> (Value
         json!({
             "schemaVersion": 1, "kind": "stream_resolution", "samples": [sample],
             "stream": {"width": size.0, "height": size.1},
+            "supportedResolutions": {
+                "exact": crate::server::STREAM_LOW_SIZES.map(|(long, short)| {
+                    json!({"longSide": long, "shortSide": short})
+                }),
+                "unrestrictedFrom": {
+                    "longSide": crate::server::STREAM_UNRESTRICTED_SIZE.0,
+                    "shortSide": crate::server::STREAM_UNRESTRICTED_SIZE.1,
+                },
+            },
             "minimumResolution": {
-                "longSide": crate::server::STREAM_MIN_LONG_SIDE,
-                "shortSide": crate::server::STREAM_MIN_SHORT_SIDE,
+                "longSide": crate::server::STREAM_MIN_SIZE.0,
+                "shortSide": crate::server::STREAM_MIN_SIZE.1,
             },
         }),
         missing,
@@ -72,17 +88,17 @@ mod tests {
                 .write_image_data(&[1, 2, 3, 4, 5, 6])
                 .unwrap();
         }
-        let (report, missing) = resolution_report(Ok(png.clone()), (1280, 720));
+        let (report, missing) = resolution_report(Ok(png.clone()), (1600, 895));
         assert!(missing.is_empty());
         assert_eq!(report["samples"].as_array().unwrap().len(), 1);
         assert_eq!(
             report["samples"][0]["frame"],
             json!({"width": 2, "height": 1})
         );
-        assert_eq!(report["stream"], json!({"width": 1280, "height": 720}));
+        assert_eq!(report["stream"], json!({"width": 1600, "height": 895}));
         assert_eq!(
             report["minimumResolution"],
-            json!({"longSide": 1920, "shortSide": 1080})
+            json!({"longSide": 1280, "shortSide": 720})
         );
         let root = tempfile::tempdir().unwrap();
         let summary = super::super::archive::persist(
@@ -107,8 +123,22 @@ mod tests {
     #[test]
     fn missing_or_invalid_frame_records_failure_without_reusing_recognition_images() {
         for frame in [Err("stream is dead".into()), Ok(b"invalid png".to_vec())] {
-            let (report, missing) = resolution_report(frame, (1280, 720));
+            let (report, missing) = resolution_report(frame, (1600, 895));
             assert_eq!(missing.len(), 1);
+            assert_eq!(report["stream"], json!({"width": 1600, "height": 895}));
+            assert_eq!(
+                report["supportedResolutions"]["exact"],
+                json!([
+                    {"longSide": 1280, "shortSide": 720},
+                    {"longSide": 1600, "shortSide": 896},
+                    {"longSide": 1600, "shortSide": 900},
+                    {"longSide": 1600, "shortSide": 904},
+                ])
+            );
+            assert_eq!(
+                report["supportedResolutions"]["unrestrictedFrom"],
+                json!({"longSide": 1920, "shortSide": 1080})
+            );
             let samples = report["samples"].as_array().unwrap();
             assert_eq!(samples.len(), 1);
             assert!(samples[0]["frame"].is_null());

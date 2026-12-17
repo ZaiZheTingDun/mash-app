@@ -120,6 +120,31 @@ fn future_formats_features_and_fields_are_never_silently_ignored() {
 }
 
 #[test]
+fn each_owned_grand_setting_requires_the_owned_grand_capability() {
+    let original = entry();
+    assert_eq!(envelope(&encode(&original).unwrap())["f"], json!([]));
+    for (field, setting) in [
+        ("ownedGrandMode", json!(true)),
+        ("ownedGrandBondCraftEssenceId", json!(20)),
+        ("ownedGrandCraftEssenceId", json!(2223)),
+    ] {
+        let mut input = original.clone();
+        input["project"]["slots"][0][field] = setting.clone();
+        let code = encode(&input).unwrap();
+        assert_eq!(
+            decode(&code).unwrap()["project"]["slots"][0][field],
+            setting
+        );
+        let mut value = envelope(&code);
+        assert_eq!(value["f"], json!([6]));
+        value["f"] = json!([]);
+        assert!(decode(&packet(&serde_json::to_vec(&value).unwrap()))
+            .unwrap_err()
+            .contains("功能声明"));
+    }
+}
+
+#[test]
 fn corruption_trailing_data_and_false_lengths_are_rejected() {
     let code = encode(&entry()).unwrap();
     let bytes = STANDARD.decode(code).unwrap();
@@ -282,4 +307,19 @@ fn local_recognition_fields_and_removed_capabilities_are_rejected() {
     assert!(decode(&packet(&serde_json::to_vec(&value).unwrap()))
         .unwrap_err()
         .contains("升级"));
+}
+
+#[test]
+fn command_code_feature_round_trips_only_when_required() {
+    let mut input = entry();
+    let contains_feature = |envelope: &Value| {
+        envelope["f"].as_array().unwrap().contains(&json!(COMMAND_CODE_FEATURE))
+    };
+    assert!(!contains_feature(&envelope(&encode(&input).unwrap())));
+    let card = &mut input["battleScenes"][0]["turns"][0]["attackPriority"][0];
+    card["card"] = json!("servant_1_buster");
+    card["commandCodeId"] = json!(8400120);
+    let code = encode(&input).unwrap();
+    assert!(contains_feature(&envelope(&code)));
+    assert_eq!(decode(&code).unwrap()["battleScenes"][0]["turns"][0]["attackPriority"][0]["commandCodeId"], 8400120);
 }

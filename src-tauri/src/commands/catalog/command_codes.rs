@@ -1,11 +1,11 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
 use crate::commands::assets::read_asset_version;
-use crate::paths::app_assets_dir;
+use crate::paths::{app_assets_dir, app_data_dir};
 use crate::profiles::shared_resources::asset_change_revision;
 use crate::screen::CommandCodeTemplates;
 use crate::Server;
@@ -16,6 +16,8 @@ pub(crate) struct CommandCodeEntry {
     pub(crate) id: u32,
     pub(crate) collection_no: u32,
     pub(crate) name: String,
+    #[serde(skip_deserializing)]
+    pub(crate) icon_path: PathBuf,
 }
 
 #[derive(Debug, Serialize)]
@@ -30,13 +32,27 @@ pub(crate) enum CommandCodeCatalog {
     Unreadable { installed_version: Option<u32> },
 }
 
+fn command_code_icon_dir(assets: &Path, server: Server) -> PathBuf {
+    assets.join("icons/command-codes").join(server.dir_token())
+}
+
+pub(crate) fn command_code_icon_path(assets: &Path, server: Server, id: u32) -> PathBuf {
+    command_code_icon_dir(assets, server).join(format!("{id}.png"))
+}
+
 pub(crate) fn load_command_codes(assets: &Path, server: Server) -> CommandCodeCatalog {
     let path = assets
         .join("catalogs")
         .join(format!("command-codes-{}.json", server.dir_token()));
     let failure = match fs::read(&path) {
         Ok(bytes) => match serde_json::from_slice::<Vec<CommandCodeEntry>>(&bytes) {
-            Ok(entries) if !entries.is_empty() => return CommandCodeCatalog::Ready { entries },
+            Ok(mut entries) if !entries.is_empty() => {
+                entries.sort_by_key(|entry| entry.collection_no);
+                for entry in &mut entries {
+                    entry.icon_path = command_code_icon_path(assets, server, entry.id);
+                }
+                return CommandCodeCatalog::Ready { entries };
+            }
             Ok(_) => "目录为空".to_string(),
             Err(error) => error.to_string(),
         },
@@ -59,10 +75,21 @@ pub(crate) fn get_command_codes(
     server: crate::ProfileState<Mutex<Server>>,
 ) -> Result<CommandCodeCatalog, String> {
     let server = *server.lock().unwrap();
-    Ok(load_command_codes(&app_assets_dir(&app), server))
+    Ok(load_command_codes(&app_assets_dir(&app)?, server))
 }
 
 pub(crate) fn command_code_templates(
+    app: &tauri::AppHandle,
+    server: Server,
+    ids: Vec<u32>,
+) -> Result<Option<CommandCodeTemplates>, String> {
+    let data_root = app_data_dir(app);
+    let assets = crate::storage_management::checked_assets_path(&data_root)?;
+    Ok(command_code_templates_at(&data_root, &assets, server, ids))
+}
+
+fn command_code_templates_at(
+    data_root: &Path,
     assets: &Path,
     server: Server,
     mut ids: Vec<u32>,
@@ -70,14 +97,15 @@ pub(crate) fn command_code_templates(
     if ids.is_empty() {
         return None;
     }
-    let directory = assets.join("icons/command-codes").join(server.dir_token());
+    let directory = command_code_icon_dir(assets, server);
     if !directory.is_dir() {
         return None;
     }
     ids.sort_unstable();
     ids.dedup();
     let version = read_asset_version(assets).map(|record| record.version);
-    let install = assets.parent().and_then(asset_change_revision);
+    // Moving the assets does not move the shared installation revision.
+    let install = asset_change_revision(data_root);
     let revision = format!(
         "{}:{}",
         version.unwrap_or_default(),
@@ -118,11 +146,59 @@ mod tests {
                 panic!("expected command-code catalog for {server:?}");
             };
             assert_eq!(entries[0].name, name);
-            assert!(command_code_templates(root, server, vec![]).is_none());
-            let request = command_code_templates(root, server, vec![8400120, 8400120]).unwrap();
-            assert!(request.directory.ends_with(server.dir_token()));
+            let directory = root.join("icons/command-codes").join(server.dir_token());
+            assert_eq!(entries[0].icon_path, directory.join("8400120.png"));
+            assert!(command_code_templates_at(root, root, server, vec![]).is_none());
+            let request =
+                command_code_templates_at(root, root, server, vec![8400120, 8400120]).unwrap();
+            assert_eq!(request.directory, directory);
             assert_eq!(request.ids, [8400120]);
         }
+    }
+
+    #[test]
+    fn same_version_reinstall_refreshes_templates_even_after_migration() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("app-data");
+        let revision = data.join("resource-locks/assets.change");
+        fs::create_dir_all(revision.parent().unwrap()).unwrap();
+        for assets in [
+            data.join("assets"),
+            temp.path().join("external/mash-assets"),
+        ] {
+            for server in [Server::Cn, Server::Jp] {
+                let icons = assets.join("icons/command-codes").join(server.dir_token());
+                let request = || command_code_templates_at(&data, &assets, server, vec![8400120]);
+                assert!(request().is_none());
+                fs::create_dir_all(&icons).unwrap();
+                for install in ["first", "second"] {
+                    crate::commands::assets::write_asset_version(&assets, 24).unwrap();
+                    fs::write(&revision, install).unwrap();
+                    let templates = request().unwrap();
+                    assert_eq!(templates.directory, icons);
+                    assert_eq!(templates.revision, format!("24:{install}"));
+                }
+                fs::remove_file(&revision).unwrap();
+                assert_eq!(request().unwrap().revision, "24:");
+            }
+        }
+    }
+
+    #[test]
+    fn catalog_lists_codes_by_displayed_collection_number() {
+        let temp = tempfile::tempdir().unwrap();
+        let catalogs = temp.path().join("catalogs");
+        fs::create_dir(&catalogs).unwrap();
+        let rows = [212, 210, 211, 209].into_iter().enumerate().map(|(i, number)| {
+            serde_json::json!({"id": 8402120 + i * 10, "collectionNo": number, "name": "纹章"})
+        }).collect::<Vec<_>>();
+        fs::write(catalogs.join("command-codes-cn.json"), serde_json::to_vec(&rows).unwrap()).unwrap();
+
+        let CommandCodeCatalog::Ready { entries } = load_command_codes(temp.path(), Server::Cn) else {
+            panic!("expected ready catalog");
+        };
+        let numbers: Vec<_> = entries.iter().map(|entry| entry.collection_no).collect();
+        assert_eq!(numbers, [209, 210, 211, 212]);
     }
 
     #[test]

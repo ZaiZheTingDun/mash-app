@@ -1,0 +1,8 @@
+/* Penpot typography B. Latin glyphs use Plex; Chinese falls back to Noto. */
+:root {
+  --mash-font-ui: "IBM Plex Sans Variable", "Noto Sans SC Variable", system-ui, sans-serif;
+  --mash-font-decorative: "Cormorant Garamond Variable", Georgia, serif;
+  --mash-font-numeric: var(--mash-font-ui);
+  --mash-font-log: "SF Mono", "Fira Code", "Cascadia Code", monospace;
+  --mash-font-debug: ui-monospace, SFMono-Regular, Menlo, monospace;
+}

@@ -7,7 +7,6 @@ import {
   readJson, writeJson, objectKeyFromUrl, createR2Client, releaseVersionsPrefix, channelKey,
 } from "./common.mjs";
 import { verifySignature, validateFile } from "./candidate.mjs";
-import { pruneBetaReleases } from "./beta-retention.ts";
 
 function versionPrefix(plan) {
   return `${releaseVersionsPrefix(plan)}v${plan.appVersion}/`;
@@ -227,7 +226,6 @@ export async function promoteRelease(
     );
     if (betaChannel) {
       updateChannel({ manifest, manifestFile, channel: betaChannel, aws, workDirectory });
-      pruneBetaReleases(aws, releaseVersionsPrefix(plan), plan.appVersion);
       return;
     }
     // Validate every existing pointer before changing the first mutable object.
@@ -235,16 +233,18 @@ export async function promoteRelease(
       prepareChannelUpdate(plan, channel, manifest, aws, workDirectory),
     );
     const downloads = prepareInstallerUpdates(receipt, directory, aws);
-    for (const { installer, localFile } of downloads) {
-      await publishImmutable(localFile, `${plan.prefix}/downloads/versions/${installer.name}`, {
-        aws,
-      });
-    }
     for (const channel of channels) {
       updateChannel({ manifest, manifestFile, channel, aws, workDirectory });
     }
     for (const download of downloads) {
       updateInstaller(plan, download, aws, workDirectory);
+    }
+    try {
+      const { pruneReleases } = await import("./post-publish/retention.ts");
+      pruneReleases(aws, plan);
+    } catch (error) {
+      console.warn("::warning::Stable R2 retention did not finish. The next stable release will retry cleanup.");
+      console.warn(error);
     }
   } finally {
     fs.rmSync(workDirectory, { recursive: true, force: true });

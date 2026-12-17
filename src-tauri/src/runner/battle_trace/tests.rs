@@ -175,6 +175,7 @@ fn one_battle_links_support_load_retries_and_two_turns_to_the_observed_result() 
             BattleFlowEvent::AttackCardsSubmitted { at },
         );
         trace.record_submission(&[Pick::Card {
+            code_match: None,
             slot: 1,
             point: Point::new(0.5, 0.5),
             servant_id: None,

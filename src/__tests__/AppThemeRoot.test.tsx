@@ -57,10 +57,10 @@ describe("AppThemeRoot", () => {
     expect(invoke).toHaveBeenCalledWith("run_startup_migration");
   });
 
-  it("skips startup migration for the debug canvas window", () => {
+  it("loads the standalone debug canvas without running startup migration", async () => {
     render(<AppThemeRoot isDebugCanvas={true} />);
 
-    expect(screen.getByText("调试窗口已加载")).toBeInTheDocument();
+    expect(await screen.findByText("调试窗口已加载")).toBeInTheDocument();
     expect(invoke).not.toHaveBeenCalledWith("run_startup_migration");
   });
 
@@ -111,12 +111,16 @@ describe("AppThemeRoot", () => {
       if (cmd === "get_app_theme") return "dark";
       return null;
     });
-    const { container } = render(<AppThemeRoot isDebugCanvas={false} />);
+    const { container, unmount } = render(<AppThemeRoot isDebugCanvas={false} />);
     await waitFor(() => {
       expect(container.querySelector(".radix-themes")).toHaveAttribute("data-color-theme", colorTheme);
       expect(document.documentElement).toHaveAttribute("data-color-theme", colorTheme);
+      expect(document.documentElement).toHaveAttribute("data-theme", "dark");
       expect(appProps[appProps.length - 1]?.theme).toBe("dark");
     });
+    unmount();
+    expect(document.documentElement).not.toHaveAttribute("data-theme");
+    expect(document.documentElement).not.toHaveAttribute("data-color-theme");
   });
 
   it("applies a theme only after the backend confirms the saved value", async () => {

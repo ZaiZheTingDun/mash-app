@@ -5,7 +5,9 @@ use crate::device_operation::DeviceOperationCoordinator;
 use crate::enhancement_runner::EnhancementRunnerHandle;
 use crate::friend_point_summon_runner::FriendPointSummonRunnerHandle;
 use crate::mcp::McpServerState;
-use crate::packet_capture::{AuthorizationStore, CaptureTargetStore, HistoryStore, ResponseStore};
+use crate::packet_capture::{
+    AuthorizationStore, CaptureImports, CaptureTargetStore, HistoryStore, ResponseStore,
+};
 use crate::recognition_diagnostics::{DiagnosticLogs, DiagnosticStore};
 use crate::runner::RunnerHandle;
 use crate::{
@@ -38,6 +40,7 @@ macro_rules! profile_values {
 
 profile_values! {
     server: Mutex<Server>,
+    connection:crate::device::manager::DeviceManager,
     adb: Mutex<AdbDeviceSettings>,
     emulator: emulator::EmulatorSelectionState,
     mumu_lookup: crate::platform::MuMuLookupState,
@@ -56,6 +59,7 @@ profile_values! {
     capture_authorization: AuthorizationStore,
     capture_target: CaptureTargetStore,
     capture_history: Arc<HistoryStore>,
+    capture_import: CaptureImports,
     diagnostic_logs: DiagnosticLogs,
     diagnostics: DiagnosticStore,
     projects: projects::ProjectStoreLock,
@@ -80,11 +84,17 @@ impl ProfileRuntime {
         shared_root: &Path,
     ) -> Result<Self, String> {
         let work = Arc::new(ProfileWork::default());
+        let history_location = crate::storage_management::CaptureLocation::new(
+            shared_root.to_path_buf(),
+            root.clone(),
+            profile.id,
+        );
         let values = ProfileValues {
             server: Arc::new(Mutex::new(crate::load_server_setting_from_root(
                 &root,
                 profile.server,
             )?)),
+            connection: Arc::new(crate::device::manager::DeviceManager::load(&root)?),
             adb: Arc::new(Mutex::new(crate::load_adb_device_settings(&root)?)),
             emulator: Arc::new(emulator::EmulatorSelectionState::new(
                 emulator::load_emulator_settings(&root)?,
@@ -113,7 +123,8 @@ impl ProfileRuntime {
             capture_target: Arc::new(CaptureTargetStore::new(
                 root.join("packet-capture/clients.json"),
             )),
-            capture_history: Arc::new(Arc::new(HistoryStore::new(root.join("packet-capture")))),
+            capture_history: Arc::new(Arc::new(HistoryStore::for_profile(history_location))),
+            capture_import: Arc::default(),
             diagnostic_logs: Arc::default(),
             diagnostics: Arc::default(),
             projects: Arc::new(projects::ProjectStoreLock::new(work.clone())),

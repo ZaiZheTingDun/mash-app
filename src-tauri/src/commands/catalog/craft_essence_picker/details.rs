@@ -28,7 +28,7 @@ impl Bonus {
 }
 
 impl RegionBonuses {
-    pub(super) fn enrich_details(
+    pub(in crate::commands::catalog) fn enrich_details(
         &mut self,
         root: Option<&Path>,
         ce_id: u32,
@@ -55,6 +55,7 @@ impl RegionBonuses {
             let path = root.join(ce_id.to_string()).join(match server {
                 Server::Jp => "craft-essence.json",
                 Server::Cn => "craft-essence-cn.json",
+                Server::Tw => "craft-essence-tw.json",
             });
             // Missing assets must not prevent the summary catalog from working.
             // CN display conditions must never fall back to a JP detail file.

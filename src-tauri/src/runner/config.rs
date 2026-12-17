@@ -79,7 +79,7 @@ pub(crate) struct GrandServantRuntimeConfig {
     pub(crate) role: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ApRecoveryItem {
     Rainbow,
@@ -87,6 +87,20 @@ pub enum ApRecoveryItem {
     Silver,
     Bronze,
     Copper,
+}
+
+impl ApRecoveryItem {
+    pub(crate) fn ordered(configured: &[Self]) -> impl Iterator<Item = Self> + '_ {
+        [
+            Self::Gold,
+            Self::Silver,
+            Self::Bronze,
+            Self::Copper,
+            Self::Rainbow,
+        ]
+        .into_iter()
+        .filter(|item| configured.contains(item))
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -99,7 +113,22 @@ pub struct ApRecoveryLimits {
     pub copper: Option<u32>,
 }
 
+/// Legacy zero values represent an unset repeat count or an unlimited item.
+pub(crate) fn positive_run_count(value: Option<u32>) -> Option<u32> {
+    value.filter(|count| *count > 0)
+}
+
 impl ApRecoveryLimits {
+    pub(crate) fn normalized(self) -> Self {
+        Self {
+            rainbow: positive_run_count(self.rainbow),
+            gold: positive_run_count(self.gold),
+            silver: positive_run_count(self.silver),
+            bronze: positive_run_count(self.bronze),
+            copper: positive_run_count(self.copper),
+        }
+    }
+
     pub(crate) fn get(self, item: ApRecoveryItem) -> Option<u32> {
         match item {
             ApRecoveryItem::Rainbow => self.rainbow,
@@ -225,6 +254,8 @@ pub struct RunConfig {
     /// Runtime threshold for optional support Grand bond icon verification.
     #[serde(default = "default_support_icon_threshold")]
     pub support_bond_icon_threshold: f64,
+    #[serde(default)]
+    pub command_code_mode: crate::commands::settings::CommandCodeMode,
     /// NP readiness detector selected from global recognition settings.
     /// Defaults to the legacy upper NP-card detector so existing users keep
     /// the same battle behavior unless they explicitly opt into the gauge path.
@@ -347,13 +378,9 @@ impl RunConfig {
         let stop_on_five_star_ce_drop = recognition.stop_on_five_star_ce_drop == Some(true);
         let (repeat_mission, max_mission_runs) = match project.repeat_mode.as_ref() {
             Some(ProjectRepeatMode::Infinite) => (true, None),
-            Some(ProjectRepeatMode::Count) => {
-                (false, project.repeat_count.filter(|count| *count > 0))
-            }
+            Some(ProjectRepeatMode::Count) => (false, positive_run_count(project.repeat_count)),
             _ => (false, None),
         };
-        let limits = project.ap_recovery_limits;
-        let positive = |limit: Option<u32>| limit.filter(|value| *value > 0);
         Self {
             project_id: project.id.clone(),
             rank_up_quest: None,
@@ -410,14 +437,8 @@ impl RunConfig {
             max_support_scrolls: 3,
             repeat_mission,
             max_mission_runs,
-            ap_recovery_items: project.ap_recovery_items.clone(),
-            ap_recovery_limits: ApRecoveryLimits {
-                rainbow: positive(limits.rainbow),
-                gold: positive(limits.gold),
-                silver: positive(limits.silver),
-                bronze: positive(limits.bronze),
-                copper: positive(limits.copper),
-            },
+            ap_recovery_items: ApRecoveryItem::ordered(&project.ap_recovery_items).collect(),
+            ap_recovery_limits: project.ap_recovery_limits.normalized(),
             stop_on_five_star_ce_drop,
             five_star_ce_drop_target_count: if stop_on_five_star_ce_drop {
                 recognition
@@ -435,6 +456,7 @@ impl RunConfig {
             support_ce_full_gate_threshold: default_support_ce_full_gate_threshold(),
             support_mlb_icon_threshold: default_support_icon_threshold(),
             support_bond_icon_threshold: default_support_icon_threshold(),
+            command_code_mode: Default::default(),
             noble_phantasm_detection_mode: Default::default(),
             stop_on_bond_level_up: false,
             stop_on_bond_max_level: false,
@@ -654,6 +676,8 @@ pub enum ActionLogMeta {
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AttackLogMeta {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command_code: Option<CommandCodeLog>,
     pub front_servant_ids: [Option<u32>; 3],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub candidate_servant_ids: Option<Vec<u32>>,
@@ -663,6 +687,25 @@ pub struct AttackLogMeta {
     pub ready_np_slots: Option<Vec<u32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_pick: Option<AttackLogSelectedPick>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CommandCodeOutcome {
+    Matched,
+    ColorFallback,
+    StrictSkip,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandCodeLog {
+    pub id: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub outcome: CommandCodeOutcome,
+    pub icon_path: Option<std::path::PathBuf>,
+    pub suit: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
@@ -696,26 +739,36 @@ pub enum AttackLogPickKind {
     Card,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BattleStopReason {
+    AfterRound,
+    ApUnavailable,
+    BondLevel,
+    CraftEssenceDrop,
+}
+
 /// State and controls shared with a single battle worker.
 pub(crate) struct BattleRunHandle {
-    pub(crate) team_verification: Arc<Mutex<TeamVerificationControl>>,
-    pub(crate) state: Arc<Mutex<RunnerState>>,
-    pub(crate) cancel: Arc<AtomicBool>,
-    pub(crate) stop_after_current: Arc<AtomicBool>,
-    pub(crate) progress: Arc<Mutex<BattleRunProgressEvent>>,
+    pub(crate) team_verification: Mutex<TeamVerificationControl>,
+    pub(crate) state: Mutex<RunnerState>,
+    pub(crate) cancel: AtomicBool,
+    pub(crate) stop_after_current: AtomicBool,
+    pub(crate) stop_reason: OnceLock<BattleStopReason>,
+    pub(crate) progress: Mutex<BattleRunProgressEvent>,
 }
 
 impl BattleRunHandle {
     pub(crate) fn new(run_id: uuid::Uuid, state: RunnerState, max_runs: Option<u32>) -> Self {
         Self {
-            team_verification: Arc::new(Mutex::new(TeamVerificationControl::new(run_id))),
-            state: Arc::new(Mutex::new(state)),
-            cancel: Arc::new(AtomicBool::new(false)),
-            stop_after_current: Arc::new(AtomicBool::new(false)),
-            progress: Arc::new(Mutex::new(BattleRunProgressEvent {
+            team_verification: Mutex::new(TeamVerificationControl::new(run_id)),
+            state: Mutex::new(state),
+            cancel: AtomicBool::new(false),
+            stop_after_current: AtomicBool::new(false),
+            stop_reason: OnceLock::new(),
+            progress: Mutex::new(BattleRunProgressEvent {
                 max_runs,
                 ..Default::default()
-            })),
+            }),
         }
     }
 }

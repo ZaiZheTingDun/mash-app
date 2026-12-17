@@ -1,6 +1,7 @@
 export interface TeamCheckIssue {
   slotIndex: number | null;
   kind: "servant" | "craftEssence" | "mysticCode";
+  grandCeSlot?: "normal" | "bond" | "rewardBonus";
   expectedName: string;
   reason: string;
 }

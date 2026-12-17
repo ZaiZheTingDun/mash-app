@@ -1,10 +1,11 @@
 use super::*;
 use crate::profiles::shared_resources::ProfileWork;
+use crate::screen::SidecarClient;
+use base64::Engine;
 
 #[tauri::command]
 pub fn debug_capture(
     app: crate::ProfileApp,
-    adb_settings_state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     server_state: crate::ProfileState<Mutex<Server>>,
     debug_state: crate::ProfileState<DebugSidecar>,
     handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
@@ -12,6 +13,7 @@ pub fn debug_capture(
     ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
     friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> Result<DebugCaptureResult, String> {
+    let _connection = crate::device::manager::acquire(&app)?;
     let _work = app.state::<ProfileWork>().reserve_io()?;
     require_automation_idle(
         &handle_state,
@@ -20,25 +22,8 @@ pub fn debug_capture(
         &friend_point_summon_handle_state,
     )?;
 
-    let selected_adb_serial = adb_settings_state
-        .lock()
-        .unwrap()
-        .selected_adb_serial
-        .clone();
-    let server = current_server(&server_state);
-    eprintln!(
-        "[debug_capture] begin (selected_adb_serial={selected_adb_serial:?}, server={server})"
-    );
-
-    let mut adb_dev = adb::Adb::new(&app, selected_adb_serial);
-    adb_dev.connect_for_game().map_err(|e| {
-        eprintln!("[debug_capture] adb connect failed: {e}");
-        e
-    })?;
-    let serial = adb_dev.serial().map(|s| s.to_string());
-    eprintln!("[debug_capture] adb connected, serial={serial:?}");
-
-    ensure_debug_stream(&app, &debug_state, server, &adb_dev).map_err(|e| {
+    let (server, device) = session::current_device(&app, &server_state)?;
+    ensure_debug_stream(&app, &debug_state, server, &device).map_err(|e| {
         eprintln!("[debug_capture] ensure stream failed: {e}");
         e
     })?;
@@ -88,7 +73,6 @@ pub fn debug_capture(
 #[tauri::command]
 pub fn debug_stream_connect(
     app: crate::ProfileApp,
-    adb_settings_state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     server_state: crate::ProfileState<Mutex<Server>>,
     debug_state: crate::ProfileState<DebugSidecar>,
     handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
@@ -96,13 +80,14 @@ pub fn debug_stream_connect(
     ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
     friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> Result<DebugStreamStatus, String> {
+    let _connection = crate::device::manager::acquire(&app)?;
     require_automation_idle(
         &handle_state,
         &enhancement_handle_state,
         &ce_enhancement_handle_state,
         &friend_point_summon_handle_state,
     )?;
-    ensure_debug_stream_for_current_device(&app, &adb_settings_state, &server_state, &debug_state)?;
+    ensure_debug_stream_for_current_device(&app, &server_state, &debug_state)?;
     Ok(debug_stream_status(&debug_state))
 }
 
@@ -111,6 +96,7 @@ pub fn debug_stream_disconnect(
     app: crate::ProfileApp,
     debug_state: crate::ProfileState<DebugSidecar>,
 ) -> Result<DebugStreamStatus, String> {
+    let _connection = crate::device::manager::acquire(&app)?;
     let _work = app.state::<ProfileWork>().reserve_io()?;
     {
         let mut guard = debug_state.0.lock().unwrap();
@@ -126,7 +112,6 @@ pub fn debug_stream_disconnect(
 #[tauri::command]
 pub fn debug_stream_frame(
     app: crate::ProfileApp,
-    adb_settings_state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     server_state: crate::ProfileState<Mutex<Server>>,
     debug_state: crate::ProfileState<DebugSidecar>,
     handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
@@ -135,27 +120,63 @@ pub fn debug_stream_frame(
     friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
     detect_screen: Option<bool>,
 ) -> Result<DebugStreamFrameResult, String> {
+    let _connection = crate::device::manager::acquire(&app)?;
     require_automation_idle(
         &handle_state,
         &enhancement_handle_state,
         &ce_enhancement_handle_state,
         &friend_point_summon_handle_state,
     )?;
-    ensure_debug_stream_for_current_device(&app, &adb_settings_state, &server_state, &debug_state)?;
+    let _work = app.state::<ProfileWork>().reserve_io()?;
+    let target = _connection.target(&app)?;
+    let server = session::current_server(&server_state);
+    session::with_debug_client(&app, &debug_state, server, |client| {
+        // Native streams check display changes on the capture thread. Keep live view at one JPEG per poll.
+        if target.can_reuse_debug(client) {
+            return read_stream_frame(
+                client,
+                |_| true,
+                detect_screen.unwrap_or(false),
+                |client| {
+                    let device = target.connect(&app, crate::device::ConnectionPurpose::Capture)?;
+                    session::start_debug_stream(&app, client, &device)
+                },
+            );
+        }
+        let device = target.connect(&app, crate::device::ConnectionPurpose::Capture)?;
+        read_stream_frame(
+            client,
+            |client| device.matches_stream(client),
+            detect_screen.unwrap_or(false),
+            |client| session::start_debug_stream(&app, client, &device),
+        )
+    })
+}
 
-    let (jpeg_base64, width, height, screen, score) = {
-        let mut guard = debug_state.0.lock().unwrap();
-        let client = guard
-            .as_mut()
-            .ok_or_else(|| "debug sidecar not initialized".to_string())?;
-        let (jpeg_base64, width, height) = client.get_frame_jpeg_base64(0.2)?;
-        let (screen, score) = if detect_screen.unwrap_or(false) {
-            let (screen, score) = client.detect_label_full(None)?;
-            (Some(screen), Some(score))
-        } else {
-            (None, None)
-        };
-        (jpeg_base64, width, height, screen, score)
+fn read_stream_frame(
+    client: &mut SidecarClient,
+    matches: impl FnOnce(&SidecarClient) -> bool,
+    detect_screen: bool,
+    start: impl FnOnce(&mut SidecarClient) -> Result<(), String>,
+) -> Result<DebugStreamFrameResult, String> {
+    let read = |client: &mut SidecarClient| -> Result<_, String> {
+        let frame = client.get_frame_jpeg_base64(0.2)?;
+        // Preserve the old probe's validation without requesting a second JPEG.
+        base64::engine::general_purpose::STANDARD
+            .decode(&frame.0)
+            .map_err(|e| format!("invalid base64 in jpegB64: {e}"))?;
+        Ok(frame)
+    };
+    let (jpeg_base64, width, height) = session::reuse_or_start(client, matches, read, |client| {
+        start(client)?;
+        read(client)
+    })?;
+    // Classification failures must not tear down a healthy video stream.
+    let (screen, score) = if detect_screen {
+        let (screen, score) = client.detect_label_full(None)?;
+        (Some(screen), Some(score))
+    } else {
+        (None, None)
     };
 
     let timestamp_ms = SystemTime::now()
@@ -172,3 +193,6 @@ pub fn debug_stream_frame(
         timestamp_ms,
     })
 }
+
+#[cfg(test)]
+mod tests;

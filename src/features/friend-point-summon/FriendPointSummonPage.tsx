@@ -1,20 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
-import { Box, Flex, Text } from "@radix-ui/themes";
+import { useCallback, useState } from "react";
+import { Box, Button, Flex, Text } from "@radix-ui/themes";
 import { PageHeader } from "../../components/common/PageHeader";
 import { SectionHeading } from "../../components/common/SectionHeading";
 import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
-import { invoke, listen } from "../../tauri";
-import { isAutomationTerminal, type AutomationStatus } from "../../types/automation";
-
-interface FriendPointSummonEvent {
-  state: string;
-  status: AutomationStatus;
-  currentScreen: string;
-  message: string;
-  completedBatches: number;
-  summonedCount: number;
-}
+import { invoke } from "../../tauri";
+import { usePageTask } from "../status/useWindowTasks";
 
 interface FriendPointSummonPageProps {
   onBack: () => void;
@@ -34,45 +25,30 @@ export function FriendPointSummonPage({
   onAutomationStart,
   onLogEntry,
 }: FriendPointSummonPageProps) {
-  const [running, setRunning] = useState(false);
-  const [currentScreen, setCurrentScreen] = useState("");
-  const [completedBatches, setCompletedBatches] = useState(0);
-  const [summonedCount, setSummonedCount] = useState(0);
-
-  useEffect(() => {
-    const unlisten = listen<FriendPointSummonEvent>(
-      "friend-point-summon-automation-status",
-      (event) => {
-        const payload = event.payload;
-        setCurrentScreen(payload.currentScreen);
-        setCompletedBatches(payload.completedBatches);
-        setSummonedCount(payload.summonedCount);
-        if (isAutomationTerminal(payload)) {
-          setRunning(false);
-        }
-      }
-    );
-    return () => {
-      unlisten.then((dispose) => dispose());
-    };
-  }, []);
+  const { snapshot, readError, refresh, start, starting, busy } = usePageTask("summon");
+  const [commandError, setCommandError] = useState("");
+  const running = starting || busy;
+  const currentScreen = !starting && snapshot?.currentScreen;
+  const completedBatches = starting ? 0 : snapshot?.completedBatches ?? (busy ? "—" : 0);
+  const summonedCount = starting ? 0 : snapshot?.summonedCount ?? (busy ? "—" : 0);
+  const error = readError ? `读取召唤状态失败：${readError}` : commandError ||
+    (!starting && snapshot?.status === "error" ? snapshot.message : "");
 
   const handleStart = useCallback(() => {
-    setCurrentScreen("");
-    setCompletedBatches(0);
-    setSummonedCount(0);
-    setRunning(true);
+    setCommandError("");
     onAutomationStart?.();
-    invoke("start_friend_point_summon_automation").catch((error) => {
-      const message = `启动失败: ${String(error)}`;
+    void start(() => invoke("start_friend_point_summon_automation")).catch((reason) => {
+      const message = `启动失败: ${String(reason)}`;
       onLogEntry?.(message);
-      setRunning(false);
+      setCommandError(message);
     });
-  }, [onAutomationStart, onLogEntry]);
+  }, [onAutomationStart, onLogEntry, start]);
 
   const handleStop = useCallback(() => {
-    invoke("stop_friend_point_summon_automation").catch(console.error);
-  }, []);
+    setCommandError("");
+    void invoke("stop_friend_point_summon_automation").then(refresh)
+      .catch(reason => setCommandError(`停止失败：${String(reason)}`));
+  }, [refresh]);
 
   return (
     <main className="main-content-inner workspace-page battle-page friend-point-summon-page" aria-label="友情点召唤">
@@ -112,9 +88,10 @@ export function FriendPointSummonPage({
       </Flex>
 
       <Flex justify="between" gap="4" className="page-footer friend-point-summon-footer">
-        <FooterNote className="task-status" role="status">
-          当前页面：{currentScreen ? SCREEN_LABELS[currentScreen] ?? currentScreen : running ? "正在识别…" : "等待启动"}
+        <FooterNote className="task-status" role={error ? "alert" : "status"}>
+          {error || `当前页面：${currentScreen ? SCREEN_LABELS[currentScreen] ?? currentScreen : running ? "正在识别…" : "等待启动"}`}
         </FooterNote>
+        {readError && <Button variant="soft" onClick={refresh}>重新读取</Button>}
         <TaskActionButton label={running ? "停止" : "开始"} running={running} onClick={running ? handleStop : handleStart} />
       </Flex>
     </main>

@@ -9,13 +9,12 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(8);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const STOP_UNCONFIRMED: &str = "无法确认 Reqable 抓包已停止，请在设备上手动关闭抓包";
 
-/// Called only after the cancelled worker has released its device lease. A
-/// force-stop also dismisses pending VPN consent, so late approval cannot restart it.
-pub(crate) fn stop_interrupted_capture(adb_path: &Path, serial: &str) -> Result<(), String> {
-    stop_interrupted_using(serial, &mut |args| run_adb(adb_path, args))
+/// A force-stop also dismisses pending VPN consent, so late approval cannot restart it.
+pub(super) fn force_stop_reqable(adb_path: &Path, serial: &str) -> Result<(), String> {
+    force_stop_using(serial, &mut |args| run_adb(adb_path, args))
 }
 
-fn stop_interrupted_using(serial: &str, run: &mut AdbCommand<'_>) -> Result<(), String> {
+fn force_stop_using(serial: &str, run: &mut AdbCommand<'_>) -> Result<(), String> {
     let stop = ["-s", serial, "shell", "am force-stop com.reqable.android"];
     if run(&stop).is_err() {
         run(&["-s", serial, "wait-for-device"])?;
@@ -137,7 +136,7 @@ mod tests {
             for running in [false, true] {
                 let mut commands = Vec::new();
                 let mut attempts = 0;
-                let result = stop_interrupted_using("pinned", &mut |args| {
+                let result = force_stop_using("pinned", &mut |args| {
                     assert_eq!(&args[..2], &["-s", "pinned"]);
                     commands.push(args.join(" "));
                     if args.last() == Some(&"am force-stop com.reqable.android") {

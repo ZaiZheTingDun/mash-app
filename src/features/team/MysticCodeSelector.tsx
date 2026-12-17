@@ -1,5 +1,6 @@
+import { Dialog } from "../../components/common/MashDialog";
 import { useMemo, useState } from "react";
-import { Button, Dialog, Flex, Text } from "@radix-ui/themes";
+import { Button, Text } from "@radix-ui/themes";
 import { MysticCodeIcon } from "../../components/common/MysticCodeIcon";
 import type { MysticCode } from "../../types/mysticCode";
 import type { MysticCodeGender } from "../../types/appUiSettings";
@@ -90,7 +91,7 @@ export function MysticCodeSelector({
             </div>
           )}
           {selected && (
-            <Flex justify="end" gap="2" mt="3">
+            <Dialog.Actions mt="3">
               <Button
                 type="button"
                 variant="soft"
@@ -102,7 +103,7 @@ export function MysticCodeSelector({
               >
                 取消选择
               </Button>
-            </Flex>
+            </Dialog.Actions>
           )}
         </Dialog.Content>
       </Dialog.Root>

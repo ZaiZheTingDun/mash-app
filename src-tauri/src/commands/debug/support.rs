@@ -1,7 +1,10 @@
 //! Support-list OCR and craft-essence verification debug command.
 
 use super::*;
-use crate::commands::catalog::ce_card_path;
+use crate::commands::catalog::{ce_card_path, pick_ce_card_in};
+use crate::runner::{SupportCeCheck, SupportCePolicy, SupportCeSlot};
+use crate::screen::{CvError, SupportCeVerificationResult};
+use std::path::Path;
 
 /// Per-row CE verification info computed by `debug_find_supports` when a
 /// `craft_essence_id` is supplied. Surfaces both the search region (so
@@ -28,26 +31,6 @@ pub struct DebugSupportCeInfo {
     /// Sidecar error message when verification failed before scoring.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-}
-
-fn format_ce_artwork_checks(checks: &[SupportCeArtworkCheck]) -> String {
-    checks
-        .iter()
-        .map(|check| {
-            let marker = if check.selected {
-                "*"
-            } else if check.passed {
-                "✓"
-            } else {
-                "✗"
-            };
-            format!(
-                "{}:{} {:.3}/{:.2}{}",
-                check.region_kind, check.variant, check.score, check.threshold, marker
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" · ")
 }
 
 #[derive(serde::Serialize, Clone, Debug)]
@@ -84,13 +67,81 @@ pub struct DebugFindSupportsResult {
     pub score_filter: DebugSupportScoreFilter,
 }
 
-/// Use the same confirm-button-anchored CE strip as the runner.
-fn ce_search_region(row: &SupportRowMatch) -> Option<NormRect> {
-    row.score_anchor.map(runner::ce_search_region)
-}
-
-fn grand_ce_search_region(row: &SupportRowMatch, slot: usize) -> Option<NormRect> {
-    runner::grand_ce_search_region(row, slot)
+pub(crate) fn debug_support_ce_info(
+    policy: &SupportCePolicy,
+    row: &SupportRowMatch,
+    slot: SupportCeSlot,
+    template: &Path,
+    verify: impl FnOnce(&SupportCeCheck, &Path) -> Result<SupportCeVerificationResult, CvError>,
+) -> Option<DebugSupportCeInfo> {
+    let check = policy.check(row, slot)?;
+    let template_path = Some(template.to_string_lossy().into_owned());
+    let label = match slot {
+        SupportCeSlot::Ordinary => "CE".to_string(),
+        SupportCeSlot::Grand(index) => format!("Grand CE {}", index + 1),
+    };
+    // Missing ordinary templates are filtered before OCR. Grand slots keep
+    // their position and return a visible per-slot diagnostic.
+    let response = if matches!(slot, SupportCeSlot::Grand(_)) && !template.is_file() {
+        eprintln!(
+            "[debug_find_supports] grand CE template missing: {}",
+            template.display()
+        );
+        Err(CvError::Other("礼装模板不存在".into()))
+    } else {
+        verify(&check, template)
+    };
+    let y = row.row_region.y;
+    Some(match response {
+        Ok(result) => {
+            let threshold = check.effective_threshold(&result);
+            if slot == SupportCeSlot::Ordinary {
+                eprintln!(
+                    "[debug_find_supports] row y={y:.3} CE score={:.3} threshold={threshold:.2} -> {}",
+                    result.score,
+                    if result.passed { "PASS" } else { "skip" },
+                );
+            }
+            if !result.artwork_checks.is_empty() {
+                eprintln!(
+                    "[debug_find_supports] row y={y:.3} {label} variants: {} | {}",
+                    runner::format_ce_artwork_checks(&result.artwork_checks),
+                    runner::format_ce_verification_summary(
+                        &result.artwork_checks,
+                        &result.icon_checks
+                    ),
+                );
+            }
+            DebugSupportCeInfo {
+                region: check.region,
+                score: result.score,
+                passed: result.passed,
+                artwork_checks: result.artwork_checks,
+                icon_checks: result.icon_checks,
+                threshold,
+                template_path,
+                error: match slot {
+                    SupportCeSlot::Ordinary => None,
+                    SupportCeSlot::Grand(_) => result.error,
+                },
+            }
+        }
+        Err(error) => {
+            if slot == SupportCeSlot::Ordinary {
+                eprintln!("[debug_find_supports] row y={y:.3} CE verify failed: {error}");
+            }
+            DebugSupportCeInfo {
+                region: check.region,
+                score: 0.0,
+                passed: false,
+                artwork_checks: Vec::new(),
+                icon_checks: Vec::new(),
+                threshold: check.threshold,
+                template_path,
+                error: Some(error.to_string()),
+            }
+        }
+    })
 }
 
 /// Run the OCR-based support-row detector against the most recent debug
@@ -132,10 +183,12 @@ pub fn debug_find_supports(
         &friend_point_summon_handle_state,
     )?;
     let recognition_settings = *recognition_settings_state.lock().unwrap();
-    let support_ce_threshold = recognition_settings.support_ce_threshold;
-    let support_ce_full_gate_threshold = recognition_settings.support_ce_full_gate_threshold;
-    let support_mlb_icon_threshold = recognition_settings.support_mlb_icon_threshold;
-    let support_bond_icon_threshold = recognition_settings.support_bond_icon_threshold;
+    let ce_policy = SupportCePolicy::for_debug(
+        &recognition_settings,
+        craft_essence_mlb_required,
+        grand_craft_essence_mlb_required,
+        grand_bond_ce_mode,
+    );
     let support_full_list_ocr_fallback = recognition_settings.support_full_list_ocr_fallback;
     let support_grand_mode = support_grand_mode.unwrap_or(false);
     let support_star_map_score_min = support_star_map_score_min.map(|score| score.min(62));
@@ -168,16 +221,14 @@ pub fn debug_find_supports(
     // OCR pass still runs and the response carries no per-row CE info.
     let ce_template: Option<PathBuf> = craft_essence_id.and_then(|id| {
         let dir = resolve_ce_assets_dir(&app)?;
-        let path = ce_card_path(&dir, id);
-        if path.is_file() {
-            Some(path)
-        } else {
+        let path = pick_ce_card_in(&dir, id);
+        if path.is_none() {
             eprintln!(
                 "[debug_find_supports] CE template missing: {} (skipping CE verify)",
-                path.display()
+                ce_card_path(&dir, id).display()
             );
-            None
         }
+        path
     });
     let grand_ce_template_paths: [Option<PathBuf>; 3] = std::array::from_fn(|index| {
         grand_craft_essence_ids
@@ -211,10 +262,8 @@ pub fn debug_find_supports(
         result.diagnostics.fragment_count,
     );
 
-    let template_path_str = ce_template
-        .as_ref()
-        .map(|p| p.to_string_lossy().to_string());
-
+    let mut verify =
+        |check: &SupportCeCheck, template: &Path| check.verify(client, Some(&image_path), template);
     let mut supports: Vec<DebugSupportRow> = Vec::with_capacity(result.supports.len());
     for (row_index, row) in result.supports.into_iter().enumerate() {
         if row.score_anchor.is_none() {
@@ -224,162 +273,28 @@ pub fn debug_find_supports(
                 row.row_region.y
             );
         }
-        let ce = match (ce_template.as_deref(), ce_search_region(&row)) {
-            (Some(template), Some(region)) => {
-                let info = match client.verify_support_ce(
-                    Some(&image_path),
-                    region,
-                    template,
-                    support_ce_threshold,
-                    SupportCeVerificationOptions {
-                        mlb_required: craft_essence_mlb_required.unwrap_or(true),
-                        grand_bond_ce_mode: None,
-                        full_gate_threshold: support_ce_full_gate_threshold,
-                        mlb_icon_threshold: support_mlb_icon_threshold,
-                        bond_icon_threshold: support_bond_icon_threshold,
-                    },
-                ) {
-                    Ok(result) => {
-                        let effective_threshold = if result.threshold > 0.0 {
-                            result.threshold
-                        } else {
-                            support_ce_threshold
-                        };
-                        eprintln!(
-                            "[debug_find_supports] row y={:.3} CE score={:.3} threshold={:.2} -> {}",
-                            row.row_region.y,
-                            result.score,
-                            effective_threshold,
-                            if result.passed { "PASS" } else { "skip" },
-                        );
-                        if !result.artwork_checks.is_empty() {
-                            eprintln!(
-                                "[debug_find_supports] row y={:.3} CE variants: {} | {}",
-                                row.row_region.y,
-                                format_ce_artwork_checks(&result.artwork_checks),
-                                runner::format_ce_verification_summary(
-                                    &result.artwork_checks,
-                                    &result.icon_checks
-                                ),
-                            );
-                        }
-                        DebugSupportCeInfo {
-                            region,
-                            score: result.score,
-                            passed: result.passed,
-                            artwork_checks: result.artwork_checks,
-                            icon_checks: result.icon_checks,
-                            threshold: effective_threshold,
-                            template_path: template_path_str.clone(),
-                            error: None,
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!(
-                            "[debug_find_supports] row y={:.3} CE verify failed: {e}",
-                            row.row_region.y,
-                        );
-                        DebugSupportCeInfo {
-                            region,
-                            score: 0.0,
-                            passed: false,
-                            artwork_checks: Vec::new(),
-                            icon_checks: Vec::new(),
-                            threshold: support_ce_threshold,
-                            template_path: template_path_str.clone(),
-                            error: Some(e.to_string()),
-                        }
-                    }
-                };
-                Some(info)
-            }
-            _ => None,
-        };
-        let mut grand_ces = Vec::new();
-        for (index, template_path) in grand_ce_template_paths.iter().enumerate() {
-            let Some(template_path) = template_path.as_deref() else {
-                continue;
-            };
-            let Some(region) = grand_ce_search_region(&row, index) else {
-                continue;
-            };
-            let template_path_str = Some(template_path.to_string_lossy().to_string());
-            let info = if template_path.is_file() {
-                match client.verify_support_ce(
-                    Some(&image_path),
-                    region,
-                    template_path,
-                    support_ce_threshold,
-                    SupportCeVerificationOptions {
-                        mlb_required: grand_craft_essence_mlb_required.unwrap_or([true; 3])[index],
-                        grand_bond_ce_mode: if index == 1 {
-                            grand_bond_ce_mode.clone().filter(|mode| mode != "any")
-                        } else {
-                            None
-                        },
-                        full_gate_threshold: support_ce_full_gate_threshold,
-                        mlb_icon_threshold: support_mlb_icon_threshold,
-                        bond_icon_threshold: support_bond_icon_threshold,
-                    },
-                ) {
-                    Ok(result) => {
-                        let effective_threshold = if result.threshold > 0.0 {
-                            result.threshold
-                        } else {
-                            support_ce_threshold
-                        };
-                        if !result.artwork_checks.is_empty() {
-                            eprintln!(
-                                "[debug_find_supports] row y={:.3} Grand CE {} variants: {} | {}",
-                                row.row_region.y,
-                                index + 1,
-                                format_ce_artwork_checks(&result.artwork_checks),
-                                runner::format_ce_verification_summary(
-                                    &result.artwork_checks,
-                                    &result.icon_checks
-                                ),
-                            );
-                        }
-                        DebugSupportCeInfo {
-                            region,
-                            score: result.score,
-                            passed: result.passed,
-                            artwork_checks: result.artwork_checks,
-                            icon_checks: result.icon_checks,
-                            threshold: effective_threshold,
-                            template_path: template_path_str,
-                            error: result.error,
-                        }
-                    }
-                    Err(e) => DebugSupportCeInfo {
-                        region,
-                        score: 0.0,
-                        passed: false,
-                        artwork_checks: Vec::new(),
-                        icon_checks: Vec::new(),
-                        threshold: support_ce_threshold,
-                        template_path: template_path_str,
-                        error: Some(e.to_string()),
-                    },
-                }
-            } else {
-                eprintln!(
-                    "[debug_find_supports] grand CE template missing: {}",
-                    template_path.display()
-                );
-                DebugSupportCeInfo {
-                    region,
-                    score: 0.0,
-                    passed: false,
-                    artwork_checks: Vec::new(),
-                    icon_checks: Vec::new(),
-                    threshold: support_ce_threshold,
-                    template_path: template_path_str,
-                    error: Some("礼装模板不存在".into()),
-                }
-            };
-            grand_ces.push(info);
-        }
+        let ce = ce_template.as_deref().and_then(|template| {
+            debug_support_ce_info(
+                &ce_policy,
+                &row,
+                SupportCeSlot::Ordinary,
+                template,
+                &mut verify,
+            )
+        });
+        let grand_ces = grand_ce_template_paths
+            .iter()
+            .enumerate()
+            .filter_map(|(index, path)| {
+                debug_support_ce_info(
+                    &ce_policy,
+                    &row,
+                    SupportCeSlot::Grand(index),
+                    path.as_deref()?,
+                    &mut verify,
+                )
+            })
+            .collect();
         let score_filter_reason = score_filter_configured
             .then(|| {
                 runner::support_score_filter_mismatch(

@@ -77,12 +77,7 @@ pub(crate) fn start_enhancement_automation(
         AutomationKind::ServantEnhancement,
     ))?;
 
-    let selected_adb_serial = app
-        .state::<Mutex<AdbDeviceSettings>>()
-        .lock()
-        .unwrap()
-        .selected_adb_serial
-        .clone();
+    let device_target = crate::device::DeviceTarget::current(&app)?;
     let server = *app.state::<Mutex<Server>>().lock().unwrap();
     if !enhancement_server_supported(server) {
         return Err("当前仅支持日服强化自动化".into());
@@ -105,14 +100,14 @@ pub(crate) fn start_enhancement_automation(
     std::thread::spawn(move || {
         let automation_lease = automation_lease;
         let Some(AutomationSession {
-            adb: adb_dev,
+            touch,
             sidecar,
             input_size,
             ..
         }) = prepare_automation_session(
             &app,
             server,
-            selected_adb_serial,
+            device_target,
             &automation_lease,
             &debug::DebugSidecar(debug_sidecar.clone()),
             &cancel,
@@ -129,7 +124,7 @@ pub(crate) fn start_enhancement_automation(
         };
 
         let runner = EnhancementRunner::new(
-            adb_dev,
+            touch,
             sidecar,
             app,
             state,

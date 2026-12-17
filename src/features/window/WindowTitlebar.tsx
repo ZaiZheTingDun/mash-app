@@ -1,5 +1,6 @@
+import { Dialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Dialog, DropdownMenu, Flex, Text } from "@radix-ui/themes";
+import { Button, DropdownMenu, Text } from "@radix-ui/themes";
 import { Cross1Icon, HamburgerMenuIcon, MinusIcon, SquareIcon, CopyIcon } from "@radix-ui/react-icons";
 import { emit, invoke, listen, listenWindowResize } from "../../tauri";
 import type { WindowChrome, WindowChromeAction } from "../../types/windowChrome";
@@ -96,14 +97,14 @@ export function WindowTitlebar({ ready }: { ready: boolean }) {
         <Dialog.Content maxWidth="360px">
           <Dialog.Title>关于 Mash</Dialog.Title>
           <Dialog.Description>版本 {chrome.version}</Dialog.Description>
-          <Flex justify="end" mt="4"><Dialog.Close><Button>关闭</Button></Dialog.Close></Flex>
+          <Dialog.Actions mt="4"><Dialog.Close><Button>关闭</Button></Dialog.Close></Dialog.Actions>
         </Dialog.Content>
       </Dialog.Root>
       <Dialog.Root open={error != null} onOpenChange={(open) => { if (!open) setError(null); }}>
         <Dialog.Content maxWidth="400px">
           <Dialog.Title>窗口操作失败</Dialog.Title>
           <Dialog.Description><Text>{error}</Text></Dialog.Description>
-          <Flex justify="end" mt="4"><Dialog.Close><Button>关闭</Button></Dialog.Close></Flex>
+          <Dialog.Actions mt="4"><Dialog.Close><Button>关闭</Button></Dialog.Close></Dialog.Actions>
         </Dialog.Content>
       </Dialog.Root>
     </>

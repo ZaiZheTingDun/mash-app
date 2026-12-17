@@ -17,10 +17,20 @@ The Tauri development build reads Python source from this directory, using the i
 
 | Path | Purpose |
 | --- | --- |
-| `mash_cv/cv.py` | Command loop and recognition |
-| `mash_cv/stream.py` | scrcpy / PyAV video pipeline |
+| `mash_cv/cv.py` | Choose main or OCR worker mode, create a session and release resources on exit |
+| `mash_cv/protocol/` | JSON lines, response IDs, retry decisions and command dispatch |
+| `mash_cv/commands/` | Request defaults, frame selection and command-specific results |
+| `mash_cv/core/` | Session resources, templates, configuration, geometry, matching, sampling and diagnostics |
+| `mash_cv/detection/`, `mash_cv/quests/` | Screens, elements, rank-up quests and interludes |
+| `mash_cv/enhancement/` | Item grids, levels and craft essence recognition |
+| `mash_cv/battle/` | Battle counters, digit interpretation, command cards and codes, NP gauges and bond |
+| `mash_cv/support/` | Anchors, row OCR, name pairing, skills, scores and craft essences |
+| `mash_cv/team/` | Party slot verification and owned Grand Craft Essence recognition |
+| `mash_cv/digits/` | Digit and sequence classifiers, recognition modes and shared region definitions |
+| `mash_cv/ocr/` | Server selection, OCR worker lifecycle and client/worker protocol |
+| `mash_cv/streaming/` | scrcpy startup, PyAV video decoding and touch control |
 | `mash_cv/host/` | OS-specific I/O and process handling |
-| `mash_cv/region_tool.py` | Template-region CLI |
+| `mash_cv/tools/region.py` | Template-region CLI |
 | `tests/` | Offline tests and fixtures |
 | `build_code.py` | Internal code candidate ZIP, using only the Python standard library |
 | `../cv-runtime/` | Locked native dependencies, OCR models, launcher and runtime builder |
@@ -55,12 +65,14 @@ Common commands:
 
 Regions use normalized `x`, `y`, `w`, `h` coordinates in `[0, 1]`. Template keys preserve the relative path without `.png`, for example `battle/button_attack` or `shared/screen_team_party`.
 
-Command handling lives in [cv.py](mash_cv/cv.py), with Rust request types and wrappers in [screen/](../../src-tauri/src/screen/). See [CV resources](../../src-tauri/resources/README.md), [battle-scene detection](../../docs/battle-scene-detection.md), and [NP readiness](../../docs/np-readiness-detection.md) for configuration and detection details.
+The [REPL](mash_cv/protocol/repl.py) reads requests and delegates to [dispatch](mash_cv/protocol/dispatch.py) and [command handlers](mash_cv/commands/). Rust request types and wrappers live in [screen/](../../src-tauri/src/screen/). A `start_stream` request with `confirmRetry` and an integer ID can receive an intermediate `retryReady` response. Before sending another command, the client replies with the same ID and a boolean `retry` to continue or cancel. The final stream response carries the original ID. Both `quit` and EOF close the session without a reply.
+
+See [CV resources](../../src-tauri/resources/README.md), [battle-scene detection](../../docs/battle-scene-detection.md), and [NP readiness](../../docs/np-readiness-detection.md) for configuration and detection details.
 
 ## Region CLI
 
 ```bash
-poetry -P ../cv-runtime run python -m mash_cv.region_tool --screenshot /path/to/screenshot.png --template /path/to/template.png --padding 0.02 --threshold 0.8
+poetry -P ../cv-runtime run python -m mash_cv.tools.region --screenshot /path/to/screenshot.png --template /path/to/template.png --padding 0.02 --threshold 0.8
 ```
 
 Outputs JSON with `found`, `score`, the normalized center `x` / `y`, matched `region` / `originalRegion`, and expanded `paddedRoi`. Use `--padding-x` and `--padding-y` to override padding per axis.
@@ -71,7 +83,9 @@ Outputs JSON with `found`, `score`, the normalized center `x` / `y`, matched `re
 poetry -P ../cv-runtime run pytest
 ```
 
-For focused runs, pass a test path such as `tests/test_cv.py`. Keep fixtures under `tests/test_data/`; routine tests need no ADB device or running stream. Tests of packaged runtimes additionally require the built artifacts.
+Tests are grouped by domain and service. Run a whole directory with `poetry -P ../cv-runtime run pytest tests/battle/` or select a module such as `tests/battle/test_cards.py`. Cross-domain workflows live in `tests/integration/`, code archive tests in `tests/packaging/` and architecture checks in `tests/architecture/`.
+
+Use [the shared paths](tests/paths.py) to locate fixtures under [tests/test_data/](tests/test_data/). Screenshots are grouped by scene, for example [battle cards](tests/test_data/screenshots/battle/cards/) and [interludes](tests/test_data/screenshots/quests/interlude/). The [integration cases](tests/test_data/cases.json) and [replay script](tests/replay.py) use paths relative to that data directory. Routine tests need no ADB device or running stream. Tests of packaged runtimes additionally require the built artifacts.
 
 New template probes should include a 1920×1080 downscaled fixture to check resolution independence. See [sidecar conventions](AGENTS.md).
 

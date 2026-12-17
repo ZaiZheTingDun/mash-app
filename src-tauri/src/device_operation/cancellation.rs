@@ -6,7 +6,7 @@ use std::time::Duration;
 struct State {
     cancelled: bool,
     device: Option<String>,
-    device_lease: Option<SharedDeviceLease>,
+    device_leases: Vec<SharedDeviceLease>,
 }
 
 #[derive(Debug, Default)]
@@ -45,6 +45,18 @@ impl OperationCancellation {
     }
 
     pub(crate) fn bind_device(&self, serial: &str) -> Result<(), String> {
+        self.bind(serial, |devices| Ok(vec![devices.reserve_device(serial)?]))
+    }
+
+    pub(crate) fn bind_native(&self, key: &str, local_port: Option<u16>) -> Result<(), String> {
+        self.bind(key, |devices| devices.reserve_native(key, local_port))
+    }
+
+    fn bind(
+        &self,
+        serial: &str,
+        reserve: impl FnOnce(&SharedDevices) -> Result<Vec<SharedDeviceLease>, String>,
+    ) -> Result<(), String> {
         let mut state = self.0.state.lock().unwrap();
         if state.cancelled {
             return Err("操作已停止".into());
@@ -57,12 +69,9 @@ impl OperationCancellation {
             return Err("操作设备发生变化，已取消后续操作".into());
         }
         if state.device.is_none() {
-            state.device_lease = self
-                .0
-                .devices
-                .as_ref()
-                .map(|devices| devices.reserve_device(serial))
-                .transpose()?;
+            if let Some(devices) = &self.0.devices {
+                state.device_leases = reserve(devices)?;
+            }
             state.device = Some(serial.into());
         }
         Ok(())

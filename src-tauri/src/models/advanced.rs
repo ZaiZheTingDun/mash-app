@@ -199,6 +199,7 @@ impl AdvancedAction {
                 servant_id,
                 is_support,
             } => Some(AttackCard {
+                command_code_id: None,
                 id: id.clone(),
                 card: card.clone(),
                 member_id: member_id.clone(),

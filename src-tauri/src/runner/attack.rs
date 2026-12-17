@@ -28,6 +28,7 @@ pub(crate) enum Pick {
         point: Point,
         servant_id: Option<u32>,
         suit: Option<String>,
+        code_match: Option<(u32, CommandCodeOutcome)>,
         /// Source of the pick: priority entry text (e.g. ``"servant_2_arts"``)
         /// or ``None`` if it came from the leftmost-fill step.
         from_priority: Option<String>,
@@ -44,6 +45,12 @@ pub(crate) struct AttackRetryPlan {
     picks: Vec<Pick>,
     cards: Vec<CommandCardMatch>,
     party_ids: [Option<u32>; 3],
+}
+
+pub(crate) struct SkippedCode {
+    pub id: u32,
+    pub suit: Option<String>,
+    pub source: String,
 }
 
 /// Map ``"quick"|"arts"|"buster"`` to the suit code returned by the sidecar.
@@ -134,6 +141,10 @@ pub(crate) fn command_cards_visible(cards: &[CommandCardMatch]) -> bool {
         && cards
             .iter()
             .all(|card| card.suit.is_some() && card.icon_region.is_some())
+}
+
+pub(crate) fn should_wait_for_command_card_presentation(mode: NoblePhantasmDetectionMode) -> bool {
+    mode != NoblePhantasmDetectionMode::Card
 }
 
 /// Return only command cards that can currently act. Unable-to-act cards stay
@@ -282,13 +293,9 @@ pub(crate) fn command_condition_matches_card(
     true
 }
 
-/// Walk the first three priority rows as fixed chain slots, then fill missing
-/// slots from remaining fallback priorities. Empty fixed slots inherit the
-/// previous non-NP fixed slot, so a partial ``NP, All, empty`` chain still
-/// tries to fill the third card from the ``All`` rule. Fallback rows are
-/// repeated while they can still match, before moving to the next priority.
-/// Cards / NPs already picked are tracked in `used_card_slots` /
-/// `used_np_slots` and will not be re-selected.
+mod normal;
+use normal::NormalAttackHand;
+
 #[cfg(test)]
 pub(crate) fn pick_by_priority(
     priority: &[AttackCard],
@@ -308,9 +315,12 @@ pub(crate) fn pick_by_priority(
         used_card_slots,
         used_np_slots,
         false,
+        CommandCodeMode::Strict,
+        &mut |_| {},
     )
 }
 
+#[cfg(test)]
 pub(crate) fn pick_by_priority_with_crit(
     priority: &[AttackCard],
     cards: &[CommandCardMatch],
@@ -320,65 +330,20 @@ pub(crate) fn pick_by_priority_with_crit(
     used_card_slots: &mut HashSet<u32>,
     used_np_slots: &mut HashSet<u32>,
     prefer_higher_critical_chance: bool,
+    code_mode: CommandCodeMode,
+    on_skip: &mut dyn FnMut(SkippedCode),
 ) -> Vec<Pick> {
-    let mut picks: Vec<Option<Pick>> = (0..3).map(|_| None).collect();
-    let mut inherited_fixed_card: Option<String> = None;
-
-    for (idx, entry) in priority.iter().take(3).enumerate() {
-        let card_str = entry.card.as_deref().or(inherited_fixed_card.as_deref());
-        if let Some(card_str) = card_str {
-            if let Some(pick) = pick_one_priority(
-                card_str,
-                cards,
-                nps,
-                party_ids,
-                party_supports,
-                used_card_slots,
-                used_np_slots,
-                prefer_higher_critical_chance,
-            ) {
-                picks[idx] = Some(pick);
-            }
-        }
-        if let Some(card) = entry.card.as_deref() {
-            if !priority_card_is_np(card) && parse_priority_card(card).is_some() {
-                inherited_fixed_card = Some(card.to_string());
-            }
-        }
-    }
-
-    for entry in priority.iter().skip(3) {
-        let Some(card_str) = entry.card.as_deref() else {
-            continue;
-        };
-        while let Some(slot_idx) = picks.iter().position(Option::is_none) {
-            let Some(pick) = pick_one_priority(
-                card_str,
-                cards,
-                nps,
-                party_ids,
-                party_supports,
-                used_card_slots,
-                used_np_slots,
-                prefer_higher_critical_chance,
-            ) else {
-                break;
-            };
-            picks[slot_idx] = Some(pick);
-            if priority_card_is_np(card_str) {
-                break;
-            }
-        }
-    }
-
-    let fixed_len = priority.len().min(3);
-    fill_empty_pick_slots(
-        &mut picks[..fixed_len],
+    NormalAttackHand {
         cards,
-        used_card_slots,
-        prefer_higher_critical_chance,
-    );
-    picks.into_iter().flatten().collect()
+        nps,
+        party_ids,
+        party_supports,
+        preferences: AttackPreferences {
+            prefer_crit: prefer_higher_critical_chance,
+            code_mode,
+        },
+    }
+    .priority_picks(priority, used_card_slots, used_np_slots, on_skip)
 }
 
 pub(crate) fn parse_priority_card(card_str: &str) -> Option<(usize, &str)> {
@@ -425,6 +390,32 @@ fn advanced_rule_requires_np_recognition(rule: &AdvancedRule) -> bool {
         })
 }
 
+pub(crate) fn rule_command_code_ids(rules: &[crate::GrandCardRuleConfig]) -> Vec<u32> {
+    rules.iter().flat_map(|rule| &rule.slots)
+        .filter(|slot| slot.kind != "np")
+        .filter_map(|slot| slot.command_code_id)
+        .collect()
+}
+
+pub(crate) fn turn_command_code_ids(turn: &BattleTurn) -> Vec<u32> {
+    match turn.attack_mode {
+        AttackMode::Critical => Vec::new(),
+        AttackMode::Advanced => rule_command_code_ids(&turn.advanced_card_strategy.custom_rules),
+        AttackMode::Normal => turn.attack_priority.iter()
+            .filter(|entry| attack_card_requires_command_card_recognition(entry))
+            .filter_map(|entry| entry.command_code_id)
+            .collect(),
+    }
+}
+
+pub(crate) fn command_code_read_warning(ids: &[u32], read: &crate::screen::CommandCardRead) -> Option<String> {
+    if let Some(error) = &read.command_code_error {
+        return Some(format!("纹章识别失败：{error}，按纹章行动设置继续"));
+    }
+    let missing: Vec<_> = ids.iter().filter(|id| !read.loaded_command_code_ids.contains(id)).collect();
+    (!missing.is_empty()).then(|| format!("纹章素材不可用 {missing:?}，按纹章行动设置继续"))
+}
+
 pub(crate) fn grand_card_strategy_for_attack<'a>(
     scene: &'a AdvancedBattleScene,
     prepared_turn_count: usize,
@@ -463,74 +454,6 @@ pub(crate) fn advanced_scene_requires_np_recognition(
         .flat_map(|rule| &rule.slots)
         .any(|slot| slot.kind == "np");
     main_output_is_np || grand_servants_configured || custom_rule_uses_np
-}
-
-pub(crate) fn pick_one_priority(
-    card_str: &str,
-    cards: &[CommandCardMatch],
-    nps: &[NoblePhantasmMatch],
-    party_ids: &[Option<u32>; 3],
-    party_supports: &[bool; 3],
-    used_card_slots: &mut HashSet<u32>,
-    used_np_slots: &mut HashSet<u32>,
-    prefer_higher_critical_chance: bool,
-) -> Option<Pick> {
-    let (field_pos, kind) = parse_priority_card(card_str)?;
-
-    if kind == "np" {
-        let np_slot = (field_pos - 1) as u32;
-        if used_np_slots.contains(&np_slot) {
-            return None;
-        }
-        let np = nps.iter().find(|n| n.slot == np_slot && n.ready)?;
-        used_np_slots.insert(np_slot);
-        return Some(Pick::Np {
-            slot: np_slot,
-            point: rect_center(&np.card_region),
-            from_priority: card_str.to_string(),
-        });
-    }
-
-    let wanted_id = party_ids[field_pos - 1]?;
-    let wanted_support = party_supports[field_pos - 1];
-    let wanted_suit = if kind == "all" {
-        None
-    } else {
-        Some(suit_code(kind)?)
-    };
-
-    let mut best: Option<&CommandCardMatch> = None;
-    for c in cards {
-        if c.is_stunned || used_card_slots.contains(&c.slot) {
-            continue;
-        }
-        if !party_slot_matches_card(c, wanted_id, wanted_support) {
-            continue;
-        }
-        if let Some(wanted_suit) = wanted_suit {
-            if c.suit.as_deref() != Some(wanted_suit) {
-                continue;
-            }
-        } else if c.suit.is_none() {
-            continue;
-        }
-        if best.is_none_or(|b| {
-            command_card_preference_order(c, cards, prefer_higher_critical_chance)
-                < command_card_preference_order(b, cards, prefer_higher_critical_chance)
-        }) {
-            best = Some(c);
-        }
-    }
-
-    let c = best?;
-    used_card_slots.insert(c.slot);
-    Some(Pick::Card {
-        slot: c.slot,
-        point: Point::new(c.x, c.y),
-        servant_id: c.servant_id,
-        suit: c.suit.clone(),
-        from_priority: Some(card_str.to_string()),
-    })
 }
 
 /// Return the card's virtual left-to-right order. When the preference is
@@ -615,6 +538,7 @@ pub(crate) fn fill_empty_pick_slots(
         let c = sorted[next_card_idx];
         used_card_slots.insert(c.slot);
         *pick = Some(Pick::Card {
+            code_match: None,
             slot: c.slot,
             point: Point::new(c.x, c.y),
             servant_id: c.servant_id,
@@ -650,6 +574,7 @@ pub(crate) fn fill_remaining(
         }
         used_card_slots.insert(c.slot);
         picks.push(Pick::Card {
+            code_match: None,
             slot: c.slot,
             point: Point::new(c.x, c.y),
             servant_id: c.servant_id,
@@ -696,6 +621,7 @@ pub(crate) fn replacement_command_card_picks_with_crit(
     candidates
         .into_iter()
         .map(|card| Pick::Card {
+            code_match: None,
             slot: card.slot,
             point: Point::new(card.x, card.y),
             servant_id: card.servant_id,
@@ -740,6 +666,8 @@ pub(crate) fn rect_center(r: &NormRect) -> Point {
 
 mod advanced_runtime;
 mod conditions;
+mod decision;
+use decision::{AttackPreferences, AttackRead, AttackRules};
 mod critical;
 mod noble_phantasm;
 mod runtime;

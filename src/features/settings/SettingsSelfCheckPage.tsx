@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Box, Button, Flex, Text } from "@radix-ui/themes";
+import { Box, Flex, Text } from "@radix-ui/themes";
+import { SettingsResourceAction } from "./SettingsResourceRow";
 import { invoke } from "../../tauri";
 import { SelfCheckContent } from "./SelfCheckDialog";
 import type { SelfCheckStatus } from "../../types/selfCheck";
@@ -41,15 +42,14 @@ export function SettingsSelfCheckPage({ active }: SettingsSelfCheckPageProps) {
             检查应用版本信息和资源包状态
           </Text>
         </Box>
-        <Button
-          type="button"
+        <SettingsResourceAction
           variant="soft"
           color="gray"
           onClick={runSelfCheck}
           disabled={loading}
         >
           重新自检
-        </Button>
+        </SettingsResourceAction>
       </Flex>
       <Box className="settings-section-panel">
         <Flex direction="column" gap="4">

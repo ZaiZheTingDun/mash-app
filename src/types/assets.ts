@@ -12,7 +12,7 @@ export interface AssetBundleStatus {
   targetVersion: number | null;
   updateAvailable: boolean;
   updateDownloadSize: number;
-  updatePlan: "none" | "base" | "patch" | string;
+  updatePlan: "none" | "pending" | "base" | "patch" | "force-base" | string;
   latestUrl: string;
   remoteManifestUrl: string | null;
   updateCheckError: string | null;
@@ -39,7 +39,7 @@ export interface AssetDownloadProgress {
 export interface AssetDownloadInstallResult {
   installed: boolean;
   installedVersion: number | null;
-  plan: "none" | "base" | "patch" | string;
+  plan: "none" | "base" | "patch" | "force-base" | string;
   servantFiles: number;
   craftEssenceFiles: number;
   installDir: string;

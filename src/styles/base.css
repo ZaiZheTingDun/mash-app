@@ -2,9 +2,9 @@
 
 :root {
   font-family: var(--mash-font-ui);
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 400;
+  font-size: var(--mash-font-size-16);
+  line-height: var(--mash-line-24);
+  font-weight: var(--mash-weight-regular);
   color: #0f0f0f;
   background-color: #f6f6f6;
   --fgo-bg-base: #f6f1e7;
@@ -64,12 +64,6 @@ body,
   padding: 0;
   height: 100vh;
   overflow: hidden;
-}
-
-.radix-themes:where([data-panel-background="translucent"]) .rt-BaseDialogContent {
-  background-color: var(--color-panel);
-  backdrop-filter: var(--backdrop-filter-panel);
-  -webkit-backdrop-filter: var(--backdrop-filter-panel);
 }
 
 .sr-only {

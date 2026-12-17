@@ -39,7 +39,7 @@ fn write_template_inventory() {
     let root = Path::new(&manifest).join("resources/servers");
     println!("cargo:rerun-if-changed=resources/servers");
     let mut keys = Vec::new();
-    for server in ["shared", "jp", "cn"] {
+    for server in ["shared", "jp", "cn", "tw"] {
         let templates = root.join(server).join("templates");
         collect(&templates, &templates, server, &mut keys);
     }

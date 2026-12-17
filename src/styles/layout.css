@@ -29,10 +29,10 @@
 }
 
 .main-content-inner {
-  padding: 16px;
+  padding: var(--mash-space-16);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--mash-space-8);
   flex: 1;
   min-height: 0;
 }
@@ -44,7 +44,7 @@
    column even when the page body is short. */
 .page-footer {
   margin-top: auto;
-  padding-top: 16px;
+  padding-top: var(--mash-space-16);
   width: 100%;
 }
 
@@ -52,7 +52,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: var(--mash-space-6);
 }
 
 .runtime-import-block {
@@ -62,7 +62,7 @@
 .runtime-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--mash-space-10);
 }
 
 .link-button {
@@ -83,14 +83,14 @@
 }
 
 .runtime-manual-upload {
-  font-size: 12px;
+  font-size: var(--mash-font-size-12);
 }
 
 .runtime-download-progress {
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--mash-space-4);
 }
 
 .runtime-progress-bar {
@@ -115,13 +115,13 @@
   justify-content: center;
   position: relative;
   z-index: 1;
-  padding: 24px;
+  padding: var(--mash-space-24);
   box-sizing: border-box;
 }
 
 .setup-panel {
   width: min(720px, 100%);
-  padding: 24px;
+  padding: var(--mash-space-24);
   border: 1px solid var(--fgo-surface-border);
   border-radius: var(--radius-3);
   background: var(--fgo-surface-strong);
@@ -130,27 +130,23 @@
 
 .setup-subtitle {
   display: block;
-  margin-top: 6px;
+  margin-top: var(--mash-space-6);
 }
 
 .setup-requirement {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 16px;
+  gap: var(--mash-space-10);
+  padding: var(--mash-space-16);
   border: 1px solid var(--gray-6);
   border-radius: var(--radius-3);
   background: color-mix(in srgb, var(--fgo-surface-strong) 72%, transparent);
 }
 
 .setup-requirement.ready {
-  border-color: var(--green-7);
+  border-color: var(--mash-color-setup-ready-border);
 }
 
 .setup-requirement.missing {
-  border-color: var(--amber-7);
-}
-
-.resource-panel-embedded {
-  max-width: 760px;
+  border-color: var(--mash-color-setup-missing-border);
 }

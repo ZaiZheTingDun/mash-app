@@ -1,13 +1,15 @@
+import { useDeviceConnection } from "../status/useDeviceConnection";
 import { useCallback, useEffect, useState } from "react";
 import {
   Box,
-  Button,
   Flex,
   Heading,
-  Select,
   Text,
   Tooltip,
 } from "@radix-ui/themes";
+import { FooterNote } from "../../components/common/FooterNote";
+import { SettingsResourceAction } from "./SettingsResourceRow";
+import { MashSelect } from "../../components/common/MashSelect";
 import { DiamondSwitch } from "../../components/common/DiamondSwitch";
 import { SettingsRow } from "./SettingsRow";
 import { TouchControlSetting } from "./TouchControlSetting";
@@ -20,8 +22,8 @@ import {
   type MysticCodeGender,
 } from "../../types/appUiSettings";
 import type { RecognitionSettings } from "../../types/recognition";
-import { featureToggles } from "../../featureToggles";
 import { isAppColorTheme, type AppColorTheme } from "../../types/theme";
+import { FontScaleSetting } from "./FontScaleSetting";
 import { normalizeRecognitionSettings } from "./recognitionSettingsModel";
 
 export function SettingsBasicPage({
@@ -45,6 +47,7 @@ export function SettingsBasicPage({
   onColorThemeReload?: () => Promise<void>;
   onColorThemeChange?: (value: AppColorTheme) => Promise<void>;
 }) {
+  const { connection } = useDeviceConnection();
   const [skillEditorLayout, setSkillEditorLayout] = useState<SkillEditorLayout>("guided");
   const [battleStartPanel, setBattleStartPanel] = useState<BattleStartPanel>(
     DEFAULT_BATTLE_START_PANEL
@@ -227,72 +230,62 @@ export function SettingsBasicPage({
         <section className="settings-basic-group" aria-label="外观">
           <Heading as="h3" size="3" className="settings-basic-group-title">外观</Heading>
           <SettingsRow label="主题" description="选择界面主题颜色"
-            help={colorThemeError && <Text size="1" color="red" role="alert">{colorThemeError}</Text>}>
-            <Select.Root value={colorTheme ?? ""}
+            help={colorThemeError && (
+              <Flex align="center" gap="2" wrap="wrap">
+                <Text size="1" color="red" role="alert">{colorThemeError}</Text>
+                {onColorThemeReload && (
+                  <SettingsResourceAction onClick={() => void onColorThemeReload()}>重试</SettingsResourceAction>
+                )}
+              </Flex>
+            )}>
+            <MashSelect label="主题" placeholder={colorThemeError ? "读取失败" : "正在读取…"} value={colorTheme ?? ""}
               onValueChange={(value) => void saveColorTheme(value)}
               disabled={savingColorTheme || !colorTheme || !onColorThemeChange}>
-              <Select.Trigger aria-label="主题" className="recognition-mode-select"
-                placeholder={colorThemeError ? "读取失败" : "正在读取…"} />
-              <Select.Content position="popper" className="settings-select-menu">
-                <Select.Item value="blue">蓝色</Select.Item>
-                <Select.Item value="violet">紫色</Select.Item>
-                <Select.Item value="gold">香槟金</Select.Item>
-              </Select.Content>
-            </Select.Root>
-            {colorThemeError && onColorThemeReload && (
-              <Button size="1" variant="ghost" onClick={() => void onColorThemeReload()}>重试</Button>
-            )}
+              <MashSelect.Item value="blue">蓝色</MashSelect.Item>
+              <MashSelect.Item value="violet">紫色</MashSelect.Item>
+              <MashSelect.Item value="gold">香槟金</MashSelect.Item>
+            </MashSelect>
           </SettingsRow>
+          <FontScaleSetting />
           <SettingsRow label="技能设置" description="可切换经典模式或简易模式（Chaldea 模式）">
-            <Select.Root value={skillEditorLayout} onValueChange={value => void saveSkillEditorLayout(value as SkillEditorLayout)} disabled={saving}>
-              <Select.Trigger aria-label="技能设置" className="recognition-mode-select" />
-              <Select.Content position="popper" className="settings-select-menu">
-                <Select.Item value="guided">经典模式</Select.Item>
-                <Select.Item value="simple">简易模式（Chaldea 模式）</Select.Item>
-              </Select.Content>
-            </Select.Root>
+            <MashSelect label="技能设置" value={skillEditorLayout} onValueChange={value => void saveSkillEditorLayout(value as SkillEditorLayout)} disabled={saving}>
+              <MashSelect.Item value="guided">经典模式</MashSelect.Item>
+              <MashSelect.Item value="simple">简易模式（Chaldea 模式）</MashSelect.Item>
+            </MashSelect>
           </SettingsRow>
           <SettingsRow label="御主性别" description="仅影响 Mash 中的御主显示">
-            <Select.Root value={mysticCodeGender ?? "female"}
+            <MashSelect label="御主性别" value={mysticCodeGender ?? "female"}
               onValueChange={(value) => void saveMysticCodeGender(value as MysticCodeGender)} disabled={saving || savingGender}>
-              <Select.Trigger aria-label="御主性别" className="recognition-mode-select" />
-              <Select.Content position="popper" className="settings-select-menu">
-                <Select.Item value="female">女</Select.Item>
-                <Select.Item value="male">男</Select.Item>
-              </Select.Content>
-            </Select.Root>
+              <MashSelect.Item value="female">女</MashSelect.Item>
+              <MashSelect.Item value="male">男</MashSelect.Item>
+            </MashSelect>
           </SettingsRow>
         </section>
         <section className="settings-basic-group" aria-label="运行">
           <Heading as="h3" size="3" className="settings-basic-group-title">运行</Heading>
-          <TouchControlSetting active={active} />
+          {connection?.capabilities.touchSettings && <TouchControlSetting active={active} />}
           <SettingsRow label="自动展开" description="控制开始战斗后自动展开面板">
-            <Select.Root value={battleStartPanel}
+            <MashSelect label="自动展开" value={battleStartPanel}
               onValueChange={(value) => void saveBattleStartPanel(value as BattleStartPanel)} disabled={saving}>
-              <Select.Trigger aria-label="自动展开" className="recognition-mode-select" />
-              <Select.Content position="popper" className="settings-select-menu">
-                <Select.Item value="operationLog">操作日志</Select.Item>
-                <Select.Item value="runStatus">运行状态</Select.Item>
-                <Select.Item value="none">不弹出</Select.Item>
-              </Select.Content>
-            </Select.Root>
+              <MashSelect.Item value="operationLog">操作日志</MashSelect.Item>
+              <MashSelect.Item value="runStatus">运行状态</MashSelect.Item>
+              <MashSelect.Item value="none">不弹出</MashSelect.Item>
+            </MashSelect>
           </SettingsRow>
           <SettingsRow label="额外职阶筛选" description={<><strong>此为国服特有功能</strong>，助战为额外职阶时，可长按并选择具体职阶</>}>
             <DiamondSwitch checked={enableExtraClassFilter} onCheckedChange={(value) => void saveEnableExtraClassFilter(value)}
               disabled={saving} aria-label="额外职阶筛选" />
           </SettingsRow>
-          {featureToggles.autoFriendRequest && (
-            <SettingsRow label="自动申请好友" description="结算页的申请好友按钮处于激活状态时自动申请好友">
-              <DiamondSwitch checked={autoFriendRequest} onCheckedChange={(value) => void saveAutoFriendRequest(value)}
-                disabled={saving} aria-label="自动申请好友" />
-            </SettingsRow>
-          )}
+          <SettingsRow label="自动申请好友" description="结算页的申请好友按钮处于激活状态时自动申请好友">
+            <DiamondSwitch checked={autoFriendRequest} onCheckedChange={(value) => void saveAutoFriendRequest(value)}
+              disabled={saving} aria-label="自动申请好友" />
+          </SettingsRow>
         </section>
         <section className="settings-basic-group" aria-label="牵绊">
           <Heading as="h3" size="3" className="settings-basic-group-title">牵绊</Heading>
           <SettingsRow label="自动截图" description="牵绊升级后自动截图并保存">
-            <Button size="1" variant="ghost" className="settings-folder-action"
-              onClick={() => void openBondLevelUpScreenshotFolder()} disabled={saving}>打开截图文件夹 <span aria-hidden="true">↗</span></Button>
+            <SettingsResourceAction
+              onClick={() => void openBondLevelUpScreenshotFolder()} disabled={saving}>打开截图文件夹 <span aria-hidden="true">↗</span></SettingsResourceAction>
             <DiamondSwitch checked={autoCaptureBondLevelUp} disabled={saving} aria-label="自动截图"
               onCheckedChange={(value) => void saveBondStopSetting("set_auto_capture_bond_level_up", value)} />
           </SettingsRow>
@@ -314,19 +307,13 @@ export function SettingsBasicPage({
         </section>
         <Flex align="center" gap="2">
           {saving && (
-            <Text size="1" color="gray">
-              保存中…
-            </Text>
+            <FooterNote role="status">保存中…</FooterNote>
           )}
           {savedMessage && !saving && (
-            <Text size="1" color="green">
-              {savedMessage}
-            </Text>
+            <FooterNote role="status">{savedMessage}</FooterNote>
           )}
           {error && !saving && (
-            <Text size="1" color="red">
-              {error}
-            </Text>
+            <FooterNote role="alert">{error}</FooterNote>
           )}
         </Flex>
 

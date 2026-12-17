@@ -106,7 +106,7 @@ pub(crate) fn support_level_wait_diagnostic(
 }
 
 pub(crate) fn support_level_filtering_enabled(server: Server) -> bool {
-    matches!(server, Server::Jp | Server::Cn)
+    Server::ALL.contains(&server)
 }
 
 pub(crate) fn support_score_filter_mismatch(
@@ -299,4 +299,24 @@ pub(crate) fn support_found_debug_detail(name: &str, row: &SupportRowMatch) -> S
         row.np_score,
         support_skill_diag_message(row),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::support_first_level_mismatch;
+
+    #[test]
+    fn support_skill_minimum_accepts_exact_levels_and_rejects_missing_or_lower() {
+        let levels = [Some(6), Some(10), Some(10)];
+        assert_eq!(support_first_level_mismatch(&levels, &levels), None);
+        let higher = [Some(7), Some(10), Some(10)];
+        assert_eq!(
+            support_first_level_mismatch(&levels, &higher),
+            Some((0, Some(6), 7))
+        );
+        assert_eq!(
+            support_first_level_mismatch(&[None], &levels),
+            Some((0, None, 6))
+        );
+    }
 }

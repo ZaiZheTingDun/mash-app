@@ -3,7 +3,7 @@
 .advanced-strategy-editor {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--mash-space-12);
 }
 
 .advanced-strategy-section {
@@ -11,20 +11,20 @@
 }
 
 .advanced-phase {
-  padding-right: 14px;
+  padding-right: var(--mash-space-14);
 }
 
 .advanced-rule-add {
   min-height: 64px;
-  padding: 4px 0;
+  padding: var(--mash-space-4) 0;
 }
 
 .advanced-rule-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px 44px 12px 12px;
+  gap: var(--mash-space-12);
+  padding: var(--mash-space-12) 44px var(--mash-space-12) var(--mash-space-12);
   border: 1px solid var(--gray-6);
   border-radius: var(--radius-3);
   background: color-mix(in srgb, var(--fgo-surface-strong) 82%, transparent);
@@ -68,7 +68,7 @@
 .advanced-condition-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--mash-space-8);
 }
 
 .advanced-turn-controls {
@@ -80,7 +80,7 @@
   min-height: 54px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--mash-space-10);
   flex-wrap: wrap;
 }
 
@@ -88,7 +88,7 @@
 .advanced-grand-order-note {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--mash-space-12);
   flex-wrap: wrap;
 }
 
@@ -108,11 +108,11 @@
   color: var(--gray-12);
   width: 100%;
   min-height: 58px;
-  padding: 0 18px;
+  padding: 0 var(--mash-space-18);
   display: grid;
   grid-template-columns: 24px max-content minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
+  gap: var(--mash-space-10);
   text-align: left;
   cursor: pointer;
   font: inherit;
@@ -125,14 +125,14 @@
 }
 
 .grand-strategy-title {
-  font-size: 16px;
-  font-weight: 700;
+  font-size: var(--mash-font-size-16);
+  font-weight: var(--mash-weight-bold);
 }
 
 .grand-strategy-current {
   min-width: 0;
   color: var(--gray-11);
-  font-size: 13px;
+  font-size: var(--mash-text-body-size);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -140,16 +140,16 @@
 
 .grand-strategy-body {
   border-top: 1px solid var(--gray-6);
-  padding: 12px 14px 14px;
+  padding: var(--mash-space-12) var(--mash-space-14) var(--mash-space-14);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--mash-space-10);
 }
 
 .grand-strategy-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--mash-space-8);
 }
 
 .grand-strategy-item {
@@ -157,8 +157,8 @@
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
+  gap: var(--mash-space-10);
+  padding: var(--mash-space-6) var(--mash-space-8);
   border: 1px solid var(--gray-6);
   border-radius: var(--radius-2);
   background: var(--gray-1);
@@ -166,8 +166,8 @@
 
 .grand-strategy-rank {
   color: var(--gray-10);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--mash-font-size-12);
+  font-weight: var(--mash-weight-bold);
   text-align: center;
 }
 
@@ -177,7 +177,7 @@
 
 .grand-strategy-actions {
   display: inline-flex;
-  gap: 4px;
+  gap: var(--mash-space-4);
   flex-wrap: wrap;
   justify-content: flex-end;
 }
@@ -186,7 +186,7 @@
   appearance: none;
   min-width: 30px;
   height: 30px;
-  padding: 0 8px;
+  padding: 0 var(--mash-space-8);
   border: 1px solid var(--gray-7);
   border-radius: var(--radius-2);
   background: var(--gray-2);
@@ -204,7 +204,7 @@
 .grand-rule-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--mash-space-8);
   width: fit-content;
 }
 
@@ -216,7 +216,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--mash-space-2);
 }
 
 .grand-rule-summary {
@@ -229,15 +229,15 @@
 .grand-strategy-built-in {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-top: 8px;
+  gap: var(--mash-space-8);
+  padding-top: var(--mash-space-8);
   border-top: 1px solid var(--gray-6);
 }
 
 .grand-rule-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--mash-space-8);
 }
 
 .grand-rule-row {
@@ -245,8 +245,8 @@
   display: grid;
   grid-template-columns: 22px auto minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
-  padding: 8px 10px;
+  gap: var(--mash-space-12);
+  padding: var(--mash-space-8) var(--mash-space-10);
   border: 1px solid var(--gray-6);
   border-radius: var(--radius-3);
   background: var(--gray-1);
@@ -262,7 +262,7 @@
 .grand-rule-cards {
   display: grid;
   grid-template-columns: repeat(3, 70px);
-  gap: 10px;
+  gap: var(--mash-space-10);
   align-items: center;
 }
 
@@ -285,8 +285,8 @@
   grid-template-rows: 1fr auto;
   justify-items: center;
   align-items: center;
-  gap: 4px;
-  padding: 6px;
+  gap: var(--mash-space-4);
+  padding: var(--mash-space-6);
   cursor: pointer;
 }
 
@@ -303,8 +303,8 @@
   display: inline-grid;
   place-items: center;
   color: var(--gray-10);
-  font-size: 20px;
-  line-height: 1;
+  font-size: var(--mash-font-size-20);
+  line-height: var(--mash-leading-single);
 }
 
 .grand-rule-card-grand {
@@ -324,11 +324,11 @@
   width: 100%;
   display: flex;
   justify-content: center;
-  gap: 4px;
+  gap: var(--mash-space-4);
   color: var(--gray-12);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
+  font-size: var(--mash-text-meta-size);
+  font-weight: var(--mash-weight-bold);
+  line-height: var(--mash-leading-single);
 }
 
 .grand-rule-card-meta.warning {
@@ -343,17 +343,17 @@
 .grand-rule-editor {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: var(--mash-space-22);
 }
 
 .grand-rule-editor-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--mash-space-10);
 }
 
 .grand-rule-section-heading {
-  padding-left: 14px;
+  padding-left: var(--mash-space-14);
   gap: 0;
 }
 
@@ -363,22 +363,22 @@
 }
 
 .grand-rule-section-heading .rt-Text {
-  font-size: 16px;
-  line-height: 1.2;
+  font-size: var(--mash-font-size-16);
+  line-height: var(--mash-leading-tight);
 }
 
 .grand-rule-editor-servants {
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: 14px;
+  gap: var(--mash-space-14);
   flex-wrap: wrap;
 }
 
 .grand-rule-editor-servant-cell {
   display: inline-flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--mash-space-14);
 }
 
 .grand-rule-editor-grand-option {
@@ -393,8 +393,8 @@
   display: inline-grid;
   place-items: center;
   font: inherit;
-  font-size: 13px;
-  font-weight: 800;
+  font-size: var(--mash-font-size-13);
+  font-weight: var(--mash-weight-extrabold);
   transition: background 0.12s, border-color 0.12s, box-shadow 0.12s;
 }
 
@@ -415,25 +415,25 @@
 
 .option-card-radio-item.grand-rule-kind-card {
   min-height: 42px;
-  padding: 10px 12px;
+  padding: var(--mash-space-10) var(--mash-space-12);
   grid-template-columns: auto 1fr;
-  gap: 8px;
+  gap: var(--mash-space-8);
 }
 
 .option-card-radio-group.grand-rule-color-cards {
   justify-content: center;
-  gap: 14px;
+  gap: var(--mash-space-14);
 }
 
 .option-card-radio-item.grand-rule-color-card {
   min-height: 56px;
-  padding: 10px 14px;
+  padding: var(--mash-space-10) var(--mash-space-14);
   grid-template-columns: auto auto minmax(0, 1fr);
-  gap: 10px;
+  gap: var(--mash-space-10);
 }
 
 .option-card-radio-item.grand-rule-color-card.any {
-  padding: 10px 14px;
+  padding: var(--mash-space-10) var(--mash-space-14);
 }
 
 .option-card-radio-item.grand-rule-color-card .option-card-radio-control {
@@ -449,7 +449,7 @@
 .grand-rule-color-wheel {
   width: 30px;
   height: 30px;
-  border-radius: 999px;
+  border-radius: var(--mash-radius-full);
   display: inline-block;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 0 10px rgba(0, 0, 0, 0.14);
 }
@@ -493,7 +493,7 @@
 }
 
 .advanced-condition-group {
-  padding: 10px;
+  padding: var(--mash-space-10);
   border: 1px solid var(--gray-5);
   border-radius: var(--radius-2);
   background: var(--gray-1);
@@ -518,7 +518,7 @@
 .advanced-main-output-grid {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--mash-space-8);
   flex-wrap: wrap;
 }
 
@@ -539,7 +539,7 @@
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--mash-space-12);
   padding: 0;
   text-align: left;
 }
@@ -550,7 +550,7 @@
   border-radius: var(--radius-2);
   background: var(--gray-1);
   color: var(--gray-12);
-  padding: 0 8px;
+  padding: 0 var(--mash-space-8);
 }
 
 .advanced-card-editor {
@@ -563,16 +563,16 @@
   position: relative;
   width: 82px;
   height: 122px;
-  padding: 10px 7px 9px;
+  padding: var(--mash-space-10) var(--mash-space-7) var(--mash-space-9);
   border: 1px solid var(--gray-10);
-  border-radius: 6px;
+  border-radius: var(--mash-radius-6);
   background: transparent;
   color: var(--gray-12);
   cursor: pointer;
   display: grid;
   place-items: start center;
-  gap: 8px;
-  font-weight: 700;
+  gap: var(--mash-space-8);
+  font-weight: var(--mash-weight-bold);
   overflow: hidden;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gray-12) 12%, transparent);
 }
@@ -600,12 +600,12 @@
   width: 42px;
   height: 42px;
   border: 1px solid color-mix(in srgb, var(--gray-12) 72%, transparent);
-  border-radius: 4px;
+  border-radius: var(--mash-radius-4);
   background: color-mix(in srgb, var(--gray-1) 62%, transparent);
   display: inline-grid;
   place-items: center;
   overflow: hidden;
-  font-size: 11px;
+  font-size: var(--mash-font-size-11);
 }
 
 .advanced-command-card-face img {
@@ -618,8 +618,8 @@
 .advanced-card-editor label {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 12px;
+  gap: var(--mash-space-5);
+  font-size: var(--mash-text-label-size);
   color: var(--gray-11);
 }
 
@@ -635,27 +635,27 @@
   background: var(--fgo-surface);
   border: 1px solid var(--gray-6);
   border-radius: var(--radius-3);
-  padding: 20px;
+  padding: var(--mash-space-20);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--mash-space-12);
 }
 
 .scene-header {
-  padding-bottom: 8px;
+  padding-bottom: var(--mash-space-8);
 }
 
 .scene-action-btn {
   appearance: none;
   border: none;
   font: inherit;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--mash-text-body-size);
+  font-weight: var(--mash-text-body-strong-weight);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 14px;
+  gap: var(--mash-space-6);
+  padding: var(--mash-space-6) var(--mash-space-14);
   border-radius: var(--radius-2);
   color: #fff;
   transition: opacity 0.15s;
@@ -686,7 +686,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 6px;
+  padding: var(--mash-space-6);
   border-radius: var(--radius-2);
   transition: background 0.15s;
 }
@@ -701,14 +701,14 @@
 .scene-actions {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--mash-space-8);
 }
 
 .action-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
+  gap: var(--mash-space-8);
+  padding: var(--mash-space-10) var(--mash-space-14);
   border-radius: var(--radius-2);
 }
 
@@ -733,8 +733,8 @@
 .action-select {
   appearance: none;
   font: inherit;
-  font-size: 13px;
-  padding: 6px 28px 6px 10px;
+  font-size: var(--mash-text-body-size);
+  padding: var(--mash-space-6) var(--mash-space-28) var(--mash-space-6) var(--mash-space-10);
   border: 1px solid var(--gray-7);
   border-radius: var(--radius-2);
   background: var(--gray-1);
@@ -762,7 +762,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 4px;
+  padding: var(--mash-space-4);
   border-radius: var(--radius-1);
   flex-shrink: 0;
   transition: color 0.15s;
@@ -782,21 +782,21 @@
 .attack-priority-section {
   background: rgba(239, 68, 68, 0.06);
   border-radius: var(--radius-2);
-  padding: 12px 14px;
+  padding: var(--mash-space-12) var(--mash-space-14);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--mash-space-8);
 }
 
 .attack-priority-header {
-  padding-bottom: 4px;
+  padding-bottom: var(--mash-space-4);
 }
 
 .attack-priority-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 0;
+  gap: var(--mash-space-8);
+  padding: var(--mash-space-6) 0;
 }
 
 .drag-handle {
@@ -804,7 +804,7 @@
   align-items: center;
   color: var(--gray-8);
   cursor: grab;
-  padding: 2px;
+  padding: var(--mash-space-2);
   flex-shrink: 0;
 }
 
@@ -821,13 +821,13 @@
   border: 1px dashed var(--gray-7);
   background: none;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--mash-font-size-12);
   color: var(--gray-11);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
+  gap: var(--mash-space-4);
+  padding: var(--mash-space-4) var(--mash-space-10);
   border-radius: var(--radius-2);
   transition: all 0.15s;
 }
@@ -844,12 +844,12 @@
   appearance: none;
   border: none;
   font: inherit;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: var(--mash-font-size-16);
+  font-weight: var(--mash-weight-semibold);
   color: #fff;
   background: #22c55e;
   cursor: pointer;
-  padding: 14px;
+  padding: var(--mash-space-14);
   border-radius: var(--radius-3);
   width: 100%;
   text-align: center;

@@ -139,6 +139,7 @@ pub(crate) fn choose_critical_picks(
         let picks = actionable
             .into_iter()
             .map(|card| Pick::Card {
+                code_match: None,
                 slot: card.slot,
                 point: Point::new(card.x, card.y),
                 servant_id: card.servant_id,
@@ -303,6 +304,7 @@ pub(crate) fn choose_critical_picks(
         .cards
         .into_iter()
         .map(|card| Pick::Card {
+            code_match: None,
             slot: card.slot,
             point: Point::new(card.x, card.y),
             servant_id: card.servant_id,

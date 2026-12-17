@@ -4,6 +4,7 @@ import { PageHeader } from "../../components/common/PageHeader";
 import { invoke } from "../../tauri";
 import { featureToggles } from "../../featureToggles";
 import type { BattleStartPanel, MysticCodeGender, SkillEditorLayout } from "../../types/appUiSettings";
+import type { Server } from "../../types/server";
 import type { Project } from "../../types/project";
 import type { AppColorTheme } from "../../types/theme";
 import { SettingsDataManagementPage } from "./SettingsDataManagementPage";
@@ -14,6 +15,7 @@ import { SettingsResourcesPage } from "./SettingsResourcesPage";
 import { SettingsSelfCheckPage } from "./SettingsSelfCheckPage";
 import { SettingsDebugPage } from "./SettingsDebugPage";
 import { SettingsMcpPage } from "./SettingsMcpPage";
+import { SettingsStoragePage } from "./SettingsStoragePage";
 import { SettingsProfilesPage } from "./SettingsProfilesPage";
 
 export type SettingsSection =
@@ -21,6 +23,7 @@ export type SettingsSection =
   | "advanced"
   | "selfCheck"
   | "resources"
+  | "storage"
   | "dataManagement"
   | "profiles"
   | "recognition"
@@ -29,6 +32,7 @@ export type SettingsSection =
 
 interface SettingsPageProps {
   open: boolean;
+  server?: Server | null;
   section: SettingsSection;
   onOpenChange: (open: boolean) => void;
   onSectionChange: (section: SettingsSection) => void;
@@ -46,7 +50,7 @@ interface SettingsPageProps {
 
 type SettingsRenderProps = Pick<
   SettingsPageProps,
-  "onProjectsImported" | "onSkillEditorLayoutChange" | "onBattleStartPanelChange" | "mysticCodeGender" | "onMysticCodeGenderChange" | "colorTheme" | "onColorThemeChange" | "colorThemeError" | "onColorThemeReload"
+  "server" | "onProjectsImported" | "onSkillEditorLayoutChange" | "onBattleStartPanelChange" | "mysticCodeGender" | "onMysticCodeGenderChange" | "colorTheme" | "onColorThemeChange" | "colorThemeError" | "onColorThemeReload"
 > & {
   onResourcesExitBlockedChange: (blocked: boolean) => void;
 };
@@ -99,7 +103,7 @@ const navItems: Array<{
     group: "application",
     section: "profiles",
     label: "账号管理",
-    render: () => <SettingsProfilesPage />,
+    render: (_active, props) => <SettingsProfilesPage server={props.server} />,
   },
   {
     group: "application",
@@ -123,6 +127,12 @@ const navItems: Array<{
   },
   {
     group: "application",
+    section: "storage",
+    label: "存储管理",
+    render: () => <SettingsStoragePage />,
+  },
+  {
+    group: "application",
     section: "selfCheck",
     label: "软件自检",
     render: (active) => <SettingsSelfCheckPage active={active} />,
@@ -139,7 +149,7 @@ export function SettingsPage({
   onOpenChange,
   onSectionChange,
   onNavigationLockChange,
-  onProjectsImported,
+  server, onProjectsImported,
   onBattleStartPanelChange,
   onSkillEditorLayoutChange,
   mysticCodeGender,
@@ -226,7 +236,7 @@ export function SettingsPage({
           role="region" aria-label={`${activeItem.label}内容`}>
           <Box className="settings-page-body">
             {activeItem.render(open, {
-              onProjectsImported, onBattleStartPanelChange, onSkillEditorLayoutChange, mysticCodeGender,
+              server, onProjectsImported, onBattleStartPanelChange, onSkillEditorLayoutChange, mysticCodeGender,
               colorTheme, onColorThemeChange,
               colorThemeError, onColorThemeReload,
               onMysticCodeGenderChange, onResourcesExitBlockedChange: handleResourcesExitBlockedChange,

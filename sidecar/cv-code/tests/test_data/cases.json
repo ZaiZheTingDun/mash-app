@@ -1,25 +1,25 @@
 {
   "detect": [
     {
-      "image": "screenshots/team_confirm.png",
+      "image": "screenshots/team/confirm.png",
       "expectedScreen": "TeamConfirm"
     },
     {
-      "image": "screenshots/team_change.png",
+      "image": "screenshots/team/change.png",
       "expectedScreen": "TeamChange"
     },
     {
-      "image": "screenshots/servant_select.png",
+      "image": "screenshots/enhancement/servant/select.png",
       "expectedScreen": "ServantSelect"
     },
     {
-      "image": "screenshots/support_select.png",
+      "image": "screenshots/support/jp_select.png",
       "expectedScreen": "SupportSelect"
     }
   ],
   "findElement": [
     {
-      "image": "screenshots/team_confirm.png",
+      "image": "screenshots/team/confirm.png",
       "templateKey": "button_mission_start",
       "region": {
         "x": 0.818,
@@ -31,7 +31,7 @@
       "expectedFound": true
     },
     {
-      "image": "screenshots/team_change.png",
+      "image": "screenshots/team/change.png",
       "templateKey": "button_confirm",
       "region": {
         "x": 0.828,
@@ -43,7 +43,7 @@
       "expectedFound": true
     },
     {
-      "image": "screenshots/team_change.png",
+      "image": "screenshots/team/change.png",
       "templateKey": "button_close",
       "region": {
         "x": 0.0,
@@ -55,7 +55,7 @@
       "expectedFound": true
     },
     {
-      "image": "screenshots/team_change.png",
+      "image": "screenshots/team/change.png",
       "templateKey": "button_mission_start",
       "region": {
         "x": 0.818,

@@ -33,12 +33,18 @@ export function OptionCardRadioGroup({
   className,
   onValueChange,
 }: OptionCardRadioGroupProps) {
+  function select(next: string) {
+    if (disabled || next === value) return;
+    options.find((option) => option.value === next)?.onSelect?.();
+    onValueChange(next);
+  }
+
   return (
     <RadioGroup.Root
       value={value}
       className={`option-card-radio-group${indicator === "diamond" ? " mash-diamond-options" : ""}${className ? ` ${className}` : ""}`}
       disabled={disabled}
-      onValueChange={onValueChange}
+      onValueChange={select}
     >
       {options.map((option) => {
         const selected = value === option.value;
@@ -49,14 +55,11 @@ export function OptionCardRadioGroup({
             aria-pressed={selected}
             className={`option-card-radio-item${selected ? " is-selected" : ""}${option.className ? ` ${option.className}` : ""}`}
             style={option.style}
-            onClick={() => {
-              if (disabled) return;
-              option.onSelect?.();
-              onValueChange(option.value);
-            }}
+            onClick={() => select(option.value)}
           >
             <RadioGroup.Item
               value={option.value}
+              onClick={(event) => event.stopPropagation()}
               className="option-card-radio-control"
               aria-label={option.ariaLabel ?? (typeof option.title === "string" ? option.title : undefined)}
             />

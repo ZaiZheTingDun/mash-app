@@ -139,7 +139,7 @@ pub(crate) fn scan_self_check_asset_group(dir: &Path) -> SelfCheckAssetGroup {
 pub(crate) fn self_check_status_for_app(app: &tauri::AppHandle) -> Result<SelfCheckStatus, String> {
     let runtime = runtime_status_for_app(app)?;
     let assets = asset_bundle_status_for_app(app)?;
-    let assets_root = app_assets_dir(app);
+    let assets_root = app_assets_dir(app)?;
     Ok(SelfCheckStatus {
         app_version: app.package_info().version.to_string(),
         cv_runtime_version: runtime
@@ -150,7 +150,7 @@ pub(crate) fn self_check_status_for_app(app: &tauri::AppHandle) -> Result<SelfCh
         app_assets_version: assets.app_assets_version,
         servants: scan_self_check_asset_group(&assets_root.join("servants")),
         ces: scan_self_check_asset_group(&assets_root.join("ces")),
-        templates: [Server::Jp, Server::Cn]
+        templates: Server::ALL
             .into_iter()
             .map(|server| {
                 templates::check_templates(
@@ -168,7 +168,7 @@ pub(crate) fn asset_bundle_status_for_app(
     app: &tauri::AppHandle,
 ) -> Result<AssetBundleStatus, String> {
     let app_manifest = assets_app_manifest(app)?;
-    let assets_root = app_assets_dir(app);
+    let assets_root = app_assets_dir(app)?;
     Ok(asset_bundle_status_from_root(&assets_root, &app_manifest))
 }
 
@@ -182,8 +182,12 @@ pub(crate) fn asset_bundle_status_from_root(
     let craft_essence_files = count_files_recursive(&craft_essences).unwrap_or(0);
     let imported_servants = servant_files > 0;
     let imported_craft_essences = craft_essence_files > 0;
-    let current_version =
-        local_asset_version(assets_root, imported_servants, imported_craft_essences);
+    let incomplete = transaction::incomplete(assets_root);
+    let current_version = if incomplete {
+        None
+    } else {
+        local_asset_version(assets_root, imported_servants, imported_craft_essences)
+    };
     let version_installed =
         current_version.is_some_and(|version| version >= app_manifest.assets_version);
     let update_available =
@@ -202,10 +206,17 @@ pub(crate) fn asset_bundle_status_from_root(
         target_version: update_available.then_some(app_manifest.assets_version),
         update_available,
         update_download_size: 0,
-        update_plan: if update_available { "pending" } else { "none" }.to_string(),
+        update_plan: if incomplete {
+            FORCE_BASE_PLAN
+        } else if update_available {
+            "pending"
+        } else {
+            "none"
+        }
+        .to_string(),
         latest_url: app_manifest.latest_url.clone(),
         remote_manifest_url: None,
-        update_check_error: None,
+        update_check_error: incomplete.then(|| "素材恢复未完成，请重新安装完整素材包".to_string()),
     }
 }
 

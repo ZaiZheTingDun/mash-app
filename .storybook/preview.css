@@ -1,0 +1,22 @@
+.app-root.mash-preview {
+  box-sizing: border-box;
+  overflow: auto;
+  padding: clamp(16px, 4vw, 48px);
+  color: var(--mash-color-text-primary);
+}
+
+.mash-preview-content {
+  max-width: 960px;
+  margin-inline: auto;
+}
+
+/* The isolated card panel has no sidebar or divider. */
+.mash-preview .command-preview {
+  display: block;
+  max-width: 732px;
+  margin-inline: auto;
+}
+
+.mash-preview .command-preview::before {
+  content: none;
+}

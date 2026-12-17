@@ -60,7 +60,7 @@ fn assert_unchanged(root: &Path) {
 }
 
 #[test]
-fn v22_is_ready_and_can_import_regional_command_code_assets() {
+fn v22_can_import_regional_command_code_assets_as_an_intermediate_update() {
     use crate::commands::catalog::{load_command_codes, CommandCodeCatalog};
     use crate::Server;
 
@@ -69,7 +69,7 @@ fn v22_is_ready_and_can_import_regional_command_code_assets() {
     installed(&root);
     write_asset_version(&root, 22).unwrap();
     let app_manifest = parse_assets_app_manifest(ASSETS_MANIFEST_JSON).unwrap();
-    assert!(asset_bundle_status_from_root(&root, &app_manifest).installed);
+    assert!(asset_bundle_status_from_root(&root, &app_manifest).update_available);
     let mut trusted = app_manifest.manual_import;
     let official = trusted
         .patches

@@ -552,6 +552,7 @@ pub(crate) struct CommandCardRead {
     pub(crate) cards: Vec<CommandCardMatch>,
     #[serde(default)]
     pub(crate) loaded_command_code_ids: Vec<u32>,
+    pub(crate) command_code_error: Option<String>,
 }
 
 /// Result of NP-readiness detection for a single Noble Phantasm card slot.
@@ -862,6 +863,7 @@ pub enum Screen {
     InterludeCompletion,
     TeamConfirm,
     TeamChange,
+    OwnedGrandCePopup,
     SupportSelect,
     ServantSelect,
     Battle,
@@ -886,6 +888,7 @@ pub(super) const BATTLE_DETECTION_SCREENS: &[&str] = &[
     "RankUpQuest",
     "TeamConfirm",
     "TeamChange",
+    "OwnedGrandCePopup",
     "SupportSelect",
     "ServantSelect",
     "Battle",
@@ -912,6 +915,7 @@ impl std::fmt::Display for Screen {
             Self::InterludeCompletion => write!(f, "InterludeCompletion"),
             Self::TeamConfirm => write!(f, "TeamConfirm"),
             Self::TeamChange => write!(f, "TeamChange"),
+            Self::OwnedGrandCePopup => write!(f, "OwnedGrandCePopup"),
             Self::SupportSelect => write!(f, "SupportSelect"),
             Self::ServantSelect => write!(f, "ServantSelect"),
             Self::Battle => write!(f, "Battle"),
@@ -939,6 +943,7 @@ impl FromStr for Screen {
             "InterludeCompletion" => Self::InterludeCompletion,
             "TeamConfirm" => Self::TeamConfirm,
             "TeamChange" => Self::TeamChange,
+            "OwnedGrandCePopup" => Self::OwnedGrandCePopup,
             "SupportSelect" => Self::SupportSelect,
             "ServantSelect" => Self::ServantSelect,
             "Battle" => Self::Battle,

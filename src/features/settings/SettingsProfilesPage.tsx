@@ -1,16 +1,20 @@
+import { AlertDialog, Dialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Pencil1Icon, TrashIcon } from "@radix-ui/react-icons";
-import { AlertDialog, Box, Button, Dialog, Flex, Heading, IconButton, Select, Text, TextField } from "@radix-ui/themes";
+import { Box, Button, Flex, Heading, IconButton, Text, TextField } from "@radix-ui/themes";
+import { FooterNote } from "../../components/common/FooterNote";
+import { SettingsResourceAction } from "./SettingsResourceRow";
+import { MashSelect } from "../../components/common/MashSelect";
 import { AddRowTrigger } from "../../components/common/AddRowTrigger";
 import { invoke, listen } from "../../tauri";
 import type { Profile } from "../../types/profile";
-import type { Server } from "../../types/server";
+import { SERVERS, SERVER_LABELS, type Server } from "../../types/server";
 
 type Draft = { kind: "create"; name: string; server: Server }
   | { kind: "rename"; id: string; name: string }
   | { kind: "delete"; profile: Profile; confirmation: string };
 
-export function SettingsProfilesPage() {
+export function SettingsProfilesPage({ server }: { server?: Server | null }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [currentServer, setCurrentServer] = useState<Server>("JP");
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -45,15 +49,21 @@ export function SettingsProfilesPage() {
       console.error(reason);
       reload();
     });
-    void invoke<Profile>("current_profile").then((profile) => {
-      if (alive && profile) setCurrentServer(profile.server);
-    }).catch(console.error);
     return () => {
       alive = false;
       profilesRequest.current += 1;
       void subscription.then((unlisten) => unlisten()).catch(() => {});
     };
   }, [refreshProfiles]);
+
+  useEffect(() => {
+    if (server) return;
+    let active = true;
+    void invoke<Profile>("current_profile").then((profile) => {
+      if (active && profile) setCurrentServer(profile.server);
+    }).catch(console.error);
+    return () => { active = false; };
+  }, [server]);
 
   const edit = (next: Draft | null) => {
     setDraft(next);
@@ -120,8 +130,8 @@ export function SettingsProfilesPage() {
                   <form onSubmit={submit}>
                     <Box flexGrow="1" minWidth="0">{nameField}</Box>
                     <Flex gap="3" flexShrink="0">
-                      <Button type="submit" size="1" variant="ghost" className="settings-data-action" disabled={saving}>保存</Button>
-                      <Button type="button" size="1" variant="ghost" className="settings-data-action" disabled={saving} onClick={() => edit(null)}>取消</Button>
+                      <SettingsResourceAction type="submit" disabled={saving}>保存</SettingsResourceAction>
+                      <SettingsResourceAction disabled={saving} onClick={() => edit(null)}>取消</SettingsResourceAction>
                     </Flex>
                   </form>
                 </Flex>
@@ -162,7 +172,7 @@ export function SettingsProfilesPage() {
       <Dialog.Root
         open={draft?.kind === "create"}
         onOpenChange={(open) => {
-          if (open) edit({ kind: "create", name: "", server: currentServer });
+          if (open) edit({ kind: "create", name: "", server: server ?? currentServer });
           else if (!saving) edit(null);
         }}
       >
@@ -177,20 +187,18 @@ export function SettingsProfilesPage() {
             <form onSubmit={submit}>
               <Flex direction="column" gap="3">
                 {nameField}
-                <Select.Root value={draft.server} disabled={saving} onValueChange={(server: Server) => setDraft({ ...draft, server })}>
-                  <Select.Trigger aria-label="区服" />
-                  <Select.Content>
-                    <Select.Item value="CN">国服</Select.Item>
-                    <Select.Item value="JP">日服</Select.Item>
-                  </Select.Content>
-                </Select.Root>
+                <MashSelect label="区服" value={draft.server} disabled={saving} onValueChange={(server: Server) => setDraft({ ...draft, server })}>
+                  {SERVERS.map((server) => (
+                    <MashSelect.Item key={server} value={server}>{SERVER_LABELS[server]}</MashSelect.Item>
+                  ))}
+                </MashSelect>
                 {feedback}
-                <Flex gap="2" justify="end">
+                <Dialog.Actions>
                   <Dialog.Close>
                     <Button type="button" variant="soft" color="gray" disabled={saving}>取消</Button>
                   </Dialog.Close>
                   <Button type="submit" disabled={saving}>创建并打开</Button>
-                </Flex>
+                </Dialog.Actions>
               </Flex>
             </form>
           </Dialog.Content>
@@ -213,20 +221,20 @@ export function SettingsProfilesPage() {
                   onChange={(event) => setDraft({ ...draft, confirmation: event.target.value })}
                 />
                 {feedback}
-                <Flex gap="2" justify="end">
+                <AlertDialog.Actions>
                   <AlertDialog.Cancel>
                     <Button type="button" variant="soft" color="gray" disabled={saving}>取消</Button>
                   </AlertDialog.Cancel>
                   <Button type="submit" color="red" disabled={saving || draft.confirmation !== draft.profile.name}>
                     确认删除
                   </Button>
-                </Flex>
+                </AlertDialog.Actions>
               </Flex>
             </form>
           </AlertDialog.Content>
         )}
       </AlertDialog.Root>
-      {(!draft || draft.kind === "rename") && feedback}
+      {(!draft || draft.kind === "rename") && error && <FooterNote role="alert">{error}</FooterNote>}
     </Flex>
   );
 }

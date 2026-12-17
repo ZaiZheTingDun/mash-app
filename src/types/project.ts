@@ -25,7 +25,25 @@ export interface ProjectSlot {
   craftEssenceIds?: number[];
   craftEssenceMultiSelect?: boolean;
   craftEssenceMlbRequired?: boolean;
+  ownedCraftEssenceMlb?: boolean;
+  ownedGrandMode?: boolean;
+  ownedGrandBondCraftEssenceId?: number | null;
+  ownedGrandCraftEssenceId?: number | null;
+  ownedGrandCraftEssenceMlb?: boolean | null;
 }
+
+/** mutate_formation rejects this selection before attempting any write. */
+export const DUPLICATE_OWNED_SERVANT = "duplicateOwnedServant";
+
+export type FormationChange =
+  | { type: "reorder"; slotIds: string[] }
+  | { type: "setServant"; slotId: string; servantId: number; servantVariantKey: string | null }
+  | { type: "setCraftEssences"; slotId: string; craftEssenceIds: number[] }
+  | { type: "setMlbRequired"; slotId: string; required: boolean };
+
+export type OwnedGrandSlotChange =
+  | { type: "mode"; enabled: boolean }
+  | { type: "bondCraftEssence" | "grandCraftEssence"; craftEssenceId: number | null };
 
 export type BattleRepeatMode = "single" | "infinite" | "count";
 
@@ -88,6 +106,7 @@ export type GrandRuleKind = "any" | "command" | "np";
 export type GrandRuleColor = "any" | "buster" | "arts" | "quick";
 
 export interface GrandCardRuleSlotConfig {
+  commandCodeId?: number | null;
   memberId?: string | null;
   slotIndex?: number | null;
   servantId: number | null;
@@ -181,6 +200,27 @@ export interface Project {
   /** Per-item cap for one automation run. `null`/missing means unlimited. */
   apRecoveryLimits?: Partial<Record<BattleApRecoveryItem, number | null>>;
 }
+
+/** Only explicitly edited run fields. A null limit restores unlimited use. */
+export interface RunSettingsPatch {
+  repeatMode?: BattleRepeatMode;
+  repeatCount?: number | null;
+  apRecoveryItems?: BattleApRecoveryItem[];
+  apRecoveryLimits?: Partial<BattleApRecoveryLimits>;
+}
+
+export type ProjectPatch = RunSettingsPatch & Partial<Pick<Project,
+  | "name" | "mysticCodeId" | "grandServants"
+  | "disableAutoSkillTargetRecognition" | "preferHigherCriticalChance"
+  | "supportGrandMode" | "supportGrandCraftEssenceIds" | "supportGrandCraftEssenceIdLists"
+  | "supportGrandCraftEssenceMlbRequired" | "supportGrandBondCeMode"
+  | "supportServantLevelMin" | "supportNoblePhantasmLevelMin" | "supportStarMapScoreMin"
+  | "supportGrandStarMapScoreMin" | "supportSkillLevelMins" | "supportAppendSkillLevelMins"
+>> & {
+  recognitionSettings?: Pick<ProjectRecognitionSettings,
+    "supportClassFilterMode" | "enableExtraClassFilter" | "stopOnFiveStarCeDrop" | "fiveStarCeDropTargetCount"
+  > & { verifySkillActivation?: boolean | null };
+};
 
 export interface ProjectGroup {
   id: string;

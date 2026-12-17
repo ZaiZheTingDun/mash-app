@@ -1,0 +1,97 @@
+import { AlertDialog } from "../../components/common/MashDialog";
+import { Button, Text } from "@radix-ui/themes";
+import { ImageIcon, PersonIcon } from "@radix-ui/react-icons";
+import mlbIcon from "../../../src-tauri/resources/images/icon_mlb_mark.png";
+import { BondBonusLink } from "./BondBonusLink";
+import type { AutofillSlot } from "../../types/bondAutofill";
+import type { Servant } from "../../types/servant";
+import { useCeCards } from "../team/contentGridAssets";
+import { useServantFaceImages } from "../team/useServantFaceImages";
+
+interface Props {
+  onConfirmMashPaladin: () => void;
+  applying: boolean;
+  ceName: (id: number) => string;
+  slots: AutofillSlot[];
+  members: (Servant | null)[];
+  names: string[];
+  equipment: EquipmentDisplay[];
+  rewards: (EquipmentDisplay | null)[];
+}
+
+interface EquipmentDisplay {
+  ids: number[];
+  label: string;
+  mlb: boolean;
+  added?: boolean;
+}
+
+function EquipmentCard({ ce, card, support, added }: {
+  ce: EquipmentDisplay;
+  card: string | null | undefined;
+  support: boolean;
+  added?: boolean;
+}) {
+  return <div className="bond-item" data-added={added || undefined}>
+    <div className="bond-thumb">
+      {card ? <img className="bond-art" src={card} alt="" /> : <ImageIcon aria-hidden="true" />}
+      {ce.ids.length > 0 && ce.mlb && <img className="bond-mlb" src={mlbIcon} alt={support ? "要求满破" : "满破"} />}
+      {added && <span className="bond-tag">新</span>}
+    </div>
+    <span className="bond-item-name" title={ce.label}>{ce.label}</span>
+  </div>;
+}
+
+export function BondFormationPreview({ slots, members, names, equipment, rewards, ceName, applying, onConfirmMashPaladin }: Props) {
+  const faces = useServantFaceImages(members);
+  const cards = useCeCards([...equipment, ...rewards].flatMap((e) => e?.ids.slice(0, 1) ?? []));
+
+  return <table className="bond-team" aria-label="补全预览">
+    <colgroup><col className="bond-member-col" /><col /><col /><col className="bond-rate-col" /></colgroup>
+    <thead><tr><th scope="col">从者</th><th scope="col">普通礼装</th><th scope="col">报酬提升礼装</th><th scope="col">牵绊加成</th></tr></thead>
+    <tbody>{slots.map((slot, i) => {
+      const member = members[i];
+      const face = member && faces[member.variantKey];
+      const ce = equipment[i];
+      const reward = rewards[i];
+      return <tr key={slot.id}>
+        <th scope="row"><div className="bond-member">
+          <span className="bond-slot-number">{i + 1}</span>
+          <div className="bond-item" data-added={slot.addedMember || undefined}>
+            <div className="bond-thumb">
+              {face ? <img className="bond-art" src={face} alt="" /> : <PersonIcon aria-hidden="true" />}
+              {slot.support && <span className="bond-tag bond-support" aria-label="助战">助</span>}
+              {slot.addedMember && <span className="bond-tag">新</span>}
+            </div>
+            <div className="bond-member-label">
+              <span className="bond-item-name" title={names[i]}>{names[i]}</span>
+              {slot.addedMember && !slot.support && slot.servantId === 1 && (
+                slot.variant === "1:3" ? <Text size="1" color="gray">圣骑士 · 16 Cost</Text> :
+                <AlertDialog.Root>
+                  <AlertDialog.Trigger>
+                    <Button size="1" variant="soft" disabled={applying}>更改 Cost</Button>
+                  </AlertDialog.Trigger>
+                  <AlertDialog.Content maxWidth="380px">
+                    <AlertDialog.Title>更改玛修 Cost</AlertDialog.Title>
+                    <AlertDialog.Description size="2">将玛修从普通形态（0 Cost）更改为圣骑士形态（16 Cost），并重新计算补全方案？</AlertDialog.Description>
+                    <AlertDialog.Actions mt="4">
+                      <AlertDialog.Cancel><Button variant="soft" color="gray">取消</Button></AlertDialog.Cancel>
+                      <AlertDialog.Action><Button onClick={onConfirmMashPaladin}>更改并重新计算</Button></AlertDialog.Action>
+                    </AlertDialog.Actions>
+                  </AlertDialog.Content>
+                </AlertDialog.Root>
+              )}
+            </div>
+          </div>
+        </div></th>
+        <td><EquipmentCard ce={ce} card={cards[ce.ids[0]]} support={slot.support} added={slot.addedCe} /></td>
+        <td>{reward && <EquipmentCard ce={reward} card={cards[reward.ids[0]]} support={slot.support} added={reward.added} />}</td>
+        <td className="bond-rate">
+          {slot.after > 0
+            ? <BondBonusLink slot={slot} name={names[i]} names={names} equipment={equipment} ceName={ceName} />
+            : <span aria-label={slot.support ? "助战自身不计收益" : slot.note ?? "无可计入收益"}>—</span>}
+        </td>
+      </tr>;
+    })}</tbody>
+  </table>;
+}

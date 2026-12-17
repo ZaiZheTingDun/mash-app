@@ -24,7 +24,7 @@ pub(crate) fn get_command_spell_icon_paths(
     app: crate::ProfileApp,
 ) -> Result<[SkillIconEntry; 2], String> {
     Ok(command_spell_icon_paths(
-        &app_assets_dir(&app).join("icons"),
+        &app_assets_dir(&app)?.join("icons"),
     ))
 }
 

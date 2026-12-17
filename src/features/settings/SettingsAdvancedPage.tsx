@@ -1,5 +1,8 @@
+import { Dialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Box, Button, Dialog, Flex, Select, Text, TextField } from "@radix-ui/themes";
+import { Box, Button, Flex, Text, TextField } from "@radix-ui/themes";
+import { FooterNote } from "../../components/common/FooterNote";
+import { MashSelect } from "../../components/common/MashSelect";
 import { DiamondSwitch } from "../../components/common/DiamondSwitch";
 import { SettingsRow } from "./SettingsRow";
 import preAttackNpGaugeDialogImage from "../../../src-tauri/resources/images/battle/pre_attack_np_gauge_dialog.png";
@@ -16,6 +19,7 @@ import {
 const TIMEOUT_COMMAND = "set_unknown_screen_timeout_count";
 
 export function SettingsAdvancedPage({ active }: { active: boolean }) {
+  const [codeMode, setCodeMode] = useState<RecognitionSettings["commandCodeMode"]>("strict");
   const [mode, setMode] = useState<NoblePhantasmDetectionMode>("card");
   const [preAttackModeDialogOpen, setPreAttackModeDialogOpen] = useState(false);
   const [verifySkillActivation, setVerifySkillActivation] = useState(false);
@@ -35,6 +39,7 @@ export function SettingsAdvancedPage({ active }: { active: boolean }) {
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
   const applySettings = useCallback((settings: RecognitionSettings) => {
+    setCodeMode(settings.commandCodeMode);
     setMode(settings.noblePhantasmDetectionMode);
     setVerifySkillActivation(settings.verifySkillActivation);
     setSupportFullListOcrFallback(settings.supportFullListOcrFallback);
@@ -264,16 +269,32 @@ export function SettingsAdvancedPage({ active }: { active: boolean }) {
           <Text size="2" color="gray">次</Text>
           <DiamondSwitch checked={timeoutEnabled} onCheckedChange={toggleTimeoutLimit} disabled={saving} aria-label="画面识别超时" />
         </SettingsRow>
+        <SettingsRow label="纹章行动" description={codeMode === "strict"
+          ? "该指令卡严格匹配指令卡颜色+纹章，纹章识别失败视为该指令卡不存在"
+          : "该指令卡优先匹配指令卡颜色+纹章，纹章识别失败时会继续按颜色选择"}>
+          <MashSelect label="纹章行动" value={codeMode} disabled={saving} onValueChange={async value => {
+            setSaving(true);
+            setError(null);
+            try {
+              const settings = await invoke<RecognitionSettings>("set_command_code_mode", { value });
+              setCodeMode(settings.commandCodeMode);
+            } catch (err) {
+              setError(String(err));
+            } finally {
+              setSaving(false);
+            }
+          }}>
+            <MashSelect.Item value="strict">严格模式</MashSelect.Item>
+            <MashSelect.Item value="prefer">优先模式</MashSelect.Item>
+          </MashSelect>
+        </SettingsRow>
         <SettingsRow label="宝具识别" description="控制 Mash 使用的宝具状态识别方式"
           help={mode === "gaugeBeforeAttack" && <Text size="1" color="orange">当前模式宝具条可能被从者台词遮挡，请在设置中关闭台词</Text>}>
-          <Select.Root value={mode} onValueChange={(value) => void saveMode(value as NoblePhantasmDetectionMode)} disabled={saving}>
-            <Select.Trigger aria-label="宝具识别" className="recognition-mode-select" />
-            <Select.Content position="popper" className="settings-select-menu">
-              <Select.Item value="card">指令卡识别</Select.Item>
-              <Select.Item value="gaugeBeforeAttack">宝具条识别（选卡前）</Select.Item>
-              <Select.Item value="gauge">宝具条识别（选卡时）</Select.Item>
-            </Select.Content>
-          </Select.Root>
+          <MashSelect label="宝具识别" value={mode} onValueChange={(value) => void saveMode(value as NoblePhantasmDetectionMode)} disabled={saving}>
+            <MashSelect.Item value="card">指令卡识别</MashSelect.Item>
+            <MashSelect.Item value="gaugeBeforeAttack">宝具条识别（选卡前）</MashSelect.Item>
+            <MashSelect.Item value="gauge">宝具条识别（选卡时）</MashSelect.Item>
+          </MashSelect>
         </SettingsRow>
         <SettingsRow label="技能使用确认" description="开启后会确认技能使用成功，失败会进行重试">
           <DiamondSwitch checked={verifySkillActivation} onCheckedChange={(value) => void saveVerifySkillActivation(value)}
@@ -285,19 +306,13 @@ export function SettingsAdvancedPage({ active }: { active: boolean }) {
         </SettingsRow>
         <Flex align="center" gap="2">
           {saving && (
-            <Text size="1" color="gray">
-              保存中…
-            </Text>
+            <FooterNote role="status">保存中…</FooterNote>
           )}
           {savedMessage && !saving && (
-            <Text size="1" color="green">
-              {savedMessage}
-            </Text>
+            <FooterNote role="status">{savedMessage}</FooterNote>
           )}
           {error && !saving && (
-            <Text size="1" color="red">
-              {error}
-            </Text>
+            <FooterNote role="alert">{error}</FooterNote>
           )}
         </Flex>
 
@@ -312,11 +327,11 @@ export function SettingsAdvancedPage({ active }: { active: boolean }) {
               alt="关闭战斗中宝具语音字幕的设置示例"
               className="pre-attack-np-dialog-image"
             />
-            <Flex justify="end" mt="4">
+            <Dialog.Actions mt="4">
               <Dialog.Close>
                 <Button type="button">知道了</Button>
               </Dialog.Close>
-            </Flex>
+            </Dialog.Actions>
           </Dialog.Content>
         </Dialog.Root>
       </Flex>

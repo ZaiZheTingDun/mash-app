@@ -1,6 +1,7 @@
 //! Serialized JSON-line transport shared by recognition and input clients.
 
 use super::CvError;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,15 @@ impl SidecarTransport {
         request: &serde_json::Value,
         timeout: Duration,
     ) -> Result<serde_json::Value, CvError> {
+        self.send_recv_with_retry_gate(request, timeout, None)
+    }
+
+    pub(super) fn send_recv_with_retry_gate(
+        &mut self,
+        request: &serde_json::Value,
+        timeout: Duration,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<serde_json::Value, CvError> {
         #[cfg(dev)]
         let span = crate::telemetry::sidecar_span(request);
         #[cfg(dev)]
@@ -32,15 +42,18 @@ impl SidecarTransport {
             return Err(format!("send_recv: request must be a JSON object, got {request}").into());
         }
 
+        let child = self
+            .child
+            .as_mut()
+            .ok_or_else(|| "sidecar process already stopped".to_string())?;
         let mut line = tagged.to_string();
         line.push('\n');
-        self.child
-            .as_mut()
-            .ok_or_else(|| "sidecar process already stopped".to_string())?
+        child
             .write(line.as_bytes())
             .map_err(|e| format!("failed to write to sidecar: {e}"))?;
 
         let deadline = Instant::now() + timeout;
+        let mut retry_gate = cancel;
         loop {
             let remaining = deadline
                 .checked_duration_since(Instant::now())
@@ -53,6 +66,19 @@ impl SidecarTransport {
                 .map_err(|e| format!("invalid JSON from sidecar: {e}: {response}"))?;
             match parsed.get("id").and_then(|v| v.as_u64()) {
                 Some(rid) if rid == id => {
+                    if parsed["retryReady"].as_bool() == Some(true) {
+                        let cancel = retry_gate.take().ok_or("unexpected scrcpy retry request")?;
+                        let decision = serde_json::json!({
+                            "id": id,
+                            "retry": !cancel.load(Ordering::Relaxed),
+                        });
+                        child
+                            .write(format!("{decision}\n").as_bytes())
+                            .map_err(|error| {
+                                format!("failed to answer scrcpy retry request: {error}")
+                            })?;
+                        continue;
+                    }
                     #[cfg(dev)]
                     if let Some(ok) = parsed["ok"].as_bool() {
                         span.record("response_ok", ok);

@@ -1,0 +1,21 @@
+name: App release cleanup
+description: Apply retention after publishing a Mash release
+inputs:
+  command:
+    description: Retention command to run
+    required: true
+  candidate:
+    description: Path to the published release candidate for R2 retention
+    default: ""
+  working-directory:
+    description: Directory from which to run the cleanup
+    default: .
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        CLEANUP_COMMAND: ${{ inputs.command }}
+        CANDIDATE_DIR: ${{ inputs.candidate }}
+      run: node "$GITHUB_ACTION_PATH/../../../scripts/shared/app-release/post-publish/cleanup.mjs" "$CLEANUP_COMMAND" "$CANDIDATE_DIR"

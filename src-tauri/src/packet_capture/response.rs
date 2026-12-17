@@ -1,7 +1,7 @@
-use super::{client, find_root, root_shell, shell_quote, target, AdbCommand};
+use super::{client, find_root, root_shell, shell_quote, target, AdbCommand, StopIntent};
 use crate::Server;
 use base64::{
-    engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD},
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD},
     Engine,
 };
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_BODY: usize = 16 * 1024 * 1024;
+pub(super) const MAX_BODY: usize = 16 * 1024 * 1024;
 const MAX_RECORD: usize = 24 * 1024 * 1024;
 // Retain the existing bounded filter payload, rather than an arbitrary record count.
 const MAX_ID_BYTES: usize = 128 * 1024;
@@ -139,11 +139,14 @@ impl ResponseState {
 pub(super) struct LoginResponse {
     pub(super) capture_id: String,
     pub(super) captured_at: u64,
-    record_id: u64,
-    url: String,
-    status_code: u16,
-    byte_length: usize,
-    format: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) record_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) status_code: Option<u16>,
+    pub(super) byte_length: usize,
+    pub(super) format: String,
     pub(super) body: String,
     pub(super) items: Vec<super::inventory::CapturedItem>,
 }
@@ -152,7 +155,7 @@ impl LoginResponse {
     /// Heap allocations retained by a history record, in addition to the struct itself.
     pub(super) fn allocated_bytes(&self) -> usize {
         self.capture_id.capacity()
-            + self.url.capacity()
+            + self.url.as_ref().map_or(0, String::capacity)
             + self.format.capacity()
             + self.body.capacity()
             + self.items.capacity() * std::mem::size_of::<super::inventory::CapturedItem>()
@@ -260,29 +263,46 @@ impl ResponseStore {
         self.0.lock().unwrap().interrupted_stop_target.clone()
     }
 
-    pub(crate) fn stop(&self, adb_path: &Path) -> Result<(), String> {
-        self.stop_authenticated_using(|serial, key| {
-            super::stop::stop_capture(adb_path, serial, key)
+    pub(crate) fn stop(&self, adb_path: &Path, intent: StopIntent) -> Result<(), String> {
+        self.stop_authenticated_using(intent, |serial, key| {
+            super::stop::stop_capture(adb_path, serial, key).or_else(|api_error| {
+                if intent == StopIntent::Shutdown {
+                    return Err(api_error);
+                }
+                // A manual stop can also finish a session whose control API is gone.
+                super::stop::force_stop_reqable(adb_path, serial).map_err(|adb_error| {
+                    format!("{api_error}；通过 ADB 关闭 Reqable 失败（{adb_error}），请检查设备连接后重试")
+                })
+            })
         })
     }
 
     #[cfg(test)]
     fn stop_using(&self, stop: impl FnOnce(&str) -> Result<(), String>) -> Result<(), String> {
-        self.stop_authenticated_using(|serial, _| stop(serial))
+        self.stop_authenticated_using(StopIntent::Manual, |serial, _| stop(serial))
     }
 
     fn stop_authenticated_using(
         &self,
+        intent: StopIntent,
         stop: impl FnOnce(&str, Option<&str>) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut inner = self.0.lock().unwrap();
-        if let Some(serial) = inner.state.serial.as_ref().filter(|_| {
+        let target = inner.state.serial.as_ref().filter(|_| {
             matches!(
                 inner.state.phase,
                 ResponsePhase::Waiting | ResponsePhase::Error
             )
-        }) {
-            stop(serial, inner.api_key.as_deref())?;
+        });
+        let result = target.map_or(Ok(()), |serial| stop(serial, inner.api_key.as_deref()));
+        if let Err(error) = result {
+            // Returning from the close confirmation must allow the watcher to resume.
+            if intent == StopIntent::Manual {
+                inner.generation = inner.generation.wrapping_add(1);
+                inner.state.phase = ResponsePhase::Error;
+                inner.state.message = format!("停止失败：{error}");
+            }
+            return Err(error);
         }
         inner.generation = inner.generation.wrapping_add(1);
         inner.state.phase = ResponsePhase::Idle;
@@ -460,12 +480,17 @@ impl ResponseStore {
                 inner.session.clone(),
             )
         };
-        let result = scan(server, &serial, &baseline, key.as_deref());
+        let result = target::login(server)
+            .map_err(ScanError::Fatal)
+            .and_then(|login| {
+                scan(server, &serial, &baseline, key.as_deref())
+                    .map(|outcome| (login.response_label, outcome))
+            });
         let mut inner = self.0.lock().unwrap();
         // A configuration change or a new start supersedes any in-flight poll.
         if inner.generation == generation && inner.state.phase == ResponsePhase::Waiting {
             match result {
-                Ok(outcome) => {
+                Ok((response_label, outcome)) => {
                     inner.baseline = outcome.baseline;
                     inner.state.warnings = inner.baseline.warnings.clone();
                     inner.failures = 0;
@@ -483,15 +508,12 @@ impl ResponseStore {
                         Ok(()) => {
                             inner.session = None;
                             inner.state.phase = ResponsePhase::Found;
-                            inner.state.message = format!(
-                                "已获取{} 响应，抓包已停止",
-                                target::response_label(server)
-                            );
+                            inner.state.message =
+                                format!("已获取{response_label} 响应，抓包已停止");
                         }
                         Err(error) => {
                             inner.state.phase = ResponsePhase::Error;
-                            inner.state.message =
-                                format!("已获取{} 响应；{error}", target::response_label(server));
+                            inner.state.message = format!("已获取{response_label} 响应；{error}");
                         }
                     }
                 }
@@ -538,7 +560,7 @@ struct Body {
     encoding: String,
 }
 
-fn target_url(server: Server, raw: &str) -> Option<String> {
+pub(super) fn target_url(server: Server, raw: &str) -> Option<String> {
     let mut url = reqwest::Url::parse(raw).ok()?;
     let host = url.host_str()?;
     if url.scheme() != "https"
@@ -549,6 +571,7 @@ fn target_url(server: Server, raw: &str) -> Option<String> {
         return None;
     }
     match server {
+        Server::Tw => return None,
         Server::Jp => {
             if host != "game.fate-go.jp" || url.path() != "/login/top" {
                 return None;
@@ -623,13 +646,12 @@ fn live_tab(client: &client::Client, port: u16) -> Result<String, ScanError> {
 }
 
 fn filter_records(
-    server: Server,
+    selector: &str,
     client: &client::Client,
     port: u16,
     tab_id: Option<&str>,
 ) -> Result<Vec<u8>, client::Error> {
-    let mut body =
-        serde_json::json!({"filters":[{"type":"keyword","pattern":target::selector(server)}]});
+    let mut body = serde_json::json!({"filters":[{"type":"keyword","pattern":selector}]});
     let route = if let Some(tab_id) = tab_id {
         body["tabId"] = tab_id.into();
         "/capture/record/filter"
@@ -697,16 +719,22 @@ pub(super) fn baseline_controlled(
     debug: &mut dyn FnMut(&str),
 ) -> Result<Baseline, String> {
     check()?;
+    let login = target::login(server)?;
     debug("开始查询已有登录记录列表");
     let began = Instant::now();
     let mut baseline = Baseline::default();
-    let bytes = match filter_records(server, client, port, None) {
+    let bytes = match filter_records(login.selector, client, port, None) {
         Err(client::Error::Http(404)) => {
             check()?;
             debug("Reqable 旧记录接口返回 HTTP 404，开始查找实时抓包标签页");
             baseline.live_tab_id = Some(live_tab(client, port).map_err(|error| error.to_string())?);
             check()?;
-            filter_records(server, client, port, baseline.live_tab_id.as_deref())
+            filter_records(
+                login.selector,
+                client,
+                port,
+                baseline.live_tab_id.as_deref(),
+            )
         }
         result => result,
     }
@@ -795,13 +823,14 @@ fn scan_session(
     run: &mut AdbCommand<'_>,
     debug: &mut dyn FnMut(&str),
 ) -> Result<ScanOutcome, ScanError> {
+    let login = target::login(server).map_err(ScanError::Fatal)?;
     let mut baseline = baseline.clone();
     let tab_id = baseline
         .live_tab_id
         .as_ref()
         .map(|_| live_tab(client, port))
         .transpose()?;
-    let bytes = filter_records(server, client, port, tab_id.as_deref())?;
+    let bytes = filter_records(login.selector, client, port, tab_id.as_deref())?;
     // Numeric IDs can be reused across live tabs; baseline UIDs remain unique.
     let same_tab = tab_id == baseline.live_tab_id;
     // Latest completed response wins; incomplete/transient records remain retryable.
@@ -836,7 +865,7 @@ fn scan_session(
             debug(&format!("登录请求返回失败状态，ID={id}，HTTP={code}"));
             baseline.warn(format!(
                 "{} 请求失败（HTTP {code}），正在等待下一次登录",
-                target::response_label(server)
+                login.response_label
             ));
             baseline.uids.insert(record.uid);
             continue;
@@ -879,9 +908,9 @@ fn scan_session(
             response: Some(LoginResponse {
                 capture_id: uuid::Uuid::new_v4().to_string(),
                 captured_at,
-                record_id: id,
-                url,
-                status_code: code,
+                record_id: Some(id),
+                url: Some(url),
+                status_code: Some(code),
                 byte_length,
                 format: raw_format,
                 body: raw_body,
@@ -1015,12 +1044,14 @@ fn raw_body(mut bytes: Vec<u8>) -> Result<(String, String), ScanError> {
 
 // Decoding is exclusively for the inventory projection, never for display/copy.
 pub(super) fn decoded_json(text: &str) -> Option<serde_json::Value> {
+    let text = text.trim_start_matches('\u{feff}').trim();
     serde_json::from_str(text).ok().or_else(|| {
         let value = percent_decode(text)?;
         let bytes = URL_SAFE
             .decode(&value)
             .or_else(|_| URL_SAFE_NO_PAD.decode(&value))
             .or_else(|_| STANDARD.decode(&value))
+            .or_else(|_| STANDARD_NO_PAD.decode(&value))
             .ok()?;
         if bytes.len() > MAX_BODY {
             return None;

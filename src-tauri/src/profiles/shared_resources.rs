@@ -67,6 +67,16 @@ struct ApplicationUpdateLease {
     _work: ProfileWorkLease,
 }
 
+// Shared by all account windows until the running process exits.
+#[derive(Default)]
+pub(crate) struct PendingRestart(Mutex<Option<String>>);
+
+impl PendingRestart {
+    pub(crate) fn version(&self) -> Option<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
 pub(crate) struct ProfileWorkLease {
     lock: Option<File>,
     pending: Arc<Mutex<PendingWork>>,
@@ -152,9 +162,15 @@ impl ProfileWork {
         Ok(())
     }
 
-    fn finish_application_update(&self) {
-        let lease = self.application.lock().unwrap().take();
-        drop(lease);
+    fn finish_application_update(
+        &self,
+        installed_version: Option<String>,
+        pending: &PendingRestart,
+    ) -> Option<String> {
+        let _lease = self.application.lock().unwrap().take()?;
+        let version = installed_version.filter(|_| crate::platform::app_update_offers_restart())?;
+        *pending.0.lock().unwrap() = Some(version.clone());
+        Some(version)
     }
 }
 
@@ -209,10 +225,23 @@ fn reserve_update_devices(
 
 #[tauri::command]
 pub(crate) fn finish_application_update(
+    app: tauri::AppHandle,
     work: crate::ProfileState<ProfileWork>,
-) -> Result<(), String> {
-    work.finish_application_update();
-    Ok(())
+    pending: tauri::State<'_, PendingRestart>,
+    installed_version: Option<String>,
+) -> Result<Option<String>, String> {
+    let version = work.finish_application_update(installed_version, &pending);
+    if let Some(version) = &version {
+        let _ = app.emit("application-restart-pending", version);
+    }
+    Ok(version)
+}
+
+#[tauri::command]
+pub(crate) fn pending_restart_version(
+    pending: tauri::State<'_, PendingRestart>,
+) -> Result<Option<String>, String> {
+    Ok(pending.version())
 }
 
 pub(crate) struct ResourceChanges {
@@ -268,14 +297,21 @@ pub(crate) enum ResourceChange {
     Runtime,
 }
 
+pub(crate) fn write_change(root: &Path, resource: Resource) -> Result<(), String> {
+    let revision = uuid::Uuid::new_v4().to_string();
+    write_bytes_atomic(
+        &change_path(root, resource),
+        revision.as_bytes(),
+        "共享资源更新状态",
+    )
+}
+
 pub(crate) fn publish_change(app: &crate::ProfileApp, change: ResourceChange) {
     let (resource, event) = match change {
         ResourceChange::Assets => (Resource::Assets, "catalogs-updated"),
         ResourceChange::Runtime => (Resource::Runtime, "runtime-updated"),
     };
-    let path = change_path(&crate::paths::app_data_dir(app), resource);
-    let revision = uuid::Uuid::new_v4().to_string();
-    if let Err(error) = write_bytes_atomic(&path, revision.as_bytes(), "共享资源更新状态") {
+    if let Err(error) = write_change(&crate::paths::app_data_dir(app), resource) {
         eprintln!("[profile-resources] {error}");
         let _ = app.emit(event, ());
     }
@@ -348,7 +384,8 @@ mod tests {
             Err(TryLockError::WouldBlock)
         ));
 
-        work.finish_application_update();
+        let pending = PendingRestart::default();
+        work.finish_application_update(None, &pending);
         assert!(!work.is_busy());
         assert!(coordinator.reserve(battle).is_ok());
         assert!(coordinator
@@ -358,7 +395,31 @@ mod tests {
         new_window.try_lock_shared().unwrap();
         new_window.unlock().unwrap();
         begin().unwrap();
-        work.finish_application_update();
+        work.finish_application_update(None, &pending);
+    }
+
+    #[test]
+    fn only_a_successful_mac_install_offers_restart_and_releases_the_update_lease() {
+        let root = tempfile::tempdir().unwrap();
+        let work = ProfileWork::default();
+        let pending = PendingRestart::default();
+        let begin = || {
+            work.begin_application_update(root.path(), false, || Ok(None))
+                .unwrap()
+        };
+        let version = Some("0.8.0".to_string());
+        begin();
+        assert_eq!(work.finish_application_update(None, &pending), None);
+        assert_eq!(pending.version(), None);
+        begin();
+        let offered = work.finish_application_update(version.clone(), &pending);
+        let expected = version.filter(|_| cfg!(target_os = "macos"));
+        assert_eq!(offered, expected);
+        assert_eq!(pending.version(), offered);
+        assert!(!work.is_busy());
+        begin();
+        work.finish_application_update(None, &pending);
+        assert_eq!(pending.version(), offered);
     }
 
     #[test]

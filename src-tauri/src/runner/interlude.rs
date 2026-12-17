@@ -379,7 +379,11 @@ fn unique_target(rows: &[InterludeRow], target: InterludeIdentity) -> Option<&In
 fn is_battle_takeover_entry(screen: Screen) -> bool {
     matches!(
         screen,
-        Screen::SupportSelect | Screen::TeamConfirm | Screen::TeamChange | Screen::Battle
+        Screen::SupportSelect
+            | Screen::TeamConfirm
+            | Screen::TeamChange
+            | Screen::OwnedGrandCePopup
+            | Screen::Battle
     ) || is_battle_result_screen(screen)
 }
 
@@ -466,7 +470,7 @@ impl Runner {
                 if screen == Screen::APRecovery {
                     runtime
                         .ap_recovery_before
-                        .get_or_insert_with(|| self.ap_recovery_usage.clone());
+                        .get_or_insert_with(|| self.run.progress_snapshot().ap_recovery_usage);
                 }
                 runtime.waited = 0;
                 Ok(false)
@@ -498,7 +502,8 @@ impl Runner {
             &screen.to_string(),
             &format!("当前战斗已结束，自动化已停止。{BATCH_START_GUIDANCE}"),
         );
-        self.transition_lifecycle(RunnerLifecycleEvent::Finished);
+        self.run
+            .finish_after_settlement(self.should_stop_after_current());
     }
 
     fn handle_interlude_page(
@@ -530,7 +535,7 @@ impl Runner {
             let ap_recovered = runtime
                 .ap_recovery_before
                 .take()
-                .is_some_and(|before| before != self.ap_recovery_usage);
+                .is_some_and(|before| before != self.run.progress_snapshot().ap_recovery_usage);
             if !attempt.can_verify_progress() && !ap_recovered {
                 return self.wait_for_interlude_quest(runtime, screen, &path);
             }
@@ -817,7 +822,7 @@ impl Runner {
             }
             self.record_interlude_progress(runtime);
             if self.should_stop_after_current() {
-                self.transition_lifecycle(RunnerLifecycleEvent::Finished);
+                self.run.finish_after_settlement(true);
                 return;
             }
         }
@@ -842,10 +847,9 @@ impl Runner {
             self.emit("InterludeList", "已跳过有编成条件的幕间关卡");
         }
         runtime.start_list_scan(identity);
-        if !matches!(runtime.config, InterludeWorkflowConfig::All)
-            || self.should_stop_after_current()
-        {
-            self.transition_lifecycle(RunnerLifecycleEvent::Finished);
+        let stop_requested = self.should_stop_after_current();
+        if !matches!(runtime.config, InterludeWorkflowConfig::All) || stop_requested {
+            self.run.finish_after_settlement(stop_requested);
         }
     }
 

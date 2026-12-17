@@ -1,5 +1,6 @@
 import { invoke } from "../../tauri";
-import type { CaptureAuthorizationPrompt, CaptureAppList, CaptureClientContext, CaptureConfiguration, CaptureStarted, CertificateInstallation, CaptureHistoryState, CaptureRecord, PacketCaptureWorkspace } from "../../types/packetCapture";
+import type { CaptureAuthorizationPrompt, CaptureAppList, CaptureClientContext, CaptureConfiguration, CaptureStarted, CertificateInstallation, CaptureHistoryState, CaptureImportPreview, CaptureImportResult, CaptureImportSource, CaptureRecord, PacketCaptureWorkspace } from "../../types/packetCapture";
+import type { Server } from "../../types/server";
 
 export function installCaptureCertificate(): Promise<CertificateInstallation> {
   return invoke<CertificateInstallation>("install_capture_certificate");
@@ -35,6 +36,27 @@ export function copyPacketCaptureResponse(recordId: string): Promise<void> {
 
 export function exportPacketCaptureResponse(recordId: string): Promise<string | null> {
   return invoke<string | null>("export_packet_capture_response", { recordId });
+}
+
+// A reopened dialog may request another ID while the cancelled dialog is still
+// receiving its ID. Order the reservations without waiting for any file read.
+let lastImportReservation = Promise.resolve();
+export function beginPacketCaptureImport(): Promise<string> {
+  const reservation = lastImportReservation.then(() => invoke<string>("begin_packet_capture_import"));
+  lastImportReservation = reservation.then(() => {}, () => {});
+  return reservation;
+}
+
+export function previewPacketCaptureImport(source: CaptureImportSource, previewId: string): Promise<CaptureImportPreview | null> {
+  return invoke<CaptureImportPreview | null>("preview_packet_capture_import", { source, previewId });
+}
+
+export function cancelPacketCaptureImport(previewId: string): Promise<void> {
+  return invoke<void>("cancel_packet_capture_import", { previewId });
+}
+
+export function confirmPacketCaptureImport(previewId: string, server: Server | null): Promise<CaptureImportResult> {
+  return invoke<CaptureImportResult>("confirm_packet_capture_import", { previewId, server });
 }
 
 export function stopPacketCapture(): Promise<void> {

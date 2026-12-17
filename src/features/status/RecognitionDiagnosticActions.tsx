@@ -1,5 +1,7 @@
+import { MashSelect } from "../../components/common/MashSelect";
+import { Dialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useState } from "react";
-import { Box, Button, Dialog, Flex, Grid, Select, Text, TextArea } from "@radix-ui/themes";
+import { Box, Button, Flex, Grid, Text, TextArea } from "@radix-ui/themes";
 import { convertFileSrc, invoke, listen } from "../../tauri";
 import { RecognitionDiagnosticDeleteActions, type DiagnosticDeletion } from "./RecognitionDiagnosticDeleteActions";
 import type { RecognitionDiagnosticSummary } from "../../types/recognitionDiagnostics";
@@ -71,24 +73,23 @@ export function RecognitionDiagnosticActions() {
     <Dialog.Root open={open} onOpenChange={(value) => { setOpen(value); if (value) void refresh().catch((e) => setMessage(String(e))); }}>
       <Dialog.Trigger><Button size="1" variant="soft">识别失败诊断</Button></Dialog.Trigger>
       <Dialog.Content maxWidth="900px">
-        <Dialog.Title>识别失败诊断</Dialog.Title>
-        <Dialog.Description size="2">诊断包包含游戏截图和运行日志，设备标识与本机路径会脱敏。请检查画面后分享。</Dialog.Description>
-        <Flex direction="column" gap="3" mt="3">
+        <Dialog.Title mb="2">识别失败诊断</Dialog.Title>
+        <Dialog.Description size="2" color="gray" mb="4">诊断包包含游戏截图和运行日志，设备标识与本机路径会脱敏。请检查画面后分享。</Dialog.Description>
+        <Flex direction="column" gap="4">
           {selected ? <>
-            <Select.Root disabled={busy} value={selected.id} onValueChange={(id) => { setSelectedId(id); setMessage(""); }}>
-              <Select.Trigger aria-label="诊断记录" />
-              <Select.Content>{records.map((record) => <Select.Item key={record.id} value={record.id}>{new Date(record.createdAtMs).toLocaleString()} · {record.reason}</Select.Item>)}</Select.Content>
-            </Select.Root>
+            <MashSelect label="诊断记录" disabled={busy} value={selected.id} onValueChange={(id) => { setSelectedId(id); setMessage(""); }}>
+              {records.map((record) => <MashSelect.Item key={record.id} value={record.id}>{new Date(record.createdAtMs).toLocaleString()} · {record.reason}</MashSelect.Item>)}
+            </MashSelect>
             <Text size="2">{selected.reason}</Text>
             {selected.imagePaths.length === 0 && <Text size="2" color="gray">没有可用的现场截图，具体原因见下方缺失证据。</Text>}
-            <Grid columns="2" gap="2">
+            {selected.imagePaths.length > 0 && <Grid columns="2" gap="2">
               {selected.imagePaths.map((path, index) => (
                 <Box key={path} minWidth="0">
                   <Text as="p" size="1" color="gray" mb="1">现场 {index + 1}</Text>
                   <img className="recognition-diagnostic-thumbnail" src={convertFileSrc(path)} alt={`失败识别现场 ${index + 1}`} />
                 </Box>
               ))}
-            </Grid>
+            </Grid>}
             <Box>
               <Text as="label" htmlFor="recognition-diagnostic-description" size="2" weight="medium">问题描述（选填）</Text>
               <TextArea
@@ -104,13 +105,13 @@ export function RecognitionDiagnosticActions() {
             {selected.missing.length > 0 && <Text size="1" color="gray">部分证据缺失，仍可导出：{selected.missing.join("；")}</Text>}
           </> : <Text size="2" color="gray">暂无诊断记录</Text>}
           {message && <Text size="2" role="status">{message}</Text>}
-          <Flex justify="between" align="center" gap="3" wrap="wrap">
-            {selected ? <RecognitionDiagnosticDeleteActions diagnosticId={selected.id} disabled={busy} onDelete={deleteDiagnostics} /> : <Box />}
-            <Flex gap="2">
-              <Dialog.Close><Button variant="soft" color="gray">关闭</Button></Dialog.Close>
+          <Dialog.Actions justify="between">
+            {selected && <RecognitionDiagnosticDeleteActions diagnosticId={selected.id} disabled={busy} onDelete={deleteDiagnostics} />}
+            <Dialog.Actions ml="auto">
+              <Dialog.Close><Button variant="ghost" color="gray">关闭</Button></Dialog.Close>
               {selected && <Button disabled={busy} onClick={() => void exportDiagnostic()}>{exporting ? "导出中…" : "导出诊断包"}</Button>}
-            </Flex>
-          </Flex>
+            </Dialog.Actions>
+          </Dialog.Actions>
         </Flex>
       </Dialog.Content>
     </Dialog.Root>

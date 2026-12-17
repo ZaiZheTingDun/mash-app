@@ -236,6 +236,7 @@ fn ordered_mode_takes_over_only_the_current_battle_from_battle_screens() {
         Screen::SupportSelect,
         Screen::TeamConfirm,
         Screen::TeamChange,
+        Screen::OwnedGrandCePopup,
         Screen::Battle,
         Screen::BattleResultLoot,
         Screen::BattleResultContinue,

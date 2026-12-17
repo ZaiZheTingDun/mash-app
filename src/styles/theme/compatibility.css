@@ -1,0 +1,108 @@
+:root,
+.radix-themes {
+  /* Scene and glass surfaces remain neutral across all three palettes. */
+  --fgo-bg-base: var(--mash-color-background-base);
+  --fgo-bg-soft: var(--mash-color-background-subtle);
+  --fgo-line: var(--mash-color-geometry-background);
+  --fgo-gold: var(--mash-color-geometry-background);
+  --fgo-blue: var(--mash-color-geometry-background);
+  --fgo-silver: var(--mash-color-border-subtle);
+  --fgo-star: var(--mash-color-geometry-node);
+  --fgo-vignette: rgba(3, 4, 6, 0.22);
+  --fgo-surface: var(--mash-color-surface-default);
+  --fgo-surface-strong: var(--mash-color-surface-default);
+  --fgo-surface-border: var(--mash-color-border-default);
+  --fgo-control-hover: var(--mash-color-surface-hover);
+  --fgo-shadow: rgba(3, 4, 6, 0.34);
+  --settings-glass-bg: var(--mash-color-surface-default);
+  --settings-glass-nav-bg: var(--mash-color-background-subtle);
+  --settings-glass-header-bg: var(--mash-color-surface-subtle);
+  --settings-glass-border: var(--mash-color-border-default);
+  --settings-glass-divider: var(--mash-color-border-subtle);
+  --settings-glass-shadow: rgba(3, 4, 6, 0.42);
+}
+
+:root[data-theme="dark"] {
+  color: var(--mash-color-text-primary);
+  background-color: var(--mash-color-background-base);
+}
+
+:root[data-theme="light"] {
+  color: var(--mash-color-text-primary);
+  background-color: var(--mash-color-background-base);
+}
+
+:root[data-theme="light"],
+.radix-themes:is(.light, .light-theme) {
+  --fgo-vignette: rgb(23 32 42 / .04);
+  --fgo-shadow: rgb(23 32 42 / .08);
+  --settings-glass-shadow: rgb(23 32 42 / .1);
+}
+
+.radix-themes:is(.dark, .dark-theme) {
+  color-scheme: dark;
+  --color-background: var(--mash-color-background-base);
+  --color-panel-solid: var(--mash-color-surface-default);
+  --color-panel-translucent: var(--mash-color-surface-default);
+  --color-surface: var(--mash-color-surface-subtle);
+  --color-overlay: var(--mash-color-overlay-scrim);
+  --gray-1: var(--mash-color-background-base);
+  --gray-2: var(--mash-color-surface-default);
+  --gray-3: var(--mash-color-surface-subtle);
+  --gray-4: var(--mash-color-background-elevated);
+  --gray-5: #30333A;
+  --gray-6: #363940;
+  --gray-7: #45484F;
+  --gray-8: #535C69;
+  --gray-9: #626B79;
+  --gray-10: var(--mash-color-text-muted);
+  --gray-11: var(--mash-color-text-secondary);
+  --gray-12: var(--mash-color-text-primary);
+  --gray-contrast: var(--mash-color-text-primary);
+  --gray-a1: rgba(255, 255, 255, 0.025);
+  --gray-a2: rgba(255, 255, 255, 0.045);
+  --gray-a3: rgba(255, 255, 255, 0.07);
+  --gray-a4: rgba(255, 255, 255, 0.09);
+  --gray-a5: rgba(255, 255, 255, 0.12);
+  --gray-a6: rgba(255, 255, 255, 0.16);
+  --gray-a7: rgba(255, 255, 255, 0.2);
+  --gray-a8: rgba(255, 255, 255, 0.26);
+  --gray-a9: rgba(255, 255, 255, 0.38);
+  --gray-a10: rgba(255, 255, 255, 0.52);
+  --gray-a11: rgba(255, 255, 255, 0.7);
+  --gray-a12: rgba(255, 255, 255, 0.94);
+}
+
+:root[data-color-theme] .radix-themes,
+.radix-themes:is(.dark, .dark-theme) {
+  /* Radix and older blue-based controls resolve the same semantic accent.
+     Keep other Radix color families intact for meaningful status/game colors. */
+  --blue-1: var(--mash-color-background-base);
+  --blue-a1: var(--mash-color-geometry-background);
+  --blue-2: var(--mash-color-surface-default);
+  --blue-a2: var(--mash-color-grid-minor);
+  --blue-3: color-mix(in srgb, var(--mash-color-accent-default) 4%, var(--mash-color-background-base));
+  --blue-a3: var(--mash-color-surface-selected);
+  --blue-4: color-mix(in srgb, var(--mash-color-accent-default) 6%, var(--mash-color-background-base));
+  --blue-a4: var(--mash-color-surface-pressed);
+  --blue-5: color-mix(in srgb, var(--mash-color-accent-default) 9%, var(--mash-color-background-base));
+  --blue-a5: var(--mash-color-axis-subtle);
+  --blue-6: color-mix(in srgb, var(--mash-color-accent-default) 15%, var(--mash-color-background-base));
+  --blue-a6: var(--mash-color-axis-default);
+  --blue-7: color-mix(in srgb, var(--mash-color-accent-default) 25%, var(--mash-color-background-base));
+  --blue-a7: var(--mash-color-node-subtle);
+  --blue-8: var(--mash-color-border-focus);
+  --blue-a8: var(--mash-color-node-default);
+  --blue-9: var(--mash-color-accent-default);
+  --blue-a9: var(--mash-color-accent-default);
+  --blue-10: var(--mash-color-accent-hover);
+  --blue-a10: var(--mash-color-accent-hover);
+  --blue-11: var(--mash-color-accent-foreground);
+  --blue-a11: var(--mash-color-accent-foreground);
+  --blue-12: var(--mash-color-text-primary);
+  --blue-a12: var(--mash-color-text-primary);
+  --blue-contrast: var(--mash-color-text-inverse);
+  --blue-surface: var(--mash-color-surface-selected);
+  --blue-indicator: var(--mash-color-accent-default);
+  --blue-track: var(--mash-color-accent-default);
+}

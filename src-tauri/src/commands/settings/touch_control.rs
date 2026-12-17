@@ -32,9 +32,7 @@ fn write_settings(path: &Path, settings: &TouchControlSettings) -> Result<(), St
     write_json_atomic(path, settings, "触控设置")
 }
 
-pub(crate) fn load_touch_control_settings(
-    root: &Path,
-) -> Result<TouchControlSettings, String> {
+pub(crate) fn load_touch_control_settings(root: &Path) -> Result<TouchControlSettings, String> {
     read_settings(&root.join("touch_control_settings.json"))
 }
 
@@ -51,6 +49,7 @@ pub(crate) fn set_touch_control_mode(
     state: crate::ProfileState<TouchControlSettingsState>,
     value: TouchControlMode,
 ) -> Result<TouchControlMode, String> {
+    let _connection = crate::device::manager::general(&app)?;
     let saved = update_persisted_state(
         &state.0,
         |settings| settings.mode = value,

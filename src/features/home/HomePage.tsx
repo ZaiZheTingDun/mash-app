@@ -1,5 +1,6 @@
+import { Dialog } from "../../components/common/MashDialog";
 import { useEffect, useRef, useState } from "react";
-import { Avatar, Button, Dialog, Flex, IconButton, Text } from "@radix-ui/themes";
+import { Avatar, Button, IconButton, Text } from "@radix-ui/themes";
 import { ArrowLeftIcon } from "@radix-ui/react-icons";
 import { convertFileSrc } from "../../tauri";
 import { masterFacePath, masterFigurePath, type MysticCode } from "../../types/mysticCode";
@@ -227,9 +228,9 @@ export function HomePage({
             </div>
           )}
           {saveError && <Text size="2" color="red">{saveError}</Text>}
-          <Flex justify="end" mt="3">
+          <Dialog.Actions mt="3">
             <Button variant="soft" color="gray" onClick={() => setPickerOpen(false)}>关闭</Button>
-          </Flex>
+          </Dialog.Actions>
         </Dialog.Content>
       </Dialog.Root>
     </main>

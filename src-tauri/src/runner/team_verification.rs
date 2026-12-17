@@ -1,7 +1,7 @@
 //! Backend-owned formation expectations and the recoverable prebattle gate.
 use super::*;
 use crate::commands::catalog::{
-    ce_card_path, craft_essences_data, list_portraits_in, servants_data,
+    ce_card_path, craft_essences_for_server, list_portraits_in, servants_data_for_server,
 };
 use crate::models::Project;
 use crate::screen::CvError;
@@ -21,8 +21,18 @@ pub enum TeamCheckKind {
 pub struct TeamCheckIssue {
     pub slot_index: Option<u32>,
     pub kind: TeamCheckKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grand_ce_slot: Option<GrandCeSlot>,
     pub expected_name: String,
     pub reason: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GrandCeSlot {
+    Normal,
+    Bond,
+    RewardBonus,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -116,19 +126,41 @@ pub(crate) struct TeamCheckTarget {
     pub template_paths: Vec<PathBuf>,
 }
 
+pub(crate) struct TeamCheckPlan {
+    pub(super) formation: Vec<TeamCheckTarget>,
+    pub(super) owned_grand: Vec<OwnedGrandCheckTarget>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct OwnedGrandCheckTarget {
+    pub(super) servant: TeamCheckTarget,
+    pub(super) slots: [GrandCeExpectation; 3],
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GrandCeExpectation {
+    pub(super) id: Option<u32>,
+    pub(super) name: String,
+    pub(super) template_path: Option<PathBuf>,
+}
+
 /// Snapshot the saved formation. Support and empty servant slots do not create
-/// any targets, even when they retain a CE id. Catalog errors remain errors.
+/// any targets, even when they retain a CE id. Grand CE names can fall back to
+/// their ids, so a missing display name still permits artwork verification.
 pub(crate) fn build_team_check_targets(
     project: &Project,
     servants_root: Option<&Path>,
     ce_root: Option<&Path>,
-) -> Result<Vec<TeamCheckTarget>, String> {
+    server: Server,
+) -> Result<TeamCheckPlan, String> {
     let mut targets = Vec::new();
+    let mut owned_grand = Vec::new();
     for (index, slot) in project.slots.iter().enumerate().take(6) {
         let Some(id) = slot.servant_id.filter(|_| slot.kind == "servant") else {
             continue;
         };
-        let servants = servants_data()?;
+        let servants = servants_data_for_server(server)?;
         let servant = servants.iter().find(|s| {
             s.id == id
                 && slot
@@ -136,7 +168,7 @@ pub(crate) fn build_team_check_targets(
                     .as_ref()
                     .is_none_or(|key| s.variant_key == *key)
         });
-        targets.push(TeamCheckTarget {
+        let servant_target = TeamCheckTarget {
             slot_index: index as u32,
             kind: TeamCheckKind::Servant,
             expected_name: servant
@@ -151,18 +183,47 @@ pub(crate) fn build_team_check_targets(
                         .collect()
                 })
                 .unwrap_or_default(),
-        });
-        let is_grand = project.advanced_mode
-            && project.grand_servants.iter().any(|member| {
+        };
+        let grand_ce_ids = [
+            slot.craft_essence_id,
+            slot.owned_grand_bond_craft_essence_id,
+            slot.owned_grand_craft_essence_id,
+        ];
+        if slot.owned_grand_mode && server == Server::Cn && grand_ce_ids.iter().any(Option::is_some)
+        {
+            let ces = craft_essences_for_server(server).ok();
+            owned_grand.push(OwnedGrandCheckTarget {
+                servant: servant_target.clone(),
+                slots: grand_ce_ids.map(|id| GrandCeExpectation {
+                    id,
+                    name: id.map_or_else(
+                        || "空位".to_string(),
+                        |id| {
+                            ces.as_ref()
+                                .and_then(|ces| ces.iter().find(|ce| ce.id == id))
+                                .map(|ce| ce.name.clone())
+                                .unwrap_or_else(|| format!("概念礼装 {id}"))
+                        },
+                    ),
+                    template_path: id
+                        .zip(ce_root)
+                        .map(|(id, root)| ce_card_path(root, id))
+                        .filter(|path| path.is_file()),
+                }),
+            });
+        }
+        targets.push(servant_target);
+        let is_grand = slot.owned_grand_mode
+            || (project.advanced_mode && project.grand_servants.iter().any(|member| {
                 !member.is_support
                     && member.servant_id == Some(id)
                     && match member.member_id.as_deref() {
                         Some(member_id) => member_id == slot.id,
                         None => member.slot_index == index as u32,
                     }
-            });
+            }));
         if let Some(ce_id) = slot.craft_essence_id.filter(|_| !is_grand) {
-            let ces = craft_essences_data()?;
+            let ces = craft_essences_for_server(server)?;
             targets.push(TeamCheckTarget {
                 slot_index: index as u32,
                 kind: TeamCheckKind::CraftEssence,
@@ -179,7 +240,10 @@ pub(crate) fn build_team_check_targets(
             });
         }
     }
-    Ok(targets)
+    Ok(TeamCheckPlan {
+        formation: targets,
+        owned_grand,
+    })
 }
 
 /// Keep a single bounded failure record. This is the exact immutable frame used
@@ -255,16 +319,20 @@ fn mystic_code_check_failure(
 }
 
 impl Runner {
+    pub(super) fn team_check_skipped(&self) -> bool {
+        self.run.team_verification.lock().unwrap().skipped
+    }
+
     /// The caller owns the screenshot and the start tap. Collect every problem
     /// first, including the outfit, so one dialog covers the complete operation.
     pub(super) fn check_team(&mut self, image_path: &Path) -> TeamCheckResult {
-        if self.team_verification.lock().unwrap().skipped {
+        if self.team_check_skipped() {
             return TeamCheckResult {
                 issues: Vec::new(),
                 evidence: serde_json::Value::Null,
             };
         }
-        let targets = self.team_check_targets.clone();
+        let targets = self.resources.team_check_targets.formation.clone();
         let mut recognition = serde_json::json!({});
         let mut issues = if targets.is_empty() {
             Vec::new()
@@ -280,6 +348,7 @@ impl Runner {
                     .map(|target| TeamCheckIssue {
                         slot_index: Some(target.slot_index),
                         kind: target.kind.clone(),
+                        grand_ce_slot: None,
                         expected_name: target.expected_name.clone(),
                         reason: format!("无法识别：{err}"),
                     })
@@ -288,7 +357,7 @@ impl Runner {
         };
         if let Some(id) = self.config.mystic_code_id {
             let size = super::prebattle::mystic_code_item_template_size(self.frame_w, self.frame_h);
-            let templates = self.mystic_code_item_templates.clone();
+            let templates = self.resources.mystic_code_item_templates.clone();
             let reason = mystic_code_check_failure(&templates, |path| {
                 self.sidecar()
                     .find_region_with_template_size(
@@ -304,7 +373,8 @@ impl Runner {
                 issues.push(TeamCheckIssue {
                     slot_index: None,
                     kind: TeamCheckKind::MysticCode,
-                    expected_name: self
+                    grand_ce_slot: None,
+                    expected_name: self.resources
                         .mystic_code_name
                         .clone()
                         .unwrap_or_else(|| format!("御主礼装 {id}")),
@@ -350,7 +420,7 @@ impl Runner {
         if self.is_cancelled() {
             return;
         }
-        let report = self.team_verification.lock().unwrap().block(issues);
+        let report = self.run.team_verification.lock().unwrap().block(issues);
         self.transition_lifecycle(RunnerLifecycleEvent::VerificationBlocked);
         self.emit_warn("TeamConfirm", "编队检查未通过，已暂停，等待处理");
         let _ = self.app_handle.emit(TEAM_VERIFICATION_EVENT, Some(&report));
@@ -358,7 +428,7 @@ impl Runner {
             if self.is_cancelled() {
                 break;
             }
-            let decision = self.team_verification.lock().unwrap().take_decision();
+            let decision = self.run.team_verification.lock().unwrap().take_decision();
             if let Some(decision) = decision {
                 self.battle.resume_after_team_verification(Instant::now());
                 self.transition_lifecycle(RunnerLifecycleEvent::VerificationResolved);
@@ -378,7 +448,7 @@ impl Runner {
     }
 
     pub(super) fn clear_team_verification_report(&self) {
-        self.team_verification.lock().unwrap().report = None;
+        self.run.team_verification.lock().unwrap().report = None;
         let _ = self.app_handle.emit(
             TEAM_VERIFICATION_EVENT,
             Option::<TeamVerificationReport>::None,

@@ -32,7 +32,8 @@ def _runtime_classifier_type():
     module_path = (
         Path(__file__).resolve().parents[3]
         / "mash_cv"
-        / "digit_classifier.py"
+        / "digits"
+        / "classifier.py"
     )
     spec = importlib.util.spec_from_file_location(
         "mash_training_runtime_digit_classifier", module_path

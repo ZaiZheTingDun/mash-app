@@ -1,0 +1,450 @@
+use super::*;
+use crate::profiles::shared_resources::{asset_change_revision, write_change};
+use zip::write::SimpleFileOptions;
+
+#[derive(Default)]
+struct Fixture {
+    source: PathBuf,
+    fail: Option<String>,
+    cancel_on: Option<String>,
+    fail_refresh: bool,
+    requests: Vec<String>,
+    events: Vec<(String, String)>,
+    changes: usize,
+}
+
+impl InstallIo for Fixture {
+    fn download(
+        &mut self,
+        kind: &str,
+        url: &str,
+        path: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        self.requests.push(kind.to_owned());
+        if self.cancel_on.as_deref() == Some(kind) {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        if self.fail.as_deref() == Some(kind) {
+            return Err(format!("network: {kind}"));
+        }
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::copy(
+            self.source.join(url.strip_prefix("https://test/").unwrap()),
+            path,
+        )
+        .unwrap();
+        Ok(())
+    }
+    fn progress(&mut self, kind: &str, phase: &str) {
+        self.events.push((kind.to_owned(), phase.to_owned()));
+    }
+    fn changed(&mut self) -> Result<(), String> {
+        self.changes += 1;
+        write_change(&self.source, Resource::Assets)?;
+        if self.fail_refresh {
+            return Err("scope".into());
+        }
+        Ok(())
+    }
+}
+
+fn pack(dir: &Path, name: &str, entries: &[(&str, &[u8])]) -> AssetsPackRelease {
+    let file = format!("{name}.zip");
+    let path = dir.join(&file);
+    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    for (entry, bytes) in entries {
+        zip.start_file(*entry, SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+    AssetsPackRelease {
+        name: name.into(),
+        file,
+        sha256: sha256_file(&path).unwrap(),
+        size: path.metadata().unwrap().len(),
+    }
+}
+
+fn release(dir: &Path) -> AssetsRemoteManifest {
+    let packs = vec![
+        pack(dir, "core", &[("assets/servants/base", b"v19")]),
+        pack(dir, "ce", &[("ces/base", b"v19")]),
+    ];
+    let patches = (19..24)
+        .map(|from| {
+            let to = from + 1;
+            let item = pack(
+                dir,
+                &format!("v{to}"),
+                &[(&format!("servants/v{to}"), b"new")],
+            );
+            AssetsPatchRelease {
+                from,
+                to,
+                file: item.file,
+                sha256: item.sha256,
+                size: item.size,
+            }
+        })
+        .collect();
+    AssetsRemoteManifest {
+        latest: 24,
+        latest_base: 19,
+        base: AssetsBaseRelease { version: 19, packs },
+        patches,
+    }
+}
+
+fn installed(root: &Path, version: u32) {
+    for name in ["servants", "ces"] {
+        fs::create_dir_all(root.join(name)).unwrap();
+        fs::write(root.join(name).join(format!("v{version}")), b"old").unwrap();
+    }
+    write_asset_version(root, version).unwrap();
+}
+
+fn manifest() -> AssetsAppManifest {
+    AssetsAppManifest {
+        assets_version: 24,
+        latest_url: "https://test/latest.json".into(),
+        manual_import: Default::default(),
+    }
+}
+
+impl Fixture {
+    fn run(
+        &mut self,
+        root: &Path,
+        remote: &AssetsRemoteManifest,
+        force: bool,
+    ) -> Result<AssetDownloadInstallResult, String> {
+        run_install(
+            self,
+            root,
+            &manifest(),
+            || Ok((remote.clone(), "https://test/".into())),
+            force,
+            &AtomicBool::new(false),
+        )
+    }
+}
+
+#[test]
+fn first_patch_failure_during_reinstallation_keeps_v24() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("assets");
+    installed(&root, 24);
+    let remote = release(tmp.path());
+    let mut io = Fixture {
+        source: tmp.path().into(),
+        fail: Some("patch-v19-to-v20".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        io.run(&root, &remote, true).unwrap_err(),
+        "network: patch-v19-to-v20"
+    );
+    let status = asset_bundle_status_from_root(&root, &manifest());
+    assert_eq!(status.current_version, Some(24));
+    assert!(
+        root.join("servants/v24").exists(),
+        "version={:?}, v19 present={}, v24 missing",
+        status.current_version,
+        root.join("servants/base").exists()
+    );
+    assert_eq!(io.changes, 0);
+}
+
+#[test]
+fn install_asset_zip_base_replace_combines_base_packs_before_replacing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let assets_root = tmp.path().join("assets");
+    fs::create_dir_all(assets_root.join("servants").join("1")).unwrap();
+    fs::write(
+        assets_root.join("servants").join("1").join("old.png"),
+        b"old",
+    )
+    .unwrap();
+
+    let mut remote = release(tmp.path());
+    remote.base.packs = vec![
+        pack(
+            tmp.path(),
+            "json",
+            &[("assets/servants/1/servant.json", br#"{"name":"test"}"#)],
+        ),
+        pack(
+            tmp.path(),
+            "image",
+            &[("assets/servants/1/face_servant_1.png", b"face")],
+        ),
+    ];
+    remote.latest = 19;
+    let mut io = Fixture {
+        source: tmp.path().into(),
+        ..Default::default()
+    };
+    let result = io.run(&assets_root, &remote, true).unwrap();
+    assert_eq!(result.servant_files, 2);
+    assert!(!assets_root
+        .join("servants")
+        .join("1")
+        .join("old.png")
+        .exists());
+    assert!(assets_root
+        .join("servants")
+        .join("1")
+        .join("servant.json")
+        .is_file());
+    assert!(assets_root
+        .join("servants")
+        .join("1")
+        .join("face_servant_1.png")
+        .is_file());
+}
+
+#[test]
+fn patch_faults_stop_each_plan_before_bad_files_or_progress_are_published() {
+    for (version, force) in [(None, false), (Some(24), true), (Some(19), false)] {
+        for failure in ["大小", "sha256", "取消", "zip"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().join("assets");
+            if let Some(version) = version {
+                installed(&root, version);
+            }
+            let mut remote = release(tmp.path());
+            let mut io = Fixture {
+                source: tmp.path().into(),
+                ..Default::default()
+            };
+            let first = &mut remote.patches[0];
+            let kind = "patch-v19-to-v20";
+            match failure {
+                "大小" => first.size += 1,
+                "sha256" => first.sha256 = "wrong".into(),
+                "取消" => io.cancel_on = Some(kind.into()),
+                _ => {
+                    let path = tmp.path().join(&first.file);
+                    fs::write(&path, b"broken").unwrap();
+                    first.sha256 = sha256_file(&path).unwrap();
+                    first.size = 6;
+                }
+            }
+            let error = io.run(&root, &remote, force).unwrap_err();
+            assert!(error.contains(failure), "{error}");
+            assert_eq!(io.requests.last().unwrap(), kind);
+            assert!(!io.events.contains(&(kind.into(), "installed".into())));
+            assert_eq!(
+                io.events.contains(&(kind.into(), "installing".into())),
+                failure == "zip"
+            );
+            assert!(!root.join("servants/v20").exists());
+            assert_eq!(
+                read_asset_version(&root).unwrap().version,
+                version.unwrap_or(19)
+            );
+            assert_eq!(io.changes, usize::from(version.is_none()));
+            if force {
+                assert!(io.events.iter().all(|(_, phase)| phase != "installed"));
+                assert_eq!(fs::read(root.join("servants/v24")).unwrap(), b"old");
+            }
+        }
+    }
+}
+
+#[test]
+fn incomplete_base_never_leaks_the_first_pack_and_retry_preserves_unrelated_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("assets");
+    fs::create_dir_all(root.join("servants")).unwrap();
+    fs::write(root.join("servants/custom"), b"keep").unwrap();
+    let mut remote = release(tmp.path());
+    let mut io = Fixture {
+        source: tmp.path().into(),
+        fail: Some("ce".into()),
+        ..Default::default()
+    };
+    assert!(io.run(&root, &remote, false).is_err());
+    assert!(!root.join("servants/base").exists());
+    assert!(read_asset_version(&root).is_none());
+    assert_eq!(io.changes, 0);
+    io.fail = None;
+    remote.patches.clear();
+    let result = io.run(&root, &remote, false).unwrap();
+    assert_eq!(result.installed_version, Some(19));
+    assert!(asset_bundle_status_from_root(&root, &manifest()).update_available);
+    assert_eq!(fs::read(root.join("servants/custom")).unwrap(), b"keep");
+    assert_eq!(fs::read(root.join("ces/base")).unwrap(), b"v19");
+}
+
+#[test]
+fn shared_install_publishes_only_committed_prefix_and_retry_uses_the_configured_volume() {
+    let home = tempfile::tempdir().unwrap();
+    let volume = std::env::var_os("MASH_TEST_ASSET_VOLUME")
+        .map_or_else(tempfile::tempdir, tempfile::tempdir_in)
+        .unwrap();
+    let old = home.path().join("assets");
+    installed(&old, 22);
+    crate::storage_management::migrate_test_assets(home.path(), volume.path());
+    let revision = || asset_change_revision(home.path()).unwrap();
+    for account in ["A", "B"] {
+        let path = home.path().join(account);
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("app_ui_settings.json"), account).unwrap();
+        fs::write(path.join("history.json"), account).unwrap();
+    }
+    let resolve = || crate::storage_management::checked_assets_path(home.path()).unwrap();
+    let root = resolve();
+    assert!(root.starts_with(volume.path().canonicalize().unwrap()));
+    let remote = release(home.path());
+    let mut io = Fixture {
+        source: home.path().into(),
+        fail: Some("patch-v23-to-v24".into()),
+        ..Default::default()
+    };
+    assert!(io.run(&resolve(), &remote, false).is_err());
+    assert_eq!(io.changes, 1);
+    let prefix = revision();
+    assert_eq!(
+        asset_bundle_status_from_root(&resolve(), &manifest()).current_version,
+        Some(23)
+    );
+    assert!(!root.join("servants/v24").exists());
+    io.fail = None;
+    io.requests.clear();
+    io.fail_refresh = true;
+    assert_eq!(
+        io.run(&resolve(), &remote, false)
+            .unwrap()
+            .installed_version,
+        Some(24)
+    );
+    assert_eq!(io.requests, ["patch-v23-to-v24"]);
+    let complete = revision();
+    assert_ne!(prefix, complete);
+    assert!(!io.run(&resolve(), &remote, false).unwrap().installed);
+    assert_eq!(io.changes, 2);
+    io.fail_refresh = false;
+    io.cancel_on = Some("patch-v22-to-v23".into());
+    assert!(io
+        .run(&resolve(), &remote, true)
+        .unwrap_err()
+        .contains("取消"));
+    assert_eq!(io.changes, 2);
+    assert_eq!(revision(), complete);
+    assert_eq!(read_asset_version(&resolve()).unwrap().version, 24);
+    assert_eq!(fs::read(root.join("servants/v22")).unwrap(), b"old");
+    // Accept a cancellation after the first staged tree was moved into place.
+    let prepared = tempfile::tempdir_in(&root).unwrap();
+    fs::create_dir(prepared.path().join("servants")).unwrap();
+    fs::write(prepared.path().join("servants/discard"), b"staged").unwrap();
+    let cancelled = transaction::commit_tree(&root, prepared.path(), 24, true, || {
+        if root.join("servants/discard").exists() {
+            Err("cancel".to_owned())
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(cancelled, Err("cancel".into()));
+    assert_eq!(fs::read(root.join("servants/v22")).unwrap(), b"old");
+    assert_eq!(read_asset_version(&resolve()).unwrap().version, 24);
+    assert!(!root.join("servants/discard").exists());
+    io.cancel_on = None;
+    assert_eq!(
+        io.run(&resolve(), &remote, true).unwrap().installed_version,
+        Some(24)
+    );
+    assert_eq!(io.changes, 3);
+    assert_ne!(revision(), complete);
+    assert_eq!(fs::read(root.join("servants/v22")).unwrap(), b"new");
+    assert_eq!(fs::read(old.join("servants/v22")).unwrap(), b"old");
+    assert_eq!(read_asset_version(&old).unwrap().version, 22);
+    assert!(!old.join(".downloads").exists());
+    assert_eq!(read_asset_version(&resolve()).unwrap().version, 24);
+    for account in ["A", "B"] {
+        for file in ["app_ui_settings.json", "history.json"] {
+            assert_eq!(
+                fs::read_to_string(home.path().join(account).join(file)).unwrap(),
+                account
+            );
+        }
+    }
+    eprintln!(
+        "active={}, version=24, old={}, version=22",
+        root.display(),
+        old.display()
+    );
+}
+
+#[test]
+fn broken_reinstall_chain_does_not_start_a_download() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("assets");
+    installed(&root, 24);
+    let mut remote = release(tmp.path());
+    remote.patches.remove(2);
+    let mut io = Fixture::default();
+    assert!(io.run(&root, &remote, true).is_err());
+    assert_eq!(fs::read(root.join("servants/v24")).unwrap(), b"old");
+    assert!(io.requests.is_empty());
+    assert_eq!(io.changes, 0);
+}
+
+#[test]
+fn recovery_requires_explicit_reinstall_even_for_a_stale_ordinary_update_request() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("assets");
+    installed(&root, 22);
+    let custom = root.join("servants/custom");
+    fs::write(&custom, b"keep until confirmation").unwrap();
+    let remote = release(home.path());
+    let mut io = Fixture {
+        source: home.path().into(),
+        ..Default::default()
+    };
+
+    // Another profile observed an ordinary update action before a failed
+    // rollback left the old version record next to a mixed installation.
+    fs::write(root.join(ASSET_INCOMPLETE_MARKER), b"pending").unwrap();
+    let error = run_install(
+        &mut io,
+        &root,
+        &manifest(),
+        || panic!("ordinary update must stop before fetching the manifest"),
+        false,
+        &AtomicBool::new(false),
+    )
+    .unwrap_err();
+    assert!(error.contains("重新下载"), "{error}");
+    assert!(io.requests.is_empty());
+    assert_eq!(io.changes, 0);
+    assert_eq!(fs::read(&custom).unwrap(), b"keep until confirmation");
+
+    assert_eq!(io.run(&root, &remote, true).unwrap().plan, "force-base");
+    assert!(!custom.exists());
+    assert_eq!(io.changes, 1);
+    let repaired = asset_bundle_status_from_root(&root, &manifest());
+    assert!(repaired.installed);
+    assert_eq!(repaired.update_plan, "none");
+    assert_eq!(repaired.current_version, Some(24));
+    assert!(repaired.update_check_error.is_none());
+}
+
+#[test]
+fn recovery_status_exposes_the_reinstall_plan_instead_of_an_ordinary_update() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    installed(root, 22);
+    assert_eq!(
+        asset_bundle_status_from_root(root, &manifest()).update_plan,
+        "pending"
+    );
+    fs::write(root.join(ASSET_INCOMPLETE_MARKER), b"pending").unwrap();
+    let status = serde_json::to_value(asset_bundle_status_from_root(root, &manifest())).unwrap();
+    assert_eq!(status["updatePlan"], "force-base");
+    assert_eq!(status["installed"], false);
+    assert_eq!(status["updateAvailable"], false);
+    assert!(status["currentVersion"].is_null());
+}

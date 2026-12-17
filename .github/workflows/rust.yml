@@ -21,66 +21,12 @@ concurrency:
 
 jobs:
   changes:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      rust: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || steps.filter.outputs.rust == 'true' || steps.filter.outputs.unknown == 'true' }}
-      scripts: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || steps.filter.outputs.scripts == 'true' || steps.filter.outputs.release_skill == 'true' || steps.filter.outputs.unknown == 'true' }}
-    steps:
-      - uses: actions/checkout@v4
-        if: github.event_name == 'push'
-        with:
-          fetch-depth: 0
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
-        id: filter
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
-        with:
-          # Same-branch pushes compare the event's before/after commits; PRs use the files API.
-          base: ${{ github.event_name == 'push' && github.ref_name || '' }}
-          predicate-quantifier: some-with-excludes
-          filters: |
-            rust:
-              - 'src-tauri/**'
-              - 'src/types/**'
-              - '.github/workflows/rust.yml'
-              - '!**/*.md'
-              - '!**/{LICENSE,NOTICE}{,.*}'
-            scripts:
-              - 'scripts/**'
-              - 'src-tauri/**'
-              - '.codex/skills/**'
-              - 'package.json'
-              - 'pnpm-lock.yaml'
-              - 'pnpm-workspace.yaml'
-              - '.npmrc'
-              - 'tsconfig.scripts.json'
-              - '.github/workflows/rust.yml'
-              - '!**/*.md'
-              - '!**/{LICENSE,NOTICE}{,.*}'
-            release_skill:
-              - '.codex/skills/mash-release-app/SKILL.md'
-            unknown:
-              - '**'
-              - '!src/**'
-              - '!public/**'
-              - '!src-tauri/**'
-              - '!sidecar/{cv-code,cv-runtime}/**'
-              - '!scripts/**'
-              - '!docs/**'
-              - '!**/*.md'
-              - '!**/{LICENSE,NOTICE}{,.*}'
-              - '!{index.html,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,.npmrc}'
-              - '!{vite,vitest,eslint}.config.*'
-              - '!tsconfig*.json'
-              - '!.codex/skills/**'
-              - '!.github/workflows/{frontend,rust,cv}.yml'
+    uses: ./.github/workflows/changes.yml
 
   test:
     name: Rust (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -105,7 +51,7 @@ jobs:
   scripts:
     name: Release scripts (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.scripts == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.scripts != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -129,6 +75,31 @@ jobs:
       - name: Release script tests
         shell: bash
         run: pnpm test:scripts
+
+  workflows:
+    name: Release workflow checks
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.workflows != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate workflow syntax and job references
+        env:
+          ACTIONLINT_ARCHIVE: actionlint_1.7.12_linux_amd64.tar.gz
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          lint_dir=$(mktemp -d)
+          archive="$lint_dir/$ACTIONLINT_ARCHIVE"
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/rhysd/actionlint/releases/download/v1.7.12/$ACTIONLINT_ARCHIVE" --output "$archive"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$lint_dir" actionlint
+          # This release of actionlint predates GitHub Actions' concurrency.queue option.
+          "$lint_dir/actionlint" -shellcheck= -pyflakes= \
+            -ignore 'unexpected key "queue" for "concurrency" section'
 
   installer:
     name: Windows installer (manual)
@@ -166,22 +137,23 @@ jobs:
   result:
     name: Rust result
     if: always()
-    needs: [changes, test, scripts, installer]
+    needs: [changes, test, scripts, workflows, installer]
     runs-on: ubuntu-latest
     steps:
       - name: Check selected jobs
         shell: bash
         env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
           TEST_RESULT: ${{ needs.test.result }}
-          TEST_EXPECTED: ${{ needs.changes.outputs.rust == 'true' && 'success' || 'skipped' }}
+          TEST_EXPECTED: ${{ needs.changes.outputs.rust != 'false' && 'success' || 'skipped' }}
           SCRIPTS_RESULT: ${{ needs.scripts.result }}
-          SCRIPTS_EXPECTED: ${{ needs.changes.outputs.scripts == 'true' && 'success' || 'skipped' }}
+          SCRIPTS_EXPECTED: ${{ needs.changes.outputs.scripts != 'false' && 'success' || 'skipped' }}
+          WORKFLOWS_RESULT: ${{ needs.workflows.result }}
+          WORKFLOWS_EXPECTED: ${{ needs.changes.outputs.workflows != 'false' && 'success' || 'skipped' }}
           INSTALLER_RESULT: ${{ needs.installer.result }}
           INSTALLER_EXPECTED: ${{ github.event_name == 'workflow_dispatch' && inputs.build_installer && 'success' || 'skipped' }}
         run: |
           set -x
-          test "$CHANGES_RESULT" = success
           test "$TEST_RESULT" = "$TEST_EXPECTED"
           test "$SCRIPTS_RESULT" = "$SCRIPTS_EXPECTED"
+          test "$WORKFLOWS_RESULT" = "$WORKFLOWS_EXPECTED"
           test "$INSTALLER_RESULT" = "$INSTALLER_EXPECTED"

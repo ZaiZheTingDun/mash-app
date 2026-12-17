@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button, Flex, Select, Text } from "@radix-ui/themes";
+import { Flex, Text } from "@radix-ui/themes";
+import { SettingsResourceAction } from "./SettingsResourceRow";
+import { MashSelect } from "../../components/common/MashSelect";
 import { invoke } from "../../tauri";
 import type { TouchControlMode } from "../../types/deviceControl";
 import { SettingsRow } from "./SettingsRow";
@@ -47,17 +49,14 @@ export function TouchControlSetting({ active }: { active: boolean }) {
         {saved && <Text size="1" color="green" role="status">已保存，下次任务开始生效</Text>}
         {error && <Flex gap="2" align="center">
           <Text size="1" color="red" role="alert">{error}</Text>
-          {!mode && <Button size="1" variant="ghost" onClick={() => void load()}>重试读取</Button>}
+          {!mode && <SettingsResourceAction onClick={() => void load()}>重试读取</SettingsResourceAction>}
         </Flex>}
       </>}>
-      <Select.Root value={mode ?? ""} disabled={loading || saving || !mode}
+      <MashSelect label="触控方式" placeholder="选择触控方式" value={mode ?? ""} disabled={loading || saving || !mode}
         onValueChange={(value) => void save(value as TouchControlMode)}>
-        <Select.Trigger aria-label="触控方式" className="recognition-mode-select" placeholder="选择触控方式" />
-        <Select.Content position="popper" className="settings-select-menu">
-          <Select.Item value="scrcpy">scrcpy</Select.Item>
-          <Select.Item value="adb">ADB Input（旧版）</Select.Item>
-        </Select.Content>
-      </Select.Root>
+        <MashSelect.Item value="scrcpy">scrcpy</MashSelect.Item>
+        <MashSelect.Item value="adb">ADB Input（旧版）</MashSelect.Item>
+      </MashSelect>
     </SettingsRow>
   );
 }

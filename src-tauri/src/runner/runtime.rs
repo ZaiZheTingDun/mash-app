@@ -7,19 +7,62 @@
 
 use super::*;
 
-impl Runner {
-    // -- helpers -------------------------------------------------------------
+impl BattleRunHandle {
+    pub(crate) fn request_stop(&self) {
+        // Serialize with worker_started. MCP already holds this lock while taking its snapshot.
+        let _state = self.state.lock().unwrap();
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn worker_started(&self) -> bool {
+        let started = self.transition_lifecycle(RunnerLifecycleEvent::WorkerStarted);
+        started.accepted && started.next == RunnerState::Running
+    }
 
     pub(crate) fn transition_lifecycle(
         &self,
         event: RunnerLifecycleEvent,
     ) -> RunnerLifecycleTransition {
         let mut state = self.state.lock().unwrap();
+        let event = match event {
+            RunnerLifecycleEvent::WorkerStarted
+                if *state == RunnerState::Starting && self.cancel.load(Ordering::Relaxed) =>
+            {
+                RunnerLifecycleEvent::StopRequested
+            }
+            other => other,
+        };
         let transition = runner_lifecycle_transition(state.clone(), event);
         if transition.accepted {
             *state = transition.next.clone();
         }
         transition
+    }
+
+    pub(crate) fn finish_with_reason(&self, reason: BattleStopReason) {
+        if self
+            .transition_lifecycle(RunnerLifecycleEvent::Finished)
+            .accepted
+        {
+            let _ = self.stop_reason.set(reason);
+        }
+    }
+
+    pub(crate) fn finish_after_settlement(&self, stop_requested: bool) {
+        if stop_requested {
+            self.finish_with_reason(BattleStopReason::AfterRound);
+        } else {
+            self.transition_lifecycle(RunnerLifecycleEvent::Finished);
+        }
+    }
+}
+
+impl Runner {
+    pub(crate) fn transition_lifecycle(
+        &self,
+        event: RunnerLifecycleEvent,
+    ) -> RunnerLifecycleTransition {
+        self.run.transition_lifecycle(event)
     }
 
     pub(crate) fn emit(&self, screen: &str, message: &str) {
@@ -70,7 +113,7 @@ impl Runner {
         action: Option<ActionLogMeta>,
     ) {
         let (state_str, status) = {
-            let s = self.state.lock().unwrap();
+            let s = self.run.state.lock().unwrap();
             (format!("{:?}", *s), s.status())
         };
         crate::recognition_diagnostics::logs::record(&self.app_handle, screen, message);
@@ -89,31 +132,18 @@ impl Runner {
     }
 
     pub(crate) fn emit_run_progress(&self) {
-        if let Some(recorder) = &self.run_recorder {
-            recorder.checkpoint(self.completed_mission_runs, &self.ap_recovery_usage);
-        }
-        let progress = BattleRunProgressEvent {
-            completed_runs: self.completed_mission_runs,
-            max_runs: self.config.max_mission_runs,
-            ap_recovery_usage: self.ap_recovery_usage.clone(),
-        };
-        *self.progress.lock().unwrap() = progress.clone();
+        let progress = self.run.progress_snapshot();
+        self.statistics.checkpoint(&progress);
         let _ = self.app_handle.emit("battle-run-progress", progress);
     }
 
     pub(crate) fn record_ap_recovery_usage(&mut self, item: ApRecoveryItem) {
-        self.ap_recovery_usage.increment(item);
+        self.run.record_recovery(item);
         self.emit_run_progress();
     }
 
     pub(crate) fn checkpoint_run_statistics_if_due(&mut self) {
-        if self.last_run_statistics_checkpoint.elapsed() < Duration::from_secs(30) {
-            return;
-        }
-        if let Some(recorder) = &self.run_recorder {
-            recorder.checkpoint(self.completed_mission_runs, &self.ap_recovery_usage);
-        }
-        self.last_run_statistics_checkpoint = Instant::now();
+        self.statistics.checkpoint_if_due(&self.run);
     }
 
     pub(crate) fn sidecar(&mut self) -> &mut SidecarClient {
@@ -121,11 +151,11 @@ impl Runner {
     }
 
     pub(crate) fn is_cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
+        self.run.cancel.load(Ordering::Relaxed)
     }
 
     pub(crate) fn should_stop_after_current(&self) -> bool {
-        self.stop_after_current.load(Ordering::Relaxed)
+        self.run.stop_after_current.load(Ordering::Relaxed)
     }
 
     pub(crate) fn fail_action(&self, screen: &str, action: &str, err: String) {
@@ -137,14 +167,18 @@ impl Runner {
     }
 
     pub(crate) fn tap_at(&mut self, screen: &str, point: Point) -> bool {
-        let (px, py) = point.to_physical(self.screen_w, self.screen_h);
-        match self.touch.tap(px, py) {
+        match self.try_tap_at(point) {
             Ok(()) => true,
             Err(err) => {
                 self.fail_action(screen, "点击", err);
                 false
             }
         }
+    }
+
+    pub(super) fn try_tap_at(&mut self, point: Point) -> Result<(), String> {
+        let (px, py) = point.to_physical(self.screen_w, self.screen_h);
+        self.touch.tap(px, py)
     }
 
     /// Hold a stationary touch at `point` for a controlled duration. The

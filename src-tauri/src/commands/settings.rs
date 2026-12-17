@@ -49,6 +49,14 @@ impl Default for NoblePhantasmDetectionMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CommandCodeMode {
+    #[default]
+    Strict,
+    Prefer,
+}
+
 fn default_noble_phantasm_detection_mode() -> NoblePhantasmDetectionMode {
     NoblePhantasmDetectionMode::Card
 }
@@ -56,6 +64,8 @@ fn default_noble_phantasm_detection_mode() -> NoblePhantasmDetectionMode {
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecognitionSettings {
+    #[serde(default)]
+    pub command_code_mode: CommandCodeMode,
     #[serde(default = "default_noble_phantasm_detection_mode")]
     pub noble_phantasm_detection_mode: NoblePhantasmDetectionMode,
     #[serde(default = "default_support_ce_threshold")]
@@ -91,6 +101,7 @@ pub struct RecognitionSettings {
 impl Default for RecognitionSettings {
     fn default() -> Self {
         Self {
+            command_code_mode: Default::default(),
             noble_phantasm_detection_mode: NoblePhantasmDetectionMode::Card,
             support_ce_threshold: SUPPORT_CE_THRESHOLD_DEFAULT,
             support_ce_full_gate_threshold: SUPPORT_CE_FULL_GATE_THRESHOLD_DEFAULT,
@@ -349,6 +360,7 @@ pub(crate) fn load_recognition_settings(
     let path = root.join("recognition_settings.json");
     let settings: RecognitionSettings = read_json_or_default(&path, "识别设置")?;
     Ok(RecognitionSettings {
+        command_code_mode: settings.command_code_mode,
         noble_phantasm_detection_mode: settings.noble_phantasm_detection_mode,
         support_ce_threshold: normalize_support_ce_threshold(settings.support_ce_threshold)?,
         support_ce_full_gate_threshold: normalize_support_ce_full_gate_threshold(
@@ -419,6 +431,17 @@ pub(crate) fn get_recognition_settings(
     state: crate::ProfileState<Mutex<RecognitionSettings>>,
 ) -> RecognitionSettings {
     *state.lock().unwrap()
+}
+
+#[tauri::command]
+pub(crate) fn set_command_code_mode(
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
+    value: CommandCodeMode,
+) -> Result<RecognitionSettings, String> {
+    update_recognition_settings(&app, state.inner(), |settings| {
+        settings.command_code_mode = value
+    })
 }
 
 #[tauri::command]

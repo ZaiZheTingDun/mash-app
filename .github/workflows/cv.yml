@@ -19,71 +19,12 @@ env:
 
 jobs:
   changes:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      cv: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || steps.filter.outputs.cv == 'true' || steps.filter.outputs.unknown == 'true' }}
-      cvBuild: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || steps.filter.outputs.cvBuild == 'true' || steps.filter.outputs.unknown == 'true' }}
-    steps:
-      - uses: actions/checkout@v4
-        if: github.event_name == 'push'
-        with:
-          fetch-depth: 0
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
-        id: filter
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
-        with:
-          # Same-branch pushes compare the event's before/after commits; PRs use the files API.
-          base: ${{ github.event_name == 'push' && github.ref_name || '' }}
-          predicate-quantifier: some-with-excludes
-          filters: |
-            cv:
-              - 'sidecar/cv-code/**'
-              - 'sidecar/cv-runtime/**'
-              - 'src-tauri/src/screen.rs'
-              - 'src-tauri/src/screen/**'
-              - 'src-tauri/resources/scrcpy/**'
-              - 'src-tauri/resources/runtime-manifest.json'
-              - 'scripts/{macos,windows}/build-cv.{sh,ps1}'
-              - 'src-tauri/build_support.rs'
-              - 'src-tauri/build.rs'
-              - 'scripts/windows/common.ps1'
-              - '.github/workflows/cv.yml'
-              - 'src-tauri/src/commands/**'
-              - 'src-tauri/src/lib.rs'
-              - 'src/types/**'
-              - 'src-tauri/resources/servers/**'
-              - '!**/*.md'
-              - '!**/{LICENSE,NOTICE}{,.*}'
-            cvBuild:
-              - 'sidecar/cv-runtime/**'
-              - 'scripts/{macos,windows}/build-cv.{sh,ps1}'
-              - 'scripts/windows/common.ps1'
-              - '.github/workflows/cv.yml'
-              - '!**/*.md'
-              - '!**/{LICENSE,NOTICE}{,.*}'
-            unknown:
-              - '**'
-              - '!src/**'
-              - '!public/**'
-              - '!src-tauri/**'
-              - '!sidecar/{cv-code,cv-runtime}/**'
-              - '!scripts/**'
-              - '!docs/**'
-              - '!**/*.md'
-              - '!**/{LICENSE,NOTICE}{,.*}'
-              - '!{index.html,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,.npmrc}'
-              - '!{vite,vitest,eslint}.config.*'
-              - '!tsconfig*.json'
-              - '!.codex/skills/**'
-              - '!.github/workflows/{frontend,rust,cv}.yml'
+    uses: ./.github/workflows/changes.yml
 
   test:
     name: CV pytest (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.cv == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.cv != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -117,7 +58,7 @@ jobs:
   runtime:
     name: Windows CV package and integration
     needs: [changes, test]
-    if: needs.changes.outputs.cvBuild == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.cv_build != 'false' && needs.test.result == 'success' }}
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -177,13 +118,11 @@ jobs:
       - name: Check selected jobs
         shell: bash
         env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
           TEST_RESULT: ${{ needs.test.result }}
-          TEST_EXPECTED: ${{ needs.changes.outputs.cv == 'true' && 'success' || 'skipped' }}
+          TEST_EXPECTED: ${{ needs.changes.outputs.cv != 'false' && 'success' || 'skipped' }}
           RUNTIME_RESULT: ${{ needs.runtime.result }}
-          RUNTIME_EXPECTED: ${{ needs.changes.outputs.cvBuild == 'true' && 'success' || 'skipped' }}
+          RUNTIME_EXPECTED: ${{ needs.changes.outputs.cv_build != 'false' && 'success' || 'skipped' }}
         run: |
           set -x
-          test "$CHANGES_RESULT" = success
           test "$TEST_RESULT" = "$TEST_EXPECTED"
           test "$RUNTIME_RESULT" = "$RUNTIME_EXPECTED"

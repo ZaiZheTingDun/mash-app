@@ -16,8 +16,6 @@ try {
     if ($latestName -eq $name) { throw 'Cannot derive latest installer filename.' }
     $prefix = Get-ReleasePrefix
     $sha = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
-    # Validate the immutable download before exposing the mutable latest link.
-    Publish-Artifact $file "$prefix/downloads/versions/$name"
     Publish-Artifact $file "$prefix/downloads/latest/$latestName" 'no-cache'
     Write-Host "SHA-256: $sha"
 } finally { Pop-Location }

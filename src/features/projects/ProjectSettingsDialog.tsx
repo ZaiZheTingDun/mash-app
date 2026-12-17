@@ -1,5 +1,7 @@
+import { MashSelect } from "../../components/common/MashSelect";
+import { Dialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useState } from "react";
-import { Box, Button, Dialog, Flex, Heading, IconButton, Select, Text } from "@radix-ui/themes";
+import { Box, Button, Flex, Heading, IconButton, Text } from "@radix-ui/themes";
 import { Cross1Icon } from "@radix-ui/react-icons";
 import { invoke } from "../../tauri";
 import {
@@ -12,8 +14,8 @@ import { RecognitionThresholdSettings } from "../settings/SettingsRecognitionPag
 import { ProjectRunSettings } from "./ProjectRunSettings";
 import { DiamondSwitch } from "../../components/common/DiamondSwitch";
 import { SettingsRow } from "../settings/SettingsRow";
-import type { Project } from "../../types/project";
-import type { ProjectRecognitionSettings, RecognitionSettings } from "../../types/recognition";
+import type { Project, ProjectPatch } from "../../types/project";
+import type { RecognitionSettings } from "../../types/recognition";
 
 type ProjectSettingsSection = "basic" | "advanced" | "recognition";
 
@@ -21,12 +23,8 @@ interface ProjectSettingsDialogProps {
   open: boolean;
   project: Project | null;
   onOpenChange: (open: boolean) => void;
-  onUpdateProject: (project: Project) => Promise<void>;
+  onUpdateProject: (projectId: string, patch: ProjectPatch) => Promise<void>;
   onSaveThreshold: (projectId: string, key: ThresholdKey, value: number | null) => Promise<void>;
-}
-
-function hasRecognitionOverrides(settings: ProjectRecognitionSettings) {
-  return Object.values(settings).some((value) => value != null);
 }
 
 export function ProjectSettingsDialog({
@@ -92,17 +90,8 @@ export function ProjectSettingsDialog({
   const saveVerifySkillActivationOverride = useCallback(
     async (value: string) => {
       if (!project) return;
-      const recognitionSettings = { ...(project.recognitionSettings ?? {}) };
-      if (value === "inherit") {
-        delete recognitionSettings.verifySkillActivation;
-      } else {
-        recognitionSettings.verifySkillActivation = value === "enabled";
-      }
-      await onUpdateProject({
-        ...project,
-        recognitionSettings: hasRecognitionOverrides(recognitionSettings)
-          ? recognitionSettings
-          : null,
+      await onUpdateProject(project.id, {
+        recognitionSettings: { verifySkillActivation: value === "inherit" ? null : value === "enabled" },
       });
     },
     [onUpdateProject, project]
@@ -119,8 +108,7 @@ export function ProjectSettingsDialog({
   const saveAutoSkillTargetRecognition = useCallback(
     async (value: string) => {
       if (!project) return;
-      await onUpdateProject({
-        ...project,
+      await onUpdateProject(project.id, {
         disableAutoSkillTargetRecognition: value === "disabled",
       });
     },
@@ -130,10 +118,8 @@ export function ProjectSettingsDialog({
   const saveExtraClassFilter = useCallback(
     async (enabled: boolean) => {
       if (!project) return;
-      await onUpdateProject({
-        ...project,
+      await onUpdateProject(project.id, {
         recognitionSettings: {
-          ...(project.recognitionSettings ?? {}),
           enableExtraClassFilter: enabled,
         },
       });
@@ -144,8 +130,7 @@ export function ProjectSettingsDialog({
   const savePreferHigherCriticalChance = useCallback(
     async (enabled: boolean) => {
       if (!project) return;
-      await onUpdateProject({
-        ...project,
+      await onUpdateProject(project.id, {
         preferHigherCriticalChance: enabled,
       });
     },
@@ -259,26 +244,20 @@ export function ProjectSettingsDialog({
                       <SettingsRow label="技能使用确认"
                         description="开启后会确认技能使用成功，失败会进行重试"
                         help={<Text size="1" color="gray">全局当前：{inheritedVerifySkillActivationLabel}</Text>}>
-                        <Select.Root value={verifySkillActivationValue}
+                        <MashSelect label="队伍技能使用确认" value={verifySkillActivationValue}
                           onValueChange={(value) => void saveVerifySkillActivationOverride(value)}>
-                          <Select.Trigger aria-label="队伍技能使用确认" className="recognition-mode-select" />
-                          <Select.Content position="popper" className="settings-select-menu">
-                            <Select.Item value="inherit">继承全局（{inheritedVerifySkillActivationLabel}）</Select.Item>
-                            <Select.Item value="enabled">开启</Select.Item>
-                            <Select.Item value="disabled">关闭</Select.Item>
-                          </Select.Content>
-                        </Select.Root>
+                          <MashSelect.Item value="inherit">继承全局（{inheritedVerifySkillActivationLabel}）</MashSelect.Item>
+                          <MashSelect.Item value="enabled">开启</MashSelect.Item>
+                          <MashSelect.Item value="disabled">关闭</MashSelect.Item>
+                        </MashSelect>
                       </SettingsRow>
                       <SettingsRow label="关闭自动技能目标识别"
                         description="开启后选择技能时始终显示目标选择，不再根据技能数据自动跳过无目标技能。">
-                        <Select.Root value={autoSkillTargetRecognitionValue}
+                        <MashSelect label="关闭自动技能目标识别" value={autoSkillTargetRecognitionValue}
                           onValueChange={(value) => void saveAutoSkillTargetRecognition(value)}>
-                          <Select.Trigger aria-label="关闭自动技能目标识别" className="recognition-mode-select" />
-                          <Select.Content position="popper" className="settings-select-menu">
-                            <Select.Item value="enabled">关闭</Select.Item>
-                            <Select.Item value="disabled">开启</Select.Item>
-                          </Select.Content>
-                        </Select.Root>
+                          <MashSelect.Item value="enabled">关闭</MashSelect.Item>
+                          <MashSelect.Item value="disabled">开启</MashSelect.Item>
+                        </MashSelect>
                       </SettingsRow>
                     </Flex>
                   </Box>

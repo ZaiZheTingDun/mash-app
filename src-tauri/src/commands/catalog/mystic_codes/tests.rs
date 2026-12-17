@@ -39,7 +39,7 @@ fn mystic_code_catalog_exposes_master_figure_and_face_paths() {
         }
     }
 
-    let codes = load_mystic_codes_from_dir(temp.path());
+    let codes = load_mystic_codes_from_dir(temp.path(), crate::Server::Jp);
     assert_eq!(codes.len(), 1);
     assert_eq!(
         codes[0].master_figure_female_path.as_deref(),

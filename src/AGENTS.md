@@ -1,24 +1,36 @@
-# Frontend
+# 前端
 
-## UI Rules
+使用 [mash-frontend](../.agents/skills/mash-frontend/SKILL.md) 查阅组件、布局、交互和预览指南。
 
-- Prefer Radix Themes components and props for common UI: `Button`, `IconButton`, `Card`, `Dialog`, `Select`, `DropdownMenu`, `Tabs`, `TextField`, `Checkbox`, `Switch`, and layout primitives. Add custom CSS only when Radix cannot express the required shape or spacing.
-- For selectable option cards, reuse `OptionCardRadioGroup` instead of hand-rolling a `RadioGroup` plus clickable card shell. `onSelect` is only for related state initialization; the component must still commit the selected `value` through `onValueChange`.
-- For battle-page section titles, reuse `SectionHeading` instead of duplicating the `.battle-section-heading` wrapper.
-- Use Radix theme tokens in `src/styles/` (`var(--gray-*)`, `var(--blue-*)`, `var(--radius-*)`) instead of hard-coded colors. Any custom color should support both light and dark mode through CSS variables. Large feature styles should be split under a feature subdirectory with an `index.css` aggregator.
-- Keep the FGO-inspired look abstract: restrained blue/gold/silver accents, translucent panels, fine grid or line details, and compact operational layouts. Avoid copying game UI literally or adding decorative effects that compete with the controls.
-- Every custom surface, input, and button state must be checked in both light and dark mode. Avoid fixed white backgrounds unless the element is an image/art container that needs a neutral canvas.
-- Preserve dense, task-focused layouts. Do not add marketing-style hero sections, nested cards, large decorative panels, or explanatory in-app text.
-- User-facing text should stay Chinese. Icons should come from `@radix-ui/react-icons` when available.
+## 界面规则
 
-## Conventions
+- 按[组件使用指南](../.agents/skills/mash-frontend/references/components.md)复用 Mash 公共组件，按[页面布局指南](../.agents/skills/mash-frontend/references/page-patterns.md)组织页头、分区、反馈和任务操作。
+- 通用控件与布局优先使用 Radix Themes。仅在组件属性无法表达所需形状或间距时添加自定义 CSS。
+- 界面文案使用中文，图标优先选用 `@radix-ui/react-icons`。
+- 保持紧凑的操作布局，用蓝、金、银点缀、半透明面板和细线条体现 FGO 风格。避免照搬游戏界面、营销横幅、嵌套卡片、大面积装饰和额外的解释性文案。
 
-- **State management**: React local state only (`useState`, `useEffect`, `useMemo`, `useCallback`). No external state libraries.
-- **Components**: Functional components only. Shared primitives live under `src/components/`; larger feature-owned UI should live under `src/features/<feature>/` once it has a clear owner.
-- **Types**: Shared interfaces live in `src/types/`. TS interfaces must stay aligned with Rust serde structs.
-- **Styling**: Use `src/styles/index.css` as the single imported stylesheet entrypoint, split into feature-oriented CSS modules under `src/styles/`. Large feature styles should live in a subdirectory with an `index.css` aggregator (for example `src/styles/team/`). Prefer Radix CSS variables (`var(--gray-7)`, `var(--blue-9)`, `var(--radius-2)`, etc.). No Tailwind, CSS Modules, or styled-components.
-- **FGO team member identity**: A team may contain the same servant once as an owned servant and once as a support servant. Team-related mutations must never identify members by `servantId` alone. Prefer slot/member-instance identity for operations such as update, remove, swap, ordering, and craft-essence changes; keep the support-servant flag as semantic metadata for validation, display, and support-specific behavior.
+## 设计变量
 
-## Testing
+- 遵循[设计系统](../.agents/skills/mash-frontend/references/design-system.md)的颜色、排版、间距、圆角和尺寸约定。保留[颜色导入顺序](styles/color-tokens.css)，区分主题色、交互状态、游戏语义色和业务状态色。
+- 明暗模式通过 CSS 变量适配。仅需要中性底色的图片或美术素材容器可固定使用白色背景。
+- 文字只应用一次字号缩放，共享控件尺寸与所在布局同步调整。
 
-Vitest + `@testing-library/react` + jsdom. Configured in [vite.config.ts](../vite.config.ts) under the `test` block (`include: ["src/**/__tests__/**/*.test.{ts,tsx}"]`). The shared setup (`src/test/setup.ts`) stubs `@tauri-apps/api/core` so `invoke()` resolves against an in-memory mock; component tests use `renderWithTheme` from `src/test/renderWithTheme.tsx` to mount inside a Radix `<Theme>`. **Test files live in a sibling `__tests__/` folder next to the feature or shared component code they cover** (e.g. `src/features/team/__tests__/ContentGrid.test.tsx` for `src/features/team/ContentGrid.tsx`) — never colocated alongside the component file.
+## 代码约定
+
+- 只用函数组件。公共组件放在 `src/components/`，功能专属界面放在 `src/features/<feature>/`。
+- 遵循[状态管理与 IPC 约定](../AGENTS.md#状态管理与-ipc)。临时交互使用 React 本地状态和 Hook，不引入外部状态库。
+- 样式统一从 [src/styles/index.css](styles/index.css) 引入，按功能拆分。大型功能使用子目录和 `index.css` 汇总。不使用 Tailwind、CSS Modules 或 styled-components。
+- 同一从者可同时作为自有从者和助战。更新、移除、换位、排序或更换礼装时，优先使用槽位或成员实例标识，禁止仅按 `servantId` 定位成员。助战标记用于校验、展示和助战专属行为。
+
+## 测试
+
+- Vitest 测试放在对应功能或公共组件目录下的 `__tests__/` 中，遵循 [Vite 测试配置](../vite.config.ts)。
+- 组件测试使用 [renderWithTheme](test/renderWithTheme.tsx) 挂载。Tauri 模拟和交互断言见[交互测试指南](../.agents/skills/mash-frontend/references/interactions.md#交互测试)。
+- 按[视觉回归指南](../.agents/skills/mash-frontend/references/visual-testing.md)检查自定义面板、输入框和按钮在浅色与深色模式下的各个状态，以及下拉框和任务按钮在布局断点前后的宽度。
+
+### Storybook
+
+- 新增公共组件、可复用的业务组件、交互复杂或具有多种视觉状态的组件时，必须提供对应的 [Story](../.agents/skills/mash-frontend/references/storybook.md)。
+- 修改组件的公开属性、交互行为或视觉状态时，同步更新相关 Story。
+- 简单的页面内部组件按需编写 Story。纯布局容器和父组件 Story 已充分覆盖的内部组件无需单独编写。
+- 新增或修改 Story 时，运行 `pnpm build-storybook` 检查类型并构建。涉及交互或视觉回归时，再运行相关 Playwright 用例。运行全套用例可直接用 `pnpm test:visual`，其中已包含构建。

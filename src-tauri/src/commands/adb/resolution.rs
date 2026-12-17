@@ -85,9 +85,11 @@ pub(crate) async fn get_device_resolution(
     app: crate::ProfileApp,
     state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
 ) -> Result<DeviceResolutionStatus, String> {
+    let _connection = crate::device::manager::general(&app)?;
     let serial = selected_serial(state.lock().unwrap().selected_adb_serial.as_deref(), None)?;
     let work = app.state::<ProfileWork>().reserve_io()?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _session = _connection;
         let _work = work;
         let device = adb::Adb::from_ready_serial(&app, adb::resolve_adb_path(&app), serial);
         DeviceResolutionStatus::read(&device)
@@ -104,6 +106,7 @@ pub(crate) async fn reset_device_resolution(
     coordinator: crate::ProfileState<DeviceOperationCoordinator>,
     serial: String,
 ) -> Result<DeviceResolutionResetResult, String> {
+    let _connection = crate::device::manager::general(&app)?;
     let serial = selected_serial(
         state.lock().unwrap().selected_adb_serial.as_deref(),
         Some(&serial),
@@ -112,6 +115,7 @@ pub(crate) async fn reset_device_resolution(
     lease.bind_device(&serial)?;
     let debug = debug_state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _session = _connection;
         let _lease = lease;
         let device = adb::Adb::from_ready_serial(&app, adb::resolve_adb_path(&app), serial);
         // Keep debug commands from starting/reusing a stream until readback completes.

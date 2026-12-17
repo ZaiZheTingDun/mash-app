@@ -130,10 +130,8 @@ pub(crate) fn migrate_legacy_app_data(current: &Path) -> Result<StartupMigration
     })
 }
 
-pub(crate) fn app_assets_dir(app: &tauri::AppHandle) -> PathBuf {
-    let dir = app_data_dir(app).join("assets");
-    fs::create_dir_all(&dir).ok();
-    dir
+pub(crate) fn app_assets_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    crate::storage_management::checked_assets_path(&app_data_dir(app))
 }
 
 pub(crate) fn projects_file_path(app: &crate::ProfileApp) -> PathBuf {
@@ -158,9 +156,15 @@ pub(crate) struct AppUiSettings {
     #[serde(default)]
     pub(crate) active_project_id: Option<String>,
     #[serde(default)]
+    pub(crate) recent_battle_project_ids: Vec<String>,
+    #[serde(default)]
+    pub(crate) recent_battle_project_limit: Option<usize>,
+    #[serde(default)]
     pub(crate) theme: Option<String>,
     #[serde(default)]
     pub(crate) color_theme: AppColorTheme,
+    #[serde(default, deserialize_with = "read_font_scale")]
+    pub(crate) font_scale: AppFontScale,
     #[serde(default)]
     pub(crate) battle_start_panel: BattleStartPanel,
     #[serde(default)]
@@ -185,6 +189,33 @@ pub(crate) enum AppColorTheme {
     #[default]
     Violet,
     Gold,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(try_from = "u8")]
+pub(crate) struct AppFontScale(u8);
+
+impl Default for AppFontScale {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl TryFrom<u8> for AppFontScale {
+    type Error = String;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            100 | 110 | 125 | 150 => Ok(Self(value)),
+            _ => Err(format!("不支持的字号比例：{value}%")),
+        }
+    }
+}
+
+// Only persisted preferences recover from an invalid value. IPC stays strict.
+fn read_font_scale<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AppFontScale, D::Error> {
+    let value = <serde_json::Value as serde::Deserialize>::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
