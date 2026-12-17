@@ -8,6 +8,24 @@ use crate::screen::{FriendInventory, NormRect, OcrRegionResult};
 
 mod sale;
 
+const NAVIGATION_TIMEOUT: Duration = Duration::from_secs(90);
+const INVENTORY_POLL_INTERVAL: Duration = Duration::from_millis(300);
+
+#[derive(Clone, Copy)]
+enum InventoryWait {
+    Navigation { deadline: Instant },
+    SaleCheck,
+}
+
+impl InventoryWait {
+    fn can_poll(self, checks: usize, now: Instant) -> bool {
+        match self {
+            Self::Navigation { deadline } => now < deadline,
+            Self::SaleCheck => checks < 15,
+        }
+    }
+}
+
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SummonOptions {
@@ -147,9 +165,21 @@ impl FriendPointSummonRunner {
         description: &str,
         accept: impl Fn(&FriendInventory) -> bool,
     ) -> AutomationResult<FriendInventory> {
+        self.poll_inventory(description, InventoryWait::SaleCheck, accept)
+    }
+
+    fn poll_inventory(
+        &mut self,
+        description: &str,
+        wait: InventoryWait,
+        accept: impl Fn(&FriendInventory) -> bool,
+    ) -> AutomationResult<FriendInventory> {
         let mut last_page = None;
-        for _ in 0..15 {
+        let mut checks = 0;
+        let mut last_update = Instant::now();
+        while wait.can_poll(checks, Instant::now()) {
             self.guard()?;
+            checks += 1;
             if let Ok(view) = self.sidecar().read_friend_inventory().recoverable()? {
                 if accept(&view) {
                     return Ok(view);
@@ -158,7 +188,19 @@ impl FriendPointSummonRunner {
                     last_page = Some(view.page);
                 }
             }
-            thread::sleep(Duration::from_millis(300));
+            let mut delay = INVENTORY_POLL_INTERVAL;
+            if let InventoryWait::Navigation { deadline } = wait {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                if last_update.elapsed() >= Duration::from_secs(10) {
+                    self.emit("Inventory", &format!("{description}，仍在等待页面加载"));
+                    last_update = Instant::now();
+                }
+                delay = delay.min(remaining);
+            }
+            thread::sleep(delay);
         }
         if last_page.as_deref() == Some("otherTab") {
             return Err("未能确认灵基变还的从者页、选择对象模式和筛选按钮，请检查后重试".into());
@@ -292,13 +334,21 @@ impl FriendPointSummonRunner {
         let mut previous = String::new();
         let mut repeats = 0;
         let mut waiting_for_arrow = false;
-        let started = Instant::now();
+        // All transitions in this route share one budget, including unrecognized frames.
+        let deadline = Instant::now() + NAVIGATION_TIMEOUT;
         loop {
             self.guard()?;
-            if started.elapsed() > Duration::from_secs(90) || repeats >= 3 {
+            if repeats >= 3 {
                 return Err(format!("{message}未成功，请手动定位后重试").into());
             }
-            let view = self.wait_inventory(message, navigation_ready)?;
+            let view = self.poll_inventory(
+                message,
+                InventoryWait::Navigation { deadline },
+                navigation_ready,
+            )?;
+            if Instant::now() >= deadline {
+                return Err(format!("{message}未成功，请手动定位后重试").into());
+            }
             if view.page == target && target != "pool" {
                 return Ok(());
             }
@@ -397,6 +447,34 @@ mod tests {
             });
         let first = frames.into_iter().find(navigation_ready).unwrap();
         assert_eq!(first.page, "sale");
+    }
+
+    #[test]
+    fn slow_sale_entry_can_outlast_fifteen_checks_without_extending_navigation() {
+        let start = Instant::now();
+        let wait = InventoryWait::Navigation {
+            deadline: start + NAVIGATION_TIMEOUT,
+        };
+        // At 300 ms per poll a slow load can legitimately need more than 15 frames.
+        let ready = (0..=40).find(|&check| {
+            let now = start + INVENTORY_POLL_INTERVAL * check;
+            assert!(wait.can_poll(check as usize, now));
+            navigation_ready(&FriendInventory {
+                page: match check {
+                    0..=29 => "unknown",
+                    30..=39 => "otherTab",
+                    _ => "sale",
+                }
+                .into(),
+                ..Default::default()
+            })
+        });
+        assert_eq!(ready, Some(40));
+        // The next hop gets the remaining time, not another 90 seconds.
+        assert!(wait.can_poll(0, start + Duration::from_secs(89)));
+        assert!(!wait.can_poll(0, start + Duration::from_secs(90)));
+        assert!(InventoryWait::SaleCheck.can_poll(14, start));
+        assert!(!InventoryWait::SaleCheck.can_poll(15, start));
     }
 
     #[test]
