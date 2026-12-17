@@ -19,6 +19,7 @@ const SCREENSHOT_DIRS: &[&str] = &[
     "skill-use-probes",
     "rank-up-quest",
     "interlude",
+    "interlude-quest",
     "support-capture",
 ];
 

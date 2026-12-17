@@ -87,7 +87,8 @@ function installAppMock(
     shouldCheckUpdatesToday?: boolean;
   } = {},
 ) {
-  mockInvoke(async (cmd: string, args) => {
+  let currentServer = "JP";
+  mockInvoke(async (cmd: string, args: Record<string, unknown>) => {
     switch (cmd) {
       case "get_packet_capture_workspace":
         return { capture: { phase: "idle", serial: null, message: "", warnings: [], retryAfterMs: 1000 }, history: { revision: 0, records: [], defaultRecordId: null } };
@@ -134,9 +135,12 @@ function installAppMock(
           effectiveSize: { width: 720, height: 1280 },
         };
       case "get_server":
-        return "JP";
+        return currentServer;
       case "set_server":
         if (options.serverChangeError) throw new Error(options.serverChangeError);
+        if (args?.value === "JP" || args?.value === "CN" || args?.value === "TW") {
+          currentServer = args.value;
+        }
         return null;
       case "should_check_updates_today":
         return options.shouldCheckUpdatesToday ?? false;
@@ -1724,12 +1728,19 @@ describe("App active project restore", () => {
     await user.click(screen.getByRole("button", { name: "主页" }));
     await user.click(screen.getByRole("button", { name: "战斗" }));
     await user.click(screen.getByRole("button", { name: "幕间物语" }));
-    expect(screen.getByRole("heading", { name: "幕间物语" })).toBeInTheDocument();
-    await user.click(screen.getByRole("radio", { name: "按顺序完成所有幕间物语" }));
-    await user.click(screen.getByRole("button", { name: "开始幕间物语" }));
-    expect(invoke).toHaveBeenCalledWith("start_interlude_automation", expect.objectContaining({
-      workflow: { mode: "all", captureId: null, candidateId: null },
-    }));
+    expect(screen.getByText("幕间物语")).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: /完成所有可打幕间/ }));
+    if (server === "国服") {
+      await user.click(screen.getByRole("button", { name: "开始幕间物语" }));
+      expect(invoke).toHaveBeenCalledWith("start_interlude_automation", expect.objectContaining({
+        workflow: { mode: "all", captureId: null, candidateId: null },
+      }));
+    } else {
+      // 幕间物语自动化首版仅支持国服；日服入口只做展示。
+      expect(screen.getByText("幕间物语自动化首版仅支持国服。")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "开始幕间物语" })).toBeDisabled();
+      expect(invoke).not.toHaveBeenCalledWith("start_interlude_automation", expect.anything());
+    }
   });
 
   it("keeps the current server and rank-up workflow when the server switch is rejected", async () => {

@@ -1,4 +1,3 @@
-from functools import partial
 from typing import Optional
 
 import cv2
@@ -6,8 +5,7 @@ import numpy as np
 
 from mash_cv.core.config import ScreenConfig
 from mash_cv.core.templates import TemplateStore
-from mash_cv.detection.elements import _find_all_template_matches, _find_element
-from mash_cv.quests.interlude import INTERLUDE_REFERENCE_WIDTH, find_interlude_rows
+from mash_cv.detection.elements import _find_all_template_matches
 
 RANK_UP_QUEST_ROW_TEMPLATE = "rank-up-quest/text_rank_up_quest_anchor"
 
@@ -192,20 +190,3 @@ def _find_rank_up_quest_rows(settings: ScreenConfig, store: TemplateStore, img: 
             "pairedRowCount": len(rows),
         },
     }
-
-
-def _find_interlude_rows(store: TemplateStore, img: np.ndarray, screen: str) -> dict:
-    return find_interlude_rows(
-        img,
-        screen,
-        find_matches=partial(
-            _find_all_template_matches,
-            store,
-            template_reference_width=INTERLUDE_REFERENCE_WIDTH,
-        ),
-        find_element=partial(
-            _find_element,
-            store,
-            template_reference_width=INTERLUDE_REFERENCE_WIDTH,
-        ),
-    )

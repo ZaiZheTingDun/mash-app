@@ -20,7 +20,16 @@ NO_FRAME = {
     "find_element": {"found": False},
     "find_element_by_name": {"found": False},
     "find_rank_up_quest_rows": {"rows": []},
-    "find_interlude_rows": {},
+    "find_interlude_quest_rows": {
+        "rows": [],
+        "diagnostics": {
+            "normalAnchorCount": 0,
+            "quickLinkAnchorCount": 0,
+            "freeQuestAnchorCount": 0,
+            "pairedRowCount": 0,
+        },
+    },
+    "find_interlude_dialogue_choices": {},
     "read_friend_inventory": {},
     "read_region_luma": {"ok": False, "meanLuma": 0.0},
     "probe_order_change_selection": {"selected": False, "sampleLumas": []},

@@ -9,7 +9,7 @@ use tauri_plugin_notification::NotificationExt;
 pub(super) fn task_name(
     project: &str,
     rank_up: Option<&RankUpQuestWorkflowConfig>,
-    interlude: Option<InterludeWorkflowConfig>,
+    interlude: Option<&InterludeWorkflowConfig>,
 ) -> String {
     if interlude.is_some() {
         format!("幕间物语 · {project}")

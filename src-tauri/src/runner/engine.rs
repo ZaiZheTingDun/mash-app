@@ -84,7 +84,7 @@ impl Runner {
     }
 
     fn run_loop(&mut self, support_trace: &mut SupportSearchTrace) -> AutomationResult<()> {
-        if self.interlude.is_some() {
+        if self.interlude_quest_active() {
             self.sidecar().use_interlude_detection();
         } else {
             self.sidecar().use_battle_detection();
@@ -134,7 +134,7 @@ impl Runner {
                 }
                 detection
             };
-            let screen = match detection.recoverable()? {
+            let mut screen = match detection.recoverable()? {
                 Ok(s) => s,
                 Err(e) => {
                     self.transition_lifecycle(RunnerLifecycleEvent::Failed {
@@ -148,6 +148,51 @@ impl Runner {
 
             #[cfg(dev)]
             self.battle_trace.observe_exit(screen, self.is_cancelled());
+
+            if !self.interlude_navigation_phase()
+                && !self.interlude_stage_recovery_active()
+                && self.probe_interlude_dialogue(screen)?
+            {
+                unknown_count = 0;
+                self.battle.reset_battle_load_wait(Instant::now());
+                thread::sleep(POLL_INTERVAL);
+                continue;
+            }
+            // Dialogue is unexpected during navigation. A failed dialogue
+            // probe must also fall through to waiting, not advance a phase.
+            if matches!(screen, Screen::Dialog | Screen::DialogSkipConfirm) {
+                screen = Screen::Unknown;
+            }
+
+            if screen == Screen::Unknown {
+                if self.try_interlude_continue_prompt()?
+                    || self.try_interlude_prompt_detail_close()?
+                    || self.try_interlude_stage_menu(screen)?
+                {
+                    if matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. }) {
+                        return Ok(());
+                    }
+                    unknown_count = 0;
+                    thread::sleep(POLL_INTERVAL);
+                    continue;
+                }
+
+                // A reward may appear immediately after the last dialogue.
+                // Keep the unknown-screen budget so an unresponsive popup
+                // cannot cause an unlimited number of close attempts.
+                if unknown_count.saturating_add(1) < timeout
+                    && self.handle_interlude_reward_popup()?
+                {
+                    unknown_count += 1;
+                    thread::sleep(POLL_INTERVAL);
+                    continue;
+                }
+                if !self.interlude_stage_recovery_active() && self.interlude_dialogue_grace_active() {
+                    self.emit_debug("InterludeQuest", "剧情播放中，暂不累计未知画面超时");
+                    thread::sleep(POLL_INTERVAL);
+                    continue;
+                }
+            }
 
             if support_search_screen_exited(last_detected_screen, screen) {
                 if support_trace.is_active() {
@@ -163,12 +208,21 @@ impl Runner {
 
             self.resolve_pending_ap_recovery(screen);
 
-            if self.handle_interlude_screen(screen)? {
-                let finished = matches!(*self.run.state.lock().unwrap(), RunnerState::Finished);
-                if finished {
-                    self.emit("", "自动化已完成");
+            let interlude_return_tapped = self.tap_interlude_return_if_due(screen);
+            let interlude_result_tapped = screen == Screen::Unknown
+                && !self.interlude_stage_recovery_active()
+                && unknown_count.saturating_add(1) < timeout
+                && self.tap_interlude_result_popup_if_due(last_detected_screen);
+            if interlude_return_tapped || interlude_result_tapped {
+                if matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. }) {
                     return Ok(());
                 }
+                unknown_count += 1;
+                thread::sleep(POLL_INTERVAL);
+                continue;
+            }
+
+            if self.handle_interlude_stage_wait(screen)? {
                 if matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. }) {
                     return Ok(());
                 }
@@ -182,11 +236,22 @@ impl Runner {
                 continue;
             }
 
+            if self.handle_interlude_navigation_wait(screen)? {
+                if matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. }) {
+                    return Ok(());
+                }
+                thread::sleep(POLL_INTERVAL);
+                continue;
+            }
+
+            if !self.observe_interlude_quest_screen(screen) {
+                return Ok(());
+            }
             if !self.observe_rank_up_quest_screen(screen) {
                 return Ok(());
             }
 
-            if self.handle_battle_load_screen(screen)? {
+            if screen != Screen::FrontlineIncompleteDialog && self.handle_battle_load_screen(screen)? {
                 if matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. }) {
                     return Ok(());
                 }
@@ -207,15 +272,87 @@ impl Runner {
             self.settlement.observe(screen);
 
             match screen {
+                Screen::Main
+                | Screen::ChaldeaGate
+                | Screen::InterludeQuest
+                | Screen::InterludeStage => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_interlude_quest_screen(screen)?;
+                }
+                Screen::QuestConfirm
+                | Screen::DialogueBattleQuestConfirm
+                | Screen::TurnLimitQuestConfirm
+                | Screen::NoBattleQuestConfirm => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_interlude_confirm(screen)?;
+                }
+                Screen::FormationSourceDialog
+                | Screen::FormationConditionDialog
+                | Screen::FormationUnsatisfiedDialog
+                | Screen::FormationLimitDialog
+                | Screen::AutoFormationDialog
+                | Screen::EmptySlotAutoFormationDialog
+                | Screen::FormationEditor => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_interlude_formation_dialog(screen)?;
+                }
+                Screen::FrontlineIncompleteDialog => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_interlude_frontline_incomplete()?;
+                }
+                Screen::Dialog | Screen::DialogSkipConfirm => {}
+                Screen::BattleContinue => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_interlude_battle_continue();
+                }
+                Screen::CharmConfirm => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_interlude_charm_confirm();
+                }
+                Screen::InterludeUnlocked => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_interlude_unlocked()?;
+                }
+                Screen::MasterMissionUpdate => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_interlude_master_mission_update()?;
+                }
+                Screen::ServantProfileUpdate => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_interlude_profile_update();
+                }
+                Screen::RetreatConfirm => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_interlude_retreat_confirm()?;
+                }
+                Screen::RetreatNotice => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_interlude_retreat_notice();
+                }
                 Screen::RankUpQuest => {
                     unknown_count = 0;
                     last_detected_screen = screen;
                     self.handle_rank_up_quest()?;
                 }
-                Screen::TeamConfirm => {
+                Screen::TeamConfirm | Screen::TeamConfirmInterlude => {
                     unknown_count = 0;
                     last_detected_screen = screen;
-                    self.handle_team_confirm()?;
+                    if self.interlude_quest_active() {
+                        self.handle_interlude_team_confirm(screen)?;
+                    } else {
+                        self.handle_team_confirm()?;
+                    }
                 }
                 Screen::TeamChange => {
                     unknown_count = 0;
@@ -225,7 +362,11 @@ impl Runner {
                 Screen::OwnedGrandCePopup => {
                     unknown_count = 0;
                     last_detected_screen = screen;
-                    self.handle_owned_grand_ce_popup();
+                    if self.interlude_quest_active() {
+                        self.handle_interlude_support_select()?;
+                    } else {
+                        self.handle_owned_grand_ce_popup();
+                    }
                 }
                 Screen::SupportSelect => {
                     unknown_count = 0;
@@ -247,12 +388,20 @@ impl Runner {
                         // class-filter, CE-only, or first-row selection tap.
                         continue;
                     }
-                    support_trace.in_scope(|| self.handle_support_select())?;
+                    if self.interlude_quest_active() {
+                        self.handle_interlude_support_select()?;
+                    } else {
+                        support_trace.in_scope(|| self.handle_support_select())?;
+                    }
                 }
                 Screen::ServantSelect => {
                     unknown_count = 0;
                     last_detected_screen = screen;
-                    self.handle_servant_select()?;
+                    if self.interlude_restricted_selection_active() {
+                        self.handle_interlude_support_select()?;
+                    } else {
+                        self.handle_servant_select()?;
+                    }
                 }
                 Screen::Battle => {
                     unknown_count = 0;
@@ -322,21 +471,26 @@ impl Runner {
                 | Screen::InterludeMap
                 | Screen::InterludeStory
                 | Screen::InterludeCompletion => {
+                    if screen == Screen::InterludeCompletion
+                        && self.interlude_quest_active()
+                        && self.handle_interlude_rank_up_unlock()?
+                    {
+                        if matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. }) {
+                            return Ok(());
+                        }
+                        unknown_count = 0;
+                        last_detected_screen = screen;
+                        thread::sleep(POLL_INTERVAL);
+                        continue;
+                    }
                     unknown_count += 1;
                     let timeout = self.config.unknown_screen_timeout_count;
                     if unknown_count >= timeout {
                         #[cfg(dev)]
                         self.battle_trace
                             .finish_with_reason("timed_out", "screen_detection");
-                        if screen == Screen::Unknown {
-                            self.save_interlude_settlement_timeout_sample();
-                        }
-                        let message = if let Some(guidance) = self
-                            .interlude
-                            .as_ref()
-                            .and_then(InterludeRuntime::pending_start_guidance)
-                        {
-                            format!("无法识别当前画面。{guidance}")
+                        let message = if self.interlude_navigation_phase() {
+                            "当前不是干净的主界面/迦勒底之门（可能有登录奖励或公告弹窗），请先关闭后重试".to_string()
                         } else if self.rank_up_quest_transition_message().is_some() {
                             "等待强化任务页面切换超时".into()
                         } else {
@@ -346,7 +500,9 @@ impl Runner {
                             message: message.clone(),
                         });
                         self.emit(
-                            if self.rank_up_quest_transition_message().is_some() {
+                            if self.interlude_navigation_phase() {
+                                "InterludeQuest"
+                            } else if self.rank_up_quest_transition_message().is_some() {
                                 "RankUpQuest"
                             } else {
                                 "Unknown"
@@ -355,6 +511,14 @@ impl Runner {
                         );
                         self.save_recognition_failure(&message);
                         return Ok(());
+                    }
+                    if let Some(message) = self.interlude_quest_transition_message() {
+                        self.emit(
+                            "InterludeQuest",
+                            &format!("{message} ({unknown_count}/{timeout})"),
+                        );
+                        thread::sleep(POLL_INTERVAL);
+                        continue;
                     }
                     if let Some(message) = self.rank_up_quest_transition_message() {
                         self.emit(
@@ -377,15 +541,11 @@ impl Runner {
                         );
                         continue;
                     }
-                    if self.try_continue_interlude_settlement()? {
-                        thread::sleep(ACTION_DELAY);
-                        continue;
-                    }
                     self.emit(
                         "Unknown",
                         &unknown_screen_wait_message(self.server, unknown_count, timeout),
                     );
-                    if self.interlude.is_none() && is_battle_result_screen(last_detected_screen) {
+                    if !self.interlude_quest_active() && is_battle_result_screen(last_detected_screen) {
                         self.emit_debug("Unknown", "结算页可能被弹窗遮挡，尝试点击跳过区域");
                         if self.tap_at("Unknown", BATTLE_RESULT_POPUP_SKIP) {
                             thread::sleep(ACTION_DELAY);

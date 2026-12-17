@@ -188,27 +188,51 @@ fn rank_and_interlude_use_their_own_workflows_without_inheriting_repeats() {
         std::slice::from_ref(&project),
     )
     .unwrap();
-    for (workflow, rank) in [
-        (
-            DesktopWorkflow::RankUpQuest(RankUpQuestWorkflowConfig::all()),
-            true,
-        ),
-        (
-            DesktopWorkflow::Interlude(InterludeWorkflowConfig::All),
-            false,
-        ),
-    ] {
-        let start = BattleStart::Desktop {
-            project_id: project.id.clone(),
-            overrides: serde_json::from_value(json!({"apRecoveryLimits": {"gold": 1}})).unwrap(),
-            workflow,
-        };
-        let (run, _) = prepare_battle_start(dir.path(), start, Default::default()).unwrap();
-        assert_eq!(run.rank_up_quest.is_some(), rank);
-        assert_eq!(run.interlude.is_some(), !rank);
-        assert!(!run.repeat_mission);
-        assert_eq!(run.max_mission_runs, None);
-        assert_eq!(run.ap_recovery_items, [Gold]);
-        assert_eq!(run.ap_recovery_limits.gold, Some(1));
-    }
+    let start = BattleStart::Desktop {
+        project_id: project.id.clone(),
+        overrides: serde_json::from_value(json!({"apRecoveryLimits": {"gold": 1}})).unwrap(),
+        workflow: DesktopWorkflow::RankUpQuest(RankUpQuestWorkflowConfig::all()),
+    };
+    let (rank_run, _) = prepare_battle_start(dir.path(), start, Default::default()).unwrap();
+    assert!(rank_run.rank_up_quest.is_some());
+    assert!(rank_run.interlude_quest.is_none());
+    assert!(!rank_run.repeat_mission);
+    assert_eq!(rank_run.max_mission_runs, None);
+    assert_eq!(rank_run.ap_recovery_items, [Gold]);
+    assert_eq!(rank_run.ap_recovery_limits.gold, Some(1));
+
+    // The standalone interlude workflow carries its own task settings and
+    // never inherits the project's repeat configuration.
+    let mut config: RunConfig = serde_json::from_value(json!({
+        "projectId": "interlude",
+        "partyOrder": null,
+        "supportClassFilter": null,
+        "supportServantName": null,
+        "servantSelections": [],
+        "maxSupportScrolls": 3,
+        "apRecoveryItems": ["gold"],
+        "apRecoveryLimits": {"gold": 1}
+    }))
+    .unwrap();
+    config.interlude_quest = Some(crate::runner::InterludeWorkflowConfig {
+        task: Default::default(),
+        target: None,
+    });
+    let (run, _) = prepare_battle_start(
+        dir.path(),
+        BattleStart::Interlude {
+            config,
+            project: new_project("幕间任务".into(), false, GrandClass::Saber),
+        },
+        Default::default(),
+    )
+    .unwrap();
+    assert!(run.rank_up_quest.is_none());
+    assert!(run.interlude_quest.is_some());
+    assert!(!run.repeat_mission);
+    assert_eq!(run.max_mission_runs, None);
+    assert_eq!(run.ap_recovery_items, [Gold]);
+    assert_eq!(run.ap_recovery_limits.gold, Some(1));
+    assert!(run.auto_battle_takeover);
+    assert!(run.skip_team_verification);
 }

@@ -27,6 +27,7 @@ function renderHome(overrides: Partial<React.ComponentProps<typeof HomePage>> = 
       showSummon
       showEnhancement
       showRankUpQuest
+      showInterlude
       showAutoBattle
       onSelectFigure={onSelectFigure}
       onOpenTeam={vi.fn()}
@@ -35,6 +36,7 @@ function renderHome(overrides: Partial<React.ComponentProps<typeof HomePage>> = 
       onOpenLotteryDraw={vi.fn()}
       onOpenCraftEssenceEnhancement={vi.fn()}
       onOpenRankUpQuest={vi.fn()}
+      onOpenInterlude={vi.fn()}
       onOpenServantEnhancement={vi.fn()}
       onOpenAutoBattle={vi.fn()}
       {...overrides}
