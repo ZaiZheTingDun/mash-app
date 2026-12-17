@@ -50,6 +50,7 @@ def find_supports(session: CvSession, cmd: dict) -> dict:
         bool(cmd.get("supportFullListOcrFallback", False)),
         False,
         bool(cmd.get("matchAnyServant", False)),
+        bool(cmd.get("timings", False)),
     )
 
 

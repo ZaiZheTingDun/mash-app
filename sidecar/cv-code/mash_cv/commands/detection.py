@@ -158,7 +158,12 @@ def ocr_region(session: CvSession, cmd: dict) -> dict:
     img, err = session.frames.load_frame(cmd)
     if img is None:
         return {"fragments": [], "fullText": "", "error": err}
-    return _ocr_region(session.ocr_service, img, cmd.get("region", DEFAULT_REGION))
+    return _ocr_region(
+        session.ocr_service,
+        img,
+        cmd.get("region", DEFAULT_REGION),
+        scale=float(cmd.get("scale", 1.0)),
+    )
 
 
 def probe_template(session: CvSession, cmd: dict) -> dict:

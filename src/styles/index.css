@@ -18,6 +18,7 @@
 @import "./status-and-battle.css";
 @import "./enhancement/index.css";
 @import "./debug.css";
+@import "./bench.css";
 @import "./rank-up-quest.css";
 @import "./auto-battle.css";
 @import "./command/index.css";

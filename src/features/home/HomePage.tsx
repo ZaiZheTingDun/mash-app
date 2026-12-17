@@ -25,6 +25,7 @@ interface HomePageProps {
   onOpenInterlude?: () => void;
   onOpenServantEnhancement: () => void;
   onOpenAutoBattle: () => void;
+  onOpenBench?: () => void;
 }
 
 export function HomePage({
@@ -45,6 +46,7 @@ export function HomePage({
   onOpenInterlude,
   onOpenServantEnhancement,
   onOpenAutoBattle,
+  onOpenBench,
 }: HomePageProps) {
   const [menu, setMenu] = useState<"home" | "battle" | "tools">("home");
   const menuTitle = { home: "选择任务", battle: "战斗", tools: "工具" }[menu];
@@ -125,6 +127,18 @@ export function HomePage({
 
   return (
     <main className="home-page">
+      {onOpenBench && (
+        <Button
+          type="button"
+          className="home-bench-button"
+          variant="ghost"
+          color="gray"
+          size="1"
+          onClick={onOpenBench}
+        >
+          测试
+        </Button>
+      )}
       <div className="home-panel">
         <div className="home-figure-area">
           <div className="home-figure-trigger">

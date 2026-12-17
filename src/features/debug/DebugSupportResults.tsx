@@ -1,6 +1,8 @@
 import { Fragment } from "react";
 import { Box, Flex, Text } from "@radix-ui/themes";
 import { DebugSection } from "./DebugSection";
+import { DEBUG_SECTION_HELP } from "./debugSectionHelp";
+import { debugTiming, useDebugTimingSnapshot } from "./debugTiming";
 import { supportLevelList, supportPanelLabel, supportSkillDiagnosticsText } from "./debugPageHelpers";
 import type { FindSupportsResultDto, ServantMetadataDto } from "./debugTypes";
 
@@ -10,9 +12,13 @@ interface DebugSupportResultsProps {
 }
 
 export function DebugSupportResults({ supportMetadata, supportResult }: DebugSupportResultsProps) {
+  useDebugTimingSnapshot();
+  const timingEnabled = debugTiming.enabled;
   return (
     <DebugSection
       title="助战识别"
+      help={DEBUG_SECTION_HELP.supportResult}
+      timing={timingEnabled ? debugTiming.latest("识别助战") : undefined}
       badge={supportResult?.supports.length || undefined}
     >
       <Box className="debug-match-list">
@@ -85,7 +91,11 @@ export function DebugSupportResults({ supportMetadata, supportResult }: DebugSup
         {supportResult?.supports.map((s, i) => (
           <Box
             key={`support-side-${i}`}
-            className={`debug-match-entry ${s.scoreFilterPassed === false ? "missed" : "found"}`}
+            className={`debug-match-entry ${
+              s.scoreFilterPassed === false || s.levelFilterPassed === false
+                ? "missed"
+                : "found"
+            }`}
           >
             <Flex justify="between" align="center">
               <Text size="2" weight="medium">
@@ -93,6 +103,7 @@ export function DebugSupportResults({ supportMetadata, supportResult }: DebugSup
               </Text>
               <Text size="1" color="gray">
                 tap ({s.tap.x.toFixed(3)}, {s.tap.y.toFixed(3)})
+                {s.elapsedMs != null ? ` · ${s.elapsedMs} ms` : ""}
               </Text>
             </Flex>
             <Text size="1" color="green">
@@ -130,6 +141,16 @@ export function DebugSupportResults({ supportMetadata, supportResult }: DebugSup
               <Text size="1" color="red">
                 分值识别失败 · ✗ {s.scoreFilterReason ?? "未达标"}
                 {s.scoreText ? `（OCR: ${s.scoreText}）` : ""}
+              </Text>
+            )}
+            {s.levelFilterPassed === true && (
+              <Text size="1" color="green">
+                等级筛选 · ✓ 达标
+              </Text>
+            )}
+            {s.levelFilterPassed === false && (
+              <Text size="1" color="red">
+                等级筛选 · ✗ {s.levelFilterReason ?? "未达标"}
               </Text>
             )}
             {s.skillPanel && (
@@ -265,6 +286,13 @@ export function DebugSupportResults({ supportMetadata, supportResult }: DebugSup
               </Box>
             )}
           </>
+        )}
+        {supportResult?.diagnostics.timings && (
+          <Text size="1" color="gray">
+            耗时：OCR {supportResult.diagnostics.timings.ocrMs ?? 0} ms ·
+            逐行明细 {supportResult.diagnostics.timings.detailsMs ?? 0} ms ·
+            合计 {supportResult.diagnostics.timings.totalMs ?? 0} ms
+          </Text>
         )}
       </Box>
     </DebugSection>

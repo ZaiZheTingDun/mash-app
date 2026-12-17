@@ -72,7 +72,7 @@ describe("debug canvas window", () => {
       opened && label === canvas ? { once: popout.once } : null);
     vi.mocked(invoke).mockImplementation(async (command, args) => {
       if (command === "debug_get_cv_config") return { screens: {} };
-      if (command === "debug_list_templates" || command === "debug_list_servant_assets") return [];
+      if (command === "debug_list_template_files" || command === "debug_list_servant_assets") return [];
       if (command === "debug_get_runner_coordinates") return { groups: [] };
       if (command === "get_command_codes") return { status: "ready", entries: [] };
       if (command === "open_debug_canvas") {
@@ -112,7 +112,7 @@ describe("debug canvas window", () => {
     act(() => handlers.get("debug-canvas:state")?.({
       imageSrc: "asset:///sample.png", probes: [], commandCards: [], npGaugeSlots: [],
       battleScene: null, attackButton: null, enhancementServantResult: null, supportResult: null,
-      coordinates: null, showDigitRecognitionRegions: false, showCoordOverlay: false, visibleCoordGroups: [],
+      coordinates: null, showDigitRecognitionRegions: false, visibleCoordGroups: [],
     }));
     expect(await screen.findByRole("img", { name: "screenshot" })).toHaveAttribute("src", "asset:///sample.png");
     page.unmount();
