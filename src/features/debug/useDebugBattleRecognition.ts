@@ -1,16 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import { invoke } from "../../tauri";
+import { debugTiming } from "./debugTiming";
 import { BATTLE_SCENE_FAIL_HINTS, debugPercent, npCardStatus, npGaugeStatus } from "./debugPageHelpers";
 import type {
   AttackButtonResultDto,
   BattleSceneResultDto,
   BondLevelUpReadResultDto,
   DebugCaptureResult,
+  DebugHistoryEntry,
   DebugLog,
+  DebugSkillCooldownsResultDto,
+  DebugSkillSlotsResultDto,
   NoblePhantasmMatchDto,
+  ProbeResult,
 } from "./debugTypes";
 
-export function useDebugBattleRecognition(capture: DebugCaptureResult | null, log: DebugLog) {
+export function useDebugBattleRecognition(
+  capture: DebugCaptureResult | null,
+  log: DebugLog,
+  pushHistory: (entry: Omit<DebugHistoryEntry, "id" | "timestamp">) => void,
+  setProbes: Dispatch<SetStateAction<ProbeResult[]>>,
+) {
   const [npGaugeSlots, setNpGaugeSlots] = useState<NoblePhantasmMatchDto[]>([]);
   const [debuggingNpGauges, setDebuggingNpGauges] = useState(false);
   const [recognizingDigitRegions, setRecognizingDigitRegions] = useState(false);
@@ -24,14 +35,39 @@ export function useDebugBattleRecognition(capture: DebugCaptureResult | null, lo
   const [attackButton, setAttackButton] =
     useState<AttackButtonResultDto | null>(null);
   const [findingAttackButton, setFindingAttackButton] = useState(false);
+  const [skillSlots, setSkillSlots] = useState<DebugSkillSlotsResultDto | null>(
+    null
+  );
+  const [findingSkillSlots, setFindingSkillSlots] = useState(false);
+  const [skillSlotThreshold, setSkillSlotThreshold] = useState(185);
+  const [skillSlotMinFraction, setSkillSlotMinFraction] = useState(0.95);
+  const [skillCooldowns, setSkillCooldowns] =
+    useState<DebugSkillCooldownsResultDto | null>(null);
+  const [findingSkillCooldowns, setFindingSkillCooldowns] = useState(false);
+  const [cooldownCornerDx, setCooldownCornerDx] = useState(0.012);
+  const [cooldownCornerDy, setCooldownCornerDy] = useState(0.009);
+  const [cooldownCornerW, setCooldownCornerW] = useState(0.015);
+  const [cooldownCornerH, setCooldownCornerH] = useState(0.04);
+  const [cooldownScale, setCooldownScale] = useState(1);
+  const [cooldownMinConfidence, setCooldownMinConfidence] = useState(0.6);
+  const [cooldownSection, setCooldownSection] = useState<"servant" | "equipment">(
+    "servant"
+  );
+  const [requireCooldownLabel, setRequireCooldownLabel] = useState(true);
+  const [cooldownMode, setCooldownMode] = useState<"det" | "rec">("det");
   const npGaugePollingInFlight = useRef(false);
 
   const readNpGauges = useCallback(
     async (options: { logResult: boolean; live: boolean }) => {
-      const slots = await invoke<NoblePhantasmMatchDto[]>(
-        options.live
-          ? "debug_read_noble_phantasm_gauges_live"
-          : "debug_read_noble_phantasm_gauges"
+      const slots = await debugTiming.run(
+        options.live ? "动态宝具检测" : "读取宝具识别",
+        () =>
+          invoke<NoblePhantasmMatchDto[]>(
+            options.live
+              ? "debug_read_noble_phantasm_gauges_live"
+              : "debug_read_noble_phantasm_gauges"
+          ),
+        options.live ? { replace: true } : undefined
       );
       setNpGaugeSlots(slots);
       if (options.logResult) {
@@ -59,10 +95,16 @@ export function useDebugBattleRecognition(capture: DebugCaptureResult | null, lo
             ).join("；")}`
           : "";
         log(`${label}: 回合 ${turnCount} · 卡 ${cardReadyCount}/${slots.length} · 条 ${gaugeReadyCount}/${slots.length} | ${summary}${ctcSummary}`);
+        pushHistory({
+          label,
+          summary: `回合 ${turnCount} · 卡 ${cardReadyCount}/${slots.length} · 条 ${gaugeReadyCount}/${slots.length}`,
+          ok: cardReadyCount + gaugeReadyCount > 0,
+          elapsedMs: debugTiming.latest(label),
+        });
       }
       return slots;
     },
-    [log]
+    [log, pushHistory]
   );
 
   const handleRecognizeDigitRegions = useCallback(async () => {
@@ -148,8 +190,8 @@ export function useDebugBattleRecognition(capture: DebugCaptureResult | null, lo
     setReadingBattleScene(true);
     log("调用 debug_read_battle_scene");
     try {
-      const result = await invoke<BattleSceneResultDto>(
-        "debug_read_battle_scene"
+      const result = await debugTiming.run("战斗场景识别", () =>
+        invoke<BattleSceneResultDto>("debug_read_battle_scene")
       );
       setBattleScene(result);
       const anchor = `锚点 ${(result.anchorScore * 100).toFixed(1)}% (阈值 ${(
@@ -165,6 +207,14 @@ export function useDebugBattleRecognition(capture: DebugCaptureResult | null, lo
         result.trimmedLeft + result.trimmedRight > 0
           ? ` | 已剔除 ${result.trimmedLeft + result.trimmedRight} 个噪声数字`
           : "";
+      pushHistory({
+        label: "战斗场景识别",
+        summary:
+          result.scene !== null && result.total !== null
+            ? `${result.scene}/${result.total} · ${anchor}`
+            : `未识别（${BATTLE_SCENE_FAIL_HINTS[result.failReason ?? "unknown"] ?? result.failReason ?? "unknown"}）`,
+        ok: result.scene !== null && result.total !== null,
+      });
       if (result.scene !== null && result.total !== null) {
         log(
           `战斗场景: ${result.scene}/${result.total} → 第 ${result.scene} 组指令 | ${anchor} | ${digits}${trimNote}`
@@ -188,17 +238,24 @@ export function useDebugBattleRecognition(capture: DebugCaptureResult | null, lo
     } finally {
       setReadingBattleScene(false);
     }
-  }, [capture, log]);
+  }, [capture, log, pushHistory]);
 
   const handleReadBondLevelUp = useCallback(async () => {
     if (!capture) return;
     setReadingBondLevelUp(true);
     log("调用 debug_read_bond_level_up");
     try {
-      const result = await invoke<BondLevelUpReadResultDto>(
-        "debug_read_bond_level_up"
+      const result = await debugTiming.run("牵绊升级识别", () =>
+        invoke<BondLevelUpReadResultDto>("debug_read_bond_level_up")
       );
       setBondLevelUpResult(result);
+      pushHistory({
+        label: "牵绊升级识别",
+        summary: result.ok
+          ? `Lv.${result.bondLevelAfter ?? "?"} · ${result.servantNameMatched ?? result.servantName ?? "未知从者"}`
+          : `未识别（${result.reason ?? "unknown"}）`,
+        ok: result.ok,
+      });
       const confidence = result.confidence;
       const scoreText = [
         `anchor ${debugPercent(confidence?.anchor)}`,
@@ -222,19 +279,24 @@ export function useDebugBattleRecognition(capture: DebugCaptureResult | null, lo
     } finally {
       setReadingBondLevelUp(false);
     }
-  }, [capture, log]);
+  }, [capture, log, pushHistory]);
 
   const handleFindAttackButton = useCallback(async () => {
     if (!capture) return;
     setFindingAttackButton(true);
     log("调用 debug_find_attack_button");
     try {
-      const result = await invoke<AttackButtonResultDto>(
-        "debug_find_attack_button"
+      const result = await debugTiming.run("攻击按钮识别", () =>
+        invoke<AttackButtonResultDto>("debug_find_attack_button")
       );
       setAttackButton(result);
       const scorePct = (result.score * 100).toFixed(1);
       const thresholdPct = (result.threshold * 100).toFixed(0);
+      pushHistory({
+        label: "攻击按钮识别",
+        summary: `${result.found ? "命中" : "未命中"} · ${scorePct}% / 阈值 ${thresholdPct}%`,
+        ok: result.found,
+      });
       if (result.found) {
         log(
           `攻击按钮: ✓ ${scorePct}% / ${thresholdPct}% | 中心 (${result.matchX.toFixed(3)}, ${result.matchY.toFixed(3)}) | 点击 (${result.tapPoint.x.toFixed(3)}, ${result.tapPoint.y.toFixed(3)})`
@@ -250,12 +312,133 @@ export function useDebugBattleRecognition(capture: DebugCaptureResult | null, lo
     } finally {
       setFindingAttackButton(false);
     }
-  }, [capture, log]);
+  }, [capture, log, pushHistory]);
+
+  const handleFindSkillSlots = useCallback(async () => {
+    if (!capture) return;
+    setFindingSkillSlots(true);
+    log(
+      `调用 debug_find_skill_slots (threshold=${skillSlotThreshold}, minFraction=${skillSlotMinFraction})`
+    );
+    try {
+      const result = await debugTiming.run("技能位识别", () =>
+        invoke<DebugSkillSlotsResultDto>("debug_find_skill_slots", {
+          threshold: Number(skillSlotThreshold),
+          minFraction: Number(skillSlotMinFraction),
+        })
+      );
+      setSkillSlots(result);
+      const found = result.slots.filter((slot) => slot.present).length;
+      setProbes((previous) => [
+        ...previous.filter((probe) => !probe.label.startsWith("技能位")),
+        ...result.slots
+          .filter((slot) => slot.present && slot.region)
+          .map((slot) => {
+            const region = slot.region!;
+            return {
+              label: `技能位 ${slot.index + 1}`,
+              threshold: result.threshold,
+              match: {
+                found: true,
+                x: region.x + region.w / 2,
+                y: region.y + region.h / 2,
+                score: slot.score,
+                region,
+              },
+              timestamp: new Date().toLocaleTimeString(),
+            };
+          }),
+      ]);
+      pushHistory({
+        label: "技能位识别",
+        summary: `${found}/9`,
+        ok: found === 9,
+      });
+      log(`技能位: ${found}/9 存在 · 判定占比 ${result.minFraction.toFixed(2)}`);
+    } catch (err) {
+      log(`debug_find_skill_slots 失败: ${err}`, "error");
+    } finally {
+      setFindingSkillSlots(false);
+    }
+  }, [capture, log, pushHistory, setProbes, skillSlotThreshold, skillSlotMinFraction]);
+
+  const handleFindSkillCooldowns = useCallback(async () => {
+    if (!capture) return;
+    setFindingSkillCooldowns(true);
+    log(
+      `调用 debug_find_skill_cooldowns (${cooldownSection}/${cooldownMode}, dx=${cooldownCornerDx}, dy=${cooldownCornerDy}, w=${cooldownCornerW}, h=${cooldownCornerH}, scale=${cooldownScale}, minConf=${cooldownMinConfidence})`
+    );
+    try {
+      const result = await debugTiming.run("技能冷却识别", () =>
+        invoke<DebugSkillCooldownsResultDto>("debug_find_skill_cooldowns", {
+          section: cooldownSection,
+          mode: cooldownMode,
+          cornerDx: Number(cooldownCornerDx),
+          cornerDy: Number(cooldownCornerDy),
+          cornerW: Number(cooldownCornerW),
+          cornerH: Number(cooldownCornerH),
+          scale: Number(cooldownScale),
+          minConfidence: Number(cooldownMinConfidence),
+          requireLabel: requireCooldownLabel,
+        })
+      );
+      setSkillCooldowns(result);
+      const cooling = result.slots.filter((slot) => slot.cooling).length;
+      setProbes((previous) => [
+        ...previous.filter((probe) => !probe.label.includes("冷却位")),
+        ...result.slots.map((slot) => ({
+          label: `${cooldownSection === "equipment" ? "礼装冷却位" : "冷却位"} ${slot.index + 1}`,
+          threshold: result.minConfidence,
+          match: {
+            found: true,
+            x: slot.region.x + slot.region.w / 2,
+            y: slot.region.y + slot.region.h / 2,
+            score: slot.cooling ? 1 : 0,
+            region: slot.region,
+          },
+          timestamp: new Date().toLocaleTimeString(),
+        })),
+      ]);
+      pushHistory({
+        label: "技能冷却识别",
+        summary: `${cooling}/${result.slots.length} 冷却 · ${result.elapsedMs.toFixed(0)}ms`,
+        ok: true,
+      });
+      const labelHits = result.slots.filter((slot) => slot.labelMatched).length;
+      log(
+        `技能冷却: ${cooling}/${result.slots.length} · ${result.elapsedMs.toFixed(
+          0
+        )}ms · 剩余命中 ${labelHits} · ${result.slots
+          .map((slot) => slot.text || "—")
+          .join(" | ")}`
+      );
+    } catch (err) {
+      log(`debug_find_skill_cooldowns 失败: ${err}`, "error");
+    } finally {
+      setFindingSkillCooldowns(false);
+    }
+  }, [
+    capture,
+    log,
+    pushHistory,
+    setProbes,
+    cooldownCornerDx,
+    cooldownCornerDy,
+    cooldownCornerW,
+    cooldownCornerH,
+    cooldownScale,
+    cooldownMinConfidence,
+    cooldownSection,
+    cooldownMode,
+    requireCooldownLabel,
+  ]);
 
   const clearBattleResults = useCallback(() => {
     setNpGaugeSlots([]);
     setBattleScene(null);
     setAttackButton(null);
+    setSkillSlots(null);
+    setSkillCooldowns(null);
   }, []);
 
   return {
@@ -265,5 +448,12 @@ export function useDebugBattleRecognition(capture: DebugCaptureResult | null, lo
     handleRecognizeDigitRegions, handleDebugNpGauges, handleToggleDynamicNpGaugeDebug,
     handleReadBattleScene, handleReadBondLevelUp, handleFindAttackButton,
     clearBattleResults, setBondLevelUpResult, setDynamicNpGaugeDebug,
+    skillSlots, skillCooldowns, findingSkillSlots, findingSkillCooldowns,
+    skillSlotThreshold, setSkillSlotThreshold, skillSlotMinFraction, setSkillSlotMinFraction,
+    cooldownCornerDx, setCooldownCornerDx, cooldownCornerDy, setCooldownCornerDy,
+    cooldownCornerW, setCooldownCornerW, cooldownCornerH, setCooldownCornerH,
+    cooldownScale, setCooldownScale, cooldownMinConfidence, setCooldownMinConfidence,
+    cooldownSection, setCooldownSection, requireCooldownLabel, setRequireCooldownLabel,
+    cooldownMode, setCooldownMode, handleFindSkillSlots, handleFindSkillCooldowns,
   };
 }

@@ -3,13 +3,6 @@ from typing import Any
 import cv2
 import numpy as np
 
-from mash_cv.support.levels import (
-    SUPPORT_ROW_LEVEL_REGION_H,
-    SUPPORT_ROW_LEVEL_REGION_W,
-    SUPPORT_ROW_LEVEL_REGION_X,
-    SUPPORT_ROW_LEVEL_REGION_Y_OFFSET,
-)
-
 # The blue name/NP panel moves within the row when a friend message is shown.
 # Search near the button-relative position, then measure the text strips from
 # the panel itself. Values are normalized to the full frame.
@@ -158,6 +151,10 @@ def _support_recognize_anchor_rows(
     jobs: list[tuple[np.ndarray, tuple[int, int, int, int]]] = []
     for anchor, panel in zip(confirm_anchors, text_panels, strict=True):
         anchor_y = float(anchor.get("y", 0.0))
+        # Only the name + NP strips are recognised here. The servant level is
+        # read separately from a tight, recognition-only crop
+        # (`_support_extract_servant_level`); the old level strip never
+        # produced usable text and cost a third of this batch.
         if panel is None:
             earliest_np_bottom = (
                 anchor_y
@@ -173,15 +170,6 @@ def _support_recognize_anchor_rows(
         if round((name_region["y"] + name_region["h"]) * h) > list_bottom:
             continue
         regions = (
-            (
-                {
-                    "x": SUPPORT_ROW_LEVEL_REGION_X,
-                    "y": anchor_y + SUPPORT_ROW_LEVEL_REGION_Y_OFFSET,
-                    "w": SUPPORT_ROW_LEVEL_REGION_W,
-                    "h": SUPPORT_ROW_LEVEL_REGION_H,
-                },
-                False,
-            ),
             (name_region, True),
             (np_region, True),
         )
@@ -197,6 +185,13 @@ def _support_recognize_anchor_rows(
             )
             y1 = round((float(region["y"]) + float(region["h"])) * h)
             if x1 <= x0 or y1 <= y0 or y1 > list_bottom:
+                continue
+            # A row clipped by the screen edge leaves a very short crop; the
+            # recogniser stretches it by aspect ratio (e.g. 20x942 -> ~2256 px
+            # wide) and one such image can cost more than the rest of the
+            # batch combined. Such crops cannot contain the full text anyway.
+            expected_height = max(1, int(round(float(region["h"]) * h)))
+            if (y1 - y0) < max(24, int(round(expected_height * 0.5))):
                 continue
             text_crop = img[y0:y1, x0:x1]
             if text_crop.size == 0:

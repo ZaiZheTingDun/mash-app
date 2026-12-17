@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "../../tauri";
 import type { CvConfig } from "../../types/cv";
+import { debugTiming } from "./debugTiming";
 import { timestamp, type DebugPagePrefs } from "./debugPageHelpers";
-import type { DebugLog, ElementMatchDto, ProbeResult } from "./debugTypes";
+import type { DebugHistoryEntry, DebugLog, DebugTemplateFileDto, ElementMatchDto, ProbeResult } from "./debugTypes";
 
-export function useDebugTemplateProbes(initialPrefs: DebugPagePrefs, log: DebugLog) {
+export function useDebugTemplateProbes(
+  initialPrefs: DebugPagePrefs,
+  log: DebugLog,
+  pushHistory: (entry: Omit<DebugHistoryEntry, "id" | "timestamp">) => void,
+) {
+  const timingEnabled = debugTiming.enabled;
   const [cvConfig, setCvConfig] = useState<CvConfig | null>(null);
-  const [templateKeys, setTemplateKeys] = useState<string[]>([]);
+  const [templateFiles, setTemplateFiles] = useState<DebugTemplateFileDto[]>([]);
+  const templateKeys = useMemo(
+    () => templateFiles.map((file) => file.templateKey),
+    [templateFiles]
+  );
   const [selectedScreen, setSelectedScreen] = useState<string>(
     initialPrefs.selectedScreen ?? ""
   );
@@ -44,11 +54,14 @@ export function useDebugTemplateProbes(initialPrefs: DebugPagePrefs, log: DebugL
 
   const loadTemplateList = useCallback(async () => {
     try {
-      const keys = await invoke<string[]>("debug_list_templates");
-      if (!Array.isArray(keys)) {
-        throw new Error("debug_list_templates 未返回数组");
+      const files = await invoke<DebugTemplateFileDto[]>(
+        "debug_list_template_files"
+      );
+      if (!Array.isArray(files)) {
+        throw new Error("debug_list_template_files 未返回数组");
       }
-      setTemplateKeys(keys);
+      setTemplateFiles(files);
+      const keys = files.map((file) => file.templateKey);
       log(
         `已加载 ${keys.length} 个模板${keys.length > 0 ? ": " + keys.slice(0, 8).join(", ") + (keys.length > 8 ? " …" : "") : ""}`
       );
@@ -133,18 +146,29 @@ export function useDebugTemplateProbes(initialPrefs: DebugPagePrefs, log: DebugL
       `调用 debug_find_element_by_name (screen=${selectedScreen}, element=${selectedElement})`
     );
     try {
-      const match = await invoke<ElementMatchDto>(
-        "debug_find_element_by_name",
-        { screen: selectedScreen, element: selectedElement }
+      const { value: match, ms: probeMs } = await debugTiming.runMeasured(
+        "查找元素（按名称）",
+        () =>
+          invoke<ElementMatchDto>("debug_find_element_by_name", {
+            screen: selectedScreen,
+            element: selectedElement,
+          })
       );
       const label = `${selectedScreen}.${selectedElement}`;
       const effectiveThreshold = selectedElementSpec?.threshold ?? 0.8;
+      pushHistory({
+        label,
+        summary: `${match.found ? "命中" : "未命中"} · score ${match.score.toFixed(3)} · 阈值 ${effectiveThreshold.toFixed(2)}`,
+        ok: match.found,
+        elapsedMs: timingEnabled ? probeMs : undefined,
+      });
       setProbes((prev) => [
         {
           label,
           threshold: effectiveThreshold,
           match,
           timestamp: timestamp(),
+          elapsedMs: timingEnabled ? probeMs : undefined,
         },
         ...prev,
       ]);
@@ -163,7 +187,14 @@ export function useDebugTemplateProbes(initialPrefs: DebugPagePrefs, log: DebugL
     } finally {
       setProbing(false);
     }
-  }, [selectedScreen, selectedElement, selectedElementSpec, log]);
+  }, [
+    selectedScreen,
+    selectedElement,
+    selectedElementSpec,
+    log,
+    pushHistory,
+    timingEnabled,
+  ]);
 
   const handleProbeRaw = useCallback(async () => {
     const key = rawTemplateInput.trim();
@@ -171,14 +202,30 @@ export function useDebugTemplateProbes(initialPrefs: DebugPagePrefs, log: DebugL
     setProbing(true);
     log(`调用 debug_find_element (templateKey=${key}, threshold=${threshold})`);
     try {
-      const match = await invoke<ElementMatchDto>("debug_find_element", {
-        templateKey: key,
-        threshold,
-      });
+      const { value: match, ms: probeMs } = await debugTiming.runMeasured(
+        "原始模板查找",
+        () =>
+          invoke<ElementMatchDto>("debug_find_element", {
+            templateKey: key,
+            threshold,
+          })
+      );
       setProbes((prev) => [
-        { label: key, threshold, match, timestamp: timestamp() },
+        {
+          label: key,
+          threshold,
+          match,
+          timestamp: timestamp(),
+          elapsedMs: timingEnabled ? probeMs : undefined,
+        },
         ...prev,
       ]);
+      pushHistory({
+        label: key,
+        summary: `${match.found ? "命中" : "未命中"} · score ${match.score.toFixed(3)} · 阈值 ${threshold.toFixed(2)}`,
+        ok: match.found,
+        elapsedMs: timingEnabled ? probeMs : undefined,
+      });
       if (match.found) {
         log(
           `命中: ${key} | score=${match.score.toFixed(3)} | 中心=(${match.x.toFixed(3)}, ${match.y.toFixed(3)})`
@@ -194,13 +241,13 @@ export function useDebugTemplateProbes(initialPrefs: DebugPagePrefs, log: DebugL
     } finally {
       setProbing(false);
     }
-  }, [rawTemplateInput, threshold, log]);
+  }, [rawTemplateInput, threshold, log, pushHistory, timingEnabled]);
 
   return {
     loadConfig, loadTemplateList,
     selectedScreen, setSelectedScreen, screenNames,
     selectedElement, setSelectedElement, elementNames, selectedElementSpec,
-    templateKeys, rawTemplateInput, setRawTemplateInput, threshold, setThreshold,
+    templateFiles, templateKeys, rawTemplateInput, setRawTemplateInput, threshold, setThreshold,
     probes, setProbes, probing, handleProbeByName, handleProbeRaw,
   };
 }

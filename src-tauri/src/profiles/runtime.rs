@@ -1,5 +1,5 @@
 use super::{shared_resources::ProfileWork, windows::ProfileWindows, Profile};
-use crate::commands::{debug, emulator, interlude, projects, rank_up_quest};
+use crate::commands::{bench, debug, emulator, interlude, projects, rank_up_quest};
 use crate::craft_essence_enhancement_runner::CraftEssenceEnhancementRunnerHandle;
 use crate::device_operation::DeviceOperationCoordinator;
 use crate::enhancement_runner::EnhancementRunnerHandle;
@@ -68,6 +68,7 @@ profile_values! {
     debug_sidecar: debug::DebugSidecar,
     rank_up: rank_up_quest::RankUpQuestCaptureState,
     interlude: interlude::InterludeCaptureState,
+    bench: bench::BenchState,
 }
 
 pub(crate) struct ProfileRuntime {
@@ -130,6 +131,7 @@ impl ProfileRuntime {
             debug_sidecar: Arc::new(debug::DebugSidecar::new()),
             rank_up: Arc::default(),
             interlude: Arc::default(),
+            bench: Arc::default(),
         };
         Ok(Self {
             id: profile.id,

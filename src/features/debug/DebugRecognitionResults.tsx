@@ -1,10 +1,13 @@
-import { Box, Flex, Text } from "@radix-ui/themes";
+import { Box, Button, Flex, Text } from "@radix-ui/themes";
 import type { DebugCanvasState } from "./DebugCanvas";
 import { DebugSection } from "./DebugSection";
 import { DebugSupportResults } from "./DebugSupportResults";
+import { DEBUG_SECTION_HELP } from "./debugSectionHelp";
+import { debugTiming, useDebugTimingSnapshot } from "./debugTiming";
 import { debugPercent, npCardStatus, npGaugeStatus } from "./debugPageHelpers";
 import type {
   BondLevelUpReadResultDto,
+  DebugHistoryEntry,
   NoblePhantasmMatchDto,
   ServantMetadataDto,
 } from "./debugTypes";
@@ -17,6 +20,8 @@ interface DebugRecognitionResultsProps {
   state: DebugCanvasState;
   supportMetadata: ServantMetadataDto | null;
   bondLevelUpResult: BondLevelUpReadResultDto | null;
+  history: DebugHistoryEntry[];
+  onClearHistory: () => void;
 }
 
 function npAnyReady(slot: NoblePhantasmMatchDto) {
@@ -28,11 +33,13 @@ function npAllUnknown(slot: NoblePhantasmMatchDto) {
 }
 
 export function DebugRecognitionResults({
-  source, templates, state, supportMetadata, bondLevelUpResult,
+  source, templates, state, supportMetadata, bondLevelUpResult, history, onClearHistory,
 }: DebugRecognitionResultsProps) {
   const { capture, liveFrame, streamStatus, dynamicCapturePaused } = source;
   const { selectedScreen, selectedElement, selectedElementSpec } = templates;
-  const { probes, commandCards, npGaugeSlots, attackButton, enhancementServantResult, supportResult } = state;
+  const { commandCards, npGaugeSlots, attackButton, enhancementServantResult, supportResult } = state;
+  const { entries: timingEntries, total: timingTotal } = useDebugTimingSnapshot();
+  const timingEnabled = debugTiming.enabled;
 
   return (
     <Flex direction="column" className="debug-side" gap="3">
@@ -68,8 +75,65 @@ export function DebugRecognitionResults({
         </Box>
       </Box>
 
+      {timingEnabled && (
+        <DebugSection title="识别耗时" badge={`${timingEntries.length} 项`}>
+          <Flex justify="between" align="center" gap="2">
+            <Text size="1" color="gray">
+              单位毫秒，含 IPC 与 CV 处理
+            </Text>
+            <Button
+              type="button"
+              size="1"
+              variant="surface"
+              color="gray"
+              disabled={timingEntries.length === 0}
+              onClick={() => debugTiming.clear()}
+            >
+              清空
+            </Button>
+          </Flex>
+          <Box className="debug-timing-list">
+            {timingEntries.length === 0 ? (
+              <Text size="1" color="gray">
+                暂无记录
+              </Text>
+            ) : (
+              <>
+                {timingEntries.map((entry, index) => (
+                  <Flex
+                    key={`${entry.label}-${index}`}
+                    justify="between"
+                    gap="3"
+                    className="debug-timing-row"
+                  >
+                    <Text size="1" color="gray">
+                      {entry.label}
+                    </Text>
+                    <Text size="1" className="debug-timing-value">
+                      {entry.ms} ms
+                    </Text>
+                  </Flex>
+                ))}
+                <Flex
+                  justify="between"
+                  gap="3"
+                  className="debug-timing-total"
+                >
+                  <Text size="1" weight="medium">
+                    合计
+                  </Text>
+                  <Text size="1" weight="medium">
+                    {timingTotal} ms
+                  </Text>
+                </Flex>
+              </>
+            )}
+          </Box>
+        </DebugSection>
+      )}
+
       {selectedElementSpec && (
-        <DebugSection title="当前元素配置">
+        <DebugSection title="当前元素配置" help={DEBUG_SECTION_HELP.selectedElementConfig}>
           <Box className="debug-screen-badge">
             <Text size="2" weight="medium">
               {selectedScreen}.{selectedElement}
@@ -97,6 +161,8 @@ export function DebugRecognitionResults({
 
       <DebugSection
         title="指令卡识别"
+        help={DEBUG_SECTION_HELP.commandCardsResult}
+        timing={timingEnabled ? debugTiming.latest("识别指令卡") : undefined}
         badge={commandCards.length || undefined}
       >
         <Box className="debug-match-list">
@@ -161,6 +227,8 @@ export function DebugRecognitionResults({
 
       <DebugSection
         title="宝具调试"
+        help={DEBUG_SECTION_HELP.npDebugResult}
+        timing={timingEnabled ? debugTiming.latest("读取宝具识别") : undefined}
         badge={
           npGaugeSlots.length > 0
             ? `卡 ${npGaugeSlots.filter((s) => s.cardReady === true).length}/${npGaugeSlots.length} · 条 ${npGaugeSlots.filter((s) => s.npGlowReady === true).length}/${npGaugeSlots.length}`
@@ -229,6 +297,8 @@ export function DebugRecognitionResults({
 
       <DebugSection
         title="牵绊升级识别"
+        help={DEBUG_SECTION_HELP.bondLevelResult}
+        timing={timingEnabled ? debugTiming.latest("牵绊升级识别") : undefined}
         badge={
           bondLevelUpResult
             ? bondLevelUpResult.ok
@@ -291,6 +361,8 @@ export function DebugRecognitionResults({
 
       <DebugSection
         title="攻击按钮识别"
+        help={DEBUG_SECTION_HELP.attackButtonResult}
+        timing={timingEnabled ? debugTiming.latest("攻击按钮识别") : undefined}
         badge={
           attackButton
             ? `${(attackButton.score * 100).toFixed(0)}% ${attackButton.found ? "✓" : "✗"}`
@@ -346,6 +418,8 @@ export function DebugRecognitionResults({
 
       <DebugSection
         title="强化从者头像识别"
+        help={DEBUG_SECTION_HELP.enhancementServantResult}
+        timing={timingEnabled ? debugTiming.latest("强化从者头像识别") : undefined}
         badge={
           enhancementServantResult
             ? `${enhancementServantResult.matches.filter((m) => m.found).length}/${enhancementServantResult.matches.length}`
@@ -389,6 +463,28 @@ export function DebugRecognitionResults({
                   ? ` · ${enhancementServantResult.diagnostics.failReason}`
                   : ""}
               </Text>
+              <Text size="1" color="gray">
+                method {enhancementServantResult.diagnostics.matchMethod ?? "grid"}
+                {enhancementServantResult.diagnostics.gridSkipped
+                  ? "（国服已跳过网格，直接搜索头像）"
+                  : enhancementServantResult.diagnostics.gridFailReason
+                    ? `（网格失败：${enhancementServantResult.diagnostics.gridFailReason}）`
+                    : ""}
+                {" · "}直接搜索阈值{" "}
+                {enhancementServantResult.diagnostics.directSearchThreshold?.toFixed(2) ??
+                  "0.85"}
+              </Text>
+              {enhancementServantResult.diagnostics.timings && (
+                <Text size="1" color="gray">
+                  耗时：网格{" "}
+                  {enhancementServantResult.diagnostics.timings.gridMs ?? 0} ms · 模板{" "}
+                  {enhancementServantResult.diagnostics.timings.templateMs ?? 0} ms ·
+                  匹配 {enhancementServantResult.diagnostics.timings.matchMs ?? 0} ms ·
+                  直接搜索{" "}
+                  {enhancementServantResult.diagnostics.timings.directSearchMs ?? 0} ms ·
+                  合计 {enhancementServantResult.diagnostics.timings.totalMs ?? 0} ms
+                </Text>
+              )}
             </Box>
           )}
           {enhancementServantResult?.referenceAnchor && (
@@ -424,6 +520,7 @@ export function DebugRecognitionResults({
                 <Text size="1" color="gray">
                   r{m.row} c{m.col} · 阈值{" "}
                   {enhancementServantResult.threshold.toFixed(2)}
+                  {m.elapsedMs != null ? ` · ${m.elapsedMs} ms` : ""}
                   {m.region
                     ? ` · center (${m.x.toFixed(3)}, ${m.y.toFixed(3)})`
                     : ""}
@@ -437,36 +534,53 @@ export function DebugRecognitionResults({
 
       <DebugSection
         title="匹配历史"
-        badge={probes.length || undefined}
+        help={DEBUG_SECTION_HELP.matchHistory}
+        badge={history.length || undefined}
+        defaultOpen
       >
+        <Flex justify="between" align="center" mb="2">
+          <Text size="1" color="gray">
+            最近 {history.length} 条（最多保留 60 条）
+          </Text>
+          <Button
+            type="button"
+            size="1"
+            variant="surface"
+            color="gray"
+            disabled={history.length === 0}
+            onClick={onClearHistory}
+          >
+            清空历史
+          </Button>
+        </Flex>
         <Box className="debug-match-list">
-          {probes.length === 0 && (
+          {history.length === 0 && (
             <Text size="1" color="gray">
-              暂无查询
+              暂无记录：模板查找、指令卡、宝具、助战、战斗场景、攻击按钮、强化从者识别都会记到这里。
             </Text>
           )}
-          {probes.map((p, idx) => (
+          {history.map((entry) => (
             <Box
-              key={`probe-${idx}`}
-              className={`debug-match-entry ${p.match.found ? "found" : "missed"}`}
+              key={entry.id}
+              className={`debug-match-entry ${
+                entry.ok === false ? "missed" : "found"
+              }`}
             >
               <Flex justify="between" align="center">
                 <Text size="2" weight="medium">
-                  {p.label}
+                  {entry.label}
                 </Text>
                 <Text size="1" color="gray">
-                  {p.timestamp}
+                  {entry.timestamp}
                 </Text>
               </Flex>
-              <Text size="1" color={p.match.found ? "green" : "red"}>
-                {p.match.found ? "命中" : "未命中"} · score{" "}
-                {p.match.score.toFixed(3)} · 阈值 {p.threshold.toFixed(2)}
+              <Text
+                size="1"
+                color={entry.ok === false ? "red" : entry.ok ? "green" : "gray"}
+              >
+                {entry.summary}
+                {entry.elapsedMs != null ? ` · ${entry.elapsedMs} ms` : ""}
               </Text>
-              {p.match.found && (
-                <Text size="1" color="gray">
-                  中心 ({p.match.x.toFixed(3)}, {p.match.y.toFixed(3)})
-                </Text>
-              )}
             </Box>
           ))}
         </Box>

@@ -53,6 +53,8 @@ export interface ProbeResult {
   threshold: number;
   match: ElementMatchDto;
   timestamp: string;
+  /** Debug-only timing for this probe, in milliseconds. */
+  elapsedMs?: number;
 }
 
 export interface BondLevelUpConfidenceDto {
@@ -194,6 +196,8 @@ export interface EnhancementServantFaceMatchDto {
   y: number;
   region: NormRectDto | null;
   error?: string;
+  /** Per-cell match duration in milliseconds (debug builds only). */
+  elapsedMs?: number | null;
 }
 
 export interface EnhancementServantAnchorDto {
@@ -225,6 +229,17 @@ export interface EnhancementServantDiagnosticsDto {
   anchorCount: number;
   gridCellCount: number;
   attempts: number;
+  /** `grid` or `direct` — which path produced the result. */
+  matchMethod?: string | null;
+  directSearchAttempted?: boolean;
+  directSearchThreshold?: number | null;
+  gridFailReason?: string | null;
+  /** CN runs skip the grid anchor scan (it never matches this picker). */
+  gridSkipped?: boolean;
+  /** Half-scale search + full-resolution refinement is active. */
+  pyramid?: boolean;
+  /** Debug-only phase breakdown: gridMs/templateMs/matchMs/directSearchMs/totalMs. */
+  timings?: Record<string, number> | null;
 }
 
 export interface EnhancementServantMatchResultDto {
@@ -243,6 +258,9 @@ export interface EnhancementServantMatchResultDto {
   gridCells: EnhancementServantGridCellDto[];
   matches: EnhancementServantFaceMatchDto[];
   diagnostics: EnhancementServantDiagnosticsDto;
+  /** Bottom-left density button shows the 7-column icon (CN only). */
+  listSevenColumns?: boolean | null;
+  listScaleButtonScore?: number | null;
 }
 
 export interface DigitMatchDto {
@@ -267,6 +285,46 @@ export interface AttackButtonResultDto {
   matchX: number;
   matchY: number;
   matchRegion: NormRectDto | null;
+}
+
+export interface DebugSkillSlotDto {
+  index: number;
+  present: boolean;
+  region: NormRectDto | null;
+  score: number;
+  borderY?: number | null;
+}
+
+export interface DebugSkillSlotsResultDto {
+  region: NormRectDto;
+  threshold: number;
+  minFraction: number;
+  slots: DebugSkillSlotDto[];
+}
+
+export interface DebugSkillCooldownSlotDto {
+  index: number;
+  region: NormRectDto;
+  text: string;
+  labelText: string;
+  numeric: boolean;
+  labelMatched: boolean;
+  cooling: boolean;
+  elapsedMs: number;
+}
+
+export interface DebugSkillCooldownsResultDto {
+  section: string;
+  mode: string;
+  cornerDx: number;
+  cornerDy: number;
+  cornerW: number;
+  cornerH: number;
+  scale: number;
+  minConfidence: number;
+  requireLabel: boolean;
+  elapsedMs: number;
+  slots: DebugSkillCooldownSlotDto[];
 }
 
 export interface BattleSceneResultDto {
@@ -342,6 +400,9 @@ export interface SupportRowMatchDto {
   scoreConfidence?: number | null;
   scoreFilterPassed?: boolean | null;
   scoreFilterReason?: string | null;
+  /** Verdict for the level / NP / skill requirements from the shared panel. */
+  levelFilterPassed?: boolean | null;
+  levelFilterReason?: string | null;
   npMatchedName: string;
   npLevel?: number | null;
   servantLevel?: number | null;
@@ -362,6 +423,8 @@ export interface SupportRowMatchDto {
    */
   ce?: SupportCeInfoDto;
   grandCes?: SupportCeInfoDto[];
+  /** Per-row detail read duration in milliseconds (debug builds only). */
+  elapsedMs?: number | null;
 }
 
 export interface SupportCandidateDto {
@@ -403,6 +466,8 @@ export interface SupportDiagnosticsDto {
   // score so a non-Grand row in a partly-Grand list doesn't get
   // false-positively painted as Grand by the aggregate flag.
   grandIconAnchorScores?: (number | null)[];
+  /** Debug-only phase breakdown: ocrMs/detailsMs/totalMs. */
+  timings?: Record<string, number> | null;
 }
 
 export interface FindSupportsResultDto {
@@ -413,4 +478,35 @@ export interface FindSupportsResultDto {
     starMapScoreMin?: number | null;
     grandStarMapScoreMin?: number | null;
   };
+  levelFilter?: {
+    servantLevelMin?: number | null;
+    noblePhantasmLevelMin?: number | null;
+    skillLevelMins?: (number | null)[];
+    appendSkillLevelMins?: (number | null)[];
+  };
+}
+
+export interface DebugTemplateImageDto {
+  templateKey: string;
+  path: string;
+  dataUrl: string;
+  sizeBytes: number;
+}
+
+export interface DebugTemplateFileDto {
+  templateKey: string;
+  path: string;
+}
+
+/** One entry of the debug page's 匹配历史 list. */
+export interface DebugHistoryEntry {
+  id: string;
+  /** Short action name, e.g. "指令卡识别" or the template key. */
+  label: string;
+  /** One-line outcome with the numbers that matter. */
+  summary: string;
+  /** `true` hit/pass, `false` miss/fail, `null` informational. */
+  ok: boolean | null;
+  timestamp: string;
+  elapsedMs?: number;
 }

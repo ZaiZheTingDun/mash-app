@@ -175,7 +175,7 @@ export function SupportRequirementSummary({
   );
 }
 
-type SupportSettingsPatch = Pick<ProjectPatch,
+export type SupportSettingsPatch = Pick<ProjectPatch,
   | "supportGrandMode" | "supportServantLevelMin" | "supportStarMapScoreMin"
   | "supportGrandStarMapScoreMin" | "supportNoblePhantasmLevelMin"
   | "supportSkillLevelMins" | "supportAppendSkillLevelMins"

@@ -21,6 +21,7 @@ import { FriendPointSummonPage } from "./features/friend-point-summon/FriendPoin
 import { LotteryDrawPage } from "./features/lottery-draw/LotteryDrawPage";
 import { RankUpQuestPage } from "./features/rank-up-quest/RankUpQuestPage";
 import { HomePage } from "./features/home/HomePage";
+import { BenchPage } from "./features/bench/BenchPage";
 import { StatusBar } from "./features/status/StatusBar";
 import { useProjects } from "./features/projects/useProjects";
 import { ProjectBar } from "./features/projects/ProjectBar";
@@ -83,7 +84,8 @@ type View =
   | "rankUpQuest"
   | "interlude"
   | "packetCapture"
-  | "debug";
+  | "debug"
+  | "bench";
 
 interface AppProps {
   theme: AppTheme;
@@ -454,6 +456,11 @@ function App({
     setView("debug");
   }, [isNavigationLocked]);
 
+  const handleOpenBench = useCallback(() => {
+    if (!featureToggles.bench || isNavigationLocked()) return;
+    setView("bench");
+  }, [isNavigationLocked]);
+
   const handleOpenCraftEssenceEnhancement = useCallback(() => {
     if (!featureToggles.craftEssenceEnhancement) return;
     setView("craftEssenceEnhancement");
@@ -596,6 +603,7 @@ function App({
               onOpenCraftEssenceEnhancement={handleOpenCraftEssenceEnhancement}
               onOpenRankUpQuest={handleOpenRankUpQuest}
               onOpenInterlude={() => setView("interlude")}
+              onOpenBench={featureToggles.bench ? handleOpenBench : undefined}
             />
           ) : view === "battle" ? (
             <BattlePage
@@ -637,6 +645,8 @@ function App({
               onAutomationStart={handleStandaloneAutomationStart}
               onLogEntry={appendOperationLog}
             />
+          ) : view === "bench" && featureToggles.bench ? (
+            <BenchPage onBack={handleOpenHome} />
           ) : view === "lotteryDraw" ? (
             <LotteryDrawPage onBack={handleOpenHome} />
           ) : view === "debug" && featureToggles.cvDebug ? (
@@ -648,6 +658,7 @@ function App({
                 servants={servants}
                 craftEssences={craftEssences}
                 defaultCardServantIds={partyServantIds}
+                projects={projects}
               />
             </Suspense>
           ) : (

@@ -205,6 +205,297 @@ pub fn debug_read_battle_scene(
     })
 }
 
+/// One expected front-line skill slot and whether its white frame edge was
+/// found in the skill bar.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugSkillSlot {
+    pub index: usize,
+    pub present: bool,
+    #[serde(default)]
+    pub region: Option<NormRect>,
+    #[serde(default)]
+    pub score: f64,
+    #[serde(default)]
+    pub border_y: Option<f64>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugSkillSlotsResult {
+    pub region: NormRect,
+    #[serde(default)]
+    pub threshold: f64,
+    #[serde(default)]
+    pub min_fraction: f64,
+    #[serde(default)]
+    pub slots: Vec<DebugSkillSlot>,
+}
+
+/// Detect which front-line skill buttons exist on the most recent debug
+/// screenshot. Read-only CV tool: no runner integration yet.
+#[tauri::command]
+pub fn debug_find_skill_slots(
+    app: crate::ProfileApp,
+    threshold: f64,
+    min_fraction: f64,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
+) -> Result<DebugSkillSlotsResult, String> {
+    require_automation_idle(
+        &handle_state,
+        &enhancement_handle_state,
+        &ce_enhancement_handle_state,
+        &friend_point_summon_handle_state,
+    )?;
+
+    let image_path = debug_image_path(&app);
+    if !image_path.exists() {
+        return Err("尚未截取画面，请先点击 截取画面".into());
+    }
+
+    ensure_debug_sidecar(&app, &debug_state, current_server(&server_state))?;
+
+    let points: Vec<Point> = crate::runner::SERVANT_SKILLS
+        .iter()
+        .flatten()
+        .copied()
+        .collect();
+    let region = crate::runner::SKILL_SLOT_SCAN_REGION;
+
+    let mut guard = debug_state.0.lock().unwrap();
+    let client = guard
+        .as_mut()
+        .ok_or_else(|| "debug sidecar not initialized".to_string())?;
+    let resp =
+        client.find_skill_slots(Some(&image_path), &points, region, threshold, min_fraction)?;
+    serde_json::from_value(resp)
+        .map_err(|error| format!("invalid find_skill_slots response: {error}"))
+}
+
+#[derive(serde::Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugSkillCooldownSlot {
+    pub index: usize,
+    pub region: NormRect,
+    pub text: String,
+    /// Text recognized to the left of the digit ("剩余"/"残り" only exists
+    /// while the skill is cooling).
+    pub label_text: String,
+    /// True only when the recognized digit text is entirely digits.
+    pub numeric: bool,
+    pub label_matched: bool,
+    pub cooling: bool,
+    pub elapsed_ms: f64,
+}
+
+#[derive(serde::Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugSkillCooldownsResult {
+    pub section: String,
+    pub mode: String,
+    pub corner_dx: f64,
+    pub corner_dy: f64,
+    pub corner_w: f64,
+    pub corner_h: f64,
+    pub scale: f64,
+    pub min_confidence: f64,
+    pub require_label: bool,
+    pub elapsed_ms: f64,
+    pub slots: Vec<DebugSkillCooldownSlot>,
+}
+
+fn cooldown_label_matches(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.contains("剩余") || trimmed.contains("残")
+}
+
+fn cooldown_text_is_numeric(text: &str) -> bool {
+    let trimmed = text.trim();
+    !trimmed.is_empty() && trimmed.chars().all(|character| character.is_numeric())
+}
+
+/// OCR each front-line / mystic-code skill button's bottom-right corner and
+/// report whether a cooldown number is present. Read-only CV tool with tunable
+/// crop geometry, a fast recognition-only mode, and timing information.
+#[tauri::command]
+pub fn debug_find_skill_cooldowns(
+    app: crate::ProfileApp,
+    section: String,
+    mode: String,
+    corner_dx: f64,
+    corner_dy: f64,
+    corner_w: f64,
+    corner_h: f64,
+    scale: f64,
+    min_confidence: f64,
+    require_label: bool,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    debug_state: crate::ProfileState<DebugSidecar>,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+    enhancement_handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
+    ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
+    friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
+) -> Result<DebugSkillCooldownsResult, String> {
+    require_automation_idle(
+        &handle_state,
+        &enhancement_handle_state,
+        &ce_enhancement_handle_state,
+        &friend_point_summon_handle_state,
+    )?;
+
+    let image_path = debug_image_path(&app);
+    if !image_path.exists() {
+        return Err("尚未截取画面，请先点击 截取画面".into());
+    }
+
+    ensure_debug_sidecar(&app, &debug_state, current_server(&server_state))?;
+
+    let points: Vec<Point> = if section == "equipment" {
+        crate::runner::EQUIPMENT_SKILLS.to_vec()
+    } else {
+        crate::runner::SERVANT_SKILLS
+            .iter()
+            .flatten()
+            .copied()
+            .collect()
+    };
+
+    let corner_regions: Vec<NormRect> = points
+        .iter()
+        .map(|point| {
+            let width = corner_w.clamp(0.001, 0.2);
+            let height = corner_h.clamp(0.001, 0.2);
+            let left = (point.x + corner_dx).clamp(0.0, (1.0 - width).max(0.0));
+            let top = (point.y + corner_dy).clamp(0.0, (1.0 - height).max(0.0));
+            NormRect {
+                x: left,
+                y: top,
+                w: width,
+                h: height,
+            }
+        })
+        .collect();
+
+    let label_regions: Vec<NormRect> = points
+        .iter()
+        .map(|point| {
+            let width = crate::runner::SKILL_COOLDOWN_LABEL_WIDTH.clamp(0.001, 0.2);
+            let height = crate::runner::SKILL_COOLDOWN_LABEL_HEIGHT.clamp(0.001, 0.2);
+            let left = (point.x + crate::runner::SKILL_COOLDOWN_LABEL_DX)
+                .clamp(0.0, (1.0 - width).max(0.0));
+            let top = (point.y + crate::runner::SKILL_COOLDOWN_LABEL_DY)
+                .clamp(0.0, (1.0 - height).max(0.0));
+            NormRect {
+                x: left,
+                y: top,
+                w: width,
+                h: height,
+            }
+        })
+        .collect();
+
+    let mut guard = debug_state.0.lock().unwrap();
+    let client = guard
+        .as_mut()
+        .ok_or_else(|| "debug sidecar not initialized".to_string())?;
+
+    let started = Instant::now();
+    let mut slots = Vec::with_capacity(points.len());
+
+    if mode == "rec" {
+        // Recognition-only batch: one sidecar round trip for all crops.
+        // Digits + labels in one recognition batch: one sidecar round trip.
+        let mut combined_regions = corner_regions.clone();
+        combined_regions.extend(label_regions.iter().copied());
+        let texts = client
+            .recognize_strips(Some(&image_path), &combined_regions)
+            .map_err(|error| format!("纯识别失败: {error}"))?;
+        let split_at = corner_regions.len();
+        let total_ms = started.elapsed().as_secs_f64() * 1000.0;
+        for (index, region) in corner_regions.into_iter().enumerate() {
+            let text = texts
+                .get(index)
+                .map(|text| text.trim().to_string())
+                .unwrap_or_default();
+            let label_text = texts
+                .get(split_at + index)
+                .map(|text| text.trim().to_string())
+                .unwrap_or_default();
+            let numeric = cooldown_text_is_numeric(&text);
+            let label_matched = cooldown_label_matches(&label_text);
+            slots.push(DebugSkillCooldownSlot {
+                index,
+                region,
+                text,
+                label_text,
+                numeric,
+                label_matched,
+                cooling: numeric && (!require_label || label_matched),
+                elapsed_ms: total_ms / points.len().max(1) as f64,
+            });
+        }
+    } else {
+        let label_texts = client
+            .recognize_strips(Some(&image_path), &label_regions)
+            .map_err(|error| format!("剩余文字识别失败: {error}"))?;
+        for (index, region) in corner_regions.into_iter().enumerate() {
+            let slot_started = Instant::now();
+            let result = client
+                .ocr_region_with_scale(Some(&image_path), region, scale)
+                .map_err(|error| format!("技能位 {} OCR 失败: {error}", index + 1))?;
+            let mut texts = Vec::new();
+            let mut numeric = false;
+            for fragment in &result.fragments {
+                if fragment.ocr_confidence < min_confidence {
+                    continue;
+                }
+                let text = fragment.text.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                if cooldown_text_is_numeric(text) {
+                    numeric = true;
+                }
+                texts.push(text.to_string());
+            }
+            let label_text = label_texts
+                .get(index)
+                .map(|text| text.trim().to_string())
+                .unwrap_or_default();
+            let label_matched = cooldown_label_matches(&label_text);
+            slots.push(DebugSkillCooldownSlot {
+                index,
+                region,
+                text: texts.join(" "),
+                label_text,
+                numeric,
+                label_matched,
+                cooling: numeric && (!require_label || label_matched),
+                elapsed_ms: slot_started.elapsed().as_secs_f64() * 1000.0,
+            });
+        }
+    }
+
+    Ok(DebugSkillCooldownsResult {
+        section,
+        mode,
+        corner_dx,
+        corner_dy,
+        corner_w,
+        corner_h,
+        scale,
+        min_confidence,
+        require_label,
+        elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
+        slots,
+    })
+}
+
 /// Snapshot of the attack-button probe the runner uses on the Battle
 /// screen to decide whether it's our turn. Template, region, and threshold
 /// come from `cv.json` (`Battle.variants.main.elements.attack_button`);

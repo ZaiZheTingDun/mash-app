@@ -6,6 +6,7 @@ interface FeatureToggleEnv {
   VITE_FEATURE_FRIEND_POINT_SUMMON?: string;
   VITE_FEATURE_RANK_UP_QUEST?: string;
   VITE_FEATURE_CV_DEBUG?: string;
+  VITE_FEATURE_BENCH?: string;
   VITE_FEATURE_TURN_ATTACK_MODES?: string;
   VITE_FEATURE_TILTED_STAR_ORBITS_BACKGROUND?: string;
 }
@@ -15,6 +16,7 @@ export interface FeatureToggles {
   friendPointSummon: boolean;
   rankUpQuest: boolean;
   cvDebug: boolean;
+  bench: boolean;
   turnAttackModes: boolean;
   settingsDebug: boolean;
   tiltedStarOrbitsBackground: boolean;
@@ -39,6 +41,7 @@ export function createFeatureToggles(env: FeatureToggleEnv, appVersion: string):
     ),
     rankUpQuest: envFlag(env.VITE_FEATURE_RANK_UP_QUEST, true),
     cvDebug: envFlag(env.VITE_FEATURE_CV_DEBUG, debugAvailableByDefault),
+    bench: envFlag(env.VITE_FEATURE_BENCH, env.DEV),
     turnAttackModes: envFlag(env.VITE_FEATURE_TURN_ATTACK_MODES, true),
     settingsDebug: debugAvailableByDefault,
     tiltedStarOrbitsBackground: envFlag(env.VITE_FEATURE_TILTED_STAR_ORBITS_BACKGROUND, true),

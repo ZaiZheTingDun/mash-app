@@ -538,3 +538,428 @@
 .debug-log-error .debug-log-msg {
   color: var(--mash-color-message-error);
 }
+
+/* Canvas fit + view-only mask (screenshot stays fully visible) */
+.debug-canvas-wrapper {
+  position: relative;
+}
+
+.debug-canvas-mask {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-2);
+  background: #000;
+  pointer-events: none;
+  transition: opacity 0.08s linear;
+}
+
+.debug-canvas-mask-control {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 6;
+  padding: 6px 10px;
+  border: 1px solid var(--gray-6);
+  border-radius: var(--radius-2);
+  background: var(--fgo-surface);
+  backdrop-filter: blur(12px);
+}
+
+.debug-canvas-mask-slider {
+  width: 120px;
+}
+
+.debug-canvas-mask-value {
+  min-width: 36px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* In-page debug view switch: 画面 / 工具 */
+.debug-view-switch {
+  display: inline-flex;
+  gap: 4px;
+}
+
+/* Canvas view keeps the tool rows mounted (so <details> open state and scroll
+   position survive the switch) but removes them from layout. */
+.debug-body-canvas .debug-section,
+.debug-body-canvas .debug-log-container,
+.debug-body-canvas .debug-side {
+  display: none;
+}
+
+/* Tools view scrolls on its own once the canvas no longer shares the column. */
+.debug-canvas-col-tools {
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.debug-canvas-col-tools .debug-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  padding: 6px 0;
+  background: var(--fgo-surface);
+  backdrop-filter: blur(12px);
+}
+
+/* Per-row help button inside DebugSection summaries and the toolbar row */
+.debug-section-meta {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.debug-toolbar-help {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.debug-section-timing {
+  font-variant-numeric: tabular-nums;
+}
+
+.debug-timing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.debug-timing-row {
+  padding: 3px 0;
+  border-bottom: 1px dashed var(--gray-4);
+}
+
+.debug-timing-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.debug-timing-total {
+  padding-top: 6px;
+  margin-top: 2px;
+  border-top: 1px solid var(--gray-6);
+  font-variant-numeric: tabular-nums;
+}
+
+.debug-coord-bar {
+  padding: 6px 8px;
+  border: 1px solid var(--gray-6);
+  border-radius: var(--radius-2);
+  background: var(--gray-2);
+}
+
+.debug-template-key-button {
+  min-width: 240px;
+  justify-content: flex-start;
+  font-family: var(--code-font-family, monospace);
+  font-size: 12px;
+}
+
+.debug-template-picker-dialog {
+  width: min(820px, 96vw);
+}
+
+.debug-template-picker-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+  max-height: 72vh;
+  overflow: auto;
+  border: 1px solid var(--gray-6);
+  border-radius: var(--radius-2);
+  padding: 8px;
+  background: var(--gray-2);
+}
+
+@media (max-width: 720px) {
+  .debug-template-picker-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.debug-template-picker-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  text-align: left;
+  padding: 6px;
+  border: 1px solid var(--gray-5);
+  border-radius: var(--radius-2);
+  background: var(--gray-1);
+  color: var(--gray-12);
+  font-family: var(--code-font-family, monospace);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.debug-template-picker-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 200px;
+  border-radius: var(--radius-1);
+  background: var(--gray-4)
+    repeating-conic-gradient(var(--gray-5) 0% 25%, transparent 0% 50%) 50% / 12px
+    12px;
+  overflow: hidden;
+}
+
+.debug-template-picker-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  image-rendering: pixelated;
+  object-fit: contain;
+}
+
+.debug-template-picker-key {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.debug-template-picker-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--gray-10);
+  font-size: 11px;
+}
+
+.debug-template-picker-item:hover {
+  background: var(--gray-4);
+}
+
+.debug-template-picker-item.selected {
+  background: var(--blue-5);
+  color: var(--blue-12);
+  font-weight: 600;
+}
+
+.debug-template-preview-dialog {
+  max-width: 640px;
+}
+
+.debug-template-preview-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  border: 1px solid var(--gray-6);
+  border-radius: var(--radius-2);
+  background: #101014
+    repeating-conic-gradient(#1b1b22 0% 25%, #101014 0% 50%) 50% / 16px 16px;
+  max-height: 60vh;
+  overflow: auto;
+}
+
+.debug-template-preview-image {
+  image-rendering: pixelated;
+  max-width: 100%;
+  max-height: 56vh;
+}
+
+.debug-template-preview-meta {
+  word-break: break-all;
+}
+
+.debug-help-dialog {
+  max-width: 560px;
+}
+
+.debug-help-text {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+
+
+/* ---------- 流程测试 ---------- */
+.debug-body-flow {
+  align-items: stretch;
+}
+
+.debug-body-flow > .debug-canvas-col,
+.debug-body-flow > .debug-side {
+  display: none;
+}
+
+.flow-trace {
+  flex: 1;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--gray-5);
+  border-radius: var(--radius-3);
+  background: var(--gray-2);
+}
+
+.flow-trace-controls {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--gray-4);
+}
+
+.flow-trace-message {
+  white-space: pre-wrap;
+}
+
+.flow-trace-body {
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.flow-trace-list {
+  flex: 0 0 320px;
+  max-height: calc(100vh - 260px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 4px;
+}
+
+.flow-step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--gray-12);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.flow-step:hover {
+  background: var(--gray-4);
+}
+
+.flow-step-selected {
+  border-color: var(--blue-7);
+  background: var(--blue-3);
+}
+
+.flow-step-running .flow-step-name::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--amber-9);
+  vertical-align: middle;
+}
+
+.flow-step-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.flow-step-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.flow-step-kind {
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 16px;
+  background: var(--gray-4);
+  color: var(--gray-11);
+}
+
+.flow-step-kind-detect {
+  background: var(--green-3);
+  color: var(--green-11);
+}
+
+.flow-step-kind-cv {
+  background: var(--purple-3);
+  color: var(--purple-11);
+}
+
+.flow-step-kind-tap,
+.flow-step-kind-swipe {
+  background: var(--blue-3);
+  color: var(--blue-11);
+}
+
+.flow-step-kind-sleep,
+.flow-step-kind-settle {
+  background: var(--amber-3);
+  color: var(--amber-11);
+}
+
+.flow-step-kind-probe {
+  background: var(--jade-3);
+  color: var(--jade-11);
+}
+
+.flow-step-duration {
+  font-size: 11px;
+  color: var(--gray-11);
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-trace-detail {
+  flex: 1;
+  min-width: 0;
+  max-height: calc(100vh - 260px);
+  overflow-y: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--gray-4);
+  border-radius: var(--radius-2);
+  background: var(--gray-1);
+}
+
+.flow-tool-table {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.flow-tool-header,
+.flow-tool-row {
+  display: grid;
+  grid-template-columns: 160px 1fr 90px;
+  gap: 8px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.flow-tool-header {
+  color: var(--gray-11);
+  border-bottom: 1px solid var(--gray-4);
+}
+
+.flow-tool-row {
+  border-bottom: 1px solid var(--gray-3);
+}
+
+.flow-tool-name {
+  color: var(--purple-11);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.flow-tool-duration {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--gray-11);
+}
+
+.flow-tool-empty {
+  padding: 6px;
+}

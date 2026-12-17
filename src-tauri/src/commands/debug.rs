@@ -19,24 +19,66 @@ use crate::screen::{
     SupportCeArtworkCheck, SupportCeIconCheck, SupportDiagnostics, SupportRowMatch,
 };
 use crate::{
-    load_servant_metadata_for_variant, resolve_ce_assets_dir, resolve_cv_config_path,
+    load_servant_metadata_for_variant, resolve_ce_assets_dir, resolve_cv_config_paths,
     resolve_servant_assets_dir, resolve_template_dirs, Server,
 };
 
 mod capture;
 mod command_codes;
+mod flow;
 mod session;
 pub use capture::*;
+pub use flow::*;
 use command_codes::{CommandCardCheck, CommandCardScreen, DebugCommandCards};
 
 use session::{
-    current_server, debug_image_path, debug_stream_status, ensure_debug_stream,
-    ensure_debug_stream_for_current_device, require_automation_idle, DebugScreenSize,
+    current_server, debug_stream_status, ensure_debug_stream_for_current_device, DebugScreenSize,
 };
 pub(crate) use session::{
-    ensure_debug_sidecar, DebugCaptureResult, DebugSidecar, DebugStreamFrameResult,
-    DebugStreamStatus,
+    debug_image_path, ensure_debug_sidecar, ensure_debug_stream, require_automation_idle,
+    DebugCaptureResult, DebugSidecar, DebugStreamFrameResult, DebugStreamStatus,
 };
+
+/// Deep-merge `overlay` into `base`: objects merge key-by-key, everything
+/// else (arrays, scalars) is replaced by the overlay value.
+fn merge_cv_config(base: &mut serde_json::Value, overlay: &serde_json::Value) {
+    match (base, overlay) {
+        (serde_json::Value::Object(base_map), serde_json::Value::Object(overlay_map)) => {
+            for (key, value) in overlay_map {
+                match base_map.get_mut(key) {
+                    Some(existing) => merge_cv_config(existing, value),
+                    None => {
+                        base_map.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+        (base_value, overlay_value) => *base_value = overlay_value.clone(),
+    }
+}
+
+/// Load the same merged cv.json view the sidecar sees: `shared/cv.json`
+/// first, then the server-specific file on top. Keys such as
+/// `Battle.attack_button` only exist in the shared file, so reading the
+/// server file alone reports elements the runner happily resolves.
+fn load_merged_cv_config(
+    app: &tauri::AppHandle,
+    server: Server,
+) -> Result<serde_json::Value, String> {
+    let mut merged = serde_json::Value::Object(serde_json::Map::new());
+    let paths = resolve_cv_config_paths(app, server);
+    if paths.is_empty() {
+        return Err("resource_dir not available".to_string());
+    }
+    for path in paths {
+        let contents = fs::read_to_string(&path)
+            .map_err(|e| format!("读取 cv.json 失败 ({}): {e}", path.display()))?;
+        let config: serde_json::Value = serde_json::from_str(&contents)
+            .map_err(|e| format!("解析 cv.json 失败 ({}): {e}", path.display()))?;
+        merge_cv_config(&mut merged, &config);
+    }
+    Ok(merged)
+}
 
 fn cv_element_spec(
     app: &crate::ProfileApp,
@@ -44,11 +86,7 @@ fn cv_element_spec(
     screen: &str,
     element: &str,
 ) -> Result<(String, NormRect, f64), String> {
-    let path = resolve_cv_config_path(app, server)
-        .ok_or_else(|| "resource_dir not available".to_string())?;
-    let contents = fs::read_to_string(&path).map_err(|e| format!("读取 cv.json 失败: {e}"))?;
-    let cfg: serde_json::Value =
-        serde_json::from_str(&contents).map_err(|e| format!("解析 cv.json 失败: {e}"))?;
+    let cfg = load_merged_cv_config(app, server)?;
     let screen_spec = cfg
         .get("screens")
         .and_then(|screens| screens.get(screen))
@@ -258,6 +296,53 @@ pub fn debug_list_templates(
     keys
 }
 
+/// One bundled template PNG: its key plus the absolute file path. The debug
+/// page turns `path` into an asset URL so the picker can show thumbnails
+/// without base64-ing every image through IPC.
+#[derive(serde::Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugTemplateFile {
+    pub template_key: String,
+    pub path: String,
+}
+
+#[tauri::command]
+pub fn debug_list_template_files(
+    app: crate::ProfileApp,
+    server_state: crate::ProfileState<Mutex<Server>>,
+) -> Vec<DebugTemplateFile> {
+    let server = current_server(&server_state);
+    let mut files = Vec::new();
+    for spec in resolve_template_dirs(&app, server) {
+        let mut keys = Vec::new();
+        if collect_template_keys(
+            &spec.dir,
+            &spec.dir,
+            spec.key_prefix.as_deref().unwrap_or(""),
+            &mut keys,
+        )
+        .is_err()
+        {
+            continue;
+        }
+        for key in keys {
+            if let Some(path) = resolve_template_file(&app, server, &key) {
+                files.push(DebugTemplateFile {
+                    template_key: key,
+                    path: path.to_string_lossy().into_owned(),
+                });
+            }
+        }
+    }
+    files.sort_by(|a, b| a.template_key.cmp(&b.template_key));
+    files.dedup_by(|a, b| a.template_key == b.template_key);
+    eprintln!(
+        "[debug_list_template_files] {} template(s) for server={server}",
+        files.len(),
+    );
+    files
+}
+
 fn collect_template_keys(
     root: &std::path::Path,
     dir: &std::path::Path,
@@ -292,6 +377,101 @@ fn collect_template_keys(
         keys.push(key);
     }
     Ok(())
+}
+
+/// Strip a template key's directory prefix so it can be resolved inside one
+/// template root. Returns ``None`` when the key belongs to another root or
+/// contains a traversal segment.
+fn template_relative_key(template_key: &str, key_prefix: &str) -> Option<String> {
+    let key = template_key.trim().trim_matches('/').replace('\\', "/");
+    if key.is_empty() {
+        return None;
+    }
+    let prefix = key_prefix.trim_matches('/');
+    let relative = if prefix.is_empty() {
+        key.as_str()
+    } else {
+        key.strip_prefix(prefix)?.strip_prefix('/')?
+    };
+    if relative.is_empty()
+        || relative
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+    {
+        return None;
+    }
+    Some(relative.to_string())
+}
+
+/// Snapshot of one template PNG for the debug preview dialog.
+#[derive(serde::Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugTemplateImage {
+    pub template_key: String,
+    pub path: String,
+    pub data_url: String,
+    pub size_bytes: usize,
+}
+
+fn resolve_template_file(
+    app: &tauri::AppHandle,
+    server: Server,
+    template_key: &str,
+) -> Option<PathBuf> {
+    // Server templates come last in `resolve_template_dirs`; walk backwards so
+    // an un-prefixed key prefers the server root over shared. Prefixed keys
+    // only match their own root, so the order cannot shadow `shared/...`.
+    for spec in resolve_template_dirs(app, server).iter().rev() {
+        let Some(relative) = template_relative_key(
+            template_key,
+            spec.key_prefix.as_deref().unwrap_or(""),
+        ) else {
+            continue;
+        };
+        let mut path = spec.dir.clone();
+        for segment in relative.split('/') {
+            path.push(segment);
+        }
+        path.set_extension("png");
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Return the bundled PNG behind one template key so the debug page can show
+/// the raw template next to a probe result.
+#[tauri::command]
+pub fn debug_read_template_image(
+    app: crate::ProfileApp,
+    server_state: crate::ProfileState<Mutex<Server>>,
+    template_key: String,
+) -> Result<DebugTemplateImage, String> {
+    use base64::Engine as _;
+
+    let server = current_server(&server_state);
+    let key = template_key.trim().to_string();
+    if key.is_empty() {
+        return Err("模板 key 为空".into());
+    }
+    let path = resolve_template_file(&app, server, &key)
+        .ok_or_else(|| format!("未找到模板文件: {key}"))?;
+    let bytes = fs::read(&path).map_err(|e| format!("读取模板失败: {e}"))?;
+    eprintln!(
+        "[debug_read_template_image] key={key} path={} bytes={}",
+        path.display(),
+        bytes.len(),
+    );
+    Ok(DebugTemplateImage {
+        template_key: key,
+        path: path.to_string_lossy().into_owned(),
+        data_url: format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&bytes)
+        ),
+        size_bytes: bytes.len(),
+    })
 }
 
 #[tauri::command]
@@ -340,13 +520,7 @@ pub fn debug_get_cv_config(
     server_state: crate::ProfileState<Mutex<Server>>,
 ) -> Result<serde_json::Value, String> {
     let server = current_server(&server_state);
-    let path = resolve_cv_config_path(&app, server)
-        .ok_or_else(|| "resource_dir not available".to_string())?;
-    let contents = fs::read_to_string(&path).map_err(|e| {
-        eprintln!("[debug_get_cv_config] read {} failed: {e}", path.display());
-        format!("读取 cv.json 失败: {e}")
-    })?;
-    serde_json::from_str(&contents).map_err(|e| format!("解析 cv.json 失败: {e}"))
+    load_merged_cv_config(&app, server)
 }
 
 #[tauri::command]
@@ -561,4 +735,82 @@ pub fn warm_sidecar(
         &friend_point_summon_handle_state,
     )?;
     ensure_debug_sidecar(&app, &debug_state, current_server(&server_state))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{merge_cv_config, template_relative_key};
+    use serde_json::json;
+
+    #[test]
+    fn merge_cv_config_keeps_shared_elements_when_server_overrides_a_variant() {
+        let mut merged = json!({
+            "screens": {
+                "Battle": {
+                    "variants": {
+                        "main": {
+                            "elements": {
+                                "attack_button": {"template": "shared/battle/attack_button"},
+                                "battle_action_menu": {"template": "shared/battle/battle_action_menu"}
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        let server = json!({
+            "screens": {
+                "Battle": {
+                    "variants": {
+                        "main": {
+                            "elements": {
+                                "battle_action_menu": {"template": "battle/battle_action_menu"}
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        merge_cv_config(&mut merged, &server);
+
+        let elements = &merged["screens"]["Battle"]["variants"]["main"]["elements"];
+        assert_eq!(
+            elements["battle_action_menu"]["template"],
+            "battle/battle_action_menu"
+        );
+        assert_eq!(
+            elements["attack_button"]["template"],
+            "shared/battle/attack_button"
+        );
+    }
+
+    #[test]
+    fn merge_cv_config_replaces_arrays_and_scalars() {
+        let mut merged = json!({"a": [1, 2, 3], "b": 1});
+        merge_cv_config(&mut merged, &json!({"a": [9], "b": 2}));
+        assert_eq!(merged, json!({"a": [9], "b": 2}));
+    }
+
+    #[test]
+    fn template_relative_key_strips_only_matching_prefixes() {
+        assert_eq!(
+            template_relative_key("shared/battle/attack_button", "shared"),
+            Some("battle/attack_button".to_string())
+        );
+        assert_eq!(
+            template_relative_key("battle/attack_button", ""),
+            Some("battle/attack_button".to_string())
+        );
+        assert_eq!(template_relative_key("battle/attack_button", "shared"), None);
+        assert_eq!(template_relative_key("/shared/battle/x/", ""), Some("shared/battle/x".to_string()));
+    }
+
+    #[test]
+    fn template_relative_key_rejects_traversal_and_empty_keys() {
+        assert_eq!(template_relative_key("../battle/x", ""), None);
+        assert_eq!(template_relative_key("battle/../x", ""), None);
+        assert_eq!(template_relative_key("shared", "shared"), None);
+        assert_eq!(template_relative_key("   ", ""), None);
+    }
 }
