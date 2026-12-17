@@ -149,6 +149,33 @@ fn desktop_and_mcp_build_support_and_drop_settings_from_the_same_project() {
 }
 
 #[test]
+fn desktop_and_mcp_read_auto_battle_settings_from_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut project = new_project("自动战斗".into(), false, GrandClass::Saber);
+    project.auto_battle_takeover = true;
+    project.auto_battle_profile_id = Some("profile-a".into());
+    write_projects_to_path(
+        &dir.path().join("projects.json"),
+        std::slice::from_ref(&project),
+    )
+    .unwrap();
+    for start in [
+        BattleStart::Desktop {
+            project_id: project.id.clone(),
+            overrides: Default::default(),
+            workflow: DesktopWorkflow::Battle,
+        },
+        BattleStart::Mcp {
+            project_id: project.id.clone(),
+        },
+    ] {
+        let (run, _) = prepare_battle_start(dir.path(), start, Default::default()).unwrap();
+        assert!(run.auto_battle_takeover);
+        assert_eq!(run.auto_battle_profile_id.as_deref(), Some("profile-a"));
+    }
+}
+
+#[test]
 fn rank_and_interlude_use_their_own_workflows_without_inheriting_repeats() {
     let dir = tempfile::tempdir().unwrap();
     let mut project = new_project("幕间".into(), false, GrandClass::Saber);

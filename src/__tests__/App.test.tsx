@@ -113,6 +113,8 @@ function installAppMock(
         return [];
       case "list_projects":
         return options.projectList ?? projects;
+      case "list_auto_battle_profiles":
+        return [];
       case "get_grand_class_definitions":
         return [];
       case "get_active_project_id":

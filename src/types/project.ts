@@ -199,6 +199,17 @@ export interface Project {
   apRecoveryItems?: BattleApRecoveryItem[];
   /** Per-item cap for one automation run. `null`/missing means unlimited. */
   apRecoveryLimits?: Partial<Record<BattleApRecoveryItem, number | null>>;
+  /**
+   * Hand the fight to the auto-battle system once this project's manual
+   * commands stop applying (turn beyond the configured list, an unconfigured
+   * battle scene, or no commands at all).
+   */
+  autoBattleTakeover?: boolean;
+  /**
+   * Auto-battle profile this project references. Missing/null means the
+   * builtin basic profile; a dangling id falls back to it at run start.
+   */
+  autoBattleProfileId?: string | null;
 }
 
 /** Only explicitly edited run fields. A null limit restores unlimited use. */
@@ -212,6 +223,7 @@ export interface RunSettingsPatch {
 export type ProjectPatch = RunSettingsPatch & Partial<Pick<Project,
   | "name" | "mysticCodeId" | "grandServants"
   | "disableAutoSkillTargetRecognition" | "preferHigherCriticalChance"
+  | "autoBattleTakeover" | "autoBattleProfileId"
   | "supportGrandMode" | "supportGrandCraftEssenceIds" | "supportGrandCraftEssenceIdLists"
   | "supportGrandCraftEssenceMlbRequired" | "supportGrandBondCeMode"
   | "supportServantLevelMin" | "supportNoblePhantasmLevelMin" | "supportStarMapScoreMin"

@@ -383,23 +383,23 @@ def _find_command_cards(
         face_bbox = _command_card_face_region_bbox(slot_px, w, h, subregion_x_offset)
         record["faceRegion"] = _norm_rect_from_pixels(face_bbox, w, h)
 
+        crit_digit_regions = [
+            _norm_rect_from_pixels(
+                _relative_region_bbox(
+                    slot_px,
+                    digit_rel,
+                    img_w=w,
+                    img_h=h,
+                    pad_y_screen=COMMAND_CARD_Y_WOBBLE_SCREEN,
+                    offset_x_screen=subregion_x_offset,
+                ),
+                w,
+                h,
+            )
+            for digit_rel in COMMAND_CARD_CRIT_DIGIT_REGIONS
+        ]
+        record["critDigitRegions"] = crit_digit_regions
         if include_critical_chance:
-            crit_digit_regions = [
-                _norm_rect_from_pixels(
-                    _relative_region_bbox(
-                        slot_px,
-                        digit_rel,
-                        img_w=w,
-                        img_h=h,
-                        pad_y_screen=COMMAND_CARD_Y_WOBBLE_SCREEN,
-                        offset_x_screen=subregion_x_offset,
-                    ),
-                    w,
-                    h,
-                )
-                for digit_rel in COMMAND_CARD_CRIT_DIGIT_REGIONS
-            ]
-            record["critDigitRegions"] = crit_digit_regions
             crit_value, crit_reads = _read_crit_digits(store, img, crit_digit_regions)
             record["critDigitReads"] = crit_reads
             if crit_value is not None:

@@ -26,6 +26,7 @@ import { FaceChip } from "./AdvancedFaceChip";
 import { AdvancedCommandCardButton } from "./AdvancedCommandCardButton";
 import { GrandOutputSettings } from "./AdvancedGrandOutputSettings";
 import { GrandCardStrategyPanel } from "./AdvancedGrandStrategyPanel";
+import { AutoBattleTakeoverPanel } from "../battle/AutoBattleTakeoverPanel";
 import {
   EMPTY_STARTUP_ACTIONS,
   SKILL_LABELS,
@@ -85,6 +86,9 @@ interface AdvancedCommandEditorProps {
   grandClass?: GrandClass;
   grandClassDefinition?: GrandClassDefinition;
   grandCardStrategy?: GrandCardStrategy;
+  autoBattleTakeover?: boolean;
+  autoBattleProfileId?: string | null;
+  onAutoBattleChange?: (enabled: boolean, profileId: string | null) => Promise<void>;
   onGrandServantsChange?: (grandServants: GrandServantConfig[]) => void;
 }
 
@@ -982,6 +986,9 @@ export function AdvancedCommandEditor({
   grandServants = [],
   grandClassDefinition,
   grandCardStrategy,
+  autoBattleTakeover = false,
+  autoBattleProfileId = null,
+  onAutoBattleChange,
   onGrandServantsChange,
 }: AdvancedCommandEditorProps) {
   const [step, setStep] = useState<CommandStep>("basic");
@@ -1024,6 +1031,15 @@ export function AdvancedCommandEditor({
     onAddTurn={() => void editor.mutate({type:"addTurn"})} onDeleteTurn={() => void editor.mutate({type:"deleteTurn"})}
     configuredTurn={Boolean(activeTurn?.actions.length || activeTurn?.grandCardStrategy?.customRules?.length)}
   >
+      {onAutoBattleChange && (
+        <AutoBattleTakeoverPanel
+          enabled={autoBattleTakeover}
+          profileId={autoBattleProfileId}
+          disabled={editor.busy || projectBusy}
+          variant="grand"
+          onChange={onAutoBattleChange}
+        />
+      )}
       <AdvancedStrategyEditor key={`${projectId}:${scene.id}:${activeTurn?.id}:${activeStep}`}
           skillEditorLayout={skillEditorLayout}
           scene={scene} partyMembers={initialPartyMembers} faces={faces} skillIcons={skillIcons} commandSpellIcons={commandSpellIcons}

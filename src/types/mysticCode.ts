@@ -10,6 +10,8 @@ export interface MysticCodeSkill {
   id: number;
   slot: number;
   name: string;
+  /** Icon file stem; skills sharing one icon share this key. */
+  iconKey: string | null;
   iconPath: string | null;
   targetingMode: MysticCodeSkillMode;
 }

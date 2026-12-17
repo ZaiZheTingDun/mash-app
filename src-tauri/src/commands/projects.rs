@@ -161,6 +161,8 @@ pub(crate) fn new_project(name: String, advanced_mode: bool, grand_class: GrandC
         repeat_count: None,
         ap_recovery_items: Vec::new(),
         ap_recovery_limits: Default::default(),
+        auto_battle_takeover: false,
+        auto_battle_profile_id: None,
     }
 }
 

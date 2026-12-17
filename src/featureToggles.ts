@@ -8,6 +8,7 @@ interface FeatureToggleEnv {
   VITE_FEATURE_CV_DEBUG?: string;
   VITE_FEATURE_TURN_ATTACK_MODES?: string;
   VITE_FEATURE_TILTED_STAR_ORBITS_BACKGROUND?: string;
+  VITE_FEATURE_AUTO_BATTLE?: string;
 }
 
 export interface FeatureToggles {
@@ -18,6 +19,7 @@ export interface FeatureToggles {
   turnAttackModes: boolean;
   settingsDebug: boolean;
   tiltedStarOrbitsBackground: boolean;
+  autoBattle: boolean;
 }
 
 function envFlag(value: string | undefined, fallback: boolean): boolean {
@@ -42,6 +44,7 @@ export function createFeatureToggles(env: FeatureToggleEnv, appVersion: string):
     turnAttackModes: envFlag(env.VITE_FEATURE_TURN_ATTACK_MODES, true),
     settingsDebug: debugAvailableByDefault,
     tiltedStarOrbitsBackground: envFlag(env.VITE_FEATURE_TILTED_STAR_ORBITS_BACKGROUND, true),
+    autoBattle: envFlag(env.VITE_FEATURE_AUTO_BATTLE, true),
   };
 }
 
