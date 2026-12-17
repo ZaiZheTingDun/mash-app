@@ -28,6 +28,8 @@ CE_TEMPLATE_RIGHT_CROP = 0
 CE_ICON_W_FRAC = 312.0 / 2560.0
 CE_ICON_H_FRAC = 88.0 / 1440.0
 CE_MLB_ICON_TEMPLATE = "shared/icon_mlb_mark"
+CE_MLB_MIN_ALPHA = 128
+CE_MLB_BOTTOM_PAD_1080P = 3
 
 
 CE_GRAND_BOND_TEMPLATE = "shared/icon_grand_bond_ce"
@@ -445,6 +447,11 @@ def _verify_ce_decoration_icon(
         "w": float(rel_region["w"]) * float(ce_region["w"]),
         "h": float(rel_region["h"]) * float(ce_region["h"]),
     }
+    is_mlb = template_key == CE_MLB_ICON_TEMPLATE
+    if is_mlb and img.shape[0]:
+        # A slightly high row anchor can cut off the bottom of the star.
+        height = img.shape[0]
+        abs_region["h"] += round(CE_MLB_BOTTOM_PAD_1080P * height / 1080) / height
     abs_region = _clamp_norm_rect(abs_region)
     tmpl = store.get_template(template_key)
     match = store.score_template_region(
@@ -453,6 +460,7 @@ def _verify_ce_decoration_icon(
         abs_region,
         threshold,
         template_key,
+        min_alpha=CE_MLB_MIN_ALPHA if is_mlb else None,
     )
     return {
         "kind": kind,

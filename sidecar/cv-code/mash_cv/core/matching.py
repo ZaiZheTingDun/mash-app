@@ -113,6 +113,7 @@ def _score_template_region(
     *,
     static_template_keys,
     template_masks,
+    min_alpha: Optional[int] = None,
 ) -> dict:
     """Find the best template location and always return its normalized box."""
     original_size = {"w": tmpl.shape[1], "h": tmpl.shape[0]}
@@ -141,6 +142,11 @@ def _score_template_region(
         tmpl = cv2.resize(tmpl, (scaled_w, scaled_h), interpolation=interpolation)
         if mask is not None:
             mask = cv2.resize(mask, (scaled_w, scaled_h), interpolation=interpolation)
+
+    if mask is not None and min_alpha is not None:
+        # Resize first: interpolation can introduce faint, nonzero edge pixels.
+        # OpenCV treats every nonzero byte in a uint8 mask as fully included.
+        mask = (mask >= min_alpha).astype(np.uint8)
 
     def finish(result):
         return record_match(
