@@ -6,7 +6,7 @@ import { renderWithTheme } from "../../../test/renderWithTheme";
 import { SettingsBasicPage } from "../SettingsBasicPage";
 import type { RecognitionSettings } from "../../../types/recognition";
 
-vi.mock("../../../tauri", () => ({ invoke: vi.fn() }));
+vi.mock("../../../tauri", () => ({ invoke: vi.fn(), listen: async () => () => {} }));
 
 const SETTINGS: RecognitionSettings = {
   autoFriendRequest: false,

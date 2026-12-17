@@ -9,6 +9,8 @@ import socket
 import struct
 import time
 
+from mash_cv.streaming.gesture import validate_events
+
 
 def touch_packet(action: int, x: int, y: int, width: int, height: int) -> bytes:
     # type, action, pointer id, x/y, video width/height, pressure, buttons.
@@ -17,26 +19,6 @@ def touch_packet(action: int, x: int, y: int, width: int, height: int) -> bytes:
         ">BBQiiHHHII", 2, action, 0, x, y, width, height,
         0 if action == 1 else 0xFFFF, 0, 0,
     )
-
-
-def validate_events(events: list, width: int, height: int) -> None:
-    if not (0 < width <= 65535 and 0 < height <= 65535):
-        raise ValueError("invalid scrcpy video dimensions")
-    if not isinstance(events, list) or not 2 <= len(events) <= 604:
-        raise ValueError("expected a complete scrcpy gesture")
-    previous = 0
-    for index, event in enumerate(events):
-        if not isinstance(event, dict):
-            raise ValueError("invalid scrcpy touch event")
-        action, x, y, at_ms = (event.get(key) for key in ("action", "x", "y", "atMs"))
-        if any(type(value) is not int for value in (action, x, y, at_ms)):
-            raise ValueError("touch event fields must be integers")
-        expected = 0 if index == 0 else 1 if index == len(events) - 1 else 2
-        if action != expected or not (0 <= x < width and 0 <= y < height):
-            raise ValueError("invalid scrcpy contact sequence or coordinates")
-        if not previous <= at_ms <= 60_000 or (index == 0 and at_ms != 0):
-            raise ValueError("invalid scrcpy touch schedule")
-        previous = at_ms
 
 
 class ScrcpyControl:

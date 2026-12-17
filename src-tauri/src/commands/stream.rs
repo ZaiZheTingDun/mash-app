@@ -1,13 +1,13 @@
 //! Stream acceptance and cleanup shared by automation and debug startup.
 use crate::operation_log::{self, DebugSource};
-use crate::{adb::Adb, recognition_diagnostics, screen::SidecarClient};
+use crate::{device::DeviceSession, recognition_diagnostics, screen::SidecarClient};
 
 /// Reject unsupported streams after attempting to preserve startup evidence.
 /// Diagnostic and cleanup errors must not replace the resolution error.
 pub(super) fn validate_stream_resolution(
     app: &crate::ProfileApp,
     client: &mut SidecarClient,
-    adb: &Adb,
+    device: &DeviceSession,
     size: (u32, u32),
 ) -> Result<(), String> {
     check_resolution(
@@ -15,7 +15,9 @@ pub(super) fn validate_stream_resolution(
         client,
         |client, reason| {
             recognition_diagnostics::logs::record(app, "stream", reason);
-            recognition_diagnostics::save_stream_resolution_failure(app, client, adb, size, reason)
+            recognition_diagnostics::save_stream_resolution_failure(
+                app, client, device, size, reason,
+            )
         },
         |client| client.stop_stream().map_err(|error| error.to_string()),
         |message| operation_log::emit_debug(app, DebugSource::App, message),

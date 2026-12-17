@@ -1,3 +1,4 @@
+import { generalConnection, nativeConnection } from "../test/deviceConnection";
 import { commandEditorDevBridge } from "../commandEditorDevMock";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -120,7 +121,8 @@ function installAppMock(
         return options.battleStartPanel ?? "operationLog";
       case "get_home_master_figure_id":
         return 470;
-      case "check_adb":
+      case "get_device_connection": return generalConnection;
+      case "check_device":
         return { connected: false, deviceName: null };
       case "get_device_resolution":
         return {
@@ -344,6 +346,24 @@ describe("App active project restore", () => {
     await screen.findByText("资源管理");
     expect(vi.mocked(invoke).mock.calls.some(([command]) =>
       command === "get_servants" || command === "get_craft_essences")).toBe(false);
+  });
+
+  it("blocks packet capture in native mode before initializing the workspace", async () => {
+    const menu = new Map<string, () => void>();
+    vi.mocked(listen).mockImplementation(async (event, handler) => {
+      menu.set(String(event), () => handler({ event, id: 0, payload: null } as Parameters<typeof handler>[0]));
+      return () => {};
+    });
+    installAppMock(null, { resourcesInstalled: false, runtimeInstalled: false });
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (cmd, args) =>
+      cmd === "get_device_connection" ? nativeConnection : base(cmd, args));
+    renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
+    await screen.findByText("资源管理");
+    await act(async () => menu.get("packet-capture-requested")?.());
+    expect(await screen.findByText(/抓包功能很快会上线/)).toBeVisible();
+    expect(invoke).not.toHaveBeenCalledWith("get_packet_capture_workspace");
+    expect(invoke).not.toHaveBeenCalledWith("setup_packet_capture");
   });
 
   it("opens packet capture without resources or runtime and only configures the environment on click", async () => {
@@ -2177,7 +2197,8 @@ describe("App active project restore", () => {
           return [];
         case "get_active_project_id":
           return invalidProject.id;
-        case "check_adb":
+        case "get_device_connection": return generalConnection;
+        case "check_device":
           return { connected: false, deviceName: null };
         case "get_server":
           return "JP";
@@ -2213,7 +2234,7 @@ describe("App active project restore", () => {
       return () => {};
     });
     mockInvoke(async (cmd: string) => {
-      if (cmd === "save_adb_screenshot") return "/tmp/mash-screenshot.png";
+      if (cmd === "save_device_screenshot") return "/tmp/mash-screenshot.png";
       switch (cmd) {
         case "get_packet_capture_workspace":
         return { capture: { phase: "idle", serial: null, message: "", warnings: [], retryAfterMs: 1000 }, history: { revision: 0, records: [], defaultRecordId: null } };
@@ -2231,7 +2252,8 @@ describe("App active project restore", () => {
           return [];
         case "get_active_project_id":
           return "project-1";
-        case "check_adb":
+        case "get_device_connection": return generalConnection;
+        case "check_device":
           return { connected: false, deviceName: null };
         case "get_server":
           return "JP";
@@ -2251,7 +2273,7 @@ describe("App active project restore", () => {
       screenshotHandler?.();
     });
 
-    expect(invoke).toHaveBeenCalledWith("save_adb_screenshot");
+    expect(invoke).toHaveBeenCalledWith("save_device_screenshot");
     expect(await screen.findByText("截图已保存: /tmp/mash-screenshot.png")).toBeInTheDocument();
   });
 });

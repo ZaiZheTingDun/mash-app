@@ -1,3 +1,4 @@
+import { generalConnection, nativeConnection } from "../../../test/deviceConnection";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Theme } from "@radix-ui/themes";
 import { screen, waitFor, act } from "@testing-library/react";
@@ -95,7 +96,8 @@ describe("StatusBar", () => {
     let polls = 0;
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") {
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") {
         polls += 1;
         return new Promise((resolve, reject) => {
           resolveQuery = resolve;
@@ -139,7 +141,8 @@ describe("StatusBar", () => {
       .mockResolvedValue({ connected: false, deviceName: null });
     vi.mocked(invoke).mockImplementation(async (command: string) => {
       if (command === "get_server") return "JP";
-      if (command === "check_adb") return poll();
+      if (command === "get_device_connection") return generalConnection;
+      if (command === "check_device") return poll();
       return null;
     });
     const view = renderTaskWindow(<StatusBar />);
@@ -162,7 +165,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "CN";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb")
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device")
         return { connected: false, deviceName: null };
       return null;
     });
@@ -175,7 +179,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "CN";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb")
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device")
         return { connected: true, deviceName: "127.0.0.1:5555" };
       return null;
     });
@@ -280,7 +285,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb")
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device")
         return { connected: false, deviceName: null };
       if (cmd === "set_server") {
         setServerCallCount += 1;
@@ -357,7 +363,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb")
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device")
         return { connected: false, deviceName: null };
       return null;
     });
@@ -415,7 +422,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
 
@@ -449,7 +457,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "CN";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
 
@@ -484,7 +493,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
     const onThemeChange = vi.fn();
@@ -543,7 +553,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
     const onOpenChange = vi.fn();
@@ -569,7 +580,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "get_servant_face_path") {
         const { servantId } = args as { servantId: number };
         return `/tmp/face-${servantId}.png`;
@@ -637,7 +649,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "get_servant_face_path") {
         const { servantId } = args as { servantId: number };
         return `/tmp/face-${servantId}.png`;
@@ -700,7 +713,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "get_servant_face_path") return null;
       return null;
     });
@@ -733,7 +747,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "get_servant_face_path") return null;
       return null;
     });
@@ -816,7 +831,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
     const onOpenSettings = vi.fn();
@@ -850,7 +866,8 @@ describe("StatusBar", () => {
       .mockResolvedValueOnce({ serial, ok: true, message: success });
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "reset_adb_connection") {
         reportStep?.({
           event: "adb-reset-status",
@@ -892,7 +909,8 @@ describe("StatusBar", () => {
       .mockResolvedValueOnce({ serial, ok: true, message: `ADB 连接已恢复：${serial}` });
     vi.mocked(invoke).mockImplementation(async (command: string) => {
       if (command === "get_server") return "JP";
-      if (command === "check_adb") return { connected: true, deviceName: serial };
+      if (command === "get_device_connection") return generalConnection;
+      if (command === "check_device") return { connected: true, deviceName: serial };
       if (command === "reset_adb_connection") return reset();
       return null;
     });
@@ -921,14 +939,15 @@ describe("StatusBar", () => {
     const poll = vi.fn(() => ({ connected: true, deviceName: original }));
     vi.mocked(invoke).mockImplementation(async (command: string) => {
       if (command === "get_server") return "JP";
-      if (command === "check_adb") return poll();
+      if (command === "get_device_connection") return generalConnection;
+      if (command === "check_device") return poll();
       if (command === "reset_adb_connection") {
         return new Promise((resolve) => { finishReset = resolve; });
       }
-      if (command === "refresh_adb_devices_with_previews") {
+      if (command === "refresh_devices") {
         return [{ serial: local, description: "", previewPath: "/tmp/emulator.png", selected: false }];
       }
-      if (command === "select_adb_device") return { connected: true, deviceName: local };
+      if (command === "select_device") return { connected: true, deviceName: local };
       return null;
     });
     const onLogEntry = vi.fn();
@@ -956,8 +975,9 @@ describe("StatusBar", () => {
     let resolveDevices: (value: unknown) => void = () => {};
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
-      if (cmd === "refresh_adb_devices_with_previews") {
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
+      if (cmd === "refresh_devices") {
         return new Promise((resolve) => {
           resolveDevices = resolve;
         });
@@ -971,7 +991,7 @@ describe("StatusBar", () => {
     await user.click(screen.getByRole("button", { name: "选择设备" }));
 
     expect(screen.getByText("正在读取现有 ADB 设备…")).toBeInTheDocument();
-    expect(invoke).toHaveBeenCalledWith("refresh_adb_devices_with_previews");
+    expect(invoke).toHaveBeenCalledWith("refresh_devices", { expectedRevision: 0 });
 
     act(() => {
       resolveDevices([
@@ -994,10 +1014,11 @@ describe("StatusBar", () => {
     let resolvePoll: (value: unknown) => void = () => {};
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") {
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") {
         return new Promise((resolve) => { resolvePoll = resolve; });
       }
-      if (cmd === "refresh_adb_devices_with_previews") {
+      if (cmd === "refresh_devices") {
         return [
           {
             serial: "emulator-5554",
@@ -1008,7 +1029,7 @@ describe("StatusBar", () => {
           },
         ];
       }
-      if (cmd === "select_adb_device") {
+      if (cmd === "select_device") {
         const serial = typeof args === "object" && args != null && "serial" in args
           ? (args as { serial: string }).serial
           : null;
@@ -1025,7 +1046,7 @@ describe("StatusBar", () => {
     expect(screen.queryByText("所选 MuMu 设备")).not.toBeInTheDocument();
 
     await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("select_adb_device", { serial: "emulator-5554" });
+      expect(invoke).toHaveBeenCalledWith("select_device", { expectedRevision: 0, serial: "emulator-5554" });
     });
     expect(await screen.findByText("游戏已连接")).toBeInTheDocument();
     await act(async () => { resolvePoll({ connected: false, deviceName: null }); });
@@ -1036,8 +1057,9 @@ describe("StatusBar", () => {
     let scans = 0;
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
-      if (cmd === "refresh_adb_devices_with_previews") {
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
+      if (cmd === "refresh_devices") {
         if (++scans === 1) throw new Error("设备扫描失败");
         return [];
       }
@@ -1058,8 +1080,9 @@ describe("StatusBar", () => {
   it("rescans an empty list without running a connection check", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
-      if (cmd === "refresh_adb_devices_with_previews") return [];
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
+      if (cmd === "refresh_devices") return [];
       return null;
     });
     const user = userEvent.setup();
@@ -1070,19 +1093,19 @@ describe("StatusBar", () => {
     await screen.findByText("未检测到可用 ADB 设备");
 
     const scanCalls = () => vi.mocked(invoke).mock.calls
-      .filter(([command]) => command === "refresh_adb_devices_with_previews");
+      .filter(([command]) => command === "refresh_devices");
     const pollCount = vi.mocked(invoke).mock.calls
-      .filter(([command]) => command === "check_adb").length;
-    expect(scanCalls()).toEqual([["refresh_adb_devices_with_previews"]]);
+      .filter(([command]) => command === "check_device").length;
+    expect(scanCalls()).toEqual([["refresh_devices", { expectedRevision: 0 }]]);
 
     await user.click(screen.getByRole("button", { name: "重新扫描" }));
 
     await screen.findByText("未检测到可用 ADB 设备");
     expect(scanCalls()).toEqual([
-      ["refresh_adb_devices_with_previews"],
-      ["refresh_adb_devices_with_previews"],
+      ["refresh_devices", { expectedRevision: 0 }],
+      ["refresh_devices", { expectedRevision: 0 }],
     ]);
-    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "check_adb"))
+    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "check_device"))
       .toHaveLength(pollCount);
   });
 
@@ -1091,15 +1114,16 @@ describe("StatusBar", () => {
     let added = false;
     vi.mocked(invoke).mockImplementation(async (cmd: string, args) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "connect_adb_device") {
         expect(args).toEqual({ host, port: "5565" });
         added = true;
         return serial;
       }
-      if (cmd === "refresh_adb_devices_with_previews") {
+      if (cmd === "refresh_devices") {
         if (!added) return [];
-        expect(args).toBeUndefined();
+        expect(args).toEqual({ expectedRevision: 0 });
         return [{ serial, description: "", previewPath: "/tmp/adb-preview.png", selected: false }];
       }
       return null;
@@ -1133,13 +1157,14 @@ describe("StatusBar", () => {
     let attempts = 0;
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "connect_adb_device") {
         attempts += 1;
         if (attempts === 1) throw new Error("Connection refused");
         return serial;
       }
-      if (cmd === "refresh_adb_devices_with_previews") {
+      if (cmd === "refresh_devices") {
         return attempts < 2 ? [] : [{ serial, description: "", previewPath: "/tmp/adb-preview.png", selected: false }];
       }
       return null;
@@ -1163,9 +1188,10 @@ describe("StatusBar", () => {
     const connection = new Promise<string>((resolve) => { resolveConnection = resolve; });
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       if (cmd === "connect_adb_device") return connection;
-      if (cmd === "refresh_adb_devices_with_previews") return [];
+      if (cmd === "refresh_devices") return [];
       return null;
     });
     const user = userEvent.setup();
@@ -1188,7 +1214,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
     const user = userEvent.setup();
@@ -1217,7 +1244,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
     const user = userEvent.setup();
@@ -1243,7 +1271,8 @@ describe("StatusBar", () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_server") return "JP";
       if (cmd === "get_use_bluestack") return false;
-      if (cmd === "check_adb") return { connected: false, deviceName: null };
+      if (cmd === "get_device_connection") return generalConnection;
+      if (cmd === "check_device") return { connected: false, deviceName: null };
       return null;
     });
     const onInstallUpdate = vi.fn();
@@ -1260,4 +1289,48 @@ describe("StatusBar", () => {
 
     expect(onInstallUpdate).toHaveBeenCalledTimes(1);
   });
+});
+
+it("uses native polling and instance selection without exposing Android controls", async () => {
+  vi.mocked(listen).mockImplementation(async () => () => {});
+  vi.mocked(invoke).mockImplementation(async command => {
+    if (command === "get_device_connection") return nativeConnection;
+    if (command === "check_device") return { connected: true, deviceName: "MuMu #0" };
+    if (command === "refresh_devices") return [{ serial: "1", description: "测试实例 · 未启动", previewPath: "" }];
+    if (command === "select_device") return { connected: false, deviceName: "测试实例 #1 · 未启动" };
+    return null;
+  });
+  const user = userEvent.setup();
+  renderTaskWindow(<StatusBar />);
+  await user.click(await screen.findByRole("button", { name: /MuMu · 实例 #0/ }));
+  expect(screen.queryByText("重置 ADB")).toBeNull();
+  expect(screen.getByText("发现安装目录")).toBeVisible();
+  await user.click(screen.getByText("选择设备"));
+  expect(screen.queryByText("手动添加")).toBeNull();
+  await user.click(await screen.findByRole("button", { name: /测试实例/ }));
+  expect(invoke).toHaveBeenCalledWith("select_device", { serial: "1", expectedRevision: 1 });
+  expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd.includes("adb"))).toBe(false);
+});
+
+it("switches the popover and the next status query to the selected backend", async () => {
+  vi.mocked(listen).mockImplementation(async () => () => {});
+  let current = generalConnection;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "get_device_connection") return current;
+    if (command === "set_device_backend") {
+      expect(args).toMatchObject({ backend: "mumu", expectedRevision: 0 });
+      current = nativeConnection;
+      return current;
+    }
+    if (command === "check_device") return { connected: true, deviceName: current.backend };
+    return null;
+  });
+  const user = userEvent.setup();
+  renderTaskWindow(<StatusBar />);
+  await user.click(await screen.findByRole("button", { name: /游戏已连接/ }));
+  expect(screen.getByText("重置 ADB")).toBeVisible();
+  await user.click(screen.getByRole("radio", { name: "MuMu" }));
+  expect(await screen.findByRole("button", { name: /MuMu · 实例 #0/ })).toBeVisible();
+  expect(screen.queryByText("重置 ADB")).toBeNull();
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "check_device")).toHaveLength(2);
 });

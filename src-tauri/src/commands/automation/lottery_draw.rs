@@ -1,9 +1,9 @@
-use crate::adb::Adb;
+use crate::device::{ConnectionPurpose, DeviceTarget};
 use crate::device_operation::{
     AutomationKind, DeviceOperation, DeviceOperationCoordinator, DeviceOperationLease,
     OperationCancellation,
 };
-use crate::{AdbDeviceSettings, ProfileApp, ProfileState};
+use crate::{ProfileApp, ProfileState};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::sync::Mutex;
 
@@ -54,21 +54,17 @@ impl LotteryDrawHandle {
     }
 }
 
-fn selected_device_serial(app: &ProfileApp) -> Option<String> {
-    app.state::<Mutex<AdbDeviceSettings>>()
-        .lock()
-        .unwrap()
-        .selected_adb_serial
-        .clone()
-}
-
 #[tauri::command]
 pub(crate) async fn capture_lottery_draw_screen(app: ProfileApp) -> Result<String, String> {
-    let selected_serial = selected_device_serial(&app);
+    let connection = crate::device::manager::acquire(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let mut adb = Adb::new(&app, selected_serial);
-        adb.connect_for_automation_preview()?;
-        let png = adb.screenshot_png()?;
+        let _work = app
+            .state::<crate::profiles::shared_resources::ProfileWork>()
+            .reserve_io()?;
+        let device = connection
+            .target(&app)?
+            .connect(&app, ConnectionPurpose::Preview)?;
+        let png = device.screenshot_png(&app)?;
         Ok(format!("data:image/png;base64,{}", STANDARD.encode(png)))
     })
     .await
@@ -81,13 +77,13 @@ pub(crate) fn start_lottery_draw(
     handle: ProfileState<Mutex<LotteryDrawHandle>>,
     coordinator: ProfileState<DeviceOperationCoordinator>,
 ) -> Result<(), String> {
-    let selected_serial = selected_device_serial(&app);
     let point = get_lottery_draw_position(app.clone()).unwrap_or_else(|error| {
         eprintln!("[lottery-draw] {error}");
         None
     });
     let mut current = handle.lock().unwrap();
     let lease = coordinator.reserve(OPERATION)?;
+    let target = DeviceTarget::current(&app)?;
     current.cancellation = Some(lease.cancellation());
     current.update(LotteryDrawStatus::Starting, &|status| {
         emit_status(&app, status)
@@ -103,16 +99,13 @@ pub(crate) fn start_lottery_draw(
                 lease,
                 |status| emit_status(&worker_app, status),
                 |cancellation| {
-                    let mut adb = Adb::new(&worker_app, selected_serial);
-                    adb.connect_for_automation()?;
-                    cancellation.bind_device(adb.serial().ok_or("ADB 尚未连接")?)?;
-                    let size = adb
-                        .screen_size()
-                        .filter(|&(w, h)| w > 0 && h > 0)
-                        .map(runner::landscape_size)
-                        .ok_or("无法读取设备触控尺寸，请检查设备连接后重新开始")?;
-                    let mut touch = crate::touch::build_adb_input(&adb, size);
+                    let device = target.connect(&worker_app, ConnectionPurpose::Automation)?;
+                    device.reserve(cancellation)?;
+                    let mut input = device.tap_session(&worker_app)?;
                     Ok(move |cancellation: &OperationCancellation| {
+                        let _stream = input._stream;
+                        let size = input.size;
+                        let touch = &mut input.touch;
                         runner::run(touch.as_mut(), size, point, cancellation)
                     })
                 },

@@ -4,8 +4,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use crate::adb;
-use crate::commands::settings::AdbDeviceSettings;
 use crate::commands::stream::validate_stream_resolution;
 use crate::craft_essence_enhancement_runner::{
     CraftEssenceEnhancementRunnerHandle, CraftEssenceEnhancementRunnerState,
@@ -17,9 +15,7 @@ use crate::friend_point_summon_runner::{
 use crate::profiles::shared_resources::ProfileWork;
 use crate::runner::{RunnerHandle, RunnerState};
 use crate::screen::SidecarClient;
-use crate::{
-    profile_data_dir, resolve_cv_config_paths, resolve_scrcpy_jar, resolve_template_dirs, Server,
-};
+use crate::{profile_data_dir, resolve_cv_config_paths, resolve_template_dirs, Server};
 
 // ---------------------------------------------------------------------------
 // Debug: CV probe + coordinate visualization
@@ -119,20 +115,19 @@ pub(crate) fn ensure_debug_sidecar(
     Ok(())
 }
 
-/// Ensure the debug sidecar has a live scrcpy stream. Idempotent.
+/// Ensure the debug sidecar has a live device stream. Idempotent.
 pub(super) fn ensure_debug_stream(
     app: &crate::ProfileApp,
     debug_state: &DebugSidecar,
     server: Server,
-    adb_dev: &adb::Adb,
+    device: &crate::device::DeviceSession,
 ) -> Result<(), String> {
     with_debug_client(app, debug_state, server, |client| {
         reuse_or_start(
             client,
-            adb_dev.serial(),
-            adb_dev.display_id(),
+            |client| device.matches_stream(client),
             probe_stream,
-            |client| start_debug_stream(app, client, adb_dev),
+            |client| start_debug_stream(app, client, device),
         )
     })
 }
@@ -160,18 +155,20 @@ fn probe_stream(client: &mut SidecarClient) -> Result<(), String> {
 /// A fresh stream already waited for its first decoded frame during startup.
 pub(super) fn reuse_or_start<T>(
     client: &mut SidecarClient,
-    serial: Option<&str>,
-    display_id: u32,
+    matches: impl FnOnce(&SidecarClient) -> bool,
     read_cached: impl FnOnce(&mut SidecarClient) -> Result<T, String>,
     start: impl FnOnce(&mut SidecarClient) -> Result<T, String>,
 ) -> Result<T, String> {
     if client.stream_size().is_some() {
-        if client.can_reuse_stream(serial, display_id) {
+        if matches(client) {
             if let Ok(result) = read_cached(client) {
                 return Ok(result);
             }
         }
         if let Err(e) = client.stop_stream() {
+            if !client.is_healthy() {
+                return Err(format!("设备视频流停止失败，请重新连接：{e}"));
+            }
             eprintln!("[debug] stop low-resolution/stale stream failed: {e}");
         }
     }
@@ -181,49 +178,31 @@ pub(super) fn reuse_or_start<T>(
 pub(super) fn start_debug_stream(
     app: &crate::ProfileApp,
     client: &mut SidecarClient,
-    adb_dev: &adb::Adb,
+    device: &crate::device::DeviceSession,
 ) -> Result<(), String> {
-    let jar = resolve_scrcpy_jar(app).ok_or_else(|| "找不到 scrcpy-server.jar 资源".to_string())?;
-    if !jar.exists() {
-        return Err(format!("scrcpy-server.jar 不存在: {}", jar.display()));
-    }
-
-    eprintln!(
-        "[debug] starting scrcpy stream (serial={}, jar={})",
-        adb_dev.serial().unwrap_or("<auto>"),
-        jar.display()
-    );
-    let (w, h) = client.start_stream(app, adb_dev, &jar, None)?;
-    eprintln!("[debug] scrcpy stream started: {w}x{h}");
-    validate_stream_resolution(app, client, adb_dev, (w, h))?;
+    let (w, h) = device.frame_source(app)?.start(app, client, None)?;
+    validate_stream_resolution(app, client, device, (w, h))?;
     Ok(())
 }
 
 pub(super) fn ensure_debug_stream_for_current_device(
     app: &crate::ProfileApp,
-    adb_settings_state: &Mutex<AdbDeviceSettings>,
     server_state: &Mutex<Server>,
     debug_state: &DebugSidecar,
 ) -> Result<(), String> {
     let _work = app.state::<ProfileWork>().reserve_io()?;
-    let (server, adb_dev) = current_device(app, adb_settings_state, server_state)?;
-    ensure_debug_stream(app, debug_state, server, &adb_dev)
+    let (server, device) = current_device(app, server_state)?;
+    ensure_debug_stream(app, debug_state, server, &device)
 }
 
 pub(super) fn current_device(
     app: &crate::ProfileApp,
-    adb_settings_state: &Mutex<AdbDeviceSettings>,
     server_state: &Mutex<Server>,
-) -> Result<(Server, adb::Adb), String> {
-    let selected_adb_serial = adb_settings_state
-        .lock()
-        .unwrap()
-        .selected_adb_serial
-        .clone();
+) -> Result<(Server, crate::device::DeviceSession), String> {
     let server = current_server(server_state);
-    let mut adb_dev = adb::Adb::new(app, selected_adb_serial);
-    adb_dev.connect_for_game()?;
-    Ok((server, adb_dev))
+    let device = crate::device::DeviceTarget::current(app)?
+        .connect(app, crate::device::ConnectionPurpose::Capture)?;
+    Ok((server, device))
 }
 
 pub(super) fn debug_stream_status(debug_state: &DebugSidecar) -> DebugStreamStatus {
@@ -297,9 +276,12 @@ mod tests {
             json!({"ok":true,"jpegB64":"ZGVm"}),
         ]);
         client.set_scripted_stream("device", 0, (1280, 720), TouchControlMode::Scrcpy);
-        reuse_or_start(&mut client, Some("device"), 0, probe_stream, |_| {
-            panic!("unexpected restart")
-        })
+        reuse_or_start(
+            &mut client,
+            |c| c.can_reuse_stream(Some("device"), 0),
+            probe_stream,
+            |_| panic!("unexpected restart"),
+        )
         .unwrap();
         assert_eq!(client.get_frame_jpeg(2.0).unwrap(), b"def");
         assert_eq!(

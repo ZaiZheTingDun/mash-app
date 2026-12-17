@@ -54,10 +54,12 @@ def test_image_input_takes_priority_and_decoder_errors_stay_distinct(cv_session,
     assert cv2.imwrite(str(path), np.full((2, 2, 3), 77, np.uint8))
     frames.stream = SimpleNamespace(
         wait_for_frame=lambda timeout: None,
-        is_decoder_alive=lambda: True,
+        is_alive=lambda: True,
+        source="scrcpy",
+        stopped_error="scrcpy decoder thread stopped (stream is dead)",
         stop=lambda: None,
     )
     assert frames.load_frame({"imagePath": str(path)})[0][0, 0, 0] == 77
     assert "no frame available yet" in frames.load_frame({})[1]
-    frames.stream.is_decoder_alive = lambda: False
+    frames.stream.is_alive = lambda: False
     assert "decoder thread stopped" in frames.load_frame({})[1]

@@ -40,6 +40,7 @@ macro_rules! profile_values {
 
 profile_values! {
     server: Mutex<Server>,
+    connection:crate::device::manager::DeviceManager,
     adb: Mutex<AdbDeviceSettings>,
     emulator: emulator::EmulatorSelectionState,
     mumu_lookup: crate::platform::MuMuLookupState,
@@ -84,13 +85,16 @@ impl ProfileRuntime {
     ) -> Result<Self, String> {
         let work = Arc::new(ProfileWork::default());
         let history_location = crate::storage_management::CaptureLocation::new(
-            shared_root.to_path_buf(), root.clone(), profile.id,
+            shared_root.to_path_buf(),
+            root.clone(),
+            profile.id,
         );
         let values = ProfileValues {
             server: Arc::new(Mutex::new(crate::load_server_setting_from_root(
                 &root,
                 profile.server,
             )?)),
+            connection: Arc::new(crate::device::manager::DeviceManager::load(&root)?),
             adb: Arc::new(Mutex::new(crate::load_adb_device_settings(&root)?)),
             emulator: Arc::new(emulator::EmulatorSelectionState::new(
                 emulator::load_emulator_settings(&root)?,

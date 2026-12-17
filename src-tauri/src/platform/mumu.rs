@@ -9,6 +9,56 @@ use std::sync::{Arc, Mutex};
 #[derive(Default)]
 pub(crate) struct MuMuLookupState(pub(crate) Arc<Mutex<()>>);
 
+// The native backend only exposes these read-only Manager operations.
+// No shell, port lookup, bootstrap, forwarding or generic command escape hatch.
+pub(crate) enum InstanceQuery<'a> {
+    Instances,
+    Installed(u32),
+    App(u32, &'a str),
+}
+
+impl InstanceQuery<'_> {
+    fn args(&self) -> Vec<String> {
+        match self {
+            Self::Instances => vec!["info".into(), "-v".into(), "all".into()],
+            Self::Installed(index) | Self::App(index, _) => {
+                let mut args = vec![
+                    "control".into(),
+                    "-v".into(),
+                    index.to_string(),
+                    "app".into(),
+                    "info".into(),
+                ];
+                if let Self::App(_, package) = self {
+                    args.extend(["--package".into(), package.to_string()]);
+                } else {
+                    args.push("--installed".into());
+                }
+                args
+            }
+        }
+    }
+}
+
+pub(crate) fn instance_query(
+    root: &Path,
+    query: InstanceQuery<'_>,
+) -> Result<serde_json::Value, String> {
+    let args = query.args();
+    #[cfg(windows)]
+    {
+        let path = imp::manager_path(root).ok_or("未找到 MuMuManager，请重新选择安装目录")?;
+        let raw = imp::run(&path, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
+        serde_json::from_str(raw.trim_start_matches('\u{feff}'))
+            .map_err(|e| format!("MuMu 查询返回格式错误: {e}"))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (root, args);
+        Err("MuMu 原生连接仅支持 Windows".into())
+    }
+}
+
 pub(crate) fn resolve_mumu_display(
     adb_path: &Path,
     serial: &str,
@@ -130,7 +180,7 @@ mod imp {
         }
     }
 
-    fn run(path: &Path, args: &[&str]) -> Result<String, String> {
+    pub(super) fn run(path: &Path, args: &[&str]) -> Result<String, String> {
         let mut command = external_command(path);
         command.args(args);
         let output = output_with_timeout(&mut command, Duration::from_secs(5))
@@ -149,7 +199,7 @@ mod imp {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
-    fn manager_path(root: &Path) -> Option<PathBuf> {
+    pub(super) fn manager_path(root: &Path) -> Option<PathBuf> {
         ["nx_main/MuMuManager.exe", "shell/MuMuManager.exe"]
             .iter()
             .map(|part| root.join(part))
@@ -629,6 +679,19 @@ fn running_indexes(info: &str) -> Result<Vec<i32>, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn native_manager_queries_have_a_closed_vocabulary() {
+        use super::InstanceQuery;
+        assert_eq!(InstanceQuery::Instances.args(), ["info", "-v", "all"]);
+        assert_eq!(
+            InstanceQuery::Installed(3).args(),
+            ["control", "-v", "3", "app", "info", "--installed"]
+        );
+        assert_eq!(
+            InstanceQuery::App(3, "game").args(),
+            ["control", "-v", "3", "app", "info", "--package", "game"]
+        );
+    }
     #[test]
     fn default_display_skips_all_package_and_sdk_queries() {
         for dump in [

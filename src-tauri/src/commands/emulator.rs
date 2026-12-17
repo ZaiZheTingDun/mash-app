@@ -64,7 +64,7 @@ pub(crate) struct EmulatorOptions {
     supported: bool,
     mode: EmulatorMode,
     selected_path: Option<String>,
-    installations: Vec<String>,
+    pub(crate) installations: Vec<String>,
     scan_error: Option<String>,
     other_override_ready: bool,
 }
@@ -151,6 +151,7 @@ pub(crate) async fn add_mumu_installation(
     state: crate::ProfileState<EmulatorSelectionState>,
     coordinator: crate::ProfileState<DeviceOperationCoordinator>,
 ) -> Result<Option<EmulatorOptions>, String> {
+    let connection = crate::device::manager::acquire(&app)?;
     coordinator.require_idle()?;
     if !platform::supports_emulator_selection() {
         return Err("仅 Windows 支持选择 MuMu 安装目录".into());
@@ -168,9 +169,11 @@ pub(crate) async fn add_mumu_installation(
     let mut guard = state.0.lock().unwrap();
     let mut next = guard.clone();
     add_unique(&mut next.manual_paths, path.clone());
-    next.mode = EmulatorMode::Mumu;
-    next.selected_path = Some(path);
-    next.skip_other_once_for = None;
+    if !connection.native() {
+        next.mode = EmulatorMode::Mumu;
+        next.selected_path = Some(path.clone());
+        next.skip_other_once_for = None;
+    }
     save_emulator_settings(&app, &next)?;
     *guard = next.clone();
     drop(guard);
@@ -178,7 +181,9 @@ pub(crate) async fn add_mumu_installation(
         Ok(paths) => (paths, None),
         Err(error) => (Vec::new(), Some(error)),
     };
-    Ok(Some(options(&next, paths, error)))
+    let mut result = options(&next, paths, error);
+    result.selected_path = Some(path.to_string_lossy().into_owned());
+    Ok(Some(result))
 }
 
 #[tauri::command]
@@ -189,6 +194,7 @@ pub(crate) fn select_emulator(
     mode: EmulatorMode,
     path: Option<String>,
 ) -> Result<(), String> {
+    let _connection = crate::device::manager::general(&app)?;
     coordinator.require_idle()?;
     if !platform::supports_emulator_selection() {
         return Err("仅 Windows 支持选择模拟器".into());
@@ -213,10 +219,12 @@ pub(crate) fn select_emulator(
 
 #[tauri::command]
 pub(crate) fn allow_other_emulator_once(
+    app: crate::ProfileApp,
     state: crate::ProfileState<EmulatorSelectionState>,
     adb_settings: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     coordinator: crate::ProfileState<DeviceOperationCoordinator>,
 ) -> Result<(), String> {
+    let _connection = crate::device::manager::general(&app)?;
     coordinator.require_idle()?;
     if !platform::supports_emulator_selection() {
         return Err("仅 Windows 支持选择模拟器".into());

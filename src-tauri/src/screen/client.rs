@@ -1,7 +1,7 @@
 //! Sidecar process lifecycle, request transport, streaming, and cleanup.
 
 use super::error::{template_response_error, CvError, CvResult};
-use super::input::ScrcpyControl;
+use super::input::StreamControl;
 use super::protocol::{request, SidecarCommand};
 use super::transport::SidecarTransport;
 use crate::commands::settings::{
@@ -34,10 +34,27 @@ pub struct SidecarClient {
 /// Installed together after startup succeeds and cleared together on stop.
 /// Video-only sessions remain valid when scrcpy input is unavailable.
 struct StreamSession {
+    binding: StreamBinding,
     size: (u32, u32),
-    device: Option<(String, u32)>,
-    control_mode: TouchControlMode,
-    control: Option<ScrcpyControl>,
+    control: Option<StreamControl>,
+}
+
+// Only Android sessions carry an ADB serial and a scrcpy input preference.
+enum StreamBinding {
+    Android {
+        device: Option<(String, u32)>,
+        control_mode: TouchControlMode,
+    },
+    Mumu(crate::device::mumu::Binding),
+}
+
+impl StreamSession {
+    fn native(&self) -> Option<&crate::device::mumu::Binding> {
+        match &self.binding {
+            StreamBinding::Mumu(binding) => Some(binding),
+            StreamBinding::Android { .. } => None,
+        }
+    }
 }
 
 fn log_stream_start_without_sidecar_diagnostics(
@@ -449,7 +466,12 @@ impl SidecarClient {
             Err(error) => {
                 self.healthy = false;
                 if !cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-                    log_stream_start_without_sidecar_diagnostics(app, adb, &req, &error.to_string());
+                    log_stream_start_without_sidecar_diagnostics(
+                        app,
+                        adb,
+                        &req,
+                        &error.to_string(),
+                    );
                 }
                 return Err(error);
             }
@@ -474,22 +496,115 @@ impl SidecarClient {
             return Err("start_stream returned invalid dimensions".into());
         }
         let control = if crate::touch::scrcpy_enabled(mode) {
-            ScrcpyControl::from_stream_response(self.transport.clone(), &resp)
+            StreamControl::from_stream_response(self.transport.clone(), &resp)
+                .filter(|channel| channel.source == "scrcpy")
         } else {
             None
         };
         self.stream = Some(StreamSession {
             size: (w, h),
-            device: adb
-                .serial()
-                .map(|serial| (serial.to_string(), adb.display_id())),
-            control_mode: mode,
+            binding: StreamBinding::Android {
+                device: adb
+                    .serial()
+                    .map(|serial| (serial.to_string(), adb.display_id())),
+                control_mode: mode,
+            },
             control,
         });
         self.recognition_context["stream"] = serde_json::json!({"width": w, "height": h,
             "maxSize": STREAM_MAX_SIZE, "bitRate": STREAM_BIT_RATE,
             "maxFps": STREAM_MAX_FPS, "displayId": adb.display_id()});
         Ok((w, h))
+    }
+
+    pub(crate) fn start_mumu(
+        &mut self,
+        binding: &crate::device::mumu::Binding,
+    ) -> Result<(u32, u32), CvError> {
+        let mut params = binding.params();
+        params["control"] = serde_json::json!(binding.package_name.is_some());
+        let req = request(SidecarCommand::StartMumuStream, params)?;
+        self.stream = None;
+        let resp = self
+            .send_recv_with_timeout(&req, Duration::from_secs(25))
+            .inspect_err(|_| self.healthy = false)?;
+        if resp["ok"] != true {
+            self.healthy = false;
+            return Err(format!("MuMu: {}", resp["error"]).into());
+        }
+        let size = (
+            resp["width"].as_u64().unwrap_or(0) as u32,
+            resp["height"].as_u64().unwrap_or(0) as u32,
+        );
+        let control = StreamControl::from_stream_response(self.transport.clone(), &resp)
+            .filter(|channel| channel.source == "mumu" && channel.size == size);
+        let display = resp["displayId"]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok());
+        if size.0 == 0
+            || size.1 == 0
+            || display.is_none()
+            || (binding.package_name.is_some() && control.is_none())
+        {
+            self.healthy = false;
+            let _ = self.stop_stream();
+            return Err("MuMu SDK 未返回有效的画面或触控会话".into());
+        }
+        if let Some(id) = display {
+            let _ = binding.display_id.set(id);
+        }
+        self.stream = Some(StreamSession {
+            size,
+            binding: StreamBinding::Mumu(binding.clone()),
+            control,
+        });
+        self.recognition_context["stream"] = serde_json::json!({"backend":"mumu","width":size.0,"height":size.1,"displayId":display,"vmIndex":binding.vm_index});
+        Ok(size)
+    }
+
+    pub(crate) fn native_control(
+        &self,
+        binding: &crate::device::mumu::Binding,
+    ) -> Option<StreamControl> {
+        let stream = self.stream.as_ref()?;
+        (stream.native() == Some(binding))
+            .then(|| stream.control.clone())
+            .flatten()
+    }
+
+    pub(crate) fn active_native_game(&self) -> Option<&crate::device::mumu::Binding> {
+        let session = self.stream.as_ref()?;
+        let binding = session.native()?;
+        (self.is_healthy()
+            && binding.package_name.is_some()
+            && crate::is_supported_stream_resolution(session.size.0, session.size.1))
+        .then_some(binding)
+    }
+
+    pub(crate) fn matches_native(&self, binding: &crate::device::mumu::Binding) -> bool {
+        self.stream
+            .as_ref()
+            .and_then(StreamSession::native)
+            .is_some_and(|active| active.same_target(binding))
+    }
+
+    pub(crate) fn mumu_snapshot(
+        &mut self,
+        binding: &crate::device::mumu::Binding,
+    ) -> Result<String, String> {
+        let req = request(SidecarCommand::MumuSnapshot, binding.params())?;
+        let resp = self
+            .send_recv_with_timeout(&req, Duration::from_secs(15))
+            .inspect_err(|_| self.healthy = false)
+            .map_err(|e| e.to_string())?;
+        if resp["ok"] != true {
+            return Err(format!("MuMu 截图失败: {}", resp["error"]));
+        }
+        resp["pngB64"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .ok_or("MuMu 未返回截图".into())
     }
 
     pub(crate) fn can_reuse_stream(&self, device_serial: Option<&str>, display_id: u32) -> bool {
@@ -505,16 +620,20 @@ impl SidecarClient {
         display_id: u32,
     ) -> Option<&StreamSession> {
         let stream = self.stream.as_ref()?;
-        let (serial, display) = stream.device.as_ref()?;
+        let StreamBinding::Android {
+            device: Some((serial, display)),
+            control_mode,
+        } = &stream.binding
+        else {
+            return None;
+        };
         let mode = self.touch_settings.lock().ok()?.mode;
-        (Some(serial.as_str()) == device_serial
-            && *display == display_id
-            && stream.control_mode == mode)
+        (Some(serial.as_str()) == device_serial && *display == display_id && *control_mode == mode)
             .then_some(stream)
     }
 
     /// Input uses the same serialized IPC channel and is bound to this stream session.
-    pub(crate) fn scrcpy_control(&self, adb: &crate::adb::Adb) -> Option<ScrcpyControl> {
+    pub(crate) fn scrcpy_control(&self, adb: &crate::adb::Adb) -> Option<StreamControl> {
         self.matching_stream(adb.serial(), adb.display_id())?
             .control
             .clone()
@@ -551,7 +670,18 @@ impl SidecarClient {
     /// Stop the scrcpy server / decoder thread. Safe to call if not started.
     pub fn stop_stream(&mut self) -> Result<(), CvError> {
         let req = request(SidecarCommand::StopStream, serde_json::json!({}))?;
-        let resp = self.send_recv(&req)?;
+        let native = self
+            .stream
+            .as_ref()
+            .and_then(StreamSession::native)
+            .is_some();
+        let reply = self.send_recv(&req);
+        // A failed native disconnect may leave a DLL worker alive. The next
+        // connection must use a fresh process, even if running was cleared.
+        if native && !matches!(&reply,Ok(response) if response["ok"]==true) {
+            self.healthy = false;
+        }
+        let resp = reply?;
         if resp["running"].as_bool() == Some(false) {
             self.stream = None;
         }
@@ -746,8 +876,10 @@ mod tests {
         ) {
             self.stream = Some(StreamSession {
                 size,
-                device: Some((serial.into(), display_id)),
-                control_mode,
+                binding: StreamBinding::Android {
+                    device: Some((serial.into(), display_id)),
+                    control_mode,
+                },
                 control: None,
             });
         }
@@ -830,8 +962,10 @@ mod tests {
         let mut client = client_without_process();
         client.stream = Some(StreamSession {
             size: (1920, 1080),
-            device: Some(("emulator-5554".into(), 2)),
-            control_mode: TouchControlMode::Scrcpy,
+            binding: StreamBinding::Android {
+                device: Some(("emulator-5554".into(), 2)),
+                control_mode: TouchControlMode::Scrcpy,
+            },
             control: None,
         });
         assert_eq!(client.stream_size(), Some((1920, 1080)));
@@ -844,7 +978,11 @@ mod tests {
         assert!(!client.can_reuse_stream(Some("emulator-5554"), 0));
         assert!(!client.can_reuse_stream(Some("emulator-5556"), 2));
         assert!(!client.can_reuse_stream(None, 2));
-        client.stream.as_mut().unwrap().device = None;
+        let StreamBinding::Android { device, .. } = &mut client.stream.as_mut().unwrap().binding
+        else {
+            unreachable!()
+        };
+        *device = None;
         assert!(!client.can_reuse_stream(Some("emulator-5554"), 2));
         assert!(!client.can_reuse_stream(None, 2));
     }
@@ -859,8 +997,10 @@ mod tests {
         ] {
             client.stream = Some(StreamSession {
                 size,
-                device: Some((serial.into(), 0)),
-                control_mode: TouchControlMode::Scrcpy,
+                binding: StreamBinding::Android {
+                    device: Some((serial.into(), 0)),
+                    control_mode: TouchControlMode::Scrcpy,
+                },
                 control: None,
             });
             client.recognition_context["stream"] =
@@ -900,9 +1040,11 @@ mod tests {
         });
         client.stream = Some(StreamSession {
             size: (1920, 1080),
-            device: Some(("device".into(), 2)),
-            control_mode: TouchControlMode::Scrcpy,
-            control: ScrcpyControl::from_stream_response(client.transport.clone(), &response),
+            binding: StreamBinding::Android {
+                device: Some(("device".into(), 2)),
+                control_mode: TouchControlMode::Scrcpy,
+            },
+            control: StreamControl::from_stream_response(client.transport.clone(), &response),
         });
 
         // Without a child process, stop cannot be acknowledged by the sidecar.
@@ -922,14 +1064,16 @@ mod tests {
         let mut client = client_without_process();
         client.stream = Some(StreamSession {
             size: (1920, 1080),
-            device: Some(("device".into(), 0)),
-            control_mode: TouchControlMode::Scrcpy,
+            binding: StreamBinding::Android {
+                device: Some(("device".into(), 0)),
+                control_mode: TouchControlMode::Scrcpy,
+            },
             control: None,
         });
         assert!(client.can_reuse_stream(Some("device"), 0));
         client.touch_settings.lock().unwrap().mode = TouchControlMode::Adb;
         assert!(!client.can_reuse_stream(Some("device"), 0));
-        client.stream.as_mut().unwrap().control_mode = TouchControlMode::Adb;
+        client.set_scripted_stream("device", 0, (1920, 1080), TouchControlMode::Adb);
         assert!(client.can_reuse_stream(Some("device"), 0));
     }
 

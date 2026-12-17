@@ -1,3 +1,4 @@
+import { generalConnection } from "./deviceConnection";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
@@ -262,13 +263,12 @@ vi.mock("@tauri-apps/api/core", () => ({
             },
           ],
         };
-      case "check_adb":
+      case "get_device_connection": return generalConnection;
+      case "check_device":
         return { connected: false, deviceName: null };
-      case "get_selected_adb_device":
-        return null;
-      case "refresh_adb_devices_with_previews":
+      case "refresh_devices":
         return [];
-      case "select_adb_device":
+      case "select_device":
         return { connected: true, deviceName: args?.serial };
       case "connect_adb_device":
         return `${args?.host}:${args?.port}`;

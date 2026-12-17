@@ -12,10 +12,6 @@ const DEFAULT_POINT: LotteryDrawPosition = LotteryDrawPosition {
 const MIN_DELAY_MS: u64 = 400;
 const MAX_DELAY_MS: u64 = 600;
 
-pub(super) fn landscape_size((width, height): (u32, u32)) -> (u32, u32) {
-    (width.max(height), width.min(height))
-}
-
 fn tap_point((width, height): (u32, u32), point: Option<LotteryDrawPosition>) -> (u32, u32) {
     let point = point.unwrap_or(DEFAULT_POINT);
     let scale = |position: f64, length: u32| {
@@ -55,6 +51,7 @@ fn repeat_taps(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device::android::landscape_size;
     use std::sync::mpsc;
 
     #[test]

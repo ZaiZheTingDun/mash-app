@@ -1,9 +1,8 @@
-use crate::adb::Adb;
 use crate::automation_error::{AutomationResult, AutomationResultExt};
 use crate::enhancement_runner::parse_selected_count;
 use crate::runner::LogLevel;
 use crate::screen::{CraftEssenceGridCell, NormRect, Point, SidecarClient};
-use crate::touch::{self, TouchBackend};
+use crate::touch::TouchBackend;
 use crate::Server;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -417,7 +416,7 @@ pub struct CraftEssenceEnhancementRunner {
 impl CraftEssenceEnhancementRunner {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        adb: Adb,
+        touch: Box<dyn TouchBackend>,
         sidecar: SidecarClient,
         app_handle: crate::ProfileApp,
         state: Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
@@ -426,7 +425,6 @@ impl CraftEssenceEnhancementRunner {
         sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
         mode: CraftEssenceEnhancementMode,
     ) -> Self {
-        let touch = touch::build(&adb, &sidecar, &app_handle, screen_size);
         Self {
             sidecar: Some(sidecar),
             sidecar_cache,

@@ -31,7 +31,12 @@ function shouldUseDevMock(): boolean {
 
 export function invoke<T = unknown>(cmd: string, args?: InvokeArgs): Promise<T> {
   if (shouldUseDevMock()) {
-    return invokeDevMock<T>(cmd, args);
+    return invokeDevMock<T>(cmd, args).then(result => {
+      if (cmd === "set_device_backend") {
+        window.dispatchEvent(new CustomEvent("device-connection-changed", { detail: result }));
+      }
+      return result;
+    });
   }
   if (args === undefined) {
     return tauriInvoke<T>(cmd);
@@ -59,8 +64,10 @@ export function listen<T>(
   handler: (event: Event<T>) => void,
 ): Promise<UnlistenFn> {
   if (shouldUseDevMock()) {
-    void handler;
-    return Promise.resolve(() => {});
+    if (event !== "device-connection-changed") return Promise.resolve(() => {});
+    const receive = (message: CustomEvent<T>) => handler({ event, id: 0, payload: message.detail });
+    window.addEventListener(event, receive as EventListener);
+    return Promise.resolve(() => window.removeEventListener(event, receive as EventListener));
   }
   return hasTauriRuntime()
     ? tauriListen<T>(event, handler, { target: currentWindowLabel() })

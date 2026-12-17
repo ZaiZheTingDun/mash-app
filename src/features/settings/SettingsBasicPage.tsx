@@ -1,3 +1,4 @@
+import { useDeviceConnection } from "../status/useDeviceConnection";
 import { useCallback, useEffect, useState } from "react";
 import {
   Box,
@@ -46,6 +47,7 @@ export function SettingsBasicPage({
   onColorThemeReload?: () => Promise<void>;
   onColorThemeChange?: (value: AppColorTheme) => Promise<void>;
 }) {
+  const { connection } = useDeviceConnection();
   const [skillEditorLayout, setSkillEditorLayout] = useState<SkillEditorLayout>("guided");
   const [battleStartPanel, setBattleStartPanel] = useState<BattleStartPanel>(
     DEFAULT_BATTLE_START_PANEL
@@ -261,7 +263,7 @@ export function SettingsBasicPage({
         </section>
         <section className="settings-basic-group" aria-label="运行">
           <Heading as="h3" size="3" className="settings-basic-group-title">运行</Heading>
-          <TouchControlSetting active={active} />
+          {connection?.capabilities.touchSettings && <TouchControlSetting active={active} />}
           <SettingsRow label="自动展开" description="控制开始战斗后自动展开面板">
             <MashSelect label="自动展开" value={battleStartPanel}
               onValueChange={(value) => void saveBattleStartPanel(value as BattleStartPanel)} disabled={saving}>

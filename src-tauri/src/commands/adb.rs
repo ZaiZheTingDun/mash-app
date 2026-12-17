@@ -1,7 +1,6 @@
 //! ADB-facing IPC commands.
 //!
-//! This module owns direct ADB status checks, selected-device recovery,
-//! and raw screenshot export. It stays separate from the lower-level adb module,
+//! This module owns direct ADB status checks and selected-device recovery. It stays separate from the lower-level adb module,
 //! which contains the reusable device connection and input primitives.
 
 use crate::adb;
@@ -21,13 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
 pub(crate) mod resolution;
-
-#[derive(serde::Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AdbStatus {
-    pub(crate) connected: bool,
-    pub(crate) device_name: Option<String>,
-}
+use crate::device::manager::{DevicePreview as AdbDevicePreview, DeviceStatus as AdbStatus};
 
 #[derive(serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -37,74 +30,11 @@ pub(crate) struct AdbResetResult {
     message: String,
 }
 
-#[derive(serde::Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AdbDevicePreview {
-    pub(crate) serial: String,
-    pub(crate) description: String,
-    pub(crate) preview_path: String,
-    pub(crate) selected: bool,
-    pub(crate) selected_mumu: bool,
-}
-
-fn with_png_extension(path: PathBuf) -> PathBuf {
-    if path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
-    {
-        path
-    } else {
-        path.with_extension("png")
-    }
-}
-
-#[tauri::command]
-pub(crate) async fn save_adb_screenshot(
-    app: crate::ProfileApp,
-    state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
-) -> Result<Option<String>, String> {
-    let screenshot_path = {
-        let _work = app.state::<ProfileWork>().reserve_io()?;
-        let snapshot = state.lock().unwrap().clone();
-        let mut adb_dev = adb::Adb::new(&app, snapshot.selected_adb_serial);
-        adb_dev.connect_for_game()?;
-        persist_auto_selected_serial(
-            &app,
-            &state,
-            adb_dev.serial(),
-            None,
-            snapshot.selection_revision,
-        )?;
-        adb_dev.screenshot_to_file()?
-    };
-
-    let target = app
-        .file_dialog()
-        .add_filter("PNG", &["png"])
-        .set_title("保存原始截图")
-        .set_file_name("mash-screenshot.png")
-        .blocking_save_file();
-
-    let Some(target) = target else {
-        let _ = fs::remove_file(&screenshot_path);
-        return Ok(None);
-    };
-    let target = with_png_extension(target.into_path().map_err(|e| e.to_string())?);
-    if let Err(err) = fs::copy(&screenshot_path, &target) {
-        let _ = fs::remove_file(&screenshot_path);
-        return Err(format!("failed to save screenshot: {err}"));
-    }
-    let _ = fs::remove_file(&screenshot_path);
-
-    Ok(Some(target.to_string_lossy().into_owned()))
-}
-
-#[tauri::command]
 pub(crate) async fn check_adb(
     app: crate::ProfileApp,
     state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     debug_state: crate::ProfileState<DebugSidecar>,
+    connection: crate::device::manager::Lease,
 ) -> Result<Option<AdbStatus>, String> {
     let Ok(work) = app.state::<ProfileWork>().reserve_io() else {
         // A paused poll cannot say whether the device is still connected.
@@ -112,7 +42,7 @@ pub(crate) async fn check_adb(
     };
     // Keep ownership during the subprocess even if the IPC future is dropped,
     // and during the subsequent selection write if the caller is still alive.
-    let work = Arc::new(work);
+    let work = Arc::new((work, connection));
     let worker_work = work.clone();
     let adb_path = adb::resolve_adb_path(&app);
     let snapshot = state.lock().unwrap().clone();
@@ -181,14 +111,6 @@ async fn poll_adb_status(
     .map_err(|e| format!("ADB 状态检查任务失败: {e}"))
 }
 
-#[tauri::command]
-pub(crate) fn get_selected_adb_device(
-    state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
-) -> Option<String> {
-    state.lock().unwrap().selected_adb_serial.clone()
-}
-
-#[tauri::command]
 pub(crate) fn select_adb_device(
     app: crate::ProfileApp,
     state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
@@ -294,11 +216,13 @@ pub(crate) async fn connect_adb_device(
     host: String,
     port: String,
 ) -> Result<String, String> {
+    let connection = crate::device::manager::general(&app)?;
     let serial = manual_adb_endpoint(&host, &port)?;
     let work = app.state::<ProfileWork>().reserve_io()?;
     let adb_path = adb::resolve_adb_path(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let _work = work;
+        let _connection = connection;
         let output = platform::output_with_timeout(
             adb::adb_command(&adb_path).args(["connect", serial.as_str()]),
             Duration::from_secs(10),
@@ -332,11 +256,11 @@ fn scan_online_adb_devices(
     Ok((devices, selected))
 }
 
-#[tauri::command]
 pub(crate) async fn refresh_adb_devices_with_previews(
     app: crate::ProfileApp,
     state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     debug_state: crate::ProfileState<DebugSidecar>,
+    connection: crate::device::manager::Lease,
 ) -> Result<Vec<AdbDevicePreview>, String> {
     let work = app.state::<ProfileWork>().reserve_io()?;
     let app_for_task = app.clone();
@@ -387,12 +311,12 @@ pub(crate) async fn refresh_adb_devices_with_previews(
                 preview_path: preview_path.to_string_lossy().into_owned(),
             });
         }
-        Ok::<_, String>((previews, selected, work))
+        Ok::<_, String>((previews, selected, work, connection))
     })
     .await
     .map_err(|e| format!("ADB 设备扫描任务失败: {e}"))??;
 
-    let (mut previews, selected, _work) = previews;
+    let (mut previews, selected, _work, _connection) = previews;
     persist_auto_selected_serial(
         &app,
         &state,
@@ -428,6 +352,7 @@ pub(crate) async fn reset_adb_connection(
     state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     coordinator: crate::ProfileState<DeviceOperationCoordinator>,
 ) -> Result<AdbResetResult, String> {
+    let _connection = crate::device::manager::general(&app)?;
     let work = app.state::<ProfileWork>().reserve_io()?;
     let (serial, lease) = reserve_selected_adb_reset(&state, &coordinator)?;
     let adb_path = adb::resolve_adb_path(&app);
@@ -435,6 +360,7 @@ pub(crate) async fn reset_adb_connection(
     tauri::async_runtime::spawn_blocking(move || {
         let _work = work;
         let _lease = lease;
+        let _session = _connection;
         let report = |message: String| {
             eprintln!("[adb-reset] {message}");
             let _ = app.emit("adb-reset-status", message);
@@ -545,7 +471,7 @@ fn recover_adb_device(
     Err(format!("{error}。{hint}"))
 }
 
-fn persist_auto_selected_serial(
+pub(crate) fn persist_auto_selected_serial(
     app: &crate::ProfileApp,
     state: &crate::ProfileState<Mutex<AdbDeviceSettings>>,
     serial: Option<&str>,
@@ -1112,25 +1038,5 @@ mod tests {
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         release_tx.send(()).unwrap();
         assert!(tauri::async_runtime::block_on(pending).unwrap().connected);
-    }
-
-    #[test]
-    fn screenshot_save_path_keeps_or_adds_png_extension() {
-        assert_eq!(
-            with_png_extension(PathBuf::from("/tmp/capture.png")),
-            PathBuf::from("/tmp/capture.png")
-        );
-        assert_eq!(
-            with_png_extension(PathBuf::from("/tmp/capture.PNG")),
-            PathBuf::from("/tmp/capture.PNG")
-        );
-        assert_eq!(
-            with_png_extension(PathBuf::from("/tmp/capture")),
-            PathBuf::from("/tmp/capture.png")
-        );
-        assert_eq!(
-            with_png_extension(PathBuf::from("/tmp/capture.jpg")),
-            PathBuf::from("/tmp/capture.png")
-        );
     }
 }

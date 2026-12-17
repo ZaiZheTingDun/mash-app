@@ -10,9 +10,8 @@ fn operation(kind: DeviceOperation) -> (DeviceOperationCoordinator, CaptureOpera
         cancellation: lease.cancellation(),
         lease,
         server: Server::Jp,
-        selected: Some("selected-device".into()),
+        session: crate::device::manager::test_capture(),
         targets: CaptureTargetStore::default(),
-        adb_path: PathBuf::from("unused-adb"),
         responses,
     };
     (coordinator, operation)

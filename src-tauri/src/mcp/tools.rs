@@ -399,7 +399,7 @@ register_tools! {
     create_formation(formation::FormationDraft, false, false) =>
         "Validate and save a new ordinary Mash formation and its commands. Returns its new project ID.",
     start_battle_run(ProjectQuery, false, true) =>
-        "Run a saved ordinary or Grand battle project using Mash's current ADB settings. Requires the local run permission to be enabled when called. Uses the current in-game quest and follows the saved repeat, AP recovery (including Saint Quartz if configured), and stop settings. Returns a run ID before ADB setup completes.",
+        "Run a saved ordinary or Grand battle project using Mash's current device connection. Requires the local run permission to be enabled when called. Uses the current in-game quest and follows the saved repeat, AP recovery (including Saint Quartz if configured), and stop settings. Returns a run ID before device setup completes.",
     get_battle_run(RunQuery, true, false) =>
         "Read the status, result, progress or pending lineup verification for the latest MCP-started battle, even after starting a desktop battle. The result is retained for the Mash app session.",
     stop_battle_run(RunQuery, false, true) =>

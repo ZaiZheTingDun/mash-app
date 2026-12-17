@@ -6,15 +6,22 @@ use base64::Engine;
 pub(crate) fn save_stream_resolution_failure(
     app: &crate::ProfileApp,
     sidecar: &mut crate::screen::SidecarClient,
-    adb: &crate::adb::Adb,
+    device: &crate::device::DeviceSession,
     size: (u32, u32),
     reason: &str,
 ) -> Result<(), String> {
     let (report, missing) =
         resolution_report(sidecar.get_frame_png(0.0).map_err(|e| e.to_string()), size);
-    sidecar.recognition_device = adb.diagnostic_device_info();
-    sidecar.recognition_device["display"] = adb.diagnostic_display_info();
-    save_report(app, sidecar, reason, adb.serial(), report, missing)
+    sidecar.recognition_device = device.diagnostic_device_info();
+    sidecar.recognition_device["display"] = device.diagnostic_display_info();
+    save_report(
+        app,
+        sidecar,
+        reason,
+        device.connected_serial(),
+        report,
+        missing,
+    )
 }
 
 fn resolution_report(frame: Result<Vec<u8>, String>, size: (u32, u32)) -> (Value, Vec<String>) {

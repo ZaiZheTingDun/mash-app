@@ -1,3 +1,4 @@
+import { generalConnection } from "../../../test/deviceConnection";
 import { useState } from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
@@ -133,6 +134,7 @@ describe("SettingsPage", () => {
 
   beforeEach(() => {
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "get_device_connection") return generalConnection;
       if (cmd === "get_self_check_status") return selfCheckStatus;
       if (cmd === "get_runtime_status") return { installed: true };
       if (cmd === "get_asset_bundle_status") return { installed: true };
@@ -664,7 +666,7 @@ describe("SettingsPage", () => {
     expect(within(appearance).getAllByRole("combobox").map((control) => control.getAttribute("aria-label")))
       .toEqual(["主题", "字号", "技能设置", "御主性别"]);
     const runtime = screen.getByRole("region", { name: "运行" });
-    expect(within(runtime).getByRole("combobox", { name: "触控方式" })).toBeInTheDocument();
+    expect(await within(runtime).findByRole("combobox", { name: "触控方式" })).toBeInTheDocument();
     expect(within(runtime).getByRole("combobox", { name: "自动展开" })).toBeInTheDocument();
     expect(within(runtime).getByRole("switch", { name: "额外职阶筛选" })).toBeInTheDocument();
     expect(within(runtime).getByText("此为国服特有功能").tagName).toBe("STRONG");

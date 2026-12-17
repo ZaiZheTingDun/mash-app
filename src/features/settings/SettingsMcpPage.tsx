@@ -94,7 +94,7 @@ export function SettingsMcpPage() {
       {status && (
         <SettingsRow
           label="允许运行项目"
-          description="允许运行已保存的项目，使用 Mash 当前的 ADB 设置及项目配置的 AP 回复道具（包括圣晶石）。"
+          description="允许运行已保存的项目，使用 Mash 当前的设备连接设置及项目配置的 AP 回复道具（包括圣晶石）。"
         >
           <DiamondSwitch
             aria-label="允许运行项目"

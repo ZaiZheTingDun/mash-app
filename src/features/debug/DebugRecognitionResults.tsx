@@ -56,13 +56,13 @@ export function DebugRecognitionResults({
           )}
           {liveFrame && (
             <Text size="1" color="gray">
-              scrcpy {liveFrame.width} × {liveFrame.height}
+              设备视频流 {liveFrame.width} × {liveFrame.height}
               {dynamicCapturePaused ? " · 已暂停" : ""}
             </Text>
           )}
           {streamStatus?.connected && !liveFrame && streamStatus.screenSize && (
             <Text size="1" color="gray">
-              scrcpy {streamStatus.screenSize.w} × {streamStatus.screenSize.h}
+              设备视频流 {streamStatus.screenSize.w} × {streamStatus.screenSize.h}
             </Text>
           )}
         </Box>

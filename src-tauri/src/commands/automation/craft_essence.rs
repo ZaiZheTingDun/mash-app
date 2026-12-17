@@ -73,12 +73,7 @@ pub(crate) fn start_craft_essence_enhancement_automation(
     if !ce_server_supported(server) {
         return Err("当前仅支持国服概念礼装强化自动化".into());
     }
-    let selected_adb_serial = app
-        .state::<Mutex<AdbDeviceSettings>>()
-        .lock()
-        .unwrap()
-        .selected_adb_serial
-        .clone();
+    let device_target = crate::device::DeviceTarget::current(&app)?;
     let handle = CraftEssenceEnhancementRunnerHandle::starting(mode.unwrap_or_default());
     *handle_state.lock().unwrap() = handle.clone();
 
@@ -86,14 +81,14 @@ pub(crate) fn start_craft_essence_enhancement_automation(
     std::thread::spawn(move || {
         let automation_lease = automation_lease;
         let Some(AutomationSession {
-            adb: adb_dev,
+            touch,
             sidecar,
             input_size,
             ..
         }) = prepare_automation_session(
             &app,
             server,
-            selected_adb_serial,
+            device_target,
             &automation_lease,
             &debug::DebugSidecar(debug_sidecar.clone()),
             &handle.cancel,
@@ -109,7 +104,7 @@ pub(crate) fn start_craft_essence_enhancement_automation(
             return;
         };
         let runner = CraftEssenceEnhancementRunner::new(
-            adb_dev,
+            touch,
             sidecar,
             app,
             handle.state,
