@@ -3,6 +3,7 @@
 //! Process lifecycle and transport live in `client`; individual CV requests
 //! live in `operations`. Callers continue to use the stable exports here.
 
+pub(crate) mod ap_recovery;
 mod client;
 mod error;
 mod input;
@@ -15,6 +16,7 @@ mod types;
 pub use client::{SidecarClient, TemplateLoadSpec};
 pub use error::CvError;
 pub(crate) use input::{ScrcpyControl, ScrcpyTouchEvent};
+pub(crate) use operations::{AttackBadge, AttackObservation, AttackSlotKind};
 pub(crate) use operations::{GrandCeArtwork, GrandCeObservation, OwnedGrandCeFrame};
 pub use types::*;
 

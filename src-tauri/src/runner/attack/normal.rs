@@ -63,39 +63,45 @@ impl NormalAttackHand<'_> {
         runner: &mut impl NormalAttackIo,
         priority_override: Option<&[AttackCard]>,
     ) -> AutomationResult<()> {
-        let picks = {
-            #[cfg(dev)]
-            let _span = runner.decision_span().entered();
-            let actionable = actionable_command_cards(self.cards);
-            let mut used_cards = HashSet::new();
-            let priority = priority_override.or_else(|| runner.scene_priority());
-            let mut picks = match priority {
-                Some(priority) => NormalAttackHand {
-                    cards: &actionable,
-                    ..*self
-                }
-                .priority_picks(
-                    priority,
-                    &mut used_cards,
-                    &mut HashSet::new(),
-                    &mut |skip| runner.skipped(skip),
-                ),
-                None => Vec::new(),
-            };
-            // Only the final positional fallback may include unable-to-act cards.
-            for pool in [actionable.as_slice(), self.cards] {
-                if picks.len() < 3 {
-                    fill_remaining(
-                        &mut picks,
-                        pool,
-                        &mut used_cards,
-                        self.preferences.prefer_crit,
-                    );
-                }
-            }
-            picks
-        };
+        let picks = self.picks(runner, priority_override);
         runner.submit(&picks, self.cards, self.party_ids)
+    }
+
+    pub(super) fn picks(
+        &self,
+        runner: &impl NormalAttackIo,
+        priority_override: Option<&[AttackCard]>,
+    ) -> Vec<Pick> {
+        #[cfg(dev)]
+        let _span = runner.decision_span().entered();
+        let actionable = actionable_command_cards(self.cards);
+        let mut used_cards = HashSet::new();
+        let priority = priority_override.or_else(|| runner.scene_priority());
+        let mut picks = match priority {
+            Some(priority) => NormalAttackHand {
+                cards: &actionable,
+                ..*self
+            }
+            .priority_picks(
+                priority,
+                &mut used_cards,
+                &mut HashSet::new(),
+                &mut |skip| runner.skipped(skip),
+            ),
+            None => Vec::new(),
+        };
+        // Only the final positional fallback may include unable-to-act cards.
+        for pool in [actionable.as_slice(), self.cards] {
+            if picks.len() < 3 {
+                fill_remaining(
+                    &mut picks,
+                    pool,
+                    &mut used_cards,
+                    self.preferences.prefer_crit,
+                );
+            }
+        }
+        picks
     }
 
     pub(super) fn priority_picks(

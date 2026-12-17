@@ -161,7 +161,7 @@ impl BattleRunApRecoveryUsage {
         }
     }
 
-    pub(crate) fn increment(&mut self, item: ApRecoveryItem) {
+    pub(crate) fn add(&mut self, item: ApRecoveryItem, quantity: u32) {
         let count = match item {
             ApRecoveryItem::Rainbow => &mut self.rainbow,
             ApRecoveryItem::Gold => &mut self.gold,
@@ -169,7 +169,7 @@ impl BattleRunApRecoveryUsage {
             ApRecoveryItem::Bronze => &mut self.bronze,
             ApRecoveryItem::Copper => &mut self.copper,
         };
-        *count += 1;
+        *count = count.saturating_add(quantity);
     }
 }
 

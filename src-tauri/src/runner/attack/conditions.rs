@@ -35,6 +35,7 @@ pub(crate) fn has_advanced_startup_conditions(scene: &AdvancedBattleScene) -> bo
 pub(crate) fn grand_startup_can_run_before_attack(
     scene: &AdvancedBattleScene,
     grand_servants: &[GrandServantRuntimeConfig],
+    class: GrandClass,
 ) -> bool {
     if grand_servants.is_empty()
         || !(scene.rules.is_empty() || uses_advanced_strategy_flow(scene))
@@ -42,11 +43,12 @@ pub(crate) fn grand_startup_can_run_before_attack(
     {
         return false;
     }
-    let backline_main_needs_swap = scene.grand_auto_order_change == Some(true)
-        && grand_servants
-            .first()
-            .is_some_and(|main| main.slot_index >= 3);
-    !backline_main_needs_swap
+    // Use the same target as the swap itself. A Lancer's second role
+    // can require reading the hand even when the first is in front.
+    scene.grand_auto_order_change != Some(true)
+        || grand_strategy(class)
+            .auto_order_change_target(grand_servants)
+            .is_none()
 }
 
 pub(crate) fn startup_conditions_match_from(

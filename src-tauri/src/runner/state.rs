@@ -9,7 +9,15 @@ use super::*;
 // Battle state
 // ---------------------------------------------------------------------------
 
+pub(super) struct NormalSubmission {
+    /// Starting on the hand skips this turn's configured preparation.
+    pub(super) preparation: Option<Vec<Action>>,
+    /// Some([]) confirms three command cards. A chain alone may not reveal the slots.
+    pub(super) np_slots: Option<Vec<usize>>,
+}
+
 pub(crate) struct BattleState {
+    pub(super) spells: actions::SpellProgress,
     /// Explicit finite state for the battle runner's screen/action flow.
     /// Counters below are context carried by this state machine; transient
     /// "where are we in the flow?" facts live in `flow` instead of booleans.
@@ -17,6 +25,10 @@ pub(crate) struct BattleState {
     /// Submission/last skip time while waiting for attack animations. Cleared
     /// as soon as Battle becomes actionable or another page is recognized.
     attack_animation_skip_at: Option<Instant>,
+    /// Returning from a stalled hand is allowed only once per turn, even
+    /// when a late navigation response sends us through the outer router.
+    pub(crate) selection_return_used: bool,
+    pub(super) attack_turn: Option<AttackTurn>,
     /// Which battle-scene config index we're executing (0-based into the
     /// `scenes` vec). One config block = one battle scene as labeled in
     /// the HUD's `BATTLE m/n`.
@@ -41,6 +53,13 @@ pub(crate) struct BattleState {
     /// Normal-mode turn config that has already had preparation actions
     /// executed. Advanced mode continues to use `executed_scene_index`.
     pub(crate) executed_turn_key: Option<(usize, usize)>,
+    /// Resolved actions completed in this hand. Keep the prefix across
+    /// command-spell recovery, and never apply the same step twice.
+    pub(super) applied_actions: std::collections::BTreeMap<usize, Action>,
+    /// Observed hands keyed by (wave, turn), including direct takeovers.
+    pub(super) normal_submissions: std::collections::BTreeMap<(usize, usize), NormalSubmission>,
+    /// The very first hand can be submitted before any wave is readable.
+    pub(super) pending_takeover: Option<NormalSubmission>,
     /// Whether we used the scene config (vs fallback) — drives card selection
     pub(crate) scene_config_used: bool,
     /// Consecutive command-card owner recognition failures across the current
@@ -58,6 +77,14 @@ pub(crate) struct BattleState {
     /// keep its user warning to one log entry per quest.
     pub(crate) pre_attack_np_warning_emitted: bool,
     grand_scenes: HashMap<usize, GrandSceneProgress>,
+}
+
+/// One Attack tap and the hand dealt in response. Consumed on first selection.
+pub(super) struct AttackTurn {
+    pub(super) tap: crate::screen::SkillCursor,
+    pub(super) scene: (u32, u32),
+    pub(super) turn: u32,
+    pub(super) dealt: Option<crate::screen::AttackObservation>,
 }
 
 /// A count of zero is a valid startup checkpoint. Only None means we
@@ -106,14 +133,20 @@ impl GrandSceneProgress {
 impl BattleState {
     pub(crate) fn new() -> Self {
         Self {
+            spells: Default::default(),
             flow: BattleFlowState::PreBattle,
             attack_animation_skip_at: None,
+            selection_return_used: false,
+            attack_turn: None,
             current_scene_index: 0,
             current_turn_index: 0,
             last_screen_scene: None,
             initial_hud_wait_started_at: None,
             executed_scene_index: None,
             executed_turn_key: None,
+            applied_actions: Default::default(),
+            normal_submissions: Default::default(),
+            pending_takeover: None,
             scene_config_used: false,
             command_card_owner_failure_count: 0,
             command_card_owner_fallback_to_full_party: false,
@@ -140,8 +173,13 @@ impl BattleState {
         let transition = battle_flow_transition(self.flow, event);
         if transition.accepted {
             self.flow = transition.next;
+            if !matches!(self.flow, BattleFlowState::AttackScreen) {
+                self.attack_turn = None;
+            }
             if let BattleFlowEvent::AttackCardsSubmitted { at } = event {
                 self.attack_animation_skip_at = Some(at);
+                self.spells.submitted();
+                self.selection_return_used = false;
             } else if !matches!(self.flow, BattleFlowState::AwaitingAttackResolution { .. }) {
                 self.attack_animation_skip_at = None;
             }
@@ -159,8 +197,8 @@ impl BattleState {
             self.attack_animation_skip_at = None;
             return false;
         }
-        // A lingering card screen belongs to the existing stuck-selection
-        // recovery path. Do not tap it or disarm before animations start.
+        // The speed control can still be visible after order three.
+        // Never tap or return on the lingering card screen.
         if screen == Screen::Attack {
             return false;
         }
@@ -224,6 +262,51 @@ impl BattleState {
         match self.flow {
             BattleFlowState::AwaitingPostAttackHud { started_at } => Some(started_at),
             _ => None,
+        }
+    }
+
+    // A takeover on the card screen can bypass the first Battle HUD read.
+    // Align the wave without claiming we ran its preparation actions.
+    pub(super) fn align_takeover_scene(&mut self, scene: Option<(u32, u32)>) {
+        if self.last_screen_scene.is_some() {
+            return;
+        }
+        let Some((wave, total)) = scene else {
+            return;
+        };
+        if !(1..=total).contains(&wave) {
+            return;
+        }
+        let tick = tick_scene_state(
+            None,
+            self.current_scene_index,
+            self.executed_scene_index,
+            Some(wave),
+        );
+        self.last_screen_scene = tick.last_screen_scene;
+        self.current_scene_index = tick.current_scene_index;
+    }
+
+    pub(super) fn update_normal_turn(
+        &mut self,
+        scene_changed: bool,
+        attack_returned_after_submit: bool,
+    ) {
+        if scene_changed {
+            // A first reading of wave 2+ cannot distinguish a takeover in
+            // this wave from a hand which just cleared the preceding one.
+            self.pending_takeover = None;
+            self.current_turn_index = 0;
+        } else if attack_returned_after_submit {
+            // Wave one cannot have been reached by clearing an earlier wave.
+            if let Some(hand) = self
+                .pending_takeover
+                .take()
+                .filter(|_| self.last_screen_scene == Some(1))
+            {
+                self.normal_submissions.entry((0, 0)).or_insert(hand);
+            }
+            self.current_turn_index = self.current_turn_index.saturating_add(1);
         }
     }
 
@@ -353,6 +436,7 @@ pub(crate) fn battle_flow_transition(
             BattleFlowState::PreBattle
             | BattleFlowState::AwaitingBattleLoad { .. }
             | BattleFlowState::BattleReady
+            | BattleFlowState::AttackScreen
             | BattleFlowState::AwaitingAttackResolution { .. },
             BattleFlowEvent::BattleActionable,
         ) => Some(BattleFlowState::BattleReady),

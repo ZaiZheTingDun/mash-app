@@ -1,6 +1,7 @@
 //! Advanced-mode attack rule execution and fallback handling.
 
 use super::*;
+use crate::screen::AttackObservation;
 
 type Frontline = ([Option<u32>; 3], [bool; 3]);
 type AttackFrame = (Vec<CommandCardMatch>, Vec<NoblePhantasmMatch>);
@@ -26,11 +27,11 @@ impl FollowupIo for Runner {
     }
     fn open_attack(&mut self, message: &str) -> AutomationResult<bool> {
         self.emit("Battle", message);
+        self.transition_battle_flow(BattleFlowEvent::BattleActionable);
         if !self.tap_attack_button()? {
             return Ok(false);
         }
-        thread::sleep(ACTION_DELAY);
-        Ok(true)
+        self.ensure_battle_speed_level_two()
     }
     fn read_hand(&mut self, party: &[Option<u32>; 3]) -> AutomationResult<Option<AttackFrame>> {
         self.read_attack_state(party)
@@ -56,6 +57,31 @@ pub(super) struct AdvancedPlan {
     pub scene: Option<AdvancedBattleScene>,
     pub strategy: Option<GrandCardStrategy>,
     pub preferences: AttackPreferences,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum GrandPreparation {
+    Startup,
+    Control,
+    None,
+}
+
+fn grand_preparation(
+    hand: &AttackObservation,
+    scene: &AdvancedBattleScene,
+    progress: &GrandSceneProgress,
+) -> GrandPreparation {
+    // Returning would discard the player's picks. A partial hand is not
+    // evidence that any configured skill or auto-swap has already run.
+    if !hand.badges.is_empty() {
+        GrandPreparation::None
+    } else if !progress.started() {
+        GrandPreparation::Startup
+    } else if progress.controls < scene.control_actions.len() {
+        GrandPreparation::Control
+    } else {
+        GrandPreparation::None
+    }
 }
 
 struct GrandFollowup<'a> {
@@ -90,6 +116,24 @@ impl GrandFollowup<'_> {
             self.code_mode,
             skipped,
         )
+    }
+
+    /// Play this hand without consuming startup, control, or Turn 1 actions.
+    fn play_before_start<R: FollowupIo>(
+        &self,
+        runner: &mut R,
+        cards: &[CommandCardMatch],
+        party: &[Option<u32>; 3],
+        supports: &[bool; 3],
+    ) -> AutomationResult<()> {
+        let picks = {
+            #[cfg(dev)]
+            let _span = runner.decision_span().entered();
+            self.choose(cards, &[], party, supports, &mut |skip| {
+                runner.skipped(skip)
+            })
+        };
+        runner.submit(&picks, cards, party)
     }
 
     fn play<R: FollowupIo>(
@@ -269,6 +313,7 @@ impl Runner {
     pub(super) fn handle_advanced_attack(
         &mut self,
         plan: AdvancedPlan,
+        dealt: &AttackObservation,
         cards: Vec<CommandCardMatch>,
         nps: Vec<NoblePhantasmMatch>,
         party_ids: [Option<u32>; 3],
@@ -337,8 +382,8 @@ impl Runner {
             };
             let progress = self.battle.grand_progress();
             let executed_control_count = progress.controls;
-            // handle_attack has just read these cards with this scene's current frontline.
-            if !progress.started() {
+            let preparation = grand_preparation(dealt, &scene, progress);
+            if preparation == GrandPreparation::Startup {
                 let automatic = scene.grand_auto_order_change == Some(true);
                 if !automatic
                     && !advanced_startup_conditions_match(
@@ -355,7 +400,7 @@ impl Runner {
                             "Attack",
                             &format!("启动条件未满足，执行控制行动 {}", control_index + 1),
                         );
-                        if !self.tap_at("Attack", ATTACK_SCREEN_RETURN) {
+                        if !self.return_from_attack_if_editable()? {
                             return Ok(());
                         }
                         thread::sleep(ACTION_DELAY);
@@ -384,29 +429,36 @@ impl Runner {
                     }
 
                     self.emit("Attack", "启动条件未满足，按自动优先级攻击且不释放宝具");
-                    let picks = battle_step!(
+                    return followup(false).play_before_start(
                         self,
-                        "battle.card_decision",
-                        followup(false).choose(
-                            &cards,
-                            &nps,
-                            &party_ids,
-                            &party_supports,
-                            &mut |skip| self.emit_skipped_code(skip)
-                        )
+                        &cards,
+                        &party_ids,
+                        &party_supports,
                     );
-                    self.tap_picks("Attack", &picks, &cards, &party_ids)?;
-                    return Ok(());
                 }
 
                 let swap = if automatic {
-                    grand_auto_order_change_action(
+                    match grand_auto_order_change_action(
                         &cards,
                         &party_ids,
                         &party_supports,
                         &grand_servants,
                         self.config.grand_class,
-                    )
+                    ) {
+                        Ok(action) => action,
+                        Err(AmbiguousCardCounts) => {
+                            self.emit_warn(
+                                "Attack",
+                                "指令卡归属不完整，无法确定换位对象，本回合只出普通卡，下回合重新判断",
+                            );
+                            return followup(false).play_before_start(
+                                self,
+                                &cards,
+                                &party_ids,
+                                &party_supports,
+                            );
+                        }
+                    }
                 } else {
                     None
                 };
@@ -419,7 +471,7 @@ impl Runner {
                 let (prep_turn, (startup_party_ids, startup_party_supports)) =
                     self.prepare_grand_startup(&scene, route);
                 if !prep_turn.preparation_actions.is_empty() {
-                    if !self.tap_at("Attack", ATTACK_SCREEN_RETURN) {
+                    if !self.return_from_attack_if_editable()? {
                         return Ok(());
                     }
                     thread::sleep(ACTION_DELAY);
@@ -454,7 +506,7 @@ impl Runner {
                 return Ok(());
             }
 
-            if executed_control_count < scene.control_actions.len() {
+            if preparation == GrandPreparation::Control {
                 let active_actions = progress.active_actions(&scene);
                 let (control_actions, control_party_members) = self
                     .advanced_actions_and_members_after(
@@ -477,7 +529,7 @@ impl Runner {
                         "Attack",
                         &format!("自动战斗执行本回合控制行动 {next_control_count}"),
                     );
-                    if !self.tap_at("Attack", ATTACK_SCREEN_RETURN) {
+                    if !self.return_from_attack_if_editable()? {
                         return Ok(());
                     }
                     thread::sleep(ACTION_DELAY);
@@ -515,11 +567,16 @@ impl Runner {
                 self.tap_picks("Attack", &picks, &cards, &control_party_ids)?;
                 return Ok(());
             }
+            if !dealt.badges.is_empty() {
+                self.emit("Attack", "保留已选卡，跳过本手准备行动并补足剩余卡位");
+            }
+            let allow_np = progress.started();
             let picks = battle_step!(
                 self,
                 "battle.card_decision",
-                followup(true).choose(&cards, &nps, &party_ids, &party_supports, &mut |skip| self
-                    .emit_skipped_code(skip))
+                followup(allow_np)
+                    .choose(&cards, &nps, &party_ids, &party_supports, &mut |skip| self
+                        .emit_skipped_code(skip))
             );
             self.tap_picks("Attack", &picks, &cards, &party_ids)?;
             return Ok(());
@@ -560,7 +617,7 @@ impl Runner {
                     "Attack",
                     &format!("高级规则 {} 命中，返回执行准备行动", rule_index + 1),
                 );
-                if !self.tap_at("Attack", ATTACK_SCREEN_RETURN) {
+                if !self.return_from_attack_if_editable()? {
                     return Ok(());
                 }
                 thread::sleep(ACTION_DELAY);
@@ -589,10 +646,13 @@ impl Runner {
                 }
 
                 self.emit("Battle", "高级规则准备行动完成，重新进入指令卡");
+                self.transition_battle_flow(BattleFlowEvent::BattleActionable);
                 if !self.tap_attack_button()? {
                     return Ok(());
                 }
-                thread::sleep(ACTION_DELAY);
+                if !self.ensure_battle_speed_level_two()? {
+                    return Ok(());
+                }
                 let Some((next_cards, next_nps)) = self.read_attack_state(&party_ids)? else {
                     return Ok(());
                 };

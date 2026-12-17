@@ -37,10 +37,6 @@ pub(crate) const ATTACK_SCREEN_RETURN: Point = Point::new(0.938, 0.947);
 /// Battle-speed button on the attack-card screen.
 pub(crate) const ATTACK_SCREEN_SPEED_BUTTON: Point = Point::new(0.882, 0.075);
 
-pub(crate) const ATTACK_SCREEN: &str = "Attack";
-pub(crate) const ATTACK_SCREEN_SPEED_1_ELEMENT: &str = "battle_speed_1";
-pub(crate) const ATTACK_SCREEN_SPEED_2_ELEMENT: &str = "battle_speed_2";
-pub(crate) const CANNOT_USE_NP_CLOSE_BUTTON_ELEMENT: &str = "cannot_use_np_close_button";
 pub(crate) const CANNOT_USE_NP_CLOSE_REGION: NormRect = NormRect {
     x: 0.771,
     y: 0.347,
@@ -76,10 +72,11 @@ pub(crate) const SKILL_USE_CONFIRM_POINT: Point = Point::new(
     SKILL_USE_CONFIRM_REGION.y + SKILL_USE_CONFIRM_REGION.h / 2.0,
 );
 
-pub(crate) const BATTLE_SCREEN: &str = "Battle";
 pub(crate) const SUPPORT_SELECT_SCREEN: &str = "SupportSelect";
 pub(crate) const ATTACK_BUTTON_ELEMENT: &str = "attack_button";
 pub(crate) const BATTLE_ACTION_MENU_ELEMENT: &str = "battle_action_menu";
+pub(crate) const BATTLE_DIALOG_CLOSE_ELEMENT: &str = "battle_dialog_close_button";
+pub(crate) const TARGET_PICKER_TITLE_ELEMENT: &str = "target_picker_title";
 pub(crate) const SKILL_TARGET_CLOSE_BUTTON_ELEMENT: &str = "skill_target_close_button";
 pub(crate) const COMMAND_SPELL_CLOSE_BUTTON_ELEMENT: &str = "command_spell_close_button";
 pub(crate) const ORDER_CHANGE_CLOSE_BUTTON_ELEMENT: &str = "order_change_close_button";
@@ -210,12 +207,6 @@ pub(crate) const ORDER_CHANGE_SELECTION_POINTS: [Point; 6] = [
 ];
 
 pub(crate) const ORDER_CHANGE_CONFIRM: Point = Point::new(0.500, 0.872);
-
-/// Settle time between taps in the Command Spell dialog stack. Each tap
-/// pops or pushes a full-screen modal (open dialog → confirmation →
-/// target picker), so we wait noticeably longer than `ACTION_DELAY`
-/// (which is sized for in-place taps on the battle screen).
-pub(crate) const COMMAND_SPELL_DIALOG_SETTLE: Duration = Duration::from_millis(600);
 
 pub(crate) const AP_RECOVERY_ITEMS_REGION: NormRect = NormRect {
     x: 0.244,

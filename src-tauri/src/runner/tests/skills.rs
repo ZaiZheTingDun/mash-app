@@ -69,19 +69,14 @@ fn battle_close_button_element_names_are_stable() {
     );
     assert_eq!(ATTACK_BUTTON_ELEMENT, "attack_button");
     assert_eq!(BATTLE_ACTION_MENU_ELEMENT, "battle_action_menu");
-    assert_eq!(
-        CANNOT_USE_NP_CLOSE_BUTTON_ELEMENT,
-        "cannot_use_np_close_button"
-    );
     approx(CANNOT_USE_NP_CLOSE_POINT.x, 0.7765);
     approx(CANNOT_USE_NP_CLOSE_POINT.y, 0.356);
 }
 
 #[test]
-fn attack_speed_element_names_are_stable() {
-    assert_eq!(ATTACK_SCREEN, "Attack");
-    assert_eq!(ATTACK_SCREEN_SPEED_2_ELEMENT, "battle_speed_2");
-    assert_eq!(ATTACK_SCREEN_SPEED_1_ELEMENT, "battle_speed_1");
+fn attack_speed_toggle_uses_the_control_above_the_cards() {
+    approx(ATTACK_SCREEN_SPEED_BUTTON.x, 0.882);
+    approx(ATTACK_SCREEN_SPEED_BUTTON.y, 0.075);
 }
 
 #[test]
@@ -162,6 +157,10 @@ fn classify_skill_use_dialog_luma_separates_confirm_and_already_used() {
     );
     assert_eq!(
         classify_skill_use_dialog_luma(182.0, 210.0),
+        SkillUseDialogState::Transition
+    );
+    assert_eq!(
+        classify_skill_use_dialog_luma(109.0, 210.0),
         SkillUseDialogState::AlreadyUsed
     );
 }

@@ -10,7 +10,7 @@ fn battle_run_progress_serializes_all_recovery_counts() {
         ApRecoveryItem::Copper,
         ApRecoveryItem::Rainbow,
     ] {
-        usage.increment(item);
+        usage.add(item, 1);
     }
     let value = serde_json::to_value(BattleRunProgressEvent {
         completed_runs: 15,
@@ -24,88 +24,6 @@ fn battle_run_progress_serializes_all_recovery_counts() {
     for key in ["gold", "silver", "bronze", "copper", "rainbow"] {
         assert_eq!(value["apRecoveryUsage"][key], 1);
     }
-}
-
-#[test]
-fn pending_ap_recovery_waits_for_a_recognized_closed_screen() {
-    let item = ApRecoveryItem::Gold;
-    assert_eq!(
-        resolve_pending_ap_recovery_item(Some(item), Screen::Unknown),
-        (Some(item), None)
-    );
-    assert_eq!(
-        resolve_pending_ap_recovery_item(Some(item), Screen::TeamConfirm),
-        (None, Some(item))
-    );
-}
-
-#[test]
-fn pending_ap_recovery_is_not_counted_when_the_dialog_remains_open() {
-    assert_eq!(
-        resolve_pending_ap_recovery_item(Some(ApRecoveryItem::Silver), Screen::APRecovery),
-        (None, None)
-    );
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum ApRecoverySearchStep {
-    Scan(ApRecoveryItem),
-    TapScrollbar(u32, u32),
-}
-
-fn trace_ap_recovery_search(
-    available: &[ApRecoveryItem],
-    matching_item: Option<ApRecoveryItem>,
-    screen_size: (u32, u32),
-) -> (ApRecoverySearchOutcome, Vec<ApRecoverySearchStep>) {
-    let mut steps = Vec::new();
-    let outcome = search_ap_recovery_pages(
-        &mut steps,
-        available,
-        |steps, items| {
-            Ok(items.into_iter().any(|item| {
-                steps.push(ApRecoverySearchStep::Scan(item.item));
-                Some(item.item) == matching_item
-            }))
-        },
-        |steps, point| {
-            let (x, y) = point.to_physical(screen_size.0, screen_size.1);
-            steps.push(ApRecoverySearchStep::TapScrollbar(x, y));
-            true
-        },
-    )
-    .unwrap();
-    (outcome, steps)
-}
-
-#[test]
-fn ap_recovery_taps_the_scaled_scrollbar_once_before_checking_the_bottom() {
-    use ApRecoveryItem::{Bronze, Gold};
-    use ApRecoverySearchStep::{Scan, TapScrollbar};
-
-    for (screen_size, (x, y)) in [
-        ((1920, 1080), (1520, 820)),
-        ((2560, 1440), (2026, 1093)),
-        ((1280, 720), (1013, 546)),
-    ] {
-        let (outcome, steps) = trace_ap_recovery_search(&[Gold, Bronze], Some(Bronze), screen_size);
-        assert_eq!(outcome, ApRecoverySearchOutcome::Handled);
-        assert_eq!(steps, [Scan(Gold), TapScrollbar(x, y), Scan(Bronze)]);
-    }
-}
-
-#[test]
-fn ap_recovery_skips_the_scrollbar_if_the_top_matches_or_the_bottom_has_no_candidates() {
-    use ApRecoveryItem::{Bronze, Gold};
-    use ApRecoverySearchStep::Scan;
-
-    let (outcome, steps) = trace_ap_recovery_search(&[Gold, Bronze], Some(Gold), (1920, 1080));
-    assert_eq!(outcome, ApRecoverySearchOutcome::Handled);
-    assert_eq!(steps, [Scan(Gold)]);
-
-    let (outcome, steps) = trace_ap_recovery_search(&[Gold], None, (1920, 1080));
-    assert_eq!(outcome, ApRecoverySearchOutcome::NoBottomCandidates);
-    assert_eq!(steps, [Scan(Gold)]);
 }
 
 #[test]
@@ -276,22 +194,6 @@ fn ap_recovery_confirm_point_uses_dialog_layout_for_each_item_group() {
         approx(point.x, 0.66);
         approx(point.y, 0.81);
     }
-}
-
-#[test]
-fn ap_recovery_close_observation_yields_unknown_to_the_main_loop() {
-    assert_eq!(
-        classify_ap_recovery_close_observation(Screen::APRecovery),
-        ApRecoveryCloseObservation::StillOpen
-    );
-    assert_eq!(
-        classify_ap_recovery_close_observation(Screen::Unknown),
-        ApRecoveryCloseObservation::Obscured
-    );
-    assert_eq!(
-        classify_ap_recovery_close_observation(Screen::Battle),
-        ApRecoveryCloseObservation::Closed
-    );
 }
 
 #[test]

@@ -127,6 +127,8 @@ fn order_change_selection_probe_deserializes_camel_case_fields() {
     assert_eq!(probe.bright_count, 1);
     assert_eq!(probe.sample_lumas.len(), 1);
     assert!(probe.selected);
+    assert_eq!(probe.front_selected, None);
+    assert_eq!(probe.confirm_enabled, None);
 }
 
 #[test]

@@ -130,6 +130,13 @@ fn shared_cv_defines_battle_close_button_elements() {
     let elements = &config["screens"]["Battle"]["variants"]["main"]["elements"];
 
     assert_battle_close_button_element(
+        &elements["battle_dialog_close_button"],
+        0.81,
+        0.123,
+        0.19,
+        0.193,
+    );
+    assert_battle_close_button_element(
         &elements["skill_target_close_button"],
         0.822,
         0.161,
@@ -206,7 +213,7 @@ fn shared_cv_uses_the_server_team_confirm_template_path() {
 
 #[test]
 fn server_cv_inherits_battle_from_shared_config() {
-    for server in ["jp", "cn"] {
+    for (server, reference_width) in [("jp", 2560), ("cn", 1920), ("tw", 1920)] {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let config_path = manifest_dir
             .join("resources")
@@ -243,15 +250,16 @@ fn server_cv_inherits_battle_from_shared_config() {
             1,
             "{server} Battle override should only customize elements"
         );
-        assert_eq!(
-            elements.len(),
-            1,
-            "{server} Battle override should only customize battle_action_menu"
-        );
-        assert!(
-            elements.contains_key("battle_action_menu"),
-            "{server} Battle override should only customize battle_action_menu"
-        );
+        assert_eq!(elements.len(), 2);
+        assert!(elements.contains_key("battle_action_menu"));
+        let title = &elements["target_picker_title"];
+        assert_eq!(title["template"], "battle/text_target_picker");
+        assert_eq!(title["templateReferenceWidth"], reference_width);
+        assert!(manifest_dir
+            .join("resources/servers")
+            .join(server)
+            .join("templates/battle/text_target_picker.png")
+            .is_file());
     }
 }
 

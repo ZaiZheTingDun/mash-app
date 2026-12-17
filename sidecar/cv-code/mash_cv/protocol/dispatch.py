@@ -1,8 +1,10 @@
 from mash_cv.commands import (
+    ap_recovery,
     battle,
     detection,
     enhancement,
     quests,
+    skill,
     stream,
     support,
     system,
@@ -11,6 +13,7 @@ from mash_cv.core.session import CvSession
 
 HANDLERS = {
     "ping": system.ping,
+    "probe_ap_recovery": ap_recovery.probe_ap_recovery,
     "configure_recognition_diagnostics": system.configure_recognition_diagnostics,
     "get_recognition_diagnostics": system.get_recognition_diagnostics,
     "load_templates": system.load_templates,
@@ -29,8 +32,10 @@ HANDLERS = {
     "find_interlude_rows": quests.find_interlude_rows,
     "read_region_luma": detection.read_region_luma,
     "probe_order_change_selection": battle.probe_order_change_selection,
+    "probe_skill_frame": skill.probe_skill_frame,
     "probe_skill_use_dialog": detection.probe_skill_use_dialog,
     "read_battle_scene": battle.read_battle_scene,
+    "probe_attack_frame": battle.probe_attack_frame,
     "find_command_cards": battle.find_command_cards,
     "find_noble_phantasms": battle.find_noble_phantasms,
     "find_supports": support.find_supports,

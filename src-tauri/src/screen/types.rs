@@ -228,11 +228,84 @@ pub struct InterludeRows {
 #[serde(rename_all = "camelCase")]
 pub struct OrderChangeSelectionProbe {
     pub selected: bool,
+    pub front_selected: Option<bool>,
+    pub confirm_enabled: Option<bool>,
     pub bright_count: u8,
     pub sample_lumas: Vec<f64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SkillCursor {
+    #[serde(default, skip_serializing)]
+    pub decoded_at_ms: Option<u64>,
+    pub stream_id: String,
+    pub frame_id: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum SkillIconState {
+    Ready,
+    Cooldown,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct SkillIconProbe {
+    pub state: SkillIconState,
+    pub sample: [u8; 32],
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum SpellDialog {
+    Menu,
+    NpRelease,
+    Restore,
+    Target,
+    #[serde(other)]
+    #[default]
+    Unknown,
+}
+
+#[derive(Default, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct CommandSpellProbe {
+    pub state: SpellDialog,
+    pub enabled: Option<bool>,
+    pub menu_enabled: [Option<bool>; 2],
+}
+
+#[derive(Default, Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct EnemyTargetProbe {
+    pub layout: Option<u8>,
+    pub visible: [bool; 6],
+    pub selected: Option<u8>,
+    pub wave: Option<u32>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct SkillFrame {
+    pub frame: Option<SkillCursor>,
+    pub elements: std::collections::HashMap<String, bool>,
+    pub dialog: Option<SkillUseDialogProbe>,
+    pub selection: Option<bool>,
+    pub selection_enabled: Option<bool>,
+    pub skill_icon: Option<SkillIconProbe>,
+    pub command_spell: Option<CommandSpellProbe>,
+    pub spell_target: Option<bool>,
+    pub enemy_target: Option<EnemyTargetProbe>,
+    pub selection_sample: Option<[u8; 32]>,
+    pub master_panel: Option<bool>,
+    pub slot: Option<OrderChangeSelectionProbe>,
+    pub jpeg_b64: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillUseDialogProbe {
     pub found: bool,

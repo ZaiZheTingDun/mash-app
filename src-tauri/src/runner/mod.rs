@@ -12,6 +12,7 @@ mod coords;
 mod diagnostics;
 mod engine;
 mod fault_injection;
+mod feedback;
 mod grand;
 mod interlude;
 mod party;
@@ -75,7 +76,7 @@ use std::time::{Duration, Instant};
 #[cfg(dev)]
 macro_rules! battle_span {
     ($runner:expr, $name:literal $(, $($fields:tt)+)?) => {
-        match $runner.battle_trace.parent_span() {
+        match $runner.battle_parent_span() {
             Some(parent) => tracing::info_span!(
                 target: crate::telemetry::BATTLE_TARGET, parent: &parent, $name $(, $($fields)+)?
             ),
@@ -117,16 +118,10 @@ const ORDER_CHANGE_SELECTION_TIMEOUT: Duration = Duration::from_secs(3);
 /// Maximum time to suppress duplicate Battle-screen attack taps after tapping
 /// Attack and before the Attack screen classifier catches up.
 const ATTACK_SCREEN_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
-/// If the Attack screen is still visible this long after the runner issued
-/// three card taps, the game did not accept the complete chain. Return to
-/// Battle and retry the cached picks without repeating card recognition.
+/// Allow a delayed card tap time to appear before returning from a
+/// confirmed editable hand. Once submitted there is no return or replay.
 const ATTACK_SUBMISSION_STUCK_TIMEOUT: Duration = Duration::from_secs(5);
-/// The retried Attack screen must be observed repeatedly before cached taps
-/// are replayed. This avoids tapping through the card entrance animation on
-/// a device that just demonstrated a lag spike.
-const ATTACK_RETRY_SCREEN_STABLE_POLLS: u32 = 2;
-const ATTACK_RETRY_SCREEN_SETTLE: Duration = Duration::from_secs(1);
-const ATTACK_RETRY_NAVIGATION_TIMEOUT: Duration = Duration::from_secs(5);
+const ATTACK_RETRY_NAVIGATION_TIMEOUT: Duration = Duration::from_secs(10);
 /// Short window after a skill tap where the Battle action menu should
 /// disappear if the game accepted the input. Keep this small so a missed
 /// tap retries promptly instead of stalling the whole turn.
@@ -166,6 +161,9 @@ pub(crate) struct BattleResources {
 }
 
 pub struct Runner {
+    #[cfg(test)]
+    replay_time: Option<Instant>,
+    skill_cursor: Option<crate::screen::SkillCursor>,
     sidecar: Option<SidecarClient>,
     sidecar_cache: Arc<Mutex<Option<SidecarClient>>>,
     config: RunConfig,
@@ -205,10 +203,6 @@ pub struct Runner {
     battle: BattleState,
     #[cfg(dev)]
     battle_trace: battle_trace::BattleTrace,
-    /// Exact three-card chain last submitted on the Attack screen. Kept until
-    /// the next submission so a stuck partial selection can return to Battle
-    /// and replay the same targets without repeating command-card/NP CV.
-    last_attack_plan: Option<AttackRetryPlan>,
     statistics: RunStatistics,
     settlement: Settlement,
     /// Pluggable touch-injection backend (see `touch::TouchBackend`).
@@ -248,8 +242,11 @@ impl Runner {
         let rank_up_quest = config.rank_up_quest.clone().map(RankUpQuestRuntime::new);
         let interlude = config.interlude.map(InterludeRuntime::new);
         Self {
+            #[cfg(test)]
+            replay_time: None,
             diagnostic_adb: adb,
             touch,
+            skill_cursor: None,
             sidecar: Some(sidecar),
             sidecar_cache,
             config,
@@ -276,7 +273,6 @@ impl Runner {
             battle: BattleState::new(),
             #[cfg(dev)]
             battle_trace: battle_trace::BattleTrace::new(run_id),
-            last_attack_plan: None,
             statistics: RunStatistics::new(run_recorder),
             settlement: Settlement::default(),
         }

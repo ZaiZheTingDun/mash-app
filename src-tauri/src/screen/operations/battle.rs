@@ -2,6 +2,66 @@
 
 use super::*;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum AttackSlotKind {
+    Card,
+    Np,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AttackBadge {
+    pub kind: AttackSlotKind,
+    pub slot: u32,
+    pub expanding: bool,
+}
+
+#[derive(Debug, Default, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct AttackObservation {
+    pub frame: Option<SkillCursor>,
+    pub return_visible: bool,
+    pub upright: bool,
+    pub revealing: bool,
+    pub np_unavailable: bool,
+    pub dialog: Option<bool>,
+    pub speed_one: Option<bool>,
+    pub speed_two: Option<bool>,
+    pub menu: Option<bool>,
+    pub attack: Option<bool>,
+    pub battle_dialog: Option<bool>,
+    pub badges: Vec<AttackBadge>,
+    pub hand: Vec<u8>,
+    pub np_faces: Vec<u8>,
+    pub played_cards: bool,
+    pub exit_screen: Option<String>,
+    pub scene: Option<(u32, u32)>,
+    pub turn: Option<u32>,
+}
+
+impl SidecarClient {
+    pub(crate) fn probe_attack_frame(
+        &mut self,
+        after: Option<&SkillCursor>,
+        check_battle: bool,
+        scene_region: NormRect,
+        check_exit: bool,
+    ) -> Result<AttackObservation, CvError> {
+        let mut fields = serde_json::json!({
+            "after": after, "checkBattle": check_battle || check_exit, "sceneRegion": scene_region,
+        });
+        if check_exit {
+            fields["exitScreens"] = serde_json::json!(BATTLE_DETECTION_SCREENS);
+        }
+        let response = self.send_recv(&request(SidecarCommand::ProbeAttackFrame, fields)?)?;
+        if let Some(error) = response["error"].as_str() {
+            return Err(error.into());
+        }
+        serde_json::from_value(response).map_err(|e| format!("invalid attack frame: {e}").into())
+    }
+}
+
 impl SidecarClient {
     /// Identify the suit and (optionally) servant occupying each fixed
     /// command-card slot on the attack screen.

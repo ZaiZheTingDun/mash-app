@@ -6,17 +6,22 @@ struct Replay {
 }
 
 impl SkillIo for Replay {
-    fn press(&mut self, _: &OrdinarySkill<'_>, retry: bool) -> bool {
-        if retry {
+    fn press(
+        &mut self,
+        _: &OrdinarySkill<'_>,
+        retry: Option<&SkillPress>,
+    ) -> AutomationResult<Option<SkillPress>> {
+        if retry.is_some() {
             self.events.push("retry");
         }
         self.events.push("skill");
-        self.case != "cancel"
+        Ok((self.case != "cancel").then_some(SkillPress::Servant(None)))
     }
     fn confirm(
         &mut self,
-        _: &str,
+        _: &OrdinarySkill<'_>,
         expected: SkillPostTapExpectation,
+        _: &SkillPress,
     ) -> AutomationResult<Option<SkillPostTapOutcome>> {
         self.events.push("confirm");
         if self.case == "option" {
@@ -27,17 +32,33 @@ impl SkillIo for Replay {
         }
         Ok(match self.case {
             "used" => Some(SkillPostTapOutcome::AlreadyUsed),
-            "unconfirmed" | "cancel_confirm" => None,
-            "plain" => Some(SkillPostTapOutcome::ProceedWithoutDialog),
+            "option_target" | "option_stuck" => Some(SkillPostTapOutcome::Observed(expected)),
+            "cancel_confirm" | "frozen" => None,
+            "unconfirmed" => Some(SkillPostTapOutcome::Unchanged),
+            "lost" if !self.events.contains(&"retry") => Some(SkillPostTapOutcome::Unchanged),
+            "lost" => Some(SkillPostTapOutcome::Observed(expected)),
+            "plain" | "direct_target" | "option" => Some(SkillPostTapOutcome::Observed(expected)),
             _ => Some(SkillPostTapOutcome::Confirmed),
         })
     }
-    fn choose(&mut self, _: &crate::SkillSelection, _: &str) -> bool {
+    fn choose(
+        &mut self,
+        _: &crate::SkillSelection,
+        _: bool,
+    ) -> AutomationResult<Option<SkillPostTapExpectation>> {
         self.events.push("option");
-        true
+        if self.case == "option_target" {
+            return Ok(Some(SkillPostTapExpectation::TargetPicker));
+        }
+        if self.case == "option_stuck" {
+            return Ok(None);
+        }
+        Ok(Some(SkillPostTapExpectation::SelectionDialog(
+            SelectionDialogKind::AddInfo,
+        )))
     }
-    fn wait_target(&mut self, visible: bool) -> AutomationResult<bool> {
-        if visible {
+    fn wait_target(&mut self, clicked: Option<Point>) -> AutomationResult<bool> {
+        if clicked.is_none() {
             self.events.push("visible");
             Ok(self.case != "cancel_target"
                 && (self.case != "late" || self.events.contains(&"retry")))
@@ -46,11 +67,11 @@ impl SkillIo for Replay {
             Ok(self.case != "stuck")
         }
     }
-    fn target(&mut self, _: Point) -> bool {
+    fn target(&mut self, _: Point) -> AutomationResult<bool> {
         self.events.push("target");
-        true
+        Ok(true)
     }
-    fn wait_activation(&mut self) -> AutomationResult<bool> {
+    fn wait_activation(&mut self, _: &SkillPress) -> AutomationResult<bool> {
         self.events.push("activation");
         Ok(self.case != "no_activation")
     }
@@ -58,9 +79,9 @@ impl SkillIo for Replay {
         self.events.extend(["skip", "attack"]);
         Ok(self.case != "no_attack")
     }
-    fn fail(&mut self, _: &str, _: &str) -> bool {
+    fn fail(&mut self, _: &str, _: &str) -> SkillResult {
         self.events.push("fail");
-        false
+        SkillResult::Failed
     }
 }
 
@@ -79,54 +100,75 @@ fn replay(actor: SkillActor, case: &'static str, verify: bool, ok: bool, expecte
         actor,
         label: "技能",
         button: Point::new(0.1, 0.2),
-        target: matches!(case, "cancel_target" | "late" | "stuck" | "option")
-            .then_some(Point::new(0.5, 0.3)),
-        selection: (case == "option").then_some(&selection),
+        target: matches!(
+            case,
+            "cancel_target"
+                | "late"
+                | "stuck"
+                | "option"
+                | "direct_target"
+                | "option_target"
+                | "option_stuck"
+        )
+        .then_some(Point::new(0.5, 0.3)),
+        selection: case.starts_with("option").then_some(&selection),
     };
-    assert_eq!(skill.play(&mut io, verify).unwrap(), ok, "{case}");
+    let result = if !ok {
+        SkillResult::Failed
+    } else if case == "used" {
+        SkillResult::AlreadyUsed
+    } else {
+        SkillResult::Applied
+    };
+    assert_eq!(skill.play(&mut io, verify).unwrap(), result, "{case}");
     assert_eq!(io.events.join(" "), expected, "{case}");
 }
 
 #[test]
 fn ordinary_skills_only_retry_before_confirming_a_target() {
+    // A generic unchanged HUD never authorizes reopening the master panel.
+    for case in ["lost", "unconfirmed"] {
+        replay(SkillActor::Master, case, true, false, "skill confirm fail");
+    }
+    replay(
+        SkillActor::Servant,
+        "lost",
+        true,
+        true,
+        "skill confirm retry skill confirm skip attack",
+    );
+    replay(
+        SkillActor::Servant,
+        "unconfirmed",
+        true,
+        false,
+        "skill confirm retry skill confirm fail",
+    );
     for actor in [SkillActor::Servant, SkillActor::Master] {
         for (case, verify, ok, steps) in [
             ("cancel_confirm", false, false, "skill confirm fail"),
-            (
-                "cancel_confirm",
-                true,
-                false,
-                "skill confirm retry skill confirm fail",
-            ),
+            ("cancel_confirm", true, false, "skill confirm fail"),
+            ("frozen", true, false, "skill confirm fail"),
             ("cancel_target", false, false, "skill confirm visible fail"),
-            (
-                "cancel_target",
-                true,
-                false,
-                "skill confirm visible retry skill confirm visible fail",
-            ),
+            ("cancel_target", true, false, "skill confirm visible fail"),
             ("plain", false, true, "skill confirm skip attack"),
-            ("plain", true, true, "skill confirm activation skip attack"),
+            ("plain", true, true, "skill confirm skip attack"),
+            (
+                "direct_target",
+                true,
+                true,
+                "skill confirm target hidden skip attack",
+            ),
+            ("dialog", true, true, "skill confirm activation skip attack"),
             ("late", false, false, "skill confirm visible fail"),
-            (
-                "late",
-                true,
-                true,
-                "skill confirm visible retry skill confirm visible target hidden skip attack",
-            ),
+            ("late", true, false, "skill confirm visible fail"),
             ("unconfirmed", false, false, "skill confirm fail"),
-            (
-                "unconfirmed",
-                true,
-                false,
-                "skill confirm retry skill confirm fail",
-            ),
             ("no_activation", false, true, "skill confirm skip attack"),
             (
                 "no_activation",
                 true,
                 false,
-                "skill confirm activation retry skill confirm activation fail",
+                "skill confirm activation fail",
             ),
             ("no_attack", false, false, "skill confirm skip attack fail"),
             (
@@ -154,6 +196,20 @@ fn ordinary_skills_only_retry_before_confirming_a_target() {
 
 #[test]
 fn servant_option_precedes_target_and_skip_waits_for_closure() {
+    replay(
+        SkillActor::Servant,
+        "option_stuck",
+        true,
+        false,
+        "skill confirm option fail",
+    );
+    replay(
+        SkillActor::Servant,
+        "option_target",
+        true,
+        true,
+        "skill confirm option target hidden skip attack",
+    );
     for verify in [false, true] {
         replay(
             SkillActor::Servant,

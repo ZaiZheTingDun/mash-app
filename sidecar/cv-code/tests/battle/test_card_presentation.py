@@ -10,7 +10,9 @@ import mash_cv.core.geometry as cv_geometry
 import numpy as np
 import pytest
 
-from ..paths import SCREENSHOTS
+from mash_cv.commands.battle import find_command_cards, find_noble_phantasms
+
+from ..paths import CN_TEMPLATES, SCREENSHOTS, SERVERS
 
 
 @pytest.mark.parametrize("size", [(1280, 720), (1600, 896), (1920, 1080), (2560, 1440)])
@@ -57,6 +59,44 @@ def test_waits_for_upright_cards_and_noble_phantasm_reveal(cv_session, monkeypat
     assert error is None
     assert frame is upright
     assert stream.requested_after == [1, 2, 3]
+
+
+def test_cn_attack_waits_past_the_first_upright_frame_to_read_np(cv_session, monkeypatch):
+    assert cv_session.store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")["ok"]
+    assert cv_session.store.load_templates(CN_TEMPLATES, append=True)["ok"]
+
+    # Zero-based frames and 90 kHz PTS from the first Attack in mash_battle_20261215_184134_001.mp4.
+    def snapshot(frame_id, pts, name):
+        image = cv2.imread(str(SCREENSHOTS / f"battle/cards/cn_command_{name}.jpg"))
+        assert image is not None
+        return image, {"frameId": frame_id, "decodedAtMs": pts / 90}
+
+    tilted = snapshot(2018, 6118774, "tilted")
+    upright = snapshot(2022, 6130723, "upright")
+    reveal = snapshot(2025, 6139742, "np_reveal")
+
+    class Replay:
+        current = tilted
+
+        def get_latest_snapshot(self):
+            return self.current
+
+        def wait_for_new_snapshot(self, frame_id, timeout):
+            assert timeout > 0
+            self.current = {2018: upright, 2022: reveal}[frame_id]
+            return self.current
+
+        def wait_for_frame(self, timeout):
+            return self.current[0]
+
+    stream = Replay()
+    monkeypatch.setattr(cv_session.frames, "stream", stream)
+    cards = find_command_cards(cv_session, {"awaitCardPresentation": True, "includeCriticalChance": False})
+    assert stream.current is reveal
+    assert [card["suit"] for card in cards["cards"]] == list("bqaaq")
+    assert all(card["iconRegion"] for card in cards["cards"])
+    slots = find_noble_phantasms(cv_session, {})["slots"]
+    assert [slot["cardReady"] for slot in slots] == [True, False, False]
 
 
 def test_cn_cards_with_shifted_edge_settle_before_timeout(cv_session, monkeypatch, capsys):

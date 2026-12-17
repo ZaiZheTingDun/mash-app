@@ -111,3 +111,30 @@ def test_taiwan_skill_confirmation(cv_session, frame, has_confirmation):
     assert result["found"] == has_confirmation
     if has_confirmation:
         assert result["meanLuma"] >= 210.0
+
+
+@pytest.mark.parametrize("width", [1280, 1600, 1920, 2560])
+@pytest.mark.parametrize("filename,picker,modal", [
+    ("skill_target.png", True, True),
+    ("skill_dialog.jpg", False, True),
+    ("battle_wave_2.jpg", False, False),
+])
+def test_taiwan_ally_picker_with_visible_battle_hud(cv_session, filename, picker, modal, width):
+    image = cv2.imread(str(FRAMES / filename))
+    assert image is not None
+    image = cv2.resize(image, (width, width * 9 // 16), interpolation=cv2.INTER_AREA)
+    jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 70])[1]
+    for frame in (image, cv2.imdecode(jpeg, cv2.IMREAD_COLOR)):
+        for name, expected in (
+            ("target_picker_title", picker),
+            ("skill_target_close_button", picker),
+            ("command_spell_close_button", picker),
+            ("battle_dialog_close_button", modal),
+            ("battle_action_menu", True),
+            ("attack_button", True),
+        ):
+            match = cv_elements._find_element_by_name(
+                cv_session.ocr_service, cv_session.settings, cv_session.store, frame, "Battle", name
+            )
+            assert "error" not in match
+            assert match["found"] is expected, (name, match)

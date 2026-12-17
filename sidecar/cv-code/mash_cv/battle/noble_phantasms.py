@@ -273,6 +273,7 @@ def _find_noble_phantasms(
         return {
             "slots": [],
             "edgeThreshold": edge_thr,
+            "errorCode": "shadow_mismatch",
             "error": summary + "；" + "；".join(shadow_mismatches),
         }
 

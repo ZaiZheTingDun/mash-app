@@ -137,8 +137,8 @@ impl Runner {
         let _ = self.app_handle.emit("battle-run-progress", progress);
     }
 
-    pub(crate) fn record_ap_recovery_usage(&mut self, item: ApRecoveryItem) {
-        self.run.record_recovery(item);
+    pub(crate) fn record_ap_recovery_usage(&mut self, item: ApRecoveryItem, quantity: u32) {
+        self.run.record_recovery(item, quantity);
         self.emit_run_progress();
     }
 
@@ -202,15 +202,7 @@ impl Runner {
             return Ok(false);
         }
         self.capture_before_attack_if_enabled()?;
-        if !battle_step!(
-            self,
-            "battle.tap_attack",
-            self.tap_at("Battle", ATTACK_BUTTON)
-        ) {
-            return Ok(false);
-        }
-        self.transition_battle_flow(BattleFlowEvent::AttackButtonTapped { at: Instant::now() });
-        Ok(true)
+        battle_step!(self, "battle.tap_attack", self.enter_attack())
     }
 
     pub(crate) fn swipe_at(
@@ -360,7 +352,17 @@ impl Runner {
         }
     }
 
-    pub(crate) fn wait_for_element_visible(
+    pub(crate) fn wait_for_attack_button(
+        &mut self,
+        screen: &str,
+        timeout: Duration,
+    ) -> AutomationResult<bool> {
+        SkillExecutor { io: self }.wait_for_attack_button(screen, timeout)
+    }
+}
+
+impl<D: SkillDevice> SkillExecutor<'_, D> {
+    pub(super) fn wait_for_element_visible(
         &mut self,
         screen: &str,
         element: &str,
@@ -378,7 +380,7 @@ impl Runner {
         )?)
     }
 
-    pub(crate) fn wait_for_element_hidden(
+    pub(super) fn wait_for_element_hidden(
         &mut self,
         screen: &str,
         element: &str,
@@ -396,7 +398,7 @@ impl Runner {
         )?)
     }
 
-    pub(crate) fn wait_for_element_state(
+    pub(super) fn wait_for_element_state(
         &mut self,
         screen: &str,
         element: &str,
@@ -405,29 +407,22 @@ impl Runner {
         status_text: &str,
         timeout_text: &str,
     ) -> AutomationResult<bool> {
-        let start = std::time::Instant::now();
+        let start = self.io.now();
         let mut tick: u32 = 0;
         loop {
-            if self.is_cancelled() {
+            if self.io.is_cancelled() {
                 return Ok(false);
             }
-            let found = match self
-                .sidecar()
-                .find_element_by_name(None, BATTLE_SCREEN, element)
-                .recoverable()?
-            {
-                Ok(matched) => Some(matched.found),
-                Err(err) => {
-                    eprintln!(
-                        "[runner] find_element_by_name({BATTLE_SCREEN}.{element}) failed: {err}"
-                    );
-                    None
-                }
-            };
+            let found = self
+                .next_skill_frame(&[element], false, None)?
+                .filter(|frame| {
+                    element != BATTLE_ACTION_MENU_ELEMENT || !frame.battle_dialog_open()
+                })
+                .and_then(|frame| frame.visible(element));
             if found == Some(expected_found) {
                 return Ok(true);
             }
-            if start.elapsed() >= timeout {
+            if self.io.now().duration_since(start) >= timeout {
                 self.emit_warn(screen, timeout_text);
                 return Ok(false);
             }
@@ -435,7 +430,7 @@ impl Runner {
             if tick % 4 == 1 {
                 self.emit_debug(screen, status_text);
             }
-            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
+            self.io.sleep(SKILL_POLL_INTERVAL);
         }
     }
 
@@ -444,50 +439,52 @@ impl Runner {
     /// battle action menu to be visible so a transient match in the
     /// bottom-right corner does not release the runner while overlays are
     /// still unwinding.
-    pub(crate) fn wait_for_attack_button(
+    pub(super) fn wait_for_attack_button(
         &mut self,
         screen: &str,
         timeout: Duration,
     ) -> AutomationResult<bool> {
         #[cfg(dev)]
         let _span = battle_span!(self, "battle.actionable_wait").entered();
-        let start = Instant::now();
+        let start = self.io.now();
         let mut tick: u32 = 0;
-        let mut last_visibility: Option<(bool, bool)> = None;
+        let mut last_visibility = None;
         loop {
-            if self.is_cancelled() {
+            if self.io.is_cancelled() {
                 return Ok(false);
             }
-            let attack_visible = self
-                .sidecar()
-                .find_element_by_name(None, BATTLE_SCREEN, ATTACK_BUTTON_ELEMENT)
-                .recoverable()?
-                .map(|matched| matched.found)
-                .unwrap_or(false);
-            let menu_visible = self
-                .sidecar()
-                .find_element_by_name(None, BATTLE_SCREEN, BATTLE_ACTION_MENU_ELEMENT)
-                .recoverable()?
-                .map(|matched| matched.found)
-                .unwrap_or(false);
-            let visibility = (attack_visible, menu_visible);
+            let frame = self.next_skill_frame(
+                &[ATTACK_BUTTON_ELEMENT, BATTLE_ACTION_MENU_ELEMENT],
+                false,
+                None,
+            )?;
+            let attack_visible = frame
+                .as_ref()
+                .and_then(|f| f.visible(ATTACK_BUTTON_ELEMENT))
+                == Some(true);
+            let menu_visible = frame
+                .as_ref()
+                .and_then(|f| f.visible(BATTLE_ACTION_MENU_ELEMENT))
+                == Some(true);
+            let dialog_open = frame.as_ref().is_some_and(|f| f.battle_dialog_open());
+            let visibility = (attack_visible, menu_visible, dialog_open);
             if last_visibility != Some(visibility) {
                 self.emit_local_debug(
                     screen,
                     &format!(
-                        "battle_ready_probe attack_visible={attack_visible} menu_visible={menu_visible}"
+                        "battle_ready_probe attack_visible={attack_visible} menu_visible={menu_visible} dialog_open={dialog_open}"
                     ),
                 );
                 last_visibility = Some(visibility);
             }
-            if attack_visible && menu_visible {
+            if frame.is_some_and(|f| f.battle_ready()) {
                 return Ok(true);
             }
-            if start.elapsed() >= timeout {
+            if self.io.now().duration_since(start) >= timeout {
                 self.emit_local_debug(
                     screen,
                     &format!(
-                        "battle_ready_probe timeout attack_visible={attack_visible} menu_visible={menu_visible}"
+                        "battle_ready_probe timeout attack_visible={attack_visible} menu_visible={menu_visible} dialog_open={dialog_open}"
                     ),
                 );
                 self.emit_warn(screen, "等待攻击按钮超时");
@@ -497,7 +494,7 @@ impl Runner {
             if tick % 4 == 1 {
                 self.emit_debug(screen, "等待技能动画结束…");
             }
-            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
+            self.io.sleep(SKILL_POLL_INTERVAL);
         }
     }
 }

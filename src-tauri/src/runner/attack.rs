@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 const COMMAND_CARD_FRONTLINE_OWNER_FAILURE_LIMIT: u32 = 3;
+const COMMAND_CARD_READ_LIMIT: u32 = 3;
 const CRITICAL_CHANCE_RECOGNITION_SETTLE_DELAY: Duration = Duration::from_secs(1);
 const NP_GAUGE_GLOW_READY_THRESHOLD: f64 = 0.5;
 const NP_GAUGE_MIN_VALID_SAMPLES: usize = 3;
@@ -41,7 +42,8 @@ pub(crate) enum Pick {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct AttackRetryPlan {
+pub(crate) struct AttackPlan {
+    scene_index: usize,
     picks: Vec<Pick>,
     cards: Vec<CommandCardMatch>,
     party_ids: [Option<u32>; 3],
@@ -136,15 +138,115 @@ pub(crate) fn command_card_candidate_ids(ids: &[Option<u32>]) -> Vec<u32> {
     candidates
 }
 
-pub(crate) fn command_cards_visible(cards: &[CommandCardMatch]) -> bool {
-    cards.len() == COMMAND_CARD_COUNT
-        && cards
-            .iter()
-            .all(|card| card.suit.is_some() && card.icon_region.is_some())
+fn has_command_card_color(card: &CommandCardMatch) -> bool {
+    card.icon_region.is_some() && matches!(card.suit.as_deref(), Some("a" | "b" | "q"))
 }
 
-pub(crate) fn should_wait_for_command_card_presentation(mode: NoblePhantasmDetectionMode) -> bool {
-    mode != NoblePhantasmDetectionMode::Card
+pub(crate) fn command_cards_visible(cards: &[CommandCardMatch]) -> bool {
+    cards.len() == COMMAND_CARD_COUNT && cards.iter().all(has_command_card_color)
+}
+
+// These are observations of the five fixed slots, not a way to infer card
+// presence. Only a separately confirmed, editable hand can use partial reads.
+fn command_card_slots_complete(cards: &[CommandCardMatch]) -> bool {
+    cards.len() == COMMAND_CARD_COUNT
+        && (0..COMMAND_CARD_COUNT).all(|slot| {
+            cards.iter().any(|card| {
+                let region = card.card_region;
+                card.slot as usize == slot
+                    && (0.0..1.0).contains(&card.x)
+                    && (0.0..1.0).contains(&card.y)
+                    && (card.x * COMMAND_CARD_COUNT as f64) as usize == slot
+                    && card.x > region.x
+                    && card.x < region.x + region.w
+                    && card.y > region.y
+                    && card.y < region.y + region.h
+            })
+        })
+}
+
+#[derive(Default)]
+pub(super) struct CommandCardRecovery {
+    incomplete_colors: u32,
+    full_party_misses: u32,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum CommandCardStatus {
+    Retry,
+    ExpandCandidates,
+    Complete,
+    Partial,
+}
+
+impl CommandCardRecovery {
+    pub(super) fn observe(
+        &mut self,
+        cards: &mut [CommandCardMatch],
+        battle: &mut BattleState,
+        retry_owners: bool,
+        tolerate_missing_owners: bool,
+    ) -> CommandCardStatus {
+        use CommandCardStatus::*;
+        if !command_card_slots_complete(cards) {
+            return Retry;
+        }
+        let missing_color = !command_cards_visible(cards);
+        if missing_color {
+            self.incomplete_colors += 1;
+        }
+        if retry_owners {
+            if !battle.command_card_owner_fallback_to_full_party {
+                battle.command_card_owner_failure_count += 1;
+                if battle.command_card_owner_failure_count
+                    >= COMMAND_CARD_FRONTLINE_OWNER_FAILURE_LIMIT
+                {
+                    battle.command_card_owner_fallback_to_full_party = true;
+                    return ExpandCandidates;
+                }
+                return Retry;
+            }
+            self.full_party_misses += 1;
+            if !tolerate_missing_owners && self.full_party_misses < COMMAND_CARD_READ_LIMIT {
+                return Retry;
+            }
+        } else if !battle.command_card_owner_fallback_to_full_party {
+            battle.command_card_owner_failure_count = 0;
+        }
+        if missing_color {
+            if self.incomplete_colors < COMMAND_CARD_READ_LIMIT {
+                return Retry;
+            }
+            // An unverified icon is usable only as a slot. Do not let a
+            // partial classification satisfy a color, owner or code rule.
+            for card in cards.iter_mut().filter(|c| !has_command_card_color(c)) {
+                card.suit = None;
+                card.servant_id = None;
+                card.command_code = None;
+                card.crit_chance = None;
+            }
+        }
+        if missing_color || retry_owners {
+            Partial
+        } else {
+            Complete
+        }
+    }
+}
+
+pub(super) fn same_editable_command_hand(
+    before: &crate::screen::AttackObservation,
+    after: &crate::screen::AttackObservation,
+) -> bool {
+    before.editable()
+        && after.editable()
+        && after.same_hand(before)
+        && after.same_selection(before)
+        && before
+            .frame
+            .as_ref()
+            .zip(after.frame.as_ref())
+            .is_some_and(|(a, b)| a.stream_id == b.stream_id && b.frame_id > a.frame_id)
 }
 
 /// Return only command cards that can currently act. Unable-to-act cards stay
@@ -391,7 +493,9 @@ fn advanced_rule_requires_np_recognition(rule: &AdvancedRule) -> bool {
 }
 
 pub(crate) fn rule_command_code_ids(rules: &[crate::GrandCardRuleConfig]) -> Vec<u32> {
-    rules.iter().flat_map(|rule| &rule.slots)
+    rules
+        .iter()
+        .flat_map(|rule| &rule.slots)
         .filter(|slot| slot.kind != "np")
         .filter_map(|slot| slot.command_code_id)
         .collect()
@@ -401,18 +505,26 @@ pub(crate) fn turn_command_code_ids(turn: &BattleTurn) -> Vec<u32> {
     match turn.attack_mode {
         AttackMode::Critical => Vec::new(),
         AttackMode::Advanced => rule_command_code_ids(&turn.advanced_card_strategy.custom_rules),
-        AttackMode::Normal => turn.attack_priority.iter()
+        AttackMode::Normal => turn
+            .attack_priority
+            .iter()
             .filter(|entry| attack_card_requires_command_card_recognition(entry))
             .filter_map(|entry| entry.command_code_id)
             .collect(),
     }
 }
 
-pub(crate) fn command_code_read_warning(ids: &[u32], read: &crate::screen::CommandCardRead) -> Option<String> {
+pub(crate) fn command_code_read_warning(
+    ids: &[u32],
+    read: &crate::screen::CommandCardRead,
+) -> Option<String> {
     if let Some(error) = &read.command_code_error {
         return Some(format!("纹章识别失败：{error}，按纹章行动设置继续"));
     }
-    let missing: Vec<_> = ids.iter().filter(|id| !read.loaded_command_code_ids.contains(id)).collect();
+    let missing: Vec<_> = ids
+        .iter()
+        .filter(|id| !read.loaded_command_code_ids.contains(id))
+        .collect();
     (!missing.is_empty()).then(|| format!("纹章素材不可用 {missing:?}，按纹章行动设置继续"))
 }
 
@@ -666,6 +778,8 @@ pub(crate) fn rect_center(r: &NormRect) -> Point {
 
 mod advanced_runtime;
 mod conditions;
+mod controls;
+pub(super) use controls::TakeoverReturn;
 mod decision;
 use decision::{AttackPreferences, AttackRead, AttackRules};
 mod critical;

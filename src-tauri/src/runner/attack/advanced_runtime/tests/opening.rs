@@ -144,7 +144,7 @@ fn grand_startup_routes_keep_action_order_and_control_only_turns_suppress_ready_
             None,
         )];
         assert_eq!(
-            grand_startup_can_run_before_attack(&scene, &servants),
+            grand_startup_can_run_before_attack(&scene, &servants, GrandClass::Saber),
             matches!(route, Route::Early)
         );
         assert_eq!(
@@ -152,7 +152,8 @@ fn grand_startup_routes_keep_action_order_and_control_only_turns_suppress_ready_
             !waiting
         );
         let change =
-            grand_auto_order_change_action(&hand, &ids, &supports, &servants, GrandClass::Saber);
+            grand_auto_order_change_action(&hand, &ids, &supports, &servants, GrandClass::Saber)
+                .unwrap();
         assert_eq!(change.is_some(), swap);
         let original = io.members.clone();
         let mut battle = BattleState::new();
@@ -316,4 +317,129 @@ fn grand_projects_owned_and_support_identities_from_an_already_changed_lineup() 
     .unwrap();
     // Two Arts cards belong to servant 10. Only the support's card at slot 3 matches.
     assert_eq!(io.picks, ["NP0", "C3", "C0"]);
+}
+
+#[test]
+fn ambiguous_grand_swap_plays_commands_then_starts_on_a_clear_hand() {
+    let mut io = Opening::new();
+    let (party, supports) = io.frontline();
+    let mut scene = opening_scene();
+    scene.grand_auto_order_change = Some(true);
+    let mut main = grand_config(99, "buster", "damage");
+    main.slot_index = 3;
+    let servants = [main];
+    let mut cards: Vec<_> = (0..5)
+        .map(|slot| command_card(slot, None, Some("b"), None))
+        .collect();
+    let mut battle = BattleState::new();
+    assert!(!grand_startup_can_run_before_attack(
+        &scene,
+        &servants,
+        GrandClass::Saber
+    ));
+    assert!(grand_auto_order_change_action(
+        &cards,
+        &party,
+        &supports,
+        &servants,
+        GrandClass::Saber,
+    )
+    .is_err());
+    GrandFollowup {
+        scene: &scene,
+        strategy: &opening_strategy(99),
+        servants: &servants,
+        class: GrandClass::Saber,
+        prefer_crit: false,
+        code_mode: CommandCodeMode::Strict,
+        allow_np: false,
+    }
+    .play_before_start(&mut io, &cards, &party, &supports)
+    .unwrap();
+    assert_eq!(io.picks.len(), 3);
+    assert!(io.picks.iter().all(|pick| pick.starts_with('C')));
+    assert!(io.actions.is_empty());
+    assert!(!battle.grand_progress().started());
+
+    for card in &mut cards[..3] {
+        card.servant_id = Some(10);
+    }
+    let swap =
+        grand_auto_order_change_action(&cards, &party, &supports, &servants, GrandClass::Saber)
+            .unwrap();
+    let startup = GrandStartup::prepare(
+        &scene,
+        battle.grand_progress().controls,
+        &io.members,
+        StartupRoute::AutoOrder(swap.as_ref()),
+        |_, _, _| {},
+    );
+    *battle.grand_progress_mut() = startup.progress;
+    assert!(io.perform_actions(&startup.turn).unwrap());
+    assert_eq!(io.actions, ["auto_grand_order_change", "control1", "turn1"]);
+    assert_eq!(io.frontline().0, [Some(99), Some(10), Some(30)]);
+    assert!(battle.grand_progress().started());
+}
+
+#[test]
+fn partial_grand_hand_preserves_pending_startup_and_control_until_an_empty_hand() {
+    use crate::runner::attack::controls::{ready_hand, Slot};
+    let scene = opening_scene();
+    let mut battle = BattleState::new();
+    let mut io = Opening::new();
+    let (party, supports) = io.frontline();
+    let (cards, nps) = io.read_hand(&party).unwrap().unwrap();
+    let hand = ready_hand(1, &[Slot::Card(0), Slot::Np(2)]);
+    let empty = ready_hand(2, &[]);
+
+    let progress = battle.grand_progress();
+    assert_eq!(
+        grand_preparation(&hand, &scene, progress),
+        GrandPreparation::None
+    );
+    let followup = GrandFollowup {
+        scene: &scene,
+        strategy: &opening_strategy(10),
+        servants: &[grand_config(10, "buster", "damage")],
+        class: GrandClass::Saber,
+        prefer_crit: false,
+        code_mode: CommandCodeMode::Strict,
+        allow_np: progress.started(),
+    };
+    let picks = followup.choose(&cards, &nps, &party, &supports, &mut |_| unreachable!());
+    io.submit(&picks, &cards, &party).unwrap();
+    // The full priority list goes to tap_picks, which skips the actual
+    // selected slots. A ready NP must not run ahead of startup.
+    assert_eq!(io.picks, ["C2", "C3", "C0"]);
+    assert!(io.actions.is_empty());
+    assert!(progress.next_turn(&scene).is_none());
+    assert_eq!(
+        grand_preparation(&empty, &scene, progress),
+        GrandPreparation::Startup
+    );
+
+    let startup = GrandStartup::prepare(
+        &scene,
+        progress.controls,
+        &io.members,
+        StartupRoute::BeforeAttack,
+        |_, _, _| {},
+    );
+    *battle.grand_progress_mut() = startup.progress;
+    assert!(io.perform_actions(&startup.turn).unwrap());
+    assert_eq!(io.actions, ["control1", "turn1"]);
+
+    // If already started, never return to execute the next control on a
+    // partially chosen hand or lose it by incrementing the control count.
+    let progress = battle.grand_progress();
+    assert_eq!(
+        grand_preparation(&hand, &scene, progress),
+        GrandPreparation::None
+    );
+    assert_eq!(
+        grand_preparation(&empty, &scene, progress),
+        GrandPreparation::Control
+    );
+    assert_eq!(progress.controls, 1);
+    assert_eq!(progress.next_turn(&scene).unwrap().0, 2);
 }

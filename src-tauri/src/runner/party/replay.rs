@@ -86,17 +86,64 @@ pub(crate) fn normal_current_party_ids_from(
             is_support: false,
         });
     }
-    let full = normal_current_party_members_from(
-        members,
-        scenes,
-        current_scene_index,
-        current_turn_index,
-        executed_turn_key,
-    );
+    let mut battle = BattleState::new();
+    battle.current_scene_index = current_scene_index;
+    battle.current_turn_index = current_turn_index;
+    battle.executed_turn_key = executed_turn_key;
+    if let Some(turn) = executed_turn_key.and_then(|(s, t)| scenes.get(s)?.turns.get(t)) {
+        battle
+            .applied_actions
+            .extend(turn.preparation_actions.iter().cloned().enumerate());
+    }
+    let full = normal_current_party_members_from(members, scenes, &battle);
     let ids = party_member_ids(&full);
     [ids[0], ids[1], ids[2]]
 }
 
+impl BattleState {
+    pub(in crate::runner) fn record_normal_submission(
+        &mut self,
+        scenes: &[BattleScene],
+        picks: &[Pick],
+        mut np_slots: Option<Vec<usize>>,
+    ) {
+        // Badge order is spatial. Respect observed taps. Preselected NPs
+        // precede them and use configured priority only as a tie-breaker.
+        let key = (self.current_scene_index, self.current_turn_index);
+        let turn = normal_turn_for_current_scene(scenes, key.0, key.1);
+        if let Some(slots) = &mut np_slots {
+            slots.sort_by_key(|&slot| {
+                // Re-entry can clear a selection, so use the last observed tap.
+                if let Some(index) = picks
+                    .iter()
+                    .rposition(|p| matches!(p, Pick::Np { slot: i, .. } if *i as usize == slot))
+                {
+                    return (1, index);
+                }
+                let priority = turn.and_then(|turn| {
+                    turn.attack_priority
+                        .iter()
+                        .position(|c| configured_np_slot(c) == Some(slot))
+                });
+                (0, priority.unwrap_or(usize::MAX))
+            });
+        }
+        let actions = std::mem::take(&mut self.applied_actions);
+        let hand = NormalSubmission {
+            preparation: (self.executed_turn_key == Some(key))
+                .then(|| actions.into_values().collect()),
+            np_slots,
+        };
+        if self.last_screen_scene.is_some() {
+            self.normal_submissions.entry(key).or_insert(hand);
+        } else {
+            // Preserve even a confirmed empty list without writing to wave one.
+            self.pending_takeover.get_or_insert(hand);
+        }
+    }
+}
+
+/// Configuration previews (including MCP) have no submitted hand.
 pub(crate) fn apply_completed_turn_lineup_changes(
     members: &mut [Option<PartyMemberRuntime>; 6],
     original_members: &[Option<PartyMemberRuntime>; 6],
@@ -113,33 +160,79 @@ pub(crate) fn apply_completed_turn_lineup_changes(
     }
 }
 
+fn replay_submitted_turn(
+    members: &mut [Option<PartyMemberRuntime>; 6],
+    turn: Option<&BattleTurn>,
+    hand: &NormalSubmission,
+    np_use_counts: &mut HashMap<PartyMemberRuntime, u32>,
+) {
+    // Bind each delayed effect at cast time, before a swap or NP can
+    // replace its caster. Original party slots also distinguish supports.
+    let mut delayed = Vec::new();
+    for action in hand.preparation.iter().flatten() {
+        if let Some((slot, effect)) =
+            skill_lineup_effect(members, action, ChangeOrderTiming::EndOfTurn)
+        {
+            if let Some(owner) = &members[slot] {
+                delayed.push((owner.slot_index, effect));
+            }
+        }
+        apply_party_member_lineup_change(members, action);
+    }
+    if let Some(slots) = &hand.np_slots {
+        // An earlier NP can remove a later NP's owner.
+        let owners = frontline_party_members(members);
+        for &slot in slots {
+            if owners[slot] == members[slot] {
+                apply_np_slot_lineup_change(members, slot, np_use_counts);
+            }
+        }
+    } else if let Some(turn) = turn.filter(|_| hand.preparation.is_some()) {
+        // A chain without readable slots retains the existing NP fallback.
+        for card in &turn.attack_priority {
+            apply_attack_card_member_lineup_change(members, card, np_use_counts);
+        }
+    }
+    for (owner, effect) in delayed {
+        if let Some(slot) = members[..3]
+            .iter()
+            .position(|m| m.as_ref().is_some_and(|m| m.slot_index == owner))
+        {
+            apply_member_change_order_effect(members, slot, effect);
+        }
+    }
+}
+
 pub(crate) fn normal_current_party_members_from(
     mut members: [Option<PartyMemberRuntime>; 6],
     scenes: &[BattleScene],
-    current_scene_index: usize,
-    current_turn_index: usize,
-    executed_turn_key: Option<(usize, usize)>,
+    battle: &BattleState,
 ) -> [Option<PartyMemberRuntime>; 6] {
     let original_members = members.clone();
     let mut np_use_counts: HashMap<PartyMemberRuntime, u32> = HashMap::new();
-    for (scene_index, scene) in scenes.iter().enumerate() {
-        if scene_index > current_scene_index {
-            break;
-        }
-        for (turn_index, turn) in scene.turns.iter().enumerate() {
-            let before_current_scene = scene_index < current_scene_index;
-            let before_current_turn =
-                scene_index == current_scene_index && turn_index < current_turn_index;
-            let is_current_turn =
-                scene_index == current_scene_index && turn_index == current_turn_index;
-            let prep_has_executed = before_current_scene
-                || before_current_turn
-                || executed_turn_key == Some((scene_index, turn_index));
-            if !prep_has_executed && !is_current_turn {
-                continue;
-            }
-
-            if prep_has_executed {
+    for (scene_index, scene) in scenes
+        .iter()
+        .enumerate()
+        .take(battle.current_scene_index + 1)
+    {
+        // Clear a wave early or reuse its last attack past the configured
+        // turns: only the observed turns completed, and prep never repeats.
+        let current = scene_index == battle.current_scene_index;
+        let completed = if current {
+            battle.current_turn_index
+        } else {
+            battle
+                .normal_submissions
+                .range((scene_index, 0)..=(scene_index, usize::MAX))
+                .next_back()
+                .map_or(scene.turns.len(), |(&(_, last), _)| last + 1)
+        };
+        for turn_index in 0..completed {
+            let turn = scene.turns.get(turn_index);
+            if let Some(hand) = battle.normal_submissions.get(&(scene_index, turn_index)) {
+                replay_submitted_turn(&mut members, turn, hand, &mut np_use_counts);
+            } else if let Some(turn) = turn {
+                // Only infer actions from the plan for unobserved earlier turns.
                 for action in turn_preparation_actions(turn) {
                     if let Some(resolved) =
                         resolve_available_member_action(&members, &original_members, action)
@@ -147,9 +240,6 @@ pub(crate) fn normal_current_party_members_from(
                         apply_party_member_lineup_change(&mut members, &resolved);
                     }
                 }
-            }
-
-            if before_current_scene || before_current_turn {
                 apply_completed_turn_lineup_changes(
                     &mut members,
                     &original_members,
@@ -158,8 +248,10 @@ pub(crate) fn normal_current_party_members_from(
                 );
             }
         }
-        if scene_index == current_scene_index {
-            break;
+        if current && battle.executed_turn_key == Some((scene_index, completed)) {
+            for action in battle.applied_actions.values() {
+                apply_party_member_lineup_change(&mut members, action);
+            }
         }
     }
     members

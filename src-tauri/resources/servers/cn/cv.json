@@ -381,6 +381,17 @@
       "variants": {
         "main": {
           "elements": {
+            "target_picker_title": {
+              "template": "battle/text_target_picker",
+              "templateReferenceWidth": 1920,
+              "region": {
+                "x": 0.35,
+                "y": 0.214,
+                "w": 0.30,
+                "h": 0.111
+              },
+              "threshold": 0.8
+            },
             "battle_action_menu": {
               "template": "battle/battle_action_menu",
               "region": {
@@ -552,35 +563,6 @@
       }
     },
     "Attack": {
-      "detect": {
-        "templateOptions": [
-          {
-            "template": "battle/button_battle_speed_2",
-            "region": {
-              "x": 0.862,
-              "y": 0.056,
-              "w": 0.05,
-              "h": 0.06
-            },
-            "threshold": 0.8,
-            "templateScale": 1.86,
-            "masked": true
-          },
-          {
-            "template": "battle/button_battle_speed_1",
-            "region": {
-              "x": 0.873,
-              "y": 0.056,
-              "w": 0.026,
-              "h": 0.06
-            },
-            "threshold": 0.8,
-            "templateScale": 1.82,
-            "masked": true
-          }
-        ],
-        "priority": 10
-      },
       "variants": {
         "main": {
           "elements": {

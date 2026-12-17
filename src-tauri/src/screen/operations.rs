@@ -60,43 +60,6 @@ impl SidecarClient {
         region: NormRect,
         threshold: f64,
     ) -> Result<Option<Point>, CvError> {
-        self.find_element_with_optional_reference_width(
-            image_path,
-            template_key,
-            region,
-            threshold,
-            None,
-        )
-    }
-
-    /// Search for a template extracted from a frame with a known reference
-    /// width. This keeps newer 1080p captures from being scaled as if they
-    /// came from the default 2560px template set.
-    pub fn find_element_with_reference_width(
-        &mut self,
-        image_path: Option<&Path>,
-        template_key: &str,
-        region: NormRect,
-        threshold: f64,
-        template_reference_width: f64,
-    ) -> Result<Option<Point>, CvError> {
-        self.find_element_with_optional_reference_width(
-            image_path,
-            template_key,
-            region,
-            threshold,
-            Some(template_reference_width),
-        )
-    }
-
-    fn find_element_with_optional_reference_width(
-        &mut self,
-        image_path: Option<&Path>,
-        template_key: &str,
-        region: NormRect,
-        threshold: f64,
-        template_reference_width: Option<f64>,
-    ) -> Result<Option<Point>, CvError> {
         let mut req = request(
             SidecarCommand::FindElement,
             serde_json::json!({
@@ -110,53 +73,12 @@ impl SidecarClient {
                 "threshold": threshold,
             }),
         )?;
-        if let Some(reference_width) = template_reference_width {
-            req["templateReferenceWidth"] = serde_json::json!(reference_width);
-        }
         Self::add_image_path(&mut req, image_path);
         let resp = self.send_recv(&req)?;
         // Sidecar surfaces hard errors through a stable errorCode with
         // details in the ``error`` field. Treat those as Err so callers don't
         // silently degrade to "not found" — historically this masked a
         // missing-template bug for hours during the support-select work.
-        if let Some(err) = resp.get("error").and_then(|v| v.as_str()) {
-            return Err(format!("find_element({template_key}): {err}").into());
-        }
-        if resp["found"].as_bool().unwrap_or(false) {
-            let x = resp["x"].as_f64().unwrap_or(0.0);
-            let y = resp["y"].as_f64().unwrap_or(0.0);
-            Ok(Some(Point::new(x, y)))
-        } else {
-            Ok(None)
-        }
-    }
-
-    /// Search for an AP recovery item icon, but only accept it when the
-    /// surrounding row is enabled. Depleted rows keep the item icon visible
-    /// under a dark overlay, so plain template matching is not enough.
-    pub fn find_enabled_ap_recovery_item(
-        &mut self,
-        image_path: Option<&Path>,
-        template_key: &str,
-        region: NormRect,
-        threshold: f64,
-    ) -> Result<Option<Point>, CvError> {
-        let mut req = request(
-            SidecarCommand::FindElement,
-            serde_json::json!({
-                "templateKey": template_key,
-                "region": {
-                    "x": region.x,
-                    "y": region.y,
-                    "w": region.w,
-                    "h": region.h,
-                },
-                "threshold": threshold,
-                "requireApRecoveryEnabled": true,
-            }),
-        )?;
-        Self::add_image_path(&mut req, image_path);
-        let resp = self.send_recv(&req)?;
         if let Some(err) = resp.get("error").and_then(|v| v.as_str()) {
             return Err(format!("find_element({template_key}): {err}").into());
         }
@@ -290,36 +212,6 @@ impl SidecarClient {
             .ok_or_else(|| "read_region_luma response missing meanLuma".to_string())?)
     }
 
-    /// Check the bright selection marker above one in-battle Order Change slot.
-    /// The sidecar samples all marker points from one frame without template
-    /// matching, so a successful probe means it is safe to leave the slot alone.
-    pub fn probe_order_change_selection(
-        &mut self,
-        image_path: Option<&Path>,
-        slot_x: f64,
-        slot_y: f64,
-        server: crate::Server,
-    ) -> Result<OrderChangeSelectionProbe, CvError> {
-        let mut req = request(
-            SidecarCommand::ProbeOrderChangeSelection,
-            serde_json::json!({
-                "slotX": slot_x,
-                "slotY": slot_y,
-                "server": server.to_string(),
-            }),
-        )?;
-        Self::add_image_path(&mut req, image_path);
-        let resp = self.send_recv(&req)?;
-        if let Some(err) = resp.get("error").and_then(|value| value.as_str()) {
-            return Err(CvError::Other(err.to_string()));
-        }
-        if !resp["ok"].as_bool().unwrap_or(false) {
-            return Err("probe_order_change_selection failed".into());
-        }
-        Ok(serde_json::from_value(resp)
-            .map_err(|err| format!("invalid order-change selection probe: {err}"))?)
-    }
-
     /// Return mean grayscale luma and HSV saturation/value for a normalized region.
     #[allow(dead_code)] // Retained as a generic sidecar primitive for other automation flows.
     pub fn read_region_color(
@@ -362,58 +254,15 @@ impl SidecarClient {
         })
     }
 
-    /// Match a skill-use dialog and return the confirm button luma.
-    pub fn probe_skill_use_dialog(
+    pub(crate) fn probe_skill_frame(
         &mut self,
-        image_path: Option<&Path>,
-        template_key: &str,
-        dialog_region: NormRect,
-        dialog_threshold: f64,
-        confirm_region: NormRect,
-    ) -> Result<SkillUseDialogProbe, CvError> {
-        let mut req = request(
-            SidecarCommand::ProbeSkillUseDialog,
-            serde_json::json!({
-                "templateKey": template_key,
-                "dialogRegion": {
-                    "x": dialog_region.x,
-                    "y": dialog_region.y,
-                    "w": dialog_region.w,
-                    "h": dialog_region.h,
-                },
-                "dialogThreshold": dialog_threshold,
-                "confirmRegion": {
-                    "x": confirm_region.x,
-                    "y": confirm_region.y,
-                    "w": confirm_region.w,
-                    "h": confirm_region.h,
-                },
-            }),
-        )?;
-        Self::add_image_path(&mut req, image_path);
-        let resp = self.send_recv(&req)?;
-        let found = resp["found"].as_bool().unwrap_or(false);
-        let score = resp["score"].as_f64().unwrap_or(0.0);
-        let mean_luma = resp["meanLuma"].as_f64().unwrap_or(0.0);
-        let region = resp.get("region").and_then(|r| {
-            Some(NormRect {
-                x: r.get("x")?.as_f64()?,
-                y: r.get("y")?.as_f64()?,
-                w: r.get("w")?.as_f64()?,
-                h: r.get("h")?.as_f64()?,
-            })
-        });
-        let error = resp
-            .get("error")
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
-        Ok(SkillUseDialogProbe {
-            found,
-            score,
-            mean_luma,
-            region,
-            error,
-        })
+        fields: serde_json::Value,
+    ) -> Result<SkillFrame, CvError> {
+        let response = self.send_recv(&request(SidecarCommand::ProbeSkillFrame, fields)?)?;
+        if let Some(error) = response["error"].as_str() {
+            return Err(error.into());
+        }
+        serde_json::from_value(response).map_err(|e| format!("invalid skill frame: {e}").into())
     }
 
     /// Run OCR inside the given normalized region and return raw
@@ -472,6 +321,7 @@ impl SidecarClient {
 }
 
 mod battle;
+pub(crate) use battle::{AttackBadge, AttackObservation, AttackSlotKind};
 mod enhancement;
 mod interlude;
 mod rank_up_quest;

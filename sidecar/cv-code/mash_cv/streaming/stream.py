@@ -276,6 +276,11 @@ class ScrcpyStream:
             self._decoded_at_ms = int(time.time() * 1000)
             self._frame_changed.notify_all()
 
+    def frame_cursor(self):
+        """Mark the last decoded frame before input without copying its pixels."""
+        with self._latest_lock:
+            return {"streamId": self._stream_id, "frameId": self._frame_id}
+
     def get_latest_snapshot(self):
         """Pixels and identity are read together under the frame lock."""
         with self._latest_lock:

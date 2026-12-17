@@ -2,10 +2,11 @@ from typing import Optional
 
 import numpy as np
 
+from mash_cv.battle.presentation import has_return_button_edge
 from mash_cv.core.config import ScreenConfig
 from mash_cv.core.diagnostics import begin_candidate
-from mash_cv.core.geometry import DEFAULT_REGION
-from mash_cv.core.templates import TemplateStore
+from mash_cv.core.geometry import DEFAULT_REGION, _crop_template
+from mash_cv.core.templates import TemplateLoadError, TemplateStore
 
 
 def _detect_screen(
@@ -29,9 +30,7 @@ def _detect_screen(
         template_options = det.get("templateOptions")
         if isinstance(template_options, list) and template_options:
             screen_score = 0.0
-            # Options are intentionally ordered. The battle-speed detector,
-            # for example, must accept the double-arrow template before the
-            # single arrow that is also present inside it.
+            # Options are ordered. The first passing match supplies the score.
             for option in template_options:
                 if not isinstance(option, dict) or not option.get("template"):
                     continue
@@ -103,7 +102,13 @@ def _detect_screen(
                 keys = [str(det["template"])]
             screen_score = 0.0
             for key in keys:
-                tmpl = store.get_template(key)
+                try:
+                    tmpl = _crop_template(store.get_template(key), det.get("templateCrop"))
+                except TemplateLoadError:
+                    # Only the return arrow has an independent visual check.
+                    if key != "shared/battle/attack_return":
+                        raise
+                    continue
                 result = store.match_template_region(
                     img,
                     tmpl,
@@ -116,6 +121,9 @@ def _detect_screen(
                     score = float(result.get("score", 0.0))
                     if score > screen_score:
                         screen_score = score
+            if (not screen_score and det.get("template") == "shared/battle/attack_return"
+                    and has_return_button_edge(img)):
+                screen_score = threshold
         priority = int(det.get("priority", 0))
         if screen_score > 0.0 and (
             priority > best_priority or (priority == best_priority and screen_score > best_score)

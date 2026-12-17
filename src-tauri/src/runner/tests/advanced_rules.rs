@@ -145,7 +145,11 @@ fn grand_startup_skips_precheck_without_conditions_or_backline_swap() {
     let scene = empty_advanced_scene();
     let front_main = grand_config_at(1, 10, "buster", "damage");
 
-    assert!(grand_startup_can_run_before_attack(&scene, &[front_main]));
+    assert!(grand_startup_can_run_before_attack(
+        &scene,
+        &[front_main],
+        GrandClass::Saber
+    ));
 }
 
 #[test]
@@ -154,7 +158,11 @@ fn grand_startup_keeps_attack_precheck_for_backline_auto_order_change() {
     scene.grand_auto_order_change = Some(true);
     let back_main = grand_config_at(4, 10, "buster", "damage");
 
-    assert!(!grand_startup_can_run_before_attack(&scene, &[back_main]));
+    assert!(!grand_startup_can_run_before_attack(
+        &scene,
+        &[back_main],
+        GrandClass::Saber
+    ));
 }
 
 #[test]
@@ -171,7 +179,11 @@ fn grand_startup_keeps_attack_precheck_for_command_card_conditions() {
     }];
     let front_main = grand_config_at(1, 10, "buster", "damage");
 
-    assert!(!grand_startup_can_run_before_attack(&scene, &[front_main]));
+    assert!(!grand_startup_can_run_before_attack(
+        &scene,
+        &[front_main],
+        GrandClass::Saber
+    ));
 }
 
 #[test]

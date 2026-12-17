@@ -410,7 +410,7 @@ def _read_battle_scene_digit(
             f"现有={_format_optional_scene(legacy_value)}，"
             f"模型={_format_optional_scene(model_value)}"
         )
-        result: dict = {"scene": None, "total": None, "error": message}
+        result: dict = {"scene": None, "total": None, "error": message, "errorCode": "shadow_mismatch"}
     else:
         selected = choice.value
         result = {
@@ -452,6 +452,7 @@ def _read_battle_scene(
         result = {
             "scene": None,
             "total": None,
+            "errorCode": "shadow_mismatch",
             "error": (
                 "CNN-CTC 影子模式不一致：战斗场次 "
                 f"现有={_format_optional_scene(baseline_value)}，"
