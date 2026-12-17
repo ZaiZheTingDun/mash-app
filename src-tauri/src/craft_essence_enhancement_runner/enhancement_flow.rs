@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl CraftEssenceEnhancementRunner {
+impl CraftEssenceEnhancementRunner<'_> {
     #[cfg(any())]
     pub(super) fn handle_selected_main(&mut self, template_ready: bool) -> AutomationResult<bool> {
         let ready = if template_ready {

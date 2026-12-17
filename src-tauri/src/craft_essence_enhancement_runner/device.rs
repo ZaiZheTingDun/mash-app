@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl CraftEssenceEnhancementRunner {
+impl CraftEssenceEnhancementRunner<'_> {
     pub(super) fn detect_screen(&mut self) -> AutomationResult<Screen> {
         let mut snapshot = ProbeSnapshot::default();
         for probe in PROBES {

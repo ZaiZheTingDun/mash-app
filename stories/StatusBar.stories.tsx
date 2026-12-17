@@ -3,6 +3,7 @@ import { Box } from "@radix-ui/themes";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { StatusBar } from "../src/features/status/StatusBar";
+import { UpdateRestartDialog } from "../src/features/settings/UpdateRestartDialog";
 import { useWindowTasks, WindowTasks } from "../src/features/status/useWindowTasks";
 import { EMPTY_AP_RECOVERY_USAGE, isBattleRunActive } from "../src/types/battleRunStatus";
 
@@ -22,12 +23,18 @@ const meta = {
   parameters: { controls: { include: ["updateProgressText"] } },
   render: function Preview(args, { globals }) {
     const tasks = useWindowTasks();
+    const showRestart = args?.onShowUpdateRestart;
+    const [restartOpen, setRestartOpen] = useState(false);
     const [panel, setPanel] = useState<"log" | "run" | "update" | null>(null);
     return (
       <WindowTasks.Provider value={{ ...tasks, busy: isBattleRunActive(args?.battleRunStatus ?? null) }}>
         <Box position="fixed" left="0" right="0" bottom="0">
           <StatusBar
             {...args}
+            onShowUpdateRestart={showRestart && (() => {
+              showRestart();
+              setRestartOpen(true);
+            })}
             theme={globals.appearance === "dark" ? "dark" : "light"}
             operationLogOpen={panel === "log"}
             onOperationLogOpenChange={open => setPanel(open ? "log" : null)}
@@ -36,6 +43,9 @@ const meta = {
             updateLogOpen={panel === "update"}
             onUpdateLogOpenChange={open => setPanel(open ? "update" : null)}
           />
+          {showRestart && (
+            <UpdateRestartDialog version="0.38.0" open={restartOpen} onOpenChange={setRestartOpen} />
+          )}
         </Box>
       </WindowTasks.Provider>
     );
@@ -84,4 +94,8 @@ export const Running: Story = {
 export const Installing: Story = {
   name: "更新安装进度",
   args: { availableUpdate, updateInstalling: true, updateProgressText: "下载完成，准备安装" },
+};
+export const RestartPending: Story = {
+  name: "更新后重启",
+  args: { onShowUpdateRestart: fn() },
 };

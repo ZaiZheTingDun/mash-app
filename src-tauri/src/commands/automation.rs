@@ -6,7 +6,6 @@
 //! keeps that orchestration out of the Tauri builder module while preserving the
 //! existing command names and event payloads.
 
-use crate::adb;
 use crate::battle_statistics::BattleRunRecorder;
 use crate::commands::catalog::load_enhancement_target;
 use crate::commands::debug;
@@ -16,10 +15,9 @@ use crate::commands::projects::{
 };
 use crate::commands::rank_up_quest::{resolve_rank_up_quest_workflow, RankUpQuestCaptureState};
 use crate::commands::runtime::{
-    resolve_ce_assets_dir, resolve_mystic_code_assets_dir, resolve_scrcpy_jar,
-    resolve_servant_assets_dir,
+    resolve_ce_assets_dir, resolve_mystic_code_assets_dir, resolve_servant_assets_dir,
 };
-use crate::commands::settings::{AdbDeviceSettings, DebugSettings, RecognitionSettings};
+use crate::commands::settings::{DebugSettings, RecognitionSettings};
 use crate::craft_essence_enhancement_runner::{
     lifecycle_transition as ce_lifecycle_transition, server_supported as ce_server_supported,
     CraftEssenceEnhancementAutomationEvent, CraftEssenceEnhancementMode,
@@ -41,7 +39,7 @@ use crate::friend_point_summon_runner::{
     EVENT_NAME as FRIEND_POINT_SUMMON_EVENT_NAME,
 };
 use crate::models::ProjectRecognitionSettings;
-use crate::operation_log::{self, DebugSource};
+
 use crate::runner::{
     build_team_check_targets, grand_strategy, AutomationEvent, BattlePlan, BattleResources,
     BattleRunHandle, InterludeWorkflowConfig, LogLevel, RankUpQuestStartRequest,
@@ -79,46 +77,6 @@ fn take_or_spawn_sidecar(
     spawn_configured_sidecar(app, server)
 }
 
-fn input_size_for_taps(adb_size: Option<(u32, u32)>, stream_size: (u32, u32)) -> (u32, u32) {
-    let Some((adb_w, adb_h)) = adb_size else {
-        return stream_size;
-    };
-    let (stream_w, stream_h) = stream_size;
-    let adb_landscape = adb_w >= adb_h;
-    let stream_landscape = stream_w >= stream_h;
-    if adb_landscape == stream_landscape {
-        (adb_w, adb_h)
-    } else {
-        (adb_h, adb_w)
-    }
-}
-
-fn stream_mapping_debug_message(
-    scope: &str,
-    input_size: (u32, u32),
-    stream_size: (u32, u32),
-) -> Option<String> {
-    (input_size != stream_size).then(|| {
-        format!(
-            "[{scope}] using adb input size {}x{} with stream frame {}x{}",
-            input_size.0, input_size.1, stream_size.0, stream_size.1
-        )
-    })
-}
-
-fn emit_stream_mapping_debug(
-    app: &crate::ProfileApp,
-    scope: &str,
-    input_size: (u32, u32),
-    stream_size: (u32, u32),
-) {
-    let Some(message) = stream_mapping_debug_message(scope, input_size, stream_size) else {
-        return;
-    };
-    eprintln!("{message}");
-    operation_log::emit_debug(app, DebugSource::App, message);
-}
-
 fn mystic_code_item_templates(assets_dir: &Path, id: u32) -> Vec<PathBuf> {
     let code_dir = assets_dir.join(id.to_string());
     ["item-female.png", "item-male.png"]
@@ -126,17 +84,6 @@ fn mystic_code_item_templates(assets_dir: &Path, id: u32) -> Vec<PathBuf> {
         .map(|name| code_dir.join(name))
         .filter(|path| path.is_file())
         .collect()
-}
-
-const ADB_RESET_USER_MESSAGE: &str =
-    "ADB 设备离线，请点击状态栏的游戏连接按钮，并选择「重置 ADB」后重试。";
-
-fn scrcpy_stream_start_user_message(error: &str) -> Option<&'static str> {
-    if error.contains("device offline") || error.contains("failed to get feature set") {
-        Some(ADB_RESET_USER_MESSAGE)
-    } else {
-        None
-    }
 }
 
 fn emit_automation_status(
@@ -388,12 +335,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             account_settings,
         )?
     };
-    let selected_adb_serial = app
-        .state::<Mutex<AdbDeviceSettings>>()
-        .lock()
-        .unwrap()
-        .selected_adb_serial
-        .clone();
+    let device_target = crate::device::DeviceTarget::current(&app)?;
     let advanced_mode = project.advanced_mode;
     let server = *app.state::<Mutex<Server>>().lock().unwrap();
     let debug_settings = *app.state::<Mutex<DebugSettings>>().lock().unwrap();
@@ -466,7 +408,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         let Some(session) = prepare_automation_session(
             &app,
             server,
-            selected_adb_serial,
+            device_target,
             &automation_lease,
             &debug::DebugSidecar(debug_sidecar.clone()),
             &run.cancel,
@@ -495,8 +437,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
                     )
                     .map_err(|error| format!("配置序列识别调试模式失败: {error}"))
             },
-        )
-        else {
+        ) else {
             return;
         };
         let plan = BattlePlan {
@@ -516,7 +457,13 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             mystic_code_name,
         };
         let runner = Runner::new(
-            session, plan, resources, app, run, debug_sidecar, run_recorder,
+            session,
+            plan,
+            resources,
+            app,
+            run,
+            debug_sidecar,
+            run_recorder,
         );
         runner.run();
     });
@@ -691,7 +638,12 @@ mod tests {
                 assert_eq!(config.support_mlb_icon_threshold, 0.78);
                 assert_eq!(config.support_bond_icon_threshold, bond);
             }
-            assert_eq!(load_recognition_settings(root).unwrap().support_ce_threshold, art);
+            assert_eq!(
+                load_recognition_settings(root)
+                    .unwrap()
+                    .support_ce_threshold,
+                art
+            );
         }
     }
 
@@ -718,59 +670,6 @@ mod tests {
             mystic_code_item_templates(assets.path(), 10),
             vec![female, male]
         );
-    }
-
-    #[test]
-    fn input_size_for_taps_uses_stream_when_adb_size_missing() {
-        assert_eq!(input_size_for_taps(None, (1920, 1080)), (1920, 1080));
-    }
-
-    #[test]
-    fn input_size_for_taps_prefers_adb_size_with_matching_orientation() {
-        assert_eq!(
-            input_size_for_taps(Some((2560, 1440)), (1920, 1080)),
-            (2560, 1440)
-        );
-    }
-
-    #[test]
-    fn input_size_for_taps_swaps_adb_size_to_match_stream_orientation() {
-        let (w, h) = input_size_for_taps(Some((900, 1600)), (1600, 896));
-        assert_eq!(
-            crate::screen::Point::new(0.5, 0.5).to_physical(w, h),
-            (800, 450)
-        );
-        assert_eq!(
-            input_size_for_taps(Some((1080, 1920)), (1920, 1080)),
-            (1920, 1080)
-        );
-    }
-
-    #[test]
-    fn stream_mapping_debug_message_reports_mismatched_dimensions() {
-        assert_eq!(
-            stream_mapping_debug_message("runner", (2560, 1440), (1920, 1080)),
-            Some("[runner] using adb input size 2560x1440 with stream frame 1920x1080".to_string())
-        );
-        assert_eq!(
-            stream_mapping_debug_message("runner", (1920, 1080), (1920, 1080)),
-            None
-        );
-    }
-
-    #[test]
-    fn scrcpy_stream_start_user_message_recommends_adb_reset_for_offline_device() {
-        let error = concat!(
-            "start_stream failed: failed to start stream: adb -s 127.0.0.1:5555 push ",
-            "/tmp/scrcpy-server.jar /data/local/tmp/scrcpy-server.jar failed (1): ",
-            "adb: error: failed to get feature set: device offline"
-        );
-
-        assert_eq!(
-            scrcpy_stream_start_user_message(error),
-            Some(ADB_RESET_USER_MESSAGE)
-        );
-        assert_eq!(scrcpy_stream_start_user_message("decoder stopped"), None);
     }
 
     #[test]

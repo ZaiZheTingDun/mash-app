@@ -1,3 +1,4 @@
+import { generalConnection, nativeConnection } from "../src/test/deviceConnection";
 import type { Profile } from "../src/types/profile";
 import type { EmulatorMode, EmulatorOptions } from "../src/types/emulator";
 import { createServantPickerMock } from "../src/servantPickerDevMock";
@@ -78,12 +79,17 @@ const defaultEmulator: EmulatorOptions = {
 };
 let emulator = defaultEmulator;
 
+let connection = generalConnection;
+export function previewNative() {
+  connection = nativeConnection;
+}
 let showDiagnostic = false;
 export function previewDiagnostic() {
   showDiagnostic = true;
 }
 
 export function resetPreviewSettings() {
+  connection = generalConnection;
   showDiagnostic = false;
   emulator = defaultEmulator;
   recognition = DEFAULT_RECOGNITION_SETTINGS;
@@ -91,6 +97,7 @@ export function resetPreviewSettings() {
 }
 
 interface PreviewArgs {
+  backend?: string;
   value?: unknown;
   action?: unknown;
   servantId?: number;
@@ -161,6 +168,7 @@ export async function invoke(command: string, args?: PreviewArgs) {
     case "set_skill_editor_layout":
       return args?.value;
     case "open_bond_level_up_screenshot_folder":
+    case "restart_after_update":
       return null;
     case "current_profile":
       return profile;
@@ -177,7 +185,13 @@ export async function invoke(command: string, args?: PreviewArgs) {
       return { status: "idle" };
     case "get_craft_essence_enhancement_automation_status":
       return { status: "idle", mode: "qpEfficient" };
-    case "check_adb":
+    case "get_device_connection":
+      return connection;
+    case "set_device_backend":
+      connection = { ...(args?.backend === "mumu" ? nativeConnection : generalConnection), revision: connection.revision + 1 };
+      return connection;
+    case "check_device":
+      if (connection.backend === "mumu") return { connected: true, deviceName: "MuMu #0" };
       return { connected: false, deviceName: null };
     case "supports_emulator_selection":
       return false;
@@ -207,14 +221,16 @@ export async function invoke(command: string, args?: PreviewArgs) {
       return "Storybook 预览（模拟导出）/diagnostic-sample.zip";
     case "delete_recognition_diagnostic":
     case "clear_recognition_diagnostics":
-      showDiagnostic = false;
+      connection = generalConnection;
+  showDiagnostic = false;
       return null;
     case "list_recognition_diagnostics":
       return showDiagnostic ? [{
         id: "sample", createdAtMs: new Date(2026, 10, 4, 17, 26).getTime(),
         reason: "未能识别当前战斗画面", imagePaths: [], missing: ["现场截图"], userDescription: "",
       }] : [];
-    case "refresh_adb_devices_with_previews":
+    case "refresh_devices":
+      if (connection.backend === "mumu") return [{ serial: "0", description: "MuMu · 运行中", selected: true, previewPath: "" }];
       return [];
     case "get_command_codes":
       return catalog;

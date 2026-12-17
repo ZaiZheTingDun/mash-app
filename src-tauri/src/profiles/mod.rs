@@ -71,6 +71,7 @@ pub(crate) fn initial_profile_name(root: &Path) -> &'static str {
         "projects",
         "server_settings.json",
         "adb_settings.json",
+        "device_connection.json",
         "packet-capture",
     ]
     .iter()
@@ -152,8 +153,15 @@ impl Profiles {
 
     pub(crate) fn storage_roots(&self) -> Result<Vec<(Uuid, PathBuf)>, String> {
         let list = self.read()?;
-        Ok(list.profiles.into_iter()
-            .map(|profile| (profile.id, self.data_path(profile.id, list.legacy_profile_id)))
+        Ok(list
+            .profiles
+            .into_iter()
+            .map(|profile| {
+                (
+                    profile.id,
+                    self.data_path(profile.id, list.legacy_profile_id),
+                )
+            })
             .collect())
     }
 

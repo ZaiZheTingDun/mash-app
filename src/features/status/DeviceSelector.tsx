@@ -1,3 +1,5 @@
+import { BackendPicker } from "./BackendPicker";
+import { useDeviceConnection } from "./useDeviceConnection";
 import { Dialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Button, Flex, Popover, Spinner, Text, TextField } from "@radix-ui/themes";
@@ -7,12 +9,12 @@ import { convertFileSrc, invoke, listen } from "../../tauri";
 import { DeviceDialogHeader } from "./DeviceDialogHeader";
 import { EmulatorSelector } from "./EmulatorSelector";
 
-interface AdbStatus {
+interface DeviceStatus {
   connected: boolean;
   deviceName: string | null;
 }
 
-interface AdbDevicePreview {
+interface DevicePreview {
   serial: string;
   description: string;
   previewPath: string;
@@ -37,7 +39,11 @@ interface DeviceSelectorProps {
 export function DeviceSelector({
   runnerRunning, onOperationLogOpenChange, onLogEntry,
 }: DeviceSelectorProps) {
-  const [status, setStatus] = useState<AdbStatus>({ connected: false, deviceName: null });
+  const { connection, receive, error } = useDeviceConnection();
+  const native = connection?.backend === "mumu";
+  const capabilities = connection?.capabilities;
+  const [pollError, setPollError] = useState<string | null>(null);
+  const [status, setStatus] = useState<DeviceStatus>({ connected: false, deviceName: null });
   const [checking, setChecking] = useState(false);
   const [resettingAdb, setResettingAdb] = useState(false);
   const [deviceDialogOpen, setDeviceDialogOpen] = useState(false);
@@ -45,7 +51,7 @@ export function DeviceSelector({
   const [emulatorSupported, setEmulatorSupported] = useState(false);
   const [deviceScanState, setDeviceScanState] = useState<"idle" | "loading" | "ready" | "empty" | "error">("idle");
   const [deviceScanError, setDeviceScanError] = useState<string | null>(null);
-  const [devicePreviews, setDevicePreviews] = useState<AdbDevicePreview[]>([]);
+  const [devicePreviews, setDevicePreviews] = useState<DevicePreview[]>([]);
   const [selectingSerial, setSelectingSerial] = useState<string | null>(null);
   const [manualDeviceOpen, setManualDeviceOpen] = useState(false);
   const [manualHost, setManualHost] = useState("127.0.0.1");
@@ -53,31 +59,36 @@ export function DeviceSelector({
   const [manualDeviceBusy, setManualDeviceBusy] = useState(false);
   const [manualDeviceError, setManualDeviceError] = useState<string | null>(null);
   const manualDeviceDismissedRef = useRef(false);
-  const adbPollRef = useRef<Promise<void> | null>(null);
-  const adbStatusRevisionRef = useRef(0);
+  const devicePollRef = useRef<Promise<void> | null>(null);
+  const statusRevisionRef = useRef(0);
 
-  const pollAdb = useCallback(() => {
-    if (adbPollRef.current) return adbPollRef.current;
-    const revision = adbStatusRevisionRef.current;
-    const request = invoke<AdbStatus | null>("check_adb")
+  const pollDevice = useCallback(() => {
+    if (devicePollRef.current) return devicePollRef.current;
+    const revision = statusRevisionRef.current;
+    const request = invoke<DeviceStatus | null>("check_device")
       .then((nextStatus) => {
-        if (nextStatus && revision === adbStatusRevisionRef.current) setStatus(nextStatus);
+        if (revision === statusRevisionRef.current) setPollError(null);
+        if (nextStatus && revision === statusRevisionRef.current) setStatus(nextStatus);
       })
-      .catch(() => {
-        if (revision === adbStatusRevisionRef.current) {
+      .catch((cause) => {
+        if (revision === statusRevisionRef.current) {
+          setPollError(String(cause));
           setStatus({ connected: false, deviceName: null });
         }
       })
-      .finally(() => { adbPollRef.current = null; });
-    adbPollRef.current = request;
+      .finally(() => { if (devicePollRef.current === request) devicePollRef.current = null; });
+    devicePollRef.current = request;
     return request;
   }, []);
 
   useEffect(() => {
-    pollAdb();
-    const id = setInterval(pollAdb, POLL_INTERVAL_MS);
+    if (!connection) return;
+    statusRevisionRef.current += 1;
+    devicePollRef.current = null;
+    void pollDevice();
+    const id = setInterval(pollDevice, POLL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [pollAdb]);
+  }, [connection, pollDevice]);
 
   useEffect(() => {
     const unlisten = listen<string>("adb-reset-status", (event) => {
@@ -90,21 +101,22 @@ export function DeviceSelector({
 
   const handleConnect = useCallback(() => {
     setChecking(true);
-    pollAdb()
+    pollDevice()
       .finally(() => setChecking(false));
-  }, [pollAdb]);
+  }, [pollDevice]);
 
   const refreshDevicePreviews = useCallback(() => {
+    if (!connection) return;
     setDeviceScanState("loading");
     setDeviceScanError(null);
     setDevicePreviews([]);
-    invoke<AdbDevicePreview[]>("refresh_adb_devices_with_previews")
+    invoke<DevicePreview[]>("refresh_devices", { expectedRevision: connection.revision })
       .then((devices) => {
         setDevicePreviews(devices);
         setDeviceScanState(devices.length > 0 ? "ready" : "empty");
         const selected = devices.find((device) => device.selected);
-        if (selected) {
-          adbStatusRevisionRef.current += 1;
+        if (selected && !native) {
+          statusRevisionRef.current += 1;
           setStatus({ connected: true, deviceName: selected.serial });
         }
       })
@@ -112,13 +124,14 @@ export function DeviceSelector({
         setDeviceScanError(String(err));
         setDeviceScanState("error");
       });
-  }, []);
+  }, [connection, native]);
 
   const handleSelectDevice = useCallback((serial: string) => {
+    if (!connection) return;
     setSelectingSerial(serial);
-    invoke<AdbStatus>("select_adb_device", { serial })
+    invoke<DeviceStatus>("select_device", { serial, expectedRevision: connection.revision })
       .then((nextStatus) => {
-        adbStatusRevisionRef.current += 1;
+        statusRevisionRef.current += 1;
         setStatus(nextStatus);
         setDeviceDialogOpen(false);
       })
@@ -127,7 +140,7 @@ export function DeviceSelector({
         setDeviceScanState("error");
       })
       .finally(() => setSelectingSerial(null));
-  }, []);
+  }, [connection]);
 
   const handleManualDeviceOpenChange = useCallback((open: boolean) => {
     if (!open) manualDeviceDismissedRef.current = true;
@@ -152,38 +165,38 @@ export function DeviceSelector({
   }, [manualDeviceBusy, manualHost, manualPort, refreshDevicePreviews]);
 
   const handleResetAdb = useCallback(() => {
-    const revision = adbStatusRevisionRef.current;
+    const revision = statusRevisionRef.current;
     setResettingAdb(true);
     onOperationLogOpenChange?.(true);
     invoke<AdbResetResult>("reset_adb_connection")
       .then(({ message }) => {
         onLogEntry?.(message);
-        if (revision === adbStatusRevisionRef.current) pollAdb();
+        if (revision === statusRevisionRef.current) pollDevice();
       })
       .catch((err) => {
         onLogEntry?.(`ADB 连接重置失败：${String(err)}`);
       })
       .finally(() => setResettingAdb(false));
-  }, [onLogEntry, onOperationLogOpenChange, pollAdb]);
+  }, [onLogEntry, onOperationLogOpenChange, pollDevice]);
 
   return (
     <>
-      <EmulatorSelector
+      {connection?.backend === "adb" && <EmulatorSelector
         disabled={runnerRunning}
         open={emulatorDialogOpen}
         onOpenChange={setEmulatorDialogOpen}
         onSupportChange={setEmulatorSupported}
-      />
+      />}
       <Dialog.Root open={deviceDialogOpen} onOpenChange={setDeviceDialogOpen}>
         <Dialog.Content maxWidth="720px" className="adb-device-dialog">
           <DeviceDialogHeader
-            title="选择 ADB 设备"
+            title={native ? "选择 MuMu 实例" : "选择 ADB 设备"}
             description="选择后会保存该连接，下次优先使用。"
             scanning={deviceScanState === "loading"}
             disabled={selectingSerial != null}
             onScan={refreshDevicePreviews}
           >
-            <Button
+            {capabilities?.manualConnect && <Button
               type="button"
               variant="soft"
               disabled={deviceScanState === "loading" || selectingSerial != null || manualDeviceBusy}
@@ -194,32 +207,32 @@ export function DeviceSelector({
             >
               <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
               手动添加
-            </Button>
+            </Button>}
           </DeviceDialogHeader>
 
           {deviceScanState === "loading" && (
             <Flex direction="column" align="center" justify="center" gap="4" className="adb-device-dialog-state">
               <Spinner size="3" />
-              <Text size="2" color="gray">正在读取现有 ADB 设备…</Text>
+              <Text size="2" color="gray">{native ? "正在读取 MuMu 实例…" : "正在读取现有 ADB 设备…"}</Text>
             </Flex>
           )}
 
           {deviceScanState === "empty" && (
             <Flex direction="column" align="center" justify="center" gap="4" className="adb-device-dialog-state">
               <DesktopIcon width={28} height={28} style={{ color: "var(--gray-9)" }} />
-              <Text size="2" color="gray">未检测到可用 ADB 设备</Text>
+              <Text size="2" color="gray">{native ? "没有找到 MuMu 实例" : "未检测到可用 ADB 设备"}</Text>
             </Flex>
           )}
 
           {deviceScanState === "error" && (
             <Flex direction="column" align="center" justify="center" gap="4" className="adb-device-dialog-state">
-              <Text size="2" color="red">{deviceScanError ?? "读取 ADB 设备失败"}</Text>
+              <Text size="2" color="red">{deviceScanError ?? "读取设备失败"}</Text>
             </Flex>
           )}
 
           {deviceScanState === "ready" && (
             <Box>
-              {devicePreviews.length === 1 && devicePreviews[0].selected && (
+              {!native && devicePreviews.length === 1 && devicePreviews[0].selected && (
                 <Text size="2" color="gray" as="p" mb="2">
                   已自动选择：{devicePreviews[0].serial}
                 </Text>
@@ -234,10 +247,10 @@ export function DeviceSelector({
                     onClick={() => handleSelectDevice(device.serial)}
                   >
                     <span className="adb-device-preview">
-                      <img src={convertFileSrc(device.previewPath)} alt={`${device.serial} 截图`} />
+                      {device.previewPath ? <img src={native ? device.previewPath : convertFileSrc(device.previewPath)} alt={`${device.serial} 截图`} /> : <DesktopIcon aria-label="暂无预览" />}
                     </span>
                     <span className="adb-device-meta">
-                      <span className="adb-device-serial">{device.serial}</span>
+                      <span className="adb-device-serial">{native ? "实例 #" : ""}{device.serial}</span>
                       {device.description && (
                         <span className="adb-device-description">{device.description}</span>
                       )}
@@ -255,7 +268,7 @@ export function DeviceSelector({
         </Dialog.Content>
       </Dialog.Root>
 
-      <Dialog.Root open={manualDeviceOpen} onOpenChange={handleManualDeviceOpenChange}>
+      <Dialog.Root open={!!capabilities?.manualConnect && manualDeviceOpen} onOpenChange={handleManualDeviceOpenChange}>
         <Dialog.Content maxWidth="360px">
           <Dialog.Title>手动添加 ADB 设备</Dialog.Title>
           <Dialog.Description size="2" color="gray">
@@ -315,16 +328,24 @@ export function DeviceSelector({
               className={`status-dot ${status.connected ? "connected" : "disconnected"}`}
             />
             <Text size="1" className="status-label">
-              {status.connected ? "游戏已连接" : "游戏未连接"}
+              {native
+                ? (status.connected ? "MuMu · 实例 #" + connection.vmIndex : "MuMu · 未连接")
+                : (status.connected ? "游戏已连接" : "游戏未连接")}
             </Text>
           </Button>
         </Popover.Trigger>
         <Popover.Content side="top" align="end" size="1" className="status-popover">
           <Flex direction="column" gap="3">
+            {connection && <BackendPicker connection={connection} disabled={runnerRunning || resettingAdb || deviceDialogOpen} onChange={next => {
+              setStatus({ connected: false, deviceName: null });
+              setPollError(null);
+              receive(next);
+            }} />}
+            {error && <Text color="red" size="1" role="alert">{error}</Text>}
             <Button
               size="1"
               variant="soft"
-              disabled={deviceScanState === "loading"}
+              disabled={!connection || runnerRunning || deviceScanState === "loading"}
               onClick={() => {
                 setDeviceDialogOpen(true);
                 refreshDevicePreviews();
@@ -334,14 +355,14 @@ export function DeviceSelector({
               选择设备
             </Button>
 
-            {emulatorSupported && (
+            {!native && emulatorSupported && (
               <Button size="1" variant="soft" disabled={runnerRunning}
                 onClick={() => setEmulatorDialogOpen(true)}>
                 <DesktopIcon width={14} height={14} />选择模拟器
               </Button>
             )}
 
-            <Button
+            {capabilities?.resetConnection && <Button
               size="1"
               variant="soft"
               color="gray"
@@ -350,7 +371,7 @@ export function DeviceSelector({
             >
               {resettingAdb ? <Spinner size="1" /> : <Link2Icon width={14} height={14} />}
               {resettingAdb ? "重置中…" : "重置 ADB"}
-            </Button>
+            </Button>}
 
             {status.connected ? (
               <Flex align="center" gap="2">
@@ -359,7 +380,7 @@ export function DeviceSelector({
               </Flex>
             ) : (
               <Flex direction="column" gap="2">
-                <Text size="2" color="gray">未检测到游戏设备</Text>
+                <Text size="2" color="gray">{native ? pollError ?? status.deviceName ?? "未检测到 MuMu 实例" : "未检测到游戏设备"}</Text>
                 <Button
                   size="1"
                   variant="soft"
@@ -371,7 +392,7 @@ export function DeviceSelector({
                   ) : (
                     <Link2Icon width={14} height={14} />
                   )}
-                  {checking ? "检测中…" : "连接"}
+                  {checking ? "检测中…" : native ? "重新连接" : "连接"}
                 </Button>
               </Flex>
             )}

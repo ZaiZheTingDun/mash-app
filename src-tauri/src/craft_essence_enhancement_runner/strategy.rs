@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl CraftEssenceEnhancementRunner {
+impl CraftEssenceEnhancementRunner<'_> {
     pub(super) fn handle_strategy_main(&mut self, template_ready: bool) -> AutomationResult<bool> {
         Ok(match self.strategy_stage {
             StrategyStage::BombSelected => {

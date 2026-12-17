@@ -10,7 +10,7 @@ from mash_cv.core.diagnostics import RecognitionDiagnostics
 from mash_cv.host.io import read_image
 
 if TYPE_CHECKING:
-    from mash_cv.streaming.stream import ScrcpyStream
+    from mash_cv.streaming.protocol import DeviceStream
 
 
 class FrameSource:
@@ -19,7 +19,7 @@ class FrameSource:
         # Populated once start_stream succeeds. The stream module is imported lazily
         # inside _start_stream so commands that never touch live video don't load
         # PyAV's FFmpeg stack.
-        self.stream: Optional["ScrcpyStream"] = None
+        self.stream: Optional["DeviceStream"] = None
 
     def load_frame(self, cmd: dict) -> tuple[Optional[np.ndarray], Optional[str]]:
         image_path = cmd.get("imagePath")
@@ -39,13 +39,18 @@ class FrameSource:
         if frame is None:
             # Distinguish "decoder thread died" from "no frame yet" so the runner
             # can fail fast instead of silently grinding on a dead stream.
-            if not self.stream.is_decoder_alive():
-                return None, "scrcpy decoder thread stopped (stream is dead)"
-            return None, "no frame available yet from scrcpy stream"
+            if not self.stream.is_alive():
+                return None, self.stream.stopped_error
+            return None, f"no frame available yet from {self.stream.source} stream"
         return frame, None
 
     def start_stream(self, cmd: dict, confirm_retry=None) -> dict:
 
+        source = cmd.get("source", "scrcpy")
+        if source == "mumu":
+            return self._start_native(cmd)
+        if source != "scrcpy":
+            return {"ok": False, "error": f"unsupported stream source: {source}"}
         jar_path = cmd.get("jarPath")
         if not jar_path:
             return {"ok": False, "error": "missing 'jarPath'"}
@@ -95,7 +100,24 @@ class FrameSource:
         )
         return result
 
-    def scrcpy_touch(self, cmd: dict) -> dict:
+    def _start_native(self, cmd: dict) -> dict:
+        from mash_cv.streaming.mumu import MumuStream, validate_target
+
+        try:
+            validate_target(cmd)
+            if self.stream is not None:
+                result = self.stop_stream()
+                if not result["ok"]:
+                    return result
+            stream = MumuStream(cmd)
+            width, height = stream.start()
+            self.stream = stream
+            return {"ok": True, "width": width, "height": height,
+                    "displayId": stream.display_id, "control": stream.control_info()}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def send_touch(self, cmd: dict) -> dict:
         if self.stream is None:
             return {"ok": False, "error": "stream not started"}
         try:
@@ -133,10 +155,10 @@ class FrameSource:
             return {"ok": False, "error": f"unsupported frame format: {image_format}"}
         frame = self.stream.wait_for_frame(timeout=wait) if wait > 0 else self.stream.get_latest_bgr()
         if frame is None:
-            if not self.stream.is_decoder_alive():
+            if not self.stream.is_alive():
                 return {
                     "ok": False,
-                    "error": "scrcpy decoder thread stopped (stream is dead)",
+                    "error": self.stream.stopped_error,
                 }
             return {"ok": False, "error": "no frame available yet"}
         ok, encoded = cv2.imencode(extension, frame, params)

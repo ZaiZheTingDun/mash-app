@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl CraftEssenceEnhancementRunner {
+impl CraftEssenceEnhancementRunner<'_> {
     pub(super) fn handle_craft_essence_select(
         &mut self,
         descending: bool,

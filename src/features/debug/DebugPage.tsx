@@ -916,8 +916,8 @@ function DebugPageContent({
                 : disconnectingStream
                   ? "断开中…"
                   : streamStatus?.connected
-                    ? "断开 scrcpy"
-                    : "连接 scrcpy"}
+                    ? "断开 设备视频流"
+                    : "连接 设备视频流"}
             </Button>
 
             <Button

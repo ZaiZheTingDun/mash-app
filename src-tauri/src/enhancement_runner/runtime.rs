@@ -7,7 +7,7 @@ use super::*;
 
 impl EnhancementRunner {
     pub fn new(
-        adb: Adb,
+        touch: Box<dyn TouchBackend>,
         sidecar: SidecarClient,
         app_handle: crate::ProfileApp,
         state: Arc<Mutex<EnhancementRunnerState>>,
@@ -16,7 +16,6 @@ impl EnhancementRunner {
         target: EnhancementTarget,
         sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
     ) -> Self {
-        let touch = touch::build(&adb, &sidecar, &app_handle, screen_size);
         Self {
             touch,
             sidecar: Some(sidecar),

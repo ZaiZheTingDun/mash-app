@@ -78,12 +78,7 @@ pub(crate) fn start_friend_point_summon_automation(
     if !friend_point_summon_server_supported(server) {
         return Err("当前仅支持国服友情点抽取自动化".into());
     }
-    let selected_adb_serial = app
-        .state::<Mutex<AdbDeviceSettings>>()
-        .lock()
-        .unwrap()
-        .selected_adb_serial
-        .clone();
+    let device_target = crate::device::DeviceTarget::current(&app)?;
     let state = Arc::new(Mutex::new(FriendPointSummonRunnerState::Starting));
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let home_reference = {
@@ -97,14 +92,14 @@ pub(crate) fn start_friend_point_summon_automation(
     std::thread::spawn(move || {
         let automation_lease = automation_lease;
         let Some(AutomationSession {
-            adb: adb_dev,
+            touch,
             sidecar,
             input_size,
             ..
         }) = prepare_automation_session(
             &app,
             server,
-            selected_adb_serial,
+            device_target,
             &automation_lease,
             &debug::DebugSidecar(debug_sidecar.clone()),
             &cancel,
@@ -120,7 +115,7 @@ pub(crate) fn start_friend_point_summon_automation(
             return;
         };
         let runner = FriendPointSummonRunner::new(
-            adb_dev,
+            touch,
             sidecar,
             app,
             state,

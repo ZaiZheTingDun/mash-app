@@ -52,7 +52,7 @@ trait MaterialIo {
     fn wait(&mut self, ms: u64);
 }
 
-impl CraftEssenceEnhancementRunner {
+impl CraftEssenceEnhancementRunner<'_> {
     pub(super) fn handle_strategy_material_select(&mut self) -> AutomationResult<bool> {
         if !matches!(
             self.strategy_stage,
@@ -179,7 +179,7 @@ fn submit(io: &mut impl MaterialIo, batch: Batch, reason: Submit) -> AutomationR
     Ok(true)
 }
 
-impl MaterialIo for CraftEssenceEnhancementRunner {
+impl MaterialIo for CraftEssenceEnhancementRunner<'_> {
     fn selection(&mut self) -> &mut MaterialSelection {
         &mut self.materials
     }

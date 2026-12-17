@@ -1,9 +1,8 @@
-use crate::adb::Adb;
 use crate::automation_error::{AutomationResult, AutomationResultExt};
 use crate::enhancement_runner::parse_selected_count;
 use crate::runner::LogLevel;
 use crate::screen::{CraftEssenceGridCell, NormRect, Point, SidecarClient};
-use crate::touch::{self, TouchBackend};
+use crate::touch::TouchBackend;
 use crate::Server;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -357,11 +356,11 @@ impl RecommendFilter {
     }
 }
 
-pub struct CraftEssenceEnhancementRunner {
+pub struct CraftEssenceEnhancementRunner<'a> {
     embedded_progress: Option<Box<dyn Fn(&str) + Send>>,
     sidecar: Option<SidecarClient>,
     sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
-    touch: Box<dyn TouchBackend>,
+    touch: &'a mut dyn TouchBackend,
     app_handle: crate::ProfileApp,
     state: Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
     cancel: Arc<AtomicBool>,
@@ -416,10 +415,10 @@ pub struct CraftEssenceEnhancementRunner {
     mode: CraftEssenceEnhancementMode,
 }
 
-impl CraftEssenceEnhancementRunner {
+impl<'a> CraftEssenceEnhancementRunner<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        adb: Adb,
+        touch: &'a mut dyn TouchBackend,
         sidecar: SidecarClient,
         app_handle: crate::ProfileApp,
         state: Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
@@ -428,7 +427,6 @@ impl CraftEssenceEnhancementRunner {
         sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
         mode: CraftEssenceEnhancementMode,
     ) -> Self {
-        let touch = touch::build(&adb, &sidecar, &app_handle, screen_size);
         Self {
             embedded_progress: None,
             sidecar: Some(sidecar),
@@ -706,7 +704,7 @@ impl CraftEssenceEnhancementRunner {
     }
 }
 
-impl Drop for CraftEssenceEnhancementRunner {
+impl Drop for CraftEssenceEnhancementRunner<'_> {
     fn drop(&mut self) {
         if let Some(sidecar) = self.sidecar.take() {
             sidecar.return_to_cache(self.sidecar_cache.as_deref());

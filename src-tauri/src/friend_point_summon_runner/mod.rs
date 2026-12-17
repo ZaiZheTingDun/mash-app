@@ -13,10 +13,9 @@ pub use lifecycle::{
 };
 use observation::{current_screen_name, ObservedScreen, CONTINUE_100_ELEMENT, SUMMON_100_ELEMENT};
 
-use crate::adb::Adb;
 use crate::automation_error::{AutomationResult, AutomationResultExt};
 use crate::screen::{Point, SidecarClient};
-use crate::touch::{self, TouchBackend};
+use crate::touch::TouchBackend;
 use crate::Server;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -135,7 +134,6 @@ enum WorkflowState {
 }
 
 pub struct FriendPointSummonRunner {
-    adb: Adb,
     options: SummonOptions,
     cleaned: Vec<inventory::Capacity>,
     next_capacity_check: Instant,
@@ -154,7 +152,7 @@ pub struct FriendPointSummonRunner {
 impl FriendPointSummonRunner {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
-        adb: Adb,
+        touch: Box<dyn TouchBackend>,
         sidecar: SidecarClient,
         app_handle: crate::ProfileApp,
         state: Arc<Mutex<FriendPointSummonRunnerState>>,
@@ -164,9 +162,7 @@ impl FriendPointSummonRunner {
         home_reference: Arc<Mutex<Option<HomeReference>>>,
         options: SummonOptions,
     ) -> Self {
-        let touch = touch::build(&adb, &sidecar, &app_handle, screen_size);
         Self {
-            adb,
             options,
             cleaned: Vec::new(),
             next_capacity_check: Instant::now(),

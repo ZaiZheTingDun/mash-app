@@ -1,6 +1,4 @@
-use crate::adb;
 use crate::commands::debug::{ensure_debug_sidecar, DebugSidecar};
-use crate::commands::settings::AdbDeviceSettings;
 use crate::device_operation::DeviceOperationCoordinator;
 use crate::paths::profile_data_dir;
 use crate::profiles::shared_resources::ProfileWork;
@@ -29,7 +27,6 @@ pub(crate) struct InterludeCapture {
 #[tauri::command]
 pub(crate) fn capture_interlude_page(
     app: crate::ProfileApp,
-    adb_settings: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     server_state: crate::ProfileState<Mutex<Server>>,
     coordinator: crate::ProfileState<DeviceOperationCoordinator>,
     debug_sidecar: crate::ProfileState<DebugSidecar>,
@@ -39,11 +36,12 @@ pub(crate) fn capture_interlude_page(
     coordinator.require_idle()?;
     let server = *server_state.lock().unwrap();
 
-    let serial = adb_settings.lock().unwrap().selected_adb_serial.clone();
-    let mut device = adb::Adb::new(&app, serial);
-    device.connect_for_game()?;
+    let connection = crate::device::manager::acquire(&app)?;
+    let device = connection
+        .target(&app)?
+        .connect(&app, crate::device::ConnectionPurpose::Capture)?;
     ensure_debug_sidecar(&app, &debug_sidecar, server)?;
-    let temporary = device.screenshot_to_file()?;
+    let temporary = device.screenshot_to_file(&app)?;
     let capture = (|| -> Result<InterludeCapture, String> {
         let mut guard = debug_sidecar.0.lock().unwrap();
         let sidecar = guard.as_mut().ok_or("CV sidecar 未初始化")?;

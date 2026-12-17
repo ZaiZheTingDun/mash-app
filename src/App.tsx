@@ -1,11 +1,12 @@
-import { ConfirmationDialog } from "./components/common/MashDialog";
+import { useDeviceConnection } from "./features/status/useDeviceConnection";
+import { Dialog, ConfirmationDialog } from "./components/common/MashDialog";
 import { CommandCodeCatalogRevision } from "./features/battle/commandCodeCatalogRevision";
 import { TeamVerificationDialog } from "./features/battle/TeamVerificationDialog";
 import { PageHeader } from "./components/common/PageHeader";
 import { ObservatoryBackground } from "./components/common/ObservatoryBackground";
 import { TaskActionButton } from "./components/common/TaskActionButton";
 import { lazy, Suspense, useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { Box, Flex, Text, Spinner } from "@radix-ui/themes";
+import { Box, Button, Flex, Text, Spinner } from "@radix-ui/themes";
 import { useWindowMenu } from "./features/window/useWindowMenu";
 import { invoke, listen } from "./tauri";
 import { ContentGrid } from "./features/team/ContentGrid";
@@ -30,6 +31,7 @@ import { SettingsPage, type SettingsSection } from "./features/settings/Settings
 import { SelfCheckDialog } from "./features/settings/SelfCheckDialog";
 import { DeviceResolutionDialog } from "./features/device-resolution/DeviceResolutionDialog";
 import { PacketCapturePage } from "./features/packet-capture/PacketCapturePage";
+import { UpdateRestartDialog } from "./features/settings/UpdateRestartDialog";
 import { useApplicationUpdate } from "./features/settings/useApplicationUpdate";
 import { createInitialProjectSlots } from "./features/team/projectSlots";
 import { featureToggles } from "./featureToggles";
@@ -127,11 +129,17 @@ function App({
   const [server, setServer] = useState<Server | null>(null);
   const [homeMasterFigureId, setHomeMasterFigureId] = useState(470);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const { connection, error: connectionError } = useDeviceConnection();
+  const [deviceNotice, setDeviceNotice] = useState<string | null>(null);
   const handleOpenPacketCapture = useCallback(() => {
     if (navigationLocksRef.current.packetCapture) return;
+    if (!connection?.capabilities.packetCapture) {
+      setDeviceNotice(connection?.capabilities.captureNotice ?? connectionError ?? "设备连接设置尚未加载，请稍后重试");
+      return;
+    }
     setSettingsOpen(false);
     setView("packetCapture");
-  }, []);
+  }, [connection, connectionError]);
   const [projectSettingsOpen, setProjectSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("basic");
   const {
@@ -162,6 +170,21 @@ function App({
   );
   const [selfCheckOpen, setSelfCheckOpen] = useState(false);
   const [deviceResolutionOpen, setDeviceResolutionOpen] = useState(false);
+  const requestResolutionDialog = useCallback((open: boolean) => {
+    if (open && !connection?.capabilities.resolution) {
+      setDeviceNotice(connectionError ?? "当前连接方式不支持重置设备分辨率");
+      return;
+    }
+    setDeviceResolutionOpen(open);
+  }, [connection, connectionError]);
+  useEffect(() => {
+    if (!connection) return;
+    if (!connection.capabilities.resolution) setDeviceResolutionOpen(false);
+    if (view === "packetCapture" && !connection.capabilities.packetCapture) {
+      setView("home");
+      setDeviceNotice(connection.capabilities.captureNotice);
+    }
+  }, [connection, view]);
   const [selfCheckLoading, setSelfCheckLoading] = useState(false);
   const [selfCheckStatus, setSelfCheckStatus] = useState<SelfCheckStatus | null>(null);
   const [selfCheckError, setSelfCheckError] = useState<string | null>(null);
@@ -269,11 +292,11 @@ function App({
     }
   }, []);
 
-  const saveAdbScreenshot = useCallback(async () => {
+  const saveDeviceScreenshot = useCallback(async () => {
     handleOperationLogOpenChange(true);
-    appendOperationLog("正在通过 ADB 截取原始截图...");
+    appendOperationLog("正在保存设备原始截图…");
     try {
-      const savedPath = await invoke<string | null>("save_adb_screenshot");
+      const savedPath = await invoke<string | null>("save_device_screenshot");
       if (savedPath) {
         appendOperationLog(`截图已保存: ${savedPath}`);
       } else {
@@ -303,7 +326,7 @@ function App({
     };
   }, [refreshBattleDailyStatistics, startupReady]);
 
-  const { checkForUpdates, updateProps } = useApplicationUpdate(
+  const { checkForUpdates, updateProps, restartDialogProps } = useApplicationUpdate(
     appendOperationLog, handleOperationLogOpenChange, handleUpdateLogOpenChange,
   );
   const openResourceManager = useCallback(() => {
@@ -312,8 +335,8 @@ function App({
     setSettingsOpen(true);
   }, [isNavigationLocked]);
   useWindowMenu({
-    checkForUpdates, runSelfCheck, openResourceManager, saveAdbScreenshot,
-    setDeviceResolutionOpen, handleOpenPacketCapture,
+    checkForUpdates, runSelfCheck, openResourceManager, saveDeviceScreenshot,
+    setDeviceResolutionOpen: requestResolutionDialog, handleOpenPacketCapture,
   });
 
   useEffect(() => {
@@ -771,6 +794,7 @@ function App({
         onUpdateLogOpenChange={handleUpdateLogOpenChange}
         onLogEntry={appendOperationLog}
       />
+      {restartDialogProps && <UpdateRestartDialog {...restartDialogProps} />}
       <ConfirmationDialog open={pendingMystic !== null} title="更换御主礼装" action="确认更换"
         onCancel={() => setPendingMystic(null)}
         onConfirm={() => {
@@ -780,6 +804,13 @@ function App({
         }}>
         更换御主礼装后，已配置的御主礼装行动仍会保留，但技能名称和图标会按新礼装显示。是否继续？
       </ConfirmationDialog>
+      <Dialog.Root open={deviceNotice !== null} onOpenChange={open => { if (!open) setDeviceNotice(null); }}>
+        <Dialog.Content maxWidth="380px">
+          <Dialog.Title>设备连接</Dialog.Title>
+          <Dialog.Description size="2">{deviceNotice}</Dialog.Description>
+          <Dialog.Actions mt="4"><Dialog.Close><Button>知道了</Button></Dialog.Close></Dialog.Actions>
+        </Dialog.Content>
+      </Dialog.Root>
       <TeamVerificationDialog />
       <ProjectSettingsDialog
         onSaveThreshold={handleSaveProjectThreshold}

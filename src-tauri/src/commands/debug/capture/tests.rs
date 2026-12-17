@@ -31,17 +31,23 @@ fn jpeg_request() -> Value {
 #[test]
 fn live_view_requests_one_jpeg_per_poll_and_classifies_only_when_selected() {
     let mut client = stream([frame(), frame(), json!({"screen":"Battle","score":0.94})]);
-    let first = read_stream_frame(&mut client, Some("device"), 2, false, |_| {
-        panic!("unexpected restart")
-    })
+    let first = read_stream_frame(
+        &mut client,
+        |c| c.can_reuse_stream(Some("device"), 2),
+        false,
+        |_| panic!("unexpected restart"),
+    )
     .unwrap();
     assert_eq!(first.jpeg_base64, "YWJj");
     assert_eq!((first.width, first.height), (1600, 896));
     assert_eq!((first.screen, first.score), (None, None));
     assert_eq!(client.scripted_requests(), &[jpeg_request()]);
-    let second = read_stream_frame(&mut client, Some("device"), 2, true, |_| {
-        panic!("unexpected restart")
-    })
+    let second = read_stream_frame(
+        &mut client,
+        |c| c.can_reuse_stream(Some("device"), 2),
+        true,
+        |_| panic!("unexpected restart"),
+    )
     .unwrap();
     assert_eq!(second.screen.as_deref(), Some("Battle"));
     assert_eq!(second.score, Some(0.94));
@@ -58,9 +64,12 @@ fn live_view_requests_one_jpeg_per_poll_and_classifies_only_when_selected() {
 #[test]
 fn classification_failure_does_not_restart_the_live_stream() {
     let mut client = stream([frame(), json!({"error":"classifier unavailable"})]);
-    let result = read_stream_frame(&mut client, Some("device"), 2, true, |_| {
-        panic!("unexpected restart")
-    });
+    let result = read_stream_frame(
+        &mut client,
+        |c| c.can_reuse_stream(Some("device"), 2),
+        true,
+        |_| panic!("unexpected restart"),
+    );
     assert!(matches!(result,Err(error) if error.contains("classifier unavailable")));
     assert_eq!(client.scripted_requests().len(), 2);
     assert!(client.can_reuse_stream(Some("device"), 2));
@@ -76,10 +85,15 @@ fn changed_device_display_touch_mode_or_unsupported_size_replaces_stream_before_
     ] {
         let mut client = stream([json!({"ok":true}), frame()]);
         client.set_scripted_stream(serial, display, size, mode);
-        let result = read_stream_frame(&mut client, Some("device"), 2, false, |client| {
-            assert_eq!(client.stream_size(), None);
-            start(client, (1600, 896))
-        })
+        let result = read_stream_frame(
+            &mut client,
+            |c| c.can_reuse_stream(Some("device"), 2),
+            false,
+            |client| {
+                assert_eq!(client.stream_size(), None);
+                start(client, (1600, 896))
+            },
+        )
         .unwrap();
         assert_eq!(result.jpeg_base64, "YWJj");
         assert!(client.can_reuse_stream(Some("device"), 2));
@@ -97,9 +111,12 @@ fn stale_or_invalid_cached_jpeg_reconnects_once_and_only_returns_the_new_frame()
         json!({"ok":true,"jpegB64":"***"}),
     ] {
         let mut client = stream([failed, json!({"ok":true}), frame()]);
-        let result = read_stream_frame(&mut client, Some("device"), 2, false, |client| {
-            start(client, (1600, 896))
-        })
+        let result = read_stream_frame(
+            &mut client,
+            |c| c.can_reuse_stream(Some("device"), 2),
+            false,
+            |client| start(client, (1600, 896)),
+        )
         .unwrap();
         assert_eq!(result.jpeg_base64, "YWJj");
         assert_eq!(
@@ -118,18 +135,24 @@ fn replacement_stream_must_pass_resolution_check_and_allow_adjustment_after_fail
         json!({"ok":true}),
         frame(),
     ]);
-    let result = read_stream_frame(&mut client, Some("device"), 2, false, |client| {
-        start(client, (1600, 898))
-    });
+    let result = read_stream_frame(
+        &mut client,
+        |c| c.can_reuse_stream(Some("device"), 2),
+        false,
+        |client| start(client, (1600, 898)),
+    );
     assert!(matches!(result,Err(error) if error==crate::stream_resolution_error(1600,898)));
     assert_eq!(client.stream_size(), None);
     assert_eq!(
         client.scripted_requests(),
         &[jpeg_request(), stop.clone(), stop]
     );
-    let frame = read_stream_frame(&mut client, Some("device"), 2, false, |client| {
-        start(client, (1600, 896))
-    })
+    let frame = read_stream_frame(
+        &mut client,
+        |c| c.can_reuse_stream(Some("device"), 2),
+        false,
+        |client| start(client, (1600, 896)),
+    )
     .unwrap();
     assert_eq!((frame.width, frame.height), (1600, 896));
     assert_eq!(client.scripted_requests().len(), 4);
@@ -142,9 +165,12 @@ fn no_second_reconnect_when_the_replacement_read_fails() {
         json!({"ok":true}),
         json!({"ok":false,"error":"new frame"}),
     ]);
-    let result = read_stream_frame(&mut client, Some("device"), 2, false, |client| {
-        start(client, (1600, 896))
-    });
+    let result = read_stream_frame(
+        &mut client,
+        |c| c.can_reuse_stream(Some("device"), 2),
+        false,
+        |client| start(client, (1600, 896)),
+    );
     assert!(matches!(result,Err(error) if error.contains("new frame")));
     assert_eq!(
         client.scripted_requests(),

@@ -30,7 +30,7 @@ pub(crate) use credentials::{ApiKeyStore, AuthorizationPrompt, AuthorizationStor
 pub(crate) use history::{AutofillSource, CaptureHistoryState, CaptureRecord, HistoryStore};
 pub(crate) use import::{CaptureImportPreview, CaptureImportResult, CaptureImports};
 pub(crate) use lifecycle::{stop_task, StopIntent};
-pub(crate) use response::{ResponseStatus, ResponseStore};
+pub(crate) use response::{ResponseState, ResponseStatus, ResponseStore};
 use setup_error::SetupError;
 pub(crate) use target::{CaptureAppList, CaptureClientContext, CaptureTargetStore};
 #[cfg(test)]

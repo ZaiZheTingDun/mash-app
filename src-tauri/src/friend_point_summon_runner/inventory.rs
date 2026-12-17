@@ -287,7 +287,7 @@ impl FriendPointSummonRunner {
                 self.navigate("ce")?;
                 self.guard()?;
                 let child = CraftEssenceEnhancementRunner::new(
-                    self.adb.clone(),
+                    self.touch.as_mut(),
                     self.sidecar.take().unwrap(),
                     self.app_handle.clone(),
                     Arc::new(Mutex::new(CraftEssenceEnhancementRunnerState::Starting)),

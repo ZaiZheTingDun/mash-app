@@ -3,7 +3,6 @@ use super::*;
 #[tauri::command]
 pub fn debug_read_noble_phantasm_gauges_live(
     app: crate::ProfileApp,
-    adb_settings_state: crate::ProfileState<Mutex<AdbDeviceSettings>>,
     server_state: crate::ProfileState<Mutex<Server>>,
     debug_state: crate::ProfileState<DebugSidecar>,
     handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
@@ -11,13 +10,14 @@ pub fn debug_read_noble_phantasm_gauges_live(
     ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
     friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> Result<Vec<NoblePhantasmMatch>, String> {
+    let _connection = crate::device::manager::acquire(&app)?;
     require_automation_idle(
         &handle_state,
         &enhancement_handle_state,
         &ce_enhancement_handle_state,
         &friend_point_summon_handle_state,
     )?;
-    ensure_debug_stream_for_current_device(&app, &adb_settings_state, &server_state, &debug_state)?;
+    ensure_debug_stream_for_current_device(&app, &server_state, &debug_state)?;
 
     let started = Instant::now();
     let sample_interval = Duration::from_millis(200);
@@ -88,6 +88,7 @@ pub fn debug_read_noble_phantasm_gauges(
     ce_enhancement_handle_state: crate::ProfileState<Mutex<CraftEssenceEnhancementRunnerHandle>>,
     friend_point_summon_handle_state: crate::ProfileState<Mutex<FriendPointSummonRunnerHandle>>,
 ) -> Result<Vec<NoblePhantasmMatch>, String> {
+    let _connection = crate::device::manager::acquire(&app)?;
     let slots = read_noble_phantasm_gauges(
         &app,
         &server_state,

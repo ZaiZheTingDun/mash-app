@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl CraftEssenceEnhancementRunner {
+impl CraftEssenceEnhancementRunner<'_> {
     pub(super) fn enter_bomb_enhancement_strategy(&mut self) {
         if self.mode == CraftEssenceEnhancementMode::Fast {
             self.recommend_profile = RecommendMaterialProfile::OneAndTwoStar;
