@@ -82,6 +82,7 @@
       "resources/servers/cn/templates/digit-type-crit/*": "resources/servers/cn/templates/digit-type-crit/",
       "resources/servers/cn/templates/items/*": "resources/servers/cn/templates/items/",
       "resources/servers/cn/templates/enhancement_ce/*": "resources/servers/cn/templates/enhancement_ce/",
+      "resources/servers/cn/templates/enhancement/*": "resources/servers/cn/templates/enhancement/",
       "resources/servers/cn/templates/rank-up-quest/*": "resources/servers/cn/templates/rank-up-quest/",
       "resources/servers/cn/templates/interlude/*": "resources/servers/cn/templates/interlude/",
       "resources/servers/cn/templates/screen_support/*": "resources/servers/cn/templates/screen_support/",

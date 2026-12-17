@@ -181,9 +181,15 @@ export function useWindowTasks(
     const diagnostic = listen<{ message: string }>("operation-debug-log", ({ payload }) => {
       if (active) appendLog?.(payload.message, "debug");
     });
+    const servantEnhancement = listen<{ message?: string; level?: LogLevel }>(
+      "servant-enhancement-automation-status",
+      ({ payload }) => {
+        if (active && payload.message) appendLog?.(payload.message, payload.level ?? "info");
+      },
+    );
     return () => {
       active = false;
-      for (const unlisten of [progress, operation, diagnostic]) void unlisten.then(dispose => dispose());
+      for (const unlisten of [progress, operation, diagnostic, servantEnhancement]) void unlisten.then(dispose => dispose());
     };
   }, [appendLog, setBattle]);
 
