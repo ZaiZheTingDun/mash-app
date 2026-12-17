@@ -644,6 +644,8 @@ function App({
               onAutomationStart={() => handleBattleAutomationStart(null)}
               onAutomationStartFailed={handleBattleAutomationStartFailed}
               onLogEntry={appendOperationLog}
+              onUpdateProject={updateRunSettings}
+              battleRunStatus={battleRunStatus}
             />
           ) : view === "craftEssenceEnhancement" &&
             featureToggles.craftEssenceEnhancement ? (
