@@ -27,6 +27,8 @@ NO_FRAME = {
     "read_battle_scene": {"scene": None, "total": None},
     "find_command_cards": {"cards": []},
     "find_noble_phantasms": {"slots": []},
+    "find_skill_targets": {},
+    "find_skill_slots": {"slots": [], "candidates": []},
     "find_supports": {"supports": []},
     "ocr_region": {"fragments": [], "fullText": ""},
     "read_bond_level_up": {"ok": False, "reason": "frame_unavailable"},

@@ -19,6 +19,8 @@ pub(super) enum SidecarCommand {
     FindNoblePhantasms,
     FindRankUpQuestRows,
     FindRegion,
+    FindSkillSlots,
+    FindSkillTargets,
     FindSupports,
     GetFrame,
     LoadConfig,

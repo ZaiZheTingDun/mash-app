@@ -5,6 +5,7 @@ use crate::automation_error::{AutomationResult, AutomationResultExt};
 mod actions;
 mod ap_recovery;
 mod attack;
+mod auto_battle;
 #[cfg(dev)]
 mod battle_trace;
 mod config;
@@ -57,13 +58,17 @@ use crate::screen::{
 use crate::touch::{self, TouchBackend};
 #[cfg(test)]
 use crate::GrandCardRuleSlotConfig;
+#[cfg(test)]
+use crate::SkillSlotRef;
 use crate::{
     default_grand_chain_priority, load_servant_metadata_for_variant, servant_np_card, Action,
     AdvancedBattleScene, AdvancedCardStrategy, AdvancedCommandCardCondition, AdvancedOutputType,
-    AdvancedRule, AttackCard, AttackMemberPriorityItem, AttackMode, BattleScene, BattleTurn,
-    CriticalAttackStrategy, CriticalChainType, GrandCardRuleConfig, GrandCardStrategy,
-    GrandChainPriorityItem, GrandClass, GrandClassDefinition, GrandRoleDefinition,
-    GrandServantConfig, LancerGrandRole, ServantMetadata, Server,
+    AdvancedRule, AttackCard, AttackMemberPriorityItem, AttackMode, AutoBattleStrategy,
+    BattleScene, BattleTurn, CommandCardColor, CommandCardMode, CommandCardStrategy,
+    CriticalAttackStrategy, CriticalChainType, EnemyTargetMode, FailurePolicy, GrandCardRuleConfig,
+    GrandCardStrategy, GrandChainPriorityItem, GrandClass, GrandClassDefinition,
+    GrandRoleDefinition, GrandServantConfig, LancerGrandRole, NoblePhantasmUseMode,
+    ServantMetadata, Server, SkillOrder, SkillTargetMode, SkillUseMode,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -142,6 +147,9 @@ pub(crate) struct BattlePlan {
     pub(crate) advanced_mode: bool,
     pub(crate) advanced_scenes: Vec<AdvancedBattleScene>,
     pub(crate) server: Server,
+    /// Resolved auto-battle strategy snapshot. `None` means the project did
+    /// not enable takeover; `Some` drives the normal-mode fallback turns.
+    pub(crate) auto_battle: Option<AutoBattleStrategy>,
     #[cfg(dev)]
     pub(crate) run_id: uuid::Uuid,
 }
@@ -211,6 +219,12 @@ pub struct Runner {
     last_attack_plan: Option<AttackRetryPlan>,
     statistics: RunStatistics,
     settlement: Settlement,
+    /// Resolved auto-battle strategy snapshot. `None` means the project did
+    /// not enable takeover; `Some` drives the normal-mode fallback turns.
+    auto_battle: Option<AutoBattleStrategy>,
+    /// Per-skill cooldown-label OCR text from this turn, kept for diagnostics
+    /// when a supposedly-ready skill turns out to be on cooldown.
+    auto_skill_label_texts: [String; 9],
     /// Pluggable touch-injection backend (see `touch::TouchBackend`).
     /// Chooses scrcpy when available, otherwise ADB Input.
     /// The runner just calls `tap` / `swipe` /
@@ -241,6 +255,7 @@ impl Runner {
             advanced_mode,
             advanced_scenes,
             server,
+            auto_battle,
             #[cfg(dev)]
             run_id,
         } = plan;
@@ -279,6 +294,8 @@ impl Runner {
             last_attack_plan: None,
             statistics: RunStatistics::new(run_recorder),
             settlement: Settlement::default(),
+            auto_battle,
+            auto_skill_label_texts: std::array::from_fn(|_| String::new()),
         }
     }
 }

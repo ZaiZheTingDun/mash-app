@@ -278,6 +278,8 @@ vi.mock("@tauri-apps/api/core", () => ({
         return false;
       case "get_server":
         return "JP";
+      case "list_auto_battle_profiles":
+        return [];
       case "get_recognition_settings":
         return {
           noblePhantasmDetectionMode: "card",

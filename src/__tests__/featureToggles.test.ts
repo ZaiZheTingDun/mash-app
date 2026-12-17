@@ -22,6 +22,7 @@ describe("feature toggles", () => {
       bench: true,
       turnAttackModes: true,
       settingsDebug: true,
+      autoBattle: true,
       tiltedStarOrbitsBackground: true,
     });
   });
@@ -35,6 +36,7 @@ describe("feature toggles", () => {
       bench: false,
       turnAttackModes: true,
       settingsDebug: false,
+      autoBattle: true,
       tiltedStarOrbitsBackground: true,
     });
   });
@@ -83,6 +85,7 @@ describe("feature toggles", () => {
       bench: true,
       turnAttackModes: true,
       settingsDebug: false,
+      autoBattle: true,
       tiltedStarOrbitsBackground: true,
     });
   });

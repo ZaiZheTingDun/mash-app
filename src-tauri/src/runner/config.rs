@@ -193,6 +193,11 @@ pub struct RunConfig {
     /// the outfit icon in the lower-left corner before starting the quest.
     #[serde(default)]
     pub mystic_code_id: Option<u32>,
+    /// Icon keys (`skill_00704`) of the equipped mystic code's skills, in
+    /// slot order. Auto-battle profiles disable skills by icon; an empty
+    /// list means the catalog was unavailable and nothing is skipped.
+    #[serde(skip)]
+    pub mystic_code_skill_icons: Vec<String>,
     /// Desired party slot order, e.g. [2,0,1,3,4,5]. None = don't reorder.
     pub party_order: Option<Vec<u32>>,
     /// Class filter to tap in the support list (e.g. "Caster").
@@ -364,6 +369,15 @@ pub struct RunConfig {
     /// Maximum uses per recovery item for this run. `None` means unlimited.
     #[serde(default)]
     pub ap_recovery_limits: ApRecoveryLimits,
+    /// Hand the fight to the auto-battle system once manual turn
+    /// configuration stops applying. The runner resolves
+    /// `auto_battle_profile_id` into a strategy snapshot at start.
+    #[serde(default)]
+    pub auto_battle_takeover: bool,
+    /// Referenced `AutoBattleProfile` id. `None` falls back to the builtin
+    /// basic profile.
+    #[serde(default)]
+    pub auto_battle_profile_id: Option<String>,
 }
 
 impl RunConfig {
@@ -385,7 +399,10 @@ impl RunConfig {
             project_id: project.id.clone(),
             rank_up_quest: None,
             interlude: None,
+            auto_battle_takeover: project.auto_battle_takeover,
+            auto_battle_profile_id: project.auto_battle_profile_id.clone(),
             mystic_code_id: project.mystic_code_id,
+            mystic_code_skill_icons: Vec::new(),
             party_order: None,
             support_class_filter: None,
             support_class_filter_mode: Default::default(),

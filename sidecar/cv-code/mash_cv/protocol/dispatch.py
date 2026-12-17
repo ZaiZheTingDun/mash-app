@@ -33,6 +33,8 @@ HANDLERS = {
     "read_battle_scene": battle.read_battle_scene,
     "find_command_cards": battle.find_command_cards,
     "find_noble_phantasms": battle.find_noble_phantasms,
+    "find_skill_targets": battle.find_skill_targets,
+    "find_skill_slots": battle.find_skill_slots,
     "find_supports": support.find_supports,
     "ocr_region": detection.ocr_region,
     "read_bond_level_up": battle.read_bond_level_up,

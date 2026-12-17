@@ -20,6 +20,7 @@ import { CraftEssenceEnhancementPage } from "./features/craft-essence-enhancemen
 import { FriendPointSummonPage } from "./features/friend-point-summon/FriendPointSummonPage";
 import { LotteryDrawPage } from "./features/lottery-draw/LotteryDrawPage";
 import { RankUpQuestPage } from "./features/rank-up-quest/RankUpQuestPage";
+import { AutoBattlePage } from "./features/auto-battle/AutoBattlePage";
 import { HomePage } from "./features/home/HomePage";
 import { BenchPage } from "./features/bench/BenchPage";
 import { StatusBar } from "./features/status/StatusBar";
@@ -83,6 +84,7 @@ type View =
   | "lotteryDraw"
   | "rankUpQuest"
   | "interlude"
+  | "autoBattle"
   | "packetCapture"
   | "debug"
   | "bench";
@@ -476,6 +478,11 @@ function App({
     setView("rankUpQuest");
   }, []);
 
+  const handleOpenAutoBattle = useCallback(() => {
+    if (!featureToggles.autoBattle) return;
+    setView("autoBattle");
+  }, []);
+
   const handleOpenSettings = useCallback(() => {
     if (isNavigationLocked()) return;
     setSettingsSection("basic");
@@ -595,6 +602,7 @@ function App({
               showSummon={featureToggles.friendPointSummon}
               showEnhancement={featureToggles.craftEssenceEnhancement}
               showRankUpQuest={featureToggles.rankUpQuest}
+              showAutoBattle={featureToggles.autoBattle}
               onSelectFigure={handleSelectHomeFigure}
               onOpenTeam={handleBackToConfig}
               onOpenSummon={handleOpenFriendPointSummon}
@@ -603,8 +611,11 @@ function App({
               onOpenCraftEssenceEnhancement={handleOpenCraftEssenceEnhancement}
               onOpenRankUpQuest={handleOpenRankUpQuest}
               onOpenInterlude={() => setView("interlude")}
+              onOpenAutoBattle={handleOpenAutoBattle}
               onOpenBench={featureToggles.bench ? handleOpenBench : undefined}
             />
+          ) : view === "autoBattle" && featureToggles.autoBattle ? (
+            <AutoBattlePage onBack={handleOpenHome} mysticCodes={mysticCodes} />
           ) : view === "battle" ? (
             <BattlePage
               {...sharedProjectProps}
@@ -717,6 +728,15 @@ function App({
                     )}
                     grandCardStrategy={activeProject?.grandCardStrategy}
                     turnAttackModesEnabled={featureToggles.turnAttackModes}
+                    autoBattleTakeover={activeProject?.autoBattleTakeover === true}
+                    autoBattleProfileId={activeProject?.autoBattleProfileId ?? null}
+                    onAutoBattleChange={async (takeover, profileId) => {
+                      if (!activeProject) return;
+                      await handleUpdateProject(activeProject.id, {
+                        autoBattleTakeover: takeover,
+                        autoBattleProfileId: profileId,
+                      });
+                    }}
                     onGrandServantsChange={(grandServants) => {
                       if (!activeProject) return;
                       return handleUpdateProject(activeProject.id, { grandServants });
