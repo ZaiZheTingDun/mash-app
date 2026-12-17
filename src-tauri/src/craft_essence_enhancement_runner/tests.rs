@@ -1283,6 +1283,33 @@ fn packet_enhancement_completion_requires_level_cap_twenty() {
 }
 
 #[test]
+fn split_packet_cap_can_settle_auto_feed_but_not_the_first_limit_break() {
+    let target = ReadCraftEssenceMainTargetResult {
+        found: false,
+        level: None,
+        level_cap: Some(30),
+        text: "1 13/3 /30".into(),
+        region: None,
+    };
+    let mut pending = Some(StrategyStage::PacketAutoFeedPending);
+    assert_eq!(
+        complete_pending_enhancement(&mut pending, &target),
+        Ok(StrategyStage::PacketAutoFeedPending)
+    );
+    assert_eq!(pending, None);
+
+    let mut pending = Some(StrategyStage::PacketSelected);
+    assert_eq!(
+        complete_pending_enhancement(&mut pending, &target),
+        Err(EnhancementCompletionError::CapMismatch {
+            expected: 20,
+            actual: Some(30),
+        })
+    );
+    assert_eq!(pending, Some(StrategyStage::PacketSelected));
+}
+
+#[test]
 fn residual_success_without_pending_commit_is_ignored() {
     assert_eq!(
         unawaited_success_action(None),

@@ -40,7 +40,7 @@ CE_GRID_LEVEL_CAPS = {
 }
 
 
-CE_MAIN_TARGET_LEVEL_CAPS = frozenset({10, 20, 50, 100})
+CE_MAIN_TARGET_LEVEL_CAPS = frozenset({10, 20, 30, 40, 50, 100})
 
 
 CE_MAIN_LEVEL_OCR_MIN_CONFIDENCE = 0.80
@@ -86,11 +86,16 @@ def _parse_ce_level_text(text: str) -> Optional[tuple[int, int]]:
 
 
 def _parse_ce_main_level_text(text: str) -> Optional[tuple[int, int]]:
-    parsed = _parse_ce_level_text(text)
+    raw_text = str(text)
+    # Joining overlapping detections such as "1 13/3 /30" invents a "3/30"
+    # pair. Let the caller inspect individual fragments and the whole label.
+    if raw_text.count("/") + raw_text.count("／") > 1:
+        return None
+
+    parsed = _parse_ce_level_text(raw_text)
     if parsed is not None and parsed[1] in CE_MAIN_TARGET_LEVEL_CAPS:
         return parsed
 
-    raw_text = str(text)
     split_duplicate = re.fullmatch(
         r"\D*(\d{1,3})[/／](\d{1,3})\s+(\d{2,4})\D*",
         raw_text,
@@ -123,7 +128,7 @@ def _parse_ce_main_level_text(text: str) -> Optional[tuple[int, int]]:
             continue
         prefix = digits[: -len(cap_text)]
         # On the large result panel RapidOCR consistently reads the slash as 1
-        # (``32/50`` -> ``32150``).  Keep this recovery limited to the four
+        # (``32/50`` -> ``32150``).  Keep this recovery limited to the known
         # caps used by the enhancement strategy.
         current_text = prefix[:-1] if prefix.endswith("1") else ""
         if not current_text:
@@ -137,10 +142,12 @@ def _parse_ce_main_level_text(text: str) -> Optional[tuple[int, int]]:
 
 
 def _parse_ce_main_cap_only_text(text: str) -> Optional[int]:
-    """Read only a known cap from an isolated slash-as-``1`` OCR token."""
+    """A detached /cap (sometimes OCR'd as 1cap) gives no current level."""
 
-    tokens = re.split(r"\s+", str(text).strip())
-    candidates = {cap for cap in CE_MAIN_TARGET_LEVEL_CAPS if f"1{cap}" in tokens}
+    tokens = set(str(text).replace("／", "/").split())
+    candidates = {
+        cap for cap in CE_MAIN_TARGET_LEVEL_CAPS if f"/{cap}" in tokens or f"1{cap}" in tokens
+    }
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 

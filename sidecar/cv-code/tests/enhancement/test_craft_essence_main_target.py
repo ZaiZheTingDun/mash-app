@@ -75,6 +75,44 @@ def test_main_target_fallback_requires_confident_consistent_level(
     assert result["levelCap"] == (None if detected == "120 150" else 50)
 
 
+@pytest.mark.parametrize(
+    ("detected", "whole_label", "level", "cap"),
+    (
+        ("13/30", "", 13, 30),
+        ("13/40", "", 13, 40),
+        ("1 13/3 /30", "", None, 30),
+        ("1 13/3 /30", "13/30", 13, 30),
+        ("1 13/3 /30", "13/40", None, 30),
+        ("1 13/4 ／40", "", None, 40),
+        ("1 13/3 /30 /40", "13/30", None, None),
+        ("1 13/3 /35", "", None, None),
+        ("1 13/3 /300", "", None, None),
+    ),
+)
+def test_main_target_reads_packet_caps_without_guessing_a_split_level(
+    cv_session, monkeypatch, detected, whole_label, level, cap
+):
+    fragments = [{"text": token} for token in detected.split()]
+    monkeypatch.setattr(
+        cv_craft_essence,
+        "_ocr_region",
+        lambda *_args, **_kwargs: {"fullText": detected, "fragments": fragments},
+    )
+    monkeypatch.setattr(
+        cv_session.ocr_service,
+        "get_ocr",
+        lambda: SimpleNamespace(text_recognizer=lambda _images: ([(whole_label, 0.99)], 0.0)),
+    )
+
+    result = cv_craft_essence._read_craft_essence_main_target(
+        cv_session.ocr_service, np.zeros((1080, 1920, 3), dtype=np.uint8)
+    )
+
+    assert result["levelCap"] == cap
+    assert result["level"] == level
+    assert result["found"] is (level is not None)
+
+
 def test_main_target_keeps_cap_evidence_if_recognition_fails(cv_session, monkeypatch):
     monkeypatch.setattr(
         cv_craft_essence,
