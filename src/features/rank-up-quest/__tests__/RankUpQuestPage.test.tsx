@@ -89,6 +89,7 @@ function renderPage(overrides: Partial<ComponentProps<typeof RankUpQuestPage>> =
     onAutomationStart: vi.fn(),
     onAutomationStartFailed: vi.fn(),
     onLogEntry: vi.fn(),
+    onUpdateProject: vi.fn(async () => {}),
   };
   const page = (props: Partial<ComponentProps<typeof RankUpQuestPage>> = {}) => (
     <RankUpQuestPage
@@ -192,6 +193,24 @@ describe("RankUpQuestPage", () => {
     expect(screen.getByRole("status")).toHaveTextContent("已选择强化任务，可以开始");
   });
 
+  it("shows how many limited AP recovery uses are left while a run consumes them", () => {
+    mockCommands();
+    renderPage({
+      battleRunStatus: {
+        phase: "running",
+        startedAtMs: 0,
+        endedAtMs: null,
+        lastCompletedAtMs: null,
+        completedRuns: 0,
+        maxRuns: null,
+        apRecoveryUsage: { gold: 1, silver: 0, bronze: 0, copper: 0, rainbow: 0 },
+      },
+    });
+
+    expect(screen.getByText("剩 1 次")).toBeInTheDocument();
+    expect(screen.getByLabelText("黄金果实剩余使用次数")).toHaveTextContent("剩 1 次");
+  });
+
   it("starts single mode with candidate identity only and ignores project repeat count", async () => {
     mockCommands();
     const user = userEvent.setup();
@@ -222,6 +241,18 @@ describe("RankUpQuestPage", () => {
     expect(call?.[1]).not.toHaveProperty("workflow.region");
     expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "返回" })).toBeDisabled();
+  });
+
+  it("edits the team's AP recovery settings from the rank-up page", async () => {
+    mockCommands();
+    const user = userEvent.setup();
+    const { onUpdateProject } = renderPage();
+
+    await user.click(await screen.findByRole("checkbox", { name: /白银果实/ }));
+
+    expect(onUpdateProject).toHaveBeenCalledWith("team-1", {
+      apRecoveryItems: ["gold", "silver"],
+    });
   });
 
   it("confirms the current quartz selection before starting", async () => {
