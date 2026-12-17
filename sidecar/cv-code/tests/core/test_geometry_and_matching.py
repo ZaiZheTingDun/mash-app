@@ -59,6 +59,35 @@ def test_match_preserves_reference_size_and_mask(masked, reference):
         assert match["region"] == pytest.approx(dict(x=20 / 1920, y=12 / 1080, w=size / 1920, h=size / 1080))
 
 
+@pytest.mark.parametrize("alpha,expected", [(127, True), (128, False)])
+@pytest.mark.parametrize("factor", [1, 2])
+def test_min_alpha_applies_after_resize_without_mutating_cache(cv_session, alpha, expected, factor):
+    store = cv_session.store
+    template = np.arange(16, dtype=np.uint8).reshape(4, 4) * 16
+    frame = cv2.cvtColor(template, cv2.COLOR_GRAY2BGR)
+    frame[:, :2] = 255 - frame[:, :2]
+    region = dict(x=0, y=0, w=1, h=1)
+    source = template.repeat(factor, axis=0).repeat(factor, axis=1)
+    mask = np.full_like(source, 255)
+    mask[:, : 2 * factor] = alpha
+    if factor == 2:
+        # Each pair averages to alpha only after the 2:1 reduction.
+        mask[:, :4:2] -= 32
+        mask[:, 1:4:2] += 32
+    original = mask.copy()
+
+    def score(**kwargs):
+        return store.score_template_region(frame, source, region, 0.99, "test", template_scale=1 / factor, **kwargs)
+
+    assert score(min_alpha=128) == score()
+    store.template_masks["test"] = mask
+    assert not score()["found"]
+    for _ in range(2):
+        assert score(min_alpha=128)["found"] is expected
+    np.testing.assert_array_equal(store.template_masks["test"], original)
+    assert not score()["found"]
+
+
 def test_close_candidates_keep_best_then_return_in_reading_order():
     def hit(x, score):
         return dict(x=x, y=0, w=2, h=2, score=score)

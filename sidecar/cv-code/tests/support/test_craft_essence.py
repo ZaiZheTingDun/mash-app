@@ -7,7 +7,7 @@ import pytest
 from mash_cv.core.templates import TemplateLoadError
 
 from ..cv_helpers import _build_template_png, _ce_target_pixel_size, _make_bgr_image
-from ..paths import CN_TEMPLATES, REPO_ROOT, SCREENSHOTS, SUPPORT_FIXTURES
+from ..paths import CN_TEMPLATES, REPO_ROOT, SCREENSHOTS, SERVERS, SUPPORT_FIXTURES
 
 
 class TestVerifySupportCE:
@@ -38,6 +38,22 @@ class TestVerifySupportCE:
         assert result["threshold"] == 0.70
         assert result["fullGateThreshold"] == 0.60
         assert result["passed"] is True, result
+
+    def test_jp_mlb_threshold_changes_verdict_only(self, cv_session):
+        store = cv_session.store
+        store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")
+        img = _make_bgr_image(1920, 1080)
+        img[791:877, 58:336] = cv2.imread(str(SUPPORT_FIXTURES / "jp_ce_1966_event_bonus.png"))
+        img = cv2.resize(img, (1280, 720), interpolation=cv2.INTER_AREA)
+        region = dict(x=0.030, y=0.732, w=0.145, h=0.080)
+        args = (store, img, region, str(SUPPORT_FIXTURES / "ce_1966_card.png"), 0.70)
+        normal = cv_craft_essence._verify_support_ce(*args, mlb_required=True)
+        strict = cv_craft_essence._verify_support_ce(*args, mlb_required=True, mlb_icon_threshold=0.85)
+        icon, strict_icon = normal["iconChecks"][0], strict["iconChecks"][0]
+        assert icon["score"] == pytest.approx(strict_icon["score"])
+        assert icon["threshold"] == 0.70 and strict_icon["threshold"] == 0.85
+        assert icon["passed"] and normal["passed"]
+        assert not strict_icon["passed"] and not strict["passed"]
 
     @pytest.mark.parametrize("size", [(2560, 1440), (1920, 1080)])
     @pytest.mark.parametrize("wrong_ce", [48, 910])
@@ -248,6 +264,8 @@ class TestVerifySupportCE:
         cv2.rectangle(mlb, (2, 2), (13, 13), 255, 2)
         cv_session.store.templates[cv_craft_essence.CE_MLB_ICON_TEMPLATE] = mlb
         try:
+            optional = _verify_support_ce(cv_session.store, img, region, tmpl_path, 0.7, mlb_required=False)
+            assert optional["passed"] and not optional["iconChecks"]
             missing = _verify_support_ce(cv_session.store, img, region, tmpl_path, 0.7, True)
             assert missing["passed"] is False, missing
             assert missing["iconChecks"][0]["kind"] == "mlb"
@@ -551,6 +569,64 @@ class TestGrandBondDecorationIcons:
                 "the loader should not store no-op masks."
             )
 
+    def _lunchtime_sample(self, size, button_y):
+        # Restore the original coordinates before resizing to preserve subpixel alignment.
+        img = _make_bgr_image(2420, 1330)
+        img[408:514, 410:720] = cv2.imread(str(SUPPORT_FIXTURES / "cn_ce_330_grand_slot.png"))
+        region = self._slot_region(button_y / size[1], slot=0)
+        return cv2.resize(img, size, interpolation=cv2.INTER_AREA), region
+
+    @pytest.mark.parametrize(
+        "size,button_y",
+        [
+            # Before filtering faint edges: 0.7982, 0.7825, 0.8387, 0.8543 respectively.
+            ((2420, 1330), 390),
+            ((1920, 1080), 317),
+            ((1600, 900), 264),
+            ((1280, 720), 212),
+        ],
+    )
+    def test_lunchtime_mlb_on_light_background(self, cv_session, size, button_y):
+        img, region = self._lunchtime_sample(size, button_y)
+        result = cv_craft_essence._verify_support_ce(
+            cv_session.store, img, region, str(SUPPORT_FIXTURES / "ce_330_card.png"), 0.70, mlb_required=True
+        )
+        assert result["passed"], result
+        assert result["iconChecks"][0]["score"] > 0.85
+
+    @pytest.mark.parametrize("offset", [1, 2, 3])
+    def test_lunchtime_mlb_tolerates_high_anchor(self, cv_session, offset):
+        img, region = self._lunchtime_sample((1920, 1080), 317 - offset)
+        args = (cv_session.store, img, region, str(SUPPORT_FIXTURES / "ce_330_card.png"), 0.70)
+        artwork_only = cv_craft_essence._verify_support_ce(*args)
+        result = cv_craft_essence._verify_support_ce(*args, mlb_required=True)
+        icon = result["iconChecks"][0]
+        assert icon["passed"] and icon["threshold"] == 0.70, icon
+        assert icon["region"] == pytest.approx(dict(x=526 / 1920, y=375 / 1080, w=32 / 1920, h=32 / 1080))
+        assert result["score"] == pytest.approx(artwork_only["score"])
+        assert result["passed"], result
+
+    @staticmethod
+    def _mlb_icon(store, img, region):
+        return cv_craft_essence._verify_ce_decoration_icon(
+            store,
+            img,
+            region,
+            cv_craft_essence.CE_MLB_ICON_TEMPLATE,
+            "mlb",
+            dict(x=0.55, y=0.30, w=0.45, h=0.70),
+        )
+
+    def test_mlb_search_clips_at_bottom_of_frame(self, cv_session):
+        img, region = self._lunchtime_sample((1920, 1080), 317)
+        # Move the slot down until only the top of the star remains visible.
+        shift = 1080 - 387
+        img[shift:] = img[:387]
+        region["y"] += shift / 1080
+        icon = self._mlb_icon(cv_session.store, img, region)
+        assert not icon["passed"]
+        assert icon["region"]["y"] + icon["region"]["h"] <= 1.0
+
     def test_mlb_icon_score_survives_busy_background(self, cv_session):
         """Slot 2 of Iori's row in the fixture has a fully-limit-broken
         CE whose MLB star sits on top of Mash's pink hair — i.e. a
@@ -561,37 +637,17 @@ class TestGrandBondDecorationIcons:
         behind them) and the runner therefore reported "满破图标不匹配"
         on a row that *is* MLB'd. With alpha-aware matching the score
         must comfortably clear the 0.70 decoration threshold."""
-        from mash_cv.support.craft_essence import (
-            CE_MLB_ICON_TEMPLATE,
-            _verify_ce_decoration_icon,
-        )
-
         img = cv2.imread(self.FIXTURE, cv2.IMREAD_COLOR)
         assert img is not None
-        ce2 = self._slot_region(button_y_norm=0.435, slot=2)
-        result = _verify_ce_decoration_icon(
-            cv_session.store,
-            img,
-            ce2,
-            CE_MLB_ICON_TEMPLATE,
-            "mlb",
-            {"x": 0.55, "y": 0.30, "w": 0.45, "h": 0.70},
-        )
+        absent, below, result = [
+            self._mlb_icon(cv_session.store, img, self._slot_region(button_y_norm=0.435, slot=slot))
+            for slot in range(3)
+        ]
         assert result["passed"] is True, result
         assert result["score"] > 0.80, result
 
-        # Slot 0 has *no* MLB star (regular non-MLB CE). The masked
-        # match must still reject it — otherwise we have made the check
-        # too permissive and would silently pass non-MLB rows.
-        ce0 = self._slot_region(button_y_norm=0.435, slot=0)
-        absent = _verify_ce_decoration_icon(
-            cv_session.store,
-            img,
-            ce0,
-            CE_MLB_ICON_TEMPLATE,
-            "mlb",
-            {"x": 0.55, "y": 0.30, "w": 0.45, "h": 0.70},
-        )
+        # Slot 0 must fail even though the next slot has a star.
+        assert below["passed"], below
         assert absent["passed"] is False, absent
         assert absent["score"] < 0.65, absent
 
@@ -747,6 +803,22 @@ class TestGrandBondDecorationIcons:
         assert strict["fullGateScore"] == full["score"]
         assert not strict["fullGatePassed"] and not strict["passed"], strict
 
+        wrong_bond = _verify_support_ce(
+            cv_session.store,
+            img,
+            region,
+            str(SUPPORT_FIXTURES / "ce_1893_card.png"),
+            0.70,
+            mlb_required=True,
+            grand_bond_ce_mode="bond",
+        )
+        assert wrong_bond["score"] == pytest.approx(result["score"])
+        assert {check["kind"]: check["passed"] for check in wrong_bond["iconChecks"]} == {
+            "mlb": True,
+            "grandBond": False,
+        }
+        assert not wrong_bond["passed"]
+
         wrong = _verify_support_ce(
             cv_session.store,
             img,
@@ -756,6 +828,7 @@ class TestGrandBondDecorationIcons:
             mlb_required=True,
             grand_bond_ce_mode="bondNp",
         )
+        assert all(check["passed"] for check in wrong["iconChecks"])
         assert not wrong["passed"], wrong
 
     def test_bond_mode_falls_back_to_full_artwork_region(self, cv_session, tmp_path):

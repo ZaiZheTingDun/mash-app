@@ -157,6 +157,8 @@ class TemplateStore:
         template_key: Optional[str] = None,
         template_scale: float = 1.0,
         template_reference_width: Optional[float] = None,
+        *,
+        min_alpha: Optional[int] = None,
     ) -> dict:
         return matching._score_template_region(
             img,
@@ -168,6 +170,7 @@ class TemplateStore:
             template_reference_width,
             static_template_keys=self.static_template_keys,
             template_masks=self.template_masks,
+            min_alpha=min_alpha,
         )
 
     def template_path_for_key(self, template_key: str) -> Optional[str]:
