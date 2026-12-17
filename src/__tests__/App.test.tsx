@@ -1277,9 +1277,9 @@ describe("App active project restore", () => {
   });
 
   it.each([
-    ["友情点召唤", "Windows", "开始", "friend_point_summon_automation", "friend-point-summon-automation-status"],
+    ["友情点召唤", "Windows", "开始召唤", "friend_point_summon_automation", "friend-point-summon-automation-status"],
     ["强化", "Windows", "开始制作丸子", "craft_essence_enhancement_automation", "craft-essence-enhancement-automation-status"],
-    ["友情点召唤", "native event", "开始", "friend_point_summon_automation", "friend-point-summon-automation-status"],
+    ["友情点召唤", "native event", "开始召唤", "friend_point_summon_automation", "friend-point-summon-automation-status"],
     ["强化", "native event", "开始制作丸子", "craft_essence_enhancement_automation", "craft-essence-enhancement-automation-status"],
   ] as const)("restores %s after the %s packet capture menu without restarting it", async (page, menu, start, command, event) => {
     const listeners = new Map<string, Set<Parameters<typeof listen>[1]>>();
@@ -1317,8 +1317,11 @@ describe("App active project restore", () => {
     await click("主页");
     await openTask();
     if (page === "友情点召唤") {
-      await user.type(screen.getByLabelText("召唤批次"), "3");
+      await user.clear(screen.getByLabelText("召唤批次"));
+      await user.type(screen.getByLabelText("召唤批次"), "5");
+      await click("从者仓满时");
       await user.click(screen.getByLabelText("出售 4 星狗粮"));
+      await click("确定");
     }
     if (page === "强化") await user.click(screen.getByRole("radio", { name: "快速策略" }));
     await click(start);
@@ -1341,17 +1344,16 @@ describe("App active project restore", () => {
         status: "running", currentScreen: "FriendPointSummonResult", message: "完成第 2 批",
         completedBatches: 2, summonedCount: 200,
       });
-      expect(screen.getAllByRole("definition").map(item => item.textContent)).toEqual(["2批", "200次"]);
-      expect(screen.getByLabelText("召唤批次")).toHaveValue("3");
-      expect(screen.getByLabelText("出售 4 星狗粮")).toBeChecked();
-      expect(screen.getByLabelText("出售 4 星狗粮")).toBeDisabled();
+      expect(screen.getAllByRole("definition").map(item => item.textContent)).toEqual(["2 / 5批", "200次"]);
+      expect(screen.getByText("自动变还 · ★4 狗粮")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "从者仓满时" })).not.toBeInTheDocument();
     } else {
       const fast = screen.getByRole("radio", { name: "快速策略" });
       expect(fast).toBeChecked();
       expect(fast).toBeDisabled();
     }
     expect(screen.getByRole("button", { name: "国服" })).toBeDisabled();
-    await click("停止");
+    await click(page === "强化" ? "停止" : "停止召唤");
     expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === `start_${command}`)).toHaveLength(1);
     expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === `stop_${command}`)).toHaveLength(1);
     active = false;
@@ -1392,7 +1394,7 @@ describe("App active project restore", () => {
     await click("主页");
     await click("工具");
     await click("友情点召唤");
-    await click("开始");
+    await click("开始召唤");
     expect(runningRead).toHaveBeenCalled();
     await emit("packet-capture-requested", null);
     await screen.findByRole("main", { name: "抓包" });
@@ -1404,7 +1406,7 @@ describe("App active project restore", () => {
     await click("工具");
     await click("友情点召唤");
     expect(screen.getByRole("button", { name: "国服" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "开始" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "开始召唤" })).toBeEnabled();
     expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "start_friend_point_summon_automation")).toHaveLength(1);
     await click("操作日志");
     expect(screen.getAllByText("召唤已完成")).toHaveLength(1);
@@ -1418,12 +1420,12 @@ describe("App active project restore", () => {
     await user.click(screen.getByRole("button", { name: "主页" }));
     await user.click(screen.getByRole("button", { name: "工具" }));
     await user.click(screen.getByRole("button", { name: "友情点召唤" }));
-    await user.click(screen.getByRole("button", { name: "开始" }));
+    await user.click(screen.getByRole("button", { name: "开始召唤" }));
     await user.click(await revealSettings(user));
     await screen.findByRole("main", { name: "设置" });
     await user.click(screen.getByRole("button", { name: "关闭设置" }));
-    expect(screen.queryByRole("button", { name: "开始" })).not.toBeInTheDocument();
-    const stop = screen.getByRole("button", { name: "停止" });
+    expect(screen.queryByRole("button", { name: "开始召唤" })).not.toBeInTheDocument();
+    const stop = screen.getByRole("button", { name: "停止召唤" });
     expect(stop).toBeEnabled();
     await user.click(stop);
     expect(invoke).toHaveBeenCalledWith("stop_friend_point_summon_automation");
@@ -1644,10 +1646,10 @@ describe("App active project restore", () => {
     await user.click(screen.getByRole("button", { name: "友情点召唤" }));
 
     expect(
-      screen.getByRole("button", { name: "开始" })
+      screen.getByRole("button", { name: "开始召唤" })
     ).toBeInTheDocument();
     expect(
-      screen.getByText("100 次召唤")
+      screen.getByText("每批 100 次")
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "返回" }));
     expect(screen.getByRole("navigation", { name: "主页菜单" })).toBeInTheDocument();

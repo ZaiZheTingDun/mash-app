@@ -2,13 +2,89 @@
   grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
 }
 
-.friend-point-limit {
-  width: 112px;
+.friend-point-summon-page .friend-point-modes .option-card-radio-item {
+  height: auto;
+  min-height: 63px;
+  padding-bottom: var(--mash-space-16);
 }
 
-.friend-point-summon-note.rt-Text {
-  margin: 0;
-  line-height: var(--mash-leading-loose);
+.friend-point-summon-page .battle-body {
+  gap: var(--mash-space-28);
+  padding-top: var(--mash-space-12);
+}
+
+.friend-point-summon-page .battle-panel,
+.friend-point-summon-page .battle-panel:first-child {
+  min-height: 0;
+  gap: var(--mash-space-12);
+}
+
+.friend-point-inset {
+  padding-inline: var(--mash-space-20);
+}
+
+.friend-point-amount {
+  min-height: 34px;
+}
+
+.friend-point-limit {
+  width: 96px;
+}
+
+.friend-inventory-row {
+  padding: var(--mash-space-14) var(--mash-space-20);
+}
+
+button.friend-inventory-row {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--mash-space-12);
+  background: transparent;
+  border: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.friend-inventory-row + .friend-inventory-row,
+.friend-ember-row {
+  border-top: 1px solid var(--mash-color-border-default);
+}
+
+button.friend-inventory-row:hover {
+  background: var(--mash-color-surface-hover);
+}
+
+button.friend-inventory-row:focus-visible {
+  outline: 2px solid var(--mash-color-border-focus);
+  outline-offset: -2px;
+}
+
+.friend-inventory-action {
+  flex-shrink: 0;
+  font-weight: var(--mash-weight-medium);
+}
+
+.friend-inventory-action[data-active="true"],
+.friend-inventory-action svg {
+  color: var(--mash-color-accent-default);
+}
+
+.friend-craft-modes.rt-RadioGroupRoot {
+  gap: var(--mash-space-16);
+}
+
+.friend-craft-modes label,
+.friend-ember-row label {
+  cursor: pointer;
+}
+
+.friend-point-summon-footer > .rt-Flex {
+  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .friend-point-summon-progress {
@@ -47,11 +123,18 @@
   color: var(--mash-color-text-muted);
 }
 
-@media (max-width: 600px) {
+@media (max-width: 850px), (max-height: 620px) {
+  .friend-point-summon-page .battle-body { gap: var(--mash-space-16); }
+  .friend-inventory-row { padding-block: var(--mash-space-10); }
+}
+
+@media (max-width: 680px) {
+  .friend-point-summon-page .friend-point-modes.battle-repeat-cards { grid-template-columns: 1fr; }
+  .friend-point-inset, .friend-inventory-row { padding-inline: 0; }
+  button.friend-inventory-row { flex-wrap: wrap; }
+  .friend-point-summon-footer { flex-wrap: wrap; row-gap: var(--mash-space-8); }
+  .friend-point-summon-footer .task-status { flex-basis: 100%; }
+  .workspace-page > .friend-point-summon-footer { flex-basis: auto; }
   .friend-point-summon-progress { gap: var(--mash-space-16); }
   .friend-point-summon-progress dd { font-size: calc(26px * var(--mash-font-scale)); }
-  .friend-point-summon-footer { flex-wrap: wrap; }
-  .friend-point-summon-footer .task-status { flex-basis: 100%; }
-  .friend-point-summon-footer .task-action-button { margin-left: auto; }
-  .workspace-page > .friend-point-summon-footer { flex-basis: auto; }
 }

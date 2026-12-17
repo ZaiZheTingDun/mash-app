@@ -27,7 +27,7 @@ pub(super) enum Capacity {
 impl SummonOptions {
     pub(crate) fn validate(&self) -> Result<(), String> {
         if !self.cleanup_only && self.batch_limit == Some(0) {
-            return Err("请填写正整数批次，留空表示不限批次".into());
+            return Err("请填写正整数批次，或选择持续召唤".into());
         }
         if self.ember_stars.iter().any(|star| !(2..=5).contains(star)) {
             return Err("出售狗粮仅支持选择 2 至 5 星".into());
