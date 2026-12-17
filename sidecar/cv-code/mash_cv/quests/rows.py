@@ -30,6 +30,10 @@ RANK_UP_QUEST_VISIBLE_TOP = 0.135
 RANK_UP_QUEST_VISIBLE_BOTTOM = 0.965
 RANK_UP_QUEST_ACTIONABLE_LUMA = 92.0
 RANK_UP_QUEST_ACTIONABLE_VALUE = 105.0
+# The row header label is rendered with the game's own font and has drifted in
+# size between client builds (roughly 0.85x of the reference capture in the
+# 2026-11 CN build). Try a few scales so the anchor keeps matching.
+RANK_UP_QUEST_ROW_ANCHOR_SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75)
 
 
 def _rank_up_quest_row_color_stats(img: np.ndarray, row: dict) -> tuple[float, float, float]:
@@ -54,18 +58,53 @@ def _rank_up_quest_row_color_stats(img: np.ndarray, row: dict) -> tuple[float, f
     return float(gray.mean()), float(hsv[:, :, 1].mean()), float(hsv[:, :, 2].mean())
 
 
+def _find_rank_up_quest_row_anchors(store: TemplateStore, img: np.ndarray) -> list[dict]:
+    """Match the "强化关卡" header label across the client's current text scale."""
+    candidates: list[dict] = []
+    for scale in RANK_UP_QUEST_ROW_ANCHOR_SCALES:
+        candidates.extend(
+            _find_all_template_matches(
+                store,
+                img,
+                RANK_UP_QUEST_ROW_TEMPLATE,
+                RANK_UP_QUEST_LIST_REGION,
+                RANK_UP_QUEST_ANCHOR_THRESHOLD,
+                template_scale=scale,
+            )
+        )
+    anchors: list[dict] = []
+    for candidate in sorted(candidates, key=lambda match: match["score"], reverse=True):
+        cx = candidate["x"] + candidate["w"] / 2.0
+        cy = candidate["y"] + candidate["h"] / 2.0
+        duplicate = False
+        for kept in anchors:
+            kx = kept["x"] + kept["w"] / 2.0
+            ky = kept["y"] + kept["h"] / 2.0
+            if abs(cx - kx) < 0.02 and abs(cy - ky) < 0.02:
+                duplicate = True
+                break
+        if not duplicate:
+            anchors.append(candidate)
+    return sorted(anchors, key=lambda match: (match["y"], match["x"]))
+
+
 def _find_rank_up_quest_rows(settings: ScreenConfig, store: TemplateStore, img: np.ndarray) -> dict:
     row_config = settings.config.get("screens", {}).get("RankUpQuest", {}).get("rowDetection", {})
     width_scales = tuple(row_config.get("anchorWidthScales", (1.0,)))
     pair_by_left_edge = row_config.get("anchorPairAlignment", "center") == "left"
-    rank_anchors = _find_all_template_matches(
-        store,
-        img,
-        RANK_UP_QUEST_ROW_TEMPLATE,
-        RANK_UP_QUEST_LIST_REGION,
-        RANK_UP_QUEST_ANCHOR_THRESHOLD,
-        width_scales=width_scales,
-    )
+    if "anchorWidthScales" in row_config:
+        rank_anchors = _find_all_template_matches(
+            store,
+            img,
+            RANK_UP_QUEST_ROW_TEMPLATE,
+            RANK_UP_QUEST_LIST_REGION,
+            RANK_UP_QUEST_ANCHOR_THRESHOLD,
+            width_scales=width_scales,
+        )
+    else:
+        # Clients without a configured scale list (e.g. CN) can still draw
+        # the row header smaller than the reference template.
+        rank_anchors = _find_rank_up_quest_row_anchors(store, img)
     cost_anchors = _find_all_template_matches(
         store,
         img,

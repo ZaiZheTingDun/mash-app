@@ -83,12 +83,21 @@ def _find_all_template_matches(
     template_key: str,
     region: dict,
     threshold: float,
+    template_scale: float = 1.0,
     width_scales: tuple[float, ...] = (1.0,),
     template_reference_width: Optional[float] = None,
 ) -> list[dict]:
     """Return vertically distinct matches for one static UI label."""
     tmpl = store.get_template(template_key)
     tmpl = store.scale_static_template_for_image(tmpl, img, template_key, template_reference_width)
+    if abs(template_scale - 1.0) > 1e-6:
+        tmpl = cv2.resize(
+            tmpl,
+            None,
+            fx=template_scale,
+            fy=template_scale,
+            interpolation=cv2.INTER_AREA if template_scale < 1.0 else cv2.INTER_CUBIC,
+        )
     h, w = img.shape[:2]
     rx = max(0, int(round(float(region["x"]) * w)))
     ry = max(0, int(round(float(region["y"]) * h)))
