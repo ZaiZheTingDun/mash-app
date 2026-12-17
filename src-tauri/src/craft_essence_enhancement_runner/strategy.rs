@@ -254,21 +254,13 @@ impl CraftEssenceEnhancementRunner {
                 );
                 return Ok(true);
             }
-            if strategy == AutoFeedStrategy::FastBomb {
-                return Ok(self.finish_fast_cleanup(
-                    Screen::Main {
-                        target_selected: true,
-                        ready: false,
-                    },
-                    "没有可用的 1 星、2 星未强化素材",
-                ));
-            }
-            self.transition(LifecycleEvent::Finished);
-            self.emit(
-                "CraftEssenceEnhancement",
-                "一星和二星推荐素材均已耗尽，丸子制作结束",
-            );
-            return Ok(false);
+            return Ok(self.finish_cleanup(
+                Screen::Main {
+                    target_selected: true,
+                    ready: false,
+                },
+                "没有可用的 1 星、2 星未强化素材",
+            ));
         }
 
         self.recommend_ready_waits = 0;
@@ -300,8 +292,8 @@ impl CraftEssenceEnhancementRunner {
         Ok(true)
     }
 
-    pub(super) fn finish_fast_cleanup(&mut self, screen: Screen, reason: &str) -> bool {
-        if let Some(close) = fast_cleanup_close_button(screen) {
+    pub(super) fn finish_cleanup(&mut self, screen: Screen, reason: &str) -> bool {
+        if let Some(close) = cleanup_close_button(screen) {
             self.emit(
                 "CraftEssenceEnhancement",
                 "关闭当前列表或推荐窗口，返回强化主页",
@@ -315,7 +307,7 @@ impl CraftEssenceEnhancementRunner {
         self.emit(
             "CraftEssenceEnhancement",
             &format!(
-                "{reason}，快速策略结束（共完成 {} 次强化）",
+                "{reason}，丸子制作结束（共完成 {} 次强化）",
                 self.completed_enhancements
             ),
         );

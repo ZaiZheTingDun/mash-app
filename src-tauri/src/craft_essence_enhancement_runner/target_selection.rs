@@ -239,7 +239,7 @@ impl CraftEssenceEnhancementRunner {
                         return Ok(true);
                     }
                     BombSearchAction::FinishFast => {
-                        return Ok(self.finish_fast_cleanup(
+                        return Ok(self.finish_cleanup(
                             Screen::CraftEssenceSelect { descending },
                             "未找到 5 张同名的未锁定 1 星底卡",
                         ));

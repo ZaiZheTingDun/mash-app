@@ -946,9 +946,31 @@ fn fast_feed_reselects_after_each_full_bomb_even_past_the_qp_goal() {
 }
 
 #[test]
-fn fast_cleanup_leaves_the_list_or_recommendation_dialog_without_submitting() {
-    let close =
-        |screen| fast_cleanup_close_button(screen).map(|point| point.to_physical(1920, 1080));
+fn material_exhaustion_keeps_the_dialog_only_for_the_qp_one_star_retry() {
+    use EmptyMaterialAction::*;
+    use RecommendMaterialProfile::*;
+    let dialog = Screen::RecommendMaterialDialog;
+    assert_eq!(after_empty_notice(TwoStarOnly, dialog), TryOneStar);
+    for profile in [OneStarOnly, OneAndTwoStar] {
+        assert_eq!(after_empty_notice(profile, Screen::Unknown), Wait);
+        assert_eq!(
+            after_empty_notice(profile, Screen::RecommendMaterialEmptyDialog),
+            Wait
+        );
+        assert_eq!(after_empty_notice(profile, dialog), Finish);
+        assert!(cleanup_close_button(dialog).is_some());
+        let main = Screen::Main {
+            target_selected: true,
+            ready: false,
+        };
+        assert_eq!(after_empty_notice(profile, main), Finish);
+        assert!(cleanup_close_button(main).is_none());
+    }
+}
+
+#[test]
+fn cleanup_leaves_the_list_or_recommendation_dialog_without_submitting() {
+    let close = |screen| cleanup_close_button(screen).map(|point| point.to_physical(1920, 1080));
     assert_eq!(
         close(Screen::CraftEssenceSelect { descending: false }),
         Some((76, 64))

@@ -142,7 +142,25 @@ pub(super) fn lock_exit_action(
     })
 }
 
-pub(super) fn fast_cleanup_close_button(screen: Screen) -> Option<super::Point> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EmptyMaterialAction {
+    Wait,
+    TryOneStar,
+    Finish,
+}
+
+pub(super) fn after_empty_notice(
+    profile: RecommendMaterialProfile,
+    screen: Screen,
+) -> EmptyMaterialAction {
+    match screen {
+        Screen::Unknown | Screen::RecommendMaterialEmptyDialog => EmptyMaterialAction::Wait,
+        _ if profile == RecommendMaterialProfile::TwoStarOnly => EmptyMaterialAction::TryOneStar,
+        _ => EmptyMaterialAction::Finish,
+    }
+}
+
+pub(super) fn cleanup_close_button(screen: Screen) -> Option<super::Point> {
     match screen {
         Screen::CraftEssenceSelect { .. } => Some(super::TARGET_LIST_CLOSE_BUTTON),
         Screen::RecommendMaterialDialog => Some(super::RECOMMEND_CLOSE_BUTTON),
