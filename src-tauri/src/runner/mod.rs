@@ -14,7 +14,7 @@ mod diagnostics;
 mod engine;
 mod fault_injection;
 mod grand;
-mod interlude;
+mod interlude_quest;
 mod party;
 mod prebattle;
 mod progress;
@@ -34,15 +34,16 @@ use config::GrandServantRuntimeConfig;
 pub use config::*;
 pub(crate) use coords::*;
 pub(crate) use grand::*;
-use interlude::InterludeRuntime;
+pub(crate) use interlude_quest::*;
 pub(crate) use party::*;
 use progress::{RunStatistics, Settlement, SupportSearch};
 pub(crate) use rank_up_quest::*;
 pub(crate) use results::*;
 pub(crate) use state::*;
 pub(crate) use support::*;
-use team_verification::TeamCheckPlan;
-pub(crate) use team_verification::{build_team_check_targets, GrandCeExpectation, TeamCheckTarget};
+pub(crate) use team_verification::{
+    build_team_check_targets, GrandCeExpectation, TeamCheckPlan, TeamCheckTarget,
+};
 pub use team_verification::{
     TeamCheckIssue, TeamVerificationControl, TeamVerificationDecision, TeamVerificationReport,
 };
@@ -178,7 +179,7 @@ pub struct Runner {
     sidecar_cache: Arc<Mutex<Option<SidecarClient>>>,
     config: RunConfig,
     rank_up_quest: Option<RankUpQuestRuntime>,
-    interlude: Option<InterludeRuntime>,
+    interlude_quest: Option<InterludeQuestRuntime>,
     scenes: Vec<BattleScene>,
     advanced_mode: bool,
     advanced_scenes: Vec<AdvancedBattleScene>,
@@ -261,7 +262,10 @@ impl Runner {
         } = plan;
         let touch = touch::build(&adb, &sidecar, &app_handle, (screen_w, screen_h));
         let rank_up_quest = config.rank_up_quest.clone().map(RankUpQuestRuntime::new);
-        let interlude = config.interlude.map(InterludeRuntime::new);
+        let interlude_quest = config
+            .interlude_quest
+            .clone()
+            .map(InterludeQuestRuntime::new);
         Self {
             diagnostic_adb: adb,
             touch,
@@ -269,7 +273,7 @@ impl Runner {
             sidecar_cache,
             config,
             rank_up_quest,
-            interlude,
+            interlude_quest,
             scenes,
             advanced_mode,
             advanced_scenes,

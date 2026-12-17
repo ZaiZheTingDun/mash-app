@@ -12,7 +12,6 @@ import { useTaskStatus } from "../status/useWindowTasks";
 import { ProjectBar } from "../projects/ProjectBar";
 import type { Server } from "../../types/server";
 import type {
-  InterludeCaptureResult,
   NormalizedRect,
   RankUpQuestCaptureResult,
   RankUpQuestMode,
@@ -21,7 +20,6 @@ import type { RunSettingsPatch } from "../../types/project";
 
 interface RankUpQuestPageProps extends Omit<ComponentProps<typeof ProjectBar>, "disabled" | "headerStyle"> {
   server: Server | null;
-  interlude?: boolean;
   onBack: () => void;
   onAutomationStart?: () => void;
   onAutomationStartFailed?: () => void;
@@ -44,7 +42,6 @@ export function RankUpQuestPage(props: RankUpQuestPageProps) {
 
 function RankUpQuestServerPage({
   server,
-  interlude = false,
   projects,
   activeProjectId,
   onBack,

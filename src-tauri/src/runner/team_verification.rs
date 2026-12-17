@@ -78,6 +78,15 @@ impl TeamVerificationControl {
         &self.run_id
     }
 
+    /// Start a run with the verification gate already waived. Used by the
+    /// standalone interlude flow, whose teams may be fixed/auto formed.
+    pub(crate) fn skipped() -> Self {
+        Self {
+            skipped: true,
+            ..Self::default()
+        }
+    }
+
     fn block(&mut self, issues: Vec<TeamCheckIssue>) -> TeamVerificationReport {
         self.check_id += 1;
         self.decision = None;
@@ -129,6 +138,17 @@ pub(crate) struct TeamCheckTarget {
 pub(crate) struct TeamCheckPlan {
     pub(super) formation: Vec<TeamCheckTarget>,
     pub(super) owned_grand: Vec<OwnedGrandCheckTarget>,
+}
+
+impl TeamCheckPlan {
+    /// A plan with no expected slots, used by flows that never read a team
+    /// layout (standalone interlude automation).
+    pub(crate) fn empty() -> Self {
+        Self {
+            formation: Vec::new(),
+            owned_grand: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -430,7 +450,7 @@ impl Runner {
             }
             let decision = self.run.team_verification.lock().unwrap().take_decision();
             if let Some(decision) = decision {
-                self.battle.resume_after_team_verification(Instant::now());
+                self.battle.reset_battle_load_wait(Instant::now());
                 self.transition_lifecycle(RunnerLifecycleEvent::VerificationResolved);
                 self.emit(
                     "TeamConfirm",

@@ -20,6 +20,7 @@ import { CraftEssenceEnhancementPage } from "./features/craft-essence-enhancemen
 import { FriendPointSummonPage } from "./features/friend-point-summon/FriendPointSummonPage";
 import { LotteryDrawPage } from "./features/lottery-draw/LotteryDrawPage";
 import { RankUpQuestPage } from "./features/rank-up-quest/RankUpQuestPage";
+import { InterludePage } from "./features/interlude/InterludePage";
 import { AutoBattlePage } from "./features/auto-battle/AutoBattlePage";
 import { HomePage } from "./features/home/HomePage";
 import { BenchPage } from "./features/bench/BenchPage";
@@ -478,6 +479,11 @@ function App({
     setView("rankUpQuest");
   }, []);
 
+  const handleOpenInterlude = useCallback(() => {
+    if (!featureToggles.interlude || isNavigationLocked()) return;
+    setView("interlude");
+  }, [isNavigationLocked]);
+
   const handleOpenAutoBattle = useCallback(() => {
     if (!featureToggles.autoBattle) return;
     setView("autoBattle");
@@ -602,6 +608,7 @@ function App({
               showSummon={featureToggles.friendPointSummon}
               showEnhancement={featureToggles.craftEssenceEnhancement}
               showRankUpQuest={featureToggles.rankUpQuest}
+              showInterlude={featureToggles.interlude}
               showAutoBattle={featureToggles.autoBattle}
               onSelectFigure={handleSelectHomeFigure}
               onOpenTeam={handleBackToConfig}
@@ -610,7 +617,7 @@ function App({
               onOpenLotteryDraw={() => setView("lotteryDraw")}
               onOpenCraftEssenceEnhancement={handleOpenCraftEssenceEnhancement}
               onOpenRankUpQuest={handleOpenRankUpQuest}
-              onOpenInterlude={() => setView("interlude")}
+              onOpenInterlude={handleOpenInterlude}
               onOpenAutoBattle={handleOpenAutoBattle}
               onOpenBench={featureToggles.bench ? handleOpenBench : undefined}
             />
@@ -630,13 +637,21 @@ function App({
               onLogEntry={appendOperationLog}
               battleRunStatus={battleRunStatus}
             />
-          ) : (view === "rankUpQuest" && featureToggles.rankUpQuest) || view === "interlude" ? (
+          ) : view === "rankUpQuest" && featureToggles.rankUpQuest ? (
             <RankUpQuestPage
               key={view}
-              interlude={view === "interlude"}
               server={server}
               {...sharedProjectProps}
               projects={runProjects}
+              onBack={handleOpenHome}
+              onAutomationStart={() => handleBattleAutomationStart(null)}
+              onAutomationStartFailed={handleBattleAutomationStartFailed}
+              onLogEntry={appendOperationLog}
+            />
+          ) : view === "interlude" && featureToggles.interlude ? (
+            <InterludePage
+              servants={servants}
+              craftEssences={craftEssences}
               onBack={handleOpenHome}
               onAutomationStart={() => handleBattleAutomationStart(null)}
               onAutomationStartFailed={handleBattleAutomationStartFailed}

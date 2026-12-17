@@ -188,42 +188,6 @@ pub struct FindRankUpQuestRowsResult {
     pub diagnostics: RankUpQuestDiagnostics,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum InterludeRowKind {
-    QuickLink,
-    Quest,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InterludeIdentity {
-    pub portrait: [u32; 4],
-    pub title: [u32; 4],
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InterludeRow {
-    pub candidate_id: String,
-    pub region: NormRect,
-    pub kind: InterludeRowKind,
-    #[serde(skip_serializing)]
-    pub identity: InterludeIdentity,
-    pub restricted: bool,
-    pub actionable: bool,
-    #[serde(skip_serializing)]
-    pub progress: Option<u8>,
-}
-
-#[derive(Debug, Clone, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InterludeRows {
-    pub rows: Vec<InterludeRow>,
-    pub at_top: bool,
-    pub at_bottom: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrderChangeSelectionProbe {
@@ -882,12 +846,75 @@ pub struct FindSupportsResult {
     pub diagnostics: SupportDiagnostics,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterludeQuestRow {
+    pub candidate_id: String,
+    pub region: NormRect,
+    /// Region containing the row title; used for title fingerprinting.
+    pub title_region: NormRect,
+    /// Compact visual fingerprint of the title region. The runner compares
+    /// these to identify the same quest across list refreshes.
+    pub title_signature: String,
+    /// ``normal`` | ``quickLink`` | ``freeQuest``.
+    pub kind: String,
+    pub actionable: bool,
+    pub anchor_score: f64,
+    pub mean_luma: f64,
+    pub mean_saturation: f64,
+    pub mean_value: f64,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterludeQuestDiagnostics {
+    pub normal_anchor_count: u32,
+    pub quick_link_anchor_count: u32,
+    pub free_quest_anchor_count: u32,
+    pub paired_row_count: u32,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindInterludeQuestRowsResult {
+    #[serde(default)]
+    pub rows: Vec<InterludeQuestRow>,
+    #[serde(default)]
+    pub diagnostics: InterludeQuestDiagnostics,
+}
+
 // ---------------------------------------------------------------------------
 // Screen enum
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum Screen {
+    Main,
+    ChaldeaGate,
+    InterludeQuest,
+    InterludeStage,
+    QuestConfirm,
+    TurnLimitQuestConfirm,
+    DialogueBattleQuestConfirm,
+    NoBattleQuestConfirm,
+    FormationLimitDialog,
+    FormationConditionDialog,
+    FormationSourceDialog,
+    FormationUnsatisfiedDialog,
+    FrontlineIncompleteDialog,
+    AutoFormationDialog,
+    EmptySlotAutoFormationDialog,
+    FormationEditor,
+    TeamConfirmInterlude,
+    Dialog,
+    DialogSkipConfirm,
+    BattleContinue,
+    RetreatConfirm,
+    RetreatNotice,
+    CharmConfirm,
+    ServantProfileUpdate,
+    MasterMissionUpdate,
+    InterludeUnlocked,
     RankUpQuest,
     InterludeList,
     InterludeMap,
@@ -937,9 +964,81 @@ pub(super) const BATTLE_DETECTION_SCREENS: &[&str] = &[
     "APRecovery",
 ];
 
+pub(super) const INTERLUDE_DETECTION_SCREENS: &[&str] = &[
+    "Main",
+    "ChaldeaGate",
+    "InterludeQuest",
+    "InterludeStage",
+    "QuestConfirm",
+    "TurnLimitQuestConfirm",
+    "DialogueBattleQuestConfirm",
+    "NoBattleQuestConfirm",
+    "FormationLimitDialog",
+    "FormationConditionDialog",
+    "FormationSourceDialog",
+    "FormationUnsatisfiedDialog",
+    "FrontlineIncompleteDialog",
+    "AutoFormationDialog",
+    "EmptySlotAutoFormationDialog",
+    "FormationEditor",
+    "TeamConfirmInterlude",
+    "Dialog",
+    "DialogSkipConfirm",
+    "BattleContinue",
+    "RetreatConfirm",
+    "RetreatNotice",
+    "CharmConfirm",
+    "ServantProfileUpdate",
+    "MasterMissionUpdate",
+    "InterludeUnlocked",
+    "RankUpQuest",
+    "TeamConfirm",
+    "TeamChange",
+    "SupportSelect",
+    "ServantSelect",
+    "Battle",
+    "Attack",
+    "BattleResultLoot",
+    "BattleResultLootEvent",
+    "BattleResultExp",
+    "BattleResultExpLevelUp",
+    "BattleResultMasterLevelUp",
+    "BattleResultBond",
+    "BattleResultBondLevelUp",
+    "BattleResultContinue",
+    "BattleResultFriendRequest",
+    "APRecovery",
+];
+
 impl std::fmt::Display for Screen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Main => write!(f, "Main"),
+            Self::ChaldeaGate => write!(f, "ChaldeaGate"),
+            Self::InterludeQuest => write!(f, "InterludeQuest"),
+            Self::InterludeStage => write!(f, "InterludeStage"),
+            Self::QuestConfirm => write!(f, "QuestConfirm"),
+            Self::TurnLimitQuestConfirm => write!(f, "TurnLimitQuestConfirm"),
+            Self::DialogueBattleQuestConfirm => write!(f, "DialogueBattleQuestConfirm"),
+            Self::NoBattleQuestConfirm => write!(f, "NoBattleQuestConfirm"),
+            Self::FormationLimitDialog => write!(f, "FormationLimitDialog"),
+            Self::FormationConditionDialog => write!(f, "FormationConditionDialog"),
+            Self::FormationSourceDialog => write!(f, "FormationSourceDialog"),
+            Self::FormationUnsatisfiedDialog => write!(f, "FormationUnsatisfiedDialog"),
+            Self::FrontlineIncompleteDialog => write!(f, "FrontlineIncompleteDialog"),
+            Self::AutoFormationDialog => write!(f, "AutoFormationDialog"),
+            Self::EmptySlotAutoFormationDialog => write!(f, "EmptySlotAutoFormationDialog"),
+            Self::FormationEditor => write!(f, "FormationEditor"),
+            Self::TeamConfirmInterlude => write!(f, "TeamConfirmInterlude"),
+            Self::Dialog => write!(f, "Dialog"),
+            Self::DialogSkipConfirm => write!(f, "DialogSkipConfirm"),
+            Self::BattleContinue => write!(f, "BattleContinue"),
+            Self::RetreatConfirm => write!(f, "RetreatConfirm"),
+            Self::RetreatNotice => write!(f, "RetreatNotice"),
+            Self::CharmConfirm => write!(f, "CharmConfirm"),
+            Self::ServantProfileUpdate => write!(f, "ServantProfileUpdate"),
+            Self::MasterMissionUpdate => write!(f, "MasterMissionUpdate"),
+            Self::InterludeUnlocked => write!(f, "InterludeUnlocked"),
             Self::RankUpQuest => write!(f, "RankUpQuest"),
             Self::InterludeList => write!(f, "InterludeList"),
             Self::InterludeMap => write!(f, "InterludeMap"),
@@ -968,6 +1067,32 @@ impl FromStr for Screen {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let screen = match s {
+            "Main" => Self::Main,
+            "ChaldeaGate" => Self::ChaldeaGate,
+            "InterludeQuest" => Self::InterludeQuest,
+            "InterludeStage" => Self::InterludeStage,
+            "QuestConfirm" => Self::QuestConfirm,
+            "TurnLimitQuestConfirm" => Self::TurnLimitQuestConfirm,
+            "DialogueBattleQuestConfirm" => Self::DialogueBattleQuestConfirm,
+            "NoBattleQuestConfirm" => Self::NoBattleQuestConfirm,
+            "FormationLimitDialog" => Self::FormationLimitDialog,
+            "FormationConditionDialog" => Self::FormationConditionDialog,
+            "FormationSourceDialog" => Self::FormationSourceDialog,
+            "FormationUnsatisfiedDialog" => Self::FormationUnsatisfiedDialog,
+            "FrontlineIncompleteDialog" => Self::FrontlineIncompleteDialog,
+            "AutoFormationDialog" => Self::AutoFormationDialog,
+            "EmptySlotAutoFormationDialog" => Self::EmptySlotAutoFormationDialog,
+            "FormationEditor" => Self::FormationEditor,
+            "TeamConfirmInterlude" => Self::TeamConfirmInterlude,
+            "Dialog" => Self::Dialog,
+            "DialogSkipConfirm" => Self::DialogSkipConfirm,
+            "BattleContinue" => Self::BattleContinue,
+            "RetreatConfirm" => Self::RetreatConfirm,
+            "RetreatNotice" => Self::RetreatNotice,
+            "CharmConfirm" => Self::CharmConfirm,
+            "ServantProfileUpdate" => Self::ServantProfileUpdate,
+            "MasterMissionUpdate" => Self::MasterMissionUpdate,
+            "InterludeUnlocked" => Self::InterludeUnlocked,
             "RankUpQuest" => Self::RankUpQuest,
             "InterludeList" => Self::InterludeList,
             "InterludeMap" => Self::InterludeMap,

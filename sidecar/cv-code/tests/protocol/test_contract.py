@@ -20,7 +20,16 @@ NO_FRAME = {
     "find_element": {"found": False},
     "find_element_by_name": {"found": False},
     "find_rank_up_quest_rows": {"rows": []},
-    "find_interlude_rows": {},
+    "find_interlude_quest_rows": {
+        "rows": [],
+        "diagnostics": {
+            "normalAnchorCount": 0,
+            "quickLinkAnchorCount": 0,
+            "freeQuestAnchorCount": 0,
+            "pairedRowCount": 0,
+        },
+    },
+    "find_interlude_dialogue_choices": {},
     "read_region_luma": {"ok": False, "meanLuma": 0.0},
     "probe_order_change_selection": {"selected": False, "sampleLumas": []},
     "probe_skill_use_dialog": {"found": False, "score": 0.0},
@@ -72,6 +81,8 @@ def test_frame_errors_preserve_request_and_command_specific_results():
     entry = CODE_DIR / "mash_cv" / "cv.py"
     assert Path(support["cvFile"]).samefile(entry)
     assert support["cvFingerprint"] == hashlib.sha256(entry.read_bytes()).hexdigest()[:12]
+
+
 def test_probe_and_reliability_commands_keep_defaults_and_response_fields(tmp_path):
     patch = np.tile(np.arange(20, dtype=np.uint8) * 12, (20, 1))
     template_dir = tmp_path / "templates"

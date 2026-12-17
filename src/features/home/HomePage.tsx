@@ -14,6 +14,7 @@ interface HomePageProps {
   showSummon: boolean;
   showEnhancement: boolean;
   showRankUpQuest: boolean;
+  showInterlude: boolean;
   showAutoBattle: boolean;
   onSelectFigure: (id: number) => Promise<void>;
   onOpenTeam: () => void;
@@ -22,7 +23,7 @@ interface HomePageProps {
   onOpenLotteryDraw: () => void;
   onOpenCraftEssenceEnhancement: () => void;
   onOpenRankUpQuest: () => void;
-  onOpenInterlude?: () => void;
+  onOpenInterlude: () => void;
   onOpenAutoBattle: () => void;
   onOpenBench?: () => void;
 }
@@ -34,6 +35,7 @@ export function HomePage({
   showSummon,
   showEnhancement,
   showRankUpQuest,
+  showInterlude,
   showAutoBattle,
   onSelectFigure,
   onOpenTeam,
@@ -194,8 +196,8 @@ export function HomePage({
               {showRankUpQuest && (
                 <TaskCard appearance="enhance" number="02" caption="RANK UP" title="强化任务" description="进入强化任务" onClick={onOpenRankUpQuest} />
               )}
-              {onOpenInterlude && (
-                <TaskCard appearance="enhance" number="03" caption="INTERLUDE" title="幕间物语" description="完成幕间物语关卡" onClick={onOpenInterlude} />
+              {showInterlude && (
+                <TaskCard appearance="battle" number="03" caption="INTERLUDE" title="幕间物语" description="自动完成可挑战的幕间任务" onClick={onOpenInterlude} />
               )}
               {showAutoBattle && (
                 <TaskCard appearance="battle" number="04" caption="AUTO" title="自动战斗" description="配置自动战斗策略方案" onClick={onOpenAutoBattle} />

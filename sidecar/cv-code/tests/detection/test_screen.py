@@ -21,6 +21,42 @@ def _load_friend_request_assets(cv_session):
     cv_session.settings.load_config(str(resources / "cn/cv.json"), merge=True)
 
 
+@pytest.mark.parametrize("size", ((1280, 720), (1920, 1080), (2560, 1440)))
+def test_cn_main_detection_accepts_the_event_reward_button_in_place_of_terminal(cv_session, size):
+    """2026-12 CN draws「活动报酬」into the top-right slot that otherwise holds「终端」.
+
+    The reward button covers the ``main/text_terminal`` anchor, so the main
+    screen used to be reported as ``Unknown`` for as long as the event offered
+    rewards — the interlude flow then never left its initial navigation phase
+    (「等待识别画面」) and its stage recovery failed on「点击终端后未回到主界面」.
+    """
+    _load_friend_request_assets(cv_session)
+    image = cv2.imread(str(SCREENSHOTS / "main/event_reward_cn.png"))
+    assert image is not None
+    if (image.shape[1], image.shape[0]) != size:
+        image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+
+    result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image)
+
+    assert result["screen"] == "Main"
+    assert result["score"] >= 0.86
+
+
+@pytest.mark.parametrize("size", ((1280, 720), (1920, 1080), (2560, 1440)))
+def test_cn_main_detection_still_accepts_the_terminal_anchor(cv_session, size):
+    """Without an active event the main screen keeps the「终端」anchor."""
+    _load_friend_request_assets(cv_session)
+    image = cv2.imread(str(SCREENSHOTS / "main/terminal_cn.png"))
+    assert image is not None
+    if (image.shape[1], image.shape[0]) != size:
+        image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+
+    result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image)
+
+    assert result["screen"] == "Main"
+    assert result["score"] >= 0.72
+
+
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080), (1280, 720)))
 def test_friend_limit_dialog_is_detected_over_the_friend_request_page(cv_session, size):
     _load_friend_request_assets(cv_session)
