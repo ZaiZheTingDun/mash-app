@@ -94,9 +94,11 @@ export function FriendPointSummonPage({
         {cleanupOnly ? (
           <section className="battle-panel" aria-label="单独清理">
             <SectionHeading rail stacked english="TASK">单独清理</SectionHeading>
-            <Flex direction="column" gap="2" className="friend-point-inset">
-              <Text weight="bold">只整理仓库，不进行召唤</Text>
-              <Text color="gray" size="2">从游戏菜单、灵基变还或概念礼装强化主页启动。两项都选时，先变还，再强化。</Text>
+            <Flex direction="column" gap="1" className="friend-point-inset">
+              <Text className="friend-inventory-title">只整理仓库，不进行召唤</Text>
+              <Text className="friend-inventory-description" color="gray">
+                从游戏菜单、灵基变还或概念礼装强化主页启动。两项都选时，先变还，再强化。
+              </Text>
             </Flex>
           </section>
         ) : !running && (

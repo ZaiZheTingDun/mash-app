@@ -63,9 +63,26 @@ button.friend-inventory-row:focus-visible {
   outline-offset: -2px;
 }
 
+.friend-inventory-title {
+  font-size: var(--mash-text-option-title-size);
+  line-height: var(--mash-text-option-title-line);
+  font-weight: var(--mash-text-option-title-weight);
+}
+
+.friend-inventory-description {
+  font-size: var(--mash-text-option-description-size);
+  line-height: var(--mash-text-option-description-line);
+  font-weight: var(--mash-text-option-description-weight);
+}
+
 .friend-inventory-action {
-  flex-shrink: 0;
+  font-size: var(--mash-text-body-size);
+  line-height: var(--mash-text-body-line);
   font-weight: var(--mash-weight-medium);
+}
+
+button.friend-inventory-row .friend-inventory-action {
+  flex-shrink: 0;
 }
 
 .friend-inventory-action[data-active="true"],

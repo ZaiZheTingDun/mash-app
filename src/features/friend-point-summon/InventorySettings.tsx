@@ -89,8 +89,8 @@ function InventoryRow({ category, cleanupOnly, value, onChange }: InventoryProps
   if (!onChange) {
     return (
       <Flex className="friend-inventory-row" align="center" justify="between" gap="3" wrap="wrap">
-        <Text weight="medium">{title}</Text>
-        <Text size="2">{sale && scope ? `${action} · ${scope}` : action || off}</Text>
+        <Text className="friend-inventory-title">{title}</Text>
+        <Text className="friend-inventory-action">{sale && scope ? `${action} · ${scope}` : action || off}</Text>
       </Flex>
     );
   }
@@ -100,8 +100,10 @@ function InventoryRow({ category, cleanupOnly, value, onChange }: InventoryProps
       <Dialog.Trigger>
         <button type="button" className="friend-inventory-row" aria-label={title} aria-describedby={`friend-${category}-description friend-${category}-action`}>
           <Flex as="span" direction="column" gap="1">
-            <Text weight="bold">{title}</Text>
-            <Text id={`friend-${category}-description`} color={sale && scope ? "red" : "gray"} size="2">{description}</Text>
+            <Text className="friend-inventory-title">{title}</Text>
+            <Text id={`friend-${category}-description`} color={sale && scope ? "red" : "gray"} className="friend-inventory-description">
+              {description}
+            </Text>
           </Flex>
           <Flex as="span" align="center" gap="2" id={`friend-${category}-action`} className="friend-inventory-action" data-active={!!action}>
             {action || off}<ChevronRightIcon aria-hidden />
