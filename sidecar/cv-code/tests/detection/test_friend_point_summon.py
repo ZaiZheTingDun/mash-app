@@ -5,6 +5,7 @@ import mash_cv.detection.elements as cv_elements
 import numpy as np
 import pytest
 from mash_cv.commands.detection import _handle_find_region_command
+from mash_cv.detection.friend_inventory import read_inventory
 
 from ..paths import SCREENSHOTS, SERVERS
 
@@ -197,3 +198,170 @@ def test_friend_point_confirmation_uses_auto_burn_button(cv_session, variant, sc
         CONFIRMATION_ELEMENT,
     )
     assert not result["found"], (variant, scale, result)
+
+
+@pytest.mark.parametrize("height", [1080, 864, 720])
+def test_inventory_observations(cv_session, height):
+    _load_cn_resources(cv_session)
+
+    def frame(name):
+        source = cv2.imread(str(FIXTURES / f"inventory_{name}.jpg"))
+        return cv2.resize(source, (round(height * 20 / 9), height), interpolation=cv2.INTER_AREA)
+
+    def read(name):
+        return read_inventory(frame(name), cv_session.store.get_template)
+
+    for source, page in (("menu", "navigation"), ("shop", "shop"), ("upgrade", "enhance"),
+                         ("cemain", "ce"), ("fp", "notice"), ("fphome", "pool")):
+        assert read(source)["page"] == page
+    assert read("fphome")["free"]
+    assert read("sell")["clear"] and not read("sell")["selected"]
+    assert read("selected")["selected"] and not read("selected")["clear"]
+    assert read("filtered")["filtered"] and read("filtered")["empty"]
+    assert not read("sell")["filtered"]
+    assert read("filter_on")["stars"] == [True, False, False, False, False]
+    assert read("filter_on")["classes"] == [False] * 15
+    assert read("filter_type_on")["kinds"] == [False, True, False]
+    assert read("warn") == dict(page="confirm", gold=True, warning=False)
+    extra = frame("warn")
+    extra[round(height*.73):round(height*.76), round(height*.65):round(height*.7)] = (0, 0, 255)
+    assert read_inventory(extra, cv_session.store.get_template)["warning"]
+    # A partial dialog must never be enough to authorize a sale.
+    extra[round(height*.82):] = 0
+    assert read_inventory(extra, cv_session.store.get_template)["page"] != "confirm"
+    # Dialog alignment at 16:9 is independent of the width of the HUD.
+    center = frame("filter_type_on")
+    pad = round((center.shape[1] - height * 16 / 9) / 2)
+    assert read_inventory(center[:, pad:-pad], cv_session.store.get_template)["kinds"] == [False, True, False]
+
+
+@pytest.mark.parametrize("height", [1080, 900, 864, 720])
+def test_servant_sale_list_with_lower_decide_button(cv_session, height):
+    _load_cn_resources(cv_session)
+    source = cv2.imread(str(FIXTURES / "inventory_sale_16x9.jpg"))
+
+    def read(image):
+        frame = cv2.resize(image, (round(height * 16 / 9), height), interpolation=cv2.INTER_AREA)
+        return read_inventory(frame, cv_session.store.get_template)
+
+    view = read(source)
+    assert view["page"] == "sale"
+    assert view["filtered"] and view["clear"] and not view["selected"]
+    assert view["button"]["x"] == pytest.approx(1472 / 1920, abs=.01)
+    assert view["decide"]["x"] == pytest.approx(1732 / 1920, abs=.01)
+    assert view["decide"]["y"] == pytest.approx(1002 / 1080, abs=.006)
+
+    missing_decide = source.copy()
+    missing_decide[935:, 1540:] = 0
+    assert read(missing_decide)["page"] == "unknown"  # Retry, not a wrong-tab error.
+    for region in (np.s_[330:470, :101], np.s_[:125, 1530:]):
+        obscured = source.copy()
+        obscured[region] = 0
+        assert read(obscured)["page"] != "sale"
+
+    # A disabled button by itself is insufficient to establish an empty selection.
+    source[135:245, 1200:1370] = 0
+    unreadable = read(source)
+    assert not unreadable["clear"] and not unreadable["selected"]
+
+
+@pytest.mark.parametrize("height", [1080, 900, 864, 720])
+def test_sale_selection_distinguishes_zero_from_similar_counts(cv_session, height):
+    _load_cn_resources(cv_session)
+    # 6/999 shares most pixels with 0/999 and 10/999 contains it as a suffix.
+    for count, selected in [("16x9", False), ("one", True), ("six", True), ("ten", True), ("seventy", True)]:
+        image = cv2.imread(str(FIXTURES / f"inventory_sale_{count}.jpg"))
+        frame = cv2.resize(image, (round(height * 16 / 9), height), interpolation=cv2.INTER_AREA)
+        view = read_inventory(frame, cv_session.store.get_template)
+        assert view["page"] == "sale" and view["filtered"]
+        assert view["selected"] == selected and view["clear"] != selected
+
+
+@pytest.mark.parametrize("height", [1080, 864, 720])
+def test_return_from_enhancement_menu_to_original_banner(cv_session, height):
+    _load_cn_resources(cv_session)
+
+    def read(frame):
+        return read_inventory(frame, cv_session.store.get_template)
+
+    def frame(name):
+        source = cv2.imread(str(FIXTURES / f"inventory_{name}.jpg"))
+        return cv2.resize(source, (round(height * 16 / 9), height), interpolation=cv2.INTER_AREA)
+
+    # Entering through the full-inventory prompt can replace Close with Return to Enhancement.
+    ce = frame("ce_back")
+    view = read(ce)
+    assert view["page"] == "ce"
+    assert view["close"]["x"] == pytest.approx(162 / 1920, abs=.01)
+    assert view["close"]["y"] == pytest.approx(64 / 1080, abs=.01)
+    for half in (slice(None, ce.shape[1] // 2), slice(ce.shape[1] // 2, None)):
+        partial = ce.copy()
+        partial[:, half] = 0
+        assert read(partial)["page"] != "ce"
+
+    # The first friendship banner can be a different one with text behind the arrow.
+    pool = frame("pool_previous")
+    view = read(pool)
+    assert view["page"] == "pool"
+    assert view["button"] is not None
+    assert view["button"]["x"] == pytest.approx(76 / 1920, abs=.01)
+    assert view["button"]["y"] == pytest.approx(.5, abs=.01)
+    _fill_normalized_rect(pool, (0, .43, .08, .14))
+    assert read(pool)["button"] is None
+
+
+def _summon_element(cv_session, frame, element):
+    return cv_elements._find_element_by_name(
+        cv_session.ocr_service, cv_session.settings, cv_session.store,
+        frame, "FriendPointSummon", element,
+    )
+
+
+def test_wide_summon_banner_and_independent_confirmation(cv_session):
+    _load_cn_resources(cv_session)
+    frame = cv2.imread(str(FIXTURES / "inventory_fphome.jpg"))
+    assert _summon_element(cv_session, frame, "screen_grand_summon")["found"]
+    assert not _summon_element(cv_session, frame, CONFIRMATION_ELEMENT)["found"]
+    confirmation = cv2.imread(str(FIXTURES / "confirmation_limited.png"))
+    wide = np.pad(confirmation, ((0, 0), (240, 240), (0, 0)))
+    assert _summon_element(cv_session, wide, CONFIRMATION_ELEMENT)["found"]
+
+
+@pytest.mark.parametrize("height", [1080, 720])
+def test_hundred_summon_uses_button_center_and_excludes_free_ten(cv_session, height):
+    _load_cn_resources(cv_session)
+    for name, expected_x in [("inventory_hundred.jpg", 1557/2400),
+                             ("home_limited.png", 1317/1920),
+                             ("inventory_fphome.jpg", None),
+                             ("confirmation_regular.png", None)]:
+        image = cv2.imread(str(FIXTURES / name))
+        width = round(image.shape[1] * height / image.shape[0])
+        image = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
+        match = _summon_element(cv_session, image, "button_grand_summon_friends_point_100")
+        if expected_x is None:
+            assert not match["found"]
+        else:
+            assert match["found"]
+            assert match["x"] == pytest.approx(expected_x, abs=.005)
+            assert match["y"] == pytest.approx(.715, abs=.01)
+
+
+@pytest.mark.parametrize("height", [1080, 720])
+def test_servant_filters_and_clipped_selection_controls(cv_session, height):
+    _load_cn_resources(cv_session)
+
+    def inventory(name):
+        frame = cv2.imread(str(FIXTURES / f"inventory_{name}.jpg"))
+        size = (round(frame.shape[1] * height / frame.shape[0]), height)
+        return read_inventory(
+            cv2.resize(frame, size, interpolation=cv2.INTER_AREA), cv_session.store.get_template
+        )
+
+    top = inventory("servants")
+    assert top["stars"] == [True, True, True, False, False]
+    assert top["classes"] == [True] * 7 + [False] * 8
+    kind = inventory("servant_kind")
+    assert kind["kinds"] == [True, False, False]
+    assert kind["kindY"] == pytest.approx(671/1080, abs=.01)
+    assert inventory("clipped_sale")["page"] != "sale"
+    assert inventory("resized_menu")["page"] == "enhance"

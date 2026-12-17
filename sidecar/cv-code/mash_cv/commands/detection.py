@@ -12,6 +12,7 @@ from mash_cv.core.session import CvSession
 from mash_cv.core.templates import TemplateStore, _read_template_image
 from mash_cv.core.text import _ocr_region
 from mash_cv.detection.elements import _find_element, _find_element_by_name
+from mash_cv.detection.friend_inventory import read_inventory
 from mash_cv.detection.screen import _detect_screen
 
 
@@ -119,6 +120,13 @@ def find_element_by_name(session: CvSession, cmd: dict) -> dict:
     return _find_element_by_name(
         session.ocr_service, session.settings, session.store, img, cmd["screen"], cmd["element"]
     )
+
+
+def read_friend_inventory(session: CvSession, cmd: dict) -> dict:
+    img, err = session.frames.load_frame(cmd)
+    if img is None:
+        return {"error": err}
+    return read_inventory(img, session.store.get_template)
 
 
 def read_region_luma(session: CvSession, cmd: dict) -> dict:

@@ -94,6 +94,7 @@ impl FriendPointSummonRunnerHandle {
 
 impl FriendPointSummonRunner {
     pub(super) fn complete_batch(&mut self) {
+        self.cleaned.clear();
         self.completed_batches = self.completed_batches.saturating_add(1);
         self.emit(
             "FriendPointSummonResult",

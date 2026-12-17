@@ -854,6 +854,12 @@
               "threshold": 0.8,
               "templateReferenceWidth": 1920
             },
+            "button_grand_summon_friends_point_100": {
+              "template": "summon_friends_point/inventory_hundred",
+              "region": { "x": 0.58, "y": 0.62, "w": 0.21, "h": 0.18 },
+              "threshold": 0.85,
+              "templateReferenceWidth": 1920
+            },
             "text_grand_summon_friends_point": {
               "template": "summon_friends_point/text_grand_summon_friends_point",
               "region": {

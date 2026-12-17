@@ -49,6 +49,12 @@
   --mash-text-body-size: var(--mash-font-size-13);
   --mash-text-body-line: var(--mash-line-18);
   --mash-text-body-strong-weight: var(--mash-weight-semibold);
+  --mash-text-option-title-size: var(--mash-font-size-14);
+  --mash-text-option-title-line: var(--mash-line-21);
+  --mash-text-option-title-weight: var(--mash-weight-bold);
+  --mash-text-option-description-size: var(--mash-text-meta-size);
+  --mash-text-option-description-line: var(--mash-line-15);
+  --mash-text-option-description-weight: var(--mash-weight-medium);
   --mash-text-subtitle-size: var(--mash-font-size-15);
   --mash-text-subtitle-line: var(--mash-line-22);
   --mash-text-heading-size: var(--mash-font-size-18);

@@ -19,6 +19,16 @@ pub(super) fn parse_detect_response(resp: &serde_json::Value) -> Result<(String,
 }
 
 impl SidecarClient {
+    pub(crate) fn read_friend_inventory(&mut self) -> Result<FriendInventory, CvError> {
+        let req = request(SidecarCommand::ReadFriendInventory, serde_json::json!({}))?;
+        let resp = self.send_recv(&req)?;
+        if let Some(error) = resp["error"].as_str() {
+            return Err(error.into());
+        }
+        Ok(serde_json::from_value(resp)
+            .map_err(|error| format!("invalid read_friend_inventory response: {error}"))?)
+    }
+
     /// Detect which screen is shown. Pass `None` to use the live scrcpy frame.
     pub fn detect(&mut self, image_path: Option<&Path>) -> Result<Screen, CvError> {
         let (screen, _) = self.detect_full(image_path)?;

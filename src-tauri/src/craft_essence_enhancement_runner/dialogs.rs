@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl CraftEssenceEnhancementRunner {
+impl CraftEssenceEnhancementRunner<'_> {
     pub(super) fn enter_bomb_enhancement_strategy(&mut self) {
         if self.mode == CraftEssenceEnhancementMode::Fast {
             self.recommend_profile = RecommendMaterialProfile::OneAndTwoStar;
@@ -148,7 +148,7 @@ impl CraftEssenceEnhancementRunner {
         Ok(false)
     }
 
-    pub(super) fn handle_recommend_material_empty_dialog(&mut self) -> bool {
+    pub(super) fn handle_recommend_material_empty_dialog(&mut self) -> AutomationResult<bool> {
         if !matches!(
             self.strategy_stage,
             StrategyStage::PacketAutoFeedPending | StrategyStage::FastAutoFeedPending
@@ -160,7 +160,7 @@ impl CraftEssenceEnhancementRunner {
                     self.strategy_stage
                 ),
             );
-            return false;
+            return Ok(false);
         }
         let exhausted_profile = self.recommend_profile;
         self.emit(
@@ -168,7 +168,7 @@ impl CraftEssenceEnhancementRunner {
             &format!("游戏确认没有可用的{}，关闭提示", exhausted_profile.label()),
         );
         if !self.tap_at("RecommendMaterialEmptyDialog", RECOMMEND_EMPTY_CLOSE_BUTTON) {
-            return false;
+            return Ok(false);
         }
         self.recommend_execute_tapped = false;
         self.recommend_executed_for_target = false;
@@ -176,28 +176,34 @@ impl CraftEssenceEnhancementRunner {
         self.recommend_open_attempts = 0;
         thread::sleep(Duration::from_millis(800));
 
-        if self.strategy_stage == StrategyStage::PacketAutoFeedPending
-            && exhausted_profile == RecommendMaterialProfile::TwoStarOnly
-        {
-            self.recommend_profile = RecommendMaterialProfile::OneStarOnly;
-            self.recommend_reset_done = false;
-            self.emit(
-                "RecommendMaterialEmptyDialog",
-                "二星素材已耗尽，改为仅使用一星未强化礼装",
-            );
-            return true;
+        // A stale empty notice must not be handled again as one-star exhaustion.
+        for _ in 0..RECOMMEND_READY_MAX_WAITS {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Ok(true); // Let the run loop publish the stop.
+            }
+            let screen = self.detect_screen()?;
+            match after_empty_notice(exhausted_profile, screen) {
+                EmptyMaterialAction::Wait => thread::sleep(Duration::from_millis(350)),
+                EmptyMaterialAction::TryOneStar => {
+                    self.recommend_profile = RecommendMaterialProfile::OneStarOnly;
+                    self.recommend_reset_done = false;
+                    self.emit(
+                        "RecommendMaterialEmptyDialog",
+                        "二星素材已耗尽，改为仅使用一星未强化礼装",
+                    );
+                    return Ok(true);
+                }
+                EmptyMaterialAction::Finish => {
+                    return Ok(self.finish_cleanup(screen, "没有可用的 1 星、2 星未强化素材"));
+                }
+            }
         }
-
-        self.transition(LifecycleEvent::Finished);
-        self.emit(
-            "RecommendMaterialEmptyDialog",
-            if self.strategy_stage == StrategyStage::FastAutoFeedPending {
-                "没有可用的 1 星、2 星未强化素材，快速策略结束"
-            } else {
-                "一星和二星推荐素材均已耗尽，丸子制作结束"
-            },
-        );
-        false
+        // Never re-enter material selection after the last profile is exhausted.
+        // On an unclear frame the parent still verifies navigation before resuming.
+        if exhausted_profile != RecommendMaterialProfile::TwoStarOnly {
+            return Ok(self.finish_cleanup(Screen::Unknown, "推荐素材已耗尽，未能确认窗口状态"));
+        }
+        Ok(true)
     }
 
     pub(super) fn handle_recommend_material_dialog(&mut self) -> AutomationResult<bool> {

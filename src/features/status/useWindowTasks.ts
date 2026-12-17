@@ -7,6 +7,7 @@ import {
   type CraftEssenceEnhancementStatus,
 } from "../../types/automation";
 import type { BattleRunProgressEvent, BattleRunStatus } from "../../types/battleRunStatus";
+import type { FriendPointSummonOptions } from "../../types/friendPointSummon";
 import type { LotteryDrawStatus } from "../../types/lotteryDraw";
 import type { RankUpQuestMode } from "../../types/rankUpQuest";
 
@@ -157,7 +158,7 @@ export function useWindowTasks(
   const craftEssence = useTaskChannel<AutomationSnapshot & CraftEssenceEnhancementStatus, CraftEssenceEnhancementMode>(
     "craft-essence-enhancement-automation-status", "get_craft_essence_enhancement_automation_status", log,
   );
-  const summon = useTaskChannel<SummonSnapshot>(
+  const summon = useTaskChannel<SummonSnapshot, FriendPointSummonOptions>(
     "friend-point-summon-automation-status", "get_friend_point_summon_automation_status", log,
   );
   const lottery = useTaskChannel<LotteryDrawStatus>("lottery-draw-status", "get_lottery_draw_status");

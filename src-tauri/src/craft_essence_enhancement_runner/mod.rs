@@ -41,7 +41,6 @@ const RECOMMEND_MATERIAL_BUTTON: Point = Point::new(0.846, 0.233);
 const MATERIAL_DECIDE_BUTTON: Point = Point::new(0.895, 0.933);
 const MATERIAL_CLEAR_ALL_BUTTON: Point = Point::new(0.9, 0.292);
 const UNIFIED_LOCK_BUTTON: Point = Point::new(0.024, 0.528);
-const SELECT_OBJECT_BUTTON: Point = Point::new(0.024, 0.356);
 const ENHANCE_BUTTON: Point = Point::new(0.896, 0.931);
 const ENHANCE_CONFIRM_BUTTON: Point = Point::new(0.656, 0.819);
 const ENHANCED_MATERIAL_WARNING_SLIDER_FROM: Point = Point::new(0.292, 0.727);
@@ -70,6 +69,7 @@ const ORDER_DIRECTION_BUTTON: Point = Point::new(0.9748, 0.1833);
 const RECOMMEND_INIT_BUTTON: Point = Point::new(0.1755, 0.8815);
 const RECOMMEND_AUTO_CONFIG_BUTTON: Point = Point::new(0.6245, 0.733);
 const RECOMMEND_EXECUTE_BUTTON: Point = Point::new(0.8295, 0.8815);
+const RECOMMEND_CLOSE_BUTTON: Point = Point::new(0.641, 0.8815);
 const RECOMMEND_EMPTY_CLOSE_BUTTON: Point = Point::new(0.482, 0.78);
 const RECOMMEND_AUTO_CONFIG_REGION: NormRect = NormRect {
     x: 0.601,
@@ -356,10 +356,11 @@ impl RecommendFilter {
     }
 }
 
-pub struct CraftEssenceEnhancementRunner {
+pub struct CraftEssenceEnhancementRunner<'a> {
+    embedded_progress: Option<Box<dyn Fn(&str) + Send>>,
     sidecar: Option<SidecarClient>,
     sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
-    touch: Box<dyn TouchBackend>,
+    touch: &'a mut dyn TouchBackend,
     app_handle: crate::ProfileApp,
     state: Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
     cancel: Arc<AtomicBool>,
@@ -387,6 +388,7 @@ pub struct CraftEssenceEnhancementRunner {
     enhance_open_attempts: u8,
     awaiting_enhancement_return: bool,
     pending_enhancement_stage: Option<StrategyStage>,
+    pending_exp_overflow: bool,
     enhancement_left_main: bool,
     enhancement_return_waits: u8,
     enhancement_main_return_checks: u8,
@@ -413,10 +415,10 @@ pub struct CraftEssenceEnhancementRunner {
     mode: CraftEssenceEnhancementMode,
 }
 
-impl CraftEssenceEnhancementRunner {
+impl<'a> CraftEssenceEnhancementRunner<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        touch: Box<dyn TouchBackend>,
+        touch: &'a mut dyn TouchBackend,
         sidecar: SidecarClient,
         app_handle: crate::ProfileApp,
         state: Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
@@ -426,6 +428,7 @@ impl CraftEssenceEnhancementRunner {
         mode: CraftEssenceEnhancementMode,
     ) -> Self {
         Self {
+            embedded_progress: None,
             sidecar: Some(sidecar),
             sidecar_cache,
             touch,
@@ -456,6 +459,7 @@ impl CraftEssenceEnhancementRunner {
             enhance_open_attempts: 0,
             awaiting_enhancement_return: false,
             pending_enhancement_stage: None,
+            pending_exp_overflow: false,
             enhancement_left_main: false,
             enhancement_return_waits: 0,
             enhancement_main_return_checks: 0,
@@ -481,6 +485,23 @@ impl CraftEssenceEnhancementRunner {
             lock_candidate_point: None,
             mode,
         }
+    }
+
+    /// The caller retains the device lease and is the only lifecycle publisher.
+    pub(crate) fn run_for_summon(
+        mut self,
+        progress: impl Fn(&str) + Send + 'static,
+    ) -> (SidecarClient, AutomationResult<u32>) {
+        self.embedded_progress = Some(Box::new(progress));
+        let result = self.run_loop().and_then(|()| {
+            let state = self.state.lock().unwrap().clone();
+            match state {
+                CraftEssenceEnhancementRunnerState::Finished => Ok(self.completed_enhancements),
+                CraftEssenceEnhancementRunnerState::Error { message } => Err(message.into()),
+                _ => Err("丸子制作已中止".into()),
+            }
+        });
+        (self.sidecar.take().expect("embedded CE session"), result)
     }
 
     pub fn run(mut self) {
@@ -532,6 +553,15 @@ impl CraftEssenceEnhancementRunner {
                 continue;
             }
             unknown_count = 0;
+
+            if let Some(action) =
+                lock_exit_action(self.strategy_stage, screen, self.target_return_waits)
+            {
+                if !self.handle_lock_exit(action)? {
+                    return Ok(());
+                }
+                continue;
+            }
 
             match screen {
                 Screen::Main {
@@ -588,7 +618,7 @@ impl CraftEssenceEnhancementRunner {
                     }
                 }
                 Screen::RecommendMaterialEmptyDialog => {
-                    if !self.handle_recommend_material_empty_dialog() {
+                    if !self.handle_recommend_material_empty_dialog()? {
                         return Ok(());
                     }
                 }
@@ -674,7 +704,7 @@ impl CraftEssenceEnhancementRunner {
     }
 }
 
-impl Drop for CraftEssenceEnhancementRunner {
+impl Drop for CraftEssenceEnhancementRunner<'_> {
     fn drop(&mut self) {
         if let Some(sidecar) = self.sidecar.take() {
             sidecar.return_to_cache(self.sidecar_cache.as_deref());

@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl CraftEssenceEnhancementRunner {
+impl CraftEssenceEnhancementRunner<'_> {
     pub(super) fn handle_strategy_main(&mut self, template_ready: bool) -> AutomationResult<bool> {
         Ok(match self.strategy_stage {
             StrategyStage::BombSelected => {
@@ -10,7 +10,7 @@ impl CraftEssenceEnhancementRunner {
                 self.open_target_select("准备制作 1 破 1 星经验包")
             }
             StrategyStage::FindBombBaseToLock => {
-                self.open_target_select("重新找到刚制作的 1 星满破底卡并安全上锁")
+                self.open_target_select("查找刚制作的 1 星满破底卡，准备上锁")
             }
             StrategyStage::SelectBombForTransfer => {
                 self.open_target_select("经验包制作完成，重新选择丸子")
@@ -139,6 +139,7 @@ impl CraftEssenceEnhancementRunner {
             StrategyStage::LockBombBaseActive
             | StrategyStage::VerifyBombBaseLock
             | StrategyStage::ExitBombBaseLockMode
+            | StrategyStage::RecheckLockedBombBase
             | StrategyStage::QpEfficientComplete => false,
         })
     }
@@ -253,16 +254,13 @@ impl CraftEssenceEnhancementRunner {
                 );
                 return Ok(true);
             }
-            self.transition(LifecycleEvent::Finished);
-            self.emit(
-                "CraftEssenceEnhancement",
-                if strategy == AutoFeedStrategy::FastBomb {
-                    "没有可用的 1 星、2 星未强化素材，快速策略结束"
-                } else {
-                    "一星和二星推荐素材均已耗尽，丸子制作结束"
+            return Ok(self.finish_cleanup(
+                Screen::Main {
+                    target_selected: true,
+                    ready: false,
                 },
-            );
-            return Ok(false);
+                "没有可用的 1 星、2 星未强化素材",
+            ));
         }
 
         self.recommend_ready_waits = 0;
@@ -294,8 +292,29 @@ impl CraftEssenceEnhancementRunner {
         Ok(true)
     }
 
-    pub(super) fn open_target_select(&mut self, message: &str) -> bool {
-        self.emit("CraftEssenceEnhancement", message);
+    pub(super) fn finish_cleanup(&mut self, screen: Screen, reason: &str) -> bool {
+        if let Some(close) = cleanup_close_button(screen) {
+            self.emit(
+                "CraftEssenceEnhancement",
+                "关闭当前列表或推荐窗口，返回强化主页",
+            );
+            if !self.tap_at("CraftEssenceEnhancement", close) {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(850));
+        }
+        self.transition(LifecycleEvent::Finished);
+        self.emit(
+            "CraftEssenceEnhancement",
+            &format!(
+                "{reason}，丸子制作结束（共完成 {} 次强化）",
+                self.completed_enhancements
+            ),
+        );
+        false
+    }
+
+    pub(super) fn reset_target_selection(&mut self) {
         self.target_tapped = false;
         self.target_return_waits = 0;
         self.target_scrolls = 0;
@@ -304,6 +323,11 @@ impl CraftEssenceEnhancementRunner {
         self.target_grid_read_failures = 0;
         self.filter_two_star_enabled = None;
         self.filter_configured = false;
+    }
+
+    pub(super) fn open_target_select(&mut self, message: &str) -> bool {
+        self.emit("CraftEssenceEnhancement", message);
+        self.reset_target_selection();
         if !self.tap_at("CraftEssenceEnhancement", TARGET_RESELECT_BUTTON) {
             return false;
         }
@@ -320,6 +344,49 @@ impl CraftEssenceEnhancementRunner {
             Vec::new()
         };
         self.materials = MaterialSelection::new(remaining);
+    }
+
+    pub(super) fn handle_lock_exit(&mut self, action: LockExitAction) -> AutomationResult<bool> {
+        match action {
+            LockExitAction::Wait => {
+                self.target_return_waits += 1;
+                thread::sleep(Duration::from_millis(450));
+            }
+            LockExitAction::Reopen { target_selected } => {
+                self.emit(
+                    "CraftEssenceEnhancement",
+                    "重新打开目标列表，复核新底卡锁定状态",
+                );
+                let opened = if target_selected {
+                    self.tap_at("CraftEssenceEnhancement", TARGET_RESELECT_BUTTON)
+                } else {
+                    self.tap_probe_or_point(
+                        "CraftEssenceEnhancement",
+                        "element_enhancement_new",
+                        TARGET_SELECT_BUTTON,
+                    )?
+                };
+                if !opened {
+                    return Ok(false);
+                }
+                if self.strategy_stage == StrategyStage::ExitBombBaseLockMode {
+                    self.target_return_waits = 0;
+                } else {
+                    self.target_return_waits += 1;
+                }
+                self.strategy_stage = StrategyStage::RecheckLockedBombBase;
+                thread::sleep(Duration::from_millis(850));
+            }
+            LockExitAction::Stop => {
+                self.fail(
+                    "CraftEssenceLockMode",
+                    "新底卡已上锁，但未能返回并重新打开目标列表。请回到概念礼装强化主页后重试"
+                        .into(),
+                );
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     pub(super) fn handle_craft_essence_lock_mode(&mut self) -> AutomationResult<bool> {
@@ -372,26 +439,20 @@ impl CraftEssenceEnhancementRunner {
                     );
                     return Ok(false);
                 }
-                let candidate = grid.cells.iter().find(|cell| {
-                    Some(cell.row) == self.lock_candidate_row
-                        && Some(cell.col) == self.lock_candidate_col
-                });
-                if candidate.is_some_and(|cell| {
-                    is_verified_locked_bomb_base(
-                        cell,
-                        self.lock_candidate_row,
-                        self.lock_candidate_col,
-                    )
-                }) {
+                if let Some(close) = verified_lock_close_button(
+                    &grid.cells,
+                    self.lock_candidate_row,
+                    self.lock_candidate_col,
+                ) {
                     self.emit(
                         "CraftEssenceLockMode",
-                        "已确认新满破底卡出现锁图标，切回选择对象模式",
+                        "已确认新满破底卡上锁，关闭列表返回强化主页",
                     );
-                    if !self.tap_at("CraftEssenceLockMode", SELECT_OBJECT_BUTTON) {
+                    if !self.tap_at("CraftEssenceLockMode", close) {
                         return Ok(false);
                     }
                     self.strategy_stage = StrategyStage::ExitBombBaseLockMode;
-                    self.target_return_waits = 0;
+                    self.reset_target_selection();
                     thread::sleep(Duration::from_millis(700));
                     return Ok(true);
                 }

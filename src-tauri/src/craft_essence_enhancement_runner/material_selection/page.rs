@@ -59,7 +59,7 @@ impl MaterialSelection {
     }
 }
 
-impl CraftEssenceEnhancementRunner {
+impl CraftEssenceEnhancementRunner<'_> {
     pub(super) fn prepare_material_grid(&mut self) -> AutomationResult<GridRead> {
         if self.filter_two_star_enabled != Some(false) {
             self.filter_two_star_desired = false;

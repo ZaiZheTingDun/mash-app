@@ -511,23 +511,51 @@ impl Adb {
     ) -> Result<(), String> {
         let script =
             build_settle_swipe_script_for_display(from, to, swipe_ms, settle_ms, self.display_id);
+        self.run_touch_script(script, "swipe_with_settle")
+    }
+
+    pub fn drag_path(&self, path: &crate::touch::DragPath) -> Result<(), String> {
+        self.run_touch_script(drag_script(path, self.display_id), "drag_path")
+    }
+
+    fn run_touch_script(&self, script: String, gesture: &str) -> Result<(), String> {
         let mut args = self.base_args();
         args.extend(["shell".into(), script]);
 
         let output = adb_command(&self.adb_path)
             .args(&args)
             .output()
-            .map_err(|e| format!("adb swipe_with_settle failed: {e}"))?;
+            .map_err(|e| format!("adb {gesture} failed: {e}"))?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(format!(
-                "adb swipe_with_settle exited with: {} ({stderr})",
+                "adb {gesture} exited with: {} ({stderr})",
                 output.status
             ));
         }
 
         Ok(())
     }
+}
+
+fn drag_script(path: &crate::touch::DragPath, display_id: u32) -> String {
+    let input = display::input_command(display_id);
+    let (mut x, mut y) = path.start;
+    let mut script = format!("{input} motionevent DOWN {x} {y} || exit 1");
+    // Even when a MOVE fails, release the contact and report the failure.
+    script.push_str("; failed=0");
+    for step in &path.moves {
+        (x, y) = step.point;
+        let delay = f64::from(step.after_ms) / 1000.;
+        script.push_str(&format!(
+            "; sleep {delay:.3} && {input} motionevent MOVE {x} {y} || failed=1"
+        ));
+    }
+    let tail = f64::from(path.release_after_ms) / 1000.;
+    script.push_str(&format!(
+        "; sleep {tail:.3}; {input} motionevent UP {x} {y} || exit 1; exit $failed"
+    ));
+    script
 }
 
 /// Target wall-clock interval between adjacent MOVE events during the
@@ -861,6 +889,21 @@ mod tests {
         ] {
             assert!(!Adb::is_tcp_serial(serial), "{serial}");
         }
+    }
+
+    #[test]
+    fn continuous_drag_keeps_one_finger_on_the_selected_display() {
+        let mut path = crate::touch::DragPath::new((200, 360), 50);
+        path.push((200, 360), 1500);
+        path.push((200, 1050), 280);
+        path.push((1400, 950), 8500);
+        let script = drag_script(&path, 3);
+        assert_eq!(script.matches("motionevent DOWN").count(), 1);
+        assert_eq!(script.matches("motionevent UP").count(), 1);
+        assert_eq!(script.matches("input -d 3 motionevent").count(), 5);
+        assert!(script.contains("sleep 1.500"));
+        assert!(script.contains("sleep 8.500"));
+        assert!(script.contains("UP 1400 950"));
     }
 
     #[test]

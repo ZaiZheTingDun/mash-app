@@ -22,6 +22,7 @@ describe("CraftEssenceEnhancementPage", () => {
     expect(screen.getByRole("radio", { name: "节省 QP 策略" })).toBeChecked();
     expect(screen.getByRole("status")).toHaveTextContent("当前页面：等待启动");
 
+    expect(screen.getByText("连续制作至素材耗尽")).toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: "快速策略" }));
     expect(screen.getByRole("radio", { name: "快速策略" })).toBeChecked();
     expect(invoke).not.toHaveBeenCalledWith("start_craft_essence_enhancement_automation", expect.anything());

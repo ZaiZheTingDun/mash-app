@@ -81,7 +81,7 @@ pub(crate) fn start_craft_essence_enhancement_automation(
     std::thread::spawn(move || {
         let automation_lease = automation_lease;
         let Some(AutomationSession {
-            touch,
+            mut touch,
             sidecar,
             input_size,
             ..
@@ -104,7 +104,7 @@ pub(crate) fn start_craft_essence_enhancement_automation(
             return;
         };
         let runner = CraftEssenceEnhancementRunner::new(
-            touch,
+            touch.as_mut(),
             sidecar,
             app,
             handle.state,

@@ -217,6 +217,21 @@ def _find_element_by_name(
     template_key = element.get("template")
     if not template_key:
         return {"found": False, "error": "element missing 'template'"}
+    if screen_name == "FriendPointSummon" and img.shape[1] / img.shape[0] > 1.8:
+        # CN centers the banner/dialog, but places the title at the right HUD edge.
+        width = 1080 * img.shape[1] / img.shape[0]
+        region = element["region"].copy()
+        offset = (width - 1920) / 2
+        if element_name == "screen_grand_summon":
+            offset += min(offset, 120)
+        region["x"] = (offset + region["x"] * 1920) / width
+        region["w"] *= 1920 / width
+        match = _find_element(store, img, template_key, region, element["threshold"],
+                              template_reference_width=width)
+        if element_name == "screen_grand_summon" and not match["found"]:
+            return _find_element(store, img, "summon_friends_point/inventory_summon", region,
+                                 element["threshold"], template_reference_width=width)
+        return match
     if element.get("masked"):
         tmpl = store.get_template(template_key)
         return store.score_template_region(

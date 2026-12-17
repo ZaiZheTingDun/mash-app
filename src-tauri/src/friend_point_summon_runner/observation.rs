@@ -9,7 +9,8 @@ use std::path::Path;
 const SCREEN_NAME: &str = "FriendPointSummon";
 const MAIN_ELEMENT: &str = "text_grand_summon_friends_point";
 const CONFIRMATION_ELEMENT: &str = "dialog_grand_summon_friends_point_confirmation";
-const CONTINUE_100_ELEMENT: &str = "button_grand_summon_friends_point_continue_100";
+pub(super) const SUMMON_100_ELEMENT: &str = "button_grand_summon_friends_point_100";
+pub(super) const CONTINUE_100_ELEMENT: &str = "button_grand_summon_friends_point_continue_100";
 const SUMMON_SHELL_ELEMENT: &str = "screen_grand_summon";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,12 +113,12 @@ impl FriendPointSummonRunner {
             .context(format!("{SCREEN_NAME}.{element}"))?)
     }
 
-    pub(super) fn continue_button_point(&mut self) -> AutomationResult<Option<Point>> {
-        let result = self.probe(CONTINUE_100_ELEMENT)?;
+    pub(super) fn summon_button_point(&mut self, element: &str) -> AutomationResult<Option<Point>> {
+        let result = self.probe(element)?;
         Ok(result.found.then_some(Point::new(result.x, result.y)))
     }
 
-    fn sidecar(&mut self) -> &mut SidecarClient {
+    pub(super) fn sidecar(&mut self) -> &mut SidecarClient {
         self.sidecar
             .as_mut()
             .expect("friend point summon sidecar missing")

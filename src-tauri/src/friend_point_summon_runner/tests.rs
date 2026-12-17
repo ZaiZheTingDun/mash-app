@@ -124,6 +124,89 @@ fn lifecycle_failure_records_message() {
 }
 
 #[test]
+fn repeat_does_not_count_the_previous_results_before_the_animation() {
+    use ObservedScreen::*;
+    use ResultAction::*;
+    let mut progress = ResultProgress::new(ConfirmationOrigin::Repeat);
+    let actions: Vec<_> = [
+        ResultContinue100,
+        ResultContinue100,
+        ResultContinue100,
+        Unknown,
+        Unknown,
+        Unknown,
+        ResultContinue100,
+        ResultContinue100,
+    ]
+    .into_iter()
+    .map(|screen| progress.observe(screen))
+    .collect();
+    assert_eq!(
+        actions,
+        [
+            Wait,
+            Wait,
+            Wait,
+            SkipAnimation,
+            SkipAnimation,
+            SkipAnimation,
+            Wait,
+            Continue
+        ]
+    );
+}
+
+#[test]
+fn confirmation_and_a_single_missed_button_do_not_end_the_previous_result() {
+    use ObservedScreen::*;
+    let mut progress = ResultProgress::new(ConfirmationOrigin::Repeat);
+    for screen in [
+        Confirmation,
+        ResultContinue100,
+        Unknown,
+        ResultContinue100,
+        ResultContinue100,
+        Unknown,
+        Unknown,
+        Confirmation,
+        ResultContinue100,
+        ResultContinue100,
+    ] {
+        assert_ne!(progress.observe(screen), ResultAction::Continue);
+    }
+}
+
+#[test]
+fn initial_result_and_a_missed_animation_still_allow_continuation() {
+    use ObservedScreen::*;
+    use ResultAction::*;
+    let mut first = ResultProgress::new(ConfirmationOrigin::Initial);
+    assert_eq!(first.observe(Confirmation), Wait);
+    assert_eq!(first.observe(ResultContinue100), Wait);
+    assert_eq!(first.observe(ResultContinue100), Continue);
+    let mut repeat = ResultProgress::new(ConfirmationOrigin::Repeat);
+    for _ in 1..RESULT_SETTLE_CHECKS {
+        assert_eq!(repeat.observe(ResultContinue100), Wait);
+    }
+    assert_eq!(repeat.observe(ResultContinue100), Continue);
+}
+
+#[test]
+fn result_without_a_continue_button_still_settles() {
+    let mut progress = ResultProgress::new(ConfirmationOrigin::Repeat);
+    for _ in 1..RESULT_SETTLE_CHECKS {
+        assert_eq!(
+            progress.observe(ObservedScreen::SummonShell),
+            ResultAction::Wait
+        );
+    }
+    assert_eq!(
+        progress.observe(ObservedScreen::SummonShell),
+        ResultAction::Finish
+    );
+}
+
+#[test]
 fn confirmation_has_priority_over_underlying_pages() {
     assert_eq!(
         classify_snapshot(ProbeSnapshot {
@@ -165,11 +248,8 @@ fn summon_shell_alone_does_not_identify_the_target_home() {
 }
 
 #[test]
-fn configured_tap_rectangles_resolve_to_expected_centers() {
-    let summon = target_rect_center(0.678, 0.711, 0.013, 0.019);
+fn confirmation_tap_rectangle_resolves_to_expected_center() {
     let confirmation = target_rect_center(0.654, 0.775, 0.014, 0.022);
-    assert!((summon.x - SUMMON_100_BUTTON.x).abs() < f64::EPSILON);
-    assert!((summon.y - SUMMON_100_BUTTON.y).abs() < f64::EPSILON);
     assert!((confirmation.x - CONFIRM_BUTTON.x).abs() < f64::EPSILON);
     assert!((confirmation.y - CONFIRM_BUTTON.y).abs() < f64::EPSILON);
 }

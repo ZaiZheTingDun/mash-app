@@ -141,16 +141,16 @@
 }
 
 .battle-page .battle-repeat-cards .option-card-radio-content > .rt-Text:first-child {
-  font-size: var(--mash-font-size-14);
-  line-height: var(--mash-line-21);
-  font-weight: var(--mash-weight-bold);
+  font-size: var(--mash-text-option-title-size);
+  line-height: var(--mash-text-option-title-line);
+  font-weight: var(--mash-text-option-title-weight);
   white-space: nowrap;
 }
 
 .battle-page .battle-repeat-cards .option-card-radio-content > .rt-Text:last-child {
-  font-size: var(--mash-text-meta-size);
-  line-height: var(--mash-line-15);
-  font-weight: var(--mash-weight-medium);
+  font-size: var(--mash-text-option-description-size);
+  line-height: var(--mash-text-option-description-line);
+  font-weight: var(--mash-text-option-description-weight);
   white-space: nowrap;
 }
 

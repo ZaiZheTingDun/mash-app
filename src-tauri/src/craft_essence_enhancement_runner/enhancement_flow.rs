@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl CraftEssenceEnhancementRunner {
+impl CraftEssenceEnhancementRunner<'_> {
     #[cfg(any())]
     pub(super) fn handle_selected_main(&mut self, template_ready: bool) -> AutomationResult<bool> {
         let ready = if template_ready {
@@ -188,6 +188,7 @@ impl CraftEssenceEnhancementRunner {
             }
         }
         self.pending_enhancement_stage = Some(self.strategy_stage);
+        self.pending_exp_overflow = false;
         self.awaiting_enhancement_return = true;
         self.enhancement_left_main = false;
         self.enhancement_return_waits = 0;
@@ -233,6 +234,19 @@ impl CraftEssenceEnhancementRunner {
         true
     }
 
+    fn record_completed_enhancement(&mut self) {
+        self.pending_exp_overflow = false;
+        self.awaiting_enhancement_return = false;
+        self.enhancement_left_main = false;
+        self.enhancement_return_waits = 0;
+        self.enhancement_main_return_checks = 0;
+        self.post_enhancement_target_read_failures = 0;
+        self.enhance_open_attempts = 0;
+        self.completed_enhancements += 1;
+        self.materials.committed = false;
+        self.materials.seen.clear();
+    }
+
     pub(super) fn handle_enhancement_return(&mut self, screen: Screen) -> AutomationResult<bool> {
         Ok(
             match enhancement_return_action(screen, self.enhancement_left_main) {
@@ -271,6 +285,42 @@ impl CraftEssenceEnhancementRunner {
                             return Ok(true);
                         }
                     };
+                    let evidence = if self.pending_exp_overflow {
+                        FastReturnEvidence::ExpOverflow
+                    } else if self.pending_enhancement_stage
+                        == Some(StrategyStage::FastAutoFeedPending)
+                        && screen == EMPTY_TARGET_MAIN
+                        && !target.found
+                    {
+                        // Confirm the positive empty-slot marker again after the OCR delay.
+                        FastReturnEvidence::RecheckedSlot(screen, self.detect_screen()?)
+                    } else {
+                        FastReturnEvidence::LevelOnly
+                    };
+                    if let Some(next) = advance_completed_fast_bomb(
+                        &mut self.pending_enhancement_stage,
+                        evidence,
+                        &target,
+                    ) {
+                        self.record_completed_enhancement();
+                        self.strategy_stage = next;
+                        self.current_bomb_fingerprint.clear();
+                        self.current_bomb_level = 0;
+                        // On a cleared main screen the next tick taps the empty slot
+                        // directly, bypassing the usual reselect button.
+                        self.reset_target_selection();
+                        self.emit(
+                            "CraftEssenceEnhancement",
+                            if target.found {
+                                "当前丸子已达到 50 级，继续查找下一个丸子"
+                            } else if evidence == FastReturnEvidence::ExpOverflow {
+                                "本次强化经验溢出，未读到等级，重新检查丸子列表"
+                            } else {
+                                "强化后已两次确认目标槽为空，重新检查丸子列表"
+                            },
+                        );
+                        return Ok(true);
+                    }
                     let completed_stage = match complete_pending_enhancement(
                         &mut self.pending_enhancement_stage,
                         &target,
@@ -339,15 +389,7 @@ impl CraftEssenceEnhancementRunner {
                             ),
                         );
                     }
-                    self.awaiting_enhancement_return = false;
-                    self.enhancement_left_main = false;
-                    self.enhancement_return_waits = 0;
-                    self.enhancement_main_return_checks = 0;
-                    self.post_enhancement_target_read_failures = 0;
-                    self.enhance_open_attempts = 0;
-                    self.completed_enhancements += 1;
-                    self.materials.committed = false;
-                    self.materials.seen.clear();
+                    self.record_completed_enhancement();
                     match completed_stage {
                         StrategyStage::BombBaseSelected => {
                             self.strategy_stage = StrategyStage::FindBombBaseToLock;
@@ -382,17 +424,6 @@ impl CraftEssenceEnhancementRunner {
                             self.current_bomb_level = target
                                 .level
                                 .expect("fast strategy requires a readable level");
-                            if fast_bomb_is_complete(&target) {
-                                self.transition(LifecycleEvent::Finished);
-                                self.emit(
-                                    "CraftEssenceEnhancement",
-                                    &format!(
-                                        "当前丸子已强化至 50 级（共完成 {} 次强化）",
-                                        self.completed_enhancements
-                                    ),
-                                );
-                                return Ok(false);
-                            }
                             self.recommend_ready_waits = 0;
                             self.enhance_open_attempts = 0;
                             self.emit(
@@ -451,6 +482,7 @@ impl CraftEssenceEnhancementRunner {
                     if !self.tap_at("EnhancementAnimation", EXP_OVERFLOW_CLOSE_BUTTON) {
                         return Ok(false);
                     }
+                    self.pending_exp_overflow = true;
                     thread::sleep(Duration::from_millis(700));
                     true
                 }
