@@ -1143,13 +1143,16 @@ fn installed_catalog_fixtures_supply_lists_and_bonuses_without_details() {
 }
 
 #[test]
-fn picker_and_basic_catalog_share_regional_visibility_and_numbers() {
+fn all_servers_can_select_shared_cards_without_inheriting_other_servers_bonuses() {
     let (_temp, source) = fixture();
     let rows = json!([
-        {"collectionNo":1,"name":"JP only","rarity":5,"regions":{"JP":{},"CN":null}},
+        {"collectionNo":1,"name":"JP only","rarity":5,"regions":{
+            "JP":{"bondBonuses":[{"values":[{"percent":5}]}]},"CN":null
+        }},
         {"collectionNo":2,"collectionNoTW":3,"name":"CN","name_tw":"TW","rarity":4,
          "regions":{"JP":null,"CN":{},"TW":{}}},
-        {"collectionNo":4,"name":"unknown","rarity":4,"regions":{}}
+        {"collectionNo":4,"name":"TW only","rarity":4,"regions":{"TW":{}}},
+        {"collectionNo":5,"name":"No regional data","rarity":4,"regions":{}}
     ]);
     let path = source
         .summaries
@@ -1159,11 +1162,11 @@ fn picker_and_basic_catalog_share_regional_visibility_and_numbers() {
     fs::write(&path, rows.to_string()).unwrap();
     let summaries: Vec<super::super::summaries::CraftEssenceSummary> = read_json(&path).unwrap();
     let mut cache = PickerCache::default();
-    for (server, id, name) in [
-        (Server::Cn, 2, "CN"),
-        (Server::Jp, 1, "JP only"),
-        (Server::Tw, 3, "TW"),
-        (Server::Cn, 2, "CN"),
+    for (server, regional) in [
+        (Server::Cn, (2, "CN")),
+        (Server::Jp, (2, "CN")),
+        (Server::Tw, (3, "TW")),
+        (Server::Cn, (2, "CN")),
     ] {
         let basic = summaries
             .iter()
@@ -1174,9 +1177,21 @@ fn picker_and_basic_catalog_share_regional_visibility_and_numbers() {
             .unwrap()
             .picker_data(100, false, None);
         for entries in [&basic, &picker.craft_essences] {
-            assert_eq!(entries.len(), 1);
-            assert_eq!(entries[0].id, id);
-            assert_eq!(entries[0].name, name);
+            let cards = entries
+                .iter()
+                .map(|ce| (ce.id, ce.name.as_str()))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                cards,
+                [
+                    (1, "JP only"),
+                    regional,
+                    (4, "TW only"),
+                    (5, "No regional data")
+                ]
+            );
         }
+        assert_eq!(picker.recommended_ids.contains(&1), server == Server::Jp);
+        assert_eq!(picker.bonus_details.contains_key(&1), server == Server::Jp);
     }
 }

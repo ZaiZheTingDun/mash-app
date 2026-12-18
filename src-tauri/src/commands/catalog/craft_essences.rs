@@ -73,9 +73,8 @@ pub(crate) fn craft_essences_for_server(
 
 impl CraftEssenceInfo {
     pub(super) fn from_summary(ce: &CraftEssenceSummary, server: Server) -> Option<Self> {
-        if !ce.available_in_catalog(server) {
-            return None;
-        }
+        // Regional summaries can lag behind the game. Keep shared cards selectable
+        // even when the current server has no bonus data for them yet.
         let id = ce.collection_no_for(server);
         if !(1..=5).contains(&ce.rarity) {
             eprintln!("[craft_essences] dropping {server} entry {id}: invalid rarity");

@@ -197,8 +197,7 @@ impl PickerIndex {
             {
                 index.campaign_equip_ids.insert(collection_no);
             }
-            // Region availability and all numeric/owner data come from the
-            // catalog summary. Never activate JP bonuses for a missing CN row.
+            // Only the active server can supply bonuses and bond ownership.
             let Some(Some(region)) = ce.regions.get(&server) else {
                 continue;
             };

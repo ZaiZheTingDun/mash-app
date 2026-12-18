@@ -36,10 +36,6 @@ impl CraftEssenceSummary {
         }
     }
 
-    pub(super) fn available_in_catalog(&self, server: Server) -> bool {
-        self.regions.get(&server).is_some_and(Option::is_some)
-    }
-
     pub(super) fn display_name(&self, server: Server) -> &str {
         ce_display_name(server, &self.name, self.name_cn.as_deref(), self.name_tw.as_deref())
     }
