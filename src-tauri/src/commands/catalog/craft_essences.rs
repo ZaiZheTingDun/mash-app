@@ -1,5 +1,5 @@
-use super::data::CatalogCache;
-use super::summaries::catalog_summaries;
+use super::data::ServerCatalogCache;
+use super::summaries::{catalog_summaries, CraftEssenceSummary};
 use crate::commands::runtime::resolve_ce_assets_dir;
 use crate::server::Server;
 use std::path::{Path, PathBuf};
@@ -61,42 +61,35 @@ pub(crate) fn craft_essences_data() -> Result<Arc<Vec<CraftEssenceInfo>>, String
 pub(crate) fn craft_essences_for_server(
     server: Server,
 ) -> Result<Arc<Vec<CraftEssenceInfo>>, String> {
-    static CES: CatalogCache<Vec<CraftEssenceInfo>> = CatalogCache::new();
-    static TW_CES: CatalogCache<Vec<CraftEssenceInfo>> = CatalogCache::new();
-    let cache = if server == Server::Tw { &TW_CES } else { &CES };
-    cache.get_or_try_init(|| {
-        Ok(catalog_summaries()?.ces.iter()
-            .filter(|ce| ce.available_in_catalog(server))
-            .enumerate()
-            .filter_map(|(idx, ce)| {
-                let result = (|| {
-                    let id = ce.collection_no_for(server);
-                    let rarity = ce.rarity;
-                    if !(1..=5).contains(&rarity) {
-                        return None;
-                    }
-                    let name = ce.display_name(server).to_string();
-                    let name_aliases = Vec::new();
-                    let name_link = ce.name_link.clone();
-                    Some(CraftEssenceInfo {
-                        id,
-                        rarity,
-                        category: craft_essence_category(&ce.flag, &ce.flags),
-                        name,
-                        name_aliases,
-                        name_link,
-                    })
-                })();
-                if result.is_none() {
-                    let id_hint = ce.collection_no;
-                    eprintln!(
-                        "[craft_essences] dropping entry at index {idx} (id={id_hint:?}): missing or invalid fields"
-                    );
-                }
-                result
-            })
+    static CES: ServerCatalogCache<Vec<CraftEssenceInfo>> = ServerCatalogCache::new();
+    CES.for_server(server).get_or_try_init(|| {
+        Ok(catalog_summaries()?
+            .ces
+            .iter()
+            .filter_map(|ce| CraftEssenceInfo::from_summary(ce, server))
             .collect())
     })
+}
+
+impl CraftEssenceInfo {
+    pub(super) fn from_summary(ce: &CraftEssenceSummary, server: Server) -> Option<Self> {
+        if !ce.available_in_catalog(server) {
+            return None;
+        }
+        let id = ce.collection_no_for(server);
+        if !(1..=5).contains(&ce.rarity) {
+            eprintln!("[craft_essences] dropping {server} entry {id}: invalid rarity");
+            return None;
+        }
+        Some(Self {
+            id,
+            rarity: ce.rarity,
+            category: craft_essence_category(&ce.flag, &ce.flags),
+            name: ce.display_name(server).to_string(),
+            name_aliases: Vec::new(),
+            name_link: ce.name_link.clone(),
+        })
+    }
 }
 
 #[tauri::command]

@@ -4,7 +4,7 @@ import { Button, TextField, Tooltip } from "@radix-ui/themes";
 import { Search } from "lucide-react";
 import { convertFileSrc, invoke } from "../../tauri";
 import type { CommandCodeCatalog, CommandCodeCatalogEntry } from "../debug/debugTypes";
-import { CommandCodeCatalogRevision } from "./commandCodeCatalogRevision";
+import { CatalogRevision } from "../catalogRevision";
 
 function CodeIcon({ entry, revision }: { entry?: CommandCodeCatalogEntry; revision: string }) {
   const iconUrl = entry?.iconPath ? convertFileSrc(entry.iconPath) : null;
@@ -26,7 +26,7 @@ export function CommandCodeSelect({ value, onChange, compact = false }: {
   onChange: (id: number | null) => void;
   compact?: boolean;
 }) {
-  const revision = useContext(CommandCodeCatalogRevision);
+  const revision = useContext(CatalogRevision);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<{ revision: string; catalog: CommandCodeCatalog }>();

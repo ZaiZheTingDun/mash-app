@@ -1141,3 +1141,42 @@ fn installed_catalog_fixtures_supply_lists_and_bonuses_without_details() {
     }
     assert_eq!(cache.loads, 2);
 }
+
+#[test]
+fn picker_and_basic_catalog_share_regional_visibility_and_numbers() {
+    let (_temp, source) = fixture();
+    let rows = json!([
+        {"collectionNo":1,"name":"JP only","rarity":5,"regions":{"JP":{},"CN":null}},
+        {"collectionNo":2,"collectionNoTW":3,"name":"CN","name_tw":"TW","rarity":4,
+         "regions":{"JP":null,"CN":{},"TW":{}}},
+        {"collectionNo":4,"name":"unknown","rarity":4,"regions":{}}
+    ]);
+    let path = source
+        .summaries
+        .as_ref()
+        .unwrap()
+        .join("craft_essences.json");
+    fs::write(&path, rows.to_string()).unwrap();
+    let summaries: Vec<super::super::summaries::CraftEssenceSummary> = read_json(&path).unwrap();
+    let mut cache = PickerCache::default();
+    for (server, id, name) in [
+        (Server::Cn, 2, "CN"),
+        (Server::Jp, 1, "JP only"),
+        (Server::Tw, 3, "TW"),
+        (Server::Cn, 2, "CN"),
+    ] {
+        let basic = summaries
+            .iter()
+            .filter_map(|ce| CraftEssenceInfo::from_summary(ce, server))
+            .collect::<Vec<_>>();
+        let picker = cache
+            .index(&source, server, 100)
+            .unwrap()
+            .picker_data(100, false, None);
+        for entries in [&basic, &picker.craft_essences] {
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].id, id);
+            assert_eq!(entries[0].name, name);
+        }
+    }
+}

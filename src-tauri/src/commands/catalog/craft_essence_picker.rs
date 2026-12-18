@@ -6,7 +6,7 @@ mod display;
 pub(crate) use display::trait_label;
 use display::{reward_details, BonusDetail, ItemIcons};
 
-use super::craft_essences::{craft_essence_category, craft_essences_for_server, CraftEssenceInfo};
+use super::craft_essences::CraftEssenceInfo;
 use super::summaries::{
     catalog_summaries, Bonus, CatalogSummaries, EventSchedule, RegionBonuses, RewardBonusValue,
 };
@@ -41,6 +41,7 @@ struct CeBonuses {
 }
 
 struct PickerIndex {
+    server: Server,
     catalog: BTreeMap<u32, CraftEssenceInfo>,
     campaign_equip_ids: HashSet<u32>,
     events: HashMap<u32, EventSchedule>,
@@ -166,11 +167,8 @@ impl PickerIndex {
         summaries: &CatalogSummaries,
     ) -> Result<Self, String> {
         let mut index = Self {
-            catalog: craft_essences_for_server(server)?
-                .iter()
-                .cloned()
-                .map(|ce| (ce.id, ce))
-                .collect(),
+            server,
+            catalog: BTreeMap::new(),
             campaign_equip_ids: HashSet::new(),
             events: summaries
                 .events
@@ -189,21 +187,11 @@ impl PickerIndex {
         };
         let item_icons = ItemIcons::from_summary(source.icons.as_deref(), &summaries.items, server);
         for ce in &summaries.ces {
-            if !(1..=5).contains(&ce.rarity) || !ce.available_in_catalog(server) {
+            let Some(entry) = CraftEssenceInfo::from_summary(ce, server) else {
                 continue;
-            }
-            let collection_no = ce.collection_no_for(server);
-            index
-                .catalog
-                .entry(collection_no)
-                .or_insert_with(|| CraftEssenceInfo {
-                    id: collection_no,
-                    rarity: ce.rarity,
-                    category: craft_essence_category(&ce.flag, &ce.flags),
-                    name: ce.display_name(server).to_string(),
-                    name_aliases: Vec::new(),
-                    name_link: None,
-                });
+            };
+            let collection_no = entry.id;
+            index.catalog.insert(collection_no, entry);
             if ce.flag == "svtEquipCampaign"
                 || ce.flags.iter().any(|flag| flag == "svtEquipCampaign")
             {
@@ -308,7 +296,7 @@ impl PickerIndex {
             // the base Atlas svt ID, never a portrait/ascension ID.
             servant_id
                 .and_then(|id| {
-                    super::servants_data()
+                    super::servants_data_for_server(self.server)
                         .ok()?
                         .iter()
                         .find(|servant| servant.id == id)
@@ -453,7 +441,7 @@ pub(crate) fn craft_essence_picker_data(
     servant_id: Option<u32>,
 ) -> Result<CraftEssencePickerData, String> {
     if grand_bond_only {
-        super::servants_data()?;
+        super::servants_data_for_server(server)?;
     }
     let source = source(app);
     let now = now_seconds();
