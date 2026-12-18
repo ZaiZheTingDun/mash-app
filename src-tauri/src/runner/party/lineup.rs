@@ -380,6 +380,14 @@ pub(crate) fn apply_attack_card_member_lineup_change(
     else {
         return;
     };
+    apply_np_member_lineup_change(members, source_index, np_use_counts);
+}
+
+pub(crate) fn apply_np_member_lineup_change(
+    members: &mut [Option<PartyMemberRuntime>; 6],
+    source_index: usize,
+    np_use_counts: &mut HashMap<PartyMemberRuntime, u32>,
+) {
     let Some(member) = members[source_index].clone() else {
         return;
     };

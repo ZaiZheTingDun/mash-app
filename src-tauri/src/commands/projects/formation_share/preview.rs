@@ -1,6 +1,6 @@
 //! Minimal read-only projection for the import dialog's member avatar row.
 
-use super::{ConfigExportEntry, Server};
+use super::{Project, Server};
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,26 +24,25 @@ pub(crate) struct FormationShareMember {
 }
 
 pub(super) fn build_preview(
-    entry: &ConfigExportEntry,
+    project: &Project,
     token: String,
     target_name: String,
     server: Server,
 ) -> FormationSharePreview {
     let servants = crate::commands::catalog::servants_data_for_server(server);
-    let members = entry
-        .project
+    let members = project
         .slots
         .iter()
         .enumerate()
         .map(|(index, slot)| {
             let support = slot.kind == "support";
             let id = if support {
-                entry.project.support_servant_id
+                project.support_servant_id
             } else {
                 slot.servant_id
             };
             let variant = if support {
-                entry.project.support_servant_variant_key.as_deref()
+                project.support_servant_variant_key.as_deref()
             } else {
                 slot.servant_variant_key.as_deref()
             };

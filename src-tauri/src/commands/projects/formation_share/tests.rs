@@ -1,6 +1,8 @@
 use super::*;
 use serde_json::json;
 
+mod chaldea_import;
+
 fn fixture() -> ConfigExportEntry {
     decode_entry(include_str!("../../../formation_share/fixtures/v1.txt")).unwrap()
 }
@@ -54,9 +56,8 @@ fn share_code_import_preserves_owned_grand_settings_from_the_saved_project() {
         let mut pending = HashMap::from([(
             "token".into(),
             PendingPreview {
-                from_chaldea: false,
                 expires_at: Instant::now() + PREVIEW_LIFETIME,
-                entry: decode_entry(&code).unwrap(),
+                source: PreviewSource::Native(decode_entry(&code).unwrap()),
             },
         )]);
         let imported = import_preview_from_root(
@@ -307,9 +308,8 @@ fn preview_token_is_consumed_only_after_success_and_cannot_import_twice() {
     let mut pending = HashMap::from([(
         "token".into(),
         PendingPreview {
-            from_chaldea: false,
             expires_at: Instant::now() + PREVIEW_LIFETIME,
-            entry: fixture(),
+            source: PreviewSource::Native(fixture()),
         },
     )]);
     assert!(import_preview_from_root(
@@ -355,9 +355,8 @@ fn expired_preview_does_not_write_any_project() {
     let mut pending = HashMap::from([(
         "token".into(),
         PendingPreview {
-            from_chaldea: false,
             expires_at: Instant::now(),
-            entry: fixture(),
+            source: PreviewSource::Native(fixture()),
         },
     )]);
     assert!(import_preview_from_root(
@@ -441,7 +440,7 @@ fn member_preview_returns_only_avatar_summary_and_import_context() {
         ..Default::default()
     });
     let preview = serde_json::to_value(build_preview(
-        &entry,
+        &entry.project,
         "token".into(),
         "新队伍".into(),
         Server::Jp,
@@ -482,7 +481,7 @@ fn member_preview_preserves_unknown_portraits_and_distinguishes_empty_slots() {
     entry.project.slots[3].servant_id = None;
     entry.project.slots[3].servant_variant_key = None;
     let preview = serde_json::to_value(build_preview(
-        &entry,
+        &entry.project,
         "token".into(),
         "新队伍".into(),
         Server::Cn,
@@ -522,9 +521,8 @@ fn chaldea_preview_roundtrips_through_disk_and_native_share_after_regrouping() {
     let mut pending = HashMap::from([(
         "token".into(),
         PendingPreview {
-            from_chaldea: true,
             expires_at: Instant::now() + PREVIEW_LIFETIME,
-            entry: chaldea::tests::converted_fixture(),
+            source: PreviewSource::Chaldea(chaldea::tests::converted_fixture()),
         },
     )]);
     assert!(import_preview_from_root(
@@ -574,9 +572,8 @@ fn chaldea_grand_import_preserves_swaps_card_owners_and_grouped_turns() {
     let mut pending = HashMap::from([(
         "grand".to_string(),
         PendingPreview {
-            from_chaldea: true,
             expires_at: Instant::now() + PREVIEW_LIFETIME,
-            entry: chaldea::tests::converted_fixture(),
+            source: PreviewSource::Chaldea(chaldea::tests::converted_fixture()),
         },
     )]);
     let saved = import_preview_from_root(
@@ -618,6 +615,7 @@ fn chaldea_grand_import_preserves_swaps_card_owners_and_grouped_turns() {
         Some(&entry.project.slots[3].id)
     );
     assert_eq!(slots[0].servant_id, Some(50));
+    assert_eq!(slots[0].slot_index, Some(3));
     assert_eq!(slots[1].kind, "command");
     assert_eq!(slots[1].color, "buster");
     assert_eq!(slots[2].kind, "any");
@@ -630,14 +628,19 @@ fn chaldea_grand_import_preserves_swaps_card_owners_and_grouped_turns() {
 
 #[test]
 fn grand_import_respects_lineup_only_and_does_not_override_native_shares() {
-    for from_chaldea in [true, false] {
+    let recording = chaldea::tests::converted_fixture();
+    let native = recording.to_entry(None, None).unwrap();
+    for source in [
+        PreviewSource::Chaldea(recording),
+        PreviewSource::Native(native),
+    ] {
+        let from_chaldea = matches!(source, PreviewSource::Chaldea(_));
         let root = tempfile::tempdir().unwrap();
         let mut pending = HashMap::from([(
             "preview".to_string(),
             PendingPreview {
-                from_chaldea,
                 expires_at: Instant::now() + PREVIEW_LIFETIME,
-                entry: chaldea::tests::converted_fixture(),
+                source,
             },
         )]);
         let saved = import_preview_from_root(

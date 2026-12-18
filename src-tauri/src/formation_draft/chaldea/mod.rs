@@ -1,12 +1,11 @@
-//! Translate Laplace recordings into ordinary Mash projects, without storing remote data.
+//! Resolve Laplace recordings once, then build commands for the selected mode.
 use super::*;
-use crate::Server;
+use crate::{GrandClass, Server};
 use serde_json::Value;
 
 mod grand;
 mod replay;
 mod source;
-pub(crate) use grand::apply_grand_mode;
 pub(crate) use source::Cache;
 
 #[derive(Deserialize)]
@@ -120,7 +119,7 @@ pub(crate) fn preview(
     text: &str,
     server: Server,
     support_slot: Option<usize>,
-) -> Result<Option<(projects::ConfigExportEntry, Preview)>, String> {
+) -> Result<Option<(Recording, Preview)>, String> {
     let Some(source) = source::parse(text)? else {
         return Ok(None);
     };
@@ -141,7 +140,7 @@ fn convert(
     server: Server,
     support_slot: Option<usize>,
     skills: &impl replay::Skills,
-) -> Result<(projects::ConfigExportEntry, Preview), String> {
+) -> Result<(Recording, Preview), String> {
     let mut team = share.team;
     let quest_id = share.quest.map(|q| q.id);
     let name = team
@@ -295,7 +294,7 @@ fn convert(
         return Err("未识别到可导入的从者，请检查分享内容和当前区服资源".into());
     }
     let mut turns = vec![];
-    let mut scenes = vec![];
+    let mut summaries = vec![];
     if !share.actions.is_empty() && !ambiguous {
         match replay::compile(
             &project,
@@ -305,8 +304,8 @@ fn convert(
             &mut warnings,
         ) {
             Ok((converted, details)) => {
-                scenes = converted;
-                turns = details;
+                turns = converted;
+                summaries = details;
             }
             Err(error) => warnings.push(format!("{error}。未导入战斗指令，请在创建后手动编排")),
         }
@@ -314,18 +313,14 @@ fn convert(
         warnings.push("从者信息不完整，未导入战斗指令".into());
     }
     Ok((
-        projects::ConfigExportEntry {
-            project,
-            battle_scenes: scenes,
-            advanced_battle_scenes: vec![],
-        },
+        Recording { project, turns },
         Preview {
             team_id: id,
             quest_id,
             support_slot: support + 1,
             support_choices,
             warnings,
-            turns,
+            turns: summaries,
         },
     ))
 }
@@ -372,26 +367,50 @@ fn support_position(
     Ok(index)
 }
 
-// The recording contains turns, not reliable wave boundaries. The preview lets
-// users join consecutive turns into one wave without recompiling identities.
-pub(crate) fn arrange(scenes: &mut Vec<BattleScene>, new_waves: &[bool]) -> Result<(), String> {
-    if new_waves.is_empty() {
-        scenes.clear();
-        return Ok(());
-    }
-    if new_waves.len() != scenes.len() {
-        return Err("回合数与预览不一致，请重新读取".into());
-    }
-    let mut waves: Vec<BattleScene> = vec![];
-    for (mut scene, &start) in std::mem::take(scenes).into_iter().zip(new_waves) {
-        if let Some(previous) = waves.last_mut().filter(|_| !start) {
-            previous.turns.append(&mut scene.turns);
+/// Keep the preview independent of the mode selected at import time.
+pub(crate) struct Recording {
+    pub(crate) project: Project,
+    turns: Vec<ResolvedTurn>,
+}
+
+impl Recording {
+    pub(crate) fn to_entry(
+        &self,
+        new_waves: Option<&[bool]>,
+        grand_class: Option<GrandClass>,
+    ) -> Result<projects::ConfigExportEntry, String> {
+        let turns = match new_waves {
+            Some([]) => vec![], // Only import the lineup.
+            Some(waves) if waves.len() != self.turns.len() => {
+                return Err("回合数与预览不一致，请重新读取".into());
+            }
+            _ => self.turns.clone(),
+        };
+        let mut project = self.project.clone();
+        let mut battle_scenes: Vec<BattleScene> = vec![];
+        let mut advanced_battle_scenes = vec![];
+        if let Some(class) = grand_class {
+            grand::configure(&mut project, class);
+            if !turns.is_empty() {
+                advanced_battle_scenes.push(grand::scene(turns));
+            }
         } else {
-            waves.push(scene);
+            // Laplace records turns, not wave boundaries. Only merge on an explicit edit.
+            for (i, turn) in turns.into_iter().map(ResolvedTurn::into_normal).enumerate() {
+                let start = new_waves.is_none_or(|waves| waves[i]);
+                if let Some(previous) = battle_scenes.last_mut().filter(|_| !start) {
+                    previous.turns.push(turn);
+                } else {
+                    battle_scenes.push(scene(vec![turn]));
+                }
+            }
         }
+        Ok(projects::ConfigExportEntry {
+            project,
+            battle_scenes,
+            advanced_battle_scenes,
+        })
     }
-    *scenes = waves;
-    Ok(())
 }
 
 #[cfg(test)]

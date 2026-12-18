@@ -14,9 +14,13 @@ const PREVIEW_LIFETIME: Duration = Duration::from_secs(15 * 60);
 const MAX_PREVIEWS: usize = 8;
 
 struct PendingPreview {
-    from_chaldea: bool,
     expires_at: Instant,
-    entry: ConfigExportEntry,
+    source: PreviewSource,
+}
+
+enum PreviewSource {
+    Native(ConfigExportEntry),
+    Chaldea(chaldea::Recording),
 }
 
 #[derive(Default)]
@@ -235,39 +239,52 @@ pub(crate) async fn preview_formation_share(
             .lock()
             .map_err(|e| e.to_string())?;
         let state = app.state::<FormationSharePreviews>();
-        let (entry, info) =
+        let (source, info) =
             match chaldea::preview(&app, &state.chaldea, &text, server, support_slot)? {
-                Some((entry, info)) => (entry, Some(info)),
-                None => (decode_entry(&text)?, None),
+                Some((recording, info)) => (PreviewSource::Chaldea(recording), Some(info)),
+                None => (PreviewSource::Native(decode_entry(&text)?), None),
             };
-        let target_name = {
+        let names = {
             let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-            let names = read_projects(&app)?
+            read_projects(&app)?
                 .into_iter()
                 .map(|p| p.name)
-                .collect::<Vec<_>>();
-            unique_import_name(&entry.project.name, &names)
+                .collect::<Vec<_>>()
         };
-        let token = uuid::Uuid::new_v4().to_string();
-        let mut preview = build_preview(&entry, token.clone(), target_name, server);
-        preview.chaldea = info;
-        let mut pending = state.pending.lock().map_err(|e| e.to_string())?;
-        pending.retain(|_, preview| preview.expires_at > Instant::now());
-        if pending.len() >= MAX_PREVIEWS {
-            return Err("待导入的编队过多，请关闭其他预览后重试".into());
-        }
-        pending.insert(
-            token,
-            PendingPreview {
-                from_chaldea: preview.chaldea.is_some(),
-                expires_at: Instant::now() + PREVIEW_LIFETIME,
-                entry,
-            },
-        );
-        Ok(preview)
+        register_preview(&state, source, info, &names, server)
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn register_preview(
+    state: &FormationSharePreviews,
+    source: PreviewSource,
+    info: Option<chaldea::Preview>,
+    names: &[String],
+    server: Server,
+) -> Result<FormationSharePreview, String> {
+    let project = match &source {
+        PreviewSource::Native(entry) => &entry.project,
+        PreviewSource::Chaldea(recording) => &recording.project,
+    };
+    let target_name = unique_import_name(&project.name, names);
+    let token = uuid::Uuid::new_v4().to_string();
+    let mut preview = build_preview(project, token.clone(), target_name, server);
+    preview.chaldea = info;
+    let mut pending = state.pending.lock().map_err(|e| e.to_string())?;
+    pending.retain(|_, preview| preview.expires_at > Instant::now());
+    if pending.len() >= MAX_PREVIEWS {
+        return Err("待导入的编队过多，请关闭其他预览后重试".into());
+    }
+    pending.insert(
+        token,
+        PendingPreview {
+            expires_at: Instant::now() + PREVIEW_LIFETIME,
+            source,
+        },
+    );
+    Ok(preview)
 }
 
 #[tauri::command]
@@ -324,15 +341,10 @@ fn import_preview_from_root(
         pending.remove(token);
         return Err("编队预览已过期，请重新预览".into());
     }
-    let mut entry = preview.entry.clone();
-    if preview.from_chaldea {
-        if let Some(waves) = new_waves {
-            chaldea::arrange(&mut entry.battle_scenes, waves)?;
-        }
-        if let Some(class) = grand_class {
-            chaldea::apply_grand_mode(&mut entry, class);
-        }
-    }
+    let mut entry = match &preview.source {
+        PreviewSource::Native(entry) => entry.clone(),
+        PreviewSource::Chaldea(recording) => recording.to_entry(new_waves, grand_class)?,
+    };
     entry.project.name = name;
     let result = super::import_commit::commit_config_import(root, vec![entry], group_id)?;
     pending.remove(token);

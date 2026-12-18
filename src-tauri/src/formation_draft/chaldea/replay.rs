@@ -230,21 +230,21 @@ pub(super) fn compile(
     records: &[Value],
     delegate: Option<Value>,
     warnings: &mut Vec<String>,
-) -> Result<(Vec<BattleScene>, Vec<String>), String> {
+) -> Result<(Vec<ResolvedTurn>, Vec<String>), String> {
     let mut party = DraftParty::new(project);
     let mut choices: Choices = delegate
         .map(serde_json::from_value)
         .transpose()
         .map_err(|_| "无法理解换人或技能选择记录")?
         .unwrap_or_default();
-    let mut scenes = vec![];
+    let mut turns = vec![];
     let mut details = vec![];
     let mut labels = vec![];
     let mut actions = vec![];
     let mut enemy = None;
     let mut crit = false;
     for (i, raw) in records.iter().enumerate() {
-        let location = format!("第 {} 回合（记录 {}）", scenes.len() + 1, i + 1);
+        let location = format!("第 {} 回合（记录 {}）", turns.len() + 1, i + 1);
         let step: Step = serde_json::from_value(raw.clone()).map_err(|_| {
             format!(
                 "{location} 无法识别的操作 {}",
@@ -314,7 +314,7 @@ pub(super) fn compile(
                     crit |= attack.critical;
                     cards.push(
                         party
-                            .attack_card(&DraftAttack { slot, card })
+                            .resolve_attack(slot, card)
                             .map_err(|e| format!("{location} {e}"))?,
                     );
                 }
@@ -324,10 +324,13 @@ pub(super) fn compile(
                 if cards.is_empty() {
                     labels.push("自动出卡".into());
                 }
-                let mut turn = battle_turn(std::mem::take(&mut actions), cards);
-                turn.enemy_target = attack_target;
+                let turn = ResolvedTurn {
+                    actions: std::mem::take(&mut actions),
+                    enemy_target: attack_target,
+                    attacks: cards,
+                };
                 party.finish_turn(&turn);
-                scenes.push(scene(vec![turn]));
+                turns.push(turn);
                 details.push(labels.join(" · "));
                 labels.clear();
                 enemy = None;
@@ -346,5 +349,5 @@ pub(super) fn compile(
     if crit {
         warnings.push("只导入出卡优先级，无法保证模拟中的暴击".into());
     }
-    Ok((scenes, details))
+    Ok((turns, details))
 }

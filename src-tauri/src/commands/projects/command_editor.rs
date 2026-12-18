@@ -119,18 +119,18 @@ fn normalize_documents(scenes: Vec<Value>, advanced: bool) -> Result<Vec<Value>,
         .collect()
 }
 
-fn read_document(
-    app: &crate::ProfileApp,
+pub(super) fn read_document_from_root(
+    root: &Path,
     project_id: &str,
     advanced: bool,
 ) -> Result<Vec<Value>, String> {
     let values = if advanced {
-        load_advanced_battle_scenes_from_root(&profile_data_dir(app), project_id)?
+        load_advanced_battle_scenes_from_root(root, project_id)?
             .into_iter()
             .map(serde_json::to_value)
             .collect::<Result<Vec<_>, _>>()
     } else {
-        load_battle_scenes_from_root(&profile_data_dir(app), project_id)?
+        load_battle_scenes_from_root(root, project_id)?
             .into_iter()
             .map(serde_json::to_value)
             .collect::<Result<Vec<_>, _>>()
@@ -231,7 +231,7 @@ pub(crate) fn load_command_editor(
     advanced: bool,
 ) -> Result<CommandEditorState, String> {
     let _guard = editor_lock.lock()?;
-    let scenes = read_document(&app, &project_id, advanced)?;
+    let scenes = read_document_from_root(&profile_data_dir(&app), &project_id, advanced)?;
     // Persist backend defaults once so subsequent mutations use the same identities.
     write_document(&app, &project_id, advanced, &scenes)?;
     Ok(CommandEditorState {
@@ -252,7 +252,7 @@ pub(crate) fn mutate_command_editor(
     turn: usize,
 ) -> Result<CommandEditorState, String> {
     let _guard = editor_lock.lock()?;
-    let scenes = read_document(&app, &project_id, advanced)?;
+    let scenes = read_document_from_root(&profile_data_dir(&app), &project_id, advanced)?;
     let mut next = mutate_document(scenes, advanced, mutation, wave, turn)?;
     next.scenes = super::member_references::normalize_stored_member_metadata(
         &profile_data_dir(&app),

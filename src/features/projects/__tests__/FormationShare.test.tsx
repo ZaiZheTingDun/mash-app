@@ -288,7 +288,7 @@ describe("Chaldea 编队导入", () => {
       cardPriorityEnabled: false, autoOrderChangeRoles: [], validationMessage: "",
     })),
   ];
-  function setupChaldea() {
+  function setupChaldea(teamId = 77881) {
     vi.mocked(invoke).mockImplementation(async (command, args) => {
       if (command === "import_formation_share") return project;
       if (command !== "preview_formation_share") return null;
@@ -296,8 +296,10 @@ describe("Chaldea 编队导入", () => {
       return {
         ...preview, token: "team-" + supportSlot,
         chaldea: {
-          teamId: 77881, questId: 123, supportSlot, supportChoices: [1, 3],
-          turns: ["1 号位技能 1", "换人 3 ↔ 4 · 3 号位宝具", "1 号位宝具"],
+          teamId, questId: teamId === 84214 ? 94150847 : 123, supportSlot, supportChoices: [1, 3],
+          turns: teamId === 84214
+            ? ["3 号位宝具 · 2 号位宝具", "御主技能 1 · 1 号位宝具"]
+            : ["1 号位技能 1", "换人 3 ↔ 4 · 3 号位宝具", "1 号位宝具"],
           warnings: ["请核对特殊技能"],
         },
       };
@@ -326,6 +328,27 @@ describe("Chaldea 编队导入", () => {
     await user.click(screen.getByRole("button", { name: "新建" }));
     expect(invoke).toHaveBeenCalledWith("import_formation_share", {
       previewToken: "team-3", name: preview.targetName, groupId: "weekly", newWaves: [true, false, true],
+    });
+  });
+
+  it.each([false, true])("keeps separate waves by default or a manual merge after a support change (split %s)", async split => {
+    const user = userEvent.setup();
+    setupChaldea(84214);
+    renderProjectBar();
+    await selectAction(user, "新建队伍");
+    fireEvent.change(screen.getByRole("textbox", { name: "导入编队" }), {
+      target: { value: "https://link.chaldea.center/laplace/share/?id=84214" },
+    });
+    await user.click(await screen.findByText(/核对指令与分面（共 2 面）/));
+    const next = screen.getByRole("checkbox", { name: "第 2 回合进入下一面" });
+    expect(next).toBeChecked();
+    if (!split) await user.click(next);
+    await user.click(screen.getByRole("combobox", { name: "助战位置" }));
+    await user.click(await screen.findByRole("option", { name: /第 1 位/ }));
+    expect(await screen.findByText(split ? /共 2 面/ : /共 1 面/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "新建" }));
+    expect(invoke).toHaveBeenCalledWith("import_formation_share", {
+      previewToken: "team-1", name: preview.targetName, groupId: "weekly", newWaves: [true, split],
     });
   });
 

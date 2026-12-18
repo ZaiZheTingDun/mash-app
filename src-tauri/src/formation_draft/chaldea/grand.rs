@@ -6,8 +6,7 @@ use crate::{
     GrandServantConfig,
 };
 
-pub(crate) fn apply_grand_mode(entry: &mut projects::ConfigExportEntry, class: GrandClass) {
-    let project = &mut entry.project;
+pub(super) fn configure(project: &mut Project, class: GrandClass) {
     project.advanced_mode = true;
     project.grand_class = class;
 
@@ -40,31 +39,26 @@ pub(crate) fn apply_grand_mode(entry: &mut projects::ConfigExportEntry, class: G
         })
         .take(roles.len())
         .collect();
+}
 
-    // Grand battles have one wave. Keep every recorded turn in playback order.
-    let scenes = std::mem::take(&mut entry.battle_scenes);
-    if let Some(first) = scenes.first() {
-        entry.advanced_battle_scenes = vec![AdvancedBattleScene {
-            id: first.id.clone(),
-            enemy_target: None,
-            main_output: None,
-            // The recording already contains its own swaps.
-            grand_auto_order_change: Some(false),
-            command_conditions: vec![],
-            control_actions: vec![],
-            turns: scenes
-                .into_iter()
-                .flat_map(|scene| scene.turns)
-                .map(|turn| grand_turn(project, turn))
-                .collect(),
-            startup_actions: vec![],
-            rules: vec![],
-        }];
+// Grand battles use a single wave, regardless of normal-mode grouping.
+pub(super) fn scene(turns: Vec<ResolvedTurn>) -> AdvancedBattleScene {
+    AdvancedBattleScene {
+        id: new_id(),
+        enemy_target: None,
+        main_output: None,
+        // The recording already contains its own swaps.
+        grand_auto_order_change: Some(false),
+        command_conditions: vec![],
+        control_actions: vec![],
+        turns: turns.into_iter().map(grand_turn).collect(),
+        startup_actions: vec![],
+        rules: vec![],
     }
 }
 
-fn grand_turn(project: &Project, turn: BattleTurn) -> AdvancedBattleTurn {
-    let mut actions = turn.preparation_actions;
+fn grand_turn(turn: ResolvedTurn) -> AdvancedBattleTurn {
+    let mut actions = turn.actions;
     // The Grand scene's enemyTarget is shared by all turns. A recorded
     // attack target applies to this turn only, after the last skill.
     if turn.enemy_target.is_some() {
@@ -73,38 +67,33 @@ fn grand_turn(project: &Project, turn: BattleTurn) -> AdvancedBattleTurn {
             target: turn.enemy_target,
         });
     }
-    let grand_card_strategy = card_strategy(project, turn.attack_priority);
     AdvancedBattleTurn {
-        id: turn.id,
+        id: new_id(),
         actions,
-        grand_card_strategy,
+        grand_card_strategy: card_strategy(turn.attacks),
     }
 }
 
-fn card_strategy(project: &Project, cards: Vec<AttackCard>) -> Option<GrandCardStrategy> {
-    if cards.iter().all(|card| card.card.is_none()) {
+fn card_strategy(cards: Vec<ResolvedAttack>) -> Option<GrandCardStrategy> {
+    if cards.is_empty() {
         return None;
     }
-    // battle_turn pads to three slots; blanks stay unrestricted.
-    let slots = cards
-        .into_iter()
-        .map(|card| {
-            let (kind, color) = match card.card.as_deref().and_then(|s| s.rsplit_once('_')) {
-                Some((_, "np")) => ("np", "any"),
-                Some((_, color)) => ("command", color),
+    let mut cards = cards.into_iter();
+    let slots = (0..3)
+        .map(|_| {
+            let attack = cards.next();
+            let (kind, color) = match attack.as_ref().map(|a| a.card) {
+                Some(Card::Np) => ("np", "any"),
+                Some(card) => ("command", card.key()),
                 None => ("any", "any"),
             };
-            // Use the original member even if the attack follows an order change.
-            let slot_index = card
-                .member_id
-                .as_ref()
-                .and_then(|id| project.slots.iter().position(|s| &s.id == id));
+            let member = attack.map(|a| a.member);
             GrandCardRuleSlotConfig {
                 command_code_id: None,
-                member_id: card.member_id,
-                slot_index: slot_index.map(|i| i as u32),
-                servant_id: card.servant_id,
-                is_support: card.is_support,
+                slot_index: member.as_ref().map(|m| m.slot_index as u32),
+                servant_id: member.as_ref().and_then(|m| m.servant_id),
+                is_support: member.as_ref().is_some_and(|m| m.is_support),
+                member_id: member.and_then(|m| m.member_id),
                 grand_servant: false,
                 kind: kind.into(),
                 color: color.into(),

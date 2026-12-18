@@ -1,0 +1,33 @@
+{
+  "team": {
+    "mysticCode": {"mysticCodeId": 210, "level": 10},
+    "onFieldSvts": [
+      {"svtId": 105600, "limitCount": 4, "supportType": "friend", "grandSvt": true},
+      {"svtId": 106000, "limitCount": 4, "supportType": "none", "grandSvt": true},
+      {"svtId": 101300, "limitCount": 0, "supportType": "none", "grandSvt": false}
+    ],
+    "backupSvts": [
+      {"svtId": 103600, "limitCount": 4, "supportType": "none", "grandSvt": false},
+      null,
+      null
+    ]
+  },
+  "delegate": {"replaceMemberIndexes": [[2, 0]]},
+  "actions": [
+    {"type": "skill", "svt": 2, "skill": 0, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 2, "skill": 1, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 2, "skill": 2, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "skill": 2, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 2, "skill": 2, "options": {"playerTarget": 2, "enemyTarget": 1}},
+    {"type": "skill", "svt": 2, "skill": 1, "options": {"playerTarget": 2, "enemyTarget": 1}},
+    {"type": "skill", "svt": 2, "skill": 0, "options": {"playerTarget": 2, "enemyTarget": 1}},
+    {"type": "skill", "svt": 0, "skill": 0, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 0, "skill": 2, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 0, "skill": 1, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 1, "skill": 0, "options": {"playerTarget": 1, "enemyTarget": 1}},
+    {"type": "skill", "svt": 1, "skill": 1, "options": {"playerTarget": 1, "enemyTarget": 1}},
+    {"type": "skill", "svt": 1, "skill": 2, "options": {"playerTarget": 1, "enemyTarget": 1}},
+    {"type": "skill", "skill": 0, "options": {"playerTarget": 1, "enemyTarget": 1}},
+    {"type": "attack", "attacks": [{"svt": 2, "card": -1, "isTD": true, "critical": false, "cardType": 1}, {"svt": 1, "card": -1, "isTD": true, "critical": false, "cardType": 2}, {"svt": 0, "card": -1, "isTD": true, "critical": false, "cardType": 3}], "options": {"playerTarget": 1, "enemyTarget": 1}}
+  ]
+}
