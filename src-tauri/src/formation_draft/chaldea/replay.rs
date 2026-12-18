@@ -254,16 +254,24 @@ pub(super) fn compile(
         let options = match &step {
             Step::Skill { options, .. } | Step::Attack { options, .. } => options,
         };
+        let mut attack_target = None;
         if let Some(index) = options.enemy_target {
             // Enemy cards in each row run right-to-left in Laplace.
             let slot = [3, 2, 1, 6, 5, 4]
                 .get(index as usize)
                 .ok_or_else(|| format!("{location} 敌方位置无效"))?;
             if enemy != Some(index) {
-                actions.push(Action::EnemyTarget {
-                    id: new_id(),
-                    target: Some(format!("enemy_{slot}")),
-                });
+                // Skill targets must take effect before the skill. Only a new
+                // target at card selection belongs to the separate attack step.
+                let target = Some(format!("enemy_{slot}"));
+                if matches!(step, Step::Attack { .. }) {
+                    attack_target = target;
+                } else {
+                    actions.push(Action::EnemyTarget {
+                        id: new_id(),
+                        target,
+                    });
+                }
                 labels.push(format!("敌方 {slot} 号位"));
             }
             enemy = Some(index);
@@ -316,7 +324,8 @@ pub(super) fn compile(
                 if cards.is_empty() {
                     labels.push("自动出卡".into());
                 }
-                let turn = battle_turn(std::mem::take(&mut actions), cards);
+                let mut turn = battle_turn(std::mem::take(&mut actions), cards);
+                turn.enemy_target = attack_target;
                 party.finish_turn(&turn);
                 scenes.push(scene(vec![turn]));
                 details.push(labels.join(" · "));

@@ -825,6 +825,10 @@ export function BattleSceneBlock({
 
       {(step == null || step === "enemy") && <EnemyTargetSelector
         value={scene.enemyTarget}
+        preparationTarget={preparationActions.reduce<string | null>(
+          (last, action) => action.type === "enemyTarget" && action.target ? action.target : last,
+          null,
+        )}
         onChange={updateEnemyTarget}
       />}
 

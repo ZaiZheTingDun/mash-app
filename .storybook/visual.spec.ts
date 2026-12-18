@@ -72,6 +72,7 @@ const snapshots: Record<string, Snapshot> = {
   "公共组件-pageheader--with-party": { views: [desktop, narrow] },
   "公共组件-optioncardradiogroup--quest-modes": { views: [desktop, narrow] },
   "command-cards--startup": { views: [desktop, compact, medium, narrow] },
+  "command-cards--preparation-target": { views: [desktop, narrow], target: page => page.locator(".command-target-selector") },
   "command-cards--narrow": { views: [narrow] },
   "command-cards--workspace": {
     views: [large, narrow],

@@ -45,7 +45,10 @@ fn sample() -> Value {
             "onFieldSvts":[
                 {"svtId":100100,"ceId":9400430},
                 {"svtId":800100,"limitCount":4},
-                {"svtId":100100,"supportType":"friend","grandSvt":true,"classBoardData":{"grandBondEquipSkillChange":true},"lv":100,"tdLv":3,"skillLvs":[10,10,9],
+                {"svtId":100100,"supportType":"friend","grandSvt":true,"lv":100,"tdLv":3,"skillLvs":[10,10,9],
+                 "classBoardData":{"grandBondEquipSkillChange":true,"classBoardSquares":[],
+                    "grandClassBoardSquares":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16],
+                    "classStatistics":[{"classId":1,"type":1,"typeVal":62},{"classId":1,"type":2,"typeVal":200}]},
                  "equip1":{"id":9400410,"limitBreak":true},"equip2":{"id":9400360},"equip3":{"id":9400010}}],
             "backupSvts":[{"svtId":700500},null,null]},
         "delegate":{"replaceMemberIndexes":[[2,0]]},
@@ -300,5 +303,61 @@ fn explicit_enemy_targets_follow_the_board_and_are_reapplied_on_later_turns() {
                 .collect()
         })
         .collect();
-    assert_eq!(targets, [vec!["enemy_3", "enemy_1"], vec!["enemy_1"]]);
+    assert_eq!(targets, [vec!["enemy_3", "enemy_1"], vec![]]);
+    assert_eq!(entry.battle_scenes[0].turns[0].enemy_target, None);
+    assert_eq!(
+        entry.battle_scenes[1].turns[0].enemy_target.as_deref(),
+        Some("enemy_1")
+    );
+}
+
+#[test]
+fn changing_target_at_attack_keeps_the_original_skill_target() {
+    let mut data = sample();
+    data["actions"][0]["options"]["enemyTarget"] = json!(1);
+    data["actions"][3]["options"]["enemyTarget"] = json!(0);
+    let (entry, _) = convert(
+        serde_json::from_value(data).unwrap(),
+        None,
+        Server::Cn,
+        None,
+        &TestSkills,
+    )
+    .unwrap();
+    let turn = &entry.battle_scenes[0].turns[0];
+    assert!(
+        matches!(&turn.preparation_actions[0], Action::EnemyTarget { target: Some(target), .. } if target == "enemy_2")
+    );
+    assert_eq!(turn.preparation_actions.len(), 4);
+    assert_eq!(turn.enemy_target.as_deref(), Some("enemy_3"));
+    assert_eq!(entry.battle_scenes[1].turns[0].enemy_target, None);
+}
+
+#[test]
+fn support_scores_use_only_the_selected_class_and_unlocked_squares() {
+    let mut data = sample();
+    let support = &mut data["team"]["onFieldSvts"][2];
+    support["grandSvt"] = json!(false);
+    support["classBoardData"] = json!({
+        "classStatistics":[{"classId":2,"type":1,"typeVal":62},{"classId":1,"type":2,"typeVal":18}],
+        "classBoardSquares":[1,2,5,5], "grandClassBoardSquares":[1,2]
+    });
+    let import = |slot| {
+        convert(
+            serde_json::from_value(data.clone()).unwrap(),
+            None,
+            Server::Cn,
+            Some(slot),
+            &TestSkills,
+        )
+        .unwrap()
+        .0
+        .project
+    };
+    let project = import(3);
+    assert_eq!(project.support_star_map_score_min, Some(3));
+    assert_eq!(project.support_grand_star_map_score_min, None);
+    let corrected = import(1);
+    assert_eq!(corrected.support_star_map_score_min, None);
+    assert_eq!(corrected.support_grand_star_map_score_min, None);
 }

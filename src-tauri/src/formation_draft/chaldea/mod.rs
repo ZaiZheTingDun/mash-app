@@ -60,6 +60,38 @@ struct Servant {
 #[serde(default, rename_all = "camelCase")]
 struct ClassBoard {
     grand_bond_equip_skill_change: Option<bool>,
+    class_board_squares: Option<HashSet<u32>>,
+    grand_class_board_squares: Option<HashSet<u32>>,
+    class_statistics: Option<Vec<ClassStatistic>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClassStatistic {
+    class_id: Option<u32>,
+    #[serde(rename = "type")]
+    kind: Option<u32>,
+    type_val: Option<u32>,
+}
+
+impl ClassBoard {
+    fn score(&self, class_id: Option<u32>) -> Option<u32> {
+        // Chaldea's enhancedSquareNum (type 1) may be populated even when
+        // the simulation omits the individual squares for this class.
+        self.class_statistics
+            .iter()
+            .flatten()
+            .filter(|s| s.kind == Some(1) && class_id.is_some() && s.class_id == class_id)
+            .filter_map(|s| s.type_val)
+            .filter(|v| (1..=62).contains(v))
+            .max()
+            .or_else(|| Self::unlocked(&self.class_board_squares, 62))
+    }
+
+    fn unlocked(squares: &Option<HashSet<u32>>, max: u32) -> Option<u32> {
+        let count = squares.as_ref()?.len() as u32;
+        (1..=max).contains(&count).then_some(count)
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -217,6 +249,13 @@ fn convert(
             project.support_skill_level_mins = std::array::from_fn(|i| level(s.skill_lvs.get(i)));
             project.support_append_skill_level_mins =
                 std::array::from_fn(|i| level(s.append_lvs.get(i)));
+            if let (Some(servant), Some(board)) = (servant, &s.class_board_data) {
+                project.support_star_map_score_min = board.score(servant.class_id);
+                if s.grand_svt {
+                    project.support_grand_star_map_score_min =
+                        ClassBoard::unlocked(&board.grand_class_board_squares, 16);
+                }
+            }
             slot.craft_essence_mlb_required = equip[0].limit_break;
             if s.grand_svt {
                 project.support_grand_mode = true;

@@ -527,6 +527,8 @@ fn chaldea_preview_roundtrips_through_disk_and_native_share_after_regrouping() {
     let snapshot = snapshot_from_root(root.path(), &saved.id).unwrap();
     let entry = decode_entry(&code_from_entry(&snapshot).unwrap()).unwrap();
     assert_eq!(entry.project.support_servant_id, Some(2));
+    assert_eq!(entry.project.support_star_map_score_min, Some(62));
+    assert_eq!(entry.project.support_grand_star_map_score_min, Some(16));
     assert_eq!(
         entry.project.support_grand_craft_essence_ids,
         [Some(41), Some(36), Some(1)]
