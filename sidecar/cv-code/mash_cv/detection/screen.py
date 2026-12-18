@@ -8,6 +8,20 @@ from mash_cv.core.geometry import DEFAULT_REGION
 from mash_cv.core.templates import TemplateStore
 
 
+def _resolve_required_elements(screen: dict, detect: dict) -> dict:
+    """Resolve main-variant elements after server overrides, including for diagnostics."""
+    required = detect.get("requiredTemplates")
+    if not isinstance(required, list) or not required:
+        return detect
+    elements = screen.get("variants", {}).get("main", {}).get("elements", {})
+    # Keep unresolved entries in the AND condition so a missing button cannot pass.
+    resolved = [
+        elements.get(probe["element"]) if isinstance(probe, dict) and "element" in probe else probe
+        for probe in required
+    ]
+    return {**detect, "requiredTemplates": resolved}
+
+
 def _detect_screen(
     settings: ScreenConfig,
     store: TemplateStore,
@@ -23,6 +37,7 @@ def _detect_screen(
         det = spec.get("detect")
         if not det:
             continue
+        det = _resolve_required_elements(spec, det)
         begin_candidate(screen_name, det)
         threshold = float(det.get("threshold", 0.85))
         region = det.get("region", DEFAULT_REGION)

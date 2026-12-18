@@ -442,7 +442,7 @@ pub(crate) fn regional_forms(server: Server) -> Result<Arc<BTreeMap<u32, Vec<Vec
     let (cache, name) = match server {
         Server::Cn => (&CN, "servants_variants_cn.json"),
         Server::Jp => (&JP, "servants_variants.json"),
-        Server::Tw => return Err("暂无台服抓包来源".into()),
+        Server::Tw => return Err(format!("暂无{}抓包来源", server.label())),
     };
     cache.get_or_try_init(|| {
         let rows: Vec<RegionalVariants> = catalog_json(name)?;

@@ -3,14 +3,14 @@
 //! This module owns skill-form resolution, targeting metadata, selection
 //! options, and the associated asset lookups.
 
-use super::data::{catalog_json, CatalogCache};
+use super::data::{catalog_json, ServerCatalogCache};
 use crate::commands::runtime::resolve_servant_assets_dir;
 use crate::paths::app_assets_dir;
 use crate::server::Server;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 mod selection;
 use selection::skill_selection_entry;
@@ -19,14 +19,14 @@ pub(crate) use selection::SkillSelectionEntry;
 use selection::SkillSelectionOption;
 
 fn variants_raw_data(server: Server) -> Result<Arc<HashMap<u32, Vec<serde_json::Value>>>, String> {
-    static VARIANTS: CatalogCache<HashMap<u32, Vec<serde_json::Value>>> = CatalogCache::new();
-    static TW_VARIANTS: CatalogCache<HashMap<u32, Vec<serde_json::Value>>> = CatalogCache::new();
-    let (cache, name) = if server == Server::Tw {
-        (&TW_VARIANTS, "servants_variants_tw.json")
-    } else {
-        (&VARIANTS, "servants_variants.json")
-    };
-    cache.get_or_try_init(|| {
+    static VARIANTS: ServerCatalogCache<HashMap<u32, Vec<serde_json::Value>>> =
+        ServerCatalogCache::new();
+    VARIANTS.for_server(server).get_or_try_init(|| {
+        let name = match server {
+            Server::Jp => "servants_variants.json",
+            Server::Cn => "servants_variants_cn.json",
+            Server::Tw => "servants_variants_tw.json",
+        };
         let raw: Vec<serde_json::Value> = catalog_json(name)?;
         Ok(raw
             .into_iter()
@@ -129,10 +129,10 @@ fn skill_targeting_info(skill: &serde_json::Value) -> SkillTargetingInfo {
 }
 
 fn parse_servant_skill_maps(
-    jp_json: &serde_json::Value,
-    cn_json: Option<&serde_json::Value>,
+    primary: &serde_json::Value,
+    localized: Option<&serde_json::Value>,
 ) -> ServantSkillMaps {
-    let skills = jp_json.get("skills").and_then(|v| v.as_array());
+    let skills = primary.get("skills").and_then(|v| v.as_array());
 
     let icon_map: HashMap<u32, String> = skills
         .map(|skills| {
@@ -185,17 +185,28 @@ fn parse_servant_skill_maps(
         })
         .unwrap_or_default();
 
-    if let Some(cn) = cn_json {
-        if let Some(skills) = cn.get("skills").and_then(|v| v.as_array()) {
-            for skill in skills {
-                if let Some(id) = skill.get("id").and_then(|v| v.as_u64()).map(|n| n as u32) {
-                    if let Some(name) = skill.get("name").and_then(|v| v.as_str()) {
-                        name_map.insert(id, name.to_string());
-                    }
-                    if let Some(entry) = skill_selection_entry(0, id, 0, skill) {
-                        selection_map.insert(id, entry);
-                    }
-                }
+    // Translations may supply labels, never a different server's skill forms or dialogs.
+    if let Some(translations) = localized.and_then(|doc| doc.get("skills")?.as_array()) {
+        for skill in translations {
+            let Some(id) = skill.get("id").and_then(|v| v.as_u64()).map(|n| n as u32) else {
+                continue;
+            };
+            if let (Some(name), Some(label)) = (
+                name_map.get_mut(&id),
+                skill.get("name").and_then(|v| v.as_str()),
+            ) {
+                *name = label.to_string();
+            }
+            let Some(entry) = selection_map.get_mut(&id) else {
+                continue;
+            };
+            let Some(translation) = skill_selection_entry(0, id, 0, skill) else {
+                continue;
+            };
+            if entry.selection_type == translation.selection_type
+                && entry.options.len() == translation.options.len()
+            {
+                entry.options = translation.options;
             }
         }
     }
@@ -274,8 +285,17 @@ fn variant_skill_form_ids(
     })
 }
 
-fn skill_targeting_from_asset(skills_dir: &Path, skill_id: u32) -> Option<SkillTargetingInfo> {
-    let raw = fs::read_to_string(skills_dir.join(skill_id.to_string()).join("skill.json")).ok()?;
+fn skill_targeting_from_asset(
+    skills_dir: &Path,
+    skill_id: u32,
+    server: Server,
+) -> Option<SkillTargetingInfo> {
+    let file = match server {
+        Server::Jp => "skill.json",
+        Server::Cn => "skill_cn.json",
+        Server::Tw => "skill_tw.json",
+    };
+    let raw = fs::read_to_string(skills_dir.join(skill_id.to_string()).join(file)).ok()?;
     let skill: serde_json::Value = serde_json::from_str(&raw).ok()?;
     (skill.get("id").and_then(|id| id.as_u64()) == Some(skill_id as u64))
         .then(|| skill_targeting_info(&skill))
@@ -287,6 +307,7 @@ fn resolve_skill_targeting_entry(
     skill_ids: &[u32],
     maps: &ServantSkillMaps,
     skills_dir: &Path,
+    server: Server,
 ) -> Option<SkillTargetingEntry> {
     let skill_id = *skill_ids.last()?;
     let mut func_target_types = Vec::new();
@@ -299,7 +320,7 @@ fn resolve_skill_targeting_entry(
             .targeting_map
             .get(skill_id)
             .cloned()
-            .or_else(|| skill_targeting_from_asset(skills_dir, *skill_id));
+            .or_else(|| skill_targeting_from_asset(skills_dir, *skill_id, server));
         let Some(targeting) = targeting else {
             has_unresolved_form = true;
             continue;
@@ -338,49 +359,38 @@ fn servant_skill_maps(
     servant_id: u32,
     server: Server,
 ) -> Option<Arc<ServantSkillMaps>> {
-    if server == Server::Tw {
-        static TW_CACHE: CatalogCache<Mutex<HashMap<u32, Arc<ServantSkillMaps>>>> =
-            CatalogCache::new();
-        let cache = TW_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-        let mut guard = cache.lock().ok()?;
-        if let Some(cached) = guard.get(&servant_id) {
-            return Some(Arc::clone(cached));
-        }
-        let detail = resolve_servant_assets_dir(app)?
-            .join(servant_id.to_string())
-            .join("servant-tw.json");
-        let raw = serde_json::from_str(&fs::read_to_string(detail).ok()?).ok()?;
-        let maps = Arc::new(parse_servant_skill_maps(&raw, None));
-        guard.insert(servant_id, Arc::clone(&maps));
-        return Some(maps);
+    static CACHE: ServerCatalogCache<Mutex<HashMap<u32, Arc<ServantSkillMaps>>>> =
+        ServerCatalogCache::new();
+    let cache = CACHE
+        .for_server(server)
+        .get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(cached) = cache.lock().ok()?.get(&servant_id) {
+        return Some(Arc::clone(cached));
     }
-    static CACHE: OnceLock<Mutex<HashMap<u32, Arc<ServantSkillMaps>>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    {
-        let guard = cache.lock().unwrap();
-        if let Some(cached) = guard.get(&servant_id) {
-            return Some(Arc::clone(cached));
-        }
-    }
+    let dir = resolve_servant_assets_dir(app)?.join(servant_id.to_string());
+    let maps = Arc::new(load_skill_maps(&dir, server)?);
+    cache.lock().ok()?.insert(servant_id, Arc::clone(&maps));
+    Some(maps)
+}
 
-    let servant_dir = resolve_servant_assets_dir(app)?.join(servant_id.to_string());
-
-    let jp_raw = fs::read_to_string(servant_dir.join("servant.json")).ok()?;
-    let jp_json: serde_json::Value = serde_json::from_str(&jp_raw).ok()?;
-
-    let cn_json: Option<serde_json::Value> =
-        fs::read_to_string(servant_dir.join("servant-cn.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok());
-    let arc = Arc::new(parse_servant_skill_maps(&jp_json, cn_json.as_ref()));
-    cache.lock().unwrap().insert(servant_id, Arc::clone(&arc));
-    Some(arc)
+fn load_skill_maps(dir: &Path, server: Server) -> Option<ServantSkillMaps> {
+    // JP uses the Chinese UI translation when present. IDs, icons and targets
+    // always come from the selected server's detail file.
+    let (detail, translation) = match server {
+        Server::Jp => ("servant.json", Some("servant-cn.json")),
+        Server::Cn => ("servant-cn.json", None),
+        Server::Tw => ("servant-tw.json", None),
+    };
+    let read = |file: &str| serde_json::from_slice(&fs::read(dir.join(file)).ok()?).ok();
+    Some(parse_servant_skill_maps(
+        &read(detail)?,
+        translation.and_then(read).as_ref(),
+    ))
 }
 
 /// Returns icon path and localized name for the three skill slots of a given servant variant.
 /// Path is `None` when the local asset file is absent (UI falls back to text label).
-/// Name prefers CN from `servant-cn.json`, falls back to JP from `servant.json`.
-/// Derived skill maps are cached by `servant_id`; raw JSON is discarded after extraction.
+/// Skill maps are scoped to the current resource generation, server and servant.
 #[tauri::command]
 pub(crate) fn get_skill_icon_paths(
     app: crate::ProfileApp,
@@ -451,7 +461,14 @@ pub(crate) fn get_servant_skill_targeting(
         .iter()
         .enumerate()
         .filter_map(|(index, ids)| {
-            resolve_skill_targeting_entry(servant_id, index as u32 + 1, ids, &maps, &skills_dir)
+            resolve_skill_targeting_entry(
+                servant_id,
+                index as u32 + 1,
+                ids,
+                &maps,
+                &skills_dir,
+                server,
+            )
         })
         .collect())
 }

@@ -264,7 +264,7 @@ describe("PacketCapturePage", () => {
     showRecords(record("saved"));
     renderWithTheme(<PacketCapturePage server="TW" onBack={vi.fn()} />);
 
-    expect(await screen.findByText("台服暂不支持抓包")).toBeInTheDocument();
+    expect(await screen.findByText("繁体字服暂不支持抓包")).toBeInTheDocument();
     expect(await screen.findByText("黄金果实")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "选择客户端" })).not.toBeInTheDocument();
     for (const name of ["环境配置", "开始"]) {

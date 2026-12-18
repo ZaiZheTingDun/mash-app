@@ -1,4 +1,5 @@
 //! Resource-pack catalog loading and generation-aware read caches.
+use crate::server::Server;
 use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -53,6 +54,31 @@ impl<T> CatalogCache<T> {
         let data = Arc::new(build()?);
         *cache = Some((generation, Arc::clone(&data)));
         Ok(data)
+    }
+}
+
+/// Keep regional views separate while invalidating all of them on asset replacement.
+pub(super) struct ServerCatalogCache<T> {
+    jp: CatalogCache<T>,
+    cn: CatalogCache<T>,
+    tw: CatalogCache<T>,
+}
+
+impl<T> ServerCatalogCache<T> {
+    pub(super) const fn new() -> Self {
+        Self {
+            jp: CatalogCache::new(),
+            cn: CatalogCache::new(),
+            tw: CatalogCache::new(),
+        }
+    }
+
+    pub(super) fn for_server(&self, server: Server) -> &CatalogCache<T> {
+        match server {
+            Server::Jp => &self.jp,
+            Server::Cn => &self.cn,
+            Server::Tw => &self.tw,
+        }
     }
 }
 
@@ -116,6 +142,24 @@ mod tests {
             for invalid in ["invalid", "{}"] {
                 std::fs::write(temp.path().join(name), invalid).unwrap();
                 assert!(read().unwrap_err().contains("解析汇总资源失败"));
+            }
+        }
+    }
+
+    #[test]
+    fn regional_caches_isolate_servers_and_refresh_with_the_asset_generation() {
+        let cache = ServerCatalogCache::new();
+        for generation in [1, 2] {
+            for server in Server::ALL {
+                let regional = cache.for_server(server);
+                let value = regional
+                    .get_at(generation, || Ok((server, generation)))
+                    .unwrap();
+                assert_eq!(*value, (server, generation));
+                let hit = regional
+                    .get_at(generation, || panic!("cache miss"))
+                    .unwrap();
+                assert!(Arc::ptr_eq(&value, &hit));
             }
         }
     }

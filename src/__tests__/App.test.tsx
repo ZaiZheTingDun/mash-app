@@ -199,12 +199,12 @@ describe("App active project restore", () => {
     const view = renderWithTheme(app);
     await screen.findByLabelText("礼装：迦勒底之人");
     await user.click(await screen.findByRole("button", { name: "国服" }));
-    await user.click(await screen.findByRole("menuitemradio", { name: "台服" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "繁体字服" }));
     await waitFor(() => expect(screen.queryByLabelText("礼装：迦勒底之人")).toBeNull());
     await user.click(screen.getByLabelText("清除礼装"));
     await waitFor(() => expect(saved.slots[1].craftEssenceId).toBeNull());
     expect(saved.slots[0].craftEssenceIds).toEqual([2509]);
-    await user.click(screen.getByRole("button", { name: "台服" }));
+    await user.click(screen.getByRole("button", { name: "繁体字服" }));
     await user.click(await screen.findByRole("menuitemradio", { name: "国服" }));
     view.unmount();
     renderWithTheme(app);

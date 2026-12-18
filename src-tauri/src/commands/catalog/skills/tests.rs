@@ -243,7 +243,8 @@ fn variant_skill_ids_returns_none_for_missing_variant() {
 #[test]
 fn mash_runtime_skill_does_not_replace_the_latest_static_icon_form() {
     let static_ids = variant_skill_ids(&variants_raw_data(Server::Jp).unwrap(), 1, "1:3").unwrap();
-    let form_ids = variant_skill_form_ids(&variants_raw_data(Server::Jp).unwrap(), 1, "1:3").unwrap();
+    let form_ids =
+        variant_skill_form_ids(&variants_raw_data(Server::Jp).unwrap(), 1, "1:3").unwrap();
 
     // Asset v9 adds a later non-runtime skill form (2550) after 970660.
     // Keep choosing that latest static form while retaining the runtime
@@ -292,7 +293,8 @@ fn azrael_second_skill_requires_a_target_despite_empty_functions() {
     );
     let temp = tempfile::tempdir().unwrap();
 
-    let entry = resolve_skill_targeting_entry(474, 2, &[2660550], &maps, temp.path()).unwrap();
+    let entry =
+        resolve_skill_targeting_entry(474, 2, &[2660550], &maps, temp.path(), Server::Jp).unwrap();
 
     assert_eq!(entry.targeting_mode, SkillTargetingMode::NeedsTarget);
     assert!(entry.func_target_types.is_empty());
@@ -315,7 +317,8 @@ fn resolve_skill_targeting_entry_honors_compact_targeting_modes() {
             &json!({ "skills": [{ "id": 11, "targetingMode": mode, "functions": [] }] }),
             None,
         );
-        let entry = resolve_skill_targeting_entry(42, 2, &[11], &maps, temp.path()).unwrap();
+        let entry =
+            resolve_skill_targeting_entry(42, 2, &[11], &maps, temp.path(), Server::Jp).unwrap();
         assert_eq!(entry.targeting_mode, expected, "{mode}");
     }
 }
@@ -348,7 +351,8 @@ fn resolve_skill_targeting_entry_recognizes_legacy_self_target_branches() {
             }] }),
             None,
         );
-        let entry = resolve_skill_targeting_entry(42, 2, &[11], &maps, temp.path()).unwrap();
+        let entry =
+            resolve_skill_targeting_entry(42, 2, &[11], &maps, temp.path(), Server::Jp).unwrap();
         assert_eq!(entry.targeting_mode, expected);
     }
 }
@@ -373,9 +377,11 @@ fn resolve_skill_targeting_entry_reads_targeting_mode_from_runtime_asset() {
     )
     .unwrap();
 
-    let targeted = resolve_skill_targeting_entry(42, 2, &[22], &maps, temp.path()).unwrap();
+    let targeted =
+        resolve_skill_targeting_entry(42, 2, &[22], &maps, temp.path(), Server::Jp).unwrap();
     assert_eq!(targeted.targeting_mode, SkillTargetingMode::NeedsTarget);
-    let mixed = resolve_skill_targeting_entry(42, 2, &[11, 22], &maps, temp.path()).unwrap();
+    let mixed =
+        resolve_skill_targeting_entry(42, 2, &[11, 22], &maps, temp.path(), Server::Jp).unwrap();
     assert_eq!(mixed.targeting_mode, SkillTargetingMode::Mixed);
 }
 
@@ -403,12 +409,51 @@ fn resolve_skill_targeting_entry_reads_runtime_skill_and_marks_mixed() {
     )
     .unwrap();
 
-    let entry = resolve_skill_targeting_entry(1, 2, &[2550, 2477450], &maps, temp.path()).unwrap();
+    let entry =
+        resolve_skill_targeting_entry(1, 2, &[2550, 2477450], &maps, temp.path(), Server::Jp)
+            .unwrap();
 
     assert_eq!(entry.skill_id, 2477450);
     assert_eq!(entry.skill_num, 2);
     assert_eq!(entry.func_target_types, vec!["ptOne"]);
     assert_eq!(entry.targeting_mode, SkillTargetingMode::Mixed);
+}
+
+#[test]
+fn runtime_skill_targeting_uses_only_the_selected_server() {
+    let maps = parse_servant_skill_maps(&json!({"skills": []}), None);
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("2477450");
+    fs::create_dir(&dir).unwrap();
+    let targeting = |server| {
+        resolve_skill_targeting_entry(1, 2, &[2477450], &maps, temp.path(), server).unwrap()
+    };
+    for (file, target) in [
+        ("skill.json", "self"),
+        ("skill_cn.json", "ptOne"),
+        ("skill_tw.json", "ptOneOther"),
+    ] {
+        let detail = json!({"id": 2477450, "functions": [{"funcTargetType": target}]});
+        fs::write(dir.join(file), detail.to_string()).unwrap();
+    }
+
+    assert_eq!(
+        targeting(Server::Jp).targeting_mode,
+        SkillTargetingMode::NoTarget
+    );
+    for (server, file, target) in [
+        (Server::Cn, "skill_cn.json", "ptOne"),
+        (Server::Tw, "skill_tw.json", "ptOneOther"),
+    ] {
+        let entry = targeting(server);
+        assert_eq!(entry.targeting_mode, SkillTargetingMode::NeedsTarget);
+        assert_eq!(entry.func_target_types, vec![target]);
+        fs::remove_file(dir.join(file)).unwrap();
+        assert_eq!(
+            targeting(server).targeting_mode,
+            SkillTargetingMode::Unknown
+        );
+    }
 }
 
 #[test]
@@ -424,7 +469,64 @@ fn resolve_skill_targeting_entry_stays_unknown_when_a_form_is_missing() {
     );
     let temp = tempfile::tempdir().unwrap();
 
-    let entry = resolve_skill_targeting_entry(1, 2, &[2550, 2477450], &maps, temp.path()).unwrap();
+    let entry =
+        resolve_skill_targeting_entry(1, 2, &[2550, 2477450], &maps, temp.path(), Server::Jp)
+            .unwrap();
 
     assert_eq!(entry.targeting_mode, SkillTargetingMode::Unknown);
+}
+
+#[test]
+fn skill_details_use_the_selected_server_for_icons_and_targeting() {
+    let dir = tempfile::tempdir().unwrap();
+    for (file, label, target) in [
+        ("servant.json", "JP", "enemy"),
+        ("servant-cn.json", "CN", "ptOne"),
+        ("servant-tw.json", "TW", "ptOneOther"),
+    ] {
+        let detail = json!({"skills": [{
+            "id": 11, "name": label, "icon": format!("{label}.png"),
+            "functions": [{"funcTargetType": target}]
+        }]});
+        fs::write(dir.path().join(file), detail.to_string()).unwrap();
+    }
+    for (server, name, target) in [
+        (Server::Jp, "CN", None),
+        (Server::Cn, "CN", Some("ptOne")),
+        (Server::Tw, "TW", Some("ptOneOther")),
+    ] {
+        let maps = load_skill_maps(dir.path(), server).unwrap();
+        assert_eq!(maps.icon_map[&11], format!("{server}.png"));
+        assert_eq!(maps.name_map[&11], name);
+        assert_eq!(
+            maps.targeting_map[&11]
+                .func_target_types
+                .first()
+                .map(String::as_str),
+            target
+        );
+    }
+    fs::remove_file(dir.path().join("servant-cn.json")).unwrap();
+    assert!(load_skill_maps(dir.path(), Server::Cn).is_none());
+    assert_eq!(
+        load_skill_maps(dir.path(), Server::Jp).unwrap().name_map[&11],
+        "JP"
+    );
+}
+
+#[test]
+fn translations_cannot_add_or_replace_regional_skill_choices() {
+    let primary = json!({"skills": [
+        {"id": 11, "name": "JP"},
+        {"id": 22, "script": {"SelectAddInfo": [{"btn": [{"name": "A"}, {"name": "B"}]}]}}
+    ]});
+    let translation = json!({"skills": [
+        {"id": 11, "script": {"SelectAddInfo": [{"btn": [{"name": "C"}]}]}},
+        {"id": 22, "script": {"SelectAddInfo": [{"btn": [{"name": "C"}]}]}},
+        {"id": 33, "name": "CN only"}
+    ]});
+    let maps = parse_servant_skill_maps(&primary, Some(&translation));
+    assert!(!maps.selection_map.contains_key(&11));
+    assert_eq!(maps.selection_map[&22].options.len(), 2);
+    assert!(!maps.name_map.contains_key(&33));
 }

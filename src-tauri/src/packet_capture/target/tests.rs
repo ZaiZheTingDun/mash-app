@@ -279,19 +279,19 @@ fn taiwan_capture_rejects_discovery_and_saved_targets_before_device_io() {
     assert!(!matches_server(Server::Tw, package_name));
     assert_eq!(
         store.list_using(Server::Tw, None, &mut run).unwrap_err(),
-        "台服暂不支持抓包"
+        "繁体字服暂不支持抓包"
     );
     assert_eq!(
         store
             .select_using(Server::Tw, None, "device", package_name, &mut run)
             .unwrap_err(),
-        "台服暂不支持抓包"
+        "繁体字服暂不支持抓包"
     );
     assert_eq!(
         store
             .resolve_using(Server::Tw, None, None, &mut run)
             .unwrap_err(),
-        "台服暂不支持抓包"
+        "繁体字服暂不支持抓包"
     );
 }
 

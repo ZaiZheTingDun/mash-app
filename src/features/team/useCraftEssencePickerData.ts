@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { CatalogRevision } from "../catalogRevision";
+import { useContext, useEffect, useState } from "react";
 import { invoke } from "../../tauri";
 import type { CraftEssence, CraftEssencePickerData } from "../../types/craftEssence";
 
@@ -8,7 +9,9 @@ export function useCraftEssencePickerData(
   grandBondOnly: boolean,
   servantId: number | null,
 ) {
-  const [result, setResult] = useState<{
+  const revision = useContext(CatalogRevision);
+  const [response, setResult] = useState<{
+    revision: string;
     data: CraftEssencePickerData | null;
     error: string | null;
   } | null>(null);
@@ -19,13 +22,14 @@ export function useCraftEssencePickerData(
       grandBondOnly,
       servantId,
     }).then((data) => {
-      if (!cancelled) setResult({ data, error: null });
+      if (!cancelled) setResult({ revision, data, error: null });
     }).catch((error: unknown) => {
-      if (!cancelled) setResult({ data: null, error: String(error) });
+      if (!cancelled) setResult({ revision, data: null, error: String(error) });
     });
     return () => { cancelled = true; };
-  }, [grandBondOnly, servantId]);
+  }, [grandBondOnly, servantId, revision]);
 
+  const result = response?.revision === revision ? response : null;
   return {
     craftEssences: result?.data?.craftEssences ?? (grandBondOnly ? [] : fallbackCatalog),
     recommendedIds: result?.data?.recommendedIds ?? [],

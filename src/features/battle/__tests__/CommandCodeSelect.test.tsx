@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { renderWithTheme as render } from "../../../test/renderWithTheme";
 import { expect, it, vi } from "vitest";
 import { CommandCodeSelect } from "../CommandCodeSelect";
-import { CommandCodeCatalogRevision } from "../commandCodeCatalogRevision";
+import { CatalogRevision } from "../../catalogRevision";
 
 it("identifies an empty rule slot on focus and opens the picker from the keyboard", async () => {
   const user = userEvent.setup();
@@ -34,9 +34,9 @@ it("shows the selected code name on a compact trigger even without artwork", asy
 it("refreshes regional names and retains the saved id when the catalog is unavailable", async () => {
   const mock = vi.mocked(invoke);
   const onChange = vi.fn();
-  const select = (revision: string) => <CommandCodeCatalogRevision.Provider value={revision}>
+  const select = (revision: string) => <CatalogRevision.Provider value={revision}>
     <CommandCodeSelect value={101} onChange={onChange} />
-  </CommandCodeCatalogRevision.Provider>;
+  </CatalogRevision.Provider>;
   mock.mockResolvedValueOnce({ status: "ready", entries: [{ id: 101, name: "日服名称" }] });
   const view = render(select("jp/1"));
   expect(await screen.findByRole("button", { name: "更换纹章，日服名称" })).toBeVisible();

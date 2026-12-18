@@ -308,7 +308,7 @@ pub(super) fn login(server: Server) -> Result<&'static CaptureLogin, String> {
     match server {
         Server::Cn => Ok(&CN_LOGIN),
         Server::Jp => Ok(&JP_LOGIN),
-        Server::Tw => Err("台服暂不支持抓包".into()),
+        Server::Tw => Err(format!("{}暂不支持抓包", server.label())),
     }
 }
 
