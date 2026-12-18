@@ -1,10 +1,16 @@
 import { generalConnection, nativeConnection } from "../src/test/deviceConnection";
 import type { Profile } from "../src/types/profile";
+import type { Server } from "../src/types/server";
 import type { EmulatorMode, EmulatorOptions } from "../src/types/emulator";
 import { createServantPickerMock } from "../src/servantPickerDevMock";
 import type { CraftEssence } from "../src/types/craftEssence";
 import { DEFAULT_RECOGNITION_SETTINGS } from "../src/features/settings/recognitionSettingsModel";
 import type { CommandCodeCatalog } from "../src/features/debug/debugTypes";
+import type {
+  ServantEnhancementEntryInput,
+  ServantEnhancementQueueEntry,
+  ServantEnhancementQueueState,
+} from "../src/types/servantEnhancement";
 import human from "../src/assets/preview/command-codes/8400010.webp";
 import beast from "../src/assets/preview/command-codes/8400020.webp";
 
@@ -16,7 +22,8 @@ const catalog: CommandCodeCatalog = {
   ],
 };
 
-const profile: Profile = { id: "preview", name: "默认配置", server: "JP" };
+const defaultProfile: Profile = { id: "preview", name: "默认配置", server: "JP" };
+let profile: Profile = { ...defaultProfile };
 export const craftEssences: CraftEssence[] = [
   { id: 34, name: "万华镜", category: "normal", rarity: 5 },
   { id: 48, name: "黑之圣杯", category: "normal", rarity: 5 },
@@ -83,6 +90,74 @@ let connection = generalConnection;
 export function previewNative() {
   connection = nativeConnection;
 }
+interface PreviewEnhancementConfig {
+  id: string;
+  name: string;
+  entries: ServantEnhancementQueueEntry[];
+}
+
+const previewEnhancementServants: Array<[string, string, number]> = [
+  ["玛修·基列莱特", "Shielder", 4],
+  ["阿尔托莉雅·潘德拉贡", "Saber", 5],
+  ["诸葛孔明〔埃尔梅罗二世〕", "Caster", 5],
+  ["斯卡哈·斯卡蒂", "Caster", 5],
+  ["阿拉什", "Archer", 1],
+  ["陈宫", "Caster", 2],
+  ["吉尔伽美什", "Archer", 5],
+  ["库·丘林", "Lancer", 3],
+  ["美杜莎", "Rider", 3],
+  ["佐佐木小次郎", "Assassin", 1],
+  ["赫拉克勒斯", "Berserker", 4],
+  ["贞德", "Ruler", 5],
+];
+
+function createPreviewEnhancementConfigs(): PreviewEnhancementConfig[] {
+  return [
+    {
+      id: "preview-enhancement-config-1",
+      name: "默认配置",
+      entries: previewEnhancementServants.map(([nameCn, className, rarity], index) => ({
+        id: `preview-enhancement-${index + 1}`,
+        servantId: index + 1,
+        variantKey: `${index + 1}:1`,
+        nameCn,
+        className,
+        rarity,
+        targetLevel:
+          rarity >= 5 ? 90 : rarity === 4 ? 80 : rarity === 3 ? 70 : rarity === 2 ? 65 : 60,
+        twoExp: index === 1,
+        faceKey: null,
+        enabled: index !== 2,
+      })),
+    },
+    { id: "preview-enhancement-config-2", name: "日服小号", entries: [] },
+  ];
+}
+
+let enhancementConfigs = createPreviewEnhancementConfigs();
+let activeEnhancementConfigId = "preview-enhancement-config-1";
+let enhancementAutoDisable = true;
+
+function activeEnhancementConfig(): PreviewEnhancementConfig {
+  return (
+    enhancementConfigs.find((config) => config.id === activeEnhancementConfigId) ??
+    enhancementConfigs[0]
+  );
+}
+
+function enhancementQueueState(): ServantEnhancementQueueState {
+  const active = activeEnhancementConfig();
+  return {
+    configs: enhancementConfigs.map((config) => ({ id: config.id, name: config.name })),
+    activeConfigId: active.id,
+    entries: active.entries.map((entry) => ({ ...entry })),
+    autoDisableOnSkip: enhancementAutoDisable,
+  };
+}
+
+export function setPreviewServer(server: Server) {
+  profile = { ...profile, server };
+}
 let showDiagnostic = false;
 export function previewDiagnostic() {
   showDiagnostic = true;
@@ -94,6 +169,10 @@ export function resetPreviewSettings() {
   emulator = defaultEmulator;
   recognition = DEFAULT_RECOGNITION_SETTINGS;
   servantPicker = createServantPickerMock();
+  profile = { ...defaultProfile };
+  enhancementConfigs = createPreviewEnhancementConfigs();
+  activeEnhancementConfigId = "preview-enhancement-config-1";
+  enhancementAutoDisable = true;
 }
 
 interface PreviewArgs {
@@ -105,6 +184,10 @@ interface PreviewArgs {
   grandBondOnly?: boolean;
   mode?: EmulatorMode;
   path?: string | null;
+  entries?: ServantEnhancementEntryInput[];
+  id?: string;
+  name?: string;
+  enabled?: boolean;
 }
 
 export async function invoke(command: string, args?: PreviewArgs) {
@@ -178,6 +261,72 @@ export async function invoke(command: string, args?: PreviewArgs) {
       return profile.server;
     case "set_server":
       return null;
+    case "get_servant_enhancement_queue_state":
+      return enhancementQueueState();
+    case "get_servant_enhancement_queue":
+      return activeEnhancementConfig().entries.map((entry) => ({ ...entry }));
+    case "get_servant_enhancement_automation_status":
+      return { status: "idle", entries: [], currentEntryId: null };
+    case "list_servant_faces":
+      return [];
+    case "set_servant_enhancement_auto_disable_on_skip":
+      enhancementAutoDisable = Boolean(args?.enabled);
+      return enhancementAutoDisable;
+    case "save_servant_enhancement_queue": {
+      const active = activeEnhancementConfig();
+      const input = args?.entries ?? [];
+      const next = input.map((entry, index): ServantEnhancementQueueEntry => {
+        const existing =
+          active.entries.find((item) => item.id === entry.id) ??
+          active.entries.find((item) => item.variantKey === entry.variantKey);
+        return {
+          id: entry.id || existing?.id || `preview-enhancement-new-${index + 1}`,
+          servantId: existing?.servantId ?? index + 1,
+          variantKey: entry.variantKey,
+          nameCn: existing?.nameCn ?? entry.variantKey,
+          className: existing?.className ?? "Caster",
+          rarity: existing?.rarity ?? 5,
+          targetLevel: entry.targetLevel ?? existing?.targetLevel ?? 90,
+          twoExp: entry.twoExp,
+          faceKey: entry.faceKey ?? null,
+          enabled: entry.enabled,
+        };
+      });
+      active.entries = next;
+      return next;
+    }
+    case "create_servant_enhancement_queue_config": {
+      const config: PreviewEnhancementConfig = {
+        id: `preview-enhancement-config-${enhancementConfigs.length + 1}-${Date.now()}`,
+        name: args?.name?.trim() || "新配置",
+        entries: [],
+      };
+      enhancementConfigs = [...enhancementConfigs, config];
+      activeEnhancementConfigId = config.id;
+      return enhancementQueueState();
+    }
+    case "rename_servant_enhancement_queue_config": {
+      const config = enhancementConfigs.find((item) => item.id === args?.id);
+      const name = args?.name?.trim();
+      if (config && name) config.name = name;
+      return enhancementQueueState();
+    }
+    case "delete_servant_enhancement_queue_config": {
+      if (enhancementConfigs.length > 1) {
+        enhancementConfigs = enhancementConfigs.filter((item) => item.id !== args?.id);
+        if (!enhancementConfigs.some((item) => item.id === activeEnhancementConfigId)) {
+          activeEnhancementConfigId = enhancementConfigs[0].id;
+        }
+      }
+      return enhancementQueueState();
+    }
+    case "select_servant_enhancement_queue_config": {
+      const id = args?.id;
+      if (id && enhancementConfigs.some((item) => item.id === id)) {
+        activeEnhancementConfigId = id;
+      }
+      return enhancementQueueState();
+    }
     case "get_automation_status":
     case "get_enhancement_automation_status":
     case "get_friend_point_summon_automation_status":
