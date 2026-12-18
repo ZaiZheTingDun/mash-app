@@ -5,6 +5,8 @@ use super::{ConfigExportEntry, Server};
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FormationSharePreview {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chaldea: Option<super::chaldea::Preview>,
     pub token: String,
     pub target_name: String,
     pub members: Vec<FormationShareMember>,
@@ -79,6 +81,7 @@ pub(super) fn build_preview(
         })
         .collect();
     FormationSharePreview {
+        chaldea: None,
         token,
         target_name,
         members,

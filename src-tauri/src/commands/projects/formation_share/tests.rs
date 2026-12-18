@@ -54,13 +54,20 @@ fn share_code_import_preserves_owned_grand_settings_from_the_saved_project() {
         let mut pending = HashMap::from([(
             "token".into(),
             PendingPreview {
+                from_chaldea: false,
                 expires_at: Instant::now() + PREVIEW_LIFETIME,
                 entry: decode_entry(&code).unwrap(),
             },
         )]);
-        let imported =
-            import_preview_from_root(root, &mut pending, "token", "导入冠位队伍".into(), None)
-                .unwrap();
+        let imported = import_preview_from_root(
+            root,
+            &mut pending,
+            "token",
+            "导入冠位队伍".into(),
+            None,
+            None,
+        )
+        .unwrap();
         let saved = read_projects_from_path(&projects_path).unwrap();
         let project = saved
             .iter()
@@ -299,18 +306,28 @@ fn preview_token_is_consumed_only_after_success_and_cannot_import_twice() {
     let mut pending = HashMap::from([(
         "token".into(),
         PendingPreview {
+            from_chaldea: false,
             expires_at: Instant::now() + PREVIEW_LIFETIME,
             entry: fixture(),
         },
     )]);
-    assert!(import_preview_from_root(dir.path(), &mut pending, "token", "".into(), None).is_err());
+    assert!(
+        import_preview_from_root(dir.path(), &mut pending, "token", "".into(), None, None).is_err()
+    );
     assert!(pending.contains_key("token"));
-    let project =
-        import_preview_from_root(dir.path(), &mut pending, "token", "导入队伍".into(), None)
-            .unwrap();
+    let project = import_preview_from_root(
+        dir.path(),
+        &mut pending,
+        "token",
+        "导入队伍".into(),
+        None,
+        None,
+    )
+    .unwrap();
     assert!(!pending.contains_key("token"));
     assert!(
-        import_preview_from_root(dir.path(), &mut pending, "token", "重复".into(), None).is_err()
+        import_preview_from_root(dir.path(), &mut pending, "token", "重复".into(), None, None)
+            .is_err()
     );
     let projects = read_projects_from_path(&dir.path().join("projects.json")).unwrap();
     assert_eq!(projects.len(), 1);
@@ -323,12 +340,13 @@ fn expired_preview_does_not_write_any_project() {
     let mut pending = HashMap::from([(
         "token".into(),
         PendingPreview {
+            from_chaldea: false,
             expires_at: Instant::now(),
             entry: fixture(),
         },
     )]);
     assert!(
-        import_preview_from_root(dir.path(), &mut pending, "token", "过期".into(), None)
+        import_preview_from_root(dir.path(), &mut pending, "token", "过期".into(), None, None)
             .unwrap_err()
             .contains("过期")
     );
@@ -469,6 +487,58 @@ fn local_owned_ce_tier_is_omitted_from_the_portable_code() {
     entry.project.slots[0].owned_craft_essence_mlb = Some(true);
     let code = code_from_entry(&entry).unwrap();
     let value = transport::decode(&code).unwrap();
-    assert!(value["project"]["slots"][0].get("ownedCraftEssenceMlb").is_none());
-    assert!(decode_entry(&code).unwrap().project.slots[0].owned_craft_essence_mlb.is_none());
+    assert!(value["project"]["slots"][0]
+        .get("ownedCraftEssenceMlb")
+        .is_none());
+    assert!(decode_entry(&code).unwrap().project.slots[0]
+        .owned_craft_essence_mlb
+        .is_none());
+}
+
+#[test]
+fn chaldea_preview_roundtrips_through_disk_and_native_share_after_regrouping() {
+    let root = tempfile::tempdir().unwrap();
+    let mut pending = HashMap::from([(
+        "token".into(),
+        PendingPreview {
+            from_chaldea: true,
+            expires_at: Instant::now() + PREVIEW_LIFETIME,
+            entry: chaldea::tests::converted_fixture(),
+        },
+    )]);
+    assert!(import_preview_from_root(
+        root.path(),
+        &mut pending,
+        "token",
+        "队伍".into(),
+        None,
+        Some(&[true])
+    )
+    .is_err());
+    let saved = import_preview_from_root(
+        root.path(),
+        &mut pending,
+        "token",
+        "队伍".into(),
+        None,
+        Some(&[true, false]),
+    )
+    .unwrap();
+    let snapshot = snapshot_from_root(root.path(), &saved.id).unwrap();
+    let entry = decode_entry(&code_from_entry(&snapshot).unwrap()).unwrap();
+    assert_eq!(entry.project.support_servant_id, Some(2));
+    assert_eq!(
+        entry.project.support_grand_craft_essence_ids,
+        [Some(41), Some(36), Some(1)]
+    );
+    assert_eq!(entry.battle_scenes.len(), 1);
+    assert_eq!(entry.battle_scenes[0].turns.len(), 2);
+    let turn = &entry.battle_scenes[0].turns[0];
+    assert_eq!(
+        turn.attack_priority[0].member_id.as_deref(),
+        Some(entry.project.slots[3].id.as_str())
+    );
+    assert_eq!(turn.attack_priority[0].servant_id, Some(50));
+    assert!(!entry.project.repeat_mission);
+    assert!(entry.project.ap_recovery_items.is_empty());
 }

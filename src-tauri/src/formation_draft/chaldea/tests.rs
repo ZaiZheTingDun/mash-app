@@ -1,0 +1,304 @@
+use super::*;
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE},
+    Engine,
+};
+use catalog::{MysticCodeSkillMode, SkillSelectionEntry, SkillTargetingMode};
+use flate2::{write::GzEncoder, Compression};
+use serde_json::json;
+use std::io::Write;
+
+struct TestSkills;
+
+impl replay::Skills for TestSkills {
+    fn has_code(&self, id: u32) -> bool {
+        id == 210
+    }
+    fn master(&self, _: u32, skill: u32) -> MysticCodeSkillMode {
+        if skill == 3 {
+            MysticCodeSkillMode::OrderChange
+        } else {
+            MysticCodeSkillMode::NoTarget
+        }
+    }
+    fn servant(
+        &self,
+        _: u32,
+        _: &str,
+        skill: u32,
+    ) -> (SkillTargetingMode, Option<SkillSelectionEntry>) {
+        (
+            if skill == 1 {
+                SkillTargetingMode::NeedsTarget
+            } else {
+                SkillTargetingMode::NoTarget
+            },
+            None,
+        )
+    }
+}
+
+fn sample() -> Value {
+    json!({
+        "quest":{"id":94145437,"phase":1},
+        "team":{"name":"换人周回","mysticCode":{"mysticCodeId":210},
+            "onFieldSvts":[
+                {"svtId":100100,"ceId":9400430},
+                {"svtId":800100,"limitCount":4},
+                {"svtId":100100,"supportType":"friend","grandSvt":true,"classBoardData":{"grandBondEquipSkillChange":true},"lv":100,"tdLv":3,"skillLvs":[10,10,9],
+                 "equip1":{"id":9400410,"limitBreak":true},"equip2":{"id":9400360},"equip3":{"id":9400010}}],
+            "backupSvts":[{"svtId":700500},null,null]},
+        "delegate":{"replaceMemberIndexes":[[2,0]]},
+        "actions":[
+            {"type":"skill","svt":2,"skill":1,"options":{"playerTarget":1}},
+            {"type":"skill","skill":2,"options":{"playerTarget":0}},
+            {"type":"skill","svt":2,"skill":0,"options":{"playerTarget":0}},
+            {"type":"attack","attacks":[{"isTD":true,"svt":2},{"svt":0,"cardType":2,"critical":true}]},
+            {"type":"attack","attacks":[{"isTD":true,"svt":0}]}]
+    })
+}
+
+fn packed(value: &Value) -> Vec<u8> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(value.to_string().as_bytes()).unwrap();
+    encoder.finish().unwrap()
+}
+
+#[test]
+fn input_routes_native_id_short_and_embedded_links_without_following_urls() {
+    use source::{parse, Source};
+    assert_eq!(parse("TUFTSAEBAA==").unwrap(), None);
+    assert_eq!(parse(" 77881 ").unwrap(), Some(Source::Id(77881)));
+    assert_eq!(
+        parse("https://link.chaldea.center/laplace/share/?id=77881").unwrap(),
+        Some(Source::Id(77881))
+    );
+    for bad in [
+        "https://link.chaldea.center.evil.org/laplace/share?id=1",
+        "https://link.chaldea.center/laplace/share?id=xyz",
+        "https://chaldea.center/laplace/battle",
+        "0",
+    ] {
+        assert!(parse(bad).is_err());
+    }
+    let compressed = packed(&sample());
+    for payload in [
+        format!("G{}", URL_SAFE.encode(&compressed)),
+        STANDARD.encode(&compressed),
+    ] {
+        let input = format!("https://link.chaldea.center/laplace/share?id=1&data={payload}");
+        let (share, id) = Cache::default()
+            .read(parse(&input).unwrap().unwrap())
+            .unwrap();
+        assert_eq!(share.actions.len(), 5);
+        assert_eq!(id, None);
+    }
+    let cache = Cache::default();
+    assert!(cache.read(Source::Data("G!!".into())).is_err());
+    let oversized = packed(
+        &json!({"team":{"onFieldSvts":[],"name":"0".repeat(crate::formation_share::MAX_JSON_BYTES)}}),
+    );
+    assert!(cache
+        .read(Source::Data(format!("G{}", URL_SAFE.encode(oversized))))
+        .err()
+        .unwrap()
+        .contains("1 MiB"));
+}
+
+#[test]
+fn records_follow_member_identity_across_swaps_and_wave_edits() {
+    let (mut entry, info) = convert(
+        serde_json::from_value(sample()).unwrap(),
+        Some(77881),
+        Server::Cn,
+        None,
+        &TestSkills,
+    )
+    .unwrap();
+    assert_eq!(info.turns.len(), 2, "{:?}", info.warnings);
+    assert!(info.warnings.iter().any(|w| w.contains("暴击")));
+    assert_eq!(info.support_choices, vec![1, 3]);
+    let project = &entry.project;
+    assert_eq!(project.support_servant_id, Some(2));
+    assert_eq!(project.support_servant_level_min, Some(100));
+    assert!(matches!(
+        project.support_grand_bond_ce_mode,
+        crate::SupportGrandBondCeMode::BondNp
+    ));
+    assert_eq!(
+        project.support_grand_craft_essence_ids,
+        [Some(41), Some(36), Some(1)]
+    );
+    assert_eq!(
+        project.support_skill_level_mins,
+        [Some(10), Some(10), Some(9)]
+    );
+    assert_eq!(project.slots[0].craft_essence_id, Some(43));
+    let turn = &entry.battle_scenes[0].turns[0];
+    assert!(matches!(
+        &turn.preparation_actions[0],
+        Action::Servant {
+            servant_is_support: true,
+            target: None,
+            ..
+        }
+    ));
+    assert!(
+        matches!(&turn.preparation_actions[2],Action::Servant{servant_member_id:Some(id),target_member_id:Some(target),..} if id==&project.slots[3].id && target==&project.slots[0].id)
+    );
+    assert_eq!(turn.attack_priority[0].servant_id, Some(50));
+    assert_eq!(
+        turn.attack_priority[1].card.as_deref(),
+        Some("servant_1_buster")
+    );
+    arrange(&mut entry.battle_scenes, &[true, false]).unwrap();
+    assert_eq!(entry.battle_scenes.len(), 1);
+    assert_eq!(entry.battle_scenes[0].turns.len(), 2);
+    arrange(&mut entry.battle_scenes, &[]).unwrap();
+    assert!(entry.battle_scenes.is_empty());
+}
+
+#[test]
+fn missing_support_can_be_corrected_and_incomplete_records_leave_an_editable_lineup() {
+    let mut data = sample();
+    data["team"]["onFieldSvts"][2]["supportType"] = json!("none");
+    data["actions"][4] = json!({"type":"unknown"});
+    let (entry, info) = convert(
+        serde_json::from_value(data.clone()).unwrap(),
+        None,
+        Server::Cn,
+        None,
+        &TestSkills,
+    )
+    .unwrap();
+    assert_eq!(info.support_slot, 3);
+    assert!(info.warnings.iter().any(|w| w.contains("unknown")));
+    assert!(entry.battle_scenes.is_empty());
+    data.as_object_mut().unwrap().remove("actions");
+    let (entry, info) = convert(
+        serde_json::from_value(data).unwrap(),
+        None,
+        Server::Cn,
+        Some(1),
+        &TestSkills,
+    )
+    .unwrap();
+    assert_eq!(entry.project.slots[0].kind, "support");
+    assert_eq!(entry.project.slots[2].servant_id, Some(2));
+    assert!(info.turns.is_empty());
+}
+
+#[test]
+fn missing_or_invalid_swap_is_not_replaced_with_an_unrelated_target() {
+    for indices in [json!([]), json!([[2, 9]]), json!([[0, 1]])] {
+        let mut data = sample();
+        data["delegate"]["replaceMemberIndexes"] = indices;
+        let (entry, info) = convert(
+            serde_json::from_value(data).unwrap(),
+            None,
+            Server::Cn,
+            None,
+            &TestSkills,
+        )
+        .unwrap();
+        assert!(entry.battle_scenes.is_empty());
+        assert!(info.warnings.iter().any(|w| w.contains("未导入战斗指令")));
+    }
+}
+
+pub(crate) fn converted_fixture() -> projects::ConfigExportEntry {
+    let input = format!(
+        "https://link.chaldea.center/laplace/share/?data=G{}",
+        URL_SAFE.encode(packed(&sample()))
+    );
+    let (data, id) = Cache::default()
+        .read(source::parse(&input).unwrap().unwrap())
+        .unwrap();
+    convert(data, id, Server::Cn, None, &TestSkills).unwrap().0
+}
+
+#[test]
+fn unsupported_resources_are_reported_instead_of_using_atlas_ids_as_collection_numbers() {
+    let mut data = sample();
+    data["team"]["onFieldSvts"][0]["ceId"] = json!(99999999);
+    data["team"]["backupSvts"][0]["svtId"] = json!(99999999);
+    let (entry, info) = convert(
+        serde_json::from_value(data).unwrap(),
+        None,
+        Server::Cn,
+        None,
+        &TestSkills,
+    )
+    .unwrap();
+    assert!(entry.project.slots[0].craft_essence_id.is_none());
+    assert!(entry.project.slots[3].servant_id.is_none());
+    assert!(info.warnings.iter().any(|s| s.contains("礼装 #99999999")));
+    assert!(info.warnings.iter().any(|s| s.contains("从者 #99999999")));
+    assert!(entry.battle_scenes.is_empty());
+}
+
+#[test]
+fn only_matching_teams_are_cached_and_rate_limits_still_allow_local_previews() {
+    use source::Source;
+    let cache = Cache::default();
+    let data = format!("G{}", URL_SAFE.encode(packed(&sample())));
+    let response = |status, id| {
+        hyper::Response::builder()
+            .status(status)
+            .header("Retry-After", "60")
+            .body(json!({"id":id, "data":data}).to_string())
+            .unwrap()
+            .into()
+    };
+    assert!(cache
+        .read_response(1, response(404, 1))
+        .err()
+        .unwrap()
+        .contains("未找到"));
+    assert!(cache.read_response(1, response(200, 2)).is_err());
+    assert!(cache.read_response(1, response(200, 1)).is_ok());
+    assert!(cache.read_response(2, response(429, 2)).is_err());
+    assert!(cache
+        .read(Source::Id(2))
+        .err()
+        .unwrap()
+        .contains("秒后重试"));
+    assert_eq!(cache.read(Source::Id(1)).unwrap().1, Some(1));
+    assert_eq!(cache.read(Source::Data(data)).unwrap().1, None);
+}
+
+#[test]
+fn explicit_enemy_targets_follow_the_board_and_are_reapplied_on_later_turns() {
+    let mut data = sample();
+    for (step, index) in data["actions"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip([0, 0, 2, 2, 2])
+    {
+        step["options"]["enemyTarget"] = json!(index);
+    }
+    let (entry, _) = convert(
+        serde_json::from_value(data).unwrap(),
+        None,
+        Server::Cn,
+        None,
+        &TestSkills,
+    )
+    .unwrap();
+    let targets: Vec<Vec<_>> = entry
+        .battle_scenes
+        .iter()
+        .map(|scene| {
+            scene.turns[0]
+                .preparation_actions
+                .iter()
+                .filter_map(|action| match action {
+                    Action::EnemyTarget { target, .. } => target.as_deref(),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(targets, [vec!["enemy_3", "enemy_1"], vec!["enemy_1"]]);
+}

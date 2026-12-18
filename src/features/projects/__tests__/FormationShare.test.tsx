@@ -100,7 +100,7 @@ describe("formation share", () => {
     await user.click(screen.getByRole("button", { name: "队伍操作" }));
     expect(await screen.findByRole("menuitem", { name: "分享编队" })).toHaveAttribute("aria-disabled", "true");
     await user.click(screen.getByRole("menuitem", { name: "新建队伍" }));
-    expect(await screen.findByRole("textbox", { name: "编队分享码" })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "导入编队" })).toBeInTheDocument();
   });
 
   it("shows only a row of member avatars before importing a new team", async () => {
@@ -109,7 +109,7 @@ describe("formation share", () => {
     const onImported = vi.fn();
     renderProjectBar({ onFormationImported: onImported });
     await selectAction(user, "新建队伍");
-    fireEvent.change(screen.getByRole("textbox", { name: "编队分享码" }), { target: { value: "CODE+TEXT/==" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "导入编队" }), { target: { value: "CODE+TEXT/==" } });
     expect(await screen.findByRole("list", { name: "编队成员" })).toBeInTheDocument();
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
     const support = screen.getByRole("listitem", { name: "第3位 · 从者甲（助战）" });
@@ -131,7 +131,7 @@ describe("formation share", () => {
     setupInvoke();
     renderProjectBar();
     await selectAction(user, "新建队伍");
-    const input = screen.getByRole("textbox", { name: "编队分享码" });
+    const input = screen.getByRole("textbox", { name: "导入编队" });
     fireEvent.change(input, { target: { value: "FIRST" } });
     await screen.findByRole("list", { name: "编队成员" });
     fireEvent.change(input, { target: { value: "DIFFERENT" } });
@@ -145,7 +145,7 @@ describe("formation share", () => {
     vi.mocked(invoke).mockImplementation(async (command) => command === "preview_formation_share" ? new Promise<FormationSharePreview>((resolve) => { complete = resolve; }) : null);
     const { unmount } = renderProjectBar();
     await selectAction(user, "新建队伍");
-    fireEvent.change(screen.getByRole("textbox", { name: "编队分享码" }), { target: { value: "CODE" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "导入编队" }), { target: { value: "CODE" } });
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("preview_formation_share", { text: "CODE" }));
     unmount();
     await act(async () => { complete(preview); });
@@ -158,7 +158,7 @@ describe("formation share", () => {
     const onImported = vi.fn();
     renderProjectBar({ onFormationImported: onImported });
     await selectAction(user, "新建队伍");
-    fireEvent.change(screen.getByRole("textbox", { name: "编队分享码" }), { target: { value: "CODE" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "导入编队" }), { target: { value: "CODE" } });
     await screen.findByRole("list", { name: "编队成员" });
     vi.mocked(invoke).mockRejectedValueOnce("编队预览已过期，请重新预览");
     await user.click(screen.getByRole("button", { name: "新建" }));
@@ -182,7 +182,7 @@ describe("formation share", () => {
     vi.mocked(invoke).mockRejectedValue("分享码无效");
     renderProjectBar({ onCreateProject, onFormationImported: onImported });
     await selectAction(user, "新建队伍");
-    const input = screen.getByRole("textbox", { name: "编队分享码" });
+    const input = screen.getByRole("textbox", { name: "导入编队" });
     fireEvent.change(input, { target: { value: "INVALID" } });
     expect(screen.getByRole("button", { name: "新建" })).toBeDisabled();
     expect(screen.queryByRole("combobox", { name: "队伍模式" })).not.toBeInTheDocument();
@@ -204,7 +204,7 @@ describe("formation share", () => {
     renderProjectBar({ onFormationImported: onImported });
     await selectAction(user, "新建队伍");
     fireEvent.change(screen.getByRole("textbox", { name: "队伍名称" }), { target: { value: "自定义名称" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "编队分享码" }), { target: { value: "CODE" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "导入编队" }), { target: { value: "CODE" } });
     await screen.findByRole("list", { name: "编队成员" });
     expect(screen.getByRole("textbox", { name: "队伍名称" })).toHaveValue("自定义名称");
     vi.mocked(invoke).mockRejectedValueOnce("编队预览已过期，请重新预览");
@@ -226,7 +226,7 @@ describe("formation share", () => {
     vi.mocked(invoke).mockImplementationOnce(() => new Promise<FormationSharePreview>((resolve) => { complete = resolve; }));
     renderProjectBar();
     await selectAction(user, "新建队伍");
-    const input = screen.getByRole("textbox", { name: "编队分享码" });
+    const input = screen.getByRole("textbox", { name: "导入编队" });
     fireEvent.change(input, { target: { value: "OLD" } });
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("preview_formation_share", { text: "OLD" }));
     fireEvent.change(input, { target: { value: "NEW" } });
@@ -243,12 +243,12 @@ describe("formation share", () => {
     setupInvoke();
     renderProjectBar();
     await selectAction(user, "新建队伍");
-    fireEvent.change(screen.getByRole("textbox", { name: "编队分享码" }), { target: { value: "CODE" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "导入编队" }), { target: { value: "CODE" } });
     await screen.findByRole("list", { name: "编队成员" });
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(invoke).toHaveBeenCalledWith("discard_formation_share_preview", { previewToken: "preview-token" });
     await selectAction(user, "新建队伍");
-    expect(screen.getByRole("textbox", { name: "编队分享码" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "导入编队" })).toHaveValue("");
     expect(screen.getByRole("textbox", { name: "队伍名称" })).toHaveValue("队伍 2");
     expect(screen.queryByRole("list", { name: "编队成员" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "新建" })).toBeEnabled();
@@ -260,13 +260,13 @@ describe("formation share", () => {
     const onImported = vi.fn();
     renderProjectBar({ onFormationImported: onImported });
     await selectAction(user, "新建队伍");
-    fireEvent.change(screen.getByRole("textbox", { name: "编队分享码" }), { target: { value: "CODE" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "导入编队" }), { target: { value: "CODE" } });
     await screen.findByRole("list", { name: "编队成员" });
     let complete!: (value: typeof project) => void;
     vi.mocked(invoke).mockImplementationOnce(() => new Promise<typeof project>((resolve) => { complete = resolve; }));
     await user.click(screen.getByRole("button", { name: "新建" }));
     expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: "编队分享码" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "导入编队" })).toBeDisabled();
     expect(screen.getByRole("textbox", { name: "队伍名称" })).toBeDisabled();
     expect(screen.getByRole("combobox", { name: "所属分组" })).toBeDisabled();
     fireEvent.submit(screen.getByRole("button", { name: "新建" }).closest("form")!);
@@ -276,5 +276,59 @@ describe("formation share", () => {
     await act(async () => { complete(project); });
     expect(onImported).toHaveBeenCalledOnce();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("Chaldea 编队导入", () => {
+  function setupChaldea() {
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "import_formation_share") return project;
+      if (command !== "preview_formation_share") return null;
+      const supportSlot = Number((args as { supportSlot?: number }).supportSlot ?? 3);
+      return {
+        ...preview, token: "team-" + supportSlot,
+        chaldea: {
+          teamId: 77881, questId: 123, supportSlot, supportChoices: [1, 3],
+          turns: ["1 号位技能 1", "换人 3 ↔ 4 · 3 号位宝具", "1 号位宝具"],
+          warnings: ["请核对特殊技能"],
+        },
+      };
+    });
+  }
+
+  it("previews a numeric id, lets the user merge turns and commits only the preview token and options", async () => {
+    const user = userEvent.setup();
+    setupChaldea();
+    renderProjectBar();
+    await selectAction(user, "新建队伍");
+    fireEvent.change(screen.getByRole("textbox", { name: "导入编队" }), { target: { value: "77881" } });
+    expect(await screen.findByText("Chaldea #77881", {}, { timeout: 3000 })).toBeVisible();
+    expect(screen.getByText("请核对特殊技能")).toBeVisible();
+    await user.click(screen.getByText(/核对指令与分面/));
+    await user.click(screen.getByRole("checkbox", { name: "第 2 回合进入下一面" }));
+    expect(screen.getByText(/共 2 面/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "新建" }));
+    expect(invoke).toHaveBeenCalledWith("import_formation_share", {
+      previewToken: "team-3", name: preview.targetName, groupId: "weekly", newWaves: [true, false, true],
+    });
+  });
+
+  it("refreshes a link preview for a corrected support and can save only the lineup", async () => {
+    const user = userEvent.setup();
+    setupChaldea();
+    renderProjectBar();
+    await selectAction(user, "新建队伍");
+    const text = "https://link.chaldea.center/laplace/share/?id=77881";
+    fireEvent.change(screen.getByRole("textbox", { name: "导入编队" }), { target: { value: text } });
+    await user.click(await screen.findByRole("combobox", { name: "助战位置" }));
+    await user.click(await screen.findByRole("option", { name: /第 1 位/ }));
+    await user.click(await screen.findByRole("checkbox", { name: "仅导入阵容" }));
+    expect(invoke).toHaveBeenCalledWith("preview_formation_share", { text, supportSlot: 1 });
+    expect(invoke).toHaveBeenCalledWith("discard_formation_share_preview", { previewToken: "team-3" });
+    expect(screen.queryByText(/核对指令/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "新建" }));
+    expect(invoke).toHaveBeenCalledWith("import_formation_share", {
+      previewToken: "team-1", name: preview.targetName, groupId: "weekly", newWaves: [],
+    });
   });
 });

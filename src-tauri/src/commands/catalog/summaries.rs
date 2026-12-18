@@ -9,6 +9,8 @@ use std::sync::Arc;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CraftEssenceSummary {
+    #[serde(default)]
+    pub id: u32,
     pub collection_no: u32,
     #[serde(rename = "collectionNoTW")]
     pub collection_no_tw: Option<u32>,

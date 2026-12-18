@@ -58,6 +58,17 @@ pub(crate) fn craft_essences_data() -> Result<Arc<Vec<CraftEssenceInfo>>, String
     craft_essences_for_server(Server::Jp)
 }
 
+pub(crate) fn essence_collection_number(
+    server: Server,
+    atlas_id: u32,
+) -> Result<Option<u32>, String> {
+    Ok(catalog_summaries()?
+        .ces
+        .iter()
+        .find(|ce| ce.id == atlas_id && ce.available_in_catalog(server))
+        .map(|ce| ce.collection_no_for(server)))
+}
+
 pub(crate) fn craft_essences_for_server(
     server: Server,
 ) -> Result<Arc<Vec<CraftEssenceInfo>>, String> {
