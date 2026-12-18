@@ -33,7 +33,7 @@ impl Server {
         match self {
             Self::Jp => "日服",
             Self::Cn => "国服",
-            Self::Tw => "台服",
+            Self::Tw => "繁体字服",
         }
     }
 

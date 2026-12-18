@@ -304,30 +304,30 @@ describe("StatusBar", () => {
     const serverButton = await screen.findByRole("button", { name: "日服" });
     await waitFor(() => expect(onServerChange).toHaveBeenCalledWith("JP"));
     await user.click(serverButton);
-    await user.click(await screen.findByRole("menuitemradio", { name: "台服" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "繁体字服" }));
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("set_server", { value: "TW" });
     });
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "台服" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "繁体字服" })).toBeInTheDocument();
     });
     expect(onServerChange.mock.calls).toEqual([["JP"], ["TW"]]);
 
     // The backend rejects the second change, so pages keep the confirmed server.
-    await user.click(screen.getByRole("button", { name: "台服" }));
+    await user.click(screen.getByRole("button", { name: "繁体字服" }));
     await user.click(await screen.findByRole("menuitemradio", { name: "日服" }));
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("set_server", { value: "JP" });
     });
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "台服" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "繁体字服" })).toBeInTheDocument();
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("runner is busy");
     expect(screen.getByRole("alert")).toBeVisible();
     expect(onServerChange.mock.calls).toEqual([["JP"], ["TW"]]);
-    await user.click(screen.getByRole("button", { name: "台服" }));
+    await user.click(screen.getByRole("button", { name: "繁体字服" }));
     await user.click(await screen.findByRole("menuitemradio", { name: "日服" }));
     expect(await screen.findByRole("button", { name: "日服" })).toBeEnabled();
     expect(screen.queryByRole("alert")).toBeNull();
