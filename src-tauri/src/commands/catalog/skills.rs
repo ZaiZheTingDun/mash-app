@@ -285,8 +285,17 @@ fn variant_skill_form_ids(
     })
 }
 
-fn skill_targeting_from_asset(skills_dir: &Path, skill_id: u32) -> Option<SkillTargetingInfo> {
-    let raw = fs::read_to_string(skills_dir.join(skill_id.to_string()).join("skill.json")).ok()?;
+fn skill_targeting_from_asset(
+    skills_dir: &Path,
+    skill_id: u32,
+    server: Server,
+) -> Option<SkillTargetingInfo> {
+    let file = match server {
+        Server::Jp => "skill.json",
+        Server::Cn => "skill_cn.json",
+        Server::Tw => "skill_tw.json",
+    };
+    let raw = fs::read_to_string(skills_dir.join(skill_id.to_string()).join(file)).ok()?;
     let skill: serde_json::Value = serde_json::from_str(&raw).ok()?;
     (skill.get("id").and_then(|id| id.as_u64()) == Some(skill_id as u64))
         .then(|| skill_targeting_info(&skill))
@@ -298,6 +307,7 @@ fn resolve_skill_targeting_entry(
     skill_ids: &[u32],
     maps: &ServantSkillMaps,
     skills_dir: &Path,
+    server: Server,
 ) -> Option<SkillTargetingEntry> {
     let skill_id = *skill_ids.last()?;
     let mut func_target_types = Vec::new();
@@ -310,7 +320,7 @@ fn resolve_skill_targeting_entry(
             .targeting_map
             .get(skill_id)
             .cloned()
-            .or_else(|| skill_targeting_from_asset(skills_dir, *skill_id));
+            .or_else(|| skill_targeting_from_asset(skills_dir, *skill_id, server));
         let Some(targeting) = targeting else {
             has_unresolved_form = true;
             continue;
@@ -451,7 +461,14 @@ pub(crate) fn get_servant_skill_targeting(
         .iter()
         .enumerate()
         .filter_map(|(index, ids)| {
-            resolve_skill_targeting_entry(servant_id, index as u32 + 1, ids, &maps, &skills_dir)
+            resolve_skill_targeting_entry(
+                servant_id,
+                index as u32 + 1,
+                ids,
+                &maps,
+                &skills_dir,
+                server,
+            )
         })
         .collect())
 }

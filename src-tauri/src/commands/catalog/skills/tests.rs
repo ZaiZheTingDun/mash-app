@@ -293,7 +293,8 @@ fn azrael_second_skill_requires_a_target_despite_empty_functions() {
     );
     let temp = tempfile::tempdir().unwrap();
 
-    let entry = resolve_skill_targeting_entry(474, 2, &[2660550], &maps, temp.path()).unwrap();
+    let entry =
+        resolve_skill_targeting_entry(474, 2, &[2660550], &maps, temp.path(), Server::Jp).unwrap();
 
     assert_eq!(entry.targeting_mode, SkillTargetingMode::NeedsTarget);
     assert!(entry.func_target_types.is_empty());
@@ -316,7 +317,8 @@ fn resolve_skill_targeting_entry_honors_compact_targeting_modes() {
             &json!({ "skills": [{ "id": 11, "targetingMode": mode, "functions": [] }] }),
             None,
         );
-        let entry = resolve_skill_targeting_entry(42, 2, &[11], &maps, temp.path()).unwrap();
+        let entry =
+            resolve_skill_targeting_entry(42, 2, &[11], &maps, temp.path(), Server::Jp).unwrap();
         assert_eq!(entry.targeting_mode, expected, "{mode}");
     }
 }
@@ -349,7 +351,8 @@ fn resolve_skill_targeting_entry_recognizes_legacy_self_target_branches() {
             }] }),
             None,
         );
-        let entry = resolve_skill_targeting_entry(42, 2, &[11], &maps, temp.path()).unwrap();
+        let entry =
+            resolve_skill_targeting_entry(42, 2, &[11], &maps, temp.path(), Server::Jp).unwrap();
         assert_eq!(entry.targeting_mode, expected);
     }
 }
@@ -374,9 +377,11 @@ fn resolve_skill_targeting_entry_reads_targeting_mode_from_runtime_asset() {
     )
     .unwrap();
 
-    let targeted = resolve_skill_targeting_entry(42, 2, &[22], &maps, temp.path()).unwrap();
+    let targeted =
+        resolve_skill_targeting_entry(42, 2, &[22], &maps, temp.path(), Server::Jp).unwrap();
     assert_eq!(targeted.targeting_mode, SkillTargetingMode::NeedsTarget);
-    let mixed = resolve_skill_targeting_entry(42, 2, &[11, 22], &maps, temp.path()).unwrap();
+    let mixed =
+        resolve_skill_targeting_entry(42, 2, &[11, 22], &maps, temp.path(), Server::Jp).unwrap();
     assert_eq!(mixed.targeting_mode, SkillTargetingMode::Mixed);
 }
 
@@ -404,12 +409,51 @@ fn resolve_skill_targeting_entry_reads_runtime_skill_and_marks_mixed() {
     )
     .unwrap();
 
-    let entry = resolve_skill_targeting_entry(1, 2, &[2550, 2477450], &maps, temp.path()).unwrap();
+    let entry =
+        resolve_skill_targeting_entry(1, 2, &[2550, 2477450], &maps, temp.path(), Server::Jp)
+            .unwrap();
 
     assert_eq!(entry.skill_id, 2477450);
     assert_eq!(entry.skill_num, 2);
     assert_eq!(entry.func_target_types, vec!["ptOne"]);
     assert_eq!(entry.targeting_mode, SkillTargetingMode::Mixed);
+}
+
+#[test]
+fn runtime_skill_targeting_uses_only_the_selected_server() {
+    let maps = parse_servant_skill_maps(&json!({"skills": []}), None);
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("2477450");
+    fs::create_dir(&dir).unwrap();
+    let targeting = |server| {
+        resolve_skill_targeting_entry(1, 2, &[2477450], &maps, temp.path(), server).unwrap()
+    };
+    for (file, target) in [
+        ("skill.json", "self"),
+        ("skill_cn.json", "ptOne"),
+        ("skill_tw.json", "ptOneOther"),
+    ] {
+        let detail = json!({"id": 2477450, "functions": [{"funcTargetType": target}]});
+        fs::write(dir.join(file), detail.to_string()).unwrap();
+    }
+
+    assert_eq!(
+        targeting(Server::Jp).targeting_mode,
+        SkillTargetingMode::NoTarget
+    );
+    for (server, file, target) in [
+        (Server::Cn, "skill_cn.json", "ptOne"),
+        (Server::Tw, "skill_tw.json", "ptOneOther"),
+    ] {
+        let entry = targeting(server);
+        assert_eq!(entry.targeting_mode, SkillTargetingMode::NeedsTarget);
+        assert_eq!(entry.func_target_types, vec![target]);
+        fs::remove_file(dir.join(file)).unwrap();
+        assert_eq!(
+            targeting(server).targeting_mode,
+            SkillTargetingMode::Unknown
+        );
+    }
 }
 
 #[test]
@@ -425,7 +469,9 @@ fn resolve_skill_targeting_entry_stays_unknown_when_a_form_is_missing() {
     );
     let temp = tempfile::tempdir().unwrap();
 
-    let entry = resolve_skill_targeting_entry(1, 2, &[2550, 2477450], &maps, temp.path()).unwrap();
+    let entry =
+        resolve_skill_targeting_entry(1, 2, &[2550, 2477450], &maps, temp.path(), Server::Jp)
+            .unwrap();
 
     assert_eq!(entry.targeting_mode, SkillTargetingMode::Unknown);
 }
