@@ -7,6 +7,12 @@ from mash_cv.battle.probes import (
     _probe_order_change_selection,
 )
 from mash_cv.battle.scene import _read_battle_scene
+from mash_cv.battle.skills import (
+    SKILL_SLOT_MIN_FRACTION,
+    SKILL_SLOT_WHITE_LUMA,
+    _find_skill_slots,
+    _find_skill_targets,
+)
 from mash_cv.core.geometry import DEFAULT_REGION
 from mash_cv.core.session import CvSession
 from mash_cv.core.templates import TemplateLoadError
@@ -18,6 +24,26 @@ def probe_order_change_selection(session: CvSession, cmd: dict) -> dict:
         return {"ok": False, "selected": False, "brightCount": 0, "sampleLumas": [], "error": err}
     return _probe_order_change_selection(
         img, float(cmd["slotX"]), float(cmd.get("slotY", ORDER_CHANGE_SELECTION_POINT_Y)), cmd.get("server")
+    )
+
+
+def find_skill_targets(session: CvSession, cmd: dict) -> dict:
+    img, err = session.frames.load_frame(cmd)
+    if img is None:
+        return {"error": err}
+    return {"targets": _find_skill_targets(img)}
+
+
+def find_skill_slots(session: CvSession, cmd: dict) -> dict:
+    img, err = session.frames.load_frame(cmd)
+    if img is None:
+        return {"slots": [], "candidates": [], "error": err}
+    return _find_skill_slots(
+        img,
+        cmd.get("points") or [],
+        cmd.get("region"),
+        float(cmd.get("threshold", SKILL_SLOT_WHITE_LUMA)),
+        float(cmd.get("minFraction", SKILL_SLOT_MIN_FRACTION)),
     )
 
 

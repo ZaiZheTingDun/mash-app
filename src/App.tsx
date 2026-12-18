@@ -21,7 +21,10 @@ import { CraftEssenceEnhancementPage } from "./features/craft-essence-enhancemen
 import { FriendPointSummonPage } from "./features/friend-point-summon/FriendPointSummonPage";
 import { LotteryDrawPage } from "./features/lottery-draw/LotteryDrawPage";
 import { RankUpQuestPage } from "./features/rank-up-quest/RankUpQuestPage";
+import { AutoBattlePage } from "./features/auto-battle/AutoBattlePage";
 import { HomePage } from "./features/home/HomePage";
+import { EnhancementPage } from "./features/enhancement/EnhancementPage";
+import { BenchPage } from "./features/bench/BenchPage";
 import { StatusBar } from "./features/status/StatusBar";
 import { useProjects } from "./features/projects/useProjects";
 import { ProjectBar } from "./features/projects/ProjectBar";
@@ -78,13 +81,16 @@ type View =
   | "team"
   | "command"
   | "battle"
+  | "enhancement"
   | "craftEssenceEnhancement"
   | "friendPointSummon"
   | "lotteryDraw"
   | "rankUpQuest"
   | "interlude"
+  | "autoBattle"
   | "packetCapture"
-  | "debug";
+  | "debug"
+  | "bench";
 
 interface AppProps {
   theme: AppTheme;
@@ -476,6 +482,11 @@ function App({
     setView("debug");
   }, [isNavigationLocked]);
 
+  const handleOpenBench = useCallback(() => {
+    if (!featureToggles.bench || isNavigationLocked()) return;
+    setView("bench");
+  }, [isNavigationLocked]);
+
   const handleOpenCraftEssenceEnhancement = useCallback(() => {
     if (!featureToggles.craftEssenceEnhancement) return;
     setView("craftEssenceEnhancement");
@@ -491,6 +502,14 @@ function App({
     setView("rankUpQuest");
   }, []);
 
+  const handleOpenServantEnhancement = useCallback(() => {
+    setView("enhancement");
+  }, []);
+
+  const handleOpenAutoBattle = useCallback(() => {
+    if (!featureToggles.autoBattle) return;
+    setView("autoBattle");
+  }, []);
   const handleOpenSettings = useCallback(() => {
     if (isNavigationLocked()) return;
     setSettingsSection("basic");
@@ -610,6 +629,7 @@ function App({
               showSummon={featureToggles.friendPointSummon}
               showEnhancement={featureToggles.craftEssenceEnhancement}
               showRankUpQuest={featureToggles.rankUpQuest}
+              showAutoBattle={featureToggles.autoBattle}
               onSelectFigure={handleSelectHomeFigure}
               onOpenTeam={handleBackToConfig}
               onOpenSummon={handleOpenFriendPointSummon}
@@ -618,7 +638,12 @@ function App({
               onOpenCraftEssenceEnhancement={handleOpenCraftEssenceEnhancement}
               onOpenRankUpQuest={handleOpenRankUpQuest}
               onOpenInterlude={() => setView("interlude")}
+              onOpenServantEnhancement={handleOpenServantEnhancement}
+              onOpenAutoBattle={handleOpenAutoBattle}
+              onOpenBench={featureToggles.bench ? handleOpenBench : undefined}
             />
+          ) : view === "autoBattle" && featureToggles.autoBattle ? (
+            <AutoBattlePage onBack={handleOpenHome} mysticCodes={mysticCodes} />
           ) : view === "battle" ? (
             <BattlePage
               {...sharedProjectProps}
@@ -645,6 +670,13 @@ function App({
               onAutomationStartFailed={handleBattleAutomationStartFailed}
               onLogEntry={appendOperationLog}
             />
+          ) : view === "enhancement" ? (
+            <EnhancementPage
+              servants={servants}
+              onBack={handleOpenHome}
+              onAutomationStart={handleStandaloneAutomationStart}
+              onLogEntry={appendOperationLog}
+            />
           ) : view === "craftEssenceEnhancement" &&
             featureToggles.craftEssenceEnhancement ? (
             <CraftEssenceEnhancementPage
@@ -659,6 +691,8 @@ function App({
               onAutomationStart={handleStandaloneAutomationStart}
               onLogEntry={appendOperationLog}
             />
+          ) : view === "bench" && featureToggles.bench ? (
+            <BenchPage onBack={handleOpenHome} />
           ) : view === "lotteryDraw" ? (
             <LotteryDrawPage onBack={handleOpenHome} />
           ) : view === "debug" && featureToggles.cvDebug ? (
@@ -670,6 +704,7 @@ function App({
                 servants={servants}
                 craftEssences={craftEssences}
                 defaultCardServantIds={partyServantIds}
+                projects={projects}
               />
             </Suspense>
           ) : (
@@ -728,6 +763,15 @@ function App({
                     )}
                     grandCardStrategy={activeProject?.grandCardStrategy}
                     turnAttackModesEnabled={featureToggles.turnAttackModes}
+                    autoBattleTakeover={activeProject?.autoBattleTakeover === true}
+                    autoBattleProfileId={activeProject?.autoBattleProfileId ?? null}
+                    onAutoBattleChange={async (takeover, profileId) => {
+                      if (!activeProject) return;
+                      await handleUpdateProject(activeProject.id, {
+                        autoBattleTakeover: takeover,
+                        autoBattleProfileId: profileId,
+                      });
+                    }}
                     onGrandServantsChange={(grandServants) => {
                       if (!activeProject) return;
                       return handleUpdateProject(activeProject.id, { grandServants });

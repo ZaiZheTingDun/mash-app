@@ -47,7 +47,7 @@ fn each_grand_turn_reads_only_its_templates_then_uses_that_rule_on_the_current_h
         let read = decision.recognition();
         assert_eq!(read.ids, [id]);
         assert_eq!(read.recognize_noble_phantasms, uses_np);
-        assert!(read.include_critical_chance && !read.recognize_critical_chance);
+        assert!(!read.include_critical_chance && !read.recognize_critical_chance);
     }
 
     // With a configured Grand servant, a ready NP can be recognized on

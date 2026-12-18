@@ -38,10 +38,14 @@
   padding-inline: var(--mash-space-6);
   font-size: var(--mash-text-label-size);
 }
-.servant-dialog .servant-filter-row {
-  margin-top: var(--mash-space-12);
+.servant-filter-row {
+  display: flex;
   gap: var(--mash-space-12);
   align-items: center;
+  min-width: 0;
+}
+.servant-dialog .servant-filter-row {
+  margin-top: var(--mash-space-12);
 }
 
 .servant-class-filter-grid {
@@ -121,19 +125,23 @@
   line-height: var(--mash-text-body-line);
   cursor: pointer;
 }
-.servant-dialog [aria-pressed]:is(:enabled:hover, [aria-pressed=true]) {
+.servant-dialog [aria-pressed]:is(:enabled:hover, [aria-pressed=true]),
+.servant-filter-row [aria-pressed]:is(:enabled:hover, [aria-pressed=true]) {
   color: var(--mash-color-accent-foreground);
   background: var(--mash-color-surface-selected);
 }
-.servant-dialog [aria-pressed=true] { font-weight: var(--mash-weight-semibold); }
-.servant-dialog :is(.servant-filter-row, .ce-filter-row, .ce-rarity-row) [aria-pressed=true]::after {
+.servant-dialog [aria-pressed=true],
+.servant-filter-row [aria-pressed=true] { font-weight: var(--mash-weight-semibold); }
+.servant-dialog :is(.servant-filter-row, .ce-filter-row, .ce-rarity-row) [aria-pressed=true]::after,
+.servant-filter-row [aria-pressed=true]::after {
   content: "";
   position: absolute;
   inset: auto 15% 0;
   height: 2px;
   background: var(--mash-color-state-selected);
 }
-.servant-dialog [aria-pressed]:focus-visible {
+.servant-dialog [aria-pressed]:focus-visible,
+.servant-filter-row [aria-pressed]:focus-visible {
   outline: 2px solid var(--mash-color-state-focus);
   outline-offset: -2px;
 }
@@ -705,4 +713,35 @@
   height: 22px;
   object-fit: contain;
   flex-shrink: 0;
+}
+
+/* Multi-select servant picker */
+.servant-option.checked {
+  background-color: var(--mash-color-surface-hover);
+  box-shadow: inset 0 0 0 1px var(--amber-7);
+}
+
+.servant-option-check {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--amber-9);
+  color: var(--gray-1);
+  pointer-events: none;
+}
+
+.servant-option-check svg {
+  width: 12px;
+  height: 12px;
+}
+
+.servant-multi-footer {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--gray-5);
 }

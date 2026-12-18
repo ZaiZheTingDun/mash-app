@@ -50,12 +50,15 @@ fn saves_only_the_requested_project_fields_across_reloads() {
     patch(json!({"apRecoveryLimits": {"gold": 1}}));
     patch(json!({"repeatMode": "count", "repeatCount": 3}));
     patch(json!({"name": "重命名"}));
+    patch(json!({"autoBattleTakeover": true, "autoBattleProfileId": "profile-a"}));
     patch(json!({"recognitionSettings": {"verifySkillActivation": null}}));
     let saved = read_projects_from_path(&path).unwrap();
     assert_eq!(saved[0].ap_recovery_limits.gold, Some(1));
     assert_eq!(saved[0].ap_recovery_limits.silver, Some(3));
     assert_eq!(saved[0].repeat_count, Some(3));
     assert_eq!(saved[0].name, "重命名");
+    assert!(saved[0].auto_battle_takeover);
+    assert_eq!(saved[0].auto_battle_profile_id.as_deref(), Some("profile-a"));
     assert_eq!(saved[0].slots[0].craft_essence_id, Some(2509));
     let recognition = saved[0].recognition_settings.unwrap();
     assert_eq!(recognition.verify_skill_activation, None);
@@ -70,6 +73,10 @@ fn saves_only_the_requested_project_fields_across_reloads() {
     assert_eq!(saved[0].ap_recovery_limits.silver, Some(3));
     assert!(saved[0].repeat_mission);
     assert_eq!(saved[0].repeat_count, None);
+    patch(json!({"autoBattleProfileId": null}));
+    let saved = read_projects_from_path(&path).unwrap();
+    assert!(saved[0].auto_battle_takeover);
+    assert_eq!(saved[0].auto_battle_profile_id, None);
 }
 
 #[test]

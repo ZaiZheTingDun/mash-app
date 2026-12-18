@@ -7,6 +7,8 @@ mod craft_essence_enhancement_runner;
 mod device;
 mod device_operation;
 mod enhancement_runner;
+#[cfg(any(test, debug_assertions, feature = "flow-trace"))]
+mod flow_trace;
 mod formation_share;
 mod friend_point_summon_runner;
 mod mcp;
@@ -19,6 +21,7 @@ mod profiles;
 mod recognition_diagnostics;
 mod runner;
 mod screen;
+mod servant_enhancement;
 mod server;
 mod storage;
 mod storage_management;
@@ -36,6 +39,8 @@ use std::io::Write;
 #[cfg(test)]
 use std::path::PathBuf;
 use tauri::Manager;
+use servant_enhancement::{ServantEnhancementQueueStore, ServantEnhancementRunnerHandle};
+use std::sync::Mutex;
 
 pub use models::*;
 pub use server::{
@@ -117,6 +122,10 @@ pub fn run() {
                 }
             }
             profiles::instance::watch_application(app.handle(), instance, data_root);
+            #[cfg(any(debug_assertions, feature = "flow-trace"))]
+            app.manage(Mutex::new(flow_trace::FlowTrace::new()));
+            app.manage(Mutex::new(ServantEnhancementQueueStore::load(app.handle())));
+            app.manage(Mutex::new(ServantEnhancementRunnerHandle::new_idle()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -196,6 +205,7 @@ pub fn run() {
             commands::catalog::get_command_codes,
             commands::catalog::get_template_asset_path,
             commands::catalog::list_servant_portraits,
+            commands::catalog::list_servant_faces,
             commands::catalog::save_servant_portrait_selection,
             commands::projects::save_battle_scenes,
             commands::projects::load_battle_scenes,
@@ -251,6 +261,12 @@ pub fn run() {
             commands::projects::set_project_recognition_threshold,
             commands::projects::delete_project,
             commands::projects::delete_slot_servant,
+            commands::auto_battle::list_auto_battle_profiles,
+            commands::auto_battle::create_auto_battle_profile,
+            commands::auto_battle::duplicate_auto_battle_profile,
+            commands::auto_battle::save_auto_battle_profile,
+            commands::auto_battle::delete_auto_battle_profile,
+            commands::auto_battle::reset_auto_battle_profile,
             device::manager::get_device_connection,
             device::manager::set_device_backend,
             device::manager::check_device,
@@ -314,6 +330,17 @@ pub fn run() {
             commands::automation::start_enhancement_automation,
             commands::automation::stop_enhancement_automation,
             commands::automation::get_enhancement_automation_status,
+            commands::automation::get_servant_enhancement_queue,
+            commands::automation::get_servant_enhancement_queue_state,
+            commands::automation::save_servant_enhancement_queue,
+            commands::automation::create_servant_enhancement_queue_config,
+            commands::automation::rename_servant_enhancement_queue_config,
+            commands::automation::delete_servant_enhancement_queue_config,
+            commands::automation::select_servant_enhancement_queue_config,
+            commands::automation::set_servant_enhancement_auto_disable_on_skip,
+            commands::automation::start_servant_enhancement_automation,
+            commands::automation::stop_servant_enhancement_automation,
+            commands::automation::get_servant_enhancement_automation_status,
             commands::automation::start_craft_essence_enhancement_automation,
             commands::automation::stop_craft_essence_enhancement_automation,
             commands::automation::get_craft_essence_enhancement_automation_status,
@@ -331,6 +358,7 @@ pub fn run() {
             recognition_diagnostics::delete_recognition_diagnostic,
             recognition_diagnostics::clear_recognition_diagnostics,
             commands::debug::debug_capture,
+            commands::debug::debug_pick_image,
             commands::debug::debug_stream_connect,
             commands::debug::debug_stream_disconnect,
             commands::debug::debug_stream_frame,
@@ -338,6 +366,8 @@ pub fn run() {
             commands::debug::debug_find_element_by_name,
             commands::debug::debug_read_bond_level_up,
             commands::debug::debug_list_templates,
+            commands::debug::debug_list_template_files,
+            commands::debug::debug_read_template_image,
             commands::debug::debug_get_cv_config,
             commands::debug::debug_reload_sidecar,
             commands::debug::debug_shutdown,
@@ -348,9 +378,23 @@ pub fn run() {
             commands::debug::debug_find_enhancement_servant,
             commands::debug::debug_find_attack_button,
             commands::debug::debug_read_battle_scene,
+            commands::debug::debug_find_skill_slots,
+            commands::debug::debug_find_skill_cooldowns,
             commands::debug::debug_find_supports,
+            commands::debug::flow_trace_start,
+            commands::debug::flow_trace_stop,
+            commands::debug::flow_trace_clear,
+            commands::debug::flow_trace_snapshot,
+            commands::debug::flow_trace_export,
             commands::debug::debug_list_servant_assets,
             commands::debug::warm_sidecar,
+            commands::bench::bench_list_cases,
+            commands::bench::bench_list_presets,
+            commands::bench::bench_get_status,
+            commands::bench::bench_get_runs,
+            commands::bench::bench_clear_runs,
+            commands::bench::bench_cancel,
+            commands::bench::bench_run_preset,
             commands::catalog::get_servant_metadata,
         ])
         .build(tauri::generate_context!())

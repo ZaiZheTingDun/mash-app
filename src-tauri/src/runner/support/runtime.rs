@@ -126,6 +126,7 @@ impl Runner {
                 include_support_details,
                 support_full_list_ocr_fallback,
                 false,
+                false,
             )
         );
         let result = match response.recoverable()? {
@@ -393,6 +394,7 @@ impl Runner {
                 false,
                 support_full_list_ocr_fallback,
                 true,
+                false,
             )
         );
         let result = match response.recoverable()? {

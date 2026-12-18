@@ -48,6 +48,8 @@ fn test_project(id: &str, name: &str, advanced_mode: bool) -> Project {
         repeat_count: None,
         ap_recovery_items: Vec::new(),
         ap_recovery_limits: Default::default(),
+        auto_battle_takeover: false,
+        auto_battle_profile_id: None,
     }
 }
 

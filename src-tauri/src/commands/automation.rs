@@ -359,13 +359,27 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         ce_assets_dir.as_deref(),
         server,
     )?;
-    let mystic_code_name = config.mystic_code_id.and_then(|id| {
+    let mystic_code = config.mystic_code_id.and_then(|id| {
         crate::commands::catalog::get_mystic_codes(app.clone())
             .ok()?
             .into_iter()
             .find(|code| code.id == id)
-            .map(|code| code.name)
     });
+    let mystic_code_name = mystic_code.as_ref().map(|code| code.name.clone());
+    config.mystic_code_skill_icons = mystic_code
+        .as_ref()
+        .map(|code| {
+            code.skills
+                .iter()
+                .map(|skill| skill.icon_key.clone().unwrap_or_default())
+                .collect()
+        })
+        .unwrap_or_default();
+    let auto_battle = crate::commands::auto_battle::resolve_auto_battle_strategy(
+        app,
+        config.auto_battle_takeover,
+        config.auto_battle_profile_id.as_deref(),
+    )?;
     let task_name = battle_notification::task_name(
         &project.name,
         config.rank_up_quest.as_ref(),
@@ -446,6 +460,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             advanced_mode,
             advanced_scenes,
             server,
+            auto_battle,
             #[cfg(dev)]
             run_id,
         };
@@ -543,11 +558,13 @@ mod craft_essence;
 mod enhancement;
 mod friend_point;
 mod lottery_draw;
+mod servant_enhancement;
 mod startup;
 pub(crate) use craft_essence::*;
 pub(crate) use enhancement::*;
 pub(crate) use friend_point::*;
 pub(crate) use lottery_draw::*;
+pub(crate) use servant_enhancement::*;
 pub(crate) use startup::AutomationSession;
 use startup::{prepare_automation_session, StartupFeedback};
 

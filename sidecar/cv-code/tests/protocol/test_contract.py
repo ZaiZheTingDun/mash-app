@@ -28,10 +28,15 @@ NO_FRAME = {
     "read_battle_scene": {"scene": None, "total": None},
     "find_command_cards": {"cards": []},
     "find_noble_phantasms": {"slots": []},
+    "find_skill_targets": {},
+    "find_skill_slots": {"slots": [], "candidates": []},
     "find_supports": {"supports": []},
     "ocr_region": {"fragments": [], "fullText": ""},
+    "probe_template": {"found": False, "score": 0.0},
+    "recognize_strips": {"texts": []},
     "read_bond_level_up": {"ok": False, "reason": "frame_unavailable"},
     "read_level_digits": {"found": False, "current": None, "max": None},
+    "read_enhancement_current_level": {"found": False, "current": None, "text": ""},
     "verify_team_slots": {},
     "recognize_owned_grand_ce": {},
     "verify_support_ce": {"passed": False, "score": 0.0},
@@ -71,6 +76,49 @@ def test_frame_errors_preserve_request_and_command_specific_results():
     entry = CODE_DIR / "mash_cv" / "cv.py"
     assert Path(support["cvFile"]).samefile(entry)
     assert support["cvFingerprint"] == hashlib.sha256(entry.read_bytes()).hexdigest()[:12]
+
+
+def test_probe_and_reliability_commands_keep_defaults_and_response_fields(tmp_path):
+    patch = np.tile(np.arange(20, dtype=np.uint8) * 12, (20, 1))
+    template_dir = tmp_path / "templates"
+    template_dir.mkdir()
+    assert cv2.imwrite(str(template_dir / "probe.png"), patch)
+    image = np.zeros((200, 200, 3), dtype=np.uint8)
+    image[80:100, 40:60] = cv2.merge([patch, patch, patch])
+    image_path = tmp_path / "frame.png"
+    assert cv2.imwrite(str(image_path), image)
+    skill_image = np.zeros((200, 200, 3), dtype=np.uint8)
+    skill_image[150:152, :] = 255
+    skill_path = tmp_path / "skills.png"
+    assert cv2.imwrite(str(skill_path), skill_image)
+
+    replies = exchange(
+        {"cmd": "load_templates", "dir": str(template_dir)},
+        {
+            "cmd": "probe_template",
+            "imagePath": str(image_path),
+            "templateKey": "probe",
+            "region": {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
+            "threshold": 0.8,
+        },
+        {
+            "cmd": "find_skill_slots",
+            "imagePath": str(skill_path),
+            "points": [{"x": 0.25, "y": 0.45}],
+        },
+        {"cmd": "recognize_strips", "imagePath": str(image_path), "regions": []},
+        {"cmd": "find_skill_targets", "imagePath": str(image_path)},
+    )
+    loaded, probe, slots, strips, targets = replies
+    assert loaded == {"ok": True, "count": 1}
+    assert probe["found"] is True
+    assert probe["score"] > 0.99
+    assert probe["x"] == pytest.approx(0.25, abs=0.01)
+    assert probe["y"] == pytest.approx(0.45, abs=0.01)
+    assert slots["slots"][0]["present"] is True
+    assert slots["slots"][0]["index"] == 0
+    assert strips == {"texts": []}
+    assert targets == {"targets": []}
 
 
 def test_friend_inventory_uses_loaded_templates_and_requested_frame():

@@ -13,30 +13,46 @@ import {
   ExternalLinkIcon,
   ReloadIcon,
 } from "@radix-ui/react-icons";
-import { invoke } from "../../tauri";
+import { convertFileSrc, invoke } from "../../tauri";
 import { DebugRecognitionResults } from "./DebugRecognitionResults";
 import { useDebugBattleRecognition } from "./useDebugBattleRecognition";
 import { useDebugCapture } from "./useDebugCapture";
 import { useDebugTemplateProbes } from "./useDebugTemplateProbes";
 import type { CraftEssence } from "../../types/craftEssence";
 import type { Servant } from "../../types/servant";
+import type {
+  Project,
+  SupportAppendSkillLevelMins,
+  SupportGrandBondCeMode,
+  SupportSkillLevelMins,
+} from "../../types/project";
 import type { Server } from "../../types/server";
-import type { SupportGrandBondCeMode } from "../../types/project";
 import { DebugCanvas, type DebugCanvasState } from "./DebugCanvas";
+import { TemplateKeyPickerDialog } from "./TemplateKeyPickerDialog";
+import { TemplatePreviewDialog } from "./TemplatePreviewDialog";
+import { FlowTracePanel } from "./FlowTracePanel";
 import { CraftEssenceSelectDialog } from "../team/CraftEssenceSelectDialog";
 import { ServantSelectDialog } from "../team/ServantSelectDialog";
+import { SupportSettingsDialog, type SupportSettingsPatch } from "../team/SupportSettingsDialog";
+import { useCeCards, usePortraits } from "../team/contentGridAssets";
 import { DebugSection } from "./DebugSection";
 import { CommandCodeChecks } from "./CommandCodeChecks";
 import { useDebugCanvasPopout } from "./useDebugCanvasPopout";
+import { DEBUG_SECTION_HELP } from "./debugSectionHelp";
+import { DebugHelpButton } from "./DebugHelpButton";
+import { debugTiming, useDebugTimingSnapshot } from "./debugTiming";
 import {
   COMMAND_CARD_SUIT_LABELS,
   EMPTY_DEBUG_SELECT_VALUE,
   asGrandCeIds,
   asGrandMlbRequired,
   asNumberOrNull,
+  asSupportAppendSkillLevelMins,
+  asSupportSkillLevelMins,
   readLegacyDebugPrefs,
   supportCeArtworkChecksText,
   supportCeIconChecksText,
+  supportDebugConfigFromProject,
   supportLevelList,
   supportPanelLabel,
   supportSkillDiagnosticsText,
@@ -49,6 +65,7 @@ import type {
   CommandCardMatchDto,
   CommandCodeCatalog,
   DebugCommandCardResult,
+  DebugHistoryEntry,
   ServantMetadataDto,
   EnhancementServantMatchResultDto,
   FindSupportsResultDto,
@@ -61,7 +78,7 @@ interface LogEntry {
   message: string;
 }
 
-interface DebugPageProps {
+export interface DebugPageProps {
   onBack: () => void;
   server: Server | null;
   assetRevision: number;
@@ -76,6 +93,11 @@ interface DebugPageProps {
    * no project is active or none of the slots have a servant pinned.
    */
   defaultCardServantIds: number[];
+  /**
+   * All saved teams ("项目"), used by the debug page's support section to
+   * apply one team's support requirements instead of hand-entering them.
+   */
+  projects?: Project[];
 }
 
 type DebugServantPickerTarget = "card" | "commandCode" | "support" | "enhancement";
@@ -108,9 +130,31 @@ function DebugPageContent({
   servants,
   craftEssences,
   defaultCardServantIds,
+  projects = [],
   initialPrefs,
   savePrefs,
 }: DebugPageProps & { initialPrefs: DebugPagePrefs; savePrefs: boolean }) {
+  const timingEnabled = debugTiming.enabled;
+  const { total: timingTotal } = useDebugTimingSnapshot();
+  // Timings are a per-visit measurement ("本次合计"), not a cross-session log.
+  useEffect(() => {
+    debugTiming.clear();
+  }, []);
+  // 画面 = full-size canvas only; 工具 = the option/result rows without the
+  // inline canvas (the canvas was too short to be usable inside the column).
+  const [debugView, setDebugView] = useState<"canvas" | "tools" | "flow">(
+    initialPrefs.debugView === "canvas"
+      ? "canvas"
+      : initialPrefs.debugView === "flow"
+        ? "flow"
+        : "tools"
+  );
+  const [history, setHistory] = useState<DebugHistoryEntry[]>([]);
+  const [previewTemplateKey, setPreviewTemplateKey] = useState<string | null>(
+    null
+  );
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
+  const [supportSettingsOpen, setSupportSettingsOpen] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [logs, setLogs] = useState<LogEntry[]>([]);
 
@@ -119,9 +163,6 @@ function DebugPageContent({
   );
   const [showDigitRecognitionRegions, setShowDigitRecognitionRegions] = useState(
     initialPrefs.showDigitRecognitionRegions === true
-  );
-  const [showCoordOverlay, setShowCoordOverlay] = useState(
-    initialPrefs.showCoordOverlay === true
   );
   const [visibleCoordGroups, setVisibleCoordGroups] = useState<Set<string>>(
     () => new Set(initialPrefs.visibleCoordGroups ?? [])
@@ -181,6 +222,26 @@ function DebugPageContent({
       servants.find((servant) => servant.id === servantId)?.variantKey ?? null
     );
   });
+  const [supportTeamProjectId, setSupportTeamProjectId] = useState<
+    string | null
+  >(
+    typeof initialPrefs.supportTeamProjectId === "string"
+      ? initialPrefs.supportTeamProjectId
+      : null
+  );
+  const [supportServantLevelMin, setSupportServantLevelMin] = useState<
+    number | null
+  >(asNumberOrNull(initialPrefs.supportServantLevelMin));
+  const [supportNoblePhantasmLevelMin, setSupportNoblePhantasmLevelMin] =
+    useState<number | null>(asNumberOrNull(initialPrefs.supportNoblePhantasmLevelMin));
+  const [supportSkillLevelMins, setSupportSkillLevelMins] =
+    useState<SupportSkillLevelMins>(() =>
+      asSupportSkillLevelMins(initialPrefs.supportSkillLevelMins)
+    );
+  const [supportAppendSkillLevelMins, setSupportAppendSkillLevelMins] =
+    useState<SupportAppendSkillLevelMins>(() =>
+      asSupportAppendSkillLevelMins(initialPrefs.supportAppendSkillLevelMins)
+    );
   const [supportCraftEssenceId, setSupportCraftEssenceId] =
     useState<number | null>(asNumberOrNull(initialPrefs.supportCraftEssenceId));
   const [supportCraftEssenceMlbRequired, setSupportCraftEssenceMlbRequired] =
@@ -202,6 +263,9 @@ function DebugPageContent({
   );
   const [supportStarMapScoreMin, setSupportStarMapScoreMin] =
     useState<number | null>(asNumberOrNull(initialPrefs.supportStarMapScoreMin));
+  const [supportReleaseOcr, setSupportReleaseOcr] = useState(
+    initialPrefs.supportReleaseOcr === true
+  );
   const [supportGrandStarMapScoreMin, setSupportGrandStarMapScoreMin] =
     useState<number | null>(
       asNumberOrNull(initialPrefs.supportGrandStarMapScoreMin)
@@ -214,7 +278,16 @@ function DebugPageContent({
   const [enhancementServantId, setEnhancementServantId] =
     useState<number | null>(asNumberOrNull(initialPrefs.enhancementServantId));
   const [enhancementServantThreshold, setEnhancementServantThreshold] =
-    useState(initialPrefs.enhancementServantThreshold ?? "0.85");
+    useState(initialPrefs.enhancementServantThreshold ?? "0.60");
+  const [enhancementTwoExp, setEnhancementTwoExp] = useState(
+    initialPrefs.enhancementTwoExp === true
+  );
+  const [enhancementUpperFace, setEnhancementUpperFace] = useState(
+    initialPrefs.enhancementUpperFace === true
+  );
+  const [enhancementUseLiveFrame, setEnhancementUseLiveFrame] = useState(
+    initialPrefs.enhancementUseLiveFrame === true
+  );
   const [enhancementServantResult, setEnhancementServantResult] =
     useState<EnhancementServantMatchResultDto | null>(null);
   const [findingEnhancementServant, setFindingEnhancementServant] =
@@ -239,26 +312,54 @@ function DebugPageContent({
     []
   );
 
+  const pushHistory = useCallback(
+    (entry: Omit<DebugHistoryEntry, "id" | "timestamp">) => {
+      setHistory((prev) =>
+        [
+          {
+            ...entry,
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            timestamp: timestamp(),
+          },
+          ...prev,
+        ].slice(0, 60)
+      );
+    },
+    []
+  );
+
+  const clearHistory = useCallback(() => {
+    setHistory([]);
+    log("已清空匹配历史");
+  }, [log]);
+
   const source = useDebugCapture(log);
   const {
     capture, imageSrc, streamStatus, capturing, connectingStream, disconnectingStream,
-    dynamicCapture, dynamicCapturePaused, handleConnectStream, handleToggleDynamicCapture,
-    handleToggleDynamicCapturePaused, resetStream,
+    dynamicCapture, dynamicCapturePaused, handleConnectStream,
+    handleToggleDynamicCapturePaused, resetStream, pickImage,
   } = source;
-  const templates = useDebugTemplateProbes(initialPrefs, log);
+  const templates = useDebugTemplateProbes(initialPrefs, log, pushHistory);
   const {
     loadConfig, loadTemplateList, selectedScreen, setSelectedScreen, screenNames,
-    selectedElement, setSelectedElement, elementNames, templateKeys, rawTemplateInput,
+    selectedElement, setSelectedElement, elementNames, templateFiles, rawTemplateInput,
     setRawTemplateInput, threshold, setThreshold, probes, setProbes, probing,
     handleProbeByName, handleProbeRaw,
   } = templates;
   const {
     npGaugeSlots, battleScene, attackButton, bondLevelUpResult, debuggingNpGauges,
-    dynamicNpGaugeDebug, recognizingDigitRegions, readingBattleScene, readingBondLevelUp,
-    findingAttackButton, handleRecognizeDigitRegions, handleDebugNpGauges,
+    dynamicNpGaugeDebug, readingBattleScene, readingBondLevelUp,
+    findingAttackButton, handleDebugNpGauges,
     handleToggleDynamicNpGaugeDebug, handleReadBattleScene, handleReadBondLevelUp,
     handleFindAttackButton, clearBattleResults, setBondLevelUpResult, setDynamicNpGaugeDebug,
-  } = useDebugBattleRecognition(capture, log);
+    skillSlots, skillCooldowns, findingSkillSlots, findingSkillCooldowns,
+    skillSlotThreshold, setSkillSlotThreshold, skillSlotMinFraction, setSkillSlotMinFraction,
+    cooldownCornerDx, setCooldownCornerDx, cooldownCornerDy, setCooldownCornerDy,
+    cooldownCornerW, setCooldownCornerW, cooldownCornerH, setCooldownCornerH,
+    cooldownScale, setCooldownScale, cooldownMinConfidence, setCooldownMinConfidence,
+    cooldownSection, setCooldownSection, requireCooldownLabel, setRequireCooldownLabel,
+    cooldownMode, setCooldownMode, handleFindSkillSlots, handleFindSkillCooldowns,
+  } = useDebugBattleRecognition(capture, log, pushHistory, setProbes);
 
   const loadAvailableServantIds = useCallback(async () => {
     try {
@@ -297,6 +398,16 @@ function DebugPageContent({
     loadAvailableServantIds();
   }, [loadAvailableServantIds, loadConfig, loadCoordinates, loadTemplateList, log]);
 
+  const templateThumbnails = useMemo(
+    () =>
+      templateFiles.map((file) => ({
+        templateKey: file.templateKey,
+        src: convertFileSrc(file.path),
+        path: file.path,
+      })),
+    [templateFiles]
+  );
+
   const visibleCoordGroupIds = useMemo(
     () => Array.from(visibleCoordGroups),
     [visibleCoordGroups]
@@ -305,13 +416,19 @@ function DebugPageContent({
   useEffect(() => {
     if (!savePrefs) return;
     const preferences: DebugPagePrefs = {
+      debugView,
       selectedScreen,
       selectedElement,
       rawTemplateInput,
       threshold,
       selectedCardServantIds,
+      supportTeamProjectId,
       supportServantId,
       supportServantVariantKey,
+      supportServantLevelMin,
+      supportNoblePhantasmLevelMin,
+      supportSkillLevelMins,
+      supportAppendSkillLevelMins,
       supportCraftEssenceId,
       supportCraftEssenceMlbRequired,
       supportGrandCraftEssenceIds,
@@ -320,22 +437,31 @@ function DebugPageContent({
       supportScoreGrandMode,
       supportStarMapScoreMin,
       supportGrandStarMapScoreMin,
+      supportReleaseOcr,
       enhancementServantId,
       enhancementServantThreshold,
+      enhancementTwoExp,
+      enhancementUpperFace,
+      enhancementUseLiveFrame,
       showDigitRecognitionRegions,
-      showCoordOverlay,
       visibleCoordGroups: visibleCoordGroupIds,
     };
     void invoke("save_debug_page_preferences", { preferences }).catch(console.error);
   }, [
     savePrefs,
+    debugView,
     selectedScreen,
     selectedElement,
     rawTemplateInput,
     threshold,
     selectedCardServantIds,
+    supportTeamProjectId,
     supportServantId,
     supportServantVariantKey,
+    supportServantLevelMin,
+    supportNoblePhantasmLevelMin,
+    supportSkillLevelMins,
+    supportAppendSkillLevelMins,
     supportCraftEssenceId,
     supportCraftEssenceMlbRequired,
     supportGrandCraftEssenceIds,
@@ -344,10 +470,13 @@ function DebugPageContent({
     supportScoreGrandMode,
     supportStarMapScoreMin,
     supportGrandStarMapScoreMin,
+    supportReleaseOcr,
     enhancementServantId,
     enhancementServantThreshold,
+    enhancementTwoExp,
+    enhancementUpperFace,
+    enhancementUseLiveFrame,
     showDigitRecognitionRegions,
-    showCoordOverlay,
     visibleCoordGroupIds,
   ]);
 
@@ -371,24 +500,48 @@ function DebugPageContent({
     setEnhancementServantResult(null);
   }, [clearCommandCardResults, clearBattleResults, setProbes]);
 
-  const handleCapture = async () => {
+  const handlePickImage = useCallback(async () => {
+    const result = await pickImage();
+    if (!result) return;
+    setProbes([]);
+    clearCommandCardResults();
+    clearBattleResults();
+    pushHistory({
+      label: "载入截图",
+      summary: result.imagePath,
+      ok: true,
+    });
+    log(`已载入截图 | ${result.imagePath}`);
+  }, [clearCommandCardResults, clearBattleResults, log, pickImage, pushHistory, setProbes]);
+
+  const handleCapture = useCallback(async () => {
     const result = await source.takeSnapshot();
     if (!result) return;
     clearFrameOverlays();
+    pushHistory({
+      label: "截取画面",
+      summary: `${result.screen} · score ${result.score.toFixed(3)}`,
+      ok: true,
+    });
     if (result.screen !== "Unknown" && screenNames.includes(result.screen)) {
       setSelectedScreen(result.screen);
     }
-  };
+  }, [clearFrameOverlays, pushHistory, screenNames, setSelectedScreen, source]);
 
-  const handleDisconnectStream = async () => {
+  const handleDisconnectStream = useCallback(async () => {
     if (await source.disconnectStream()) setDynamicNpGaugeDebug(false);
-  };
+  }, [setDynamicNpGaugeDebug, source]);
 
-  const handleClearOverlays = () => {
+  const handleToggleDynamicCapture = useCallback(() => {
+    if (!dynamicCapture) setDebugView("canvas");
+    source.handleToggleDynamicCapture();
+  }, [dynamicCapture, source]);
+
+  const handleClearOverlays = useCallback(() => {
     clearFrameOverlays();
     setBondLevelUpResult(null);
     log("已清除标注");
-  };
+  }, [clearFrameOverlays, log, setBondLevelUpResult]);
 
   const servantById = useMemo(() => {
     const map = new Map<number, Servant>();
@@ -480,14 +633,26 @@ function DebugPageContent({
     const candidates = Array.from(candidateIds, displayServantName).join("、");
     log(`开始识别指令卡 · 候选从者 ${candidates || "无"}`);
     try {
-      const { cards, checks, screen } = await invoke<DebugCommandCardResult>(
-        "debug_find_command_cards",
-        { servantIds: selectedCardServantIds, conditions: commandCardConditions }
+      const { cards, checks, screen } = await debugTiming.run("识别指令卡", () =>
+        invoke<DebugCommandCardResult>("debug_find_command_cards", {
+          servantIds: selectedCardServantIds,
+          conditions: commandCardConditions,
+        })
       );
       if (request !== commandCardRequest.current) return;
       setCommandCardScreen(screen);
       setCommandCards(cards);
       setCommandCardChecks(checks);
+      const identified = cards.filter((card) => card.servantId != null).length;
+      pushHistory({
+        label: "指令卡识别",
+        summary:
+          cards.length === 0
+            ? "未识别到指令卡"
+            : `${cards.length} 张 · 归属 ${identified}/${cards.length}`,
+        ok: cards.length > 0,
+        elapsedMs: debugTiming.latest("识别指令卡"),
+      });
       if (screen === "other") {
         log("当前截图不是选卡画面，请重新截取选卡画面。", "warn");
         return;
@@ -525,7 +690,15 @@ function DebugPageContent({
     } finally {
       if (request === commandCardRequest.current) setFindingCards(false);
     }
-  }, [capture, commandCardConditions, commandCodeCatalog, selectedCardServantIds, displayServantName, log]);
+  }, [
+    capture,
+    commandCardConditions,
+    commandCodeCatalog,
+    selectedCardServantIds,
+    displayServantName,
+    log,
+    pushHistory,
+  ]);
 
   const handleUseAllAvailableIds = useCallback(() => {
     setSelectedCardServantIds(availableServantIds);
@@ -533,29 +706,63 @@ function DebugPageContent({
 
   const parsedEnhancementServantThreshold = useMemo<number>(() => {
     const n = Number(enhancementServantThreshold.trim());
-    return Number.isFinite(n) && n > 0 && n <= 1 ? n : 0.72;
+    return Number.isFinite(n) && n > 0 && n <= 1 ? n : 0.60;
   }, [enhancementServantThreshold]);
 
   const handleFindEnhancementServant = useCallback(async () => {
-    if (!capture || enhancementServantId === null) return;
+    if ((!capture && !enhancementUseLiveFrame) || enhancementServantId === null) {
+      return;
+    }
     setFindingEnhancementServant(true);
+    const cropLabel = enhancementUpperFace
+      ? "上半脸"
+      : enhancementTwoExp
+        ? "2EXP 左下角"
+        : "旧中段（仅调试对比）";
     log(
-      `调用 debug_find_enhancement_servant (servant=${displayServantName(enhancementServantId)}, threshold=${parsedEnhancementServantThreshold})`
+      `调用 debug_find_enhancement_servant (servant=${displayServantName(enhancementServantId)}, threshold=${parsedEnhancementServantThreshold}, crop=${cropLabel})`
     );
     try {
-      const result = await invoke<EnhancementServantMatchResultDto>(
-        "debug_find_enhancement_servant",
-        {
-          servantId: enhancementServantId,
-          threshold: parsedEnhancementServantThreshold,
-        }
+      const result = await debugTiming.run("强化从者头像识别", () =>
+        invoke<EnhancementServantMatchResultDto>(
+          "debug_find_enhancement_servant",
+          {
+            servantId: enhancementServantId,
+            threshold: parsedEnhancementServantThreshold,
+            twoExp: enhancementTwoExp,
+            upperFace: enhancementUpperFace,
+            useLiveFrame: enhancementUseLiveFrame,
+            directSearchThreshold: parsedEnhancementServantThreshold,
+          }
+        )
       );
       setEnhancementServantResult(result);
       const sorted = [...result.matches].sort((a, b) => b.score - a.score);
       const best = sorted[0];
+      pushHistory({
+        label: "强化从者头像识别",
+        summary: best
+          ? `#${result.servantId} r${best.row}c${best.col} score ${best.score.toFixed(3)} ${
+              best.found ? "✓" : `✗ < ${result.threshold.toFixed(2)}`
+            }`
+          : `#${result.servantId} 没有可用头像模板`,
+        ok: best?.found === true,
+      });
       log(
-        `强化从者网格: anchors=${result.anchors.length}, cells=${result.gridCells.length}, attempts=${result.diagnostics.attempts || 1}`
+        `强化从者网格: size=${result.templateSize.w}×${result.templateSize.h} ` +
+          `anchors=${result.anchors.length} cells=${result.gridCells.length} ` +
+          `method=${result.diagnostics.matchMethod ?? "grid"} ` +
+          `直接阈值=${result.diagnostics.directSearchThreshold?.toFixed(2) ?? "-"} ` +
+          `attempts=${result.diagnostics.attempts || 1}`
       );
+      if (result.listSevenColumns != null) {
+        log(
+          result.listSevenColumns
+            ? "从者列表密度：7 列（头像模板尺寸匹配）"
+            : `从者列表密度：非 7 列（左下角按钮 score ${(result.listScaleButtonScore ?? 0).toFixed(3)}）；请先切换到 7 列再识别`,
+          result.listSevenColumns ? undefined : "warn"
+        );
+      }
       if (!best) {
         log(
           `从者 #${result.servantId}: 没有可用头像模板 (${result.diagnostics.failReason ?? "unknown"})`,
@@ -586,9 +793,188 @@ function DebugPageContent({
     capture,
     enhancementServantId,
     parsedEnhancementServantThreshold,
+    enhancementTwoExp,
+    enhancementUpperFace,
+    enhancementUseLiveFrame,
     displayServantName,
     log,
+    pushHistory,
   ]);
+
+  const handleSelectSupportTeam = useCallback(
+    (value: string) => {
+      const projectId = value === EMPTY_DEBUG_SELECT_VALUE ? null : value;
+      setSupportTeamProjectId(projectId);
+      if (projectId === null) return;
+      const project = projects.find((item) => item.id === projectId);
+      if (!project) return;
+      const config = supportDebugConfigFromProject(project);
+      setSupportServantId(config.supportServantId);
+      setSupportServantVariantKey(config.supportServantVariantKey);
+      setSupportServantLevelMin(config.supportServantLevelMin);
+      setSupportNoblePhantasmLevelMin(config.supportNoblePhantasmLevelMin);
+      setSupportSkillLevelMins(config.supportSkillLevelMins);
+      setSupportAppendSkillLevelMins(config.supportAppendSkillLevelMins);
+      setSupportCraftEssenceId(config.supportCraftEssenceId);
+      setSupportCraftEssenceMlbRequired(config.supportCraftEssenceMlbRequired);
+      setSupportGrandCraftEssenceIds(config.supportGrandCraftEssenceIds);
+      setSupportGrandCraftEssenceMlbRequired(
+        config.supportGrandCraftEssenceMlbRequired
+      );
+      setSupportGrandBondCeMode(config.supportGrandBondCeMode);
+      setSupportScoreGrandMode(config.supportScoreGrandMode);
+      setSupportStarMapScoreMin(config.supportStarMapScoreMin);
+      setSupportGrandStarMapScoreMin(config.supportGrandStarMapScoreMin);
+      setSupportResult(null);
+      setSupportMetadata(null);
+      log(
+        `套用队伍「${project.name || project.id}」的助战配置` +
+          `（从者 ${config.supportServantId ?? "未设置"}）`
+      );
+    },
+    [projects, log]
+  );
+
+  const supportPortraitServants = useMemo(
+    () => (selectedSupportServant ? [selectedSupportServant] : []),
+    [selectedSupportServant]
+  );
+  const supportPortraitMap = usePortraits(supportPortraitServants);
+  const supportCeIds = useMemo(
+    () =>
+      [supportCraftEssenceId, ...supportGrandCraftEssenceIds].filter(
+        (id): id is number => id != null
+      ),
+    [supportCraftEssenceId, supportGrandCraftEssenceIds]
+  );
+  const supportCeCardMap = useCeCards(supportCeIds);
+
+  const supportCraftEssenceGroups = useMemo(() => {
+    const single = selectedSupportCraftEssence
+      ? [supportCeCardMap[selectedSupportCraftEssence.id]]
+      : [];
+    return [
+      { count: single.length, images: single },
+      ...selectedSupportGrandCraftEssences.map((ce) => {
+        const images = ce ? [supportCeCardMap[ce.id]] : [];
+        return { count: images.length, images };
+      }),
+    ];
+  }, [
+    selectedSupportCraftEssence,
+    selectedSupportGrandCraftEssences,
+    supportCeCardMap,
+  ]);
+
+  // The shared battle-config panel reads a `Project`; build a throwaway one so
+  // both screens edit the exact same requirement set.
+  const supportSettingsProject = useMemo<Project>(
+    () => ({
+      id: "debug-support-settings",
+      name: "调试助战",
+      slots: [],
+      supportGrandMode: supportScoreGrandMode,
+      supportServantLevelMin,
+      supportNoblePhantasmLevelMin,
+      supportStarMapScoreMin,
+      supportGrandStarMapScoreMin,
+      supportSkillLevelMins,
+      supportAppendSkillLevelMins,
+    }),
+    [
+      supportScoreGrandMode,
+      supportServantLevelMin,
+      supportNoblePhantasmLevelMin,
+      supportStarMapScoreMin,
+      supportGrandStarMapScoreMin,
+      supportSkillLevelMins,
+      supportAppendSkillLevelMins,
+    ]
+  );
+
+  const supportSettingsSummary = useMemo(() => {
+    const parts: string[] = [];
+    if (supportServantLevelMin !== null) {
+      parts.push(`等级≥${supportServantLevelMin}`);
+    }
+    if (supportNoblePhantasmLevelMin !== null) {
+      parts.push(`宝具≥${supportNoblePhantasmLevelMin}`);
+    }
+    if (supportStarMapScoreMin !== null) {
+      parts.push(`星图≥${supportStarMapScoreMin}`);
+    }
+    if (supportScoreGrandMode) {
+      parts.push(
+        supportGrandStarMapScoreMin !== null
+          ? `冠位星图≥${supportGrandStarMapScoreMin}`
+          : "冠位模式"
+      );
+    }
+    const skillParts = supportSkillLevelMins
+      .map((min, index) => (min == null ? null : `技${index + 1}≥${min}`))
+      .filter((part): part is string => part !== null);
+    const appendParts = supportAppendSkillLevelMins
+      .map((min, index) => (min == null ? null : `追${index + 1}≥${min}`))
+      .filter((part): part is string => part !== null);
+    parts.push(...skillParts, ...appendParts);
+    if (supportCraftEssenceId !== null) {
+      parts.push(supportCraftEssenceMlbRequired ? "礼装满破" : "礼装");
+    }
+    const grandCeCount = supportGrandCraftEssenceIds.filter(
+      (id) => id != null
+    ).length;
+    if (grandCeCount > 0) {
+      parts.push(`冠位礼装 ${grandCeCount} 张`);
+    }
+    if (supportReleaseOcr) {
+      parts.push("释放 OCR");
+    }
+    return parts.length > 0
+      ? parts.join(" · ")
+      : "默认参数（不限等级/分值、不校验礼装）";
+  }, [
+    supportServantLevelMin,
+    supportNoblePhantasmLevelMin,
+    supportStarMapScoreMin,
+    supportScoreGrandMode,
+    supportGrandStarMapScoreMin,
+    supportSkillLevelMins,
+    supportAppendSkillLevelMins,
+    supportCraftEssenceId,
+    supportCraftEssenceMlbRequired,
+    supportGrandCraftEssenceIds,
+    supportReleaseOcr,
+  ]);
+
+  const handleSupportSettingsConfirm = useCallback(
+    (patch: SupportSettingsPatch) => {
+      if (patch.supportGrandMode !== undefined) {
+        setSupportScoreGrandMode(patch.supportGrandMode);
+      }
+      if (patch.supportServantLevelMin !== undefined) {
+        setSupportServantLevelMin(patch.supportServantLevelMin);
+      }
+      if (patch.supportStarMapScoreMin !== undefined) {
+        setSupportStarMapScoreMin(patch.supportStarMapScoreMin);
+      }
+      if (patch.supportGrandStarMapScoreMin !== undefined) {
+        setSupportGrandStarMapScoreMin(patch.supportGrandStarMapScoreMin);
+      }
+      if (patch.supportNoblePhantasmLevelMin !== undefined) {
+        setSupportNoblePhantasmLevelMin(patch.supportNoblePhantasmLevelMin);
+      }
+      if (patch.supportSkillLevelMins !== undefined) {
+        setSupportSkillLevelMins(patch.supportSkillLevelMins);
+      }
+      if (patch.supportAppendSkillLevelMins !== undefined) {
+        setSupportAppendSkillLevelMins(patch.supportAppendSkillLevelMins);
+      }
+      setSupportResult(null);
+      setSupportSettingsOpen(false);
+      log("已更新助战识别设置");
+    },
+    [log]
+  );
 
   const handleFindSupports = useCallback(async () => {
     if (!capture || supportServantId === null) return;
@@ -612,9 +998,8 @@ function DebugPageContent({
           `加载从者元数据: ${meta.name} · 名称 [${meta.names.join(" / ")}] · 宝具 [${meta.npNames.join(" / ")}]`
         );
       }
-      const result = await invoke<FindSupportsResultDto>(
-        "debug_find_supports",
-        {
+      const result = await debugTiming.run("识别助战", () =>
+        invoke<FindSupportsResultDto>("debug_find_supports", {
           servantId: supportServantId,
           servantVariantKey,
           craftEssenceId: supportCraftEssenceId,
@@ -627,9 +1012,23 @@ function DebugPageContent({
           supportGrandStarMapScoreMin: supportScoreGrandMode
             ? supportGrandStarMapScoreMin
             : null,
-        }
+          supportServantLevelMin,
+          supportNoblePhantasmLevelMin,
+          supportSkillLevelMins,
+          supportAppendSkillLevelMins,
+          releaseOcr: supportReleaseOcr,
+        })
       );
       setSupportResult(result);
+      pushHistory({
+        label: "助战识别",
+        summary:
+          result.supports.length > 0
+            ? `${result.supports.length} 行 · OCR ${result.diagnostics.fragmentCount} 片段`
+            : "未匹配到助战行",
+        ok: result.supports.length > 0,
+        elapsedMs: debugTiming.latest("识别助战"),
+      });
       const diag = result.diagnostics;
       const scoreFilter = result.scoreFilter;
       const cvInfo =
@@ -654,6 +1053,21 @@ function DebugPageContent({
             (scoreFilter.grandMode
               ? ` · 冠位星图 ≥ ${scoreFilter.grandStarMapScoreMin ?? "任意"}`
               : "")
+        );
+      }
+      const levelFilter = result.levelFilter;
+      if (
+        levelFilter &&
+        (levelFilter.servantLevelMin != null ||
+          levelFilter.noblePhantasmLevelMin != null ||
+          (levelFilter.skillLevelMins ?? []).some((min) => min != null) ||
+          (levelFilter.appendSkillLevelMins ?? []).some((min) => min != null))
+      ) {
+        log(
+          `等级筛选：从者 ≥ ${levelFilter.servantLevelMin ?? "任意"}` +
+            ` · 宝具 ≥ ${levelFilter.noblePhantasmLevelMin ?? "任意"}` +
+            ` · 持有技能 ${supportLevelList(levelFilter.skillLevelMins)}` +
+            ` · 追加技能 ${supportLevelList(levelFilter.appendSkillLevelMins)}`
         );
       }
       // Surface the Grand craft-essence icon probe — info level on a hit
@@ -747,6 +1161,12 @@ function DebugPageContent({
               : s.scoreFilterPassed
                 ? " | 分值筛选 ✓"
                 : ` | 分值筛选 ✗ ${s.scoreFilterReason ?? "未达标"}`;
+          const levelFilterPart =
+            s.levelFilterPassed == null
+              ? ""
+              : s.levelFilterPassed
+                ? " | 等级筛选 ✓"
+                : ` | 等级筛选 ✗ ${s.levelFilterReason ?? "未达标"}`;
           const skillLevels =
             s.skillPanel === "append"
               ? supportLevelList(s.appendSkillLevels)
@@ -769,6 +1189,7 @@ function DebugPageContent({
               npPart +
               scorePart +
               scoreFilterPart +
+              levelFilterPart +
               npLevelPart +
               servantLevelPart +
               skillPart +
@@ -799,9 +1220,15 @@ function DebugPageContent({
     supportScoreGrandMode,
     supportStarMapScoreMin,
     supportGrandStarMapScoreMin,
+    supportServantLevelMin,
+    supportNoblePhantasmLevelMin,
+    supportSkillLevelMins,
+    supportAppendSkillLevelMins,
+    supportReleaseOcr,
     supportMetadata,
     displayServantName,
     log,
+    pushHistory,
   ]);
 
   const handleClearLogs = useCallback(() => setLogs([]), []);
@@ -810,7 +1237,7 @@ function DebugPageContent({
     setReloading(true);
     log("重启 sidecar 并重新加载模板/配置…");
     try {
-      await invoke("debug_reload_sidecar");
+      await debugTiming.run("重启 CV/重载配置", () => invoke("debug_reload_sidecar"));
       resetStream();
       setDynamicNpGaugeDebug(false);
       log("sidecar 已重启，模板、cv.json 与 CV 代码已重新读取");
@@ -835,7 +1262,6 @@ function DebugPageContent({
       supportResult,
       coordinates,
       showDigitRecognitionRegions,
-      showCoordOverlay,
       visibleCoordGroups: Array.from(visibleCoordGroups),
     }),
     [
@@ -849,7 +1275,6 @@ function DebugPageContent({
       supportResult,
       coordinates,
       showDigitRecognitionRegions,
-      showCoordOverlay,
       visibleCoordGroups,
     ]
   );
@@ -872,23 +1297,72 @@ function DebugPageContent({
           <Text size="4" weight="bold">
             CV 调试
           </Text>
+          {timingEnabled && timingTotal > 0 && (
+            <Text size="1" color="gray" className="debug-timing-header">
+              本次合计 {timingTotal} ms
+            </Text>
+          )}
         </Flex>
-        <Button
-          type="button"
-          size="2"
-          variant="surface"
-          color="gray"
-          disabled={reloading}
-          onClick={handleReloadSidecar}
-          title="重启 sidecar，并重新加载 CV 代码、cv.json 和模板"
-        >
-          <ReloadIcon width={14} height={14} />
-          <Text size="1">{reloading ? "重启中…" : "重启 CV/重载配置"}</Text>
-        </Button>
+        <Flex align="center" gap="2" wrap="wrap">
+          <Flex align="center" gap="1" className="debug-view-switch">
+            <Button
+              type="button"
+              size="2"
+              variant={debugView === "canvas" ? "solid" : "soft"}
+              color={debugView === "canvas" ? undefined : "gray"}
+              onClick={() => setDebugView("canvas")}
+              title="全屏查看截图与识别标注"
+            >
+              <Text size="1">调试画面</Text>
+            </Button>
+            <Button
+              type="button"
+              size="2"
+              variant={debugView === "tools" ? "solid" : "soft"}
+              color={debugView === "tools" ? undefined : "gray"}
+              onClick={() => setDebugView("tools")}
+              title="识别选项、结果与日志"
+            >
+              <Text size="1">工具</Text>
+            </Button>
+            <Button
+              type="button"
+              size="2"
+              variant={debugView === "flow" ? "solid" : "soft"}
+              color={debugView === "flow" ? undefined : "gray"}
+              onClick={() => setDebugView("flow")}
+              title="记录强化任务整个流程的动作与工具耗时"
+            >
+              <Text size="1">流程测试</Text>
+            </Button>
+          </Flex>
+          <Button
+            type="button"
+            size="2"
+            variant="surface"
+            color="gray"
+            disabled={reloading}
+            onClick={handleReloadSidecar}
+            title="重启 sidecar，并重新加载 CV 代码、cv.json 和模板"
+          >
+            <ReloadIcon width={14} height={14} />
+            <Text size="1">{reloading ? "重启中…" : "重启 CV/重载配置"}</Text>
+          </Button>
+        </Flex>
       </Flex>
 
-      <Flex className="debug-body" gap="4">
-        <Flex direction="column" className="debug-canvas-col" gap="2">
+      <Flex
+        className={`debug-body${debugView === "canvas" ? " debug-body-canvas" : ""}${
+          debugView === "flow" ? " debug-body-flow" : ""
+        }`}
+        gap="4"
+      >
+        {debugView === "flow" && <FlowTracePanel />}
+        <Flex
+          direction="column"
+          className={`debug-canvas-col${debugView === "tools" ? " debug-canvas-col-tools" : ""}`}
+          gap="2"
+        >
           <Flex gap="2" align="center" wrap="wrap" className="debug-toolbar">
             <Button
               type="button"
@@ -897,6 +1371,16 @@ function DebugPageContent({
               onClick={handleCapture}
             >
               {capturing ? "截取中…" : "截取画面"}
+            </Button>
+
+            <Button
+              type="button"
+              size="1"
+              variant="surface"
+              onClick={handlePickImage}
+              title="从磁盘载入一张截图，所有 CV 工具都会使用它"
+            >
+              载入截图
             </Button>
 
             <Button
@@ -1024,30 +1508,83 @@ function DebugPageContent({
                 enhancementServantResult === null &&
                 bondLevelUpResult === null &&
                 battleScene === null &&
-                attackButton === null
+                attackButton === null &&
+                skillSlots === null
               }
               onClick={handleClearOverlays}
             >
               清除标注
             </Button>
+            <DebugHelpButton
+              title="调试工具栏"
+              help={DEBUG_SECTION_HELP.toolbar}
+              className="debug-toolbar-help"
+            />
           </Flex>
 
-          <DebugCanvas {...canvasState} />
+          {debugView === "canvas" && (
+            <>
+              <DebugCanvas {...canvasState} className="debug-canvas-embedded" />
+              <Box className="debug-coord-bar">
+                <Flex gap="2" align="center" wrap="wrap">
+                  <Text size="1" color="gray">
+                    坐标叠层（勾选任意分组即开启）
+                  </Text>
+                  <label
+                    className="debug-coord-toggle"
+                    title="标记当前回合数与三个宝具槽的百位、十位、个位取值区域"
+                  >
+                    <Checkbox
+                      checked={showDigitRecognitionRegions}
+                      onCheckedChange={(checked) =>
+                        setShowDigitRecognitionRegions(checked === true)
+                      }
+                    />
+                    <Text size="1">数字取值位置</Text>
+                  </label>
+                  {(coordinates?.groups.length ?? 0) === 0 ? (
+                    <Text size="1" color="gray">
+                      暂无坐标分组
+                    </Text>
+                  ) : (
+                    coordinates?.groups.map((group) => (
+                      <label key={group.id} className="debug-coord-toggle">
+                        <Checkbox
+                          checked={visibleCoordGroups.has(group.id)}
+                          onCheckedChange={(checked) => {
+                            setVisibleCoordGroups((prev) => {
+                              const next = new Set(prev);
+                              if (checked === true) next.add(group.id);
+                              else next.delete(group.id);
+                              return next;
+                            });
+                          }}
+                        />
+                        <Text size="1">{group.label}</Text>
+                      </label>
+                    ))
+                  )}
+                  <DebugHelpButton
+                    title="坐标叠层"
+                    help={DEBUG_SECTION_HELP.coordOverlay}
+                  />
+                </Flex>
+              </Box>
+            </>
+          )}
 
-          <DebugSection title="原始模板探针">
+          <DebugSection title="原始模板探针" help={DEBUG_SECTION_HELP.rawTemplateProbe}>
             <Flex gap="2" align="center" wrap="wrap" className="debug-toolbar">
-              <TextField.Root
-                className="debug-text-field"
-                list="debug-template-list"
-                placeholder="模板 key"
-                value={rawTemplateInput}
-                onChange={(e) => setRawTemplateInput(e.target.value)}
-              />
-              <datalist id="debug-template-list">
-                {templateKeys.map((k) => (
-                  <option key={k} value={k} />
-                ))}
-              </datalist>
+              <Button
+                type="button"
+                size="1"
+                variant="surface"
+                className="debug-template-key-button"
+                onClick={() => setTemplatePickerOpen(true)}
+                title="点击从列表中选择模板 key"
+              >
+                {rawTemplateInput.trim() || "选择模板 key"}
+              </Button>
               <Flex align="center" gap="1">
                 <Text size="1" color="gray">
                   阈值
@@ -1074,10 +1611,20 @@ function DebugPageContent({
               >
                 {probing ? "查找中…" : "查找"}
               </Button>
+              <Button
+                type="button"
+                size="1"
+                variant="surface"
+                disabled={!rawTemplateInput.trim()}
+                title="查看该模板 key 对应的原始 PNG"
+                onClick={() => setPreviewTemplateKey(rawTemplateInput.trim())}
+              >
+                预览
+              </Button>
             </Flex>
           </DebugSection>
 
-          <DebugSection title="指令卡识别">
+          <DebugSection title="指令卡识别" help={DEBUG_SECTION_HELP.commandCardsInput}>
             <Flex gap="2" align="center" wrap="wrap" className="debug-toolbar">
               <Flex align="center" gap="1" wrap="wrap" className="debug-servant-choice-list">
                 {selectedCardServantIds.length === 0 ? (
@@ -1149,7 +1696,7 @@ function DebugPageContent({
             />
           </DebugSection>
 
-          <DebugSection title="宝具调试">
+          <DebugSection title="宝具调试" help={DEBUG_SECTION_HELP.npDebugInput}>
             <Flex gap="2" align="center" wrap="wrap" className="debug-toolbar">
               <Button
                 type="button"
@@ -1173,7 +1720,116 @@ function DebugPageContent({
           </DebugSection>
 
           <DebugSection
+            title="技能位识别"
+            help={DEBUG_SECTION_HELP.skillSlotsResult}
+            timing={timingEnabled ? debugTiming.latest("技能位识别") : undefined}
+            badge={
+              skillSlots
+                ? `${skillSlots.slots.filter((slot) => slot.present).length}/9`
+                : undefined
+            }
+          >
+            <Box className="debug-match-list">
+              {!skillSlots && (
+                <Text size="1" color="gray">
+                  暂无识别结果
+                </Text>
+              )}
+              {skillSlots && (
+                <>
+                  {skillSlots.slots.map((slot) => (
+                    <Box
+                      key={`skill-slot-${slot.index}`}
+                      className={`debug-match-entry ${slot.present ? "found" : "missed"}`}
+                    >
+                      <Flex justify="between" align="center">
+                        <Text size="2" weight="medium">
+                          技能位 {slot.index + 1}
+                        </Text>
+                        <Text size="1" color={slot.present ? "green" : "red"}>
+                          {slot.present ? "存在" : "空位"}
+                        </Text>
+                      </Flex>
+                      <Text size="1" color="gray">
+                        白边占比 {slot.score.toFixed(2)}
+                        {slot.region
+                          ? ` · 区域 (${slot.region.x.toFixed(3)}, ${slot.region.y.toFixed(3)}, ${slot.region.w.toFixed(3)}, ${slot.region.h.toFixed(3)})`
+                          : ""}
+                      </Text>
+                    </Box>
+                  ))}
+                  <Text size="1" color="gray">
+                    阈值 {skillSlots.threshold.toFixed(0)} · 判定占比{" "}
+                    {skillSlots.minFraction.toFixed(2)} · 扫描 9 个技能位
+                  </Text>
+                </>
+              )}
+            </Box>
+          </DebugSection>
+
+          <DebugSection
+            title="技能冷却识别"
+            help={DEBUG_SECTION_HELP.skillCooldownsResult}
+            timing={
+              timingEnabled ? debugTiming.latest("技能冷却识别") : undefined
+            }
+            badge={
+              skillCooldowns
+                ? `${skillCooldowns.slots.filter((slot) => slot.cooling).length}/${skillCooldowns.slots.length}`
+                : undefined
+            }
+          >
+            <Box className="debug-match-list">
+              {!skillCooldowns && (
+                <Text size="1" color="gray">
+                  暂无识别结果
+                </Text>
+              )}
+              {skillCooldowns && (
+                <>
+                  {skillCooldowns.slots.map((slot) => (
+                    <Box
+                      key={`skill-cooldown-${slot.index}`}
+                      className={`debug-match-entry ${slot.cooling ? "found" : "missed"}`}
+                    >
+                      <Flex justify="between" align="center">
+                        <Text size="2" weight="medium">
+                          {skillCooldowns.section === "equipment"
+                            ? "礼装技能"
+                            : "技能位"}{" "}
+                          {slot.index + 1}
+                        </Text>
+                        <Text size="1" color={slot.cooling ? "green" : "gray"}>
+                          {slot.cooling ? "冷却中" : "就绪/无数字"}
+                        </Text>
+                      </Flex>
+                      <Text size="1" color="gray">
+                        OCR：{slot.text || "（空）"} ·{" "}
+                        {slot.elapsedMs.toFixed(0)}ms
+                      </Text>
+                      <Text size="1" color="gray">
+                        区域 ({slot.region.x.toFixed(3)}, {slot.region.y.toFixed(3)},{" "}
+                        {slot.region.w.toFixed(3)}, {slot.region.h.toFixed(3)})
+                      </Text>
+                    </Box>
+                  ))}
+                  <Text size="1" color="gray">
+                    耗时 {skillCooldowns.elapsedMs.toFixed(0)}ms · 模式{" "}
+                    {skillCooldowns.mode === "rec" ? "纯识别" : "检测+识别"} ·
+                    剩余确认 {skillCooldowns.requireLabel ? "开" : "关"} ·
+                    偏移 dx {skillCooldowns.cornerDx} · dy{" "}
+                    {skillCooldowns.cornerDy} · 尺寸 {skillCooldowns.cornerW}×
+                    {skillCooldowns.cornerH} · 放大 {skillCooldowns.scale} ·
+                    置信度 {skillCooldowns.minConfidence}
+                  </Text>
+                </>
+              )}
+            </Box>
+          </DebugSection>
+
+          <DebugSection
             title="强化从者头像识别"
+            help={DEBUG_SECTION_HELP.enhancementServantInput}
             badge={
               enhancementServantResult
                 ? `#${enhancementServantResult.servantId}`
@@ -1201,12 +1857,43 @@ function DebugPageContent({
                 onChange={(e) => setEnhancementServantThreshold(e.target.value)}
                 title="强化从者头像匹配阈值"
               />
+              <label className="debug-coord-toggle">
+                <Checkbox
+                  checked={enhancementTwoExp}
+                  onCheckedChange={(checked) => {
+                    const on = checked === true;
+                    setEnhancementTwoExp(on);
+                    if (on) setEnhancementUpperFace(false);
+                  }}
+                />
+                <Text size="1">2EXP（左下角裁剪）</Text>
+              </label>
+              <label className="debug-coord-toggle">
+                <Checkbox
+                  checked={enhancementUpperFace}
+                  onCheckedChange={(checked) => {
+                    const on = checked === true;
+                    setEnhancementUpperFace(on);
+                    if (on) setEnhancementTwoExp(false);
+                  }}
+                />
+                <Text size="1">上半脸（满级遮罩）</Text>
+              </label>
+              <label className="debug-coord-toggle">
+                <Checkbox
+                  checked={enhancementUseLiveFrame}
+                  onCheckedChange={(checked) =>
+                    setEnhancementUseLiveFrame(checked === true)
+                  }
+                />
+                <Text size="1">使用实时帧</Text>
+              </label>
               <Button
                 type="button"
                 size="1"
                 disabled={
                   findingEnhancementServant ||
-                  !capture ||
+                  (!capture && !enhancementUseLiveFrame) ||
                   enhancementServantId === null
                 }
                 onClick={handleFindEnhancementServant}
@@ -1214,13 +1901,14 @@ function DebugPageContent({
                 {findingEnhancementServant ? "识别中…" : "识别强化从者"}
               </Button>
               <Text size="2" color="gray">
-                使用生产逻辑的从者列表区域和 face crop。
+                与国服队列一致：国服列表区域、按截图缩放模板、直接搜索阈值可调。
               </Text>
             </Flex>
           </DebugSection>
 
           <DebugSection
             title="战斗场景识别"
+            help={DEBUG_SECTION_HELP.battleSceneInput}
             badge={
               battleScene && battleScene.scene !== null && battleScene.total !== null
                 ? `${battleScene.scene}/${battleScene.total}`
@@ -1246,6 +1934,7 @@ function DebugPageContent({
 
           <DebugSection
             title="牵绊升级识别"
+            help={DEBUG_SECTION_HELP.bondLevelInput}
             badge={
               bondLevelUpResult
                 ? bondLevelUpResult.ok
@@ -1271,6 +1960,7 @@ function DebugPageContent({
 
           <DebugSection
             title="攻击按钮识别"
+            help={DEBUG_SECTION_HELP.attackButtonInput}
             badge={
               attackButton
                 ? `${(attackButton.score * 100).toFixed(0)}% ${attackButton.found ? "✓" : "✗"}`
@@ -1293,7 +1983,183 @@ function DebugPageContent({
           </DebugSection>
 
           <DebugSection
+            title="技能位识别"
+            help={DEBUG_SECTION_HELP.skillSlotsInput}
+            badge={
+              skillSlots
+                ? `${skillSlots.slots.filter((slot) => slot.present).length}/9`
+                : undefined
+            }
+          >
+            <Flex gap="2" align="center" wrap="wrap" className="debug-toolbar">
+              <Flex align="center" gap="1">
+                <Text size="1" color="gray">
+                  白框阈值
+                </Text>
+                <TextField.Root
+                  className="debug-threshold-field"
+                  type="number"
+                  min={0}
+                  max={255}
+                  step={5}
+                  value={skillSlotThreshold}
+                  onChange={(event) =>
+                    setSkillSlotThreshold(
+                      Math.max(0, Math.min(255, Number(event.target.value) || 0))
+                    )
+                  }
+                />
+              </Flex>
+              <Flex align="center" gap="1">
+                <Text size="1" color="gray">
+                  判定占比
+                </Text>
+                <TextField.Root
+                  className="debug-threshold-field"
+                  type="number"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={skillSlotMinFraction}
+                  onChange={(event) =>
+                    setSkillSlotMinFraction(
+                      Math.max(0, Math.min(1, Number(event.target.value) || 0))
+                    )
+                  }
+                />
+              </Flex>
+              <Button
+                type="button"
+                size="1"
+                disabled={findingSkillSlots || !capture}
+                onClick={handleFindSkillSlots}
+              >
+                {findingSkillSlots ? "识别中…" : "识别技能位"}
+              </Button>
+            </Flex>
+          </DebugSection>
+
+          <DebugSection
+            title="技能冷却识别"
+            help={DEBUG_SECTION_HELP.skillCooldownsInput}
+            badge={
+              skillCooldowns
+                ? `${skillCooldowns.slots.filter((slot) => slot.cooling).length}/${skillCooldowns.slots.length}`
+                : undefined
+            }
+          >
+            <Flex gap="2" align="center" wrap="wrap" className="debug-toolbar">
+              <Select.Root
+                value={cooldownSection}
+                onValueChange={(value) =>
+                  setCooldownSection(value as "servant" | "equipment")
+                }
+              >
+                <Select.Trigger aria-label="冷却识别目标" />
+                <Select.Content>
+                  <Select.Item value="servant">从者技能</Select.Item>
+                  <Select.Item value="equipment">御主礼装技能</Select.Item>
+                </Select.Content>
+              </Select.Root>
+              <label className="debug-coord-toggle" title="只有同时识别到「剩余/残り」文字才判冷却">
+                <Checkbox
+                  checked={requireCooldownLabel}
+                  onCheckedChange={(checked) =>
+                    setRequireCooldownLabel(checked === true)
+                  }
+                />
+                <Text size="1">需要剩余确认</Text>
+              </label>
+              <Select.Root
+                value={cooldownMode}
+                onValueChange={(value) =>
+                  setCooldownMode(value as "det" | "rec")
+                }
+              >
+                <Select.Trigger aria-label="冷却识别模式" />
+                <Select.Content>
+                  <Select.Item value="det">检测+识别（慢）</Select.Item>
+                  <Select.Item value="rec">纯识别（快）</Select.Item>
+                </Select.Content>
+              </Select.Root>
+              {[
+                ["dx", cooldownCornerDx, setCooldownCornerDx, -0.1, 0.1],
+                ["dy", cooldownCornerDy, setCooldownCornerDy, 0, 0.15],
+                ["w", cooldownCornerW, setCooldownCornerW, 0.01, 0.1],
+                ["h", cooldownCornerH, setCooldownCornerH, 0.01, 0.1],
+              ].map(([label, value, setter, min, max]) => (
+                <Flex align="center" gap="1" key={`cooldown-${label}`}>
+                  <Text size="1" color="gray">
+                    {label as string}
+                  </Text>
+                  <TextField.Root
+                    className="debug-threshold-field"
+                    type="number"
+                    min={min as number}
+                    max={max as number}
+                    step={0.002}
+                    value={value as number}
+                    onChange={(event) =>
+                      (setter as (next: number) => void)(
+                        Math.max(
+                          min as number,
+                          Math.min(max as number, Number(event.target.value) || 0)
+                        )
+                      )
+                    }
+                  />
+                </Flex>
+              ))}
+              <Flex align="center" gap="1">
+                <Text size="1" color="gray">
+                  放大
+                </Text>
+                <TextField.Root
+                  className="debug-threshold-field"
+                  type="number"
+                  min={1}
+                  max={6}
+                  step={0.5}
+                  value={cooldownScale}
+                  onChange={(event) =>
+                    setCooldownScale(
+                      Math.max(1, Math.min(6, Number(event.target.value) || 3))
+                    )
+                  }
+                />
+              </Flex>
+              <Flex align="center" gap="1">
+                <Text size="1" color="gray">
+                  置信度
+                </Text>
+                <TextField.Root
+                  className="debug-threshold-field"
+                  type="number"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={cooldownMinConfidence}
+                  onChange={(event) =>
+                    setCooldownMinConfidence(
+                      Math.max(0, Math.min(1, Number(event.target.value) || 0))
+                    )
+                  }
+                />
+              </Flex>
+              <Button
+                type="button"
+                size="1"
+                disabled={findingSkillCooldowns || !capture}
+                onClick={handleFindSkillCooldowns}
+              >
+                {findingSkillCooldowns ? "识别中…" : "识别冷却"}
+              </Button>
+            </Flex>
+          </DebugSection>
+
+          <DebugSection
             title="助战识别"
+            help={DEBUG_SECTION_HELP.supportInput}
             badge={
               supportMetadata
                 ? `${supportMetadata.name} · ${supportMetadata.npNames.length} 宝具`
@@ -1301,6 +2167,37 @@ function DebugPageContent({
             }
           >
             <Flex gap="2" align="center" wrap="wrap" className="debug-toolbar">
+              <Flex align="center" gap="1">
+                <Text size="1" color="gray">
+                  队伍配置
+                </Text>
+                <Select.Root
+                  value={
+                    supportTeamProjectId !== null &&
+                    projects.some(
+                      (project) => project.id === supportTeamProjectId
+                    )
+                      ? supportTeamProjectId
+                      : EMPTY_DEBUG_SELECT_VALUE
+                  }
+                  onValueChange={handleSelectSupportTeam}
+                >
+                  <Select.Trigger
+                    className="debug-select-trigger"
+                    aria-label="助战队伍配置"
+                  />
+                  <Select.Content>
+                    <Select.Item value={EMPTY_DEBUG_SELECT_VALUE}>
+                      不套用
+                    </Select.Item>
+                    {projects.map((project) => (
+                      <Select.Item key={project.id} value={project.id}>
+                        {project.name || project.id}
+                      </Select.Item>
+                    ))}
+                  </Select.Content>
+                </Select.Root>
+              </Flex>
               <Button
                 type="button"
                 size="1"
@@ -1312,159 +2209,30 @@ function DebugPageContent({
                     selectedSupportServant.name_cn
                   : "选择助战从者"}
               </Button>
-              <Flex gap="1" align="center">
-                <Text size="1" color="gray">星图 ≥</Text>
-                <TextField.Root
-                  type="number"
-                  min={0}
-                  max={62}
-                  value={supportStarMapScoreMin ?? ""}
-                  placeholder="任意"
-                  aria-label="Debug 星图分值"
-                  style={{ width: 76 }}
-                  onChange={(event) => {
-                    const value = event.currentTarget.valueAsNumber;
-                    setSupportStarMapScoreMin(
-                      Number.isFinite(value)
-                        ? Math.min(62, Math.max(0, Math.trunc(value)))
-                        : null
-                    );
-                  }}
-                />
-              </Flex>
-              <label className="debug-coord-toggle">
-                <Checkbox
-                  checked={supportScoreGrandMode}
-                  onCheckedChange={(checked) =>
-                    setSupportScoreGrandMode(checked === true)
-                  }
-                />
-                <Text size="1">冠位分值</Text>
-              </label>
-              {supportScoreGrandMode && (
-                <Flex gap="1" align="center">
-                  <Text size="1" color="gray">冠位星图 ≥</Text>
-                  <TextField.Root
-                    type="number"
-                    min={0}
-                    max={16}
-                    value={supportGrandStarMapScoreMin ?? ""}
-                    placeholder="任意"
-                    aria-label="Debug 冠位星图分值"
-                    style={{ width: 76 }}
-                    onChange={(event) => {
-                      const value = event.currentTarget.valueAsNumber;
-                      setSupportGrandStarMapScoreMin(
-                        Number.isFinite(value)
-                          ? Math.min(16, Math.max(0, Math.trunc(value)))
-                          : null
-                      );
-                    }}
-                  />
-                </Flex>
-              )}
               <Button
                 type="button"
                 size="1"
                 variant="surface"
-                onClick={() => {
-                  setCraftEssencePickerTarget("single");
-                  setCraftEssencePickerOpen(true);
-                }}
-                title="留空跳过礼装识别。选择后会按行运行 verify_support_ce 并叠加搜索框 + 分数。"
+                onClick={() => setSupportSettingsOpen(true)}
+                title="星图分、冠位模式、礼装与 OCR 设置"
               >
-                {selectedSupportCraftEssence
-                  ? selectedSupportCraftEssence.name
-                  : "选择礼装 (可选)"}
+                设置
               </Button>
-              {supportCraftEssenceId !== null && (
-                <Button
-                  type="button"
-                  size="1"
-                  variant="ghost"
-                  color="gray"
-                  onClick={() => {
-                    setSupportCraftEssenceId(null);
-                    setSupportCraftEssenceMlbRequired(true);
-                  }}
-                >
-                  清除礼装
-                </Button>
-              )}
-              <label className="debug-coord-toggle">
+              <label
+                className="debug-coord-toggle"
+                title="默认关闭以保持 OCR 进程热启动；开启后每次识别结束释放 OCR 进程，下次识别需要重新加载模型。"
+              >
                 <Checkbox
-                  checked={supportCraftEssenceMlbRequired}
+                  checked={supportReleaseOcr}
                   onCheckedChange={(checked) =>
-                    setSupportCraftEssenceMlbRequired(checked === true)
+                    setSupportReleaseOcr(checked === true)
                   }
                 />
-                <Text size="1">满破</Text>
+                <Text size="1">识别后释放 OCR</Text>
               </label>
-              {[0, 1, 2].map((index) => {
-                const ce = selectedSupportGrandCraftEssences[index];
-                return (
-                  <Flex key={index} align="center" gap="1">
-                    <Button
-                      type="button"
-                      size="1"
-                      variant="surface"
-                      onClick={() => {
-                        setCraftEssencePickerTarget(index as 0 | 1 | 2);
-                        setCraftEssencePickerOpen(true);
-                      }}
-                      title="冠位战右侧三张礼装按位置匹配；留空的位置不校验。"
-                    >
-                      {ce ? `冠${index + 1}: ${ce.name}` : `冠位礼装 ${index + 1}`}
-                    </Button>
-                    <label className="debug-coord-toggle">
-                      <Checkbox
-                        checked={supportGrandCraftEssenceMlbRequired[index]}
-                        onCheckedChange={(checked) => {
-                          setSupportGrandCraftEssenceMlbRequired((prev) => {
-                            const next = [...prev] as [boolean, boolean, boolean];
-                            next[index] = checked === true;
-                            return next;
-                          });
-                        }}
-                      />
-                      <Text size="1">满破</Text>
-                    </label>
-                  </Flex>
-                );
-              })}
-              <Flex gap="1" align="center">
-                <Text size="1" color="gray">
-                  冠2牵绊
-                </Text>
-                <Select.Root
-                  value={supportGrandBondCeMode}
-                  onValueChange={(value) =>
-                    setSupportGrandBondCeMode(value as SupportGrandBondCeMode)
-                  }
-                >
-                  <Select.Trigger aria-label="Debug 冠位第二礼装牵绊形态" />
-                  <Select.Content>
-                    <Select.Item value="any">任意</Select.Item>
-                    <Select.Item value="bond">原始</Select.Item>
-                    <Select.Item value="bondNp">连接</Select.Item>
-                  </Select.Content>
-                </Select.Root>
-              </Flex>
-              {supportGrandCraftEssenceIds.some((id) => id != null) && (
-                <Button
-                  type="button"
-                  size="1"
-                  variant="ghost"
-                  color="gray"
-                  onClick={() => {
-                    setSupportGrandCraftEssenceIds([null, null, null]);
-                    setSupportGrandCraftEssenceMlbRequired([true, true, true]);
-                    setSupportGrandBondCeMode("any");
-                  }}
-                >
-                  清除冠位礼装
-                </Button>
-              )}
+              <Text size="1" color="gray">
+                {supportSettingsSummary}
+              </Text>
               <Button
                 type="button"
                 size="1"
@@ -1478,75 +2246,6 @@ function DebugPageContent({
             </Flex>
           </DebugSection>
 
-          <DebugSection
-            title="数字识别区域"
-            badge={showDigitRecognitionRegions ? "on" : "off"}
-          >
-            <Flex justify="between" align="center" gap="3" wrap="wrap">
-              <Flex gap="2" align="center" wrap="wrap" className="debug-toolbar">
-                <label className="debug-coord-toggle">
-                  <Checkbox
-                    checked={showDigitRecognitionRegions}
-                    onCheckedChange={(checked) =>
-                      setShowDigitRecognitionRegions(checked === true)
-                    }
-                  />
-                  <Text size="1">标记数字取值位置</Text>
-                </label>
-                <Text size="1" color="gray">
-                  标记当前回合数，以及三个宝具槽的百位、十位和个位。
-                </Text>
-              </Flex>
-              <Button
-                type="button"
-                size="1"
-                disabled={!capture || recognizingDigitRegions}
-                onClick={handleRecognizeDigitRegions}
-              >
-                {recognizingDigitRegions ? "识别中…" : "识别"}
-              </Button>
-            </Flex>
-          </DebugSection>
-
-          <DebugSection
-            title="坐标叠层"
-            badge={
-              showCoordOverlay
-                ? `${visibleCoordGroups.size} / ${coordinates?.groups.length ?? 0}`
-                : "off"
-            }
-          >
-            <Flex gap="2" align="center" wrap="wrap" className="debug-toolbar">
-              <label className="debug-coord-toggle">
-                <Checkbox
-                  checked={showCoordOverlay}
-                  onCheckedChange={(checked) =>
-                    setShowCoordOverlay(checked === true)
-                  }
-                />
-                <Text size="1">坐标叠层</Text>
-              </label>
-              {coordinates?.groups.map((g) => (
-                <label key={g.id} className="debug-coord-toggle">
-                  <Checkbox
-                    disabled={!showCoordOverlay}
-                    checked={visibleCoordGroups.has(g.id)}
-                    onCheckedChange={(checked) => {
-                      setVisibleCoordGroups((prev) => {
-                        const next = new Set(prev);
-                        if (checked === true) next.add(g.id);
-                        else next.delete(g.id);
-                        return next;
-                      });
-                    }}
-                  />
-                  <Text size="1" color={showCoordOverlay ? undefined : "gray"}>
-                    {g.label}
-                  </Text>
-                </label>
-              ))}
-            </Flex>
-          </DebugSection>
 
           <Box className="debug-log-container">
             <Flex justify="between" align="center" style={{ marginBottom: 6 }}>
@@ -1590,8 +2289,50 @@ function DebugPageContent({
           state={canvasState}
           supportMetadata={supportMetadata}
           bondLevelUpResult={bondLevelUpResult}
+          history={history}
+          onClearHistory={clearHistory}
         />
       </Flex>
+      {supportSettingsOpen && (
+        <SupportSettingsDialog
+          open={supportSettingsOpen}
+          project={supportSettingsProject}
+          servant={selectedSupportServant ?? null}
+          portraitSrc={
+            selectedSupportServant
+              ? supportPortraitMap[selectedSupportServant.variantKey] ?? null
+              : null
+          }
+          slotNumber={1}
+          craftEssenceGroups={supportCraftEssenceGroups}
+          onCraftEssenceOpen={(index, grandMode) => {
+            if (grandMode) {
+              setCraftEssencePickerTarget(index as 0 | 1 | 2);
+            } else {
+              setCraftEssencePickerTarget("single");
+            }
+            setCraftEssencePickerOpen(true);
+          }}
+          onOpenChange={setSupportSettingsOpen}
+          onConfirm={handleSupportSettingsConfirm}
+        />
+      )}
+      <TemplateKeyPickerDialog
+        open={templatePickerOpen}
+        onOpenChange={setTemplatePickerOpen}
+        templates={templateThumbnails}
+        selectedKey={rawTemplateInput.trim() || null}
+        onSelect={(key) => {
+          setRawTemplateInput(key);
+          log(`选择模板 key: ${key}`);
+        }}
+      />
+      <TemplatePreviewDialog
+        templateKey={previewTemplateKey}
+        onOpenChange={(open) => {
+          if (!open) setPreviewTemplateKey(null);
+        }}
+      />
       <ServantSelectDialog
         open={servantPickerTarget !== null}
         onOpenChange={(open) => {

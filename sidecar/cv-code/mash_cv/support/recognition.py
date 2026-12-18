@@ -1,4 +1,5 @@
 import hashlib
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -77,7 +78,7 @@ def _support_full_list_ocr(ocr: Any, crop: np.ndarray):
     return ocr(crop)
 
 
-def _find_supports(
+def _find_supports_impl(
     ocr_service: OcrService,
     store: TemplateStore,
     img: np.ndarray,
@@ -94,6 +95,7 @@ def _find_supports(
     support_full_list_ocr_fallback: bool = False,
     _force_full_list_ocr: bool = False,
     match_any_servant: bool = False,
+    collect_timings: bool = False,
 ) -> dict:
     """OCR the support-select list region and return matched support rows.
 
@@ -161,6 +163,7 @@ def _find_supports(
         "grandIconAnchorScores": [],
         **_support_diagnostics_meta(),
     }
+    details_ms = 0.0
     if h == 0 or w == 0:
         return {"supports": [], "diagnostics": diag}
 
@@ -198,6 +201,7 @@ def _find_supports(
         }
 
     used_anchor_row_ocr = False
+    ocr_started = time.monotonic() if collect_timings else 0.0
     if _force_full_list_ocr:
         # Shape/template anchor detection can be unavailable on old resource
         # bundles or unusual layouts. Preserve the proven whole-list detector
@@ -222,6 +226,10 @@ def _find_supports(
             # as a correctness fallback instead of turning those pages into an
             # unconditional miss.
             raw, _ = _support_full_list_ocr(ocr, crop)
+    if collect_timings:
+        diag["timings"] = {
+            "ocrMs": round((time.monotonic() - ocr_started) * 1000.0, 1),
+        }
     if not raw:
         return {"supports": [], "diagnostics": diag}
 
@@ -243,6 +251,8 @@ def _find_supports(
                 excluded_names,
                 require_np_match,
                 _force_full_list_ocr=True,
+                match_any_servant=match_any_servant,
+                collect_timings=collect_timings,
             )
         return result
 
@@ -282,8 +292,11 @@ def _find_supports(
         rows = _rows_from_anchors(confirm_anchors, text_panels, fragments, list_region)
         _support_attach_score_anchors(store, img, rows, confirm_anchors)
         if include_support_details:
-            _support_add_details(ocr_service, store, img, rows, fragments)
-        return {"supports": rows, "diagnostics": diag}
+            details_ms += _support_add_details(
+                ocr_service, store, img, rows, fragments, collect_timings=collect_timings
+            )
+        _support_finish_timings(diag, details_ms, collect_timings)
+        return fallback_to_full_list({"supports": rows, "diagnostics": diag})
 
     # Name-only fallback. We synthesize one row per above-threshold name
     # candidate (expanded horizontally to the full list region) instead
@@ -349,20 +362,97 @@ def _find_supports(
         rows.sort(key=lambda s: s["rowRegion"]["y"])
         _support_attach_score_anchors(store, img, rows, confirm_anchors)
         if include_support_details:
-            _support_add_details(ocr_service, store, img, rows, fragments)
+            details_ms += _support_add_details(
+                ocr_service, store, img, rows, fragments, collect_timings=collect_timings
+            )
+        _support_finish_timings(diag, details_ms, collect_timings)
         return {"supports": rows, "diagnostics": diag}
 
     supports = _pair_candidates(name_cands, np_cands, pair_dy, list_region)
     _support_attach_score_anchors(store, img, supports, confirm_anchors)
     if include_support_details:
-        _support_add_details(ocr_service, store, img, supports, fragments)
+        details_ms += _support_add_details(
+            ocr_service, store, img, supports, fragments, collect_timings=collect_timings
+        )
+    _support_finish_timings(diag, details_ms, collect_timings)
     return fallback_to_full_list({"supports": supports, "diagnostics": diag})
 
 
-def _support_add_details(
-    ocr_service: OcrService, store: TemplateStore, img: np.ndarray, rows: list[dict], fragments: list[dict]
+def _support_finish_timings(
+    diag: dict, details_ms: float, collect_timings: bool
 ) -> None:
+    if not collect_timings:
+        return
+    timings = diag.get("timings") or {}
+    timings["detailsMs"] = round(details_ms, 1)
+    diag["timings"] = timings
+
+
+def _find_supports(
+    ocr_service: OcrService,
+    store: TemplateStore,
+    img: np.ndarray,
+    list_region: dict,
+    expected_name: str,
+    expected_np_names: list[str],
+    name_threshold: float,
+    np_threshold: float,
+    pair_dy: float,
+    include_support_details: bool = False,
+    expected_names: Optional[list[str]] = None,
+    excluded_names: Optional[list[str]] = None,
+    require_np_match: bool = False,
+    support_full_list_ocr_fallback: bool = False,
+    _force_full_list_ocr: bool = False,
+    match_any_servant: bool = False,
+    collect_timings: bool = False,
+) -> dict:
+    """Timing wrapper around the recognition pipeline (debug-only totals)."""
+    started = time.monotonic() if collect_timings else 0.0
+    result = _find_supports_impl(
+        ocr_service,
+        store,
+        img,
+        list_region,
+        expected_name,
+        expected_np_names,
+        name_threshold,
+        np_threshold,
+        pair_dy,
+        include_support_details,
+        expected_names,
+        excluded_names,
+        require_np_match,
+        support_full_list_ocr_fallback,
+        _force_full_list_ocr,
+        match_any_servant,
+        collect_timings,
+    )
+    if collect_timings:
+        diagnostics = result.setdefault("diagnostics", {})
+        timings = diagnostics.get("timings") or {}
+        timings["totalMs"] = round((time.monotonic() - started) * 1000.0, 1)
+        diagnostics["timings"] = timings
+    return result
+
+
+def _support_add_details(
+    ocr_service: OcrService,
+    store: TemplateStore,
+    img: np.ndarray,
+    rows: list[dict],
+    fragments: list[dict],
+    *,
+    collect_timings: bool = False,
+) -> float:
+    """Read the per-row score/skill panel details.
+
+    Returns the accumulated milliseconds so ``_find_supports`` can report the
+    list's per-row cost breakdown when timing collection is enabled.
+    """
+    total_ms = 0.0
     for row in rows:
+        started = time.monotonic() if collect_timings else 0.0
         row_region = row.get("rowRegion") or {}
         score_anchor = row.get("scoreAnchor")
         if score_anchor:
@@ -376,3 +466,8 @@ def _support_add_details(
         row["skillLevels"] = skill_levels
         row["appendSkillLevels"] = append_levels
         row["skillLevelDiagnostics"] = skill_diagnostics
+        if collect_timings:
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            total_ms += elapsed_ms
+            row["elapsedMs"] = round(elapsed_ms, 1)
+    return total_ms

@@ -27,6 +27,7 @@ function renderHome(overrides: Partial<React.ComponentProps<typeof HomePage>> = 
       showSummon
       showEnhancement
       showRankUpQuest
+      showAutoBattle
       onSelectFigure={onSelectFigure}
       onOpenTeam={vi.fn()}
       onOpenSummon={vi.fn()}
@@ -34,6 +35,8 @@ function renderHome(overrides: Partial<React.ComponentProps<typeof HomePage>> = 
       onOpenLotteryDraw={vi.fn()}
       onOpenCraftEssenceEnhancement={vi.fn()}
       onOpenRankUpQuest={vi.fn()}
+      onOpenServantEnhancement={vi.fn()}
+      onOpenAutoBattle={vi.fn()}
       {...overrides}
     />,
   );
@@ -45,19 +48,48 @@ describe("HomePage", () => {
     const onOpenTeam = vi.fn();
     const onOpenCraftEssenceEnhancement = vi.fn();
     const onOpenRankUpQuest = vi.fn();
-    renderHome({ onOpenTeam, onOpenCraftEssenceEnhancement, onOpenRankUpQuest });
+    const onOpenServantEnhancement = vi.fn();
+    const onOpenAutoBattle = vi.fn();
+    renderHome({
+      onOpenTeam,
+      onOpenCraftEssenceEnhancement,
+      onOpenRankUpQuest,
+      onOpenServantEnhancement,
+      onOpenAutoBattle,
+    });
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "强化" }));
     expect(onOpenCraftEssenceEnhancement).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "从者强化" }));
+    expect(onOpenServantEnhancement).toHaveBeenCalledOnce();
     await user.click(screen.getByRole("button", { name: "战斗" }));
     await user.click(screen.getByRole("button", { name: "编队/开始" }));
     expect(onOpenTeam).toHaveBeenCalledOnce();
     await user.click(screen.getByRole("button", { name: "强化任务" }));
     expect(onOpenRankUpQuest).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "自动战斗" }));
+    expect(onOpenAutoBattle).toHaveBeenCalledOnce();
+  });
+
+  it("opens the benchmark page from the top-right test button", async () => {
+    const onOpenBench = vi.fn();
+    renderHome({ onOpenBench });
+    await userEvent.setup().click(screen.getByRole("button", { name: "测试" }));
+    expect(onOpenBench).toHaveBeenCalledOnce();
+  });
+
+  it("hides the test entry when the feature toggle is off", () => {
+    renderHome();
+    expect(screen.queryByRole("button", { name: "测试" })).not.toBeInTheDocument();
   });
 
   it("keeps disabled feature entries hidden in both menus", async () => {
-    renderHome({ showSummon: false, showEnhancement: false, showRankUpQuest: false });
+    renderHome({
+      showSummon: false,
+      showEnhancement: false,
+      showRankUpQuest: false,
+      showAutoBattle: false,
+    });
     expect(screen.queryByRole("button", { name: "强化" })).not.toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "工具" }));
@@ -67,6 +99,7 @@ describe("HomePage", () => {
     await user.click(screen.getByRole("button", { name: "战斗" }));
     expect(screen.getByRole("button", { name: "编队/开始" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "强化任务" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "自动战斗" })).not.toBeInTheDocument();
   });
 
   it("shows the tools description and routes its three entries in order", async () => {

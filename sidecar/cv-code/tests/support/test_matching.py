@@ -130,6 +130,7 @@ def test_support_np_levels_from_jp_screenshot_with_misread_lv(cv_session, size):
         ("Ｌｖ．９２／９２", 92),
         ("L. 90/90", 90),
         ("等级120/120", 120),
+        ("级100/100", 100),
         ("Lv.120/120", 120),
         ("尊级120/120", 120),
         ("级120/120", 120),
@@ -174,6 +175,87 @@ def test_support_detail_extracts_servant_level_above_portrait(cv_session):
         )
         == 92
     )
+
+
+def test_support_servant_level_prefers_recognition_only_crop(cv_session, monkeypatch):
+    from mash_cv.support.levels import _support_extract_servant_level
+
+    class FakeOcr:
+        def __init__(self):
+            self.full_calls = 0
+
+        def __call__(self, _crop):
+            self.full_calls += 1
+            return [], None
+
+        def text_recognizer(self, crops):
+            assert len(crops) == 1
+            return [("Lv.120/120", 0.99)], None
+
+    ocr = FakeOcr()
+    monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: ocr)
+    image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+
+    level = _support_extract_servant_level(cv_session.ocr_service, image, {"x": 0.177, "y": 0.5})
+
+    assert level == 120
+    assert ocr.full_calls == 0
+
+
+def test_support_servant_level_falls_back_to_full_ocr_when_crop_misses(cv_session, monkeypatch):
+    from mash_cv.support.levels import _support_extract_servant_level
+
+    class FakeOcr:
+        def __init__(self):
+            self.full_calls = 0
+
+        def __call__(self, _crop):
+            self.full_calls += 1
+            return [([[0, 0], [1, 0], [1, 1], [0, 1]], "等级92/92", 0.97)], None
+
+        def text_recognizer(self, _crops):
+            return [("", 0.0)], None
+
+    ocr = FakeOcr()
+    monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: ocr)
+    image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+
+    # A recogniser result that cannot be parsed forces the full detector path.
+    level = _support_extract_servant_level(cv_session.ocr_service, image, {"x": 0.177, "y": 0.5})
+
+    assert level == 92
+    assert ocr.full_calls == 1
+
+
+def test_support_anchor_rows_skip_crops_clipped_by_the_screen_edge(cv_session):
+    class FakeOcr:
+        def __init__(self):
+            self.crops = []
+
+        def text_recognizer(self, crops):
+            self.crops = list(crops)
+            return [("名前", 0.99) for _ in crops], None
+
+    ocr = FakeOcr()
+    image = np.zeros((1000, 1000, 3), dtype=np.uint8)
+    anchors = [
+        {"x": 0.85, "y": 0.20, "w": 0.07, "h": 0.06},
+        {"x": 0.85, "y": 0.98, "w": 0.07, "h": 0.06},
+    ]
+
+    fragments = cv_row_text._support_recognize_anchor_rows(
+        image,
+        ocr,
+        anchors,
+        [(0.281, cv_row_text.SUPPORT_TEXT_X), None],
+        crop_origin=(0, 0),
+        list_bottom=1000,
+    )
+
+    # Row 1 contributes the name + NP strips; row 2 is clipped by the bottom
+    # edge and must be dropped instead of being stretched by the recogniser.
+    assert len(ocr.crops) == 2
+    assert fragments and all(fragment[1] == "名前" for fragment in fragments)
 
 
 @pytest.mark.parametrize("size", [(2560, 1440), (1920, 1080)])
@@ -242,6 +324,48 @@ def test_support_skill_details_distinguish_owned_and_append_panels(cv_session, m
     assert append_levels == [10, 10, 9, None, None]
 
 
+def test_find_supports_reports_phase_timings_when_requested(cv_session, monkeypatch):
+    img = np.zeros((1000, 1000, 3), dtype=np.uint8)
+    box_name = [[100, 100], [240, 100], [240, 130], [100, 130]]
+    box_np = [[120, 185], [340, 185], [340, 215], [120, 215]]
+
+    def fake_ocr(_crop):
+        return (
+            [
+                (box_name, "伟大的石像神", 0.98),
+                (box_np, "肉弹啊明天再开始努力吧", 0.97),
+            ],
+            None,
+        )
+
+    monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: fake_ocr)
+    monkeypatch.setattr(cv_recognition, "_support_find_confirm_button_anchors", lambda _store, _img: [])
+    monkeypatch.setattr(
+        cv_recognition,
+        "_support_grand_badge_scores_per_anchor",
+        lambda _store, _img, _anchors: None,
+    )
+
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service,
+        cv_session.store,
+        img,
+        {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
+        "吉娜可·加里吉利",
+        ["肉弹啊，明天再开始努力吧"],
+        0.7,
+        0.7,
+        0.2,
+        expected_names=["吉娜可·加里吉利", "伟大的石像神"],
+        collect_timings=True,
+    )
+
+    timings = result["diagnostics"]["timings"]
+    assert timings["ocrMs"] >= 0
+    assert timings["totalMs"] >= 0
+    assert "detailsMs" in timings
+
+
 def test_find_supports_matches_overwrite_name_alias_with_np_pair(cv_session, monkeypatch):
 
     img = np.zeros((1000, 1000, 3), dtype=np.uint8)
@@ -292,9 +416,10 @@ def test_find_supports_uses_anchor_row_recognition_without_full_detector(cv_sess
             raise AssertionError("whole-list text detector should not run")
 
         def text_recognizer(self, crops):
-            assert len(crops) == 3
+            assert len(crops) == 2
+            assert crops[0].shape == (48, 343, 3)
+            assert crops[1].shape == (50, 368, 3)
             return [
-                ("Lv.100/100", 0.99),
                 ("阿尔托莉雅·Caster", 0.98),
                 ("为你纺织的时光之轮等级5", 0.97),
             ], None
@@ -325,7 +450,7 @@ def test_find_supports_uses_anchor_row_recognition_without_full_detector(cv_sess
 
     assert len(result["supports"]) == 1
     assert result["supports"][0]["npText"].endswith("等级5")
-    assert result["diagnostics"]["fragmentCount"] == 3
+    assert result["diagnostics"]["fragmentCount"] == 2
 
 
 @pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440)])
