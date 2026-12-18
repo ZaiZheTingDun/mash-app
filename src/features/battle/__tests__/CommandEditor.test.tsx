@@ -5,6 +5,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { renderWithTheme } from "../../../test/renderWithTheme";
+import { CatalogRevision } from "../../catalogRevision";
 import { CommandEditor as ActualCommandEditor } from "../CommandEditor";
 import type { AdvancedBattleScene, BattleScene, PreparationAction } from "../../../types/command";
 import type { MysticCode } from "../../../types/mysticCode";
@@ -1793,6 +1794,75 @@ describe("CommandEditor pagination", () => {
     await user.click(screen.getByRole("button", { name: "添加技能指令" }));
 
     expect(screen.getAllByRole("button", { name: "丁" }).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    { advancedMode: false, step: "selection", nextRevision: "CN/1" },
+    { advancedMode: true, step: "target", nextRevision: "JP/2" },
+  ])("returns to the same servant when the catalog changes during $step", async ({ advancedMode, step, nextRevision }) => {
+    const user = userEvent.setup();
+    const servant = { ...makeServant(248, "马嘶"), variantKey: "248:1" };
+    const scene = makeScene("normal", "skill_3");
+    const actions = scene.turns[0].preparationActions;
+    const save = advancedMode ? "save_advanced_battle_scenes" : "save_battle_scenes";
+    let saved: PreparationAction[] | undefined;
+    let revision = "JP/1";
+    mockInvoke(async (command, args) => {
+      if (command === "load_battle_scenes") return [scene];
+      if (command === "load_advanced_battle_scenes") return [{ id: "advanced", turns: [{ id: "turn", actions }], rules: [] }];
+      if (command === save) {
+        const turn = (args.scenes as (BattleScene | AdvancedBattleScene)[])[0].turns![0];
+        saved = "actions" in turn ? turn.actions : turn.preparationActions;
+        return null;
+      }
+      if (command === "get_skill_icon_paths") return [revision === "JP/1" ? "原技能" : "新技能", "二技能", "三技能"]
+        .map(name => ({ path: null, name }));
+      if (revision !== "JP/1") return [];
+      if (command === "get_servant_skill_selection" && step === "selection") return [{
+        servantCollectionNo: 248, skillId: 604550, skillNum: 1, selectionType: "SelectAddInfo",
+        supplementaryTypes: [], options: [{ index: 0, label: "無敵" }, { index: 1, label: "ガッツ" }],
+      }];
+      if (command === "get_servant_skill_targeting" && step === "target") return [
+        { skillNum: 1, targetingMode: "needsTarget", funcTargetTypes: ["ptOne"] },
+      ];
+      return [];
+    });
+    const editor = () => (
+      <CatalogRevision.Provider value={revision}>
+        <CommandEditor projectId="switch-skills" advancedMode={advancedMode} partyLineup={[servant]} />
+      </CatalogRevision.Provider>
+    );
+    const view = renderWithTheme(editor());
+    if (advancedMode) await selectPreparation();
+    await user.click(await screen.findByRole("button", { name: "添加技能指令" }));
+    await user.click(screen.getByRole("button", { name: "马嘶" }));
+    await user.click(await screen.findByRole("button", { name: "原技能" }));
+    expect(screen.getByText(step === "selection" ? "無敵" : "选择目标")).toBeInTheDocument();
+
+    revision = nextRevision;
+    view.rerender(editor());
+    expect(screen.queryByText(step === "selection" ? "無敵" : "选择目标")).not.toBeInTheDocument();
+    expect(invoke).not.toHaveBeenCalledWith("mutate_command_editor", expect.anything());
+    await user.click(await screen.findByRole("button", { name: "新技能" }));
+    await waitFor(() => expect(saved).toEqual([
+      actions[0],
+      expect.objectContaining({ servantId: 248, skill: "skill_1", skillSelection: null, target: null }),
+    ]));
+  });
+
+  it("keeps an unrelated enemy target draft open across server changes", async () => {
+    const user = userEvent.setup();
+    mockInvoke(async () => []);
+    const editor = (revision: string) => (
+      <CatalogRevision.Provider value={revision}>
+        <CommandEditor projectId="switch-target" partyLineup={[]} />
+      </CatalogRevision.Provider>
+    );
+    const view = renderWithTheme(editor("CN/1"));
+    await user.click(await screen.findByRole("button", { name: "选择敌方目标" }));
+    view.rerender(editor("TW/1"));
+    await user.click(screen.getByRole("button", { name: "敌人 2" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("mutate_command_editor", expect.anything()));
   });
 
   it("saves advanced startup servant skills with skill selections", async () => {
