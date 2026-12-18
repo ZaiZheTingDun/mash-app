@@ -50,7 +50,7 @@ import { useServantSkillIcons, type SkillIcons } from "../team/useServantSkillIc
 import { CommandSpellOptionButtons } from "../../components/common/CommandSpellOptionButtons";
 import { SkillOptionButtons } from "../../components/common/SkillOptionButtons";
 import { EnemyTargetButtons, EnemyTargetSelector } from "../battle/EnemyTargetSelector";
-import { preparationDraftTitle, servantSlotIndex, skillSlotIndex } from "../battle/battleSceneModel";
+import { lastPreparationTarget, preparationDraftTitle, servantSlotIndex, skillSlotIndex } from "../battle/battleSceneModel";
 import { useServantSkillTargeting } from "../battle/useServantSkillTargeting";
 import { useServantSkillSelections } from "../battle/useServantSkillSelections";
 import type {
@@ -887,6 +887,7 @@ function AdvancedStrategyEditor({
       {step === "enemy" && <EnemyTargetSelector
         className="advanced-strategy-section"
         value={scene.enemyTarget}
+        preparationTarget={lastPreparationTarget(startupActions)}
         onChange={(enemyTarget) => onChange({ ...scene, enemyTarget })}
       />}
 

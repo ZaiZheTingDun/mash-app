@@ -52,6 +52,7 @@ const snapshots: Record<string, Snapshot> = {
   "dialog-actions--emulator": dialog,
   "project-bar--create": dialog,
   "project-bar--chaldea": dialog,
+  "project-bar--chaldea-grand": dialog,
   "project-bar--delete": { ...dialog, target: page => page.getByRole("alertdialog") },
   "project-bar--delete-long": { views: [narrow], target: page => page.getByRole("alertdialog") },
   "project-bar--manage": dialog,

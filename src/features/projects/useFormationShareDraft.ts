@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormationSharePreview } from "../../types/formationShare";
+import type { GrandClass } from "../../types/project";
 import { formationShareApi } from "./formationShareApi";
 
 function discard(token: string | null) {
@@ -65,14 +66,14 @@ export function useFormationShareDraft(onPreview: (preview: FormationSharePrevie
     discard(token.current);
   }, []);
 
-  const importProject = async (name: string, groupId: string | null) => {
+  const importProject = async (name: string, groupId: string | null, grandClass?: GrandClass) => {
     if (!preview || preview.token !== token.current || !name.trim() || importing.current || busy !== null) return null;
     importing.current = true;
     setBusy("import");
     setError(null);
     try {
       const project = await formationShareApi.import(preview.token, name, groupId,
-        preview.chaldea ? (lineupOnly ? [] : newWaves) : undefined);
+        preview.chaldea ? { newWaves: lineupOnly ? [] : grandClass ? undefined : newWaves, grandClass } : undefined);
       token.current = null;
       return project;
     } catch (error) {

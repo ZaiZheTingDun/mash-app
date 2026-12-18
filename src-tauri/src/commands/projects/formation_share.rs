@@ -290,6 +290,7 @@ pub(crate) async fn import_formation_share(
     name: String,
     group_id: Option<String>,
     new_waves: Option<Vec<bool>>,
+    grand_class: Option<GrandClass>,
 ) -> Result<Project, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<FormationSharePreviews>();
@@ -302,6 +303,7 @@ pub(crate) async fn import_formation_share(
             name,
             group_id.as_deref(),
             new_waves.as_deref(),
+            grand_class,
         )
     })
     .await
@@ -315,6 +317,7 @@ fn import_preview_from_root(
     name: String,
     group_id: Option<&str>,
     new_waves: Option<&[bool]>,
+    grand_class: Option<GrandClass>,
 ) -> Result<Project, String> {
     let preview = pending.get(token).ok_or("编队预览已失效，请重新读取编队")?;
     if preview.expires_at <= Instant::now() {
@@ -322,8 +325,13 @@ fn import_preview_from_root(
         return Err("编队预览已过期，请重新预览".into());
     }
     let mut entry = preview.entry.clone();
-    if let (true, Some(waves)) = (preview.from_chaldea, new_waves) {
-        chaldea::arrange(&mut entry.battle_scenes, waves)?;
+    if preview.from_chaldea {
+        if let Some(waves) = new_waves {
+            chaldea::arrange(&mut entry.battle_scenes, waves)?;
+        }
+        if let Some(class) = grand_class {
+            chaldea::apply_grand_mode(&mut entry, class);
+        }
     }
     entry.project.name = name;
     let result = super::import_commit::commit_config_import(root, vec![entry], group_id)?;

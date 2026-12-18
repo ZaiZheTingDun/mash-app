@@ -280,6 +280,14 @@ describe("formation share", () => {
 });
 
 describe("Chaldea 编队导入", () => {
+  const grandClassDefinitions = [
+    { id: "saber", label: "剑阶冠位", servantClass: "Saber", roles: [], cardPriorityEnabled: true, autoOrderChangeRoles: [], validationMessage: "" },
+    ...["火", "地"].map((label, i) => ({
+      id: i ? "extra1Earth" : "extra1Fire", label, servantClass: "Extra1", roles: [],
+      selectionGroup: "extra1", selectionGroupLabel: "额外职阶 Ⅰ 冠位", selectionOptionLabel: label,
+      cardPriorityEnabled: false, autoOrderChangeRoles: [], validationMessage: "",
+    })),
+  ];
   function setupChaldea() {
     vi.mocked(invoke).mockImplementation(async (command, args) => {
       if (command === "import_formation_share") return project;
@@ -299,7 +307,7 @@ describe("Chaldea 编队导入", () => {
   it("previews a numeric id, lets the user merge turns and commits only the preview token and options", async () => {
     const user = userEvent.setup();
     setupChaldea();
-    renderProjectBar();
+    renderProjectBar({ grandClassDefinitions });
     await selectAction(user, "新建队伍");
     fireEvent.change(screen.getByRole("textbox", { name: "导入编队" }), { target: { value: "77881" } });
     expect(await screen.findByText("Chaldea #77881", {}, { timeout: 3000 })).toBeVisible();
@@ -307,9 +315,54 @@ describe("Chaldea 编队导入", () => {
     await user.click(screen.getByText(/核对指令与分面/));
     await user.click(screen.getByRole("checkbox", { name: "第 2 回合进入下一面" }));
     expect(screen.getByText(/共 2 面/)).toBeVisible();
+    await user.click(screen.getByRole("combobox", { name: "队伍模式" }));
+    await user.click(await screen.findByRole("option", { name: "戴冠战模式" }));
+    expect(screen.getByText("核对指令")).toBeVisible();
+    expect(screen.getByText("第 3 回合")).toBeVisible();
+    expect(screen.queryByText(/进入下一面/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "队伍模式" }));
+    await user.click(await screen.findByRole("option", { name: "普通模式" }));
+    expect(screen.getByRole("checkbox", { name: "第 2 回合进入下一面" })).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: "新建" }));
     expect(invoke).toHaveBeenCalledWith("import_formation_share", {
       previewToken: "team-3", name: preview.targetName, groupId: "weekly", newWaves: [true, false, true],
+    });
+  });
+
+  it("keeps the chosen mode across preview and saves the selected Grand class variant", async () => {
+    const user = userEvent.setup();
+    setupChaldea();
+    renderProjectBar({ grandClassDefinitions });
+    await selectAction(user, "新建队伍");
+    await user.click(screen.getByRole("combobox", { name: "队伍模式" }));
+    await user.click(await screen.findByRole("option", { name: "戴冠战模式" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "导入编队" }), { target: { value: "77881" } });
+    await screen.findByText("Chaldea #77881", {}, { timeout: 3000 });
+    expect(screen.getByRole("combobox", { name: "队伍模式" })).toHaveTextContent("戴冠战模式");
+    await user.click(screen.getByRole("combobox", { name: "冠位职阶" }));
+    await user.click(await screen.findByRole("option", { name: "额外职阶 Ⅰ 冠位" }));
+    await user.click(screen.getByRole("combobox", { name: "副本属性" }));
+    await user.click(await screen.findByRole("option", { name: "地" }));
+    await user.click(screen.getByRole("button", { name: "新建" }));
+    expect(invoke).toHaveBeenCalledWith("import_formation_share", {
+      previewToken: "team-3", name: preview.targetName, groupId: "weekly",
+      grandClass: "extra1Earth",
+    });
+  });
+
+  it("keeps the original mode of a native code even after choosing Grand mode", async () => {
+    const user = userEvent.setup();
+    setupInvoke();
+    renderProjectBar({ grandClassDefinitions });
+    await selectAction(user, "新建队伍");
+    await user.click(screen.getByRole("combobox", { name: "队伍模式" }));
+    await user.click(await screen.findByRole("option", { name: "戴冠战模式" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "导入编队" }), { target: { value: "CODE" } });
+    await screen.findByRole("list", { name: "编队成员" });
+    expect(screen.queryByRole("combobox", { name: "队伍模式" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "新建" }));
+    expect(invoke).toHaveBeenCalledWith("import_formation_share", {
+      previewToken: preview.token, name: preview.targetName, groupId: "weekly",
     });
   });
 

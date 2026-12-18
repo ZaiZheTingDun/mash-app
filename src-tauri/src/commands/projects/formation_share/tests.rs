@@ -66,6 +66,7 @@ fn share_code_import_preserves_owned_grand_settings_from_the_saved_project() {
             "导入冠位队伍".into(),
             None,
             None,
+            None,
         )
         .unwrap();
         let saved = read_projects_from_path(&projects_path).unwrap();
@@ -311,9 +312,16 @@ fn preview_token_is_consumed_only_after_success_and_cannot_import_twice() {
             entry: fixture(),
         },
     )]);
-    assert!(
-        import_preview_from_root(dir.path(), &mut pending, "token", "".into(), None, None).is_err()
-    );
+    assert!(import_preview_from_root(
+        dir.path(),
+        &mut pending,
+        "token",
+        "".into(),
+        None,
+        None,
+        None,
+    )
+    .is_err());
     assert!(pending.contains_key("token"));
     let project = import_preview_from_root(
         dir.path(),
@@ -322,13 +330,20 @@ fn preview_token_is_consumed_only_after_success_and_cannot_import_twice() {
         "导入队伍".into(),
         None,
         None,
+        None,
     )
     .unwrap();
     assert!(!pending.contains_key("token"));
-    assert!(
-        import_preview_from_root(dir.path(), &mut pending, "token", "重复".into(), None, None)
-            .is_err()
-    );
+    assert!(import_preview_from_root(
+        dir.path(),
+        &mut pending,
+        "token",
+        "重复".into(),
+        None,
+        None,
+        None,
+    )
+    .is_err());
     let projects = read_projects_from_path(&dir.path().join("projects.json")).unwrap();
     assert_eq!(projects.len(), 1);
     assert_eq!(projects[0].id, project.id);
@@ -345,11 +360,17 @@ fn expired_preview_does_not_write_any_project() {
             entry: fixture(),
         },
     )]);
-    assert!(
-        import_preview_from_root(dir.path(), &mut pending, "token", "过期".into(), None, None)
-            .unwrap_err()
-            .contains("过期")
-    );
+    assert!(import_preview_from_root(
+        dir.path(),
+        &mut pending,
+        "token",
+        "过期".into(),
+        None,
+        None,
+        None,
+    )
+    .unwrap_err()
+    .contains("过期"));
     assert!(!dir.path().join("projects.json").exists());
 }
 
@@ -512,7 +533,8 @@ fn chaldea_preview_roundtrips_through_disk_and_native_share_after_regrouping() {
         "token",
         "队伍".into(),
         None,
-        Some(&[true])
+        Some(&[true]),
+        None,
     )
     .is_err());
     let saved = import_preview_from_root(
@@ -522,6 +544,7 @@ fn chaldea_preview_roundtrips_through_disk_and_native_share_after_regrouping() {
         "队伍".into(),
         None,
         Some(&[true, false]),
+        None,
     )
     .unwrap();
     let snapshot = snapshot_from_root(root.path(), &saved.id).unwrap();
@@ -543,4 +566,100 @@ fn chaldea_preview_roundtrips_through_disk_and_native_share_after_regrouping() {
     assert_eq!(turn.attack_priority[0].servant_id, Some(50));
     assert!(!entry.project.repeat_mission);
     assert!(entry.project.ap_recovery_items.is_empty());
+}
+
+#[test]
+fn chaldea_grand_import_preserves_swaps_card_owners_and_grouped_turns() {
+    let root = tempfile::tempdir().unwrap();
+    let mut pending = HashMap::from([(
+        "grand".to_string(),
+        PendingPreview {
+            from_chaldea: true,
+            expires_at: Instant::now() + PREVIEW_LIFETIME,
+            entry: chaldea::tests::converted_fixture(),
+        },
+    )]);
+    let saved = import_preview_from_root(
+        root.path(),
+        &mut pending,
+        "grand",
+        "戴冠战".into(),
+        None,
+        None,
+        Some(GrandClass::Saber),
+    )
+    .unwrap();
+    assert!(saved.advanced_mode);
+    assert_eq!(saved.grand_class, GrandClass::Saber);
+    assert_eq!(saved.grand_servants.len(), 1);
+    assert!(saved.grand_servants[0].is_support);
+    assert_eq!(saved.grand_servants[0].role.as_deref(), Some("main"));
+    let snapshot = read_desktop_snapshot_from_root(root.path(), &saved.id).unwrap();
+    assert!(snapshot.battle_scenes.is_empty());
+    let entry = decode_entry(&code_from_entry(&snapshot).unwrap()).unwrap();
+    assert!(entry.project.advanced_mode);
+    assert_eq!(entry.advanced_battle_scenes.len(), 1);
+    let scene = &entry.advanced_battle_scenes[0];
+    assert_eq!(scene.turns.len(), 2);
+    assert_eq!(scene.grand_auto_order_change, Some(false));
+    let turn = &scene.turns[0];
+    assert!(matches!(
+        turn.actions[1],
+        Action::Equipment {
+            order_change: Some(_),
+            ..
+        }
+    ));
+    let slots = &turn.grand_card_strategy.as_ref().unwrap().custom_rules[0].slots;
+    assert_eq!(slots.len(), 3);
+    assert_eq!(slots[0].kind, "np");
+    assert_eq!(
+        slots[0].member_id.as_ref(),
+        Some(&entry.project.slots[3].id)
+    );
+    assert_eq!(slots[0].servant_id, Some(50));
+    assert_eq!(slots[1].kind, "command");
+    assert_eq!(slots[1].color, "buster");
+    assert_eq!(slots[2].kind, "any");
+    assert!(slots[2].member_id.is_none());
+    let second = scene.turns[1].grand_card_strategy.as_ref().unwrap();
+    let np = &second.custom_rules[0].slots[0];
+    assert_eq!(np.kind, "np");
+    assert_eq!(np.member_id.as_ref(), Some(&entry.project.slots[0].id));
+}
+
+#[test]
+fn grand_import_respects_lineup_only_and_does_not_override_native_shares() {
+    for from_chaldea in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let mut pending = HashMap::from([(
+            "preview".to_string(),
+            PendingPreview {
+                from_chaldea,
+                expires_at: Instant::now() + PREVIEW_LIFETIME,
+                entry: chaldea::tests::converted_fixture(),
+            },
+        )]);
+        let saved = import_preview_from_root(
+            root.path(),
+            &mut pending,
+            "preview",
+            "队伍".into(),
+            None,
+            Some(&[]),
+            Some(GrandClass::Extra1Earth),
+        )
+        .unwrap();
+        let snapshot = snapshot_from_root(root.path(), &saved.id).unwrap();
+        assert_eq!(saved.advanced_mode, from_chaldea);
+        if from_chaldea {
+            assert_eq!(saved.grand_class, GrandClass::Extra1Earth);
+            assert!(snapshot.battle_scenes.is_empty());
+            assert!(snapshot.advanced_battle_scenes.is_empty());
+            assert_eq!(saved.support_servant_id, Some(2));
+        } else {
+            assert_eq!(saved.grand_class, GrandClass::Saber);
+            assert_eq!(snapshot.battle_scenes.len(), 2);
+        }
+    }
 }

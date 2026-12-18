@@ -8,6 +8,7 @@ import type { FormationShareMember, FormationSharePreview } from "../../types/fo
 import type { useFormationShareDraft } from "./useFormationShareDraft";
 
 interface Props {
+  grandMode: boolean;
   chaldeaDraft: ReturnType<typeof useFormationShareDraft>["chaldeaDraft"];
   text: string;
   preview: FormationSharePreview | null;
@@ -39,7 +40,7 @@ function MemberAvatar({ member }: { member: FormationShareMember }) {
   </Tooltip>;
 }
 
-export function FormationShareInput({ text, preview, busy, error, onChange, onRetry, chaldeaDraft }: Props) {
+export function FormationShareInput({ text, preview, busy, error, onChange, onRetry, chaldeaDraft, grandMode }: Props) {
   return <Flex direction="column" gap="3">
     <label>
       <Text as="div" size="2" mb="2" weight="medium">导入编队（可选）</Text>
@@ -63,18 +64,20 @@ export function FormationShareInput({ text, preview, busy, error, onChange, onRe
     {preview && <div role="list" aria-label="编队成员" className="formation-share-members">
       {preview.members.map((member) => <MemberAvatar key={`${member.position}:${member.servantId}:${member.servantVariantKey}:${member.faceId}`} member={member} />)}
     </div>}
-    {preview?.chaldea && <ChaldeaDetails preview={preview} draft={chaldeaDraft} disabled={busy === "import"} />}
+    {preview?.chaldea && <ChaldeaDetails preview={preview} draft={chaldeaDraft} grandMode={grandMode} disabled={busy === "import"} />}
   </Flex>;
 }
 
-function ChaldeaDetails({ preview, draft, disabled }: {
+function ChaldeaDetails({ preview, draft, grandMode, disabled }: {
   preview: FormationSharePreview;
   draft: Props["chaldeaDraft"];
+  grandMode: boolean;
   disabled: boolean;
 }) {
   const info = preview.chaldea;
   if (!info) return null;
   const { turns, warnings, supportSlot, supportChoices } = info;
+  const showWaves = !grandMode && turns.length > 1;
   const { newWaves, setNewWaves, lineupOnly, setLineupOnly, changeSupport } = draft;
   return <Flex direction="column" gap="2">
     <Flex align="center" gap="2" wrap="wrap">
@@ -105,13 +108,13 @@ function ChaldeaDetails({ preview, draft, disabled }: {
         </Flex>
       </Text>
       {!lineupOnly && <details className="chaldea-turns">
-        <summary>核对指令{turns.length > 1 && `与分面（共 ${newWaves.filter(Boolean).length} 面）`}</summary>
+        <summary>核对指令{showWaves && `与分面（共 ${newWaves.filter(Boolean).length} 面）`}</summary>
         <Flex direction="column" gap="2" mt="2">
-          {turns.length > 1 && <Text size="1" color="gray">模拟记录未标明分面。默认每回合进入下一面，补刀回合请取消勾选。</Text>}
+          {showWaves && <Text size="1" color="gray">模拟记录未标明分面。默认每回合进入下一面，补刀回合请取消勾选。</Text>}
           {turns.map((turn, i) => <Box key={i}>
             <Flex align="center" justify="between" gap="1" wrap="wrap">
               <Text size="2" weight="medium">第 {i + 1} 回合</Text>
-              {i > 0 && <Text as="label" size="2">
+              {showWaves && i > 0 && <Text as="label" size="2">
                 <Checkbox aria-label={`第 ${i + 1} 回合进入下一面`} disabled={disabled} checked={newWaves[i]}
                   onCheckedChange={value => setNewWaves(old => old.map((start, j) => i === j ? value === true : start))} /> 进入下一面
               </Text>}

@@ -131,6 +131,7 @@ export function ProjectBar({
   const shareDraft = useFormationShareDraft(onSharePreview);
   const { updateText: updateShareText } = shareDraft;
   const hasShareCode = Boolean(shareDraft.text.trim());
+  const canChooseMode = !hasShareCode || Boolean(shareDraft.preview?.chaldea);
   const submitting = duplicating || shareDraft.busy === "import";
 
   const activeProject =
@@ -205,7 +206,9 @@ export function ProjectBar({
       if (!nameDialogMode || !trimmedDraftName || submitting) return;
       if (nameDialogMode === "create" && hasShareCode) {
         if (!onFormationImported) return;
-        const project = await shareDraft.importProject(trimmedDraftName, draftGroupId);
+        const project = await shareDraft.importProject(
+          trimmedDraftName, draftGroupId, draftAdvancedMode ? draftGrandClass : undefined,
+        );
         if (!project) return;
         onFormationImported(project);
       } else if (nameDialogMode === "create") {
@@ -440,12 +443,13 @@ export function ProjectBar({
                           ))}
                         </MashSelect>
                       </Box>
-                      {!hasShareCode && (
+                      {canChooseMode && (
                         <Box>
                           <Text as="div" size="2" mb="2" weight="medium">
                             队伍模式
                           </Text>
                           <MashSelect label="队伍模式"
+                            disabled={submitting}
                             value={draftAdvancedMode ? "grand" : "normal"}
                             onValueChange={(value) => setDraftAdvancedMode(value === "grand")}
                           >
@@ -455,13 +459,14 @@ export function ProjectBar({
                         </Box>
                       )}
                     </div>
-                    {!hasShareCode && draftAdvancedMode && (
+                    {canChooseMode && draftAdvancedMode && (
                       <Box>
                         <Text as="div" size="2" mb="2" weight="medium">
                           冠位职阶
                         </Text>
                         <div className="project-fields">
                           <MashSelect label="冠位职阶"
+                            disabled={submitting}
                             value={draftGrandSelection}
                             onValueChange={(value) => {
                               const direct = grandClassDefinitions.find(
@@ -481,6 +486,7 @@ export function ProjectBar({
                           </MashSelect>
                           {grandClassVariantOptions.length > 0 && (
                             <MashSelect label="副本属性"
+                              disabled={submitting}
                               key={draftGrandDefinition?.selectionGroup}
                               value={draftGrandClass}
                               onValueChange={(value) => setDraftGrandClass(value as GrandClass)}
@@ -493,9 +499,15 @@ export function ProjectBar({
                             </MashSelect>
                           )}
                         </div>
+                        {shareDraft.preview?.chaldea && (
+                          <Text as="div" size="1" color="gray" mt="2">
+                            按站位分配已标记的冠位从者。导入后请在指令设置中核对冠位分工。
+                          </Text>
+                        )}
                       </Box>
                     )}
                     {onFormationImported && <FormationShareInput
+                      grandMode={draftAdvancedMode}
                       chaldeaDraft={shareDraft.chaldeaDraft}
                       text={shareDraft.text}
                       preview={shareDraft.preview}

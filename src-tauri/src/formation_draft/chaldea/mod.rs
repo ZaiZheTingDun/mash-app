@@ -3,8 +3,10 @@ use super::*;
 use crate::Server;
 use serde_json::Value;
 
+mod grand;
 mod replay;
 mod source;
+pub(crate) use grand::apply_grand_mode;
 pub(crate) use source::Cache;
 
 #[derive(Deserialize)]
