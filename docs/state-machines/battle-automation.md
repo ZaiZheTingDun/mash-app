@@ -23,7 +23,7 @@
 | `BattleResultContinue` | 重复关卡时返回助战选择，并重置战斗上下文 |
 | `APRecovery` | 按配置恢复 AP，再交回页面路由 |
 
-`TeamConfirm` / `TeamChange` 同时检测队伍栏和右下按钮以区分页面。国服「概念礼装选择」标题优先于背景的队伍页面，停止后重启也进入弹窗恢复流程。助战页使用独立页面锚点。`BattleAction` 仅指攻击按钮已可用的处理阶段，不是独立画面。
+`TeamConfirm` / `TeamChange` 共用队伍栏标记 `party_marker`，分别要求右下角的 `mission_start`、`confirm` 同时命中。检测和点击使用合并后的各服按钮配置。国服「概念礼装选择」标题优先于背景的队伍页面，停止后重启也进入弹窗恢复流程。助战页使用独立页面锚点。`BattleAction` 仅指攻击按钮已可用的处理阶段，不是独立画面。
 
 ## 内部状态
 

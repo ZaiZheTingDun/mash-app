@@ -44,21 +44,18 @@ Example of a merged screen configuration:
     "TeamConfirm": {
       "detect": {
         "requiredTemplates": [
-          {
-            "template": "shared/screen_team_party",
-            "region": { "x": 0.169, "y": 0.15, "w": 0.023, "h": 0.037 },
-            "threshold": 0.75
-          },
-          {
-            "template": "screen_team_confirm/button_mission_start",
-            "region": { "x": 0.818, "y": 0.851, "w": 0.187, "h": 0.161 },
-            "threshold": 0.8
-          }
+          { "element": "party_marker" },
+          { "element": "mission_start" }
         ]
       },
       "variants": {
         "main": {
           "elements": {
+            "party_marker": {
+              "template": "shared/screen_team_party",
+              "region": { "x": 0.169, "y": 0.15, "w": 0.023, "h": 0.037 },
+              "threshold": 0.75
+            },
             "mission_start": {
               "template": "screen_team_confirm/button_mission_start",
               "region": { "x": 0.818, "y": 0.851, "w": 0.187, "h": 0.161 },
@@ -71,6 +68,8 @@ Example of a merged screen configuration:
   }
 }
 ```
+
+Each `requiredTemplates` entry can reference a template element in `variants.main.elements` after merging. Missing references fail the condition. TeamConfirm and TeamChange share the party marker and use their respective server buttons (`mission_start` and `confirm`).
 
 Detection supports a single `template`, alternative `templates` (OR), or `requiredTemplates` (AND, scored by the weakest match). Ordered `templateOptions` accept the first passing option. Matching screens are ranked by `priority`, then score; no match returns `Unknown`.
 
