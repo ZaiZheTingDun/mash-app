@@ -104,12 +104,13 @@ impl Runner {
                     let action_label =
                         equipment_skill_failure_label(skill_index, order_change.is_some());
 
-                    self.emit("Battle", "打开御主技能面板");
-                    self.emit_skill_tap_debug("点击御主技能面板", EQUIPMENT_BUTTON);
-                    if !self.tap_at("Battle", EQUIPMENT_BUTTON) {
-                        return Ok(self.fail_skill_execution(&action_label, "打开御主技能面板失败"));
+                    if self.open_master_panel()?.is_none() {
+                        return Ok(!self.is_cancelled()
+                            && self.fail_skill_execution(
+                                &action_label,
+                                "未确认御主面板展开，未点击技能图标",
+                            ));
                     }
-                    battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
 
                     self.emit_action(
                         "御主技能",
@@ -726,6 +727,7 @@ impl Runner {
     }
 }
 
+mod master;
 mod ordinary;
 use ordinary::{OrdinarySkill, SkillActor};
 
