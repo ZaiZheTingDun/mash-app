@@ -400,7 +400,15 @@
         "main": {
           "elements": {
             "mission_start": {
-              "template": "screen_team_confirm/button_mission_start",
+              "templateOptions": [
+                {
+                  "template": "screen_team_confirm/button_mission_start"
+                },
+                {
+                  "template": "screen_team_confirm/button_battle_start",
+                  "templateReferenceWidth": 1920
+                }
+              ],
               "region": {
                 "x": 0.818,
                 "y": 0.851,

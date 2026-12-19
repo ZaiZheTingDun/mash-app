@@ -6,6 +6,7 @@ from mash_cv.core.config import ScreenConfig
 from mash_cv.core.diagnostics import begin_candidate
 from mash_cv.core.geometry import DEFAULT_REGION
 from mash_cv.core.templates import TemplateStore
+from mash_cv.detection.elements import _match_template_spec
 
 
 def _resolve_required_elements(screen: dict, detect: dict) -> dict:
@@ -42,63 +43,17 @@ def _detect_screen(
         threshold = float(det.get("threshold", 0.85))
         region = det.get("region", DEFAULT_REGION)
         template_options = det.get("templateOptions")
+        required_templates = det.get("requiredTemplates")
         if isinstance(template_options, list) and template_options:
-            screen_score = 0.0
-            # Options are intentionally ordered. The battle-speed detector,
-            # for example, must accept the double-arrow template before the
-            # single arrow that is also present inside it.
-            for option in template_options:
-                if not isinstance(option, dict) or not option.get("template"):
-                    continue
-                key = str(option["template"])
-                tmpl = store.get_template(key)
-                if option.get("masked"):
-                    result = store.score_template_region(
-                        img,
-                        tmpl,
-                        option.get("region", region),
-                        float(option.get("threshold", threshold)),
-                        key,
-                        template_scale=float(option.get("templateScale", 1.0)),
-                        template_reference_width=option.get("templateReferenceWidth"),
-                    )
-                else:
-                    result = store.match_template_region(
-                        img,
-                        tmpl,
-                        option.get("region", region),
-                        float(option.get("threshold", threshold)),
-                        key,
-                        option.get("templateReferenceWidth"),
-                    )
-                if result.get("found"):
-                    screen_score = float(result.get("score", 0.0))
-                    break
-        else:
-            required_templates = det.get("requiredTemplates")
-        if (
-            not (isinstance(template_options, list) and template_options)
-            and isinstance(required_templates, list)
-            and required_templates
-        ):
+            result = _match_template_spec(store, img, det, threshold)
+            screen_score = float(result.get("score", 0.0)) if result.get("found") else 0.0
+        elif isinstance(required_templates, list) and required_templates:
             required_scores: list[float] = []
             for required in required_templates:
                 if not isinstance(required, dict):
                     required_scores = []
                     break
-                key = required.get("template")
-                if not key:
-                    required_scores = []
-                    break
-                tmpl = store.get_template(str(key))
-                result = store.match_template_region(
-                    img,
-                    tmpl,
-                    required.get("region", DEFAULT_REGION),
-                    float(required.get("threshold", threshold)),
-                    str(key),
-                    required.get("templateReferenceWidth"),
-                )
+                result = _match_template_spec(store, img, required, threshold)
                 if not result.get("found"):
                     required_scores = []
                     break
@@ -110,7 +65,7 @@ def _detect_screen(
         # a dark background skin) — we run all variants and keep the
         # highest score, treating them as alternatives. Falls back to the
         # legacy single-template form if neither is present.
-        elif not (isinstance(template_options, list) and template_options):
+        else:
             keys: list[str] = []
             if isinstance(det.get("templates"), list):
                 keys = [str(k) for k in det["templates"] if k]
