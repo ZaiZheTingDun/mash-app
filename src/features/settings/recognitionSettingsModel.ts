@@ -11,6 +11,9 @@ export const UNKNOWN_SCREEN_TIMEOUT_COUNT_MIN = 50;
 export const UNKNOWN_SCREEN_TIMEOUT_COUNT_MAX = 1_000;
 export const UNKNOWN_SCREEN_TIMEOUT_COUNT_UNLIMITED = 9_999;
 
+export const VERIFY_SKILL_ACTIVATION_DESCRIPTION =
+  "开启后会检查无目标技能是否开始施放，从者技能未响应时可重试一次。关闭后，御主技能漏点时仍可重试一次。";
+
 export const SUPPORT_THRESHOLD_STEP = 0.01;
 
 export type ThresholdKey =

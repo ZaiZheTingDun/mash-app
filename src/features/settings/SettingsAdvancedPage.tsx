@@ -15,6 +15,7 @@ import {
   UNKNOWN_SCREEN_TIMEOUT_COUNT_MAX,
   UNKNOWN_SCREEN_TIMEOUT_COUNT_MIN,
   UNKNOWN_SCREEN_TIMEOUT_COUNT_UNLIMITED,
+  VERIFY_SKILL_ACTIVATION_DESCRIPTION,
 } from "./recognitionSettingsModel";
 
 const TIMEOUT_COMMAND = "set_unknown_screen_timeout_count";
@@ -312,7 +313,7 @@ export function SettingsAdvancedPage({ active }: { active: boolean }) {
             <MashSelect.Item value="gauge">宝具条识别（选卡时）</MashSelect.Item>
           </MashSelect>
         </SettingsRow>
-        <SettingsRow label="技能使用确认" description="开启后会确认技能使用成功，失败会进行重试">
+        <SettingsRow label="技能使用确认" description={VERIFY_SKILL_ACTIVATION_DESCRIPTION}>
           <DiamondSwitch checked={verifySkillActivation} onCheckedChange={(value) => void saveVerifySkillActivation(value)}
             disabled={saving} aria-label="技能使用确认" />
         </SettingsRow>

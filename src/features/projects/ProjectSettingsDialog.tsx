@@ -7,6 +7,7 @@ import { invoke } from "../../tauri";
 import {
   DEFAULT_RECOGNITION_SETTINGS,
   normalizeRecognitionSettings,
+  VERIFY_SKILL_ACTIVATION_DESCRIPTION,
   type ThresholdKey,
 } from "../settings/recognitionSettingsModel";
 import { projectThresholdScope } from "../settings/recognitionThresholdQueue";
@@ -242,7 +243,7 @@ export function ProjectSettingsDialog({
                   <Box className="settings-section-panel settings-basic">
                     <Flex direction="column" className="recognition-setting-block">
                       <SettingsRow label="技能使用确认"
-                        description="开启后会确认技能使用成功，失败会进行重试"
+                        description={VERIFY_SKILL_ACTIVATION_DESCRIPTION}
                         help={<Text size="1" color="gray">全局当前：{inheritedVerifySkillActivationLabel}</Text>}>
                         <MashSelect label="队伍技能使用确认" value={verifySkillActivationValue}
                           onValueChange={(value) => void saveVerifySkillActivationOverride(value)}>
