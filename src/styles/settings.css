@@ -541,15 +541,6 @@
   white-space: nowrap;
 }
 
-.settings-resource-progress {
-  margin-top: var(--mash-space-10);
-  max-width: 325px;
-}
-
-.settings-resource-percent {
-  font-variant-numeric: tabular-nums;
-}
-
 .settings-resource-feedback {
   margin-top: var(--mash-space-10);
   overflow-wrap: anywhere;

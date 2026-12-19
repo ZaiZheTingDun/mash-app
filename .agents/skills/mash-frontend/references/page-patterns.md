@@ -7,7 +7,7 @@
 | 使用场景 | 布局组件 | 内容安排 |
 | --- | --- | --- |
 | 普通设置 | [SettingsRow](../../../../src/features/settings/SettingsRow.tsx) | `label` 显示标题，`description` 放简短说明，`help` 放字段反馈或重试操作，子元素放控件。 |
-| 资源管理 | [SettingsResourceRow](../../../../src/features/settings/SettingsResourceRow.tsx) | 操作按钮作为子元素，`feedback` 放反馈。无下载任务时省略 `progress`，下载中进度未知时将 `progress.value` 设为 `null`。 |
+| 资源管理 | [SettingsResourceRow](../../../../src/features/settings/SettingsResourceRow.tsx) | 操作按钮作为子元素，`feedback` 放反馈。无下载任务时省略 `progress`，准备下载时传 `null`，收到进度事件后传入 `ResourceDownloadProgress` 对象。文件总大小未知时将 `totalBytes` 设为 `null`。 |
 
 设置行内的控件需独立提供无障碍名称。单个下拉框直接作为设置行的子元素，以便[布局样式](../../../../src/styles/settings.css)按控件内容分配列宽。用法见 [SettingsBasicPage](../../../../src/features/settings/SettingsBasicPage.tsx)。
 

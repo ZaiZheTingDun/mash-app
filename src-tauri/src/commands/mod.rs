@@ -23,6 +23,7 @@ pub(crate) mod interlude;
 pub(crate) mod packet_capture;
 pub(crate) mod projects;
 pub(crate) mod rank_up_quest;
+pub(crate) mod resource_download;
 pub(crate) mod runtime;
 pub(crate) mod settings;
 mod stream;

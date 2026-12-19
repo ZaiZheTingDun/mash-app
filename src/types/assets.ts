@@ -1,3 +1,5 @@
+import type { ResourceDownloadProgress } from "./resourceDownload";
+
 export interface AssetBundleStatus {
   installed: boolean;
   importedServants: boolean;
@@ -27,14 +29,7 @@ export interface AssetBundleImportResult {
   installDir: string;
 }
 
-export interface AssetDownloadProgress {
-  kind: string;
-  phase: "connecting" | "downloading" | "downloaded" | "installing" | "installed";
-  downloadedBytes: number;
-  totalBytes: number | null;
-  bytesPerSecond: number | null;
-  etaSeconds: number | null;
-}
+export type AssetDownloadProgress = ResourceDownloadProgress;
 
 export interface AssetDownloadInstallResult {
   installed: boolean;

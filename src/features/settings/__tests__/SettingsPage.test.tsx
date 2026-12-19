@@ -461,11 +461,19 @@ describe("SettingsPage", () => {
       },
     }));
     expect(assets.getByRole("progressbar", { name: "素材包下载进度" })).toHaveAttribute("value", "50");
-    expect(assets.getByText("正在下载 素材包：10.0 MB / 20.0 MB")).toBeVisible();
+    expect(assets.getByText("正在下载 · 素材包")).toBeVisible();
+    expect(assets.getByText("10.0 MB / 20.0 MB")).toBeVisible();
+    expect(assets.getByText("50%")).toBeVisible();
     await user.click(assets.getByRole("button", { name: "取消下载" }));
 
     expect(invoke).toHaveBeenCalledWith("cancel_asset_operation");
     expect(await assets.findByText("在线更新已取消。")).toBeVisible();
+    act(() => reportProgress({
+      event: "asset-download-progress", id: 2,
+      payload: { kind: "base", phase: "installed", downloadedBytes: 0,
+        totalBytes: null, bytesPerSecond: null, etaSeconds: null },
+    }));
+    expect(assets.getByText("在线更新已取消。")).toBeVisible();
     expect(assets.queryByRole("progressbar")).not.toBeInTheDocument();
     expect(assets.getByRole("button", { name: "在线更新" })).toBeEnabled();
   });

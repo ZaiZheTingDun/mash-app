@@ -231,11 +231,20 @@ fn verify_asset_artifact_rejects_size_and_sha_mismatches() {
     let zip_path = tmp.path().join("asset.zip");
     fs::write(&zip_path, b"zip bytes").unwrap();
 
-    let size_err = verify_asset_artifact(&zip_path, &"0".repeat(64), 1).unwrap_err();
+    let check = |size| {
+        crate::commands::resource_download::verify(
+            &zip_path,
+            &"0".repeat(64),
+            Some(size),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+    };
+    let size_err = check(1).unwrap_err();
     assert!(size_err.contains("大小不匹配"));
 
-    let err = verify_asset_artifact(&zip_path, &"0".repeat(64), 9).unwrap_err();
+    let err = check(9).unwrap_err();
 
     assert!(err.contains("sha256 不匹配"));
+    assert!(check(0).is_err());
     assert!(!asset_version_path(tmp.path()).exists());
 }

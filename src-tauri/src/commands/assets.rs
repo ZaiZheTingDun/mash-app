@@ -146,17 +146,6 @@ impl AssetInstallPlan {
     }
 }
 
-#[derive(serde::Serialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AssetDownloadProgress {
-    pub(crate) kind: String,
-    pub(crate) phase: String,
-    pub(crate) downloaded_bytes: u64,
-    pub(crate) total_bytes: Option<u64>,
-    pub(crate) bytes_per_second: Option<f64>,
-    pub(crate) eta_seconds: Option<u64>,
-}
-
 #[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AssetDownloadInstallResult {

@@ -13,32 +13,33 @@ struct Fixture {
     changes: usize,
 }
 
-impl InstallIo for Fixture {
-    fn download(
+impl DownloadIo for Fixture {
+    fn transfer(
         &mut self,
-        kind: &str,
-        url: &str,
-        path: &Path,
+        item: &Artifact<'_>,
+        file: &mut fs::File,
         cancel: &AtomicBool,
-    ) -> Result<(), String> {
+    ) -> Result<(u64, Option<u64>), String> {
+        let kind = item.kind;
         self.requests.push(kind.to_owned());
         if self.cancel_on.as_deref() == Some(kind) {
             cancel.store(true, Ordering::Relaxed);
         }
         if self.fail.as_deref() == Some(kind) {
-            return Err(format!("network: {kind}"));
+            return Err("网络中断".into());
         }
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::copy(
-            self.source.join(url.strip_prefix("https://test/").unwrap()),
-            path,
-        )
-        .unwrap();
-        Ok(())
+        let source = self
+            .source
+            .join(item.url.strip_prefix("https://test/").unwrap());
+        let bytes = fs::read(source).unwrap();
+        file.write_all(&bytes).unwrap();
+        Ok((bytes.len() as u64, item.size))
     }
-    fn progress(&mut self, kind: &str, phase: &str) {
-        self.events.push((kind.to_owned(), phase.to_owned()));
+    fn emit(&mut self, event: Progress) {
+        self.events.push((event.kind, event.phase.into()));
     }
+}
+impl InstallIo for Fixture {
     fn changed(&mut self) -> Result<(), String> {
         self.changes += 1;
         write_change(&self.source, Resource::Assets)?;
@@ -144,7 +145,7 @@ fn first_patch_failure_during_reinstallation_keeps_v24() {
     };
     assert_eq!(
         io.run(&root, &remote, true).unwrap_err(),
-        "network: patch-v19-to-v20"
+        "patch-v19-to-v20：网络中断"
     );
     let status = asset_bundle_status_from_root(&root, &manifest());
     assert_eq!(status.current_version, Some(24));
@@ -447,4 +448,36 @@ fn recovery_status_exposes_the_reinstall_plan_instead_of_an_ordinary_update() {
     assert_eq!(status["installed"], false);
     assert_eq!(status["updateAvailable"], false);
     assert!(status["currentVersion"].is_null());
+}
+
+#[test]
+fn no_update_skips_io_and_base_verification_precedes_installation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("assets");
+    let remote = release(tmp.path());
+    let mut io = Fixture {
+        source: tmp.path().into(),
+        ..Default::default()
+    };
+    io.run(&root, &remote, false).unwrap();
+    let phases: Vec<_> = io
+        .events
+        .iter()
+        .filter(|(k, _)| k == "core")
+        .map(|(_, p)| p.as_str())
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "connecting",
+            "downloaded",
+            "verifying",
+            "installing",
+            "installed"
+        ]
+    );
+    let mut next = Fixture::default();
+    assert!(!next.run(&root, &remote, false).unwrap().installed);
+    assert!(next.requests.is_empty() && next.events.is_empty());
+    assert_eq!(next.changes, 0);
 }

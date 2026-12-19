@@ -2,27 +2,10 @@
 
 use super::{runtime_bundle_root, runtime_exe_name};
 use crate::platform::{extract_zip_symlink, make_runtime_executable};
-use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::Path;
 use zip::ZipArchive;
-
-pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut file = fs::File::open(path).map_err(|e| format!("无法打开 runtime 压缩包: {e}"))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|e| format!("读取 runtime 压缩包失败: {e}"))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(format!("{:x}", hasher.finalize()))
-}
 
 pub(crate) fn zip_has_valid_root(relative: &Path, root: &str) -> bool {
     relative.components().next().and_then(|part| match part {

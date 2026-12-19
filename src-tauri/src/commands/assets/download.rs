@@ -1,120 +1,11 @@
 //! Remote asset download, verification, and installation commands.
 
 use super::*;
+use crate::commands::resource_download::{Artifact, DownloadIo, Progress};
 use crate::profiles::shared_resources::{ProfileWork, Resource};
 
 pub(crate) fn asset_downloads_dir(assets_root: &Path) -> PathBuf {
     assets_root.join(".downloads")
-}
-
-pub(crate) fn emit_asset_download_progress(
-    app: &crate::ProfileApp,
-    kind: &str,
-    phase: &str,
-    downloaded_bytes: u64,
-    total_bytes: Option<u64>,
-    bytes_per_second: Option<f64>,
-    eta_seconds: Option<u64>,
-) {
-    app.emit(
-        ASSET_DOWNLOAD_PROGRESS_EVENT,
-        AssetDownloadProgress {
-            kind: kind.to_string(),
-            phase: phase.to_string(),
-            downloaded_bytes,
-            total_bytes,
-            bytes_per_second,
-            eta_seconds,
-        },
-    )
-    .ok();
-}
-
-pub(crate) fn download_asset_artifact(
-    app: &crate::ProfileApp,
-    kind: &str,
-    url: &str,
-    destination: &Path,
-    cancel: &AtomicBool,
-) -> Result<(), String> {
-    ensure_download_not_cancelled(cancel)?;
-    let parent = destination
-        .parent()
-        .ok_or_else(|| "素材包下载路径缺少父目录".to_string())?;
-    fs::create_dir_all(parent).map_err(|e| format!("创建素材包下载目录失败: {e}"))?;
-    let partial = destination.with_extension("zip.part");
-    if partial.exists() {
-        fs::remove_file(&partial).map_err(|e| format!("清理素材包下载临时文件失败: {e}"))?;
-    }
-
-    emit_asset_download_progress(app, kind, "connecting", 0, None, None, None);
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|e| format!("创建素材包下载客户端失败: {e}"))?;
-    let mut response = client
-        .get(url)
-        .send()
-        .map_err(|e| format!("下载素材包失败: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("下载素材包失败: {e}"))?;
-    let total = response.content_length();
-    let mut file =
-        fs::File::create(&partial).map_err(|e| format!("创建素材包下载文件失败: {e}"))?;
-    let mut buffer = [0_u8; 64 * 1024];
-    let started = Instant::now();
-    let mut downloaded = 0_u64;
-    let mut last_emit = Instant::now();
-    emit_asset_download_progress(app, kind, "downloading", 0, total, Some(0.0), None);
-
-    loop {
-        if let Err(err) = ensure_download_not_cancelled(cancel) {
-            let _ = fs::remove_file(&partial);
-            return Err(err);
-        }
-        let read = response
-            .read(&mut buffer)
-            .map_err(|e| format!("读取素材包下载流失败: {e}"))?;
-        if read == 0 {
-            break;
-        }
-        if let Err(err) = ensure_download_not_cancelled(cancel) {
-            let _ = fs::remove_file(&partial);
-            return Err(err);
-        }
-        file.write_all(&buffer[..read])
-            .map_err(|e| format!("写入素材包下载文件失败: {e}"))?;
-        downloaded += read as u64;
-
-        let now = Instant::now();
-        if now.duration_since(last_emit).as_millis() >= 250 || total == Some(downloaded) {
-            let elapsed = started.elapsed().as_secs_f64().max(0.001);
-            let bytes_per_second = downloaded as f64 / elapsed;
-            let eta_seconds = total.and_then(|value| {
-                if bytes_per_second > 0.0 && value > downloaded {
-                    Some(((value - downloaded) as f64 / bytes_per_second).ceil() as u64)
-                } else {
-                    None
-                }
-            });
-            emit_asset_download_progress(
-                app,
-                kind,
-                "downloading",
-                downloaded,
-                total,
-                Some(bytes_per_second),
-                eta_seconds,
-            );
-            last_emit = now;
-        }
-    }
-
-    file.flush()
-        .map_err(|e| format!("写入素材包下载文件失败: {e}"))?;
-    fs::rename(&partial, destination).map_err(|e| format!("保存素材包下载文件失败: {e}"))?;
-    emit_asset_download_progress(app, kind, "downloaded", downloaded, total, None, None);
-    Ok(())
 }
 
 /// Extract just this archive, then combine only the managed trees into staging.
@@ -131,29 +22,6 @@ pub(crate) fn install_asset_zip_merge(
     let (_, _, mut stats, ce_stats) = install_asset_directories(&import_root, prepared)?;
     stats += ce_stats;
     Ok(stats)
-}
-
-pub(crate) fn verify_asset_artifact(
-    zip_path: &Path,
-    expected_sha256: &str,
-    expected_size: u64,
-) -> Result<(), String> {
-    let actual_size = fs::metadata(zip_path)
-        .map_err(|e| format!("读取素材包文件信息失败: {e}"))?
-        .len();
-    if actual_size != expected_size {
-        return Err(format!(
-            "素材包大小不匹配，期望 {expected_size} bytes，实际 {actual_size} bytes"
-        ));
-    }
-    let actual = sha256_file(zip_path)?;
-    if actual.eq_ignore_ascii_case(expected_sha256) {
-        Ok(())
-    } else {
-        Err(format!(
-            "素材包 sha256 不匹配，期望 {expected_sha256}，实际 {actual}"
-        ))
-    }
 }
 
 pub(crate) fn download_and_install_asset_bundles_inner(
@@ -176,33 +44,19 @@ pub(crate) fn download_and_install_asset_bundles_inner(
     )
 }
 
-trait InstallIo {
-    fn download(
-        &mut self,
-        kind: &str,
-        url: &str,
-        path: &Path,
-        cancel: &AtomicBool,
-    ) -> Result<(), String>;
-    fn progress(&mut self, kind: &str, phase: &str);
+trait InstallIo: DownloadIo {
     fn changed(&mut self) -> Result<(), String>;
 }
 
 struct LiveInstall<'a>(&'a crate::ProfileApp);
 
+impl DownloadIo for LiveInstall<'_> {
+    fn emit(&mut self, event: Progress) {
+        let _ = self.0.emit(ASSET_DOWNLOAD_PROGRESS_EVENT, event);
+    }
+}
+
 impl InstallIo for LiveInstall<'_> {
-    fn download(
-        &mut self,
-        kind: &str,
-        url: &str,
-        path: &Path,
-        cancel: &AtomicBool,
-    ) -> Result<(), String> {
-        download_asset_artifact(self.0, kind, url, path, cancel)
-    }
-    fn progress(&mut self, kind: &str, phase: &str) {
-        emit_asset_download_progress(self.0, kind, phase, 0, None, None, None);
-    }
     fn changed(&mut self) -> Result<(), String> {
         import::notify_asset_change(self.0)
     }
@@ -277,11 +131,17 @@ impl<I: InstallIo> OnlineInstall<'_, I> {
             .filter(|v| !v.is_empty())
             .unwrap_or(kind);
         let zip_path = asset_downloads_dir(self.root).join(filename);
-        self.io.download(kind, &url, &zip_path, self.cancel)?;
+        Artifact {
+            kind,
+            url: &url,
+            destination: &zip_path,
+            sha256,
+            size: Some(size),
+            timeout: Some(Duration::from_secs(60)),
+        }
+        .download(self.io, self.cancel)?;
         ensure_download_not_cancelled(self.cancel)?;
-        verify_asset_artifact(&zip_path, sha256, size)?;
-        ensure_download_not_cancelled(self.cancel)?;
-        self.io.progress(kind, "installing");
+        self.io.stage(kind, "installing");
         install_asset_zip_merge(&zip_path, prepared, self.cancel)?;
         Ok(())
     }
@@ -321,7 +181,7 @@ impl<I: InstallIo> OnlineInstall<'_, I> {
         if !replace && !packs.is_empty() {
             self.publish(prepared.path(), base_version, false)?;
             for pack in packs {
-                self.io.progress(&pack.name, "installed");
+                self.io.stage(&pack.name, "installed");
             }
         }
         // Reinstall composes every patch into the same staged base. Ordinary updates
@@ -333,13 +193,13 @@ impl<I: InstallIo> OnlineInstall<'_, I> {
             self.stage(target, &kind, &patch.file, &patch.sha256, patch.size)?;
             if !replace {
                 self.publish(target, patch.to, false)?;
-                self.io.progress(&kind, "installed");
+                self.io.stage(&kind, "installed");
             }
         }
         if let AssetInstallPlan::ForceBase { target_version, .. } = plan {
-            self.io.progress("base", "installing");
+            self.io.stage("base", "installing");
             self.publish(prepared.path(), *target_version, true)?;
-            self.io.progress("base", "installed");
+            self.io.stage("base", "installed");
         }
         Ok(())
     }
@@ -366,8 +226,7 @@ pub(crate) async fn download_asset_bundles(
 pub(crate) fn cancel_resource_downloads(
     cancel_state: crate::ProfileState<Arc<ResourceDownloadCancelState>>,
 ) -> Result<(), String> {
-    cancel_state.runtime.store(true, Ordering::Relaxed);
-    cancel_state.assets.store(true, Ordering::Relaxed);
+    cancel_state.cancel_all();
     Ok(())
 }
 
@@ -375,7 +234,7 @@ pub(crate) fn cancel_resource_downloads(
 pub(crate) fn cancel_asset_operation(
     cancel_state: crate::ProfileState<Arc<ResourceDownloadCancelState>>,
 ) -> Result<(), String> {
-    cancel_state.assets.store(true, Ordering::Relaxed);
+    cancel_state.cancel_assets();
     Ok(())
 }
 
