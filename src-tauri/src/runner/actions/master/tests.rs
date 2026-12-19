@@ -1,5 +1,134 @@
 use super::*;
 
+fn run_icon(
+    scene: impl Fn(u64) -> Option<Frame>,
+    expected: SkillPostTapExpectation,
+) -> (Response, Vec<u64>) {
+    let mut game = replay(scene);
+    let skill = EQUIPMENT_SKILLS[1];
+    let outcome = press_icon(&mut game, &hud(0, true), skill, expected).unwrap();
+    let times = game
+        .taps
+        .iter()
+        .map(|(ms, p)| {
+            assert_eq!((p.x, p.y), (skill.x, skill.y));
+            *ms
+        })
+        .collect();
+    (outcome, times)
+}
+
+#[test]
+fn missed_arctic_second_skill_retries_only_the_icon_and_waits_for_a_late_picker() {
+    use SkillPostTapExpectation::*;
+    for expected in [TargetPicker, OrderChange, ActivationStart] {
+        let result = run_icon(
+            |ms| {
+                let mut f = hud(ms, ms < 2400);
+                if ms >= 5100 {
+                    match expected {
+                        TargetPicker => f.target = Some(true),
+                        OrderChange => f.order_change = Some(true),
+                        _ => f.menu = Some(false),
+                    }
+                }
+                Some(f)
+            },
+            expected,
+        );
+        assert_eq!(result, (Response::Observed, vec![0, 2100]));
+    }
+}
+
+#[test]
+fn closing_or_reopening_the_panel_retires_the_icon_even_if_the_target_is_late() {
+    for reopen in [true, false] {
+        let result = run_icon(
+            |ms| {
+                let mut f = hud(ms, reopen && ms > 600);
+                f.target = Some(ms >= 3900);
+                Some(f)
+            },
+            SkillPostTapExpectation::TargetPicker,
+        );
+        assert_eq!(result, (Response::Observed, vec![0]));
+    }
+}
+
+#[test]
+fn a_late_confirmation_wins_over_the_fading_menu() {
+    for (luma, state) in [
+        (240., SkillUseDialogState::Confirm),
+        (110., SkillUseDialogState::AlreadyUsed),
+    ] {
+        let result = run_icon(
+            |ms| {
+                let mut f = hud(ms, false);
+                f.menu = Some(false);
+                if ms >= 600 {
+                    let d = f.dialog.as_mut().unwrap();
+                    d.found = true;
+                    d.mean_luma = luma;
+                }
+                Some(f)
+            },
+            SkillPostTapExpectation::ActivationStart,
+        );
+        assert_eq!(result, (Response::Dialog(state), vec![0]));
+    }
+}
+
+#[test]
+fn a_dim_confirmation_gains_brightness_without_skipping_or_replaying_the_icon() {
+    let result = run_icon(
+        |ms| {
+            let mut f = hud(ms, false);
+            let d = f.dialog.as_mut().unwrap();
+            d.found = true;
+            d.mean_luma = if ms == 300 { 194. } else { 243. };
+            Some(f)
+        },
+        SkillPostTapExpectation::TargetPicker,
+    );
+    assert_eq!(
+        result,
+        (Response::Dialog(SkillUseDialogState::Confirm), vec![0])
+    );
+}
+
+#[test]
+fn slow_windows_probe_does_not_disable_evidence_for_an_open_panel() {
+    let mut game = replay(|ms| {
+        let mut f = hud(ms, ms < 3000);
+        f.target = Some(ms >= 3000);
+        Some(f)
+    });
+    game.latency = 350;
+    let response = press_icon(
+        &mut game,
+        &hud(0, true),
+        EQUIPMENT_SKILLS[1],
+        SkillPostTapExpectation::TargetPicker,
+    )
+    .unwrap();
+    assert_eq!(response, Response::Observed);
+    assert_eq!(game.taps.len(), 2);
+    assert!(game.taps[1].0 >= 2000);
+}
+
+#[test]
+fn a_short_activation_is_not_lost_when_the_menu_returns() {
+    let result = run_icon(
+        |ms| {
+            let mut f = hud(ms, false);
+            f.menu = Some(ms != 300);
+            Some(f)
+        },
+        SkillPostTapExpectation::ActivationStart,
+    );
+    assert_eq!(result, (Response::Observed, vec![0]));
+}
+
 /// A virtual stream. Record the time and coordinate of every physical input.
 struct Replay<F> {
     start: Instant,
@@ -31,7 +160,7 @@ impl<F: Fn(u64) -> Option<Frame>> MasterIo for Replay<F> {
     fn wait(&mut self, delay: Duration) {
         self.ms += delay.as_millis() as u64;
     }
-    fn read(&mut self) -> AutomationResult<Option<Frame>> {
+    fn read(&mut self, _: bool) -> AutomationResult<Option<Frame>> {
         let frame = (self.scene)(self.ms);
         self.ms += self.latency;
         Ok(frame)

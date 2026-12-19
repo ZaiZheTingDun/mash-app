@@ -73,9 +73,8 @@ impl Runner {
                         },
                     );
                     let skill = OrdinarySkill {
-                        actor: SkillActor::Servant,
+                        start: SkillStart::Servant(pos),
                         label: &action_label,
-                        button: pos,
                         target: target_pos,
                         selection: skill_selection.as_ref(),
                     };
@@ -104,14 +103,6 @@ impl Runner {
                     let action_label =
                         equipment_skill_failure_label(skill_index, order_change.is_some());
 
-                    if self.open_master_panel()?.is_none() {
-                        return Ok(!self.is_cancelled()
-                            && self.fail_skill_execution(
-                                &action_label,
-                                "未确认御主面板展开，未点击技能图标",
-                            ));
-                    }
-
                     self.emit_action(
                         "御主技能",
                         ActionLogMeta::EquipmentSkill {
@@ -119,25 +110,15 @@ impl Runner {
                             target_servant_id: *target_servant_id,
                         },
                     );
+                    let target = skill_target_position(target.as_deref());
+                    let expected = skill_post_tap_expectation(None, target, order_change.is_some());
+                    let Some(outcome) = self.use_master_skill(&action_label, pos, expected)? else {
+                        return Ok(false);
+                    };
+                    if outcome == SkillPostTapOutcome::AlreadyUsed {
+                        continue;
+                    }
                     if let Some(change) = order_change {
-                        self.emit_skill_tap_debug("点击御主技能", pos);
-                        if !self.tap_at("Battle", pos) {
-                            return Ok(self.fail_skill_execution(&action_label, "点击御主技能失败"));
-                        }
-                        battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_TAP_DELAY));
-                        let Some(outcome) = self.handle_skill_post_tap(
-                            &action_label,
-                            SkillPostTapExpectation::OrderChange,
-                        )?
-                        else {
-                            return Ok(self.fail_skill_execution(
-                                &action_label,
-                                SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE,
-                            ));
-                        };
-                        if matches!(outcome, SkillPostTapOutcome::AlreadyUsed) {
-                            continue;
-                        }
                         if !self.execute_order_change(change)? {
                             return Ok(
                                 self.fail_skill_execution(&action_label, "Order Change 执行失败")
@@ -153,10 +134,9 @@ impl Runner {
                         );
                     } else {
                         let skill = OrdinarySkill {
-                            actor: SkillActor::Master,
+                            start: SkillStart::Master(outcome),
                             label: &action_label,
-                            button: pos,
-                            target: skill_target_position(target.as_deref()),
+                            target,
                             selection: None,
                         };
                         let verify = self.config.verify_skill_activation;
@@ -322,28 +302,7 @@ impl Runner {
                                 display_skill_use_probe_image_path(image_path.as_ref())
                             ),
                         );
-                        match state {
-                            SkillUseDialogState::AlreadyUsed => {
-                                self.emit(
-                                    "Battle",
-                                    &format!(
-                                        "{action_label}: 技能确认弹窗显示该技能已使用，已跳过"
-                                    ),
-                                );
-                                let _ = self
-                                    .tap_skip_animation_button("技能确认弹窗已使用，跳过该技能");
-                                battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
-                                return Ok(Some(SkillPostTapOutcome::AlreadyUsed));
-                            }
-                            SkillUseDialogState::Confirm => {
-                                self.emit_debug("Battle", "检测到技能确认弹窗，已点击确认");
-                                if !self.tap_at("Battle", SKILL_USE_CONFIRM_POINT) {
-                                    return Ok(None);
-                                }
-                                battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
-                                return Ok(Some(SkillPostTapOutcome::Confirmed));
-                            }
-                        }
+                        return Ok(self.respond_to_skill_dialog(action_label, state));
                     } else if let Some(err) = probe.error.as_deref() {
                         if !logged_template_error {
                             self.emit_debug(
@@ -391,6 +350,32 @@ impl Runner {
             }
             battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
         }
+    }
+
+    fn respond_to_skill_dialog(
+        &mut self,
+        action_label: &str,
+        state: SkillUseDialogState,
+    ) -> Option<SkillPostTapOutcome> {
+        let outcome = match state {
+            SkillUseDialogState::AlreadyUsed => {
+                self.emit(
+                    "Battle",
+                    &format!("{action_label}: 技能确认弹窗显示该技能已使用，已跳过"),
+                );
+                let _ = self.tap_skip_animation_button("技能确认弹窗已使用，跳过该技能");
+                SkillPostTapOutcome::AlreadyUsed
+            }
+            SkillUseDialogState::Confirm => {
+                if !self.tap_at("Battle", SKILL_USE_CONFIRM_POINT) {
+                    return None;
+                }
+                self.emit_debug("Battle", "检测到技能确认弹窗，已点击确认");
+                SkillPostTapOutcome::Confirmed
+            }
+        };
+        battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
+        Some(outcome)
     }
 
     fn probe_skill_use_dialog(
@@ -600,9 +585,13 @@ impl Runner {
         if self.handle_pending_skill_use_dialog_before_skip()? {
             return Ok(());
         }
+        self.skip_skill_animation();
+        Ok(())
+    }
+
+    fn skip_skill_animation(&mut self) {
         let _ = self.tap_skip_animation_button("普通技能后跳过");
         battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
-        Ok(())
     }
 
     fn handle_pending_skill_use_dialog_before_skip(&mut self) -> AutomationResult<bool> {
@@ -669,6 +658,14 @@ impl Runner {
     }
 
     fn capture_skill_use_probe_frame(&mut self) -> AutomationResult<PathBuf> {
+        let jpeg = self
+            .sidecar()
+            .get_frame_jpeg(0.0)
+            .context("获取技能确认 probe 视频帧失败")?;
+        self.save_skill_use_probe_frame(&jpeg)
+    }
+
+    fn save_skill_use_probe_frame(&self, jpeg: &[u8]) -> AutomationResult<PathBuf> {
         let dir = crate::profile_data_dir(&self.app_handle)
             .join("debug")
             .join("skill-use-probes");
@@ -678,10 +675,6 @@ impl Runner {
             .context("获取技能确认 probe 时间戳失败")?
             .as_millis();
         let path = dir.join(format!("skill-use-probe-{timestamp_ms}.jpg"));
-        let jpeg = self
-            .sidecar()
-            .get_frame_jpeg(0.0)
-            .context("获取技能确认 probe 视频帧失败")?;
         std::fs::write(&path, jpeg).context("写入技能确认 probe 截图失败")?;
         Ok(path)
     }
@@ -729,7 +722,7 @@ impl Runner {
 
 mod master;
 mod ordinary;
-use ordinary::{OrdinarySkill, SkillActor};
+use ordinary::{OrdinarySkill, SkillStart};
 
 mod helpers;
 pub(crate) use helpers::*;
