@@ -184,6 +184,23 @@ def test_master_probe_keeps_the_same_frame_id_until_scrcpy_publishes_again(cv_se
         assert frozen["target"] is False and frozen["orderChange"] is False
 
 
+def test_master_probe_reports_stopped_scrcpy_even_with_a_cached_dialog(cv_session, monkeypatch):
+    cmd = _load_skill_probes(cv_session, "cn")
+    stream = cv_session.frames.stream = ScrcpyStream("unused.jar")
+    image = SCREENSHOTS / "battle/actions/cn_skill_use_dialog_confirm.png"
+    monkeypatch.setattr(stream, "is_decoder_alive", lambda: True)
+    stream._publish_frame(cv2.imread(str(image)))
+    live = probe_skill_use_dialog(cv_session, cmd)
+    assert live["dialog"]["found"]
+
+    monkeypatch.setattr(stream, "is_decoder_alive", lambda: False)
+    cached, metadata = stream.get_latest_snapshot()
+    assert cached is not None and metadata["frameId"] == live["frameId"]
+    assert probe_skill_use_dialog(cv_session, cmd) == {"error": stream.stopped_error}
+    offline = probe_skill_use_dialog(cv_session, {**cmd, "imagePath": str(image)})
+    assert offline["dialog"] == live["dialog"]
+
+
 def test_master_probe_preserves_mumu_capture_failure(cv_session):
     stream = cv_session.frames.stream = MumuStream({})
     stream._publish_frame(_make_bgr_image(3, 2))

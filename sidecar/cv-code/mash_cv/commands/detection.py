@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 from mash_cv.battle.probes import _master_panel_open, _probe_skill_use_dialog
-from mash_cv.core.frames import FrameSource, missing_frame_error
+from mash_cv.core.frames import FrameSource
 from mash_cv.core.geometry import DEFAULT_REGION, _crop_template
 from mash_cv.core.matching import _match_template_region_multiscale, _resize_template
 from mash_cv.core.sampling import _read_region_luma
@@ -143,7 +143,11 @@ def probe_skill_use_dialog(session: CvSession, cmd: dict) -> dict:
     if master and stream is not None and not cmd.get("imagePath"):
         # Pixels and identity must refer to the same publication, even while decoding.
         img, metadata = stream.get_latest_snapshot()
-        err = missing_frame_error(stream, "no frame available") if img is None else None
+        # scrcpy keeps its last frame after the decoder exits. MuMu can detect
+        # a capture timeout while reading the snapshot, so check liveness here.
+        if not stream.is_alive():
+            return {"error": stream.stopped_error}
+        err = "no frame available" if img is None else None
     else:
         img, err = session.frames.load_frame(cmd)
     if img is None:
