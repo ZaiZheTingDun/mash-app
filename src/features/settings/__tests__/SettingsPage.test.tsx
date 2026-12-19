@@ -1036,6 +1036,7 @@ describe("SettingsPage", () => {
 
     const toggle = await screen.findByRole("switch", { name: "技能使用确认" });
     expect(toggle).not.toBeChecked();
+    expect(screen.getByText(/关闭后，御主技能漏点时仍可重试一次/)).toBeVisible();
 
     await user.click(toggle);
 
@@ -1045,6 +1046,7 @@ describe("SettingsPage", () => {
       });
     });
     expect(screen.getByRole("switch", { name: "技能使用确认" })).toBeChecked();
+    expect(screen.getByText(/检查无目标技能是否开始施放.*从者技能未响应时可重试一次/)).toBeVisible();
   });
 
   it("saves the global Extra class filter toggle", async () => {

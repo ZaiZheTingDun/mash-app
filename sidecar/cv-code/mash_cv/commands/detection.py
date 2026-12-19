@@ -3,13 +3,13 @@ from functools import partial
 import cv2
 import numpy as np
 
-from mash_cv.battle.probes import _probe_skill_use_dialog
+from mash_cv.battle.probes import _master_panel_open, _probe_skill_use_dialog
 from mash_cv.core.frames import FrameSource
 from mash_cv.core.geometry import DEFAULT_REGION, _crop_template
 from mash_cv.core.matching import _match_template_region_multiscale, _resize_template
 from mash_cv.core.sampling import _read_region_luma
 from mash_cv.core.session import CvSession
-from mash_cv.core.templates import TemplateStore, _read_template_image
+from mash_cv.core.templates import TemplateLoadError, TemplateStore, _read_template_image
 from mash_cv.core.text import _ocr_region
 from mash_cv.detection.elements import _find_element, _find_element_by_name
 from mash_cv.detection.friend_inventory import read_inventory
@@ -137,10 +137,24 @@ def read_region_luma(session: CvSession, cmd: dict) -> dict:
 
 
 def probe_skill_use_dialog(session: CvSession, cmd: dict) -> dict:
-    img, err = session.frames.load_frame(cmd)
+    master = cmd.get("masterSkill") is True
+    stream = session.frames.stream
+    metadata = None
+    if master and stream is not None and not cmd.get("imagePath"):
+        # Pixels and identity must refer to the same publication, even while decoding.
+        img, metadata = stream.get_latest_snapshot()
+        # scrcpy keeps its last frame after the decoder exits. MuMu can detect
+        # a capture timeout while reading the snapshot, so check liveness here.
+        if not stream.is_alive():
+            return {"error": stream.stopped_error}
+        err = "no frame available" if img is None else None
+    else:
+        img, err = session.frames.load_frame(cmd)
     if img is None:
+        if master:
+            return {"error": err}
         return {"found": False, "score": 0.0, "meanLuma": 0.0, "error": err}
-    return _probe_skill_use_dialog(
+    dialog = _probe_skill_use_dialog(
         session.store,
         img,
         cmd["templateKey"],
@@ -148,6 +162,30 @@ def probe_skill_use_dialog(session: CvSession, cmd: dict) -> dict:
         float(cmd.get("dialogThreshold", 0.8)),
         cmd.get("confirmRegion", DEFAULT_REGION),
     )
+    if not master:
+        return dialog
+
+    result = {"masterPanel": _master_panel_open(img), "dialog": dialog}
+    for key, name in (
+        ("menu", "battle_action_menu"),
+        ("attack", "attack_button"),
+        ("target", "skill_target_close_button"),
+        ("orderChange", "order_change_close_button"),
+    ):
+        try:
+            match = _find_element_by_name(session.ocr_service, session.settings, session.store, img, "Battle", name)
+            result[key] = None if match.get("error") else match["found"]
+        except TemplateLoadError:
+            # Only the extra controls are optional.
+            result[key] = None
+    if metadata and metadata.get("streamId") and metadata.get("frameId") is not None:
+        result.update(streamId=metadata["streamId"], frameId=metadata["frameId"])
+        if result["masterPanel"] is not None:
+            # A newer frame can invalidate the panel, never supply controls for this snapshot.
+            newer, _ = stream.wait_for_new_snapshot(metadata["frameId"], 0)
+            if newer is not None and _master_panel_open(newer) != result["masterPanel"]:
+                result["masterPanel"] = None
+    return result
 
 
 def ocr_region(session: CvSession, cmd: dict) -> dict:

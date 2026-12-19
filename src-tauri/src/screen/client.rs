@@ -444,12 +444,14 @@ impl SidecarClient {
         Ok(())
     }
 
+    pub(super) const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
     /// Send a JSON command and wait for the JSON response line.
     pub(super) fn send_recv(
         &mut self,
         request: &serde_json::Value,
     ) -> Result<serde_json::Value, CvError> {
-        self.send_recv_with_timeout(request, Duration::from_secs(10))
+        self.send_recv_with_timeout(request, Self::DEFAULT_REQUEST_TIMEOUT)
     }
 
     /// Like `send_recv` but with a caller-specified timeout. Used by commands

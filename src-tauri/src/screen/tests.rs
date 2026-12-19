@@ -2,6 +2,27 @@ use super::*;
 use std::path::Path;
 
 #[test]
+fn master_skill_frame_preserves_missing_controls_and_frame_identity() {
+    let frame: MasterSkillFrame = serde_json::from_value(serde_json::json!({
+        "streamId": "s1", "frameId": 49, "masterPanel": true,
+        "menu": true, "attack": true, "target": false, "orderChange": null,
+        "dialog": {"found": false, "score": 0.1, "meanLuma": 0.0}
+    }))
+    .unwrap();
+    assert_eq!(frame.stream_id.as_deref(), Some("s1"));
+    assert_eq!(frame.frame_id, Some(49));
+    assert_eq!(frame.master_panel, Some(true));
+    assert_eq!((frame.menu, frame.attack), (Some(true), Some(true)));
+    assert_eq!((frame.target, frame.order_change), (Some(false), None));
+    assert!(!frame.dialog.unwrap().found);
+    let missing: MasterSkillFrame = serde_json::from_str("{}").unwrap();
+    assert_eq!(
+        (missing.master_panel, missing.menu, missing.frame_id),
+        (None, None, None)
+    );
+}
+
+#[test]
 fn support_diagnostics_preserve_per_row_grand_icon_scores_on_the_wire() {
     let diagnostics: SupportDiagnostics = serde_json::from_value(serde_json::json!({
         "listRegion": {"x": 0.0, "y": 0.2, "w": 1.0, "h": 0.8},
