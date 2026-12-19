@@ -27,6 +27,9 @@ pub(crate) enum DeviceTarget {
     Mumu {
         install_path: PathBuf,
         vm_index: u32,
+        // Session preference, not part of the serialized device identity.
+        #[serde(skip)]
+        window_fallback: bool,
     },
 }
 
@@ -61,9 +64,10 @@ impl DeviceTarget {
             Self::Mumu {
                 install_path,
                 vm_index,
+                window_fallback,
             } => client
                 .active_native_game()
-                .is_some_and(|binding| binding.bound_to(install_path, *vm_index)),
+                .is_some_and(|binding| binding.bound_to(install_path, *vm_index, *window_fallback)),
             Self::Adb { .. } => false, // Re-resolve the Android display and touch preference.
         }
     }
@@ -78,7 +82,9 @@ impl DeviceTarget {
             Self::Mumu {
                 install_path,
                 vm_index,
-            } => mumu::Binding::open(install_path, vm_index, purpose).map(DeviceSession::new),
+                window_fallback,
+            } => mumu::Binding::open(install_path, vm_index, purpose, window_fallback)
+                .map(DeviceSession::new),
         }
     }
 }

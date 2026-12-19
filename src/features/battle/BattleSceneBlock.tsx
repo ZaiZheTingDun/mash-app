@@ -33,7 +33,6 @@ import { ActionRowControls } from "../../components/common/ActionRowControls";
 import { CriticalStrategyEditor } from "./CriticalStrategyEditor";
 import { GrandCardStrategyPanel } from "../advanced/AdvancedGrandStrategyPanel";
 import {
-  deriveMembersAfterAttackCards,
   memberRefAt,
   partyMembersToServants,
   resolveMemberRefIndex,
@@ -546,20 +545,8 @@ export function BattleSceneBlock({
     () => normalizeAttackPriority(scene.attackPriority ?? []),
     [scene.attackPriority]
   );
-  const attackActionLineups = useMemo(
-    () =>
-      attackPriority.map((_, index) =>
-        deriveMembersAfterAttackCards(
-          currentPartyMembers,
-          attackPriority.slice(0, index)
-        )
-      ),
-    [attackPriority, currentPartyMembers]
-  );
-  const currentAttackPartyMembers = useMemo(
-    () => deriveMembersAfterAttackCards(currentPartyMembers, attackPriority),
-    [attackPriority, currentPartyMembers]
-  );
+  // Every card is selected from the same hand, before any NP takes effect.
+  const attackPartyServants = partyMembersToServants(currentPartyMembers);
   const updateAttackPriority = (next: AttackCard[]) => {
     onChange(emptyLegacyFields({ ...scene, attackPriority: next }));
   };
@@ -608,10 +595,10 @@ export function BattleSceneBlock({
     }
   };
 
-  const renderAttackDraft = (draft: AttackDraft, draftPartyMembers: PartyMember[]) => (
+  const renderAttackDraft = (draft: AttackDraft) => (
     <AttackCommandDraft key={`attack-draft-${draft.targetIndex ?? "new"}`} draft={draft}
       initialCode={draft.targetIndex == null ? null : attackPriority[draft.targetIndex]?.commandCodeId}
-      members={draftPartyMembers} faces={faces} onDraftChange={setAttackDraft}
+      members={currentPartyMembers} faces={faces} onDraftChange={setAttackDraft}
       onSelect={finishAttackAction} onCancel={() => setAttackDraft(null)} />
   );
 
@@ -843,10 +830,7 @@ export function BattleSceneBlock({
         <div className="battle-action-list">
           {attackPriority.map((card, index) => {
             const rowDraft = attackDraft?.targetIndex === index ? attackDraft : null;
-            const attackPartyMembers =
-              attackActionLineups[index] ?? currentPartyMembers;
-            const attackPartyServants = partyMembersToServants(attackPartyMembers);
-            if (rowDraft) return renderAttackDraft(rowDraft, attackPartyMembers);
+            if (rowDraft) return renderAttackDraft(rowDraft);
             return (
               <div className="battle-action-row committed command-attack-row" key={card.id}>
                 {index >= FIXED_ATTACK_CARD_COUNT ? (
@@ -868,7 +852,7 @@ export function BattleSceneBlock({
                 <AttackActionFace
                   onSelect={() => setAttackDraft({ step: "source", targetIndex: index })}
                   card={card}
-                  partyMembers={attackPartyMembers}
+                  partyMembers={currentPartyMembers}
                   faces={faces}
                 />
                 <button
@@ -887,7 +871,7 @@ export function BattleSceneBlock({
               </div>
             );
           })}
-          {attackDraft?.targetIndex === null ? renderAttackDraft(attackDraft, currentAttackPartyMembers) : (
+          {attackDraft?.targetIndex === null ? renderAttackDraft(attackDraft) : (
             <div className="battle-add-row">
               <AddRowTrigger iconSize={16} transparentIconBackground
                 onClick={() => setAttackDraft({ step: "source", targetIndex: null })}

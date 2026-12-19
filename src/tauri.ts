@@ -32,7 +32,7 @@ function shouldUseDevMock(): boolean {
 export function invoke<T = unknown>(cmd: string, args?: InvokeArgs): Promise<T> {
   if (shouldUseDevMock()) {
     return invokeDevMock<T>(cmd, args).then(result => {
-      if (cmd === "set_device_backend") {
+      if (cmd === "set_device_backend" || cmd === "set_mumu_window_fallback") {
         window.dispatchEvent(new CustomEvent("device-connection-changed", { detail: result }));
       }
       return result;

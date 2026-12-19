@@ -8,6 +8,7 @@ use crate::commands::settings::{
     TouchControlMode, TouchControlSettings, TouchControlSettingsState,
 };
 use crate::operation_log::{self, DebugSource};
+use crate::platform::{macos_product_version, MacOsVersion};
 use crate::server::{STREAM_BIT_RATE, STREAM_MAX_FPS, STREAM_MAX_SIZE};
 use base64::Engine;
 use std::path::{Path, PathBuf};
@@ -89,56 +90,57 @@ pub struct TemplateLoadSpec {
     pub key_prefix: Option<String>,
 }
 
-impl SidecarClient {
-    /// Spawn the mash-cv sidecar and optionally load templates + config.
-    ///
-    /// ``server`` is forwarded to the sidecar via a `set_server` REPL call
-    /// after templates / config are loaded so the sidecar can pin the
-    /// matching OCR model on first use. Defaulting on the sidecar side
-    /// means an older sidecar binary that doesn't recognize `set_server`
-    /// degrades to JP-only behaviour rather than failing the spawn.
-    pub fn spawn(
-        app: &crate::ProfileApp,
-        template_dirs: &[TemplateLoadSpec],
-        config_paths: &[PathBuf],
-        server: crate::Server,
-    ) -> Result<Self, String> {
-        let exe = crate::resolve_sidecar_exe(app)
-            .ok_or_else(|| "无法解析 mash-cv runtime，请先安装 CV 运行时".to_string())?;
-        if !exe.exists() {
-            return Err(format!(
-                "未找到 mash-cv runtime 可执行文件 ({}). 请先下载并安装当前版本需要的 CV 运行时。",
-                exe.display()
-            ));
-        }
-        let code_dir = crate::resolve_sidecar_code_dir(app)
-            .ok_or_else(|| "未找到应用内置的 CV 代码，请重新安装应用".to_string())?;
-        if !code_dir.join("mash_cv").is_dir() {
-            return Err(format!(
-                "未找到 mash-cv code 包 ({}). 请重新安装应用。",
-                code_dir.display()
-            ));
-        }
-        let models_dir = crate::resolve_sidecar_models_dir(app)
-            .ok_or_else(|| "无法解析 mash-cv OCR 模型目录，请先安装 CV runtime 包".to_string())?;
-        if !models_dir.is_dir() {
-            return Err(format!(
-                "未找到 mash-cv OCR 模型目录 ({}). 请先下载并安装当前版本需要的 CV runtime 包。",
-                models_dir.display()
-            ));
-        }
-        let servants_json = crate::resolve_servants_json_path(app)
-            .ok_or_else(|| "从者汇总资源缺失或无效，请重新下载资源包".to_string())?;
-        if !servants_json.is_file() {
-            return Err(format!(
-                "未找到从者元数据文件 ({})",
-                servants_json.display()
-            ));
-        }
+// Apple Silicon CV runtime 0.2.0 ships NumPy, ONNX Runtime and PyAV built for macOS 14.
+const MIN_CV_MACOS_MAJOR: u32 = 14;
 
-        let cmd = app
+// Keep file checks, host compatibility and the handshake in the same startup
+// path even when tests substitute the platform and process boundary.
+pub(crate) trait SidecarHost {
+    fn sidecar_exe(&self) -> Option<PathBuf>;
+    fn sidecar_code_dir(&self) -> Option<PathBuf>;
+    fn sidecar_models_dir(&self) -> Option<PathBuf>;
+    fn servants_json_path(&self) -> Option<PathBuf>;
+    fn macos_version(&self) -> Option<MacOsVersion>;
+    fn start_process(
+        &self,
+        exe: &Path,
+        code_dir: &Path,
+        models_dir: &Path,
+        servants_json: &Path,
+    ) -> Result<SidecarClient, String>;
+}
+
+impl SidecarHost for crate::ProfileApp {
+    fn sidecar_exe(&self) -> Option<PathBuf> {
+        crate::resolve_sidecar_exe(self)
+    }
+
+    fn sidecar_code_dir(&self) -> Option<PathBuf> {
+        crate::resolve_sidecar_code_dir(self)
+    }
+
+    fn sidecar_models_dir(&self) -> Option<PathBuf> {
+        crate::resolve_sidecar_models_dir(self)
+    }
+
+    fn servants_json_path(&self) -> Option<PathBuf> {
+        crate::resolve_servants_json_path(self)
+    }
+
+    fn macos_version(&self) -> Option<MacOsVersion> {
+        macos_product_version()
+    }
+
+    fn start_process(
+        &self,
+        exe: &Path,
+        code_dir: &Path,
+        models_dir: &Path,
+        servants_json: &Path,
+    ) -> Result<SidecarClient, String> {
+        let cmd = self
             .shell()
-            .command(&exe)
+            .command(exe)
             .env("MASH_CV_CODE_DIR", code_dir.to_string_lossy().to_string())
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .env(
@@ -159,7 +161,7 @@ impl SidecarClient {
         // Bridge the async tokio receiver into a sync std::mpsc channel so the
         // blocking runner thread can call recv() without an async runtime.
         let (line_tx, line_rx) = mpsc::channel::<String>();
-        let log_app = app.clone();
+        let log_app = self.clone();
 
         tauri::async_runtime::spawn(async move {
             while let Some(event) = rx.recv().await {
@@ -175,6 +177,14 @@ impl SidecarClient {
                     CommandEvent::Stderr(bytes) => {
                         let msg = String::from_utf8_lossy(&bytes);
                         for line in msg.lines().map(str::trim).filter(|line| !line.is_empty()) {
+                            if let Some(warning) = line.strip_prefix("[mumu-window-warning] ") {
+                                operation_log::emit(
+                                    &log_app,
+                                    crate::runner::LogLevel::Warn,
+                                    warning,
+                                );
+                                continue;
+                            }
                             let message = format!("[mash-cv stderr] {line}");
                             eprintln!("{message}");
                             operation_log::emit_debug(&log_app, DebugSource::Sidecar, message);
@@ -201,7 +211,7 @@ impl SidecarClient {
             }
         });
 
-        let mut client = Self {
+        Ok(SidecarClient {
             #[cfg(test)]
             script: None,
             transport: Arc::new(Mutex::new(SidecarTransport {
@@ -209,7 +219,7 @@ impl SidecarClient {
                 line_rx,
                 next_id: 1,
             })),
-            touch_settings: app.state::<TouchControlSettingsState>().0.clone(),
+            touch_settings: self.state::<TouchControlSettingsState>().0.clone(),
             stream: None,
             healthy: true,
             detection_screens: None,
@@ -217,7 +227,71 @@ impl SidecarClient {
             diagnostic_enabled: false,
             recognition_context: serde_json::json!({}),
             recognition_device: serde_json::json!({}),
-        };
+        })
+    }
+}
+
+impl SidecarClient {
+    /// Spawn the mash-cv sidecar and optionally load templates + config.
+    ///
+    /// ``server`` is forwarded to the sidecar via a `set_server` REPL call
+    /// after templates / config are loaded so the sidecar can pin the
+    /// matching OCR model on first use. Defaulting on the sidecar side
+    /// means an older sidecar binary that doesn't recognize `set_server`
+    /// degrades to JP-only behaviour rather than failing the spawn.
+    pub(crate) fn spawn(
+        host: &impl SidecarHost,
+        template_dirs: &[TemplateLoadSpec],
+        config_paths: &[PathBuf],
+        server: crate::Server,
+    ) -> Result<Self, String> {
+        let exe = host
+            .sidecar_exe()
+            .ok_or_else(|| "无法解析 mash-cv runtime，请先安装 CV 运行时".to_string())?;
+        if !exe.exists() {
+            return Err(format!(
+                "未找到 mash-cv runtime 可执行文件 ({}). 请先下载并安装当前版本需要的 CV 运行时。",
+                exe.display()
+            ));
+        }
+        let code_dir = host
+            .sidecar_code_dir()
+            .ok_or_else(|| "未找到应用内置的 CV 代码，请重新安装应用".to_string())?;
+        if !code_dir.join("mash_cv").is_dir() {
+            return Err(format!(
+                "未找到 mash-cv code 包 ({}). 请重新安装应用。",
+                code_dir.display()
+            ));
+        }
+        let models_dir = host
+            .sidecar_models_dir()
+            .ok_or_else(|| "无法解析 mash-cv OCR 模型目录，请先安装 CV runtime 包".to_string())?;
+        if !models_dir.is_dir() {
+            return Err(format!(
+                "未找到 mash-cv OCR 模型目录 ({}). 请先下载并安装当前版本需要的 CV runtime 包。",
+                models_dir.display()
+            ));
+        }
+        let servants_json = host
+            .servants_json_path()
+            .ok_or_else(|| "从者汇总资源缺失或无效，请重新下载资源包".to_string())?;
+        if !servants_json.is_file() {
+            return Err(format!(
+                "未找到从者元数据文件 ({})",
+                servants_json.display()
+            ));
+        }
+
+        if let Some(version) = host
+            .macos_version()
+            .filter(|v| v.major < MIN_CV_MACOS_MAJOR)
+        {
+            return Err(format!(
+                "当前系统为 macOS {}，CV 运行时需要 macOS {MIN_CV_MACOS_MAJOR} 或更高版本。请升级系统后重试。",
+                version.product
+            ));
+        }
+        let mut client = host.start_process(&exe, &code_dir, &models_dir, &servants_json)?;
 
         // Wait for the sidecar to finish its cold-boot before sending any real
         // commands. The PyInstaller onefile bundle (OpenCV + PyAV) can take
@@ -591,8 +665,11 @@ impl SidecarClient {
     pub(crate) fn mumu_snapshot(
         &mut self,
         binding: &crate::device::mumu::Binding,
+        list_preview: bool,
     ) -> Result<String, String> {
-        let req = request(SidecarCommand::MumuSnapshot, binding.params())?;
+        let mut params = binding.params();
+        params["listPreview"] = serde_json::json!(list_preview);
+        let req = request(SidecarCommand::MumuSnapshot, params)?;
         let resp = self
             .send_recv_with_timeout(&req, Duration::from_secs(15))
             .inspect_err(|_| self.healthy = false)
@@ -830,6 +907,9 @@ impl Drop for SidecarClient {
         self.shutdown();
     }
 }
+
+#[cfg(test)]
+mod startup_tests;
 
 #[cfg(test)]
 mod tests {

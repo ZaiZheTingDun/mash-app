@@ -169,6 +169,7 @@ fn grand_startup_routes_keep_action_order_and_control_only_turns_suppress_ready_
                 &scene,
                 battle.grand_progress().controls,
                 &original,
+                battle.grand_members(&scene, &original),
                 route,
                 |_, _, _| {},
             );
@@ -241,6 +242,7 @@ fn scenes_keep_zero_control_startup_and_waiting_for_a_hand_distinct_until_new_ba
         &early,
         0,
         &io.members,
+        io.members.clone(),
         StartupRoute::BeforeAttack,
         |_, _, _| {},
     );
@@ -260,6 +262,7 @@ fn scenes_keep_zero_control_startup_and_waiting_for_a_hand_distinct_until_new_ba
         &scene,
         battle.grand_progress().controls,
         &io.members,
+        io.members.clone(),
         StartupRoute::Matched,
         |_, _, _| {},
     );
@@ -296,7 +299,14 @@ fn grand_projects_owned_and_support_identities_from_an_already_changed_lineup() 
     io.members[3] = None;
     let original = io.members.clone();
     let scene = opening_scene();
-    let plan = GrandStartup::prepare(&scene, 0, &original, StartupRoute::Matched, |_, _, _| {});
+    let plan = GrandStartup::prepare(
+        &scene,
+        0,
+        &original,
+        original.clone(),
+        StartupRoute::Matched,
+        |_, _, _| {},
+    );
     assert_eq!(
         plan.frontline,
         ([Some(10), Some(10), Some(30)], [false, true, false])

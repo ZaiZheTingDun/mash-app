@@ -42,6 +42,34 @@ pub(crate) fn build_party_members(config: &RunConfig) -> [Option<PartyMemberRunt
 }
 
 impl Runner {
+    pub(crate) fn ensure_observed_party(&mut self) -> &mut ObservedPartyState {
+        let battle = &mut self.battle;
+        battle.observed_party.get_or_insert_with(|| {
+            let members = build_party_members(&self.config);
+            if self.advanced_mode {
+                ObservedPartyState::new(members)
+            } else {
+                normal_party_state_from(
+                    members,
+                    &self.scenes,
+                    battle.current_scene_index,
+                    battle.current_turn_index,
+                    battle.executed_turn_key,
+                )
+            }
+        })
+    }
+
+    pub(crate) fn current_or_initial_frontline(&self) -> ([Option<u32>; 3], [bool; 3]) {
+        let members = self
+            .battle
+            .observed_party
+            .as_ref()
+            .map(|party| frontline_party_members(&party.members))
+            .unwrap_or_else(|| frontline_party_members(&self.build_full_party_members()));
+        frontline_party_ids_and_supports(&members)
+    }
+
     pub(crate) fn build_full_party_ids(&self) -> [Option<u32>; 6] {
         party_member_ids(&self.build_full_party_members())
     }
@@ -50,26 +78,16 @@ impl Runner {
         build_party_members(&self.config)
     }
 
-    pub(crate) fn normal_current_party_members(&self) -> [Option<PartyMemberRuntime>; 3] {
-        let full = normal_current_party_members_from(
-            self.build_full_party_members(),
-            &self.scenes,
-            self.battle.current_scene_index,
-            self.battle.current_turn_index,
-            self.battle.executed_turn_key,
-        );
-        frontline_party_members(&full)
+    pub(crate) fn normal_current_party_members(&mut self) -> [Option<PartyMemberRuntime>; 3] {
+        frontline_party_members(&self.ensure_observed_party().members)
     }
 
-    pub(crate) fn resolve_normal_turn_for_current_members(&self, turn: &BattleTurn) -> BattleTurn {
+    pub(crate) fn resolve_normal_turn_for_current_members(
+        &mut self,
+        turn: &BattleTurn,
+    ) -> BattleTurn {
         let original_members = self.build_full_party_members();
-        let mut members = normal_current_party_members_from(
-            original_members.clone(),
-            &self.scenes,
-            self.battle.current_scene_index,
-            self.battle.current_turn_index,
-            self.battle.executed_turn_key,
-        );
+        let mut members = self.ensure_observed_party().members.clone();
         let mut preparation_actions = Vec::new();
 
         for action in turn_preparation_actions(turn) {
@@ -151,18 +169,19 @@ impl Runner {
         &self,
         scene: &AdvancedBattleScene,
     ) -> ([Option<u32>; 3], [bool; 3]) {
-        self.battle
-            .grand_progress()
-            .frontline(scene, &self.build_full_party_members())
+        let members = self
+            .battle
+            .grand_members(scene, &self.build_full_party_members());
+        frontline_party_ids_and_supports(&frontline_party_members(&members))
     }
 
     pub(crate) fn advanced_actions_and_members_after(
         &self,
-        already_executed: impl Iterator<Item = Action>,
+        scene: &AdvancedBattleScene,
         pending: impl Iterator<Item = Action>,
     ) -> (Vec<Action>, [Option<PartyMemberRuntime>; 3]) {
         let original = self.build_full_party_members();
-        let mut members = replay_grand_members(&original, already_executed);
+        let mut members = self.battle.grand_members(scene, &original);
         let mut actions = Vec::new();
         for action in pending {
             let Some(resolved) = resolve_available_member_action(&members, &original, &action)
@@ -190,6 +209,22 @@ fn replay_grand_members(
     members
 }
 
+impl BattleState {
+    pub(crate) fn grand_members(
+        &self,
+        scene: &AdvancedBattleScene,
+        original: &[Option<PartyMemberRuntime>; 6],
+    ) -> [Option<PartyMemberRuntime>; 6] {
+        self.observed_party
+            .as_ref()
+            .map(|party| party.members.clone())
+            .unwrap_or_else(|| {
+                replay_grand_members(original, self.grand_progress().active_actions(scene))
+            })
+    }
+}
+
+#[cfg(test)]
 impl GrandSceneProgress {
     pub(crate) fn frontline(
         &self,

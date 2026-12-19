@@ -676,8 +676,16 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
     case "import_configurations":
       return { importedProjects: [] } as T;
     case "get_device_connection": return deviceConnection as T;
+    case "set_mumu_window_fallback":
+      deviceConnection = {
+        ...deviceConnection, mumuWindowFallback: args.value === true, revision: deviceConnection.revision + 1,
+      };
+      return deviceConnection as T;
     case "set_device_backend":
-      deviceConnection = { ...(args.backend === "adb" ? generalConnection : nativeConnection), revision: deviceConnection.revision + 1 };
+      deviceConnection = {
+        ...(args.backend === "adb" ? generalConnection : nativeConnection),
+        mumuWindowFallback: deviceConnection.mumuWindowFallback, revision: deviceConnection.revision + 1,
+      };
       return deviceConnection as T;
     case "check_device":
       if (deviceConnection.backend === "mumu") return { connected: true, deviceName: "MuMu #0" } as T;

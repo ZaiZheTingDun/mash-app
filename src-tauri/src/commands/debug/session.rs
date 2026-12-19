@@ -78,11 +78,7 @@ pub(crate) fn ensure_debug_sidecar(
     debug_state: &DebugSidecar,
     server: Server,
 ) -> Result<(), String> {
-    let mut guard = debug_state.0.lock().unwrap();
-    if guard.as_ref().is_some_and(|client| !client.is_healthy()) {
-        *guard = None;
-    }
-    if guard.is_none() {
+    ensure_debug_sidecar_with(debug_state, server, |server| {
         let tdirs = resolve_template_dirs(app, server);
         let cfgs = resolve_cv_config_paths(app, server);
         eprintln!(
@@ -100,15 +96,28 @@ pub(crate) fn ensure_debug_sidecar(
                 .collect::<Vec<_>>()
                 .join(","),
         );
-        let client =
-            crate::commands::automation::spawn_configured_sidecar(app, server).map_err(|err| {
-                if let Some(user_message) = crate::screen::sidecar_startup_user_message(&err) {
-                    eprintln!("[debug] sidecar startup detail: {err}");
-                    user_message.to_string()
-                } else {
-                    err
-                }
-            })?;
+        crate::commands::automation::spawn_configured_sidecar(app, server)
+    })
+}
+
+fn ensure_debug_sidecar_with(
+    debug_state: &DebugSidecar,
+    server: Server,
+    spawn: impl FnOnce(Server) -> Result<SidecarClient, String>,
+) -> Result<(), String> {
+    let mut guard = debug_state.0.lock().unwrap();
+    if guard.as_ref().is_some_and(|client| !client.is_healthy()) {
+        *guard = None;
+    }
+    if guard.is_none() {
+        let client = spawn(server).map_err(|err| {
+            if let Some(user_message) = crate::screen::sidecar_startup_user_message(&err) {
+                eprintln!("[debug] sidecar startup detail: {err}");
+                user_message.to_string()
+            } else {
+                err
+            }
+        })?;
         eprintln!("[debug] sidecar ready");
         *guard = Some(client);
     }
@@ -268,6 +277,29 @@ mod tests {
     use super::*;
     use crate::commands::settings::TouchControlMode;
     use serde_json::json;
+
+    #[test]
+    fn jp_debug_cv_startup_preserves_version_and_resource_errors_and_reuses_client() {
+        let debug = DebugSidecar::new();
+        let error = ensure_debug_sidecar_with(&debug, Server::Jp, |server| {
+            assert_eq!(server, Server::Jp);
+            SidecarClient::spawn_on_old_macos(server)
+        })
+        .unwrap_err();
+        assert_eq!(
+            error,
+            "当前系统为 macOS 13.6，CV 运行时需要 macOS 14 或更高版本。请升级系统后重试。"
+        );
+
+        let missing =
+            ensure_debug_sidecar_with(&debug, Server::Jp, SidecarClient::spawn_without_catalog)
+                .unwrap_err();
+        assert!(missing.starts_with("未找到从者元数据文件 ("));
+        assert!(missing.ends_with("servants.json)"));
+        ensure_debug_sidecar_with(&debug, Server::Jp, |_| Ok(SidecarClient::scripted([]))).unwrap();
+        ensure_debug_sidecar_with(&debug, Server::Jp, |_| panic!("unexpected startup check"))
+            .unwrap();
+    }
 
     #[test]
     fn regular_capture_probes_a_cached_stream_without_waiting_and_keeps_its_own_frame() {

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { renderWithTheme } from "../../../test/renderWithTheme";
 import { BattleSceneBlock } from "../BattleSceneBlock";
+import { deriveTurnPartyMembers } from "../../team/partyServants";
 import type { BattleTurn } from "../../../types/command";
 import type { Servant } from "../../../types/servant";
 import type { PartyMember } from "../../team/partyServants";
@@ -702,39 +703,57 @@ describe("BattleSceneBlock staged action editor", () => {
     ]);
   });
 
-  it("uses the post-NP replacement lineup when setting later attack rows", async () => {
+  it("keeps the original NP owner for later fixed and fallback cards", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
-    renderWithTheme(
-      <BattleSceneBlock
-        scene={makeScene({
-          attackPriority: [
-            { id: "atk_1", card: "servant_1_np" },
-            { id: "atk_2", card: null },
-            { id: "atk_3", card: null },
-          ],
-        })}
-        partyServants={[ARASH, PARTY[1], PARTY[2], PARTY[3], PARTY[4], PARTY[5]]}
-        onChange={onChange}
-      />
-    );
+    const lineup = [ARASH, ...PARTY.slice(1)];
+    const members = lineup.map((servant, index) => ({ memberId: `slot-${index}`, servant, isSupport: index === 0 }));
+    const scene = makeScene({ attackPriority: [{ id: "np", card: "servant_1_np" }] });
+    renderWithTheme(<BattleSceneBlock step="attack" scene={scene} partyServants={lineup} partyMembers={members} onChange={onChange} />);
 
-    expect(screen.getByRole("button", { name: "阿拉什 宝具" })).toBeInTheDocument();
+    for (const [index, button] of [[1, "未设置攻击"], [3, "添加一项新的行动"]] as const) {
+      await user.click(screen.getAllByRole("button", { name: button })[0]);
+      expect(screen.queryByRole("button", { name: "丁" })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "阿拉什" }));
+      await user.click(screen.getByRole("button", { name: "红卡" }));
+      const saved = onChange.mock.lastCall![0] as BattleTurn;
+      expect(saved.attackPriority[index]).toMatchObject({
+        card: "servant_1_buster", memberId: "slot-0", servantId: 16, isSupport: true,
+      });
+    }
+  });
 
-    await user.click(screen.getAllByRole("button", { name: "未设置攻击" })[0]);
-
-    expect(screen.getByRole("button", { name: "丁" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "乙" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "丙" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "阿拉什" })).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "丁" }));
-    await user.click(screen.getByRole("button", { name: "红卡" }));
-
-    const next = onChange.mock.calls[0][0] as BattleTurn;
-    expect(next.attackPriority[1]).toMatchObject({
-      card: "servant_1_buster",
+  it.each(["暴击模式", "高级模式"])("preserves the hidden NP without replaying it in %s", async mode => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const lineup = [makeServant(478, "泳装莉莉丝"), PARTY[1], PARTY[2], ARASH, PARTY[4], PARTY[5]];
+    const members = lineup.map((servant, index) => ({ memberId: `slot-${index}`, servant, isSupport: index === 2 }));
+    const first = makeScene({
+      attackMode: "normal",
+      preparationActions: [{
+        type: "servant", id: "lilith-s3", servant: "servant_1", skill: "skill_3", target: null,
+        skillSelection: { type: "SelectAddInfo", index: 1, optionCount: 2 },
+      }],
+      attackPriority: [{ id: "np", card: "servant_1_np" }],
     });
+    const renderTurn = (scene: BattleTurn) => <BattleSceneBlock step="attack" scene={scene}
+      partyServants={lineup} partyMembers={members} turnAttackModesEnabled onChange={onChange} />;
+    const nextFront = (turn: BattleTurn) => deriveTurnPartyMembers(members, [{ id: "wave", turns: [turn, makeScene()] }], 0, 1)[0];
+    const { rerender } = renderWithTheme(renderTurn(first));
+
+    await user.click(screen.getByRole("button", { name: mode }));
+    const switched = onChange.mock.lastCall![0] as BattleTurn;
+    expect(switched.attackPriority).toEqual(first.attackPriority);
+    expect(nextFront(switched)).toEqual(members[0]);
+
+    rerender(renderTurn(switched));
+    await user.click(screen.getByRole("button", { name: "普通模式" }));
+    const restored = onChange.mock.lastCall![0] as BattleTurn;
+    expect(nextFront(restored)).toEqual(members[3]);
+    rerender(renderTurn(restored));
+    await user.click(screen.getAllByRole("button", { name: "未设置攻击" })[0]);
+    expect(screen.getByRole("button", { name: "泳装莉莉丝" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "阿拉什" })).not.toBeInTheDocument();
   });
 
   it("clears a fixed attack chain row without removing it", async () => {

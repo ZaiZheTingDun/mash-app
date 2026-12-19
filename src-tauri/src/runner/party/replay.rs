@@ -113,15 +113,52 @@ pub(crate) fn apply_completed_turn_lineup_changes(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn normal_current_party_members_from(
-    mut members: [Option<PartyMemberRuntime>; 6],
+    members: [Option<PartyMemberRuntime>; 6],
     scenes: &[BattleScene],
     current_scene_index: usize,
     current_turn_index: usize,
     executed_turn_key: Option<(usize, usize)>,
 ) -> [Option<PartyMemberRuntime>; 6] {
+    normal_party_state_from(
+        members,
+        scenes,
+        current_scene_index,
+        current_turn_index,
+        executed_turn_key,
+    )
+    .members
+}
+
+// Saved normal priorities survive mode changes. Only normal mode uses them,
+// and a single NP slot can be selected at most once in the same hand.
+fn planned_np_slots(turn: &BattleTurn) -> impl Iterator<Item = usize> + '_ {
+    let priorities = match turn.attack_mode {
+        AttackMode::Normal => turn.attack_priority.as_slice(),
+        AttackMode::Critical | AttackMode::Advanced => &[],
+    };
+    let mut used = [false; 3];
+    priorities.iter().filter_map(move |card| {
+        let (position, kind) = parse_priority_card(card.card.as_deref()?)?;
+        let index = position - 1;
+        if kind != "np" || used[index] {
+            return None;
+        }
+        used[index] = true;
+        Some(index)
+    })
+}
+
+pub(crate) fn normal_party_state_from(
+    members: [Option<PartyMemberRuntime>; 6],
+    scenes: &[BattleScene],
+    current_scene_index: usize,
+    current_turn_index: usize,
+    executed_turn_key: Option<(usize, usize)>,
+) -> ObservedPartyState {
     let original_members = members.clone();
-    let mut np_use_counts: HashMap<PartyMemberRuntime, u32> = HashMap::new();
+    let mut party = ObservedPartyState::new(members);
     for (scene_index, scene) in scenes.iter().enumerate() {
         if scene_index > current_scene_index {
             break;
@@ -142,25 +179,21 @@ pub(crate) fn normal_current_party_members_from(
             if prep_has_executed {
                 for action in turn_preparation_actions(turn) {
                     if let Some(resolved) =
-                        resolve_available_member_action(&members, &original_members, action)
+                        resolve_available_member_action(&party.members, &original_members, action)
                     {
-                        apply_party_member_lineup_change(&mut members, &resolved);
+                        party.apply_action(&resolved);
                     }
                 }
             }
 
             if before_current_scene || before_current_turn {
-                apply_completed_turn_lineup_changes(
-                    &mut members,
-                    &original_members,
-                    turn,
-                    &mut np_use_counts,
-                );
+                party.submit_attack(planned_np_slots(turn));
+                party.resolve_attack();
             }
         }
         if scene_index == current_scene_index {
             break;
         }
     }
-    members
+    party
 }

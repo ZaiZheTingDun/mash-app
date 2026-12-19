@@ -31,11 +31,8 @@ impl Runner {
         let Some((turn_number, turn_actions)) = progress.next_turn(scene) else {
             return Ok(true);
         };
-        let active_actions = progress.active_actions(scene);
-        let (resolved_actions, _) = self.advanced_actions_and_members_after(
-            active_actions.into_iter(),
-            turn_actions.iter().cloned(),
-        );
+        let (resolved_actions, _) =
+            self.advanced_actions_and_members_after(scene, turn_actions.iter().cloned());
 
         if !resolved_actions.is_empty() {
             self.emit("Battle", &format!("执行 Turn {turn_number} 技能"));
@@ -89,11 +86,7 @@ impl Runner {
                 let (party_ids, party_supports) = scene
                     .filter(|_| strategy.is_some())
                     .map(|scene| self.advanced_current_frontline(scene))
-                    .unwrap_or_else(|| {
-                        frontline_party_ids_and_supports(&frontline_party_members(
-                            &self.build_full_party_members(),
-                        ))
-                    });
+                    .unwrap_or_else(|| self.current_or_initial_frontline());
                 let plan = super::advanced_runtime::AdvancedPlan {
                     scene: scene.cloned(),
                     strategy: strategy.cloned(),

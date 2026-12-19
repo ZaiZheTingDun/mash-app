@@ -31,11 +31,22 @@ pub(super) trait SkillIo: PanelIo {
     fn wait_order_change(&mut self) -> AutomationResult<bool>;
     fn order_change(&mut self, change: &crate::OrderChangeSelection) -> AutomationResult<bool>;
     fn finish(&mut self) -> AutomationResult<bool>;
-    fn fail(&mut self, label: &str, reason: &str) -> bool;
+    fn fail(&mut self, label: &str, reason: &str) -> SkillExecution;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SkillExecution {
+    Applied,
+    AlreadyUsed,
+    Failed,
 }
 
 impl OrdinarySkill<'_> {
-    pub(super) fn play(&self, io: &mut impl SkillIo, verify: bool) -> AutomationResult<bool> {
+    pub(super) fn play(
+        &self,
+        io: &mut impl SkillIo,
+        verify: bool,
+    ) -> AutomationResult<SkillExecution> {
         let master = !matches!(self.actor, SkillActor::Servant);
         let expected = skill_post_tap_expectation(
             self.selection,
@@ -45,7 +56,7 @@ impl OrdinarySkill<'_> {
         let mut previous = None;
         for retry in [false, true] {
             if io.cancelled() {
-                return Ok(false);
+                return Ok(SkillExecution::Failed);
             }
             let can_retry = !retry && (master || verify);
             let panel = if master {
@@ -60,7 +71,7 @@ impl OrdinarySkill<'_> {
                 }
                 Some(Panel::Unavailable | Panel::MissedToggle(_)) => {
                     if io.cancelled() {
-                        return Ok(false);
+                        return Ok(SkillExecution::Failed);
                     }
                     let message = if retry {
                         "未能确认御主面板可操作，未重发技能"
@@ -82,12 +93,12 @@ impl OrdinarySkill<'_> {
                 }
             };
             if io.cancelled() {
-                return Ok(false);
+                return Ok(SkillExecution::Failed);
             }
             match outcome {
                 None if can_retry => continue,
                 None => return Ok(io.fail(self.label, SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE)),
-                Some(SkillPostTapOutcome::AlreadyUsed) => return Ok(true),
+                Some(SkillPostTapOutcome::AlreadyUsed) => return Ok(SkillExecution::AlreadyUsed),
                 Some(
                     SkillPostTapOutcome::Confirmed | SkillPostTapOutcome::ProceedWithoutDialog,
                 ) => {}
@@ -101,16 +112,16 @@ impl OrdinarySkill<'_> {
                 }
                 // Once slot selection begins, never replay the master skill.
                 if io.cancelled() {
-                    return Ok(false);
+                    return Ok(SkillExecution::Failed);
                 }
                 if !io.order_change(change)? {
                     return Ok(io.fail(self.label, "Order Change 执行失败"));
                 }
-                return Ok(true);
+                return Ok(SkillExecution::Applied);
             }
             if let Some(option) = self.selection {
                 if !io.choose(option, self.label) {
-                    return Ok(false);
+                    return Ok(SkillExecution::Failed);
                 }
             }
             if let Some(point) = self.target {
@@ -123,7 +134,7 @@ impl OrdinarySkill<'_> {
                 // The skill may already have fired. No failures past this tap
                 // can safely send another activation.
                 if io.cancelled() {
-                    return Ok(false);
+                    return Ok(SkillExecution::Failed);
                 }
                 if !io.target(point) {
                     return Ok(io.fail(self.label, "点击技能目标失败"));
@@ -143,7 +154,7 @@ impl OrdinarySkill<'_> {
             if !io.finish()? {
                 return Ok(io.fail(self.label, "等待攻击按钮超时"));
             }
-            return Ok(true);
+            return Ok(SkillExecution::Applied);
         }
         Ok(io.fail(self.label, SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE))
     }
@@ -230,8 +241,9 @@ impl SkillIo for Runner {
         self.skip_after_skill()?;
         self.wait_for_attack_button("Battle", SKILL_WAIT_TIMEOUT)
     }
-    fn fail(&mut self, label: &str, reason: &str) -> bool {
-        self.fail_skill_execution(label, reason)
+    fn fail(&mut self, label: &str, reason: &str) -> SkillExecution {
+        self.fail_skill_execution(label, reason);
+        SkillExecution::Failed
     }
 }
 
