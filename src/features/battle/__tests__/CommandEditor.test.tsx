@@ -983,6 +983,18 @@ describe("CommandEditor pagination", () => {
     });
   });
 
+  it("shows the Grand turn's preparation target without adding a scene-wide target", async () => {
+    mockInvoke(async (cmd: string) => cmd === "load_advanced_battle_scenes" ? [{
+      id: "grand",
+      turns: [{ id: "first", actions: [{ id: "target", type: "enemyTarget", target: "enemy_2" }] }],
+      rules: [],
+    } satisfies AdvancedBattleScene] : []);
+    renderWithTheme(<CommandEditor projectId="grand" advancedMode partyLineup={[]} />);
+    await userEvent.click(await screen.findByRole("button", { name: /^\d+ 敌方目标/ }));
+    expect(screen.getByText("准备阶段最后选中敌人 2，攻击前不再选敌")).toBeVisible();
+    expect(screen.getByRole("button", { name: "清除目标" })).toBeDisabled();
+  });
+
   it("restores the saved advanced enemy target", async () => {
     mockInvoke(async (cmd: string) => {
       if (cmd === "load_advanced_battle_scenes") {

@@ -47,6 +47,7 @@ import {
   skillSlotIndex,
   createId,
   emptyLegacyFields,
+  lastPreparationTarget,
   normalizeAttackPriority,
   sourceIndex,
   type AttackDraft,
@@ -812,6 +813,7 @@ export function BattleSceneBlock({
 
       {(step == null || step === "enemy") && <EnemyTargetSelector
         value={scene.enemyTarget}
+        preparationTarget={lastPreparationTarget(preparationActions)}
         onChange={updateEnemyTarget}
       />}
 

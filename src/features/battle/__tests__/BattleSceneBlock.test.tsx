@@ -73,6 +73,26 @@ describe("BattleSceneBlock staged action editor", () => {
     expect(screen.getAllByRole("button", { name: /敌人/ })).toHaveLength(6);
   });
 
+  it("distinguishes the last preparation target from an optional attack override", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const scene = makeScene({ preparationActions: [
+      { id: "first", type: "enemyTarget", target: "enemy_1" },
+      { id: "second", type: "enemyTarget", target: "enemy_2" },
+      { id: "skill", type: "servant", servant: "servant_1", skill: "skill_1", target: null },
+    ] });
+    const renderStep = (turn: BattleTurn) =>
+      <BattleSceneBlock step="enemy" scene={turn} partyServants={PARTY} onChange={onChange} />;
+    const { rerender } = renderWithTheme(renderStep(scene));
+    expect(screen.getByText("准备阶段最后选中敌人 2，攻击前不再选敌")).toBeVisible();
+    expect(screen.getByRole("button", { name: "清除目标" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "敌人 3" }));
+    rerender(renderStep(onChange.mock.calls[0][0]));
+    expect(screen.getByText("准备阶段最后选中敌人 2，攻击前选择敌人 3")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "清除目标" }));
+    expect(onChange.mock.calls[1][0]).toMatchObject({ enemyTarget: null, preparationActions: scene.preparationActions });
+  });
+
   it("edits an existing skill without appending it or changing its identity", async () => {
     const user = userEvent.setup(); const onChange = vi.fn();
     const original = {type:"servant" as const,id:"existing",servant:"servant_1",skill:"skill_1",target:null};

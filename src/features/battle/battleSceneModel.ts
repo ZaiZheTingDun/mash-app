@@ -86,6 +86,13 @@ export const ATTACK_OPTIONS = [
   { value: "all", label: "任意" },
 ] as const;
 
+export function lastPreparationTarget(actions: readonly PreparationAction[]) {
+  return actions.reduce<string | null>(
+    (last, action) => action.type === "enemyTarget" && action.target ? action.target : last,
+    null,
+  );
+}
+
 export const ENEMY_TARGETS = [
   { value: "enemy_1", label: "敌人 1", text: "1" },
   { value: "enemy_2", label: "敌人 2", text: "2" },

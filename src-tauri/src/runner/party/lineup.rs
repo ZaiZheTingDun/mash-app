@@ -367,6 +367,7 @@ pub(crate) fn apply_attack_card_lineup_change(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn apply_attack_card_member_lineup_change(
     members: &mut [Option<PartyMemberRuntime>; 6],
     card: &AttackCard,

@@ -16,7 +16,7 @@ mod selection;
 use selection::skill_selection_entry;
 pub(crate) use selection::SkillSelectionEntry;
 #[cfg(test)]
-use selection::SkillSelectionOption;
+pub(crate) use selection::SkillSelectionOption;
 
 fn variants_raw_data(server: Server) -> Result<Arc<HashMap<u32, Vec<serde_json::Value>>>, String> {
     static VARIANTS: ServerCatalogCache<HashMap<u32, Vec<serde_json::Value>>> =

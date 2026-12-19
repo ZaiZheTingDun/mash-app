@@ -10,3 +10,34 @@
   overflow-x: auto;
   padding-block: var(--space-1);
 }
+
+.chaldea-turns summary {
+  cursor: pointer;
+  color: var(--accent-11);
+  font-size: var(--mash-text-body-size);
+}
+
+.chaldea-turns > div {
+  overflow-wrap: anywhere;
+}
+
+.mash-dialog.chaldea-dialog,
+.chaldea-dialog .project-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.chaldea-dialog .project-form,
+.chaldea-dialog .project-form > div {
+  min-height: 0;
+}
+
+.chaldea-dialog .project-draft-fields {
+  overflow-y: auto;
+  padding: var(--space-1);
+}
+
+.chaldea-dialog .project-draft-fields > *,
+.chaldea-dialog .mash-dialog-actions {
+  flex-shrink: 0;
+}

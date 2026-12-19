@@ -1,0 +1,32 @@
+{
+  "quest": {"id": 94150847, "phase": 1},
+  "team": {
+    "mysticCode": {"mysticCodeId": 20, "level": 10},
+    "onFieldSvts": [
+      {"svtId": 202000, "limitCount": 4, "supportType": "none", "grandSvt": true},
+      {"svtId": 205400, "limitCount": 4, "supportType": "none", "grandSvt": false},
+      {"svtId": 205400, "limitCount": 4, "supportType": "none", "grandSvt": false}
+    ],
+    "backupSvts": [
+      null,
+      null,
+      null
+    ]
+  },
+  "delegate": {},
+  "actions": [
+    {"type": "skill", "svt": 0, "skill": 0, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 0, "skill": 1, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 0, "skill": 2, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 1, "skill": 0, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 1, "skill": 1, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 1, "skill": 2, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 2, "skill": 0, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 2, "skill": 1, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 2, "skill": 2, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "skill": 1, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "attack", "attacks": [{"svt": 2, "card": -1, "isTD": true, "critical": false, "cardType": 3}, {"svt": 1, "card": -1, "isTD": true, "critical": false, "cardType": 3}], "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "skill": 0, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "attack", "attacks": [{"svt": 0, "card": -1, "isTD": true, "critical": false, "cardType": 2}, {"svt": 0, "card": 3, "isTD": false, "critical": true, "cardType": 2}, {"svt": 0, "card": 4, "isTD": false, "critical": true, "cardType": 2}], "options": {"playerTarget": 0, "enemyTarget": 1}}
+  ]
+}

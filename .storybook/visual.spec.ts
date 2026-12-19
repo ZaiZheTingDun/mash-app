@@ -51,6 +51,8 @@ const snapshots: Record<string, Snapshot> = {
   "dialog-actions--adb": dialog,
   "dialog-actions--emulator": dialog,
   "project-bar--create": dialog,
+  "project-bar--chaldea": dialog,
+  "project-bar--chaldea-grand": dialog,
   "project-bar--delete": { ...dialog, target: page => page.getByRole("alertdialog") },
   "project-bar--delete-long": { views: [narrow], target: page => page.getByRole("alertdialog") },
   "project-bar--manage": dialog,
@@ -71,6 +73,7 @@ const snapshots: Record<string, Snapshot> = {
   "公共组件-pageheader--with-party": { views: [desktop, narrow] },
   "公共组件-optioncardradiogroup--quest-modes": { views: [desktop, narrow] },
   "command-cards--startup": { views: [desktop, compact, medium, narrow] },
+  "command-cards--preparation-target": { views: [desktop, narrow], target: page => page.locator(".command-target-selector") },
   "command-cards--narrow": { views: [narrow] },
   "command-cards--workspace": {
     views: [large, narrow],

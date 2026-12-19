@@ -3,6 +3,7 @@ import { ENEMY_TARGETS, type EnemyTarget } from "./battleSceneModel";
 
 interface EnemyTargetSelectorProps {
   value?: string | null;
+  preparationTarget?: string | null;
   onChange: (value: EnemyTarget | null) => void;
   className?: string;
 }
@@ -40,9 +41,15 @@ export function EnemyTargetButtons({
 
 export function EnemyTargetSelector({
   value,
+  preparationTarget,
   onChange,
   className,
 }: EnemyTargetSelectorProps) {
+  const prepared = ENEMY_TARGETS.find(target => target.value === preparationTarget);
+  const selected = ENEMY_TARGETS.find(target => target.value === value);
+  const hint = prepared
+    ? `准备阶段最后选中${prepared.label}，${selected ? `攻击前选择${selected.label}` : "攻击前不再选敌"}`
+    : selected ? `当前目标：${selected.label} · 再次点击已选位置可取消` : "当前未指定敌方目标";
   return (
     <section className={`battle-phase command-target-selector${className ? ` ${className}` : ""}`}>
       <SectionHeading rail english="TARGET">敌方目标选择</SectionHeading>
@@ -53,9 +60,7 @@ export function EnemyTargetSelector({
           <button type="button" className="command-target-clear" disabled={!value} onClick={() => onChange(null)}>清除目标</button>
         </div>
       </div>
-      <p className="command-target-hint">
-        {value ? `当前目标：敌人 ${value.replace("enemy_", "")} · 再次点击已选位置可取消` : "当前未指定敌方目标"}
-      </p>
+      <p className="command-target-hint">{hint}</p>
     </section>
   );
 }

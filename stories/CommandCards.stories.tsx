@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn } from "storybook/test";
 import { SectionHeading } from "../src/components/common/SectionHeading";
 import { CommandWorkspace } from "../src/features/battle/CommandWorkspace";
+import { EnemyTargetSelector } from "../src/features/battle/EnemyTargetSelector";
 import { AdvancedCommandCardButton } from "../src/features/advanced/AdvancedCommandCardButton";
 import { GrandCardStrategyPanel } from "../src/features/advanced/AdvancedGrandStrategyPanel";
 import { defaultCommandCard, defaultRuleSlot, RULE_COLOR_OPTIONS } from "../src/features/advanced/advancedCommandModel";
@@ -32,6 +33,22 @@ const meta = {
   ],
 } satisfies Meta;
 export default meta;
+
+function PreparedTarget() {
+  const [target, setTarget] = useState<string | null>(null);
+  return <EnemyTargetSelector value={target} preparationTarget="enemy_2" onChange={setTarget} />;
+}
+
+export const PreparationTarget: StoryObj = {
+  name: "敌方目标 · 准备阶段已选敌",
+  render: () => <PreparedTarget />,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "敌人 3" }));
+    await expect(canvas.getByText("准备阶段最后选中敌人 2，攻击前选择敌人 3")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "清除目标" }));
+    await expect(canvas.getByText("准备阶段最后选中敌人 2，攻击前不再选敌")).toBeVisible();
+  },
+};
 
 const partyMembers = toPartyMembers([
   { id: 37, variantKey: "37:1", name_cn: "诸葛孔明〔埃尔梅罗二世〕", name_jp: "", name_en: "", class: "Caster", rarity: 5, noblePhantasmCard: "arts" },
