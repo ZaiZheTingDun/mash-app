@@ -38,3 +38,32 @@ def test_stop_on_first_anchor_or_static_image(
     assert reply["id"] == 7
     assert reply["found"] is not static
     assert reply["diagnostics"]["attempts"] == expected_attempts
+
+
+def test_skipped_grid_replies_after_the_first_direct_search(cv_session, monkeypatch, capsys):
+    frames = iter([np.full((2, 2, 3), i, np.uint8) for i in (0, 1)])
+    cv_session.frames.stream = SimpleNamespace(
+        wait_for_frame=lambda timeout: next(frames),
+        stop=lambda: None,
+    )
+    calls = []
+
+    def recognize(store, image, cmd, **kwargs):
+        calls.append(1)
+        return {"found": True, "score": 0.99, "diagnostics": {"anchorCount": 0, "gridSkipped": True}}
+
+    monkeypatch.setattr(enhancement, "_find_enhancement_servant_grid", recognize)
+    cmd = {
+        "cmd": "find_enhancement_servant_grid",
+        "id": 9,
+        "skipGrid": True,
+        "retrySeconds": 2,
+        "retryIntervalSeconds": 0.02,
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(cmd)))
+    repl._main_repl(cv_session)
+    reply = json.loads(capsys.readouterr().out)
+    assert reply["id"] == 9
+    assert reply["found"] is True
+    assert reply["diagnostics"]["attempts"] == 1
+    assert len(calls) == 1

@@ -22,6 +22,7 @@ import { FriendPointSummonPage } from "./features/friend-point-summon/FriendPoin
 import { LotteryDrawPage } from "./features/lottery-draw/LotteryDrawPage";
 import { RankUpQuestPage } from "./features/rank-up-quest/RankUpQuestPage";
 import { HomePage } from "./features/home/HomePage";
+import { EnhancementPage } from "./features/enhancement/EnhancementPage";
 import { StatusBar } from "./features/status/StatusBar";
 import { useProjects } from "./features/projects/useProjects";
 import { ProjectBar } from "./features/projects/ProjectBar";
@@ -78,6 +79,7 @@ type View =
   | "team"
   | "command"
   | "battle"
+  | "enhancement"
   | "craftEssenceEnhancement"
   | "friendPointSummon"
   | "lotteryDraw"
@@ -491,6 +493,9 @@ function App({
     setView("rankUpQuest");
   }, []);
 
+  const handleOpenServantEnhancement = useCallback(() => {
+    setView("enhancement");
+  }, []);
   const handleOpenSettings = useCallback(() => {
     if (isNavigationLocked()) return;
     setSettingsSection("basic");
@@ -619,6 +624,7 @@ function App({
               onOpenCraftEssenceEnhancement={handleOpenCraftEssenceEnhancement}
               onOpenRankUpQuest={handleOpenRankUpQuest}
               onOpenInterlude={() => setView("interlude")}
+              onOpenServantEnhancement={handleOpenServantEnhancement}
             />
           ) : view === "battle" ? (
             <BattlePage
@@ -644,6 +650,13 @@ function App({
               onBack={handleOpenHome}
               onAutomationStart={() => handleBattleAutomationStart(null)}
               onAutomationStartFailed={handleBattleAutomationStartFailed}
+              onLogEntry={appendOperationLog}
+            />
+          ) : view === "enhancement" ? (
+            <EnhancementPage
+              servants={servants}
+              onBack={handleOpenHome}
+              onAutomationStart={handleStandaloneAutomationStart}
               onLogEntry={appendOperationLog}
             />
           ) : view === "craftEssenceEnhancement" &&
