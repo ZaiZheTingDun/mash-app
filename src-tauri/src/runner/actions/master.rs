@@ -279,9 +279,26 @@ fn press_icon(
     }
     Ok(Unconfirmed(if still_open {
         "御主技能面板仍展开，未观察到技能响应"
+    } else if retried {
+        "已补点一次御主技能图标，仍未确认响应"
     } else {
-        "未确认御主技能响应，未重放技能"
+        "未确认御主技能响应，未补点"
     }))
+}
+
+fn press_master(
+    io: &mut impl MasterIo,
+    point: Point,
+    expected: SkillPostTapExpectation,
+) -> AutomationResult<Response> {
+    let Some(panel) = open_panel(io)? else {
+        return Ok(if io.cancelled() {
+            Response::Cancelled
+        } else {
+            Response::Unconfirmed("未确认御主面板展开，未点击技能图标")
+        });
+    };
+    press_icon(io, &panel, point, expected)
 }
 
 impl Runner {
@@ -291,13 +308,7 @@ impl Runner {
         point: Point,
         expected: SkillPostTapExpectation,
     ) -> AutomationResult<Option<SkillPostTapOutcome>> {
-        let Some(panel) = open_panel(self)? else {
-            if !self.is_cancelled() {
-                self.fail_skill_execution(label, "未确认御主面板展开，未点击技能图标");
-            }
-            return Ok(None);
-        };
-        let response = press_icon(self, &panel, point, expected)?;
+        let response = press_master(self, point, expected)?;
         if self.is_cancelled() {
             return Ok(None);
         }
