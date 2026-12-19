@@ -79,8 +79,10 @@ pub(super) fn prepare_automation_session(
         check_cancelled(cancel)?;
         let source = device.frame_source(app)?;
         (feedback.progress)("正在启动视频流…");
-        let mut sidecar =
-            take_or_spawn_sidecar(app, shared_sidecar, server).map_err(StartupError::runtime)?;
+        let mut sidecar = take_or_spawn_sidecar(shared_sidecar, server, |server| {
+            super::spawn_configured_sidecar(app, server)
+        })
+        .map_err(StartupError::runtime)?;
         configure(&mut sidecar)?;
         check_cancelled(cancel)?;
 
@@ -133,6 +135,65 @@ mod tests {
     use std::cell::RefCell;
 
     #[test]
+    fn cn_cv_startup_failure_releases_device_and_allows_retry() {
+        use super::super::fail_automation_start;
+        use crate::device_operation::{
+            AutomationKind, DeviceOperation, DeviceOperationCoordinator,
+        };
+        use crate::runner::{BattleRunHandle, RunnerState};
+        use uuid::Uuid;
+
+        let dir = tempfile::tempdir().unwrap();
+        let profiles = crate::profiles::Profiles::load(dir.path(), "主号", Server::Cn).unwrap();
+        let primary = profiles.default_profile().unwrap();
+        let other = profiles.create("小号".into(), Server::Jp).unwrap();
+        let devices = DeviceOperationCoordinator::for_profile(dir.path(), primary.id);
+        let other_devices = DeviceOperationCoordinator::for_profile(dir.path(), other.id);
+        let operation = DeviceOperation::Automation(AutomationKind::Battle);
+        let shared = debug::DebugSidecar::new();
+        let run = BattleRunHandle::new(Uuid::new_v4(), RunnerState::Starting, None);
+        let messages = RefCell::new(Vec::new());
+        {
+            let lease = devices.reserve(operation).unwrap();
+            lease.bind_device("device-a").unwrap();
+            let result = take_or_spawn_sidecar(&shared, primary.server, |server| {
+                assert_eq!(server, Server::Cn);
+                screen::SidecarClient::spawn_on_old_macos(server)
+            })
+            .map_err(StartupError::runtime);
+            let session = finish_startup(
+                result,
+                &run.cancel,
+                StartupFeedback {
+                    scope: "runner",
+                    progress: &|_| {},
+                    failed: &|message| {
+                        fail_automation_start(&run, message, |text| {
+                            messages.borrow_mut().push(text.to_owned());
+                        })
+                    },
+                    cancelled: &|| panic!("unexpected cancellation"),
+                },
+                |_| panic!("no child process diagnostics expected"),
+            );
+            assert!(session.is_none());
+            assert!(other_devices.require_idle().is_ok());
+        }
+        assert_eq!(messages.into_inner(), ["启动失败: 当前系统为 macOS 13.6，CV 运行时需要 macOS 14 或更高版本。请升级系统后重试。"]);
+        assert!(matches!(
+            *run.state.lock().unwrap(),
+            RunnerState::Error { .. }
+        ));
+        let retry = devices.reserve(operation).unwrap();
+        retry.bind_device("device-a").unwrap();
+        *shared.0.lock().unwrap() = Some(screen::SidecarClient::scripted([]));
+        take_or_spawn_sidecar(&shared, primary.server, |_| {
+            panic!("unexpected startup check")
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn startup_results_dispatch_success_cancellation_and_failure_separately() {
         let events = RefCell::new(Vec::new());
         let failed = |message| events.borrow_mut().push(format!("failed:{message}"));
@@ -149,7 +210,13 @@ mod tests {
         assert_eq!(finish_startup(Ok(42), &cancel, feedback(), debug), Some(42));
         assert!(events.borrow().is_empty());
         cancel.store(true, Ordering::Relaxed);
-        for result in [Ok(()), Err(StartupError::stream("device offline".into()))] {
+        for result in [
+            Ok(()),
+            Err(StartupError::stream("device offline".into())),
+            screen::SidecarClient::spawn_on_old_macos(Server::Cn)
+                .map(|_| ())
+                .map_err(StartupError::runtime),
+        ] {
             assert_eq!(finish_startup(result, &cancel, feedback(), debug), None);
             assert_eq!(*events.borrow(), ["cancelled"]);
             events.borrow_mut().clear();
@@ -215,6 +282,14 @@ mod tests {
 
     #[test]
     fn ordinary_failures_keep_original_details_and_startup_context() {
+        let detail = "sidecar did not become ready: invalid JSON from sidecar: OpenCV bindings requires \"numpy\" package";
+        assert_eq!(
+            StartupError::runtime(detail.into()),
+            StartupError::Failed {
+                message: screen::SIDECAR_STARTUP_REDOWNLOAD_MESSAGE.into(),
+                debug_message: Some(format!("CV 运行时启动失败详情: {detail}")),
+            }
+        );
         assert_eq!(
             StartupError::runtime("runtime missing".into()),
             StartupError::Failed {
