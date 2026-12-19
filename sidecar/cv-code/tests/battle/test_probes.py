@@ -5,7 +5,10 @@ import mash_cv.battle.probes as cv_probes
 import mash_cv.detection.elements as cv_elements
 import pytest
 from mash_cv.commands.detection import probe_skill_use_dialog
+from mash_cv.streaming.mumu import MumuStream
+from mash_cv.streaming.stream import ScrcpyStream
 
+from ..cv_helpers import _make_bgr_image
 from ..paths import DATA_DIR, SCREENSHOTS, SERVERS
 
 
@@ -118,16 +121,25 @@ def test_master_panel_uses_all_three_button_frames(width, filename, opened):
         assert cv_probes._master_panel_open(image) is None
 
 
+def _load_skill_probes(cv_session, server):
+    cv_session.store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")
+    cv_session.store.load_templates(str(SERVERS / server / "templates"), append=True)
+    assert cv_session.settings.load_config(str(SERVERS / "shared/cv.json"))["ok"]
+    assert cv_session.settings.load_config(str(SERVERS / server / "cv.json"), merge=True)["ok"]
+    return {
+        "masterSkill": True, "templateKey": "battle/dialog_skill_use",
+        "dialogRegion": {"x": .421, "y": .211, "w": .135, "h": .08},
+        "confirmRegion": {"x": .566, "y": .565, "w": .039, "h": .044},
+    }
+
+
 @pytest.mark.parametrize("new_frame,expected_panel", [
     (None, True),
     ("equipment.png", True),
     ("select.png", None),
 ])
 def test_master_skill_rechecks_only_panel_on_a_newer_frame(cv_session, new_frame, expected_panel):
-    shared = SERVERS / "shared"
-    cv_session.store.load_templates(str(shared / "templates"), key_prefix="shared")
-    cv_session.store.load_templates(str(SERVERS / "cn/templates"), append=True)
-    cv_session.settings.load_config(str(shared / "cv.json"))
+    cmd = _load_skill_probes(cv_session, "jp")
     actions = SCREENSHOTS / "battle/actions"
     img = cv2.imread(str(actions / "equipment.png"))
     stream = cv_session.frames.stream = Mock()
@@ -136,10 +148,6 @@ def test_master_skill_rechecks_only_panel_on_a_newer_frame(cv_session, new_frame
         (cv2.imread(str(actions / new_frame)), {"streamId": "s", "frameId": 74})
         if new_frame else (None, None)
     )
-    cmd = {
-        "masterSkill": True, "templateKey": "battle/dialog_skill_use",
-        "dialogRegion": {"x": .421, "y": .211, "w": .135, "h": .08},
-    }
     result = probe_skill_use_dialog(cv_session, cmd)
     stream.get_latest_snapshot.assert_called_once_with()
     stream.wait_for_new_snapshot.assert_called_once_with(73, 0)
@@ -152,6 +160,35 @@ def test_master_skill_rechecks_only_panel_on_a_newer_frame(cv_session, new_frame
     stream.get_latest_snapshot.return_value = img, {"source": "image"}
     unmarked = probe_skill_use_dialog(cv_session, cmd)
     assert unmarked["masterPanel"] and not {"streamId", "frameId"}.intersection(unmarked)
-    stream.get_latest_snapshot.return_value = None, None
-    assert probe_skill_use_dialog(cv_session, cmd) == {"error": "no frame available"}
     stream.wait_for_new_snapshot.assert_called_once_with(73, 0)
+
+
+def test_master_probe_keeps_the_same_frame_id_until_scrcpy_publishes_again(cv_session, monkeypatch):
+    cmd = _load_skill_probes(cv_session, "cn")
+    stream = cv_session.frames.stream = ScrcpyStream("unused.jar")
+    monkeypatch.setattr(stream, "is_decoder_alive", lambda: True)
+    assert probe_skill_use_dialog(cv_session, cmd) == {"error": "no frame available"}
+
+    actions = SCREENSHOTS / "battle/actions"
+    stream._publish_frame(cv2.imread(str(actions / "cn_action_menu_real_capture.png")))
+    before = probe_skill_use_dialog(cv_session, cmd)
+    assert before["menu"] and before["masterPanel"] is False
+    stream._publish_frame(cv2.imread(str(actions / "cn_skill_use_dialog_confirm.png")))
+    dialog = probe_skill_use_dialog(cv_session, {**cmd, "masterSkill": False})
+    assert dialog["found"] and dialog["meanLuma"] >= 210
+    for _ in range(2):
+        frozen = probe_skill_use_dialog(cv_session, cmd)
+        assert frozen["dialog"] == dialog
+        assert frozen["streamId"] == before["streamId"]
+        assert frozen["frameId"] == before["frameId"] + 1
+        assert frozen["target"] is False and frozen["orderChange"] is False
+
+
+def test_master_probe_preserves_mumu_capture_failure(cv_session):
+    stream = cv_session.frames.stream = MumuStream({})
+    stream._publish_frame(_make_bgr_image(3, 2))
+    stream._last_publication -= 6
+    master = probe_skill_use_dialog(cv_session, {"masterSkill": True})
+    ordinary = probe_skill_use_dialog(cv_session, {})
+    assert master == {"error": "MuMu capture timed out, reconnect"}
+    assert ordinary["error"] == master["error"]

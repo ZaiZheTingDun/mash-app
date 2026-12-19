@@ -378,6 +378,7 @@ impl SidecarClient {
         dialog_region: NormRect,
         dialog_threshold: f64,
         confirm_region: NormRect,
+        remaining: Duration,
     ) -> Result<MasterSkillFrame, CvError> {
         let req = request(
             SidecarCommand::ProbeSkillUseDialog,
@@ -389,7 +390,8 @@ impl SidecarClient {
                 "confirmRegion": confirm_region,
             }),
         )?;
-        let resp = self.send_recv(&req)?;
+        let resp =
+            self.send_recv_with_timeout(&req, remaining.min(Self::DEFAULT_REQUEST_TIMEOUT))?;
         if let Some(error) = resp["error"].as_str() {
             return Err(error.into());
         }

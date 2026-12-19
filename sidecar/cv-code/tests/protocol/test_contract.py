@@ -98,9 +98,10 @@ def test_master_skill_extends_the_dialog_probe_only_on_request():
         "imagePath": str(actions / "cn_skill_use_dialog_confirm.png"),
     }
     master = {**dialog, "masterSkill": True}
-    no_frame, _, _, missing, _, original, checked, target, swap = exchange(
+    no_frame, _, config, _, missing, _, original, checked, target, swap = exchange(
         {"cmd": "probe_skill_use_dialog", "masterSkill": True},
         {"cmd": "load_config", "path": str(SERVERS / "shared/cv.json")},
+        {"cmd": "load_config", "path": str(SERVERS / "cn/cv.json"), "merge": True},
         {"cmd": "load_templates", "dir": str(SERVERS / "cn/templates")},
         master,
         {"cmd": "load_templates", "dir": str(SERVERS / "shared/templates"), "keyPrefix": "shared", "append": True},
@@ -110,6 +111,7 @@ def test_master_skill_extends_the_dialog_probe_only_on_request():
         {**master, "imagePath": str(actions / "cn_order_change_confirm.png")},
     )
     assert "no frame" in no_frame["error"] and "masterPanel" not in no_frame
+    assert config["ok"] and config["merge"]
     assert missing["target"] is None and missing["dialog"]["found"]
     assert original["found"] and "masterPanel" not in original
     assert checked["id"] == 13 and checked["dialog"] == original

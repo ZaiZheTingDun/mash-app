@@ -17,6 +17,7 @@ pub(crate) enum SkillUseDialogState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SkillPostTapOutcome {
     Confirmed,
+    ConfirmationUncertain,
     AlreadyUsed,
     ProceedWithoutDialog,
 }
@@ -369,7 +370,7 @@ impl Runner {
                         "Battle",
                         &format!("{action_label} 确认点击回执异常（{err}）"),
                     );
-                    return None;
+                    return Some(SkillPostTapOutcome::ConfirmationUncertain);
                 }
                 self.emit_debug("Battle", "检测到技能确认弹窗，已点击确认");
                 SkillPostTapOutcome::Confirmed
@@ -575,9 +576,13 @@ impl Runner {
         if self.handle_pending_skill_use_dialog_before_skip()? || self.is_cancelled() {
             return Ok(());
         }
+        self.skip_skill_animation();
+        Ok(())
+    }
+
+    fn skip_skill_animation(&mut self) {
         let _ = self.tap_skip_animation_button("普通技能后跳过");
         battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
-        Ok(())
     }
 
     fn handle_pending_skill_use_dialog_before_skip(&mut self) -> AutomationResult<bool> {

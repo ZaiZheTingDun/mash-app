@@ -8,6 +8,7 @@ struct Replay {
     start: Instant,
     ms: u64,
     taps: Vec<Point>,
+    failure: Option<String>,
 }
 
 impl Replay {
@@ -18,6 +19,7 @@ impl Replay {
             start: Instant::now(),
             ms: 0,
             taps: vec![],
+            failure: None,
         }
     }
     fn tried(&self) -> bool {
@@ -36,18 +38,21 @@ impl PanelIo for Replay {
         (self.case == "stopped" && self.events.contains(&"confirm"))
             || (self.case == "stop_picker" && self.events.contains(&"visible"))
             || (self.case == "stop_swap" && self.events.contains(&"wait_order"))
+            || (self.case == "stop_retry" && self.retried() && self.events.contains(&"visible"))
+            || (self.case == "stop_hidden" && self.events.contains(&"hidden"))
+            || (self.case == "stop_attack" && self.events.contains(&"attack"))
     }
     fn wait(&mut self, delay: Duration) {
         self.ms += delay.as_millis() as u64;
     }
-    fn read_panel(&mut self) -> AutomationResult<Option<MasterSkillFrame>> {
+    fn read_panel(&mut self, _: Duration) -> AutomationResult<MasterSkillFrame> {
         let toggles = self.events.iter().filter(|e| **e == "toggle").count();
         let open = match self.case {
             "closed" => !self.tried() || toggles > 0,
             "initially_closed" => toggles > 0,
             "lost_switch" | "lost_both" => toggles > 1,
             "never_opens" => false,
-            "no_frames" => return Ok(None),
+            "no_frames" => return Err("MuMu capture timed out, reconnect".into()),
             _ => true,
         };
         let mut f = hud(self.ms, open);
@@ -55,12 +60,29 @@ impl PanelIo for Replay {
             match self.case {
                 "late_target" if self.ms >= 2700 => f.target = Some(true),
                 "late_activation" => f.menu = Some(false),
-                "late_dialog" => f.dialog.as_mut().unwrap().found = true,
+                "late_dialog" => {
+                    f.dialog.as_mut().unwrap().found =
+                        self.events.iter().filter(|e| **e == "confirm").count() == 1;
+                }
+                "persistent_dialog" | "uncertain_recheck" => {
+                    f.dialog.as_mut().unwrap().found = true;
+                }
+                "frozen_dialog" | "fresh_dialog" | "uncertain_dialog" | "freeze_on_recheck" => {
+                    if self.case == "freeze_on_recheck" {
+                        f.frame_id = Some(self.ms.min(2800));
+                    } else if self.case != "fresh_dialog" {
+                        f.frame_id = Some(1);
+                    }
+                    f.master_panel = Some(false);
+                    let dialog = f.dialog.as_mut().unwrap();
+                    dialog.found = self.case != "fresh_dialog" || !self.events.contains(&"recheck");
+                    dialog.mean_luma = 217.;
+                }
                 "late_swap" => f.order_change = Some(true),
                 _ => {}
             }
         }
-        Ok(Some(f))
+        Ok(f)
     }
     fn toggle(&mut self) {
         self.events.push("toggle");
@@ -93,8 +115,11 @@ impl SkillIo for Replay {
         self.ms += 2500;
         Ok(match self.case {
             "used" => Some(SkillPostTapOutcome::AlreadyUsed),
+            "uncertain_recheck" if first => Some(SkillPostTapOutcome::ConfirmationUncertain),
+            "uncertain_dialog" => Some(SkillPostTapOutcome::ConfirmationUncertain),
             "unconfirmed" | "cancel_confirm" | "stopped" | "lost_both" => None,
             "closed" | "open" | "late_target" | "late_swap" | "late_dialog" | "late_activation"
+            | "stop_retry"
                 if first =>
             {
                 None
@@ -112,10 +137,12 @@ impl SkillIo for Replay {
     fn wait_target(&mut self, visible: bool) -> AutomationResult<bool> {
         if visible {
             self.events.push("visible");
-            Ok(self.case != "cancel_target" && (self.case != "late" || self.retried()))
+            Ok(self.case != "cancel_target"
+                && (self.case != "late" || self.retried())
+                && self.picker_ready())
         } else {
             self.events.push("hidden");
-            Ok(self.case != "stuck")
+            Ok(self.case != "stuck" && !self.cancelled())
         }
     }
     fn target(&mut self, point: Point) -> bool {
@@ -129,19 +156,140 @@ impl SkillIo for Replay {
     }
     fn wait_order_change(&mut self) -> AutomationResult<bool> {
         self.events.push("wait_order");
-        Ok(self.case != "slow_swap" || self.retried())
+        Ok((self.case != "slow_swap" || self.retried()) && self.picker_ready())
     }
     fn order_change(&mut self, _: &crate::OrderChangeSelection) -> AutomationResult<bool> {
         self.events.push("swap");
         Ok(self.case != "stuck_swap")
     }
-    fn finish(&mut self) -> AutomationResult<bool> {
-        self.events.extend(["skip", "attack"]);
-        Ok(self.case != "no_attack")
+    fn recheck_before_skip(&mut self) -> AutomationResult<bool> {
+        self.events.push("recheck");
+        Ok(false)
     }
-    fn fail(&mut self, _: &str, _: &str) -> SkillExecution {
+    fn finish(&mut self, mode: Finish) -> AutomationResult<bool> {
+        if !matches!(mode, Finish::OrderChange) {
+            self.events.push("skip");
+        }
+        self.events.push("attack");
+        Ok(self.case != "no_attack" && !self.cancelled())
+    }
+    fn fail(&mut self, _: &str, reason: &str) -> SkillExecution {
+        self.failure = Some(reason.to_owned());
         self.events.push("fail");
         SkillExecution::Failed
+    }
+}
+
+impl Replay {
+    fn picker_ready(&self) -> bool {
+        match self.case {
+            "frozen_dialog" | "fresh_dialog" => {
+                self.events.iter().filter(|e| **e == "confirm").count() > 1
+            }
+            _ => !self.cancelled(),
+        }
+    }
+}
+
+#[test]
+fn a_confirmation_already_tapped_needs_new_dialog_frames_before_another_tap() {
+    let change: crate::OrderChangeSelection =
+        serde_json::from_str(r#"{"front":"servant_1","back":"servant_4"}"#).unwrap();
+    for actor in [SkillActor::Master, SkillActor::OrderChange(&change)] {
+        let skill = OrdinarySkill {
+            actor,
+            label: "御主",
+            button: EQUIPMENT_SKILLS[1],
+            target: matches!(actor, SkillActor::Master).then_some(SKILL_TARGETS[0]),
+            selection: None,
+        };
+        for verify in [false, true] {
+            for case in ["frozen_dialog", "uncertain_dialog"] {
+                let mut frozen = Replay::new(case);
+                assert_eq!(
+                    skill.play(&mut frozen, verify).unwrap(),
+                    SkillExecution::Failed
+                );
+                assert_eq!(frozen.events.iter().filter(|e| **e == "confirm").count(), 1);
+                assert_eq!(frozen.taps.len(), 1);
+            }
+
+            let mut fresh = Replay::new("fresh_dialog");
+            assert_eq!(
+                skill.play(&mut fresh, verify).unwrap(),
+                SkillExecution::Applied
+            );
+            assert_eq!(fresh.events.iter().filter(|e| **e == "confirm").count(), 2);
+            assert!(!fresh.retried());
+        }
+    }
+}
+
+#[test]
+fn no_target_master_does_not_skip_or_accept_the_hud_on_a_frozen_confirmation() {
+    for verify in [false, true] {
+        replay(
+            SkillActor::Master,
+            "frozen_dialog",
+            verify,
+            false,
+            if verify {
+                "skill confirm activation fail"
+            } else {
+                "skill confirm fail"
+            },
+        );
+        replay(
+            SkillActor::Master,
+            "freeze_on_recheck",
+            verify,
+            false,
+            if verify {
+                "skill confirm activation recheck fail"
+            } else {
+                "skill confirm recheck fail"
+            },
+        );
+        replay(
+            SkillActor::Master,
+            "fresh_dialog",
+            verify,
+            true,
+            if verify {
+                "skill confirm activation recheck skip attack"
+            } else {
+                "skill confirm recheck skip attack"
+            },
+        );
+    }
+}
+
+#[test]
+fn a_dialog_remaining_on_new_frames_after_recheck_never_gets_a_third_tap() {
+    replay(
+        SkillActor::Master,
+        "persistent_dialog",
+        false,
+        false,
+        "skill confirm recheck fail",
+    );
+    replay(
+        SkillActor::Master,
+        "uncertain_recheck",
+        false,
+        false,
+        "skill confirm confirm fail",
+    );
+}
+
+#[test]
+fn stopping_while_a_wait_returns_false_does_not_report_a_timeout() {
+    for (case, expected) in [
+        ("stop_retry", "skill confirm retry skill confirm visible"),
+        ("stop_hidden", "skill confirm visible target hidden"),
+        ("stop_attack", "skill confirm skip attack"),
+    ] {
+        replay(SkillActor::Master, case, false, false, expected);
     }
 }
 
@@ -160,6 +308,8 @@ fn replay(actor: SkillActor<'_>, case: &'static str, verify: bool, ok: bool, exp
         target: matches!(
             case,
             "stop_picker"
+                | "stop_retry"
+                | "stop_hidden"
                 | "cancel_target"
                 | "late"
                 | "stuck"
@@ -180,6 +330,15 @@ fn replay(actor: SkillActor<'_>, case: &'static str, verify: bool, ok: bool, exp
     };
     assert_eq!(skill.play(&mut io, verify).unwrap(), outcome, "{case}");
     assert_eq!(io.events.join(" "), expected, "{case}");
+    match case {
+        "no_attack" => assert_eq!(io.failure.as_deref(), Some("等待攻击按钮超时")),
+        "stuck_swap" => assert_eq!(io.failure.as_deref(), Some("Order Change 执行失败")),
+        "no_frames" => assert!(io
+            .failure
+            .unwrap()
+            .contains("MuMu capture timed out, reconnect")),
+        _ => {}
+    }
     if matches!(case, "closed" | "open") {
         let mut points = vec![skill.button];
         if case == "closed" {
@@ -351,9 +510,15 @@ fn order_change_retries_only_before_slot_selection() {
             (
                 "slow_swap",
                 true,
-                "skill confirm wait_order retry skill confirm wait_order swap",
+                "skill confirm wait_order retry skill confirm wait_order swap attack",
             ),
-            ("late_swap", true, "skill confirm wait_order swap"),
+            ("late_swap", true, "skill confirm wait_order swap attack"),
+            (
+                "no_attack",
+                false,
+                "skill confirm wait_order swap attack fail",
+            ),
+            ("stop_attack", false, "skill confirm wait_order swap attack"),
             ("stuck_swap", false, "skill confirm wait_order swap fail"),
             ("stop_swap", false, "skill confirm wait_order"),
             ("used", true, "skill confirm"),
