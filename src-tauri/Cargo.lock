@@ -2553,6 +2553,7 @@ dependencies = [
  "base64 0.22.1",
  "flate2",
  "http-body-util",
+ "httpdate",
  "hyper",
  "hyper-util",
  "md5",

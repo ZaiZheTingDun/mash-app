@@ -106,7 +106,15 @@ pub(crate) fn apply_completed_turn_lineup_changes(
     for card in &turn.attack_priority {
         apply_attack_card_member_lineup_change(members, card, np_use_counts);
     }
-    for action in turn_preparation_actions(turn) {
+    apply_end_of_turn_actions(members, original_members, &turn.preparation_actions);
+}
+
+pub(crate) fn apply_end_of_turn_actions(
+    members: &mut [Option<PartyMemberRuntime>; 6],
+    original_members: &[Option<PartyMemberRuntime>; 6],
+    actions: &[Action],
+) {
+    for action in actions {
         if let Some(resolved) = resolve_available_member_action(members, original_members, action) {
             apply_party_member_lineup_change_at(members, &resolved, ChangeOrderTiming::EndOfTurn);
         }

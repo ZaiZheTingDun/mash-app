@@ -1,0 +1,28 @@
+{
+  "quest": {"id": 94159309, "phase": 1},
+  "team": {
+    "mysticCode": {"mysticCodeId": 110, "level": 10},
+    "onFieldSvts": [
+      {"svtId": 106500, "limitCount": 4, "supportType": "none"},
+      {"svtId": 605300, "limitCount": 4, "supportType": "none"},
+      null
+    ],
+    "backupSvts": [null, null, null]
+  },
+  "delegate": {},
+  "actions": [
+    {"type": "skill", "svt": 0, "skill": 0, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 1, "skill": 0, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 1, "skill": 2, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 1, "skill": 1, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 0, "skill": 1, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "skill", "svt": 0, "skill": 2, "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "attack", "attacks": [{"svt": 1, "card": -1, "isTD": true, "critical": false, "cardType": 1}, {"svt": 1, "card": 0, "isTD": false, "critical": true, "cardType": 3}], "options": {"playerTarget": 0, "enemyTarget": 1}},
+    {"type": "attack", "attacks": [{"svt": 0, "card": -1, "isTD": true, "critical": false, "cardType": 2}], "options": {"playerTarget": 0, "enemyTarget": 0}},
+    {"type": "skill", "svt": 1, "skill": 2, "options": {"playerTarget": 0, "enemyTarget": 0}},
+    {"type": "skill", "svt": 1, "skill": 1, "options": {"playerTarget": 0, "enemyTarget": 0}},
+    {"type": "skill", "svt": 1, "skill": 0, "options": {"playerTarget": 0, "enemyTarget": 0}},
+    {"type": "skill", "skill": 1, "options": {"playerTarget": 1, "enemyTarget": 0}},
+    {"type": "attack", "attacks": [{"svt": 0, "card": -1, "isTD": true, "critical": false, "cardType": 2}, {"svt": 1, "card": -1, "isTD": true, "critical": false, "cardType": 1}, {"svt": 1, "card": 2, "isTD": false, "critical": false, "cardType": 1}], "options": {"playerTarget": 1, "enemyTarget": 0}}
+  ]
+}

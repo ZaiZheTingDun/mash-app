@@ -7,6 +7,7 @@ mod craft_essence_enhancement_runner;
 mod device;
 mod device_operation;
 mod enhancement_runner;
+mod formation_draft;
 mod formation_share;
 mod friend_point_summon_runner;
 mod mcp;

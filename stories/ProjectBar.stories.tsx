@@ -63,3 +63,34 @@ export const Manage: Story = {
 
 export const Settings: Story = { name: "队伍设置", play: openProjectDialog("队伍设置") };
 export const Autofill: Story = { name: "自动补全", play: openProjectDialog("自动补全") };
+
+export const Chaldea: Story = {
+  name: "导入 Chaldea 编队", args: { sample: true },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(body.getByRole("button", { name: "队伍操作" }));
+    await userEvent.click(await body.findByRole("menuitem", { name: "新建队伍" }));
+    await userEvent.type(await body.findByRole("textbox", { name: "导入编队" }), "77881");
+    await userEvent.click(await body.findByText(/核对指令与分面/, {}, { timeout: 3000 }));
+    await userEvent.click(body.getByRole("checkbox", { name: "第 2 回合进入下一面" }));
+    await expect(body.getByText(/核对指令与分面（共 2 面）/)).toBeVisible();
+  },
+};
+
+export const ChaldeaGrand: Story = {
+  name: "导入 Chaldea 戴冠战", args: { sample: true },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(body.getByRole("button", { name: "队伍操作" }));
+    await userEvent.click(await body.findByRole("menuitem", { name: "新建队伍" }));
+    await userEvent.type(await body.findByRole("textbox", { name: "导入编队" }), "77881");
+    await body.findByText("Chaldea #77881", {}, { timeout: 3000 });
+    await userEvent.click(body.getByRole("combobox", { name: "队伍模式" }));
+    await userEvent.click(await body.findByRole("option", { name: "戴冠战模式" }));
+    await expect(body.getByRole("combobox", { name: "冠位职阶" })).toHaveTextContent("剑阶冠位");
+    await userEvent.click(body.getByText("核对指令"));
+    await expect(body.getByText("第 3 回合")).toBeVisible();
+    await expect(body.queryByText(/进入下一面/)).not.toBeInTheDocument();
+    body.getByText("1 号位宝具").scrollIntoView({ block: "nearest" });
+  },
+};

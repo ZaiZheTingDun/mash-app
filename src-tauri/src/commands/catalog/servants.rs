@@ -25,6 +25,8 @@ pub(crate) struct ServantInfo {
     #[serde(skip_serializing)]
     pub(crate) atlas_id: u32,
     #[serde(skip_serializing)]
+    pub(crate) class_id: Option<u32>,
+    #[serde(skip_serializing)]
     pub(crate) servant_type: String,
     #[serde(rename = "variantKey")]
     pub(crate) variant_key: String,
@@ -341,6 +343,7 @@ pub(crate) fn servants_data_for_server(server: Server) -> Result<Arc<Vec<Servant
                 let result = (|| {
                     let id = u32_field(s, &["collectionNo", "id"])?;
                     let atlas_id = u32_field(s, &["id"])?;
+                    let class_id = u32_field(s, &["classId"]);
                     let name_tw = string_field(s, &["nameTW"]);
                     let name_cn = if server == Server::Tw {
                         name_tw.clone()
@@ -427,6 +430,7 @@ pub(crate) fn servants_data_for_server(server: Server) -> Result<Arc<Vec<Servant
                                 ServantInfo {
                                     id,
                                     atlas_id,
+                                    class_id,
                                     servant_type: servant_type.clone(),
                                     variant_key: format!("{id}:{}", variant_idx + 1),
                                     face_id,
@@ -460,6 +464,7 @@ pub(crate) fn servants_data_for_server(server: Server) -> Result<Arc<Vec<Servant
                         vec![ServantInfo {
                             id,
                             atlas_id,
+                            class_id,
                             servant_type,
                             variant_key: id.to_string(),
                             face_id: None,

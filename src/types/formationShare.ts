@@ -13,7 +13,17 @@ export interface FormationShareMember {
   isSupport: boolean;
 }
 
+export interface ChaldeaPreview {
+  teamId: number | null;
+  questId: number | null;
+  supportSlot: number;
+  supportChoices: number[];
+  warnings: string[];
+  turns: string[];
+}
+
 export interface FormationSharePreview {
+  chaldea?: ChaldeaPreview;
   token: string;
   targetName: string;
   members: FormationShareMember[];

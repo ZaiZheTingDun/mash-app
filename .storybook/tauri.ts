@@ -100,6 +100,7 @@ interface PreviewArgs {
   backend?: string;
   value?: unknown;
   action?: unknown;
+  supportSlot?: number;
   servantId?: number;
   craftEssenceId?: number;
   grandBondOnly?: boolean;
@@ -195,6 +196,21 @@ export async function invoke(command: string, args?: PreviewArgs) {
       return { connected: false, deviceName: null };
     case "supports_emulator_selection":
       return false;
+    case "preview_formation_share":
+      return {
+        token: "preview", targetName: "Chaldea #77881（导入）",
+        members: [2, 284, 215, 1, 150, 37].map((servantId, i) => ({
+          position: i + 1, servantId, name: ["阿尔托莉雅", "卡斯特", "斯卡蒂", "玛修", "梅林", "孔明"][i],
+          servantVariantKey: servantId + ":1", faceId: 1, isSupport: i + 1 === (args?.supportSlot ?? 3),
+        })),
+        chaldea: {
+          teamId: 77881, questId: 94145437, supportSlot: args?.supportSlot ?? 3, supportChoices: [1, 2, 3, 4, 5, 6],
+          warnings: ["只导入出卡优先级，无法保证模拟中的暴击"],
+          turns: ["2 号位技能 1 · 2 号位技能 2 → 1 号位 · 1 号位宝具", "换人 3 ↔ 4 · 1 号位蓝卡", "1 号位宝具"],
+        },
+      };
+    case "discard_formation_share_preview":
+      return;
     case "create_formation_share": {
       const code = "Mash · 日常周回\n" + "eJyrVkrLz1eyUkpKLFKqBQAiTwRR".repeat(4);
       return { code, characters: code.length, copied: true };

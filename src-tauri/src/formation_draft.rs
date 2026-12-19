@@ -1,10 +1,13 @@
-//! Compile a slot-based MCP draft into the ordinary team and command models.
+//! Compile slot-based drafts into the ordinary team and command models.
+
+pub(crate) mod chaldea;
 
 use crate::commands::{catalog, projects};
 use crate::runner::{
-    apply_completed_turn_lineup_changes, apply_party_member_lineup_change, build_party_members,
-    resolve_available_member_action, PartyMemberRuntime, RunConfig,
+    apply_end_of_turn_actions, apply_np_member_lineup_change, apply_party_member_lineup_change,
+    build_party_members, resolve_available_member_action, PartyMemberRuntime, RunConfig,
 };
+use crate::ProfileApp;
 use crate::{
     Action, AttackCard, BattleScene, BattleTurn, OrderChangeSelection, Project, ProjectSlot,
     SkillSelection,
@@ -12,7 +15,6 @@ use crate::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use crate::ProfileApp;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -105,7 +107,7 @@ pub(super) struct DraftAttack {
     pub card: Card,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Card {
     Np,
@@ -143,7 +145,10 @@ pub(super) fn validate(
         return Err("请至少提供一面，且每面至少包含一个回合".into());
     }
 
-    let server = *app.state::<std::sync::Mutex<crate::Server>>().lock().unwrap();
+    let server = *app
+        .state::<std::sync::Mutex<crate::Server>>()
+        .lock()
+        .unwrap();
     let line_up = build_lineup(&draft, server)?;
     let mut compiler = Compiler {
         app,
@@ -160,16 +165,7 @@ pub(super) fn validate(
                 .enumerate()
                 .map(|(turn, draft)| compiler.compile_turn(draft, wave + 1, turn + 1))
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(BattleScene {
-                id: new_id(),
-                turns,
-                preparation_actions: Vec::new(),
-                servant_actions: Vec::new(),
-                equipment_actions: Vec::new(),
-                command_spell_actions: Vec::new(),
-                enemy_target: None,
-                attack_priority: Vec::new(),
-            })
+            Ok(scene(turns))
         })
         .collect::<Result<Vec<_>, String>>()?;
     let warnings = compiler.warnings;
@@ -271,6 +267,81 @@ fn build_lineup(draft: &FormationDraft, server: crate::Server) -> Result<Project
     Ok(project)
 }
 
+fn scene(turns: Vec<BattleTurn>) -> BattleScene {
+    BattleScene {
+        id: new_id(),
+        turns,
+        preparation_actions: Vec::new(),
+        servant_actions: Vec::new(),
+        equipment_actions: Vec::new(),
+        command_spell_actions: Vec::new(),
+        enemy_target: None,
+        attack_priority: Vec::new(),
+    }
+}
+
+// The current front position can differ from the member's original party slot.
+#[derive(Clone)]
+struct ResolvedAttack {
+    front_index: usize,
+    member: PartyMemberRuntime,
+    card: Card,
+}
+
+impl ResolvedAttack {
+    fn into_normal(self) -> AttackCard {
+        AttackCard {
+            command_code_id: None,
+            id: new_id(),
+            card: Some(format!(
+                "servant_{}_{}",
+                self.front_index + 1,
+                self.card.key()
+            )),
+            member_id: self.member.member_id,
+            servant_id: self.member.servant_id,
+            is_support: self.member.is_support,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct ResolvedTurn {
+    actions: Vec<Action>,
+    enemy_target: Option<String>,
+    attacks: Vec<ResolvedAttack>,
+}
+
+impl ResolvedTurn {
+    fn into_normal(self) -> BattleTurn {
+        let mut attack_priority: Vec<_> = self
+            .attacks
+            .into_iter()
+            .map(ResolvedAttack::into_normal)
+            .collect();
+        attack_priority.resize_with(3, || AttackCard {
+            command_code_id: None,
+            id: new_id(),
+            card: None,
+            member_id: None,
+            servant_id: None,
+            is_support: false,
+        });
+        BattleTurn {
+            id: new_id(),
+            preparation_actions: self.actions,
+            servant_actions: Vec::new(),
+            equipment_actions: Vec::new(),
+            command_spell_actions: Vec::new(),
+            enemy_target: self.enemy_target,
+            attack_priority,
+            attack_mode: Default::default(),
+            critical_strategy: Default::default(),
+            advanced_card_strategy: Default::default(),
+        }
+    }
+}
+
 struct Compiler<'a> {
     app: &'a ProfileApp,
     party: DraftParty<'a>,
@@ -301,38 +372,23 @@ impl Compiler<'_> {
         if draft.attack_priority.len() > 3 {
             return Err(format!("{location}：最多配置 3 项出卡优先级"));
         }
-        let mut attack_priority = draft
+        let attacks = draft
             .attack_priority
             .iter()
             .enumerate()
             .map(|(index, attack)| {
                 self.party
-                    .attack_card(attack)
+                    .resolve_attack(attack.slot, attack.card)
                     .map_err(|error| format!("{location}第 {} 项出卡：{error}", index + 1))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        attack_priority.resize_with(3, || AttackCard {
-            command_code_id: None,
-            id: new_id(),
-            card: None,
-            member_id: None,
-            servant_id: None,
-            is_support: false,
-        });
-        let turn = BattleTurn {
-            id: new_id(),
-            preparation_actions,
-            servant_actions: Vec::new(),
-            equipment_actions: Vec::new(),
-            command_spell_actions: Vec::new(),
+        let turn = ResolvedTurn {
+            actions: preparation_actions,
             enemy_target: None,
-            attack_priority,
-            attack_mode: Default::default(),
-            critical_strategy: Default::default(),
-            advanced_card_strategy: Default::default(),
+            attacks,
         };
         self.party.finish_turn(&turn);
-        Ok(turn)
+        Ok(turn.into_normal())
     }
 
     fn compile_action(&mut self, action: &DraftAction, location: &str) -> Result<Action, String> {
@@ -354,14 +410,6 @@ impl Compiler<'_> {
                 let source = self.party.skill_member(slot)?;
                 let source_id = source.servant_id;
                 let source_variant = source.variant.map(str::to_owned);
-                let servant_member_id = Some(source.slot.id.clone());
-                let servant_is_support = source.is_support();
-                let target = target_slot
-                    .map(|slot| self.party.skill_member(slot))
-                    .transpose()?;
-                let target_member_id = target.as_ref().map(|member| member.slot.id.clone());
-                let target_servant_id = target.as_ref().and_then(|member| member.servant_id);
-                let target_is_support = target.as_ref().is_some_and(Member::is_support);
                 let skill_selection = self.servant_skill(
                     source_id.zip(source_variant.as_deref()),
                     skill,
@@ -369,20 +417,8 @@ impl Compiler<'_> {
                     selection_index,
                     location,
                 )?;
-                Ok(Action::Servant {
-                    id: new_id(),
-                    servant: slot_key(Some(slot)),
-                    servant_member_id,
-                    servant_id: source_id,
-                    servant_is_support,
-                    skill: Some(format!("skill_{skill}")),
-                    skill_form_id: None,
-                    skill_selection,
-                    target: slot_key(target_slot),
-                    target_member_id,
-                    target_servant_id,
-                    target_is_support,
-                })
+                self.party
+                    .servant_action(slot, skill, target_slot, skill_selection)
             }
             DraftAction::MysticCodeSkill {
                 skill,
@@ -420,7 +456,8 @@ impl Compiler<'_> {
                     }
                 };
                 validate_mystic_code_target(mode, target_slot.is_some(), order_change.is_some())?;
-                self.party.equipment_action(skill, target_slot, order_change)
+                self.party
+                    .equipment_action(skill, target_slot, order_change)
             }
         }
     }
@@ -505,30 +542,62 @@ impl<'a> DraftParty<'a> {
     }
 
     fn apply_action(&mut self, action: &Action) -> Result<(), String> {
-        let resolved = resolve_available_member_action(&self.members, &self.original_members, action)
-            .ok_or("行动的从者不在可用位置")?;
+        let resolved =
+            resolve_available_member_action(&self.members, &self.original_members, action)
+                .ok_or("行动的从者不在可用位置")?;
         apply_party_member_lineup_change(&mut self.members, &resolved);
         Ok(())
     }
 
-    fn finish_turn(&mut self, turn: &BattleTurn) {
-        apply_completed_turn_lineup_changes(
-            &mut self.members,
-            &self.original_members,
-            turn,
-            &mut self.np_use_counts,
-        );
+    fn finish_turn(&mut self, turn: &ResolvedTurn) {
+        for attack in &turn.attacks {
+            if matches!(attack.card, Card::Np) {
+                apply_np_member_lineup_change(
+                    &mut self.members,
+                    attack.front_index,
+                    &mut self.np_use_counts,
+                );
+            }
+        }
+        apply_end_of_turn_actions(&mut self.members, &self.original_members, &turn.actions);
     }
 
-    fn attack_card(&self, attack: &DraftAttack) -> Result<AttackCard, String> {
-        let member = self.front_member(attack.slot)?;
-        Ok(AttackCard {
-            command_code_id: None,
+    fn resolve_attack(&self, slot: u32, card: Card) -> Result<ResolvedAttack, String> {
+        let front_index = position(slot, 3)?;
+        let member = self.members[front_index]
+            .clone()
+            .ok_or_else(|| format!("槽位 {slot} 没有从者"))?;
+        Ok(ResolvedAttack {
+            front_index,
+            member,
+            card,
+        })
+    }
+
+    fn servant_action(
+        &self,
+        slot: u32,
+        skill: u32,
+        target_slot: Option<u32>,
+        skill_selection: Option<SkillSelection>,
+    ) -> Result<Action, String> {
+        let source = self.skill_member(slot)?;
+        let target = target_slot
+            .map(|slot| self.skill_member(slot))
+            .transpose()?;
+        Ok(Action::Servant {
             id: new_id(),
-            card: Some(format!("servant_{}_{}", attack.slot, attack.card.key())),
-            member_id: Some(member.slot.id.clone()),
-            servant_id: member.servant_id,
-            is_support: member.is_support(),
+            servant: slot_key(Some(slot)),
+            servant_member_id: Some(source.slot.id.clone()),
+            servant_id: source.servant_id,
+            servant_is_support: source.is_support(),
+            skill: Some(format!("skill_{skill}")),
+            skill_form_id: None,
+            skill_selection,
+            target: slot_key(target_slot),
+            target_member_id: target.as_ref().map(|member| member.slot.id.clone()),
+            target_servant_id: target.as_ref().and_then(|member| member.servant_id),
+            target_is_support: target.as_ref().is_some_and(Member::is_support),
         })
     }
 
@@ -698,13 +767,11 @@ mod tests {
         project.slots[1].servant_id = Some(16);
         project.slots[3].servant_id = Some(9);
         let mut party = DraftParty::new(&project);
-        let mut turn: BattleTurn = serde_json::from_value(serde_json::json!({
-            "id": "turn-1", "attackPriority": [], "preparationActions": []
-        }))
-        .unwrap();
-        turn.attack_priority.push(
-            party.attack_card(&DraftAttack { slot: 1, card: Card::Np }).unwrap()
-        );
+        let turn = ResolvedTurn {
+            actions: vec![],
+            enemy_target: None,
+            attacks: vec![party.resolve_attack(1, Card::Np).unwrap()],
+        };
         party.finish_turn(&turn);
 
         let action = party.equipment_action(1, Some(1), None).unwrap();
@@ -722,10 +789,16 @@ mod tests {
         project.slots.swap(2, 4);
         project.slots[0].servant_id = Some(16);
         let mut party = DraftParty::new(&project);
-        let swap = party.equipment_action(3, None, Some(DraftOrderChange {
-            front_slot: 1,
-            back_slot: 5,
-        })).unwrap();
+        let swap = party
+            .equipment_action(
+                3,
+                None,
+                Some(DraftOrderChange {
+                    front_slot: 1,
+                    back_slot: 5,
+                }),
+            )
+            .unwrap();
         party.apply_action(&swap).unwrap();
         assert!(party.front_member(1).unwrap().is_support());
         assert!(party.equipment_action(1, Some(1), None).is_err());
@@ -777,12 +850,7 @@ mod tests {
         assert_eq!(buff["targetMemberId"], project.slots[3].id);
         assert_eq!(buff["targetIsSupport"], false);
 
-        let attack = party
-            .attack_card(&DraftAttack {
-                slot: 1,
-                card: Card::Np,
-            })
-            .unwrap();
+        let attack = party.resolve_attack(1, Card::Np).unwrap().into_normal();
         assert_eq!(attack.card.as_deref(), Some("servant_1_np"));
         assert_eq!(
             attack.member_id.as_deref(),

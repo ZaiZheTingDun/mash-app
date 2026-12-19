@@ -2,6 +2,7 @@
 //! The transport itself has no knowledge of Tauri or the selected server.
 
 use super::*;
+use crate::formation_draft::chaldea;
 use crate::formation_share as transport;
 use serde_json::Value;
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -14,11 +15,19 @@ const MAX_PREVIEWS: usize = 8;
 
 struct PendingPreview {
     expires_at: Instant,
-    entry: ConfigExportEntry,
+    source: PreviewSource,
+}
+
+enum PreviewSource {
+    Native(ConfigExportEntry),
+    Chaldea(chaldea::Recording),
 }
 
 #[derive(Default)]
-pub(crate) struct FormationSharePreviews(Mutex<HashMap<String, PendingPreview>>);
+pub(crate) struct FormationSharePreviews {
+    pending: Mutex<HashMap<String, PendingPreview>>,
+    chaldea: chaldea::Cache,
+}
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -179,7 +188,11 @@ fn code_from_entry(entry: &ConfigExportEntry) -> Result<String, String> {
     let mut value = serde_json::to_value(entry).map_err(|error| error.to_string())?;
     let project = value["project"].clone();
     super::member_references::canonicalize_member_metadata(&mut value, &project, false)?;
-    for slot in value["project"]["slots"].as_array_mut().into_iter().flatten() {
+    for slot in value["project"]["slots"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
         if let Some(fields) = slot.as_object_mut() {
             fields.remove("ownedCraftEssenceMlb");
             fields.remove("ownedGrandCraftEssenceMlb");
@@ -218,40 +231,60 @@ pub(crate) async fn create_formation_share(
 pub(crate) async fn preview_formation_share(
     app: crate::ProfileApp,
     text: String,
+    support_slot: Option<usize>,
 ) -> Result<FormationSharePreview, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let entry = decode_entry(&text)?;
-        let target_name = {
-            let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
-            let names = read_projects(&app)?
-                .into_iter()
-                .map(|p| p.name)
-                .collect::<Vec<_>>();
-            unique_import_name(&entry.project.name, &names)
-        };
-        let token = uuid::Uuid::new_v4().to_string();
         let server = *app
             .state::<Mutex<Server>>()
             .lock()
             .map_err(|e| e.to_string())?;
-        let preview = build_preview(&entry, token.clone(), target_name, server);
         let state = app.state::<FormationSharePreviews>();
-        let mut pending = state.0.lock().map_err(|e| e.to_string())?;
-        pending.retain(|_, preview| preview.expires_at > Instant::now());
-        if pending.len() >= MAX_PREVIEWS {
-            return Err("待导入的编队过多，请关闭其他预览后重试".into());
-        }
-        pending.insert(
-            token,
-            PendingPreview {
-                expires_at: Instant::now() + PREVIEW_LIFETIME,
-                entry,
-            },
-        );
-        Ok(preview)
+        let (source, info) =
+            match chaldea::preview(&app, &state.chaldea, &text, server, support_slot)? {
+                Some((recording, info)) => (PreviewSource::Chaldea(recording), Some(info)),
+                None => (PreviewSource::Native(decode_entry(&text)?), None),
+            };
+        let names = {
+            let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
+            read_projects(&app)?
+                .into_iter()
+                .map(|p| p.name)
+                .collect::<Vec<_>>()
+        };
+        register_preview(&state, source, info, &names, server)
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn register_preview(
+    state: &FormationSharePreviews,
+    source: PreviewSource,
+    info: Option<chaldea::Preview>,
+    names: &[String],
+    server: Server,
+) -> Result<FormationSharePreview, String> {
+    let project = match &source {
+        PreviewSource::Native(entry) => &entry.project,
+        PreviewSource::Chaldea(recording) => &recording.project,
+    };
+    let target_name = unique_import_name(&project.name, names);
+    let token = uuid::Uuid::new_v4().to_string();
+    let mut preview = build_preview(project, token.clone(), target_name, server);
+    preview.chaldea = info;
+    let mut pending = state.pending.lock().map_err(|e| e.to_string())?;
+    pending.retain(|_, preview| preview.expires_at > Instant::now());
+    if pending.len() >= MAX_PREVIEWS {
+        return Err("待导入的编队过多，请关闭其他预览后重试".into());
+    }
+    pending.insert(
+        token,
+        PendingPreview {
+            expires_at: Instant::now() + PREVIEW_LIFETIME,
+            source,
+        },
+    );
+    Ok(preview)
 }
 
 #[tauri::command]
@@ -260,7 +293,7 @@ pub(crate) fn discard_formation_share_preview(
     preview_token: String,
 ) -> Result<(), String> {
     app.state::<FormationSharePreviews>()
-        .0
+        .pending
         .lock()
         .map_err(|e| e.to_string())?
         .remove(&preview_token);
@@ -273,10 +306,12 @@ pub(crate) async fn import_formation_share(
     preview_token: String,
     name: String,
     group_id: Option<String>,
+    new_waves: Option<Vec<bool>>,
+    grand_class: Option<GrandClass>,
 ) -> Result<Project, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<FormationSharePreviews>();
-        let mut pending = state.0.lock().map_err(|e| e.to_string())?;
+        let mut pending = state.pending.lock().map_err(|e| e.to_string())?;
         let _guard = app.state::<ProjectStoreLock>().inner().lock()?;
         import_preview_from_root(
             &profile_data_dir(&app),
@@ -284,6 +319,8 @@ pub(crate) async fn import_formation_share(
             &preview_token,
             name,
             group_id.as_deref(),
+            new_waves.as_deref(),
+            grand_class,
         )
     })
     .await
@@ -296,15 +333,18 @@ fn import_preview_from_root(
     token: &str,
     name: String,
     group_id: Option<&str>,
+    new_waves: Option<&[bool]>,
+    grand_class: Option<GrandClass>,
 ) -> Result<Project, String> {
-    let preview = pending
-        .get(token)
-        .ok_or("编队预览已失效，请重新粘贴分享码")?;
+    let preview = pending.get(token).ok_or("编队预览已失效，请重新读取编队")?;
     if preview.expires_at <= Instant::now() {
         pending.remove(token);
         return Err("编队预览已过期，请重新预览".into());
     }
-    let mut entry = preview.entry.clone();
+    let mut entry = match &preview.source {
+        PreviewSource::Native(entry) => entry.clone(),
+        PreviewSource::Chaldea(recording) => recording.to_entry(new_waves, grand_class)?,
+    };
     entry.project.name = name;
     let result = super::import_commit::commit_config_import(root, vec![entry], group_id)?;
     pending.remove(token);

@@ -61,6 +61,7 @@
   {
     "id": 100100,
     "collectionNo": 2,
+    "classId": 1,
     "nameCN": "阿尔托莉雅·潘德拉贡",
     "nameJP": "アルトリア・ペンドラゴン",
     "className": "saber",
@@ -679,5 +680,68 @@
         "nameCN": "アスカラポス＝アケローン"
       }
     ]
+  },
+  {
+    "id": 101300,
+    "collectionNo": 7,
+    "nameCN": "盖乌斯·尤利乌斯·恺撒",
+    "nameJP": "ガイウス・ユリウス・カエサル",
+    "className": "saber",
+    "type": "normal",
+    "rarity": 3
+  },
+  {
+    "id": 202000,
+    "collectionNo": 142,
+    "nameCN": "伊什塔尔",
+    "nameJP": "イシュタル",
+    "className": "archer",
+    "type": "normal",
+    "rarity": 5
+  },
+  {
+    "id": 103600,
+    "collectionNo": 227,
+    "nameCN": "兰陵王",
+    "nameJP": "蘭陵王",
+    "className": "saber",
+    "type": "normal",
+    "rarity": 4
+  },
+  {
+    "id": 106000,
+    "collectionNo": 405,
+    "nameCN": "宫本伊织",
+    "nameJP": "宮本伊織",
+    "className": "saber",
+    "type": "normal",
+    "rarity": 4
+  },
+  {
+    "id": 205400,
+    "collectionNo": 450,
+    "nameCN": "幼体／提亚马特",
+    "nameJP": "ラーヴァ／ティアマト",
+    "className": "archer",
+    "type": "normal",
+    "rarity": 5
+  },
+  {
+    "id": 106500,
+    "collectionNo": 461,
+    "nameCN": "ロード・ログレス",
+    "nameJP": "ロード・ログレス",
+    "className": "saber",
+    "type": "normal",
+    "rarity": 5
+  },
+  {
+    "id": 605300,
+    "collectionNo": 474,
+    "nameCN": "ハサン・サッバーハ",
+    "nameJP": "ハサン・サッバーハ",
+    "className": "assassin",
+    "type": "normal",
+    "rarity": 5
   }
 ]

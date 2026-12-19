@@ -1,7 +1,7 @@
 //! Local, opt-in MCP integration for the running Mash application.
 
 mod connection;
-mod formation;
+use crate::formation_draft as formation;
 mod tools;
 mod transport;
 
