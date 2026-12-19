@@ -8,6 +8,7 @@ use crate::commands::settings::{
     TouchControlMode, TouchControlSettings, TouchControlSettingsState,
 };
 use crate::operation_log::{self, DebugSource};
+use crate::platform::{macos_product_version, MacOsVersion};
 use crate::server::{STREAM_BIT_RATE, STREAM_MAX_FPS, STREAM_MAX_SIZE};
 use base64::Engine;
 use std::path::{Path, PathBuf};
@@ -89,6 +90,22 @@ pub struct TemplateLoadSpec {
     pub key_prefix: Option<String>,
 }
 
+// Apple Silicon CV runtime 0.2.0 ships NumPy, ONNX Runtime and PyAV built for macOS 14.
+const MIN_CV_MACOS_MAJOR: u32 = 14;
+
+fn spawn_on_supported_host<T>(
+    version: Option<MacOsVersion>,
+    spawn: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if let Some(version) = version.filter(|v| v.major < MIN_CV_MACOS_MAJOR) {
+        return Err(format!(
+            "当前系统为 macOS {}，CV 运行时需要 macOS {MIN_CV_MACOS_MAJOR} 或更高版本。请升级系统后重试。",
+            version.product
+        ));
+    }
+    spawn()
+}
+
 impl SidecarClient {
     /// Spawn the mash-cv sidecar and optionally load templates + config.
     ///
@@ -152,9 +169,10 @@ impl SidecarClient {
             .env("PYTHONPATH", code_dir.to_string_lossy().to_string())
             .env("PYTHONIOENCODING", "utf-8")
             .env("PYTHONUTF8", "1");
-        let (mut rx, child) = cmd
-            .spawn()
-            .map_err(|e| format!("failed to spawn sidecar: {e}"))?;
+        let (mut rx, child) = spawn_on_supported_host(macos_product_version(), || {
+            cmd.spawn()
+                .map_err(|e| format!("failed to spawn sidecar: {e}"))
+        })?;
 
         // Bridge the async tokio receiver into a sync std::mpsc channel so the
         // blocking runner thread can call recv() without an async runtime.
@@ -836,6 +854,40 @@ mod tests {
     use super::*;
     use crate::automation_error::{AutomationError, AutomationResult, AutomationResultExt};
 
+    #[test]
+    fn cv_startup_rejects_old_macos_before_creating_a_child() {
+        for (major, product) in [(12, "12.7.6"), (13, "13.6")] {
+            let version = MacOsVersion {
+                major,
+                product: product.into(),
+            };
+            let error = spawn_on_supported_host::<()>(Some(version), || panic!("unexpected spawn"))
+                .unwrap_err();
+            assert_eq!(
+                error,
+                format!("当前系统为 macOS {product}，CV 运行时需要 macOS 14 或更高版本。请升级系统后重试。")
+            );
+            assert_eq!(crate::screen::sidecar_startup_user_message(&error), None);
+        }
+    }
+
+    #[test]
+    fn cv_startup_rechecks_on_retry_and_allows_unknown_versions() {
+        let mut spawns = 0;
+        for (major, expected) in [(Some(13), 0), (Some(14), 1), (Some(27), 2), (None, 3)] {
+            let version = major.map(|major| MacOsVersion {
+                major,
+                product: format!("{major}.0"),
+            });
+            let result = spawn_on_supported_host(version, || {
+                spawns += 1;
+                Ok(())
+            });
+            assert_eq!(spawns, expected);
+            assert_eq!(result.is_ok(), expected > 0);
+        }
+    }
+
     pub(super) struct SidecarScript {
         replies: std::collections::VecDeque<serde_json::Value>,
         requests: Vec<serde_json::Value>,
@@ -854,6 +906,14 @@ mod tests {
     }
 
     impl SidecarClient {
+        pub(crate) fn spawn_on_old_macos() -> Result<Self, String> {
+            let version = MacOsVersion {
+                major: 13,
+                product: "13.6".into(),
+            };
+            spawn_on_supported_host(Some(version), || panic!("unexpected spawn"))
+        }
+
         pub(crate) fn scripted(replies: impl IntoIterator<Item = serde_json::Value>) -> Self {
             let mut client = client_without_process();
             client.script = Some(SidecarScript {
