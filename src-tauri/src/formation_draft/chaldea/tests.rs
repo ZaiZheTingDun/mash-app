@@ -27,13 +27,28 @@ impl replay::Skills for TestSkills {
         _: &str,
         skill: u32,
     ) -> (SkillTargetingMode, Option<SkillSelectionEntry>) {
+        let selection = ((id, skill) == (478, 3)).then(|| SkillSelectionEntry {
+            servant_collection_no: id,
+            skill_id: 2682650,
+            skill_num: skill,
+            selection_type: "SelectAddInfo".into(),
+            supplementary_types: vec![],
+            options: ["付与しない", "付与する"]
+                .into_iter()
+                .enumerate()
+                .map(|(index, label)| catalog::SkillSelectionOption {
+                    index: index as u32,
+                    label: label.into(),
+                })
+                .collect(),
+        });
         (
             if matches!((id, skill), (7, 3) | (227 | 474, 2) | (2 | 50, 1)) {
                 SkillTargetingMode::NeedsTarget
             } else {
                 SkillTargetingMode::NoTarget
             },
-            None,
+            selection,
         )
     }
 }

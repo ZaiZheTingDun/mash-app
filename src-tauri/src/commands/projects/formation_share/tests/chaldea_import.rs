@@ -132,6 +132,87 @@ fn saber_recording_keeps_grand_roles_and_nps_after_order_change() {
     );
 }
 
+fn lilith_recording() -> Value {
+    json!({
+        "team": {
+            "onFieldSvts": [
+                {"svtId":405900},
+                {"svtId":403700},
+                {"svtId":405700,"supportType":"friend","grandSvt":true}
+            ],
+            "backupSvts": [{"svtId":400300}]
+        },
+        "delegate": {"skillActSelectSelections":[1]},
+        "actions": [
+            {"type":"skill","svt":0,"skill":2},
+            {"type":"attack","attacks":[{"svt":0,"isTD":true}]},
+            {"type":"skill","svt":0,"skill":2},
+            {"type":"attack","attacks":[{"svt":0,"isTD":true}]}
+        ]
+    })
+}
+
+fn import_lilith(class: Option<GrandClass>) -> (Vec<Value>, ConfigExportEntry) {
+    let (info, editor, entry) = import(
+        chaldea::tests::preview_fixture(&lilith_recording(), Server::Jp),
+        class,
+    );
+    assert_eq!(info["turns"].as_array().unwrap().len(), 2, "{info}");
+    (editor, entry)
+}
+
+fn assert_lilith_and_drake_skills(first: &Value, second: &Value, reserve: &str) {
+    assert_eq!(first["servantId"], 478);
+    assert_eq!(first["skillSelection"]["index"], 1);
+    assert_eq!(second["skill"], "skill_3");
+    assert_eq!(second["servantId"], 65);
+    assert_eq!(second["servantMemberId"], reserve);
+    assert!(second["skillSelection"].is_null());
+}
+
+#[test]
+fn lilith_retreat_keeps_drakes_skill_and_np_in_the_next_wave() {
+    let (editor, entry) = import_lilith(None);
+    let drake = &entry.project.slots[3].id;
+    assert_lilith_and_drake_skills(
+        &editor[0]["turns"][0]["preparationActions"][0],
+        &editor[1]["turns"][0]["preparationActions"][0],
+        drake,
+    );
+    let np = &entry.battle_scenes[1].turns[0].attack_priority[0];
+    assert_eq!(np.member_id.as_ref(), Some(drake));
+}
+
+#[test]
+fn lilith_retreat_keeps_drakes_skill_and_np_in_the_next_grand_turn() {
+    let (editor, entry) = import_lilith(Some(GrandClass::Rider));
+    let drake = &entry.project.slots[3].id;
+    let turns = &editor[0]["turns"];
+    assert_lilith_and_drake_skills(&turns[0]["actions"][0], &turns[1]["actions"][0], drake);
+    let scene = &entry.advanced_battle_scenes[0];
+    let strategy = grand_card_strategy_for_attack(scene, 2, &entry.project.grand_card_strategy);
+    assert_eq!(
+        strategy.custom_rules[0].slots[0].member_id.as_ref(),
+        Some(drake)
+    );
+}
+
+#[test]
+fn lilith_stays_without_the_retreat_choice_or_her_own_np() {
+    for (choice, attacker) in [(0, 0), (1, 1)] {
+        let mut data = lilith_recording();
+        data["delegate"]["skillActSelectSelections"] = json!([choice]);
+        data["actions"][1]["attacks"][0]["svt"] = json!(attacker);
+        data["actions"][2]["skill"] = json!(0);
+        let (info, editor, entry) =
+            import(chaldea::tests::preview_fixture(&data, Server::Jp), None);
+        assert_eq!(info["turns"].as_array().unwrap().len(), 2, "{info}");
+        let skill = &editor[1]["turns"][0]["preparationActions"][0];
+        assert_eq!(skill["servantMemberId"], entry.project.slots[0].id);
+        assert_eq!(skill["servantId"], 478);
+    }
+}
+
 #[test]
 fn consecutive_attacks_keep_the_skill_free_middle_wave() {
     let data = serde_json::from_str(THREE_WAVES).unwrap();

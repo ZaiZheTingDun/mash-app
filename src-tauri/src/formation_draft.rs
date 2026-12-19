@@ -4,8 +4,8 @@ pub(crate) mod chaldea;
 
 use crate::commands::{catalog, projects};
 use crate::runner::{
-    apply_end_of_turn_actions, apply_np_member_lineup_change, apply_party_member_lineup_change,
-    build_party_members, resolve_available_member_action, PartyMemberRuntime, RunConfig,
+    build_party_members, resolve_available_member_action, ObservedPartyState, PartyMemberRuntime,
+    RunConfig,
 };
 use crate::ProfileApp;
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -526,8 +526,7 @@ impl Compiler<'_> {
 struct DraftParty<'a> {
     project: &'a Project,
     original_members: [Option<PartyMemberRuntime>; 6],
-    members: [Option<PartyMemberRuntime>; 6],
-    np_use_counts: HashMap<PartyMemberRuntime, u32>,
+    state: ObservedPartyState,
 }
 
 impl<'a> DraftParty<'a> {
@@ -536,35 +535,32 @@ impl<'a> DraftParty<'a> {
         Self {
             project,
             original_members: members.clone(),
-            members,
-            np_use_counts: HashMap::new(),
+            state: ObservedPartyState::new(members),
         }
     }
 
     fn apply_action(&mut self, action: &Action) -> Result<(), String> {
         let resolved =
-            resolve_available_member_action(&self.members, &self.original_members, action)
+            resolve_available_member_action(&self.state.members, &self.original_members, action)
                 .ok_or("行动的从者不在可用位置")?;
-        apply_party_member_lineup_change(&mut self.members, &resolved);
+        self.state.apply_action(&resolved);
         Ok(())
     }
 
     fn finish_turn(&mut self, turn: &ResolvedTurn) {
-        for attack in &turn.attacks {
-            if matches!(attack.card, Card::Np) {
-                apply_np_member_lineup_change(
-                    &mut self.members,
-                    attack.front_index,
-                    &mut self.np_use_counts,
-                );
-            }
-        }
-        apply_end_of_turn_actions(&mut self.members, &self.original_members, &turn.actions);
+        let np_slots = turn
+            .attacks
+            .iter()
+            .filter(|attack| matches!(attack.card, Card::Np))
+            .map(|attack| attack.front_index);
+        // Even a turn without an NP advances timed effects and end-of-turn skills.
+        self.state.submit_attack(np_slots);
+        self.state.resolve_attack();
     }
 
     fn resolve_attack(&self, slot: u32, card: Card) -> Result<ResolvedAttack, String> {
         let front_index = position(slot, 3)?;
-        let member = self.members[front_index]
+        let member = self.state.members[front_index]
             .clone()
             .ok_or_else(|| format!("槽位 {slot} 没有从者"))?;
         Ok(ResolvedAttack {
@@ -656,7 +652,7 @@ impl<'a> DraftParty<'a> {
     }
 
     fn member_at(&self, index: usize) -> Result<Member<'_>, String> {
-        let member = self.members[index]
+        let member = self.state.members[index]
             .as_ref()
             .ok_or_else(|| format!("槽位 {} 没有从者", index + 1))?;
         let slot = &self.project.slots[member.slot_index];

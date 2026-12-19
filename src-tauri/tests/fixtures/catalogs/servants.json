@@ -743,5 +743,23 @@
     "className": "assassin",
     "type": "normal",
     "rarity": 5
+  },
+  {
+    "id": 400300,
+    "collectionNo": 65,
+    "nameCN": "弗朗西斯·德雷克",
+    "nameJP": "フランシス・ドレイク",
+    "className": "rider",
+    "type": "normal",
+    "rarity": 5
+  },
+  {
+    "id": 405900,
+    "collectionNo": 478,
+    "nameCN": "リリス",
+    "nameJP": "リリス",
+    "className": "rider",
+    "type": "normal",
+    "rarity": 5
   }
 ]

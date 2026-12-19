@@ -97,30 +97,6 @@ pub(crate) fn normal_current_party_ids_from(
     [ids[0], ids[1], ids[2]]
 }
 
-pub(crate) fn apply_completed_turn_lineup_changes(
-    members: &mut [Option<PartyMemberRuntime>; 6],
-    original_members: &[Option<PartyMemberRuntime>; 6],
-    turn: &BattleTurn,
-    np_use_counts: &mut HashMap<PartyMemberRuntime, u32>,
-) {
-    for card in &turn.attack_priority {
-        apply_attack_card_member_lineup_change(members, card, np_use_counts);
-    }
-    apply_end_of_turn_actions(members, original_members, &turn.preparation_actions);
-}
-
-pub(crate) fn apply_end_of_turn_actions(
-    members: &mut [Option<PartyMemberRuntime>; 6],
-    original_members: &[Option<PartyMemberRuntime>; 6],
-    actions: &[Action],
-) {
-    for action in actions {
-        if let Some(resolved) = resolve_available_member_action(members, original_members, action) {
-            apply_party_member_lineup_change_at(members, &resolved, ChangeOrderTiming::EndOfTurn);
-        }
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn normal_current_party_members_from(
     members: [Option<PartyMemberRuntime>; 6],

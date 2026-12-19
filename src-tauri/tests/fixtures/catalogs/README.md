@@ -4,7 +4,7 @@ Small, curated samples of the v19 catalog schemas. These are test inputs, not a
 complete resource-pack snapshot. Retain only records and fields exercised by the
 offline Rust tests and Python bond-level OCR tests.
 
-- `servants.json`: 39 servants covering selectable types, NPC exclusion, variant
+- `servants.json`: 41 servants covering selectable types, NPC exclusion, variant
   names, JP/CN aliases, overlapping names, OCR screenshot subjects and Chaldea import cases. Trait and
   other unused data are omitted.
 - `servants_variants*.json`: matching portrait/NP variants. Only Mash's JP skill
