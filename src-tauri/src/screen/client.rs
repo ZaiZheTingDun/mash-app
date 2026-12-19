@@ -451,7 +451,6 @@ impl SidecarClient {
                 "bitRate": STREAM_BIT_RATE,
                 "maxFps": STREAM_MAX_FPS,
                 "displayId": adb.display_id(),
-                "mumuCapture": adb.mumu_capture(),
                 "emulatorName": adb.emulator_name(),
                 "mashVersion": app.package_info().version.to_string(),
                 "control": crate::touch::scrcpy_enabled(mode),
@@ -600,8 +599,11 @@ impl SidecarClient {
     pub(crate) fn mumu_snapshot(
         &mut self,
         binding: &crate::device::mumu::Binding,
+        list_preview: bool,
     ) -> Result<String, String> {
-        let req = request(SidecarCommand::MumuSnapshot, binding.params())?;
+        let mut params = binding.params();
+        params["listPreview"] = serde_json::json!(list_preview);
+        let req = request(SidecarCommand::MumuSnapshot, params)?;
         let resp = self
             .send_recv_with_timeout(&req, Duration::from_secs(15))
             .inspect_err(|_| self.healthy = false)

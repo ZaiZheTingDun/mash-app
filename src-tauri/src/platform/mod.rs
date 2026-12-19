@@ -24,7 +24,7 @@ pub(crate) use menu::configure_app_menu;
 pub(crate) use mumu::{
     discover_mumu_installations, instance_query, is_mumu_device, matching_mumu_adb_serials,
     resolve_mumu_display, supports_emulator_selection, validate_mumu_installation, InstanceQuery,
-    MuMuCaptureTarget, MuMuLookupState,
+    MuMuLookupState,
 };
 pub(crate) use process::{external_command, output_with_timeout};
 pub(crate) use updater::application_updater;

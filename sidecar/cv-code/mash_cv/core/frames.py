@@ -66,10 +66,6 @@ class FrameSource:
                 print(f"[mash-cv] previous stream stop error: {exc}", file=sys.stderr)
             self.stream = None
 
-        result = self._try_mumu_stream(cmd)
-        if result is not None:
-            return result
-
         try:
             from mash_cv.streaming.startup import start_with_retry
         except Exception as exc:  # noqa: BLE001
@@ -103,47 +99,6 @@ class FrameSource:
             retry_allowed,
         )
         return result
-
-    def _try_mumu_stream(self, cmd: dict) -> dict | None:
-        """Only the ADB backend can supply a verified capture binding."""
-        target = cmd.get("mumuCapture")
-        if not isinstance(target, dict):
-            return None
-
-        try:
-            from mash_cv.streaming.mumu_capture import MuMuStream, load_config
-
-            cfg = load_config()
-            if str(cfg.get("source", "scrcpy")).lower() == "scrcpy":
-                return None
-            native_size = cfg.get("nativeSize") or None
-            new_stream = MuMuStream(
-                target=target,
-                display_id=int(cmd.get("displayId", 0)),
-                target_fps=float(cfg.get("targetFps", 12)),
-                max_size=int(cmd.get("maxSize", 0) or 0),
-                flip_vertical=bool(cfg.get("flipVertical", True)),
-                source=cfg.get("source", "auto"),
-                window_title=cfg.get("windowTitle") or "",
-                native_size=tuple(native_size) if native_size else None,
-                blank_switch_frames=int(cfg.get("blankSwitchFrames", 18) or 18),
-                window_wait_ms=int(cfg.get("windowWaitMs", 12000) or 12000),
-                adb_path=cmd.get("adbPath") or "",
-                serial=cmd.get("serial") or "",
-            )
-            width, height = new_stream.start()
-        except Exception as exc:  # noqa: BLE001
-            print(
-                f"[mash-cv] mumu capture unavailable ({exc}); falling back to scrcpy",
-                file=sys.stderr,
-            )
-            return None
-
-        self.stream = new_stream
-        return {
-            "ok": True, "width": width, "height": height,
-            "displayId": new_stream.display_id, "source": new_stream.source,
-        }
 
     def _start_native(self, cmd: dict) -> dict:
         from mash_cv.streaming.mumu import MumuStream, validate_target

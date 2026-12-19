@@ -1,9 +1,0 @@
-{
-  "_comment": "When Mash matches the selected ADB device to a MuMu instance, auto tries renderer IPC before window capture. ipc and window limit MuMu to one backend. scrcpy skips MuMu. The instance, app package and display come from the connected device.",
-  "source": "auto",
-  "windowTitle": "",
-  "targetFps": 12,
-  "flipVertical": true,
-  "blankSwitchFrames": 18,
-  "windowWaitMs": 12000
-}

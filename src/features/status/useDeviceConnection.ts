@@ -8,6 +8,7 @@ export interface DeviceConnection {
   revision: number;
   installPath: string | null;
   vmIndex: number | null;
+  mumuWindowFallback: boolean;
   capabilities: {
     manualConnect: boolean;
     resetConnection: boolean;

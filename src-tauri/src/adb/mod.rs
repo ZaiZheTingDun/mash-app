@@ -16,7 +16,6 @@ pub struct Adb {
     selected_serial: Option<String>,
     display_id: u32,
     is_mumu: bool,
-    mumu_capture: Option<crate::platform::MuMuCaptureTarget>,
     mumu_lookup: std::sync::Arc<std::sync::Mutex<()>>,
     emulator_selection:
         std::sync::Arc<std::sync::Mutex<crate::commands::emulator::EmulatorSettings>>,
@@ -81,7 +80,6 @@ impl Adb {
             selected_serial: None,
             display_id: 0,
             is_mumu: false,
-            mumu_capture: None,
             mumu_lookup: app.state::<crate::platform::MuMuLookupState>().0.clone(),
             emulator_selection: app
                 .state::<crate::commands::emulator::EmulatorSelectionState>()
@@ -97,7 +95,6 @@ impl Adb {
             selected_serial,
             display_id: 0,
             is_mumu: false,
-            mumu_capture: None,
             mumu_lookup: app.state::<crate::platform::MuMuLookupState>().0.clone(),
             emulator_selection: app
                 .state::<crate::commands::emulator::EmulatorSelectionState>()
@@ -118,10 +115,6 @@ impl Adb {
     /// Bound by game package so capture and input ignore foreground tab changes.
     pub fn display_id(&self) -> u32 {
         self.display_id
-    }
-
-    pub(crate) fn mumu_capture(&self) -> Option<&crate::platform::MuMuCaptureTarget> {
-        self.mumu_capture.as_ref()
     }
 
     pub(crate) fn emulator_name(&self) -> Option<&'static str> {
@@ -156,7 +149,6 @@ impl Adb {
     fn bind_game_display_with_policy(&mut self, binding: DisplayBinding) -> Result<(), String> {
         self.display_id = 0;
         self.is_mumu = false;
-        self.mumu_capture = None;
         let _lookup = self.mumu_lookup.lock().map_err(|_| "MuMu SDK 查询锁异常")?;
         let serial = self.serial().ok_or("ADB 尚未连接")?;
         let selection = self.emulator_selection.lock().unwrap().clone();
@@ -189,13 +181,11 @@ impl Adb {
                 } else {
                     None
                 };
-                let mut capture = None;
                 if let Some(display_id) =
-                    crate::platform::resolve_mumu_display(self.path(), serial, root, &mut capture)?
+                    crate::platform::resolve_mumu_display(self.path(), serial, root)?
                 {
-                    // Display 0 alone is not proof of a MuMu device.
-                    self.is_mumu = display_id != 0 || capture.is_some();
-                    self.mumu_capture = capture;
+                    // The single-display shortcut returns display 0 for any device.
+                    self.is_mumu = display_id != 0;
                     self.display_id = display_id;
                 }
             }
@@ -391,7 +381,6 @@ impl Adb {
     /// Detect and connect to a device. Must be called before other operations.
     pub fn connect(&mut self) -> Result<(), String> {
         self.is_mumu = false;
-        self.mumu_capture = None;
         Self::connect_preferred_serial(&self.adb_path, self.selected_serial.as_deref());
 
         let output = adb_command(&self.adb_path)
@@ -704,7 +693,6 @@ mod tests {
                 selected_serial: None,
                 display_id,
                 is_mumu: false,
-                mumu_capture: None,
                 mumu_lookup: Default::default(),
                 emulator_selection: Default::default(),
             };

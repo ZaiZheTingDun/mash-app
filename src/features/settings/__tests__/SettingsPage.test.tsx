@@ -681,8 +681,9 @@ describe("SettingsPage", () => {
     expect(within(advanced).getAllByRole("spinbutton").map((control) => control.getAttribute("aria-label")))
       .toEqual(["回复道具等待时长", "识别超时次数"]);
     expect(within(advanced).getByRole("combobox", { name: "宝具识别" })).toBeInTheDocument();
+    await within(advanced).findByRole("switch", { name: "MuMu 无稳定画面时使用窗口截图" });
     expect(within(advanced).getAllByRole("switch").map((control) => control.getAttribute("aria-label")))
-      .toEqual(["画面识别超时", "技能使用确认", "使用全列表 OCR"]);
+      .toEqual(["画面识别超时", "技能使用确认", "使用全列表 OCR", "MuMu 无稳定画面时使用窗口截图"]);
     expect(screen.queryByRole("region", { name: "外观" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "基础设置" }));

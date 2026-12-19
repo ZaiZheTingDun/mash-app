@@ -8,7 +8,9 @@ import { SettingsAdvancedPage } from "../SettingsAdvancedPage";
 import { SettingsPage } from "../SettingsPage";
 import type { RecognitionSettings } from "../../../types/recognition";
 
-vi.mock("../../../tauri", () => ({ invoke: vi.fn() }));
+import { nativeConnection } from "../../../test/deviceConnection";
+
+vi.mock("../../../tauri", () => ({ invoke: vi.fn(), listen: async () => () => {} }));
 
 const SETTINGS: RecognitionSettings = {
   autoFriendRequest: false,
@@ -37,6 +39,48 @@ function EscapeSettingsHarness() {
 }
 
 describe("SettingsAdvancedPage", () => {
+  it("uses the saved MuMu capture preference and preserves it when a save fails", async () => {
+    let connection = nativeConnection;
+    let reject = false;
+    vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      if (cmd === "get_device_connection") return connection;
+      if (cmd === "set_mumu_window_fallback") {
+        if (reject) throw new Error("设备连接设置保存失败");
+        connection = {
+          ...connection, revision: connection.revision + 1,
+          mumuWindowFallback: (args as { value: boolean }).value,
+        };
+        return connection;
+      }
+      return SETTINGS;
+    });
+    const user = userEvent.setup();
+    const toggle = () => screen.findByRole("switch", { name: "MuMu 无稳定画面时使用窗口截图" });
+    const first = renderWithTheme(<SettingsAdvancedPage active />);
+    expect(await toggle()).not.toBeChecked();
+    await user.click(await toggle());
+    expect(invoke).toHaveBeenCalledWith("set_mumu_window_fallback", { value: true });
+    expect(await toggle()).toBeChecked();
+    first.unmount();
+    renderWithTheme(<SettingsAdvancedPage active />);
+    expect(await toggle()).toBeChecked();
+    reject = true;
+    await user.click(await toggle());
+    expect(await screen.findByText(/设备连接设置保存失败/)).toBeInTheDocument();
+    expect(await toggle()).toBeChecked();
+    reject = false;
+    await user.click(await toggle());
+    expect(await toggle()).not.toBeChecked();
+  });
+
+  it("hides window capture on hosts without MuMu support", async () => {
+    vi.mocked(invoke).mockImplementation(async cmd => cmd === "get_device_connection"
+      ? { ...nativeConnection, backend: "adb", choices: ["adb"] } : SETTINGS);
+    renderWithTheme(<SettingsAdvancedPage active />);
+    await waitFor(() => expect(screen.getByRole("spinbutton", { name: "回复道具等待时长" })).toHaveValue(1000));
+    expect(screen.queryByRole("switch", { name: "MuMu 无稳定画面时使用窗口截图" })).toBeNull();
+  });
+
   it("saves the recovery delay while typing and retains it after Escape closes settings", async () => {
     let waitMs = 1000;
     vi.mocked(invoke).mockImplementation(async (command, args) => {

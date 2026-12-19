@@ -224,7 +224,6 @@ esac
             selected_serial: None,
             display_id: 0,
             is_mumu: false,
-            mumu_capture: None,
             mumu_lookup: Default::default(),
             emulator_selection: Default::default(),
         };
@@ -275,7 +274,6 @@ esac
             selected_serial: None,
             display_id: 2,
             is_mumu: false,
-            mumu_capture: None,
             mumu_lookup: Default::default(),
             emulator_selection: Default::default(),
         };

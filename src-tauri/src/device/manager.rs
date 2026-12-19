@@ -48,6 +48,8 @@ struct Selection {
     install_path: Option<PathBuf>,
     vm_index: Option<u32>,
     #[serde(default)]
+    mumu_window_fallback: bool,
+    #[serde(default)]
     revision: u64,
 }
 
@@ -334,6 +336,16 @@ pub(crate) fn get_device_connection(app: ProfileApp) -> Connection {
         .connection()
 }
 
+// Only new bindings read this preference. Saving it does not switch devices
+// or interrupt an already running automation.
+#[tauri::command]
+pub(crate) fn set_mumu_window_fallback(app: ProfileApp, value: bool) -> Result<Connection, String> {
+    let _work = app.state::<ProfileWork>().reserve_io()?;
+    let mut lease = acquire(&app)?;
+    lease.selected.mumu_window_fallback = value;
+    lease.commit(&app)
+}
+
 // Previously selected or manually added directories can outlive an installation.
 // Failed automatic discovery must leave the native file picker accessible.
 fn choose_installation(
@@ -437,6 +449,7 @@ mod tests {
         assert_eq!(selected.vm_index, Some(0));
         let wire = serde_json::to_value(selected.connection()).unwrap();
         assert_eq!(wire["revision"], 0);
+        assert_eq!(wire["mumuWindowFallback"], false);
         assert_eq!(wire["backend"], "mumu");
         assert_eq!(wire["capabilities"]["packetCapture"], false);
         assert!(Backend::Mumu.descriptor().1.is_none());
@@ -461,6 +474,7 @@ mod tests {
             install_path: Some("MuMu".into()),
             vm_index: Some(3),
             revision: 5,
+            mumu_window_fallback: true,
         };
         storage::write_json_atomic(&config, &selection, "设备连接设置").unwrap();
         let active = DeviceManager::load(primary.path())
@@ -473,6 +487,8 @@ mod tests {
             .unwrap();
         assert!(active.native());
         assert_eq!(active.selected.vm_index, Some(3));
+        assert!(active.selected.mumu_window_fallback);
+        assert!(!legacy.selected.mumu_window_fallback);
         assert!(!legacy.native());
         std::fs::write(&config, r#"{"backend":"unknown"}"#).unwrap();
         assert!(DeviceManager::load(primary.path()).is_err());

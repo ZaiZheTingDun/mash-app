@@ -59,23 +59,12 @@ pub(crate) fn instance_query(
     }
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct MuMuCaptureTarget {
-    root: std::path::PathBuf,
-    manager: std::path::PathBuf,
-    vm_index: i32,
-    boot_id: String,
-    package: String,
-}
-
 pub(crate) fn resolve_mumu_display(
     adb_path: &Path,
     serial: &str,
     selected_root: Option<&Path>,
-    capture: &mut Option<MuMuCaptureTarget>,
 ) -> Result<Option<u32>, String> {
-    imp::resolve(adb_path, serial, selected_root, capture)
+    imp::resolve(adb_path, serial, selected_root)
 }
 
 pub(crate) fn discover_mumu_installations() -> Result<Vec<std::path::PathBuf>, String> {
@@ -105,12 +94,7 @@ pub(crate) fn matching_mumu_adb_serials(
 #[cfg(not(windows))]
 mod imp {
     use super::*;
-    pub(super) fn resolve(
-        _: &Path,
-        _: &str,
-        _: Option<&Path>,
-        _: &mut Option<MuMuCaptureTarget>,
-    ) -> Result<Option<u32>, String> {
+    pub(super) fn resolve(_: &Path, _: &str, _: Option<&Path>) -> Result<Option<u32>, String> {
         Ok(None)
     }
     pub(super) fn discover() -> Result<Vec<std::path::PathBuf>, String> {
@@ -143,21 +127,7 @@ mod imp {
 
     struct Instance {
         root: PathBuf,
-        manager: PathBuf,
         index: i32,
-        boot_id: String,
-    }
-
-    impl Instance {
-        fn capture_target(self, package: String) -> MuMuCaptureTarget {
-            MuMuCaptureTarget {
-                root: self.root,
-                manager: self.manager,
-                vm_index: self.index,
-                boot_id: self.boot_id,
-                package,
-            }
-        }
     }
 
     #[link(name = "kernel32")]
@@ -366,7 +336,7 @@ mod imp {
             .collect())
     }
 
-    fn unrelated_device(displays: &str) -> Result<Option<Instance>, String> {
+    fn unrelated_device(displays: &str) -> Result<Option<u32>, String> {
         if displays.to_ascii_lowercase().contains("mumuscreen") {
             Err("无法匹配所选 MuMu 设备。请在右下角核对“选择设备”，并在“选择模拟器”中指定 MuMu 安装路径".into())
         } else {
@@ -378,42 +348,19 @@ mod imp {
         adb_path: &Path,
         serial: &str,
         selected_root: Option<&Path>,
-        capture: &mut Option<MuMuCaptureTarget>,
     ) -> Result<Option<u32>, String> {
         let displays = run(adb_path, &["-s", serial, "shell", "dumpsys", "display"])?;
-        let mut used_sdk = false;
-        let display = super::resolve_for_displays(&displays, || {
-            used_sdk = true;
-            let Some(instance) = resolve_instance(adb_path, serial, &displays, selected_root)?
-            else {
-                return Ok(None);
-            };
-            let package = game_package(adb_path, serial)?;
-            let id = sdk_display(&instance, &package)?;
-            if super::logical_display_ids(&displays).contains(&id) {
-                *capture = Some(instance.capture_target(package));
-            }
-            Ok(Some(id))
-        })?;
-        if !used_sdk && displays.to_ascii_lowercase().contains("mumuscreen") {
-            // The one-display path can still use scrcpy if optional capture
-            // identification is unavailable.
-            if let Ok(Some(instance)) = resolve_instance(adb_path, serial, &displays, selected_root)
-            {
-                if let Ok(package) = game_package(adb_path, serial) {
-                    *capture = Some(instance.capture_target(package));
-                }
-            }
-        }
-        Ok(display)
+        super::resolve_for_displays(&displays, || {
+            resolve_multiple(adb_path, serial, &displays, selected_root)
+        })
     }
 
-    fn resolve_instance(
+    fn resolve_multiple(
         adb_path: &Path,
         serial: &str,
         displays: &str,
         selected_root: Option<&Path>,
-    ) -> Result<Option<Instance>, String> {
+    ) -> Result<Option<u32>, String> {
         let roots = match selected_root {
             Some(root) => {
                 validate(root).map_err(|error| {
@@ -474,9 +421,7 @@ mod imp {
                         if super::boot_id(&value).as_deref() == Some(&identity) {
                             matches.push(Instance {
                                 root: root.clone(),
-                                manager: manager.clone(),
                                 index,
-                                boot_id: identity.clone(),
                             });
                         }
                     }
@@ -487,7 +432,7 @@ mod imp {
             }
         }
         let mumu_device = displays.to_ascii_lowercase().contains("mumuscreen");
-        match matches.len() {
+        let instance = match matches.len() {
             0 if selected_root.is_some() => {
                 if !query_errors.is_empty() {
                     return Err(format!(
@@ -510,21 +455,24 @@ mod imp {
                 ));
             }
             0 => return unrelated_device(displays),
-            1 => Ok(matches.pop()),
+            1 => matches.remove(0),
             _ => {
                 return Err(
                     "多个 MuMu 实例匹配同一 ADB 设备，请在“选择模拟器”中指定安装路径".into(),
                 )
             }
-        }
-    }
-
-    fn game_package(adb_path: &Path, serial: &str) -> Result<String, String> {
-        super::running_game_package(|args| {
+        };
+        let package = super::running_game_package(|args| {
             let mut scoped = vec!["-s", serial, "shell"];
             scoped.extend_from_slice(args);
             run(adb_path, &scoped)
-        })
+        })?;
+        let id = sdk_display(&instance, &package)?;
+        eprintln!(
+            "[mumu] selected serial={serial}, instance={}, package={package}, display={id}",
+            instance.index
+        );
+        Ok(Some(id))
     }
 
     fn sdk_display(instance: &Instance, package: &str) -> Result<u32, String> {
@@ -566,8 +514,7 @@ mod imp {
         fn live_package_display_lookup() {
             let serial = std::env::var("MASH_LIVE_ADB_SERIAL").expect("set selected ADB serial");
             let adb = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/adb/adb.exe");
-            let mut capture = None;
-            let display = resolve(&adb, &serial, None, &mut capture)
+            let display = resolve(&adb, &serial, None)
                 .expect("SDK lookup failed")
                 .expect("not MuMu");
             println!("Resolved game on {serial} to display {display}");
@@ -582,19 +529,7 @@ fn resolve_for_displays(
     output: &str,
     lookup: impl FnOnce() -> Result<Option<u32>, String>,
 ) -> Result<Option<u32>, String> {
-    let ids = logical_display_ids(output);
-    if ids.is_empty() {
-        return Err("无法识别设备的逻辑显示屏，请检查 ADB 连接后重试".into());
-    }
-    if ids.len() == 1 && ids.contains(&0) {
-        return Ok(Some(0));
-    }
-    lookup()
-}
-
-#[cfg(any(windows, test))]
-fn logical_display_ids(output: &str) -> std::collections::BTreeSet<u32> {
-    output
+    let ids: std::collections::BTreeSet<u32> = output
         .lines()
         .filter_map(|line| {
             let line = line.trim();
@@ -603,7 +538,14 @@ fn logical_display_ids(output: &str) -> std::collections::BTreeSet<u32> {
                 .or_else(|| line.strip_prefix("mDisplayId="))
                 .and_then(|id| id.parse().ok())
         })
-        .collect()
+        .collect();
+    if ids.is_empty() {
+        return Err("无法识别设备的逻辑显示屏，请检查 ADB 连接后重试".into());
+    }
+    if ids.len() == 1 && ids.contains(&0) {
+        return Ok(Some(0));
+    }
+    lookup()
 }
 
 #[cfg(any(windows, test))]
