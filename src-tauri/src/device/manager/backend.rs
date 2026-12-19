@@ -115,6 +115,7 @@ impl DeviceBackend for MuMu {
         Ok(DeviceTarget::Mumu {
             install_path: selection.root()?.to_owned(),
             vm_index: selection.vm_index.ok_or("请选择 MuMu 实例")?,
+            window_fallback: selection.mumu_window_fallback,
         })
     }
     fn status(&self, app: ProfileApp, mut lease: Lease) -> Task<Option<DeviceStatus>> {
@@ -165,9 +166,13 @@ impl DeviceBackend for MuMu {
                     .into_iter()
                     .map(|vm| {
                         let preview = client.as_mut().filter(|c| c.is_healthy()).and_then(|c| {
-                            mumu::Binding::for_instance(root, &vm)
-                                .and_then(|binding| c.mumu_snapshot(&binding))
-                                .ok()
+                            mumu::Binding::for_instance(
+                                root,
+                                &vm,
+                                lease.selected.mumu_window_fallback,
+                            )
+                            .and_then(|binding| c.mumu_snapshot(&binding, true))
+                            .ok()
                         });
                         DevicePreview {
                             serial: vm.index.to_string(),

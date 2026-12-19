@@ -7,6 +7,7 @@ import { DiamondSwitch } from "../../components/common/DiamondSwitch";
 import { SettingsRow } from "./SettingsRow";
 import preAttackNpGaugeDialogImage from "../../../src-tauri/resources/images/battle/pre_attack_np_gauge_dialog.png";
 import { invoke } from "../../tauri";
+import { useDeviceConnection, type DeviceConnection } from "../status/useDeviceConnection";
 import type { NoblePhantasmDetectionMode, RecognitionSettings } from "../../types/recognition";
 import {
   normalizeRecognitionSettings,
@@ -19,6 +20,7 @@ import {
 const TIMEOUT_COMMAND = "set_unknown_screen_timeout_count";
 
 export function SettingsAdvancedPage({ active }: { active: boolean }) {
+  const { connection, receive } = useDeviceConnection();
   const [codeMode, setCodeMode] = useState<RecognitionSettings["commandCodeMode"]>("strict");
   const [mode, setMode] = useState<NoblePhantasmDetectionMode>("card");
   const [preAttackModeDialogOpen, setPreAttackModeDialogOpen] = useState(false);
@@ -231,6 +233,20 @@ export function SettingsAdvancedPage({ active }: { active: boolean }) {
     }
   }, [applySettings]);
 
+  const saveMumuWindowFallback = async (value: boolean) => {
+    setSaving(true);
+    setError(null);
+    setSavedMessage(null);
+    try {
+      receive(await invoke<DeviceConnection>("set_mumu_window_fallback", { value }));
+      setSavedMessage("已保存，下次截图或启动视频流时生效");
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const saveSupportFullListOcrFallback = useCallback(async (value: boolean) => {
     setSaving(true);
     setError(null);
@@ -304,6 +320,13 @@ export function SettingsAdvancedPage({ active }: { active: boolean }) {
           <DiamondSwitch checked={supportFullListOcrFallback} onCheckedChange={(value) => void saveSupportFullListOcrFallback(value)}
             disabled={saving} aria-label="使用全列表 OCR" />
         </SettingsRow>
+        {connection?.choices.includes("mumu") && (
+          <SettingsRow label="MuMu 无稳定画面时使用窗口截图"
+            description="仅对 MuMu 原生连接生效，请保持游戏处于前台。">
+            <DiamondSwitch checked={connection.mumuWindowFallback} disabled={saving}
+              onCheckedChange={(value) => void saveMumuWindowFallback(value)} aria-label="MuMu 无稳定画面时使用窗口截图" />
+          </SettingsRow>
+        )}
         <Flex align="center" gap="2">
           {saving && (
             <FooterNote role="status">保存中…</FooterNote>
