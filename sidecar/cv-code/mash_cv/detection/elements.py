@@ -182,6 +182,36 @@ def _find_named_target(screen: dict, element_name: str) -> dict | None:
     return None
 
 
+def _match_template_spec(
+    store: TemplateStore, img: np.ndarray, spec: dict, default_threshold: float
+) -> dict:
+    """Match a single template or the first passing option in declaration order."""
+    region = spec.get("region", DEFAULT_REGION)
+    threshold = float(spec.get("threshold", default_threshold))
+    options = spec.get("templateOptions") or [spec]
+    result = {"found": False, "error": "element missing 'template'"}
+    for option in options:
+        if not isinstance(option, dict) or not option.get("template"):
+            continue
+        key = str(option["template"])
+        search_region = option.get("region", region)
+        limit = float(option.get("threshold", threshold))
+        reference_width = option.get("templateReferenceWidth")
+        if option.get("masked"):
+            result = store.score_template_region(
+                img, store.get_template(key), search_region, limit, key,
+                template_scale=float(option.get("templateScale", 1.0)),
+                template_reference_width=reference_width,
+            )
+        else:
+            result = _find_element(
+                store, img, key, search_region, limit, template_reference_width=reference_width
+            )
+        if result.get("found"):
+            break
+    return result
+
+
 def _find_element_by_name(
     ocr_service: OcrService,
     settings: ScreenConfig,
@@ -215,9 +245,7 @@ def _find_element_by_name(
                 }
         return {"found": False}
     template_key = element.get("template")
-    if not template_key:
-        return {"found": False, "error": "element missing 'template'"}
-    if screen_name == "FriendPointSummon" and img.shape[1] / img.shape[0] > 1.8:
+    if template_key and screen_name == "FriendPointSummon" and img.shape[1] / img.shape[0] > 1.8:
         # CN centers the banner/dialog, but places the title at the right HUD edge.
         width = 1080 * img.shape[1] / img.shape[0]
         region = element["region"].copy()
@@ -232,22 +260,4 @@ def _find_element_by_name(
             return _find_element(store, img, "summon_friends_point/inventory_summon", region,
                                  element["threshold"], template_reference_width=width)
         return match
-    if element.get("masked"):
-        tmpl = store.get_template(template_key)
-        return store.score_template_region(
-            img,
-            tmpl,
-            element.get("region", DEFAULT_REGION),
-            float(element.get("threshold", 0.8)),
-            template_key,
-            template_scale=float(element.get("templateScale", 1.0)),
-            template_reference_width=element.get("templateReferenceWidth"),
-        )
-    return _find_element(
-        store,
-        img,
-        template_key,
-        element.get("region", DEFAULT_REGION),
-        float(element.get("threshold", 0.8)),
-        template_reference_width=element.get("templateReferenceWidth"),
-    )
+    return _match_template_spec(store, img, element, 0.8)

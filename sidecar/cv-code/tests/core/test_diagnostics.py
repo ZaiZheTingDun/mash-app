@@ -143,6 +143,26 @@ def test_ordered_alternatives_keep_first_passing_option(cv_session, setup_classi
     assert probes[1]["reason"] == "not_evaluated"
 
 
+def test_skipped_option_keeps_its_position_before_the_next_required_match(cv_session, setup_classifier):
+    template, region = setup_classifier
+    cv_session.store.templates["party"] = template
+    cv_session.settings.config["screens"]["Battle"]["detect"] = {
+        "requiredTemplates": [
+            {"templateOptions": [{"template": "button"}, {"template": "unused"}], "region": region},
+            {"template": "party", "region": region},
+        ]
+    }
+    frame = np.zeros((50, 80, 3), np.uint8)
+    frame[5:17, 6:18] = cv2.cvtColor(template, cv2.COLOR_GRAY2BGR)
+    recorder = RecognitionDiagnostics()
+    result = recorder.detect(frame, {}, partial(cv_screen._detect_screen, cv_session.settings, cv_session.store))
+    assert result["screen"] == "Battle"
+    probes = recorder.export()["samples"][-1]["candidates"][0]["probes"]
+    assert [(p["template"], p["reason"]) for p in probes] == [
+        ("button", None), ("unused", "not_evaluated"), ("party", None)
+    ]
+
+
 def test_stream_snapshot_pairs_pixels_and_metadata_without_a_device():
     stream = ScrcpyStream("unused.jar")
     stream._publish_frame(np.zeros((10, 20, 3), np.uint8))

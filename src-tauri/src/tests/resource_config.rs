@@ -208,10 +208,19 @@ fn team_screens_share_detection_and_use_each_servers_button() {
             let config = load(server.dir_token());
             let screen = &config["screens"][name];
             assert!(screen.get("detect").is_none(), "{server} {name}");
-            assert!(
-                screen["variants"]["main"]["elements"][button]["template"].is_string(),
-                "{server} {name}"
-            );
+            let element = &screen["variants"]["main"]["elements"][button];
+            if server == crate::Server::Cn && name == "TeamConfirm" {
+                assert_eq!(element["threshold"], 0.8);
+                assert_eq!(
+                    element["templateOptions"],
+                    serde_json::json!([
+                        {"template": "screen_team_confirm/button_mission_start"},
+                        {"template": "screen_team_confirm/button_battle_start", "templateReferenceWidth": 1920}
+                    ])
+                );
+            } else {
+                assert!(element["template"].is_string(), "{server} {name}");
+            }
         }
     }
 }
