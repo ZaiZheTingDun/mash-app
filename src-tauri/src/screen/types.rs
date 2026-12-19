@@ -315,6 +315,12 @@ pub struct ServantGridDiagnostics {
     pub visible_cell_count: u32,
     #[serde(default)]
     pub attempts: u32,
+    /// True when the caller asked the sidecar to skip the grid anchor scan.
+    #[serde(default)]
+    pub grid_skipped: bool,
+    /// True when the sidecar refined a half-scale search at full resolution.
+    #[serde(default)]
+    pub pyramid: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -755,6 +761,23 @@ pub struct OcrRegionResult {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct EnhancementCurrentLevelResult {
+    #[serde(default)]
+    pub found: bool,
+    #[serde(default)]
+    pub current: Option<u32>,
+    /// The level cap displayed right of the slash (`118/120`), when the reader
+    /// could split and recognize it. `None` leaves the cap unknown.
+    #[serde(default)]
+    pub max: Option<u32>,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub fail_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LevelDigitsResult {
     #[serde(default)]
     pub found: bool,
@@ -844,6 +867,22 @@ pub struct SupportDiagnostics {
     /// frame edge. The sidecar classifies scores >= 0.80 as Grand.
     #[serde(default)]
     pub grand_icon_anchor_scores: Vec<Option<f64>>,
+}
+
+/// Result of a fast region probe (`probe_template`): a single UI template
+/// matched inside a normalized region, used to poll for button readiness every
+/// 10-30 ms instead of sleeping a fixed second.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeTemplateResult {
+    #[serde(default)]
+    pub found: bool,
+    #[serde(default)]
+    pub score: f64,
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default)]
+    pub y: f64,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

@@ -14,7 +14,7 @@ const members: PartyMember[] = Array.from({ length: 6 }, (_, i) => ({
   servant: { id: i === 2 ? 1 : i + 1, variantKey: `${i === 2 ? 1 : i + 1}:1`, name_cn: `从者${i + 1}`, name_jp: "", name_en: "", class: "saber", rarity: 5 },
 }));
 const code: MysticCode = { id: 9, name: "测试礼装", itemMalePath: null, itemFemalePath: null, masterFigureMalePath: null, masterFigureFemalePath: null, masterFaceMalePath: null, masterFaceFemalePath: null,
-  skills: [1, 2, 3].map(slot => ({ id: slot, slot, name: `礼装技能${slot}`, iconPath: null, targetingMode: slot === 3 ? "orderChange" : slot === 2 ? "needsTarget" : "noTarget" })) };
+  skills: [1, 2, 3].map(slot => ({ id: slot, slot, name: `礼装技能${slot}`, iconKey: null, iconPath: null, targetingMode: slot === 3 ? "orderChange" : slot === 2 ? "needsTarget" : "noTarget" })) };
 const selection: ServantSkillSelectionEntry = { servantCollectionNo: 1, skillId: 1, skillNum: 1, selectionType: "SelectAddInfo", supplementaryTypes: [], options: [{ index: 1, label: "选项乙" }] };
 const props = { enabled: true, actionCount: 0, members, faces: {}, skillIcons: {}, mysticCode: code, gender: "female" as const, disableAutoSkillTargetRecognition: false,
   skillTargetStatus: () => "unknown" as const, skillSelection: () => null, isSkillLoading: () => false };

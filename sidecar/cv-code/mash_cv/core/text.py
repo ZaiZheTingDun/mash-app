@@ -106,3 +106,31 @@ def _ocr_region(ocr_service: OcrService, img: np.ndarray, region: dict, *, scale
         )
 
     return {"fragments": fragments, "fullText": "\n".join(texts)}
+
+
+def _recognize_strips(ocr_service: OcrService, img: np.ndarray, regions: list[dict]) -> dict:
+    """Recognize a batch of small text strips with the recognition-only model."""
+    regions = regions or []
+    ocr = ocr_service.get_ocr()
+    recognizer = getattr(ocr, "text_recognizer", None)
+    if not callable(recognizer) or not regions:
+        return {"texts": ["" for _ in regions]}
+    h, w = img.shape[:2]
+    crops = []
+    for region in regions:
+        x0 = max(0, int(round(float(region.get("x", 0.0)) * w)))
+        y0 = max(0, int(round(float(region.get("y", 0.0)) * h)))
+        x1 = min(w, int(round((float(region.get("x", 0.0)) + float(region.get("w", 1.0))) * w)))
+        y1 = min(h, int(round((float(region.get("y", 0.0)) + float(region.get("h", 1.0))) * h)))
+        crops.append(img[y0:y1, x0:x1])
+    try:
+        results, elapsed = recognizer(crops)
+    except Exception:  # noqa: BLE001 - strips are best-effort
+        results, elapsed = [], 0.0
+    texts = []
+    for index in range(len(regions)):
+        if index < len(results) and results[index]:
+            texts.append(str(results[index][0]).strip())
+        else:
+            texts.append("")
+    return {"texts": texts, "elapsed": elapsed}
