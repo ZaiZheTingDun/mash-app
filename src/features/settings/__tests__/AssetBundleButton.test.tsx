@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type Event } from "@tauri-apps/api/event";
@@ -278,13 +278,14 @@ describe("AssetBundleButton", () => {
     });
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "get_asset_bundle_status") return assetStatus();
+      if (cmd === "download_asset_bundles") return new Promise(() => {});
       return null;
     });
 
     renderWithTheme(<AssetBundleButton />);
 
-    await screen.findByRole("button", { name: "在线更新" });
-    progressHandlers[0]({
+    await userEvent.setup().click(await screen.findByRole("button", { name: "在线更新" }));
+    act(() => progressHandlers[0]({
       event: "asset-download-progress",
       id: 1,
       payload: {
@@ -295,7 +296,7 @@ describe("AssetBundleButton", () => {
         bytesPerSecond: null,
         etaSeconds: null,
       },
-    });
+    }));
 
     expect(await screen.findByRole("progressbar")).toHaveAttribute("value", "100");
   });

@@ -1,3 +1,6 @@
+import { ResourceProgress } from "./ResourceProgress";
+import { useDownloadProgress } from "./useDownloadProgress";
+import { formatBytes } from "./resourceDownload";
 import { ConfirmationDialog } from "../../components/common/MashDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Spinner, Text } from "@radix-ui/themes";
@@ -8,7 +11,6 @@ import type {
   AssetBundleImportResult,
   AssetBundleStatus,
   AssetDownloadInstallResult,
-  AssetDownloadProgress,
 } from "../../types/assets";
 
 interface AssetBundleButtonProps {
@@ -17,25 +19,6 @@ interface AssetBundleButtonProps {
   onImported?: () => void;
   onRefresh?: () => void;
   onBusyChange?: (busy: boolean) => void;
-}
-
-function formatBytes(value: number): string {
-  if (value >= 1024 * 1024) {
-    return `${(value / 1024 / 1024).toFixed(1)} MB`;
-  }
-  if (value >= 1024) {
-    return `${(value / 1024).toFixed(1)} KB`;
-  }
-  return `${value} B`;
-}
-
-function formatSeconds(value: number): string {
-  if (value >= 60) {
-    const minutes = Math.floor(value / 60);
-    const seconds = value % 60;
-    return `${minutes}分${seconds.toString().padStart(2, "0")}秒`;
-  }
-  return `${value}秒`;
 }
 
 function versionLabel(value: number | null | undefined): string {
@@ -77,50 +60,6 @@ function settingsDescription(status: AssetBundleStatus | null) {
   return `已安装 · ${versionLabel(status.currentVersion)}`;
 }
 
-function progressLabel(progress: AssetDownloadProgress | null): string {
-  if (!progress) {
-    return "";
-  }
-  if (progress.phase === "connecting") {
-    return `正在连接 ${progress.kind} 下载源…`;
-  }
-  if (progress.phase === "installing") {
-    return `正在安装 ${progress.kind}…`;
-  }
-  if (progress.phase === "installed") {
-    return `${progress.kind} 安装完成`;
-  }
-  if (progress.phase === "downloaded") {
-    return `${progress.kind} 下载完成`;
-  }
-
-  const total = progress.totalBytes ? ` / ${formatBytes(progress.totalBytes)}` : "";
-  const speed = progress.bytesPerSecond
-    ? ` · ${formatBytes(progress.bytesPerSecond)}/s`
-    : "";
-  const eta = progress.etaSeconds != null
-    ? ` · 预计剩余 ${formatSeconds(progress.etaSeconds)}`
-    : "";
-  return `正在下载 ${progress.kind}：${formatBytes(progress.downloadedBytes)}${total}${speed}${eta}`;
-}
-
-function progressPercent(progress: AssetDownloadProgress | null): number | null {
-  if (!progress) {
-    return null;
-  }
-  if (
-    progress.phase === "downloaded" ||
-    progress.phase === "installing" ||
-    progress.phase === "installed"
-  ) {
-    return 100;
-  }
-  if (!progress.totalBytes) {
-    return null;
-  }
-  return Math.min(100, (progress.downloadedBytes / progress.totalBytes) * 100);
-}
-
 function isCancelledError(error: unknown): boolean {
   return String(error).includes("已取消");
 }
@@ -136,7 +75,7 @@ export function AssetBundleButton({
   const [busyAction, setBusyAction] = useState<"download" | "import" | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
-  const [downloadProgress, setDownloadProgress] = useState<AssetDownloadProgress | null>(null);
+  const { progress, setDownloading } = useDownloadProgress("asset-download-progress", setStatus);
   const bundleStatus = controlledStatus !== undefined ? controlledStatus : localBundleStatus;
   const usesControlledStatus = controlledStatus !== undefined;
   const busy = busyAction !== null;
@@ -164,26 +103,6 @@ export function AssetBundleButton({
   }, [usesControlledStatus, onRefresh]);
 
   useEffect(() => {
-    let disposed = false;
-    let unlisten: (() => void) | null = null;
-    listen<AssetDownloadProgress>("asset-download-progress", (event) => {
-      setDownloadProgress(event.payload);
-    })
-      .then((next) => {
-        if (disposed) {
-          next();
-        } else {
-          unlisten = next;
-        }
-      })
-      .catch((err) => setStatus(`监听下载进度失败：${String(err)}`));
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
-
-  useEffect(() => {
     // Controlled panels share their window's resource subscription.
     if (usesControlledStatus) return;
     let disposed = false;
@@ -205,17 +124,18 @@ export function AssetBundleButton({
     setBusyAction(action);
     setCancelling(false);
     setStatus(null);
-    setDownloadProgress(null);
-  }, [onBusyChange]);
+    setDownloading(action === "download");
+  }, [onBusyChange, setDownloading]);
 
   const finishOperation = useCallback((completed: boolean) => {
     operationActive.current = false;
+    setDownloading(false);
     onBusyChange?.(false);
     setBusyAction(null);
     setCancelling(false);
     if (completed) onImported?.();
     if (!completed || !usesControlledStatus || !onImported) void refreshStatus();
-  }, [onBusyChange, onImported, refreshStatus, usesControlledStatus]);
+  }, [onBusyChange, onImported, refreshStatus, setDownloading, usesControlledStatus]);
 
   const [confirming, setConfirming] = useState(false);
   const download = useCallback(async (forceBase: boolean) => {
@@ -286,10 +206,9 @@ export function AssetBundleButton({
     }
   }, []);
 
-  const progressValue = progressPercent(downloadProgress);
+  const downloading = busyAction === "download";
 
   if (layout === "settings") {
-    const downloading = busyAction === "download";
     const importing = busyAction === "import";
     const hasFiles = bundleStatus && (bundleStatus.importedServants || bundleStatus.importedCraftEssences);
     const cancelIcon = cancelling ? <Spinner size="1" /> : <Cross2Icon />;
@@ -302,10 +221,7 @@ export function AssetBundleButton({
             从者 {bundleStatus.servantFiles.toLocaleString()} 个文件 · 礼装 {bundleStatus.craftEssenceFiles.toLocaleString()} 个文件
           </Text>
         )}
-        progress={downloading ? {
-          value: progressValue,
-          label: downloadProgress ? progressLabel(downloadProgress) : "正在准备下载…",
-        } : undefined}
+        progress={downloading ? progress : undefined}
         feedback={(importing || status || bundleStatus?.updateCheckError) && (
           <>
             {importing && <Text size="1" color="gray" role="status">正在导入素材包…</Text>}
@@ -349,7 +265,7 @@ export function AssetBundleButton({
   }
 
   return (
-    <div className="asset-import-block runtime-import-block">
+    <div className="asset-import-block">
       {confirmation}
       <div className="runtime-actions">
         <Button
@@ -395,25 +311,14 @@ export function AssetBundleButton({
       <Text size="1" color={bundleStatus?.updateAvailable || !bundleStatus?.installed ? "amber" : "gray"}>
         {statusText(bundleStatus)}
       </Text>
-      {downloadProgress && (
-        <div className="runtime-download-progress">
-          <progress
-            className="runtime-progress-bar"
-            max={100}
-            value={progressValue ?? undefined}
-          />
-          <Text size="1" color="gray">
-            {progressLabel(downloadProgress)}
-          </Text>
-        </div>
-      )}
+      {downloading && <ResourceProgress label="素材包" progress={progress} />}
       {bundleStatus?.updateCheckError && (
         <Text size="1" color="gray" className="runtime-download-url">
           {bundleStatus.updateCheckError}
         </Text>
       )}
       {status && (
-        <Text size="1" color={status.startsWith("导入失败") ? "red" : "gray"}>
+        <Text size="1" color={status.includes("失败：") ? "red" : "gray"}>
           {status}
         </Text>
       )}

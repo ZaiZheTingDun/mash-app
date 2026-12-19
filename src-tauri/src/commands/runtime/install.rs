@@ -2,7 +2,7 @@
 
 use super::{
     extract_runtime_zip, runtime_executable_path, runtime_version_dir, runtime_version_path,
-    sha256_file, RuntimeInstallResult, RuntimeManifest, RuntimeVersionRecord,
+    RuntimeInstallResult, RuntimeManifest, RuntimePlatformArtifact, RuntimeVersionRecord,
 };
 use std::fs;
 use std::path::Path;
@@ -20,13 +20,22 @@ pub(crate) fn import_runtime_bundle_from_zip_path(
         .platforms
         .get(platform)
         .ok_or_else(|| format!("当前平台不支持独立 CV runtime: {platform}"))?;
-    let actual_sha = sha256_file(zip_path)?;
-    if !actual_sha.eq_ignore_ascii_case(&artifact.runtime_sha256) {
-        return Err(format!(
-            "runtime 压缩包 sha256 不匹配，期望 {}，实际 {}",
-            artifact.runtime_sha256, actual_sha
-        ));
-    }
+    crate::commands::resource_download::verify(
+        zip_path,
+        &artifact.runtime_sha256,
+        None,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .map_err(|e| format!("runtime 压缩包 {e}"))?;
+    install_verified_runtime(zip_path, artifact, runtime_root, platform)
+}
+
+pub(super) fn install_verified_runtime(
+    zip_path: &Path,
+    artifact: &RuntimePlatformArtifact,
+    runtime_root: &Path,
+    platform: &str,
+) -> Result<RuntimeInstallResult, String> {
     fs::create_dir_all(runtime_root).map_err(|e| format!("创建 runtime 目录失败: {e}"))?;
     let version = artifact.runtime_version.as_str();
     let target = runtime_version_dir(runtime_root, version);

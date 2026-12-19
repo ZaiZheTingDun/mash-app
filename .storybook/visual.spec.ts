@@ -153,6 +153,23 @@ async function expectTextFits(labels: Locator, singleLine = true) {
   expect.soft(clipped).toEqual([]);
 }
 
+for (const view of [desktop, narrow]) {
+  test(`resource-progress layout ${view.width}`, async ({ page }) => {
+    await renderStory(page, "resource-progress--long-name", view);
+    await expectTextFits(page.locator(".resource-progress-heading span"), false);
+    await expectTextFits(page.locator(".resource-progress-heading strong, .resource-progress-metrics span"));
+    await expectTextFits(page.getByRole("button", { name: "取消下载" }));
+    const row = page.locator(".settings-resource-row");
+    expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await renderStory(page, "resource-progress--unknown-size", view);
+    await expect(page.getByText("5.0 MB/s")).toBeVisible();
+    await expect(page.getByText("5.0 MB/s")).toBeInViewport({ ratio: 1 });
+    const preview = page.locator(".mash-preview-content");
+    expect(await preview.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expect(page.getByRole("progressbar")).not.toHaveAttribute("value");
+  });
+}
+
 for (const view of [large, narrow]) {
   test(`rule interaction ${view.width}`, async ({ page }) => {
     await renderStory(page, "command-cards--workspace", view);

@@ -9,23 +9,9 @@ pub(crate) const RUNTIME_MANIFEST_JSON: &str =
 pub(crate) const RUNTIME_DIR_NAME: &str = "mash-cv";
 pub(crate) const RUNTIME_DOWNLOAD_PROGRESS_EVENT: &str = "runtime-download-progress";
 
-#[derive(Default)]
-pub(crate) struct ResourceDownloadCancelState {
-    pub(crate) runtime: AtomicBool,
-    pub(crate) assets: AtomicBool,
-}
-
-pub(crate) fn cancelled_download_error() -> String {
-    "下载已取消".to_string()
-}
-
-pub(crate) fn ensure_download_not_cancelled(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        Err(cancelled_download_error())
-    } else {
-        Ok(())
-    }
-}
+pub(crate) use super::resource_download::{
+    ensure_download_not_cancelled, sha256_file, ResourceDownloadCancelState,
+};
 
 #[derive(serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -70,17 +56,6 @@ pub(crate) struct RuntimeInstallResult {
     pub(crate) platform: String,
     pub(crate) install_dir: String,
     pub(crate) executable_path: Option<String>,
-}
-
-#[derive(serde::Serialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct RuntimeDownloadProgress {
-    pub(crate) kind: String,
-    pub(crate) phase: String,
-    pub(crate) downloaded_bytes: u64,
-    pub(crate) total_bytes: Option<u64>,
-    pub(crate) bytes_per_second: Option<f64>,
-    pub(crate) eta_seconds: Option<u64>,
 }
 
 #[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]

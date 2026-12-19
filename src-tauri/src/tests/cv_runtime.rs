@@ -367,3 +367,67 @@ fn bundled_code_staging_preserves_assets_and_excludes_models_caches_and_stale_fi
         assert!(!output.join(excluded).exists());
     }
 }
+
+#[test]
+fn online_runtime_checks_selected_platform_once_before_install_and_can_redownload() {
+    use crate::commands::resource_download::{Artifact, DownloadIo, Progress};
+    use std::sync::atomic::AtomicBool;
+
+    struct RuntimeFixture {
+        bytes: Vec<u8>,
+        phases: Vec<&'static str>,
+    }
+    impl DownloadIo for RuntimeFixture {
+        fn emit(&mut self, p: Progress) {
+            assert_eq!(p.kind, "runtime");
+            self.phases.push(p.phase);
+        }
+        fn transfer(
+            &mut self,
+            item: &Artifact<'_>,
+            file: &mut fs::File,
+            _: &AtomicBool,
+        ) -> Result<(), String> {
+            assert!(item.size.is_none() && item.timeout.is_none());
+            std::io::Write::write_all(file, &self.bytes).unwrap();
+            Ok(())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let entry = format!("mash-cv-runtime/{}", runtime_exe_name());
+    let bytes = build_zip(&[(&entry, b"test")]);
+    let cancel = AtomicBool::new(false);
+    for platform in ["darwin-aarch64", "windows-x86_64"] {
+        let root = dir.path().join(platform);
+        let manifest = build_runtime_manifest("1.2.3", platform, &sha256_bytes(&bytes));
+        let mut io = RuntimeFixture {
+            bytes: vec![],
+            phases: vec![],
+        };
+        let run = |io: &mut RuntimeFixture, force| {
+            install_online_runtime(&manifest, &root, platform, force, &cancel, io)
+        };
+        assert!(run(&mut io, false).unwrap_err().contains("sha256"));
+        assert!(!runtime_version_path(&root).exists());
+        assert!(!io.phases.contains(&"installing"));
+        io.bytes = bytes.clone();
+        for force in [false, true] {
+            io.phases.clear();
+            assert_eq!(run(&mut io, force).unwrap().installed.len(), 1);
+            assert_eq!(
+                io.phases,
+                [
+                    "connecting",
+                    "downloaded",
+                    "verifying",
+                    "installing",
+                    "installed"
+                ]
+            );
+            assert!(runtime_status_from_manifest(&manifest, &root, platform).runtime_installed);
+        }
+        io.phases.clear();
+        assert!(run(&mut io, false).unwrap().installed.is_empty());
+        assert!(io.phases.is_empty());
+    }
+}

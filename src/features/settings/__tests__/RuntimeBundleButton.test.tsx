@@ -308,14 +308,15 @@ describe("RuntimeBundleButton", () => {
       if (cmd === "get_runtime_status") {
         return runtimeStatus();
       }
+      if (cmd === "download_runtime_bundles") return new Promise(() => {});
       return null;
     });
 
     renderWithTheme(<RuntimeBundleButton />);
 
-    await screen.findByRole("button", { name: "开始下载" });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "开始下载" }));
     expect(progressHandlers).toHaveLength(1);
-    progressHandlers[0]({
+    act(() => progressHandlers[0]({
       event: "runtime-download-progress",
       id: 1,
       payload: {
@@ -326,11 +327,13 @@ describe("RuntimeBundleButton", () => {
         bytesPerSecond: 2.5 * 1024 * 1024,
         etaSeconds: 6,
       },
-    });
+    }));
 
-    expect(
-      await screen.findByText("正在下载 CV 运行时：5.0 MB / 20.0 MB · 2.5 MB/s · 预计剩余 6秒")
-    ).toBeInTheDocument();
+    expect(screen.getByText("正在下载 · CV 运行时")).toBeVisible();
+    expect(screen.getByRole("progressbar", { name: "CV 运行时下载进度" })).toHaveAttribute("value", "25");
+    for (const label of ["25%", "5.0 MB / 20.0 MB", "2.5 MB/s", "剩余约 6 秒"]) {
+      expect(screen.getByText(label)).toBeVisible();
+    }
   });
 
   it("keeps the progress bar determinate when runtime download finishes", async () => {
@@ -343,13 +346,14 @@ describe("RuntimeBundleButton", () => {
       if (cmd === "get_runtime_status") {
         return runtimeStatus();
       }
+      if (cmd === "download_runtime_bundles") return new Promise(() => {});
       return null;
     });
 
     renderWithTheme(<RuntimeBundleButton />);
 
-    await screen.findByRole("button", { name: "开始下载" });
-    progressHandlers[0]({
+    await userEvent.setup().click(await screen.findByRole("button", { name: "开始下载" }));
+    act(() => progressHandlers[0]({
       event: "runtime-download-progress",
       id: 1,
       payload: {
@@ -360,8 +364,50 @@ describe("RuntimeBundleButton", () => {
         bytesPerSecond: null,
         etaSeconds: null,
       },
-    });
+    }));
 
     expect(await screen.findByRole("progressbar")).toHaveAttribute("value", "100");
+  });
+
+  it("drops late events on failure, local import, retry and unmount", async () => {
+    const unlisten = vi.fn();
+    let emit!: (event: Event<RuntimeDownloadProgress>) => void;
+    vi.mocked(listen).mockImplementation(async (_name, handler) => {
+      emit = handler as typeof emit;
+      return unlisten;
+    });
+    let reject!: (reason: string) => void;
+    let close!: () => void;
+    vi.mocked(invoke).mockImplementation(async cmd => {
+      if (cmd === "download_runtime_bundles") return new Promise((_, fail) => { reject = fail; });
+      if (cmd === "pick_runtime_bundle") return new Promise(resolve => { close = () => resolve(null); });
+      return null;
+    });
+    const update = () => act(() => emit({
+      event: "runtime-download-progress", id: 1,
+      payload: { kind: "runtime", phase: "downloading", downloadedBytes: 64, totalBytes: null,
+        bytesPerSecond: 10, etaSeconds: null },
+    }));
+    const user = userEvent.setup();
+    const view = renderWithTheme(<RuntimeBundleButton status={runtimeStatus()} />);
+    await user.click(screen.getByRole("button", { name: "开始下载" }));
+    update();
+    expect(screen.getByText("64 B")).toBeVisible();
+    expect(screen.getByRole("progressbar")).not.toHaveAttribute("value");
+    await act(async () => reject("网络中断"));
+    update();
+    expect(screen.getByText("下载失败：网络中断")).toBeVisible();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "从本地导入" }));
+    update();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    await act(async () => close());
+    await user.click(screen.getByRole("button", { name: "开始下载" }));
+    expect(screen.getByText("正在准备下载…")).toBeVisible();
+    expect(screen.queryByText("64 B")).toBeNull();
+    view.unmount();
+    await waitFor(() => expect(unlisten).toHaveBeenCalled());
+    update();
+    expect(screen.queryByRole("progressbar")).toBeNull();
   });
 });

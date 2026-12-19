@@ -1,11 +1,12 @@
+import { ResourceProgress } from "./ResourceProgress";
+import { useDownloadProgress } from "./useDownloadProgress";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Spinner, Text } from "@radix-ui/themes";
 import { DownloadIcon, UploadIcon } from "@radix-ui/react-icons";
-import { invoke, listen } from "../../tauri";
+import { invoke } from "../../tauri";
 import { SettingsResourceAction, SettingsResourceRow } from "./SettingsResourceRow";
 import type {
   RuntimeDownloadInstallResult,
-  RuntimeDownloadProgress,
   RuntimeInstallResult,
   RuntimeStatus,
 } from "../../types/runtime";
@@ -40,70 +41,6 @@ function settingsDescription(status: RuntimeStatus | null) {
   );
 }
 
-function formatBytes(value: number): string {
-  if (value >= 1024 * 1024) {
-    return `${(value / 1024 / 1024).toFixed(1)} MB`;
-  }
-  if (value >= 1024) {
-    return `${(value / 1024).toFixed(1)} KB`;
-  }
-  return `${value} B`;
-}
-
-function formatSeconds(value: number): string {
-  if (value >= 60) {
-    const minutes = Math.floor(value / 60);
-    const seconds = value % 60;
-    return `${minutes}分${seconds.toString().padStart(2, "0")}秒`;
-  }
-  return `${value}秒`;
-}
-
-function progressLabel(progress: RuntimeDownloadProgress | null): string {
-  if (!progress) {
-    return "";
-  }
-  const target = "CV 运行时";
-  if (progress.phase === "connecting") {
-    return `正在连接 ${target} 下载源…`;
-  }
-  if (progress.phase === "installing") {
-    return `正在安装 ${target}…`;
-  }
-  if (progress.phase === "installed") {
-    return `${target} 安装完成`;
-  }
-  if (progress.phase === "downloaded") {
-    return `${target} 下载完成`;
-  }
-
-  const total = progress.totalBytes ? ` / ${formatBytes(progress.totalBytes)}` : "";
-  const speed = progress.bytesPerSecond
-    ? ` · ${formatBytes(progress.bytesPerSecond)}/s`
-    : "";
-  const eta = progress.etaSeconds != null
-    ? ` · 预计剩余 ${formatSeconds(progress.etaSeconds)}`
-    : "";
-  return `正在下载 ${target}：${formatBytes(progress.downloadedBytes)}${total}${speed}${eta}`;
-}
-
-function progressPercent(progress: RuntimeDownloadProgress | null): number | null {
-  if (!progress) {
-    return null;
-  }
-  if (
-    progress.phase === "downloaded" ||
-    progress.phase === "installing" ||
-    progress.phase === "installed"
-  ) {
-    return 100;
-  }
-  if (!progress.totalBytes) {
-    return null;
-  }
-  return Math.min(100, (progress.downloadedBytes / progress.totalBytes) * 100);
-}
-
 export function RuntimeBundleButton({
   status: controlledStatus,
   layout = "setup",
@@ -114,7 +51,7 @@ export function RuntimeBundleButton({
   const [busyAction, setBusyAction] = useState<"download" | "import" | null>(null);
   const busy = busyAction !== null;
   const [message, setMessage] = useState<string | null>(null);
-  const [downloadProgress, setDownloadProgress] = useState<RuntimeDownloadProgress | null>(null);
+  const { progress, setDownloading } = useDownloadProgress("runtime-download-progress", setMessage);
   const status = controlledStatus !== undefined ? controlledStatus : localStatus;
   const usesControlledStatus = controlledStatus !== undefined;
   const needsInstall = !status?.installed;
@@ -133,30 +70,10 @@ export function RuntimeBundleButton({
     onBusyChange?.(busy);
   }, [busy, onBusyChange]);
 
-  useEffect(() => {
-    let disposed = false;
-    let unlisten: (() => void) | null = null;
-    listen<RuntimeDownloadProgress>("runtime-download-progress", (event) => {
-      setDownloadProgress(event.payload);
-    })
-      .then((next) => {
-        if (disposed) {
-          next();
-        } else {
-          unlisten = next;
-        }
-      })
-      .catch((err) => setMessage(`监听下载进度失败：${String(err)}`));
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
-
   const handleDownload = useCallback(async () => {
     setBusyAction("download");
     setMessage(null);
-    setDownloadProgress(null);
+    setDownloading(true);
     try {
       const result = await invoke<RuntimeDownloadInstallResult>("download_runtime_bundles", {
         force: !needsInstall,
@@ -171,18 +88,17 @@ export function RuntimeBundleButton({
       }
       await refreshStatus();
       onInstalled?.();
-      setDownloadProgress(null);
     } catch (err) {
-      setMessage(`下载失败：${String(err)}`);
+      setMessage(String(err).includes("已取消") ? "下载已取消。" : `下载失败：${String(err)}`);
     } finally {
+      setDownloading(false);
       setBusyAction(null);
     }
-  }, [needsInstall, onInstalled, refreshStatus]);
+  }, [needsInstall, onInstalled, refreshStatus, setDownloading]);
 
   const handleImport = useCallback(async () => {
     setBusyAction("import");
     setMessage(null);
-    setDownloadProgress(null);
     try {
       const zipPath = await invoke<string | null>("pick_runtime_bundle");
       if (!zipPath) return;
@@ -198,20 +114,16 @@ export function RuntimeBundleButton({
     }
   }, [onInstalled, refreshStatus]);
 
-  const progressValue = progressPercent(downloadProgress);
+  const downloading = busyAction === "download";
 
   if (layout === "settings") {
-    const downloading = busyAction === "download";
     const importing = busyAction === "import";
     const downloadUrl = status && !status.runtimeInstalled ? status.runtimeDownloadUrl : null;
     return (
       <SettingsResourceRow
         label="CV 运行时"
         description={settingsDescription(status)}
-        progress={downloading ? {
-          value: progressValue,
-          label: downloadProgress ? progressLabel(downloadProgress) : "正在准备下载…",
-        } : undefined}
+        progress={downloading ? progress : undefined}
         feedback={(downloadUrl || message) && (
           <>
             {downloadUrl && <Text size="1" color="gray">{downloadUrl}</Text>}
@@ -239,7 +151,7 @@ export function RuntimeBundleButton({
   }
 
   return (
-    <div className="asset-import-block runtime-import-block">
+    <div className="asset-import-block">
       <div className="runtime-actions">
         <Button
           type="button"
@@ -269,18 +181,7 @@ export function RuntimeBundleButton({
       <Text size="1" color={needsInstall ? "amber" : "gray"}>
         {statusText(status)}
       </Text>
-      {downloadProgress && (
-        <div className="runtime-download-progress">
-          <progress
-            className="runtime-progress-bar"
-            max={100}
-            value={progressValue ?? undefined}
-          />
-          <Text size="1" color="gray">
-            {progressLabel(downloadProgress)}
-          </Text>
-        </div>
-      )}
+      {downloading && <ResourceProgress label="CV 运行时" progress={progress} />}
       {status?.runtimeDownloadUrl && !status.runtimeInstalled && (
         <Text size="1" color="gray" className="runtime-download-url">
           {status.runtimeDownloadUrl}

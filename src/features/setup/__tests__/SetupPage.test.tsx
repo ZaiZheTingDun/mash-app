@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { renderWithTheme } from "../../../test/renderWithTheme";
 import { ResourceManagementPanel, SetupPage } from "../SetupPage";
-import type { AssetBundleStatus } from "../../../types/assets";
+import type { AssetBundleStatus, AssetDownloadProgress } from "../../../types/assets";
 import type { RuntimeStatus } from "../../../types/runtime";
 
 function runtimeStatus(installed: boolean): RuntimeStatus {
@@ -392,5 +392,55 @@ describe("SetupPage", () => {
     await act(async () => resolveOld(assetStatus(true)));
     expect(screen.getByText("素材恢复未完成，请重新安装完整素材包")).toBeInTheDocument();
     expect(onReady).not.toHaveBeenCalled();
+  });
+
+  it("keeps per-file progress local and refreshes the committed version in both windows", async () => {
+    const progress: Array<(event: { payload: AssetDownloadProgress }) => void> = [];
+    const changes: Array<() => void> = [];
+    vi.mocked(listen).mockImplementation(async (name, handler) => {
+      if (name === "asset-download-progress") progress.push(handler as typeof progress[number]);
+      if (name === "catalogs-updated") changes.push(handler as () => void);
+      return () => {};
+    });
+    let finish!: () => void;
+    let committed = false;
+    const pending = new Promise((resolve) => {
+      finish = () => resolve({ installed: true, installedVersion: 2 });
+    });
+    vi.mocked(invoke).mockImplementation(async cmd => {
+      if (cmd === "get_runtime_status") return runtimeStatus(true);
+      if (cmd === "get_asset_bundle_status") return committed ? assetStatus(true) : assetStatus(false);
+      if (cmd === "download_asset_bundles") return pending;
+      return null;
+    });
+    const onReady = vi.fn();
+    const first = within(renderWithTheme(<SetupPage onReady={onReady} />).container);
+    const second = within(renderWithTheme(<ResourceManagementPanel mode="manage" embedded />).container);
+    const user = userEvent.setup();
+    await user.click(await first.findByRole("button", { name: "在线更新" }));
+    const send = (kind: string, phase: AssetDownloadProgress["phase"]) => act(() => progress[0]({
+      payload: { kind, phase, downloadedBytes: 512, totalBytes: 1024, bytesPerSecond: 128, etaSeconds: 4 },
+    }));
+    send("servant-images", "downloading");
+    expect(first.getByText("50%")).toBeVisible();
+    expect(second.queryByRole("progressbar")).toBeNull();
+    const bar = first.getByRole("progressbar", { name: "素材包下载进度" });
+    for (const phase of ["verifying", "installing", "installed"] as const) {
+      send("servant-images", phase);
+      expect(bar).not.toHaveAttribute("value");
+      expect(first.queryByText("128 B/s")).toBeNull();
+      expect(onReady).not.toHaveBeenCalled();
+    }
+    send("patch-v1-to-v2", "connecting");
+    expect(first.getByText("正在连接下载源 · 素材补丁 v1 → v2")).toBeVisible();
+    expect(first.queryByText("50%")).toBeNull();
+    committed = true;
+    await act(async () => changes.forEach((notify) => notify()));
+    expect(await second.findByText("已安装 · v2")).toBeVisible();
+    expect(onReady).not.toHaveBeenCalled();
+    await act(async () => finish());
+    await waitFor(() => expect(onReady).toHaveBeenCalled());
+    expect(first.queryByRole("progressbar")).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith("set_server", expect.anything());
   });
 });

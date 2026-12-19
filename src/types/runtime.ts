@@ -1,3 +1,5 @@
+import type { ResourceDownloadProgress } from "./resourceDownload";
+
 export interface RuntimeStatus {
   requiredRuntimeVersion: string;
   installedRuntimeVersion: string | null;
@@ -18,14 +20,7 @@ export interface RuntimeInstallResult {
   executablePath: string | null;
 }
 
-export interface RuntimeDownloadProgress {
-  kind: "runtime";
-  phase: "connecting" | "downloading" | "downloaded" | "installing" | "installed";
-  downloadedBytes: number;
-  totalBytes: number | null;
-  bytesPerSecond: number | null;
-  etaSeconds: number | null;
-}
+export type RuntimeDownloadProgress = ResourceDownloadProgress<"runtime">;
 
 export interface RuntimeDownloadInstallResult {
   installed: RuntimeInstallResult[];

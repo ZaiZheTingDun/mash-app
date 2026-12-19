@@ -9,6 +9,8 @@
 https://mash.xiaotongx.com/mash/assets/latest.json
 ```
 
+在线下载与 CV 运行时共用传输逻辑。每个素材分包和补丁写完后，先按清单核对字节数和 SHA-256，再交给安装流程。进度百分比仅表示当前文件的传输进度。取消或校验失败时，未通过校验的文件不会替换下载目录中的原包。
+
 ## 资源包格式
 
 远端 `latest.json` 指向一个不可变的 `manifests/manifest-vN.json`。该 manifest 包含：
