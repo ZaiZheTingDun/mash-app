@@ -10,6 +10,7 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 pub(crate) struct BattleState {
+    pub(crate) observed_party: Option<ObservedPartyState>,
     /// Explicit finite state for the battle runner's screen/action flow.
     /// Counters below are context carried by this state machine; transient
     /// "where are we in the flow?" facts live in `flow` instead of booleans.
@@ -106,6 +107,7 @@ impl GrandSceneProgress {
 impl BattleState {
     pub(crate) fn new() -> Self {
         Self {
+            observed_party: None,
             flow: BattleFlowState::PreBattle,
             attack_animation_skip_at: None,
             current_scene_index: 0,
@@ -139,6 +141,11 @@ impl BattleState {
     pub(crate) fn transition(&mut self, event: BattleFlowEvent) -> BattleFlowTransition {
         let transition = battle_flow_transition(self.flow, event);
         if transition.accepted {
+            if matches!(event, BattleFlowEvent::PostAttackHudResolved) {
+                if let Some(party) = &mut self.observed_party {
+                    party.resolve_attack();
+                }
+            }
             self.flow = transition.next;
             if let BattleFlowEvent::AttackCardsSubmitted { at } = event {
                 self.attack_animation_skip_at = Some(at);

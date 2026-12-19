@@ -152,10 +152,10 @@ impl GrandStartup {
         scene: &AdvancedBattleScene,
         controls: usize,
         original: &[Option<PartyMemberRuntime>; 6],
+        mut members: [Option<PartyMemberRuntime>; 6],
         route: StartupRoute<'_>,
         mut emit: impl FnMut(&str, &str, Option<ActionLogMeta>),
     ) -> Self {
-        let mut members = original.clone();
         let mut actions = Vec::new();
         let automatic = matches!(route, StartupRoute::AutoOrder(_));
         let mut auto_order_change = None;
@@ -177,15 +177,7 @@ impl GrandStartup {
                     None,
                 );
             }
-            StartupRoute::BeforeAttack | StartupRoute::Matched => {
-                for action in scene.control_actions.iter().take(controls) {
-                    if let Some(resolved) =
-                        resolve_available_member_action(&members, original, action)
-                    {
-                        apply_party_member_lineup_change(&mut members, &resolved);
-                    }
-                }
-            }
+            StartupRoute::BeforeAttack | StartupRoute::Matched => {}
         }
         let control = scene.control_actions.get(controls);
         let next = controls + usize::from(control.is_some());
@@ -251,10 +243,12 @@ impl Runner {
         scene: &AdvancedBattleScene,
         route: StartupRoute<'_>,
     ) -> (BattleTurn, Frontline) {
+        let original = self.build_full_party_members();
         let plan = GrandStartup::prepare(
             scene,
             self.battle.grand_progress().controls,
-            &self.build_full_party_members(),
+            &original,
+            self.battle.grand_members(scene, &original),
             route,
             |screen, message, meta| match meta {
                 Some(meta) => self.emit_action(message, meta),
@@ -271,8 +265,8 @@ impl Runner {
         plan: AdvancedPlan,
         cards: Vec<CommandCardMatch>,
         nps: Vec<NoblePhantasmMatch>,
-        party_ids: [Option<u32>; 3],
-        party_supports: [bool; 3],
+        mut party_ids: [Option<u32>; 3],
+        mut party_supports: [bool; 3],
     ) -> AutomationResult<()> {
         let grand_servants = self.grand_servant_runtime_configs();
         let class = self.config.grand_class;
@@ -435,7 +429,7 @@ impl Runner {
                         self,
                         &prep_turn,
                         "Turn 1 技能完成，进入自动战斗",
-                        |_| (startup_party_ids, startup_party_supports),
+                        |runner| runner.advanced_current_frontline(&scene),
                     );
                 }
 
@@ -455,10 +449,9 @@ impl Runner {
             }
 
             if executed_control_count < scene.control_actions.len() {
-                let active_actions = progress.active_actions(&scene);
                 let (control_actions, control_party_members) = self
                     .advanced_actions_and_members_after(
-                        active_actions.into_iter(),
+                        &scene,
                         scene
                             .control_actions
                             .iter()
@@ -497,7 +490,7 @@ impl Runner {
                         self,
                         &control_turn,
                         "控制行动完成，返回指令卡攻击",
-                        |_| (control_party_ids, control_party_supports),
+                        |runner| runner.advanced_current_frontline(&scene),
                     );
                 }
 
@@ -593,6 +586,7 @@ impl Runner {
                     return Ok(());
                 }
                 thread::sleep(ACTION_DELAY);
+                (party_ids, party_supports) = self.current_or_initial_frontline();
                 let Some((next_cards, next_nps)) = self.read_attack_state(&party_ids)? else {
                     return Ok(());
                 };

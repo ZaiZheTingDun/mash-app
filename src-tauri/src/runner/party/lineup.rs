@@ -3,9 +3,9 @@ use super::*;
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChangeOrderRule {
-    servant_id: u32,
-    trigger: ChangeOrderTrigger,
-    effect: ChangeOrderEffect,
+    pub(super) servant_id: u32,
+    pub(super) trigger: ChangeOrderTrigger,
+    pub(super) effect: ChangeOrderEffect,
     #[serde(default)]
     timing: ChangeOrderTiming,
 }
@@ -30,6 +30,12 @@ pub(crate) enum ChangeOrderTrigger {
     },
     ServantSkill {
         skill: String,
+    },
+    ServantSkillThenNp {
+        skill: String,
+        selection: crate::SkillSelection,
+        #[serde(rename = "durationTurns")]
+        duration_turns: u32,
     },
 }
 
@@ -289,36 +295,31 @@ pub(crate) fn apply_party_member_lineup_change_at(
         return;
     }
 
-    let Action::Servant { servant, skill, .. } = action else {
-        return;
-    };
-    let Some(source_index) = servant
-        .as_deref()
-        .and_then(|value| parse_index(value, "servant_"))
-        .filter(|index| *index < 3)
-    else {
-        return;
-    };
-    let (Some(member), Some(skill)) = (members[source_index].as_ref(), skill.as_deref()) else {
-        return;
-    };
-    for rule in change_order_rules() {
-        if Some(rule.servant_id) != member.servant_id {
-            continue;
-        }
-        if rule.timing != timing {
-            continue;
-        }
-        if let ChangeOrderTrigger::ServantSkill {
-            skill: trigger_skill,
-        } = &rule.trigger
-        {
-            if trigger_skill == skill {
-                apply_member_change_order_effect(members, source_index, &rule.effect);
-                return;
-            }
-        }
+    if let Some((index, effect)) = servant_skill_lineup_effect(members, action, timing) {
+        apply_member_change_order_effect(members, index, effect);
     }
+}
+
+pub(super) fn servant_skill_lineup_effect(
+    members: &[Option<PartyMemberRuntime>; 6],
+    action: &Action,
+    timing: ChangeOrderTiming,
+) -> Option<(usize, &'static ChangeOrderEffect)> {
+    let Action::Servant {
+        servant: Some(servant),
+        skill: Some(skill),
+        ..
+    } = action
+    else {
+        return None;
+    };
+    let index = parse_index(servant, "servant_").filter(|i| *i < 3)?;
+    let id = members[index].as_ref()?.servant_id?;
+    let rule = change_order_rules().iter().find(|rule| {
+        rule.servant_id == id && rule.timing == timing &&
+            matches!(&rule.trigger, ChangeOrderTrigger::ServantSkill { skill: trigger } if trigger == skill)
+    })?;
+    Some((index, &rule.effect))
 }
 
 #[cfg(test)]

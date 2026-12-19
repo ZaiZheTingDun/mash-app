@@ -302,23 +302,20 @@ impl Runner {
             selected_count += 1;
         }
 
+        #[cfg(dev)]
+        drop(submission);
+        let transition = self
+            .transition_battle_flow(BattleFlowEvent::AttackCardsSubmitted { at: Instant::now() });
+        if transition.accepted {
+            self.ensure_observed_party().submit_picks(&submitted_picks);
+            #[cfg(dev)]
+            self.battle_trace.record_submission(&submitted_picks);
+        }
         self.last_attack_plan = Some(AttackRetryPlan {
             picks: submitted_picks,
             cards: cards.to_vec(),
             party_ids: *party_ids,
         });
-        #[cfg(dev)]
-        drop(submission);
-        let transition = self
-            .transition_battle_flow(BattleFlowEvent::AttackCardsSubmitted { at: Instant::now() });
-        #[cfg(dev)]
-        if transition.accepted {
-            if let Some(plan) = &self.last_attack_plan {
-                self.battle_trace.record_submission(&plan.picks);
-            }
-        }
-        #[cfg(not(dev))]
-        let _ = transition;
 
         // Reset for next cycle
         self.battle.scene_config_used = false;
