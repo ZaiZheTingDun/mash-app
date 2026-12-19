@@ -13,6 +13,7 @@ from ..cv_helpers import (
     _make_bgr_image,
     _save_image,
 )
+from ..paths import SCREENSHOTS
 
 
 class TestREPL:
@@ -33,6 +34,20 @@ class TestREPL:
     def test_quit(self):
         responses = self._run([{"cmd": "quit"}])
         assert responses == []
+
+    def test_interlude_dialogue_choices(self):
+        fixture = (
+            SCREENSHOTS
+            / "quests/interlude/cn_dialogue_two_choices_960x540.png"
+        )
+        (response,) = self._run([
+            {"cmd": "find_interlude_dialogue_choices", "imagePath": str(fixture), "id": 1},
+            {"cmd": "quit"},
+        ])
+        assert response["id"] == 1
+        assert [point["y"] for point in response["choices"]] == pytest.approx(
+            [0.305, 0.479], abs=0.006
+        )
 
     def test_template_failure_code_is_shared_by_loading_and_matching_commands(self, tmp_path):
         image = tmp_path / "frame.png"

@@ -99,18 +99,26 @@ impl<'a> AttackDecision<'a> {
 
     pub(super) fn recognition(&self) -> AttackRead {
         let prefer = self.preferences.prefer_crit;
-        let (mode, mut ids, recognize_command_cards) = match self.rules {
+        let (mode, mut ids, recognize_command_cards, advanced_needs_crit) = match self.rules {
             AttackRules::Normal(turn) => (
                 turn.map(|turn| turn.attack_mode).unwrap_or_default(),
                 turn.map(turn_command_code_ids).unwrap_or_default(),
                 prefer || normal_scenes_need_command_card_recognition(self.normal_scenes),
+                turn.is_some_and(|turn| turn.attack_mode == AttackMode::Advanced),
             ),
-            AttackRules::Advanced { strategy, .. } => (
+            AttackRules::Advanced {
+                scene, strategy, ..
+            } => (
                 AttackMode::Advanced,
                 strategy
                     .map(|s| rule_command_code_ids(&s.custom_rules))
                     .unwrap_or_default(),
                 true,
+                // Reading the per-card crit digits costs ~15% of the
+                // recognition call, so only request it when something actually
+                // consumes the values: crit logging, crit-aware picking, or an
+                // advanced command-card condition with a minimum crit chance.
+                scene.is_some_and(advanced_scene_requires_crit_chance),
             ),
         };
         ids.sort_unstable();
@@ -121,7 +129,7 @@ impl<'a> AttackDecision<'a> {
             recognize_command_cards,
             tolerate_missing_owners: prefer || critical,
             recognize_critical_chance,
-            include_critical_chance: recognize_critical_chance || mode == AttackMode::Advanced,
+            include_critical_chance: recognize_critical_chance || advanced_needs_crit,
             recognize_noble_phantasms: self.requires_np(),
             ids,
         }
@@ -140,6 +148,14 @@ impl Runner {
     }
 
     pub(super) fn current_attack_requires_np_recognition(&self) -> bool {
+        if self.auto_takeover_for_current_state()
+            || (self.advanced_mode && self.grand_takeover_for_current_attack())
+        {
+            return self
+                .auto_battle
+                .as_ref()
+                .is_some_and(|strategy| strategy.noble_phantasm.mode != NoblePhantasmUseMode::Off);
+        }
         self.attack_decision().requires_np()
     }
 }

@@ -89,6 +89,7 @@ function renderPage(overrides: Partial<ComponentProps<typeof RankUpQuestPage>> =
     onAutomationStart: vi.fn(),
     onAutomationStartFailed: vi.fn(),
     onLogEntry: vi.fn(),
+    onUpdateProject: vi.fn(async () => {}),
   };
   const page = (props: Partial<ComponentProps<typeof RankUpQuestPage>> = {}) => (
     <RankUpQuestPage
@@ -192,6 +193,24 @@ describe("RankUpQuestPage", () => {
     expect(screen.getByRole("status")).toHaveTextContent("已选择强化任务，可以开始");
   });
 
+  it("shows how many limited AP recovery uses are left while a run consumes them", () => {
+    mockCommands();
+    renderPage({
+      battleRunStatus: {
+        phase: "running",
+        startedAtMs: 0,
+        endedAtMs: null,
+        lastCompletedAtMs: null,
+        completedRuns: 0,
+        maxRuns: null,
+        apRecoveryUsage: { gold: 1, silver: 0, bronze: 0, copper: 0, rainbow: 0 },
+      },
+    });
+
+    expect(screen.getByText("剩 1 次")).toBeInTheDocument();
+    expect(screen.getByLabelText("黄金果实剩余使用次数")).toHaveTextContent("剩 1 次");
+  });
+
   it("starts single mode with candidate identity only and ignores project repeat count", async () => {
     mockCommands();
     const user = userEvent.setup();
@@ -224,21 +243,31 @@ describe("RankUpQuestPage", () => {
     expect(screen.getByRole("button", { name: "返回" })).toBeDisabled();
   });
 
-  it.each([false, true])("confirms the current quartz selection before starting, interlude=%s", async (interlude) => {
+  it("edits the team's AP recovery settings from the rank-up page", async () => {
     mockCommands();
     const user = userEvent.setup();
-    const title = interlude ? "幕间物语" : "强化任务";
-    const command = interlude ? "start_interlude_automation" : "start_rank_up_quest_automation";
-    renderPage({ interlude, projects: [{ ...PROJECT, apRecoveryItems: ["rainbow"] }] });
-    await user.click(screen.getByRole("radio", { name: "按顺序完成所有" + title }));
-    const start = screen.getByRole("button", { name: "开始" + title });
+    const { onUpdateProject } = renderPage();
+
+    await user.click(await screen.findByRole("checkbox", { name: /白银果实/ }));
+
+    expect(onUpdateProject).toHaveBeenCalledWith("team-1", {
+      apRecoveryItems: ["gold", "silver"],
+    });
+  });
+
+  it("confirms the current quartz selection before starting", async () => {
+    mockCommands();
+    const user = userEvent.setup();
+    renderPage({ projects: [{ ...PROJECT, apRecoveryItems: ["rainbow"] }] });
+    await user.click(screen.getByRole("radio", { name: "按顺序完成所有强化任务" }));
+    const start = screen.getByRole("button", { name: "开始强化任务" });
     await user.click(start);
     expect(screen.getByRole("alertdialog")).toHaveTextContent("圣晶石");
     await user.click(screen.getByRole("button", { name: "取消" }));
-    expect(invoke).not.toHaveBeenCalledWith(command, expect.anything());
+    expect(invoke).not.toHaveBeenCalledWith("start_rank_up_quest_automation", expect.anything());
     await user.click(start);
     await user.click(screen.getByRole("button", { name: "确认开始" }));
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith(command, {
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("start_rank_up_quest_automation", {
       projectId: PROJECT.id,
       overrides: { apRecoveryItems: ["rainbow"], apRecoveryLimits: { gold: 2 } },
       workflow: { mode: "all", captureId: null, candidateId: null },
@@ -370,24 +399,18 @@ describe("RankUpQuestPage", () => {
     expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
   });
 
-  it.each([false, true])("restores only the active ordered workflow after returning to the page, interlude=%s", async interlude => {
+  it("restores the active ordered workflow after returning to the page", async () => {
     mockCommands();
     const emit = captureStatusEvents();
     const user = userEvent.setup();
-    const page = renderPage({ interlude });
-    const title = interlude ? "幕间物语" : "强化任务";
-    const all = () => screen.getByRole("radio", { name: "按顺序完成所有" + title });
+    const page = renderPage();
+    const all = () => screen.getByRole("radio", { name: "按顺序完成所有强化任务" });
     await user.click(all());
-    await user.click(screen.getByRole("button", { name: "开始" + title }));
+    await user.click(screen.getByRole("button", { name: "开始强化任务" }));
     page.leave();
     emit("running", "Battle");
 
-    page.rerender({ interlude: !interlude });
-    expect(screen.getByRole("radio", { name: /^完成指定/ })).toBeChecked();
-    expect(screen.queryByRole("button", { name: "停止" })).not.toBeInTheDocument();
-
-    page.leave();
-    page.rerender({ interlude });
+    page.rerender({});
     expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
     expect(all()).toBeChecked();
     expect(all()).toBeDisabled();
@@ -395,7 +418,7 @@ describe("RankUpQuestPage", () => {
 
     page.leave();
     emit("idle");
-    page.rerender({ interlude });
+    page.rerender({});
     expect(screen.getByRole("radio", { name: /^完成指定/ })).toBeChecked();
     expect(all()).toBeEnabled();
   });
@@ -440,65 +463,5 @@ describe("RankUpQuestPage", () => {
     expect(screen.getByRole("button", { name: "返回" })).toBeEnabled();
     expect(screen.getByRole("button", { name: PROJECT.name })).toBeEnabled();
     expect(screen.getByRole("button", { name: "队伍操作" })).toBeEnabled();
-  });
-});
-
-describe("Interlude automation", () => {
-  it("offers only the specified and ordered modes, and starts ordered mode without a screenshot", async () => {
-    mockCommands();
-    const user = userEvent.setup();
-    renderPage({ interlude: true });
-
-    expect(screen.getAllByRole("radio")).toHaveLength(2);
-    await user.click(screen.getByRole("radio", { name: "按顺序完成所有幕间物语" }));
-    expect(screen.queryByRole("button", { name: "截取游戏画面" })).not.toBeInTheDocument();
-    expect(screen.getByText("从幕间物语总列表启动批量执行")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("接手当前战斗时会在结算后停止");
-    await user.click(screen.getByRole("button", { name: "开始幕间物语" }));
-    expect(invoke).toHaveBeenCalledWith("start_interlude_automation", expect.objectContaining({
-      workflow: { mode: "all", captureId: null, candidateId: null },
-    }));
-  });
-
-  it.each([false, true])("disables restricted quests and starts the selected map shortcut, quartz=%s", async (quartz) => {
-    vi.mocked(invoke).mockImplementation(async (command: string) => {
-      if (command !== "capture_interlude_page") return null;
-      return {
-        captureId: "interlude-capture",
-        imagePath: "/tmp/interlude.png",
-        rows: [
-          {
-            candidateId: "shortcut",
-            region: { x: 0.5, y: 0.2, w: 0.4, h: 0.18 },
-            kind: "quickLink",
-            actionable: true,
-            restricted: false,
-          },
-          {
-            candidateId: "restricted",
-            region: { x: 0.5, y: 0.4, w: 0.4, h: 0.18 },
-            kind: "quest",
-            actionable: false,
-            restricted: true,
-          },
-        ],
-      };
-    });
-    const user = userEvent.setup();
-    renderPage({ server: "JP", interlude: true,
-      projects: [quartz ? { ...PROJECT, apRecoveryItems: ["rainbow"] } : PROJECT],
-    });
-
-    await user.click(screen.getByRole("button", { name: "截取游戏画面" }));
-    expect(await screen.findByRole("button", { name: "有编成条件的幕间物语" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "选择幕间物语" }));
-    await user.click(screen.getByRole("button", { name: "开始幕间物语" }));
-    if (quartz) {
-      expect(invoke).not.toHaveBeenCalledWith("start_interlude_automation", expect.anything());
-      await user.click(screen.getByRole("button", { name: "确认开始" }));
-    }
-    expect(invoke).toHaveBeenCalledWith("start_interlude_automation", expect.objectContaining({
-      workflow: { mode: "single", captureId: "interlude-capture", candidateId: "shortcut" },
-    }));
   });
 });

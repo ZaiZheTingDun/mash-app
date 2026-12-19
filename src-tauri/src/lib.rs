@@ -7,6 +7,8 @@ mod craft_essence_enhancement_runner;
 mod device;
 mod device_operation;
 mod enhancement_runner;
+#[cfg(any(test, debug_assertions, feature = "flow-trace"))]
+mod flow_trace;
 mod formation_share;
 mod friend_point_summon_runner;
 mod mcp;
@@ -19,6 +21,7 @@ mod profiles;
 mod recognition_diagnostics;
 mod runner;
 mod screen;
+mod servant_enhancement;
 mod server;
 mod storage;
 mod storage_management;
@@ -36,6 +39,8 @@ use std::io::Write;
 #[cfg(test)]
 use std::path::PathBuf;
 use tauri::Manager;
+use servant_enhancement::{ServantEnhancementQueueStore, ServantEnhancementRunnerHandle};
+use std::sync::Mutex;
 
 pub use models::*;
 pub use server::{
@@ -117,6 +122,10 @@ pub fn run() {
                 }
             }
             profiles::instance::watch_application(app.handle(), instance, data_root);
+            #[cfg(any(debug_assertions, feature = "flow-trace"))]
+            app.manage(Mutex::new(flow_trace::FlowTrace::new()));
+            app.manage(Mutex::new(ServantEnhancementQueueStore::load(app.handle())));
+            app.manage(Mutex::new(ServantEnhancementRunnerHandle::new_idle()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -196,6 +205,7 @@ pub fn run() {
             commands::catalog::get_command_codes,
             commands::catalog::get_template_asset_path,
             commands::catalog::list_servant_portraits,
+            commands::catalog::list_servant_faces,
             commands::catalog::save_servant_portrait_selection,
             commands::projects::save_battle_scenes,
             commands::projects::load_battle_scenes,
@@ -251,6 +261,12 @@ pub fn run() {
             commands::projects::set_project_recognition_threshold,
             commands::projects::delete_project,
             commands::projects::delete_slot_servant,
+            commands::auto_battle::list_auto_battle_profiles,
+            commands::auto_battle::create_auto_battle_profile,
+            commands::auto_battle::duplicate_auto_battle_profile,
+            commands::auto_battle::save_auto_battle_profile,
+            commands::auto_battle::delete_auto_battle_profile,
+            commands::auto_battle::reset_auto_battle_profile,
             device::manager::get_device_connection,
             device::manager::set_mumu_window_fallback,
             device::manager::set_device_backend,
@@ -303,9 +319,11 @@ pub fn run() {
             commands::settings::mark_update_checked_today,
             commands::automation::start_automation,
             commands::rank_up_quest::capture_rank_up_quest_page,
-            commands::automation::start_rank_up_quest_automation,
+            commands::interlude::get_interlude_task_config,
+            commands::interlude::save_interlude_task_config,
             commands::interlude::capture_interlude_page,
-            commands::automation::start_interlude_automation,
+            commands::interlude::start_interlude_automation,
+            commands::automation::start_rank_up_quest_automation,
             commands::automation::stop_automation,
             commands::automation::stop_automation_after_current,
             commands::automation::get_automation_status,
@@ -315,6 +333,17 @@ pub fn run() {
             commands::automation::start_enhancement_automation,
             commands::automation::stop_enhancement_automation,
             commands::automation::get_enhancement_automation_status,
+            commands::automation::get_servant_enhancement_queue,
+            commands::automation::get_servant_enhancement_queue_state,
+            commands::automation::save_servant_enhancement_queue,
+            commands::automation::create_servant_enhancement_queue_config,
+            commands::automation::rename_servant_enhancement_queue_config,
+            commands::automation::delete_servant_enhancement_queue_config,
+            commands::automation::select_servant_enhancement_queue_config,
+            commands::automation::set_servant_enhancement_auto_disable_on_skip,
+            commands::automation::start_servant_enhancement_automation,
+            commands::automation::stop_servant_enhancement_automation,
+            commands::automation::get_servant_enhancement_automation_status,
             commands::automation::start_craft_essence_enhancement_automation,
             commands::automation::stop_craft_essence_enhancement_automation,
             commands::automation::get_craft_essence_enhancement_automation_status,

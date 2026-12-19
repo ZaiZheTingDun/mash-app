@@ -27,6 +27,31 @@ impl Runner {
         &mut self,
         scene: &AdvancedBattleScene,
     ) -> AutomationResult<bool> {
+        let scene_index = self.battle.current_scene_index;
+        let (startup_done, completed_turn_count) = {
+            let progress = self.battle.grand_progress();
+            (progress.started(), progress.prepared_turns)
+        };
+        // Startup is normally driven from the Battle branch, but a scene whose
+        // startup had to be decided on the Attack screen can still reach here
+        // with the flag unset. Run the auto plan for Turn 1 instead of
+        // stalling the whole fight.
+        let takeover_turn_index = if startup_done {
+            completed_turn_count
+        } else {
+            0
+        };
+        if self.grand_takeover_for_turn(scene_index, takeover_turn_index) {
+            if !self.execute_grand_takeover_skills(takeover_turn_index)? {
+                return Ok(false);
+            }
+            let controls = scene.control_actions.len();
+            let progress = self.battle.grand_progress_mut();
+            progress.controls = controls;
+            progress.startup_controls = Some(controls);
+            progress.prepared_turns = takeover_turn_index + 1;
+            return Ok(true);
+        }
         let progress = self.battle.grand_progress();
         let Some((turn_number, turn_actions)) = progress.next_turn(scene) else {
             return Ok(true);
@@ -56,6 +81,19 @@ impl Runner {
         if self.battle.grand_progress().started() {
             return Ok(true);
         }
+        let scene_index = self.battle.current_scene_index;
+        if self.grand_takeover_for_turn(scene_index, 0) {
+            let controls = scene.control_actions.len();
+            let progress = self.battle.grand_progress_mut();
+            progress.controls = controls;
+            progress.startup_controls = Some(controls);
+            progress.prepared_turns = 1;
+            if !self.execute_grand_takeover_skills(0)? {
+                return Ok(false);
+            }
+            self.emit("Battle", "自动战斗接管：Turn 1 技能完成，进入自动战斗");
+            return Ok(true);
+        }
         let (prep_turn, _) =
             self.prepare_grand_startup(scene, super::advanced_runtime::StartupRoute::BeforeAttack);
         if prep_turn.preparation_actions.is_empty() {
@@ -74,6 +112,25 @@ impl Runner {
             "battle.speed_check",
             self.ensure_battle_speed_level_two()
         )? {
+            return Ok(());
+        }
+
+        let auto_takeover = self.auto_takeover_for_current_state()
+            || (self.advanced_mode && self.grand_takeover_for_current_attack());
+        if auto_takeover {
+            // Takeover owns this turn: the profile's card, NP and target
+            // policy replaces the configured strategy, so command-card
+            // owners are not needed for the selection.
+            let party_ids = self.auto_attack_party_ids();
+            let mut read = self.attack_decision().recognition();
+            read.recognize_command_cards = false;
+            read.tolerate_missing_owners = true;
+            read.ids.clear();
+            read.recognize_noble_phantasms = self.current_attack_requires_np_recognition();
+            let Some((cards, nps)) = self.read_attack_state_for(&party_ids, read)? else {
+                return Ok(());
+            };
+            self.pick_and_tap_auto(&cards, &nps)?;
             return Ok(());
         }
 
@@ -300,6 +357,7 @@ impl Runner {
             }
 
             let assets_dir = self.resources.assets_dir.clone();
+            let mut owner_fallback_failures: u32 = 0;
             let templates = if ids.is_empty() {
                 None
             } else {
@@ -408,6 +466,19 @@ impl Runner {
                 if self.is_cancelled() {
                     return Ok(None);
                 }
+                if used_full_party_candidates {
+                    owner_fallback_failures += 1;
+                }
+                if should_degrade_command_card_owner_detection(
+                    used_full_party_candidates,
+                    owner_fallback_failures,
+                ) {
+                    self.emit_warn(
+                        "Attack",
+                        "警告：全队候选仍有指令卡未识别归属，按未识别成员的原卡位继续选卡",
+                    );
+                    break cards;
+                }
                 self.emit("Attack", "指令卡从者未识别，等待卡面稳定后重试");
                 battle_step!(self, "battle.card_settle_wait", thread::sleep(ACTION_DELAY));
             }
@@ -442,7 +513,14 @@ impl Runner {
                 self.emit("Attack", "指令卡尚未完全出现，等待卡面稳定后重试");
                 battle_step!(self, "battle.card_settle_wait", thread::sleep(ACTION_DELAY));
             };
-            self.emit("Attack", "未配置普通指令卡，跳过指令卡归属识别");
+            let message = if self.auto_takeover_for_current_state()
+                || (self.advanced_mode && self.grand_takeover_for_current_attack())
+            {
+                "自动战斗：跳过指令卡归属识别，按卡面颜色选卡"
+            } else {
+                "未配置普通指令卡，跳过指令卡归属识别"
+            };
+            self.emit("Attack", message);
             cards
         };
         if recognize_critical_chance {

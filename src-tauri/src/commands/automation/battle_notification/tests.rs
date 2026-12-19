@@ -21,7 +21,14 @@ fn running(max: Option<u32>) -> Arc<BattleRunHandle> {
 fn task_names_belong_to_the_starting_project() {
     let first = task_name("冬木", None, None);
     let rank = task_name("迦勒底", Some(&RankUpQuestWorkflowConfig::all()), None);
-    let interlude = task_name("苹果", None, Some(InterludeWorkflowConfig::All));
+    let interlude = task_name(
+        "苹果",
+        None,
+        Some(&InterludeWorkflowConfig {
+            task: Default::default(),
+            target: None,
+        }),
+    );
     assert_eq!(
         [first.as_str(), &rank, &interlude],
         ["冬木", "强化任务 · 迦勒底", "幕间物语 · 苹果"]

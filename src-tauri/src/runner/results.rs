@@ -513,31 +513,29 @@ impl Runner {
     ///   loop's post-handler check exits cleanly so the user sees the
     ///   "已完成" toast.
     pub(crate) fn handle_battle_result_continue(&mut self) -> AutomationResult<()> {
-        if self.interlude.is_some() {
-            let screen = "BattleResultContinue";
-            self.emit(screen, "关闭战斗结算");
-            if self.tap_until_screen_changes(
-                screen,
-                Screen::BattleResultContinue,
-                BATTLE_RESULT_CONTINUE_STOP,
-                BATTLE_RESULT_TAP_INTERVAL,
-                BATTLE_RESULT_TAP_TIMEOUT,
-            )? {
-                self.finish_interlude_takeover_after_settlement();
-            } else if !self.is_cancelled()
-                && !matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. })
-            {
-                self.fail_action(screen, "关闭战斗结算", "请在游戏内手动关闭结算页".into());
-            }
-            return Ok(());
-        }
-
         if self.settlement.continue_handled {
             self.emit("BattleResultContinue", "等待结算页切换…");
             thread::sleep(ACTION_DELAY);
             return Ok(());
         }
         self.settlement.continue_handled = true;
+
+        if self.interlude_quest_active() {
+            if let Some(runtime) = self.interlude_quest.as_mut() {
+                runtime.consecutive_failures = 0;
+            }
+            self.emit("BattleResultContinue", "结束当前幕间关卡，返回任务列表");
+            if !self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_STOP) {
+                return Ok(());
+            }
+            if self.should_stop_after_current() {
+                self.run.finish_after_settlement(true);
+            } else {
+                self.mark_interlude_return_pending();
+            }
+            thread::sleep(ACTION_DELAY);
+            return Ok(());
+        }
 
         if self.rank_up_quest_active() {
             self.record_quest_battle_completion();
