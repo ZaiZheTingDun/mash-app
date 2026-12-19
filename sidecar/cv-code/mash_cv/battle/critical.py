@@ -3,7 +3,7 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from mash_cv.core.templates import TemplateStore, _read_template_image
+from mash_cv.core.templates import TemplateStore
 from mash_cv.digits.settings import _digit_template_key
 
 # The crit percentage is rendered right-aligned with each digit pinned to a
@@ -30,17 +30,21 @@ COMMAND_CARD_VALID_CRIT_CHANCES = frozenset(range(10, 101, 10))
 def _load_crit_digit_templates(
     store: TemplateStore, prefix: str, suffix: str
 ) -> list[tuple[int, np.ndarray, Optional[np.ndarray]]]:
-    """Load all 10 required crit-digit templates with their alpha masks."""
+    """Return all 10 required crit-digit templates with their alpha masks.
+
+    The masks come from ``template_masks`` (populated once by
+    ``load_templates``) instead of re-reading every PNG from disk. Callers
+    run this per card, so the old disk round-trip dominated the crit read on
+    an otherwise hot path.
+    """
     refs: list[tuple[int, np.ndarray, Optional[np.ndarray]]] = []
     for digit in range(10):
         key = _digit_template_key(digit, prefix, suffix)
         tmpl = store.get_template(key)
+        raw_mask = store.template_masks.get(key)
         mask: Optional[np.ndarray] = None
-        path = store.template_path_for_key(key)
-        if path:
-            raw = _read_template_image(path, cv2.IMREAD_UNCHANGED)
-            if raw.ndim == 3 and raw.shape[2] == 4:
-                mask = (raw[:, :, 3] > 32).astype(np.uint8) * 255
+        if raw_mask is not None:
+            mask = (raw_mask > 32).astype(np.uint8) * 255
         refs.append((digit, tmpl, mask))
     return refs
 

@@ -16,8 +16,10 @@
 @import "./battle-scene.css";
 @import "./advanced-command.css";
 @import "./status-and-battle.css";
+@import "./enhancement/index.css";
 @import "./debug.css";
 @import "./rank-up-quest.css";
+@import "./auto-battle.css";
 @import "./command/index.css";
 @import "./page-header.css";
 @import "./workspace-page.css";

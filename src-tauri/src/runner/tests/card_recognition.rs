@@ -219,6 +219,18 @@ fn command_card_owner_detection_retries_until_all_five_cards_have_owners() {
 }
 
 #[test]
+fn command_card_owner_detection_degrades_after_full_party_retries() {
+    // Frontline candidates still have their own retry budget and never
+    // degrade on their own.
+    assert!(!should_degrade_command_card_owner_detection(false, 3));
+    assert!(!should_degrade_command_card_owner_detection(true, 0));
+    assert!(!should_degrade_command_card_owner_detection(true, 2));
+    // A replaced-but-unconfigured servant (or a missing face template) can
+    // never resolve, so the full-team pass gives up and continues.
+    assert!(should_degrade_command_card_owner_detection(true, 3));
+}
+
+#[test]
 fn command_card_owner_detection_allows_unknown_owners_with_fewer_than_three_configured_servants() {
     let partial_owner = vec![
         command_card(0, None, Some("a"), None),

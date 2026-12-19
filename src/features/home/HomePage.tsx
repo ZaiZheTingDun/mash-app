@@ -14,6 +14,7 @@ interface HomePageProps {
   showSummon: boolean;
   showEnhancement: boolean;
   showRankUpQuest: boolean;
+  showAutoBattle: boolean;
   onSelectFigure: (id: number) => Promise<void>;
   onOpenTeam: () => void;
   onOpenSummon: () => void;
@@ -22,6 +23,8 @@ interface HomePageProps {
   onOpenCraftEssenceEnhancement: () => void;
   onOpenRankUpQuest: () => void;
   onOpenInterlude?: () => void;
+  onOpenServantEnhancement: () => void;
+  onOpenAutoBattle: () => void;
 }
 
 export function HomePage({
@@ -31,6 +34,7 @@ export function HomePage({
   showSummon,
   showEnhancement,
   showRankUpQuest,
+  showAutoBattle,
   onSelectFigure,
   onOpenTeam,
   onOpenSummon,
@@ -39,6 +43,8 @@ export function HomePage({
   onOpenCraftEssenceEnhancement,
   onOpenRankUpQuest,
   onOpenInterlude,
+  onOpenServantEnhancement,
+  onOpenAutoBattle,
 }: HomePageProps) {
   const [menu, setMenu] = useState<"home" | "battle" | "tools">("home");
   const menuTitle = { home: "选择任务", battle: "战斗", tools: "工具" }[menu];
@@ -179,6 +185,9 @@ export function HomePage({
               {onOpenInterlude && (
                 <TaskCard appearance="enhance" number="03" caption="INTERLUDE" title="幕间物语" description="完成幕间物语关卡" onClick={onOpenInterlude} />
               )}
+              {showAutoBattle && (
+                <TaskCard appearance="battle" number="04" caption="AUTO" title="自动战斗" description="配置自动战斗策略方案" onClick={onOpenAutoBattle} />
+              )}
             </>
           ) : menu === "tools" ? (
             <>
@@ -195,6 +204,7 @@ export function HomePage({
               {showEnhancement && (
                 <TaskCard appearance="enhance" number="03" caption="ENHANCE" title="强化" description="概念礼装强化" onClick={onOpenCraftEssenceEnhancement} />
               )}
+              <TaskCard appearance="enhance" number="04" caption="SERVANT" title="从者强化" description="从者自动升级" onClick={onOpenServantEnhancement} />
             </>
           )}
         </nav>

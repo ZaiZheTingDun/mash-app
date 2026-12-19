@@ -9,6 +9,11 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 const COMMAND_CARD_FRONTLINE_OWNER_FAILURE_LIMIT: u32 = 3;
+/// Full-team candidate retries allowed before the runner continues with the
+/// owners it could resolve. A front servant that died and was replaced by a
+/// member outside the configured team, or a missing face template, can never
+/// resolve, so owner detection must not retry forever.
+const COMMAND_CARD_OWNER_FALLBACK_FAILURE_LIMIT: u32 = 3;
 const CRITICAL_CHANCE_RECOGNITION_SETTLE_DELAY: Duration = Duration::from_secs(1);
 const NP_GAUGE_GLOW_READY_THRESHOLD: f64 = 0.5;
 const NP_GAUGE_MIN_VALID_SAMPLES: usize = 3;
@@ -124,6 +129,19 @@ pub(crate) fn should_retry_command_card_owner_detection(
             || cards
                 .iter()
                 .any(|card| !card.is_stunned && card.servant_id.is_none()))
+}
+
+/// Whether the full-team candidate pass has exhausted its retries and the
+/// runner should continue with the owners it resolved. The cards themselves
+/// are complete at this point; only some owners stay unknown, so selection
+/// degrades to the original card positions (same rule the tolerated-owner
+/// paths already use) instead of spinning forever.
+pub(crate) fn should_degrade_command_card_owner_detection(
+    used_full_party_candidates: bool,
+    consecutive_fallback_failures: u32,
+) -> bool {
+    used_full_party_candidates
+        && consecutive_fallback_failures >= COMMAND_CARD_OWNER_FALLBACK_FAILURE_LIMIT
 }
 
 pub(crate) fn command_card_candidate_ids(ids: &[Option<u32>]) -> Vec<u32> {
@@ -665,6 +683,7 @@ pub(crate) fn rect_center(r: &NormRect) -> Point {
 }
 
 mod advanced_runtime;
+mod auto;
 mod conditions;
 mod decision;
 use decision::{AttackPreferences, AttackRead, AttackRules};
@@ -672,6 +691,7 @@ mod critical;
 mod noble_phantasm;
 mod runtime;
 mod selection_runtime;
+pub(crate) use auto::*;
 pub(crate) use conditions::*;
 pub(crate) use critical::*;
 pub(crate) use noble_phantasm::*;

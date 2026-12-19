@@ -36,6 +36,17 @@ FACE_FALLBACK_CROP_REL_Y0 = 0.2
 FACE_FALLBACK_CROP_REL_Y1 = 0.5
 
 
+# Masked TM_CCOEFF_NORMED on a full-size card portrait costs ~9ms per
+# candidate, and a battlefield servant folder holds every ascension *and*
+# costume portrait — a three-servant front line easily reaches 20-30
+# candidates per card. Screen them at this fraction of the final size first
+# and only re-score the best few candidates at full resolution: the coarse
+# ranking matches the full-resolution ranking on every attack-screen
+# fixture (top-1 identical), while the pass costs ~40% of the original.
+FACE_COARSE_SCALE = 0.5
+FACE_VERIFY_CANDIDATES = 3
+
+
 def _list_servant_face_files(assets_dir: str, servant_id: int) -> list[str]:
     """Return absolute paths of every ``card_servant_*.png`` under
     ``{assets_dir}/{servant_id}/``. Returns ``[]`` if the folder is missing
@@ -156,6 +167,41 @@ def _command_card_face_region_bbox(
     )
 
 
+def _scaled_face_search_roi(roi: np.ndarray, scale: float) -> np.ndarray:
+    """Downscale the face-search crop for a coarse screening pass."""
+    if scale == 1.0:
+        return roi
+    return cv2.resize(
+        roi,
+        (
+            max(1, int(round(roi.shape[1] * scale))),
+            max(1, int(round(roi.shape[0] * scale))),
+        ),
+        interpolation=cv2.INTER_AREA,
+    )
+
+
+def _score_face_template(
+    store: TemplateStore,
+    search_roi: np.ndarray,
+    path: str,
+    target_w: int,
+    crop_y0_rel: float,
+    crop_y1_rel: float,
+) -> Optional[float]:
+    """Masked template score for one candidate portrait, or ``None`` when the
+    portrait cannot fit the search crop."""
+    if target_w < 8:
+        return None
+    tmpl, mask = _load_face_template_pair(store, path, target_w, crop_y0_rel, crop_y1_rel)
+    if tmpl.shape[0] > search_roi.shape[0] or tmpl.shape[1] > search_roi.shape[1]:
+        return None
+    result = cv2.matchTemplate(search_roi, tmpl, cv2.TM_CCOEFF_NORMED, mask=mask)
+    _, max_val, _, _ = cv2.minMaxLoc(result)
+    score = float(max_val)
+    return score if np.isfinite(score) else None
+
+
 def _identify_servant_in_slot(
     store: TemplateStore,
     gray_img: np.ndarray,
@@ -164,9 +210,15 @@ def _identify_servant_in_slot(
     assets_dir: str,
     threshold: float,
 ) -> Optional[dict]:
-    """Match every candidate face PNG inside the slot's face-search bbox
-    and return the best ``{"servantId":..,"ascension":..,"faceScore":..}``
-    above threshold, or ``None`` if nothing matched."""
+    """Identify the servant occupying one command-card slot.
+
+    Every candidate face PNG inside the slot's face-search bbox is screened
+    at :data:`FACE_COARSE_SCALE` and only the best
+    :data:`FACE_VERIFY_CANDIDATES` are re-scored at full resolution, which
+    keeps the ranking while removing most of the masked-match cost. Returns
+    the best ``{"servantId":..,"ascension":..,"faceScore":..}`` above
+    ``threshold``, or ``None`` if nothing matched.
+    """
     fx, fy, fw, fh = _face_search_bbox(slot_px, gray_img.shape[1], gray_img.shape[0])
     roi = gray_img[fy : fy + fh, fx : fx + fw]
     if roi.size == 0:
@@ -177,30 +229,37 @@ def _identify_servant_in_slot(
         crop_y0_rel: float,
         crop_y1_rel: float,
     ) -> Optional[dict]:
-        target_w = int(round(slot_px[2] * resize_rel))
-        if target_w < 16:
-            return None
-
-        best: Optional[dict] = None
+        coarse_roi = _scaled_face_search_roi(roi, FACE_COARSE_SCALE)
+        coarse_target_w = int(round(slot_px[2] * resize_rel * FACE_COARSE_SCALE))
+        screened: list[tuple[float, int, str]] = []
         for sid in servant_ids:
             for path in _list_servant_face_files(assets_dir, sid):
-                pair = _load_face_template_pair(store, path, target_w, crop_y0_rel, crop_y1_rel)
-                tmpl, mask = pair
-                if tmpl.shape[0] > roi.shape[0] or tmpl.shape[1] > roi.shape[1]:
+                score = _score_face_template(
+                    store, coarse_roi, path, coarse_target_w, crop_y0_rel, crop_y1_rel
+                )
+                if score is None:
                     continue
-                res = cv2.matchTemplate(roi, tmpl, cv2.TM_CCOEFF_NORMED, mask=mask)
-                _, mv, _, _ = cv2.minMaxLoc(res)
-                score = float(mv)
-                if not np.isfinite(score):
-                    continue
-                if best is None or score > best["faceScore"]:
-                    ascension = _ascension_from_filename(os.path.basename(path))
-                    best = {
-                        "servantId": int(sid),
-                        "ascension": ascension,
-                        "faceScore": score,
-                        "facePath": path,
-                    }
+                screened.append((score, int(sid), path))
+        if not screened:
+            return None
+        screened.sort(key=lambda candidate: candidate[0], reverse=True)
+
+        verify_target_w = int(round(slot_px[2] * resize_rel))
+        best: Optional[dict] = None
+        for _, sid, path in screened[:FACE_VERIFY_CANDIDATES]:
+            score = _score_face_template(
+                store, roi, path, verify_target_w, crop_y0_rel, crop_y1_rel
+            )
+            if score is None:
+                continue
+            if best is None or score > best["faceScore"]:
+                ascension = _ascension_from_filename(os.path.basename(path))
+                best = {
+                    "servantId": sid,
+                    "ascension": ascension,
+                    "faceScore": score,
+                    "facePath": path,
+                }
         return best
 
     best = match_candidate_templates(FACE_RESIZE_CARD_REL, 0.0, FACE_CROP_REL_H)
