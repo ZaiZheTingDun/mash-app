@@ -175,6 +175,14 @@ impl SidecarClient {
                     CommandEvent::Stderr(bytes) => {
                         let msg = String::from_utf8_lossy(&bytes);
                         for line in msg.lines().map(str::trim).filter(|line| !line.is_empty()) {
+                            if let Some(warning) = line.strip_prefix("[mumu-window-warning] ") {
+                                operation_log::emit(
+                                    &log_app,
+                                    crate::runner::LogLevel::Warn,
+                                    warning,
+                                );
+                                continue;
+                            }
                             let message = format!("[mash-cv stderr] {line}");
                             eprintln!("{message}");
                             operation_log::emit_debug(&log_app, DebugSource::Sidecar, message);
@@ -591,8 +599,11 @@ impl SidecarClient {
     pub(crate) fn mumu_snapshot(
         &mut self,
         binding: &crate::device::mumu::Binding,
+        list_preview: bool,
     ) -> Result<String, String> {
-        let req = request(SidecarCommand::MumuSnapshot, binding.params())?;
+        let mut params = binding.params();
+        params["listPreview"] = serde_json::json!(list_preview);
+        let req = request(SidecarCommand::MumuSnapshot, params)?;
         let resp = self
             .send_recv_with_timeout(&req, Duration::from_secs(15))
             .inspect_err(|_| self.healthy = false)

@@ -252,6 +252,7 @@ pub fn run() {
             commands::projects::delete_project,
             commands::projects::delete_slot_servant,
             device::manager::get_device_connection,
+            device::manager::set_mumu_window_fallback,
             device::manager::set_device_backend,
             device::manager::check_device,
             device::manager::refresh_devices,

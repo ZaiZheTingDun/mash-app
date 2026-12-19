@@ -7,6 +7,47 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+// Only used for native black-screen fallback. Incomplete Manager metadata
+// must not prevent SDK capture or touch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+struct WindowTarget {
+    pid: u32,
+    main: u64,
+    render: u64,
+}
+
+impl WindowTarget {
+    fn parse(row: &Value) -> Option<Self> {
+        fn hwnd(value: &Value) -> Option<u64> {
+            // Manager reports HWND strings in hexadecimal, even for digit-only values.
+            value
+                .as_u64()
+                .or_else(|| {
+                    let s = value.as_str()?.trim();
+                    u64::from_str_radix(
+                        s.strip_prefix("0x")
+                            .or_else(|| s.strip_prefix("0X"))
+                            .unwrap_or(s),
+                        16,
+                    )
+                    .ok()
+                })
+                .filter(|&v| v != 0)
+        }
+
+        let pid = row["pid"]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .or_else(|| row["pid"].as_str()?.parse().ok())
+            .filter(|&v| v != 0)?;
+        Some(Self {
+            pid,
+            main: hwnd(&row["main_wnd"])?,
+            render: hwnd(&row["render_wnd"])?,
+        })
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Instance {
     pub index: u32,
@@ -14,6 +55,7 @@ pub(super) struct Instance {
     pub running: bool,
     version: Option<String>,
     local_port: Option<u16>,
+    window: Option<WindowTarget>,
 }
 
 pub(super) fn parse_instances(value: Value) -> Result<Vec<Instance>, String> {
@@ -38,6 +80,7 @@ pub(super) fn parse_instances(value: Value) -> Result<Vec<Instance>, String> {
             index,
             name: row["name"].as_str().unwrap_or("MuMu").to_string(),
             running,
+            window: WindowTarget::parse(row),
             // Optional lock alias only. Never connect to or probe the reported port.
             local_port: row["adb_port"]
                 .as_u64()
@@ -89,6 +132,8 @@ pub(crate) struct Binding {
     pub vm_index: u32,
     version: Option<String>,
     local_port: Option<u16>,
+    window: Option<WindowTarget>,
+    window_fallback: bool,
     pub package_name: Option<String>,
     pub display_id: OnceLock<u32>,
 }
@@ -98,18 +143,23 @@ impl Binding {
         root: PathBuf,
         index: u32,
         purpose: ConnectionPurpose,
+        window_fallback: bool,
     ) -> Result<Self, String> {
         let vm = instances(&root)?
             .into_iter()
             .find(|i| i.index == index)
             .ok_or("MuMu 实例不存在，请重新选择")?;
-        let binding = Self::for_instance(&root, &vm)?;
+        let binding = Self::for_instance(&root, &vm, window_fallback)?;
         if !matches!(purpose, ConnectionPurpose::Capture) && binding.package_name.is_none() {
-            return Err("请先在所选 MuMu 实例中启动 FGO".into());
+            return Err("请先在所选 MuMu 实例中启动 FGO。如果已启动，请将游戏合回主窗口并切到游戏标签后重试".into());
         }
         Ok(binding)
     }
-    pub(super) fn for_instance(root: &Path, vm: &Instance) -> Result<Self, String> {
+    pub(super) fn for_instance(
+        root: &Path,
+        vm: &Instance,
+        window_fallback: bool,
+    ) -> Result<Self, String> {
         if !vm.running {
             return Err("MuMu 实例未启动".into());
         }
@@ -118,25 +168,31 @@ impl Binding {
             vm_index: vm.index,
             version: vm.version.clone(),
             local_port: vm.local_port,
+            window: if window_fallback { vm.window } else { None },
+            window_fallback,
             package_name: game(root, vm.index)?,
             display_id: OnceLock::new(),
         })
     }
-    pub(super) fn bound_to(&self, root: &Path, index: u32) -> bool {
-        self.root == root && self.vm_index == index
+    pub(super) fn bound_to(&self, root: &Path, index: u32, window_fallback: bool) -> bool {
+        self.root == root && self.vm_index == index && self.window_fallback == window_fallback
     }
     pub(crate) fn same_target(&self, other: &Self) -> bool {
-        self.root == other.root
-            && self.vm_index == other.vm_index
+        self.bound_to(&other.root, other.vm_index, other.window_fallback)
             && self.package_name == other.package_name
             && self.version == other.version
+            && self.window == other.window
     }
     pub(crate) fn params(&self) -> Value {
-        json!({"source":"mumu","installPath":self.root,"vmIndex":self.vm_index,"androidVersion":self.version,"packageName":self.package_name})
+        json!({
+            "source": "mumu", "installPath": self.root, "vmIndex": self.vm_index,
+            "androidVersion": self.version, "packageName": self.package_name,
+            "windowFallback": self.window_fallback, "window": self.window,
+        })
     }
 
     pub(super) fn png(&self, app: &crate::ProfileApp) -> Result<Vec<u8>, String> {
-        let data = preview_client(app)?.mumu_snapshot(self)?;
+        let data = preview_client(app)?.mumu_snapshot(self, false)?;
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(data)
             .map_err(|e| e.to_string())?;
@@ -223,8 +279,42 @@ mod tests {
             package_name: Some("game".into()),
             version: None,
             local_port: None,
+            window: None,
+            window_fallback: false,
             display_id: OnceLock::new(),
         }
+    }
+
+    #[test]
+    fn native_window_is_optional_and_scoped_to_the_selected_instance() {
+        let rows = parse_instances(json!({
+            "1":{"index":1,"is_process_started":true,"pid":99,"main_wnd":"bad-handle","render_wnd":"1"},
+            "2":{"index":2,"is_process_started":true,"pid":42,"main_wnd":"0005046A","render_wnd":"00001000"},
+            "3":{"index":3,"is_process_started":true,"pid":42,"main_wnd":"0x12","render_wnd":0}
+        })).unwrap();
+        assert_eq!(rows[0].window, None);
+        assert_eq!(rows[2].window, None);
+        let mut binding = game_binding();
+        binding.window = rows[1].window;
+        binding.window_fallback = true;
+        let mut client = SidecarClient::scripted([
+            json!({"ok":true,"pngB64":"image"}),
+            json!({"ok":true,"width":1920,"height":1080,"displayId":7,
+            "control":{"version":1,"streamId":"native-1","source":"mumu"}}),
+        ]);
+        assert_eq!(client.mumu_snapshot(&binding, true).unwrap(), "image");
+        client.start_mumu(&binding).unwrap();
+        assert_eq!(client.scripted_requests()[0]["listPreview"], true);
+        assert!(client.scripted_requests()[1].get("listPreview").is_none());
+        for request in client.scripted_requests() {
+            assert_eq!(request["windowFallback"], true);
+            assert_eq!(
+                request["window"],
+                json!({"pid":42,"main":0x5046a,"render":0x1000})
+            );
+        }
+        binding.window.as_mut().unwrap().pid += 1;
+        assert!(!client.matches_native(&binding));
     }
 
     #[test]
@@ -240,6 +330,12 @@ mod tests {
         let request = &client.scripted_requests()[0];
         assert_eq!(request["cmd"], "start_mumu_stream");
         assert_eq!(request["vmIndex"], 2);
+        assert_eq!(request["windowFallback"], false);
+        assert!(request["window"].is_null());
+        let mut enabled = game_binding();
+        enabled.window_fallback = true;
+        assert!(!client.matches_native(&enabled));
+        assert!(!binding.bound_to(&enabled.root, enabled.vm_index, true));
         for key in ["jarPath", "adbPath", "serial"] {
             assert!(request.get(key).is_none());
         }
