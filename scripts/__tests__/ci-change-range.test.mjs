@@ -9,6 +9,20 @@ const workflow = fs.readFileSync(new URL("../../.github/workflows/changes.yml", 
 const step = workflow.split("        id: range\n")[1]?.split("\n      - ")[0];
 const command = step?.split("        run: |\n")[1];
 
+test("Storybook paths select frontend checks and are excluded from unknown paths", () => {
+  function globs(filter) {
+    const rules = workflow.split(`            ${filter}:\n`)[1].split(/\n {0,12}\S/)[0];
+    return Array.from(rules.matchAll(/- '([^']+)'/g), match => match[1]);
+  }
+  const frontend = globs("frontend").filter(rule => !rule.startsWith("!"));
+  const excluded = globs("unknown").filter(rule => rule.startsWith("!")).map(rule => rule.slice(1));
+  for (const file of [".storybook/main.ts", ".storybook/snapshots/darwin/example.png",
+    "stories/Example.stories.tsx", "stories/components/Example.stories.tsx"]) {
+    assert.ok(frontend.some(pattern => path.posix.matchesGlob(file, pattern)), `frontend should include ${file}`);
+    assert.ok(excluded.some(pattern => path.posix.matchesGlob(file, pattern)), `unknown should exclude ${file}`);
+  }
+});
+
 function gitFixture(t) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "mash-ci-range-"));
   t.after(() => fs.rmSync(cwd, { force: true, recursive: true }));
