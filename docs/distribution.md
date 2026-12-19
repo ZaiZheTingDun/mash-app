@@ -2,8 +2,6 @@
 
 CV 识别代码随 App 内置；只有 Python 解释器、原生依赖和 OCR 模型组成的 runtime 独立下载。开发环境见[贡献指南](../CONTRIBUTING.md)，资源包发布见[资源更新流程](asset-bundle-update.md)。
 
-CV 运行时与素材共用下载和校验流程。运行时清单无需提供大小，在线下载及本地导入均按当前平台的 SHA-256 校验后再解压。下载响应未提供总量时，界面显示已下载量及可用的速度，不额外向下载源查询大小。
-
 ## 版本与打包
 
 - App 使用 `versions.toml` 的 `[app].version`，与 Tauri、Cargo 和 `vX.Y.Z` tag 一致。
