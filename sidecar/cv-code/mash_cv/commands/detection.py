@@ -1,4 +1,3 @@
-import base64
 from functools import partial
 
 import cv2
@@ -151,12 +150,18 @@ def probe_skill_use_dialog(session: CvSession, cmd: dict) -> dict:
         if master:
             return {"error": err}
         return {"found": False, "score": 0.0, "meanLuma": 0.0, "error": err}
+    dialog = _probe_skill_use_dialog(
+        session.store,
+        img,
+        cmd["templateKey"],
+        cmd.get("dialogRegion", DEFAULT_REGION),
+        float(cmd.get("dialogThreshold", 0.8)),
+        cmd.get("confirmRegion", DEFAULT_REGION),
+    )
     if not master:
-        return _skill_dialog(session, img, cmd)
+        return dialog
 
-    result = {"masterPanel": _master_panel_open(img)}
-    if metadata and metadata.get("streamId") and metadata.get("frameId") is not None:
-        result.update(streamId=metadata["streamId"], frameId=metadata["frameId"])
+    result = {"masterPanel": _master_panel_open(img), "dialog": dialog}
     for key, name in (
         ("menu", "battle_action_menu"),
         ("attack", "attack_button"),
@@ -167,28 +172,16 @@ def probe_skill_use_dialog(session: CvSession, cmd: dict) -> dict:
             match = _find_element_by_name(session.ocr_service, session.settings, session.store, img, "Battle", name)
             result[key] = None if match.get("error") else match["found"]
         except TemplateLoadError:
-            # Unknown visibility must not authorize another tap.
+            # Only the extra controls are optional.
             result[key] = None
-    try:
-        result["dialog"] = _skill_dialog(session, img, cmd)
-    except TemplateLoadError:
-        result["dialog"] = None
-    if cmd.get("capture"):
-        ok, jpeg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
-        if ok:
-            result["jpegB64"] = base64.b64encode(jpeg).decode("ascii")
+    if metadata and metadata.get("streamId") and metadata.get("frameId") is not None:
+        result.update(streamId=metadata["streamId"], frameId=metadata["frameId"])
+        if result["masterPanel"] is not None:
+            # A newer frame can invalidate the panel, never supply controls for this snapshot.
+            newer, _ = stream.wait_for_new_snapshot(metadata["frameId"], 0)
+            if newer is not None and _master_panel_open(newer) != result["masterPanel"]:
+                result["masterPanel"] = None
     return result
-
-
-def _skill_dialog(session: CvSession, img: np.ndarray, cmd: dict) -> dict:
-    return _probe_skill_use_dialog(
-        session.store,
-        img,
-        cmd["templateKey"],
-        cmd.get("dialogRegion", DEFAULT_REGION),
-        float(cmd.get("dialogThreshold", 0.8)),
-        cmd.get("confirmRegion", DEFAULT_REGION),
-    )
 
 
 def ocr_region(session: CvSession, cmd: dict) -> dict:

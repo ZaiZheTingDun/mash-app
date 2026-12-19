@@ -1,4 +1,3 @@
-import base64
 from unittest.mock import Mock
 
 import cv2
@@ -119,25 +118,40 @@ def test_master_panel_uses_all_three_button_frames(width, filename, opened):
         assert cv_probes._master_panel_open(image) is None
 
 
-def test_master_skill_uses_one_snapshot_for_controls_and_capture(cv_session):
+@pytest.mark.parametrize("new_frame,expected_panel", [
+    (None, True),
+    ("equipment.png", True),
+    ("select.png", None),
+])
+def test_master_skill_rechecks_only_panel_on_a_newer_frame(cv_session, new_frame, expected_panel):
     shared = SERVERS / "shared"
     cv_session.store.load_templates(str(shared / "templates"), key_prefix="shared")
+    cv_session.store.load_templates(str(SERVERS / "cn/templates"), append=True)
     cv_session.settings.load_config(str(shared / "cv.json"))
-    img = cv2.imread(str(SCREENSHOTS / "battle/actions/equipment.png"))
+    actions = SCREENSHOTS / "battle/actions"
+    img = cv2.imread(str(actions / "equipment.png"))
     stream = cv_session.frames.stream = Mock()
     stream.get_latest_snapshot.return_value = img, {"streamId": "s", "frameId": 73}
-    # With no localized dialog template its state must stay unknown.
-    cmd = {"masterSkill": True, "templateKey": "battle/dialog_skill_use", "capture": True}
+    stream.wait_for_new_snapshot.return_value = (
+        (cv2.imread(str(actions / new_frame)), {"streamId": "s", "frameId": 74})
+        if new_frame else (None, None)
+    )
+    cmd = {
+        "masterSkill": True, "templateKey": "battle/dialog_skill_use",
+        "dialogRegion": {"x": .421, "y": .211, "w": .135, "h": .08},
+    }
     result = probe_skill_use_dialog(cv_session, cmd)
     stream.get_latest_snapshot.assert_called_once_with()
+    stream.wait_for_new_snapshot.assert_called_once_with(73, 0)
     stream.wait_for_frame.assert_not_called()
-    assert base64.b64decode(result.pop("jpegB64")).startswith(b"\xff\xd8")
+    assert result.pop("dialog")["found"] is False
     assert result == {
-        "streamId": "s", "frameId": 73, "masterPanel": True, "menu": True, "attack": True,
-        "target": False, "orderChange": False, "dialog": None,
+        "streamId": "s", "frameId": 73, "masterPanel": expected_panel, "menu": True, "attack": True,
+        "target": False, "orderChange": False,
     }
     stream.get_latest_snapshot.return_value = img, {"source": "image"}
-    unmarked = probe_skill_use_dialog(cv_session, {**cmd, "capture": False})
-    assert unmarked["masterPanel"] and not {"streamId", "frameId", "jpegB64"}.intersection(unmarked)
+    unmarked = probe_skill_use_dialog(cv_session, cmd)
+    assert unmarked["masterPanel"] and not {"streamId", "frameId"}.intersection(unmarked)
     stream.get_latest_snapshot.return_value = None, None
     assert probe_skill_use_dialog(cv_session, cmd) == {"error": "no frame available"}
+    stream.wait_for_new_snapshot.assert_called_once_with(73, 0)

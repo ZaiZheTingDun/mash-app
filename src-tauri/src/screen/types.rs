@@ -244,7 +244,6 @@ pub(crate) struct MasterSkillFrame {
     pub target: Option<bool>,
     pub order_change: Option<bool>,
     pub dialog: Option<SkillUseDialogProbe>,
-    pub jpeg_b64: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

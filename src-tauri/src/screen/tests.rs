@@ -15,7 +15,6 @@ fn master_skill_frame_preserves_missing_controls_and_frame_identity() {
     assert_eq!((frame.menu, frame.attack), (Some(true), Some(true)));
     assert_eq!((frame.target, frame.order_change), (Some(false), None));
     assert!(!frame.dialog.unwrap().found);
-    assert!(frame.jpeg_b64.is_none());
     let missing: MasterSkillFrame = serde_json::from_str("{}").unwrap();
     assert_eq!(
         (missing.master_panel, missing.menu, missing.frame_id),

@@ -378,7 +378,6 @@ impl SidecarClient {
         dialog_region: NormRect,
         dialog_threshold: f64,
         confirm_region: NormRect,
-        capture: bool,
     ) -> Result<MasterSkillFrame, CvError> {
         let req = request(
             SidecarCommand::ProbeSkillUseDialog,
@@ -388,7 +387,6 @@ impl SidecarClient {
                 "dialogRegion": dialog_region,
                 "dialogThreshold": dialog_threshold,
                 "confirmRegion": confirm_region,
-                "capture": capture,
             }),
         )?;
         let resp = self.send_recv(&req)?;

@@ -73,6 +73,22 @@ def test_frame_errors_preserve_request_and_command_specific_results():
     assert support["cvFingerprint"] == hashlib.sha256(entry.read_bytes()).hexdigest()[:12]
 
 
+def test_master_skill_reports_the_same_missing_dialog_template_as_the_standard_probe():
+    dialog = {
+        "cmd": "probe_skill_use_dialog", "templateKey": "battle/dialog_skill_use",
+        "imagePath": str(SCREENSHOTS / "battle/actions/equipment.png"),
+    }
+    _, _, original, master = exchange(
+        {"cmd": "load_config", "path": str(SERVERS / "shared/cv.json")},
+        {"cmd": "load_templates", "dir": str(SERVERS / "shared/templates"), "keyPrefix": "shared"},
+        dialog,
+        {**dialog, "masterSkill": True, "id": 12},
+    )
+    assert master == {**original, "id": 12}
+    assert master["errorCode"] == "template_load_failed"
+    assert master["templateKey"] == dialog["templateKey"]
+
+
 def test_master_skill_extends_the_dialog_probe_only_on_request():
     actions = SCREENSHOTS / "battle/actions"
     dialog = {
@@ -97,7 +113,7 @@ def test_master_skill_extends_the_dialog_probe_only_on_request():
     assert missing["target"] is None and missing["dialog"]["found"]
     assert original["found"] and "masterPanel" not in original
     assert checked["id"] == 13 and checked["dialog"] == original
-    assert not {"jpegB64", "streamId", "frameId"}.intersection(checked)
+    assert not {"streamId", "frameId"}.intersection(checked)
     assert target["target"] and not target["orderChange"]
     assert swap["orderChange"] and not swap["target"]
 
