@@ -34,8 +34,17 @@ impl SupportSearch {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+enum RoundSettlement {
+    #[default]
+    AwaitingResult,
+    Pending,
+    Counted,
+}
+
 #[derive(Default)]
 pub(super) struct Settlement {
+    round: RoundSettlement,
     pub(super) bond_handled: bool,
     pub(super) loot_handled: bool,
     pub(super) friend_request: FriendRequestProgress,
@@ -43,11 +52,38 @@ pub(super) struct Settlement {
 }
 
 impl Settlement {
-    pub(super) fn observe(&mut self, screen: Screen) {
+    /// Returns the new total only when this observation completes a regular quest round.
+    pub(super) fn observe(
+        &mut self,
+        screen: Screen,
+        config: &RunConfig,
+        run: &BattleRunHandle,
+    ) -> Option<u32> {
         self.continue_handled &= screen == Screen::BattleResultContinue;
         self.loot_handled &= screen == Screen::BattleResultLoot;
         self.friend_request.observe_screen(screen);
         self.bond_handled &= screen == Screen::BattleResultBond;
+
+        // These workflows confirm completion at their own quest boundaries.
+        if config.rank_up_quest.is_some() || config.interlude.is_some() {
+            return None;
+        }
+
+        // A transient Unknown can allow another button tap. The same result
+        // stays counted until the next fight, including through AP recovery.
+        use RoundSettlement::*;
+        match (self.round, screen) {
+            (Counted, Screen::Battle | Screen::Attack) => self.round = AwaitingResult,
+            (Counted, _) => {}
+            (_, Screen::BattleResultContinue)
+            | (Pending, Screen::SupportSelect | Screen::TeamConfirm) => {
+                self.round = Counted;
+                return Some(run.count_settled_round());
+            }
+            (_, screen) if is_battle_result_screen(screen) => self.round = Pending,
+            _ => {}
+        }
+        None
     }
 }
 
@@ -106,6 +142,40 @@ impl RunStatistics {
 mod tests {
     use super::*;
 
+    fn two_round_config() -> RunConfig {
+        let mut config: RunConfig =
+            serde_json::from_value(crate::runner::tests::minimal_run_config_json()).unwrap();
+        config.max_mission_runs = Some(2);
+        config
+    }
+
+    #[test]
+    fn repeat_page_reentry_allows_another_tap_but_counts_only_once() {
+        let config = two_round_config();
+        let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, Some(2));
+        let mut settlement = Settlement::default();
+        let repeat = Screen::BattleResultContinue;
+
+        // Starting on the repeat page also counts the round.
+        assert_eq!(settlement.observe(repeat, &config, &run), Some(1));
+        settlement.continue_handled = true;
+        assert_eq!(settlement.observe(repeat, &config, &run), None);
+        assert!(settlement.continue_handled);
+        for screen in [
+            Screen::Unknown,
+            repeat,
+            Screen::BattleResultLoot,
+            Screen::SupportSelect,
+            Screen::TeamConfirm,
+        ] {
+            assert_eq!(settlement.observe(screen, &config, &run), None);
+            assert!(!settlement.continue_handled);
+        }
+        assert_eq!(run.completed_runs(), 1);
+        assert_eq!(settlement.observe(Screen::Attack, &config, &run), None);
+        assert_eq!(settlement.observe(repeat, &config, &run), Some(2));
+    }
+
     #[test]
     fn refresh_or_selection_discards_row_evidence_but_keeps_extra_filter() {
         let mut search = SupportSearch {
@@ -136,25 +206,30 @@ mod tests {
         let recorder = BattleRunRecorder::start_at(path.clone(), Some(2), id, || {}).unwrap();
         recorder.mark_running();
         let statistics = RunStatistics::new(Some(recorder));
-        let run = BattleRunHandle::new(id, RunnerState::Running, Some(2));
+        let config = two_round_config();
+        let run = BattleRunHandle::new(id, RunnerState::Running, config.max_mission_runs);
         let mut settlement = Settlement::default();
         run.record_recovery(ApRecoveryItem::Gold);
+        let observe =
+            |settlement: &mut Settlement, screen| settlement.observe(screen, &config, &run);
         for round in 1..=2 {
-            settlement.observe(Screen::BattleResultBond);
+            assert_eq!(observe(&mut settlement, Screen::BattleResultBond), None);
             assert!(!settlement.bond_handled);
             settlement.bond_handled = true;
-            settlement.observe(Screen::BattleResultBond);
+            assert_eq!(observe(&mut settlement, Screen::BattleResultBond), None);
             assert!(settlement.bond_handled);
-            settlement.observe(Screen::BattleResultLoot);
+            assert_eq!(observe(&mut settlement, Screen::BattleResultLoot), None);
             assert!(!settlement.loot_handled);
             settlement.loot_handled = true;
-            settlement.observe(Screen::BattleResultLoot);
+            assert_eq!(observe(&mut settlement, Screen::BattleResultLoot), None);
             assert!(settlement.loot_handled);
-            settlement.observe(Screen::BattleResultContinue);
+            assert_eq!(
+                observe(&mut settlement, Screen::BattleResultContinue),
+                Some(round)
+            );
             assert!(!settlement.continue_handled);
             settlement.continue_handled = true;
-            assert_eq!(run.count_settled_round(), round);
-            settlement.observe(Screen::BattleResultContinue);
+            assert_eq!(observe(&mut settlement, Screen::BattleResultContinue), None);
             assert!(settlement.continue_handled);
             let event = run.progress_snapshot();
             statistics.checkpoint(&event);
@@ -162,12 +237,33 @@ mod tests {
             assert_eq!(event.ap_recovery_usage.gold, 1);
             assert_eq!(event.completed_runs, round);
             assert_eq!(event.max_runs, Some(2));
-            run.advance_after_settlement(true, |repeat| {
-                assert_eq!(repeat, round == 1);
-                true
-            });
+            let mut tapped = None;
+            let next = run.next_battle_after_settlement(
+                Screen::BattleResultContinue,
+                config.repeat_mission,
+                |repeat| {
+                    tapped = Some(repeat);
+                    true
+                },
+            );
+            assert_eq!(tapped, Some(round == 1));
+            assert_eq!(next.is_some(), round == 1);
+            if round == 1 {
+                for screen in [
+                    Screen::APRecovery,
+                    Screen::SupportSelect,
+                    Screen::SupportSelect,
+                    Screen::TeamConfirm,
+                    Screen::TeamConfirm,
+                    Screen::Battle,
+                ] {
+                    assert_eq!(observe(&mut settlement, screen), None);
+                    assert_eq!(run.progress_snapshot().completed_runs, 1);
+                }
+            }
         }
         assert_eq!(run.completed_runs(), 2);
+        assert_eq!(*run.state.lock().unwrap(), RunnerState::Finished);
         let saved = rusqlite::Connection::open(path)
             .unwrap()
             .query_row(

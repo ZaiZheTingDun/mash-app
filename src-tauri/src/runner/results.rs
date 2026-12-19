@@ -84,21 +84,39 @@ impl BattleRunHandle {
         progress.completed_runs
     }
 
-    /// Check for a stop after publishing progress, then commit it only on a successful exit tap.
+    /// Check for a stop after publishing progress. Only advance or finish
+    /// after a successful exit, returning true when another round can start.
     pub(crate) fn advance_after_settlement(
         &self,
         repeat: bool,
         advance: impl FnOnce(bool) -> bool,
-    ) {
+    ) -> bool {
         let progress = self.progress.lock().unwrap().clone();
         let should_repeat = progress
             .max_runs
             .map_or(repeat, |max| progress.completed_runs < max);
         let stop_requested = self.stop_after_current.load(Ordering::Relaxed);
         let continue_quest = !stop_requested && should_repeat;
-        if advance(continue_quest) && !continue_quest {
+        if !advance(continue_quest) {
+            return false;
+        }
+        if !continue_quest {
             self.finish_after_settlement(stop_requested);
         }
+        continue_quest
+    }
+
+    /// A player who returned to setup manually has already left the results UI.
+    pub(super) fn next_battle_after_settlement(
+        &self,
+        screen: Screen,
+        repeat: bool,
+        tap_result_button: impl FnOnce(bool) -> bool,
+    ) -> Option<BattleState> {
+        self.advance_after_settlement(repeat, |continue_quest| {
+            screen != Screen::BattleResultContinue || tap_result_button(continue_quest)
+        })
+        .then(BattleState::new)
     }
 }
 
@@ -502,16 +520,7 @@ impl Runner {
         Ok(path)
     }
 
-    /// Final continue page. Branches on `RunConfig::repeat_mission`:
-    ///
-    /// * `true` — tap "Next" so FGO re-queues the same quest. Per-run
-    ///   bookkeeping (team-change flag, battle turn counters, placed-
-    ///   servant set) is reset so the next loop reuses pre-battle handlers
-    ///   from a clean slate. The pinned support metadata is intentionally
-    ///   kept since the same servant is still desired.
-    /// * `false` — tap "Close" and transition to `Finished`. The main
-    ///   loop's post-handler check exits cleanly so the user sees the
-    ///   "已完成" toast.
+    /// Handle the final result buttons independently of round accounting.
     pub(crate) fn handle_battle_result_continue(&mut self) -> AutomationResult<()> {
         if self.interlude.is_some() {
             let screen = "BattleResultContinue";
@@ -550,27 +559,34 @@ impl Runner {
             return Ok(());
         }
 
+        if self.advance_regular_quest(Screen::BattleResultContinue) {
+            thread::sleep(ACTION_DELAY);
+        }
+        Ok(())
+    }
+
+    /// Returns true if the next quest can proceed with fresh battle and team state.
+    pub(super) fn advance_regular_quest(&mut self, screen: Screen) -> bool {
         let run = self.run.clone();
-        let completed = run.count_settled_round();
-        self.emit_run_progress();
-        run.advance_after_settlement(self.config.repeat_mission, |continue_quest| {
-            if !continue_quest {
+        let next = run.next_battle_after_settlement(screen, self.config.repeat_mission, |repeat| {
+            if repeat {
+                self.emit("BattleResultContinue", "继续重复任务");
+                self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_REPEAT)
+            } else {
                 self.emit(
                     "BattleResultContinue",
-                    &format!("结束任务（已完成 {completed} 轮）"),
+                    &format!("结束任务（已完成 {} 轮）", run.completed_runs()),
                 );
-                return self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_STOP);
+                self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_STOP)
             }
-            self.emit("BattleResultContinue", "继续重复任务");
-            if !self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_REPEAT) {
-                return false;
-            }
-            self.team_changed = false;
-            self.servants_placed.clear();
-            self.battle = BattleState::new();
-            thread::sleep(ACTION_DELAY);
-            true
         });
-        Ok(())
+        let Some(next) = next else {
+            return false;
+        };
+        self.team_changed = false;
+        self.servants_placed.clear();
+        self.last_attack_plan = None;
+        self.battle = next;
+        true
     }
 }

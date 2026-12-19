@@ -347,14 +347,11 @@ pub struct RunConfig {
     pub servant_selections: Vec<ServantSlotConfig>,
     /// Max scrolls before refreshing the support list.
     pub max_support_scrolls: u32,
-    /// Drives the BattleResultContinue branch: when `true`, the runner
-    /// taps "Next" on the continue page so FGO re-queues the same quest;
-    /// when `false`, it taps "Close" and the run finishes.
+    /// Repeat indefinitely when true and no round limit is configured.
     #[serde(default)]
     pub repeat_mission: bool,
-    /// Optional run cap measured in completed quest rounds. When set, it
-    /// takes precedence over `repeat_mission`: the runner keeps repeating
-    /// until this many final continue pages have been reached, then stops.
+    /// Stop after this many completed quest rounds. Takes precedence over
+    /// `repeat_mission` regardless of how each round's settlement ends.
     #[serde(default)]
     pub max_mission_runs: Option<u32>,
     /// Apple/AP recovery items allowed when the repeat tap opens the
