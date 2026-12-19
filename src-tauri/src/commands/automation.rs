@@ -42,9 +42,9 @@ use crate::models::ProjectRecognitionSettings;
 
 use crate::runner::{
     build_team_check_targets, grand_strategy, AutomationEvent, BattlePlan, BattleResources,
-    BattleRunHandle, InterludeWorkflowConfig, LogLevel, RankUpQuestStartRequest,
-    RankUpQuestWorkflowConfig, RunConfig, Runner, RunnerHandle, RunnerLifecycleEvent, RunnerState,
-    TeamVerificationDecision, TeamVerificationReport,
+    BattleRunHandle, LogLevel, RankUpQuestStartRequest, RankUpQuestWorkflowConfig, RunConfig,
+    Runner, RunnerHandle, RunnerLifecycleEvent, RunnerState, TeamCheckPlan,
+    TeamVerificationControl, TeamVerificationDecision, TeamVerificationReport,
 };
 use crate::screen;
 use crate::server::Server;
@@ -192,28 +192,9 @@ pub(crate) fn start_rank_up_quest_automation(
     )
 }
 
-#[tauri::command]
-pub(crate) fn start_interlude_automation(
-    app: crate::ProfileApp,
-    project_id: String,
-    overrides: RunSettingsPatch,
-    workflow: RankUpQuestStartRequest,
-    capture_state: crate::ProfileState<super::interlude::InterludeCaptureState>,
-) -> Result<(), String> {
-    let server = *app.state::<Mutex<Server>>().lock().unwrap();
-    let workflow = super::interlude::resolve_interlude_workflow(workflow, &capture_state, server)?;
-    start_desktop_battle(
-        &app,
-        project_id,
-        overrides,
-        DesktopWorkflow::Interlude(workflow),
-    )
-}
-
 pub(crate) enum DesktopWorkflow {
     Battle,
     RankUpQuest(RankUpQuestWorkflowConfig),
-    Interlude(InterludeWorkflowConfig),
 }
 
 pub(crate) enum BattleStart {
@@ -221,6 +202,10 @@ pub(crate) enum BattleStart {
         project_id: String,
         overrides: RunSettingsPatch,
         workflow: DesktopWorkflow,
+    },
+    Interlude {
+        config: RunConfig,
+        project: crate::models::Project,
     },
     Mcp {
         project_id: String,
@@ -255,7 +240,7 @@ fn prepare_battle_start(
     start: BattleStart,
     account_settings: RecognitionSettings,
 ) -> Result<(RunConfig, ConfigExportEntry), String> {
-    let (snapshot, workflow) = match start {
+    let (mut config, snapshot, workflow) = match start {
         BattleStart::Desktop {
             project_id,
             overrides,
@@ -265,17 +250,30 @@ fn prepare_battle_start(
             // This run sees the launch-time inputs even if their writes have
             // not completed. Never write these overrides back to the store.
             overrides.apply_to(&mut snapshot.project);
-            (snapshot, workflow)
+            let mut config = RunConfig::from_project(&snapshot.project);
+            if snapshot.project.advanced_mode {
+                validate_grand_lineup(&mut config)?;
+            }
+            (config, snapshot, workflow)
         }
-        BattleStart::Mcp { project_id } => (
-            read_config_snapshot_from_root(root, &project_id)?,
+        BattleStart::Mcp { project_id } => {
+            let snapshot = read_config_snapshot_from_root(root, &project_id)?;
+            let mut config = RunConfig::from_project(&snapshot.project);
+            if snapshot.project.advanced_mode {
+                validate_grand_lineup(&mut config)?;
+            }
+            (config, snapshot, DesktopWorkflow::Battle)
+        }
+        BattleStart::Interlude { config, project } => (
+            config,
+            ConfigExportEntry {
+                project,
+                battle_scenes: Vec::new(),
+                advanced_battle_scenes: Vec::new(),
+            },
             DesktopWorkflow::Battle,
         ),
     };
-    let mut config = RunConfig::from_project(&snapshot.project);
-    if snapshot.project.advanced_mode {
-        validate_grand_lineup(&mut config)?;
-    }
     if !matches!(workflow, DesktopWorkflow::Battle) {
         config.repeat_mission = false;
         config.max_mission_runs = None;
@@ -283,7 +281,6 @@ fn prepare_battle_start(
     match workflow {
         DesktopWorkflow::Battle => {}
         DesktopWorkflow::RankUpQuest(rank) => config.rank_up_quest = Some(rank),
-        DesktopWorkflow::Interlude(interlude) => config.interlude = Some(interlude),
     }
     let project = &snapshot.project;
     let recognition_settings =
@@ -308,6 +305,20 @@ fn prepare_battle_start(
     config.unknown_screen_timeout_count = recognition_settings.unknown_screen_timeout_count;
     config.ap_recovery_confirm_wait_ms = recognition_settings.ap_recovery_confirm_wait_ms;
     config.auto_friend_request = recognition_settings.auto_friend_request;
+    if config.interlude_quest.is_some() {
+        // The interlude flow always uses auto-battle takeover, ignores
+        // settlement stop conditions, and never reads a team layout.
+        config.auto_battle_takeover = true;
+        config.stop_on_five_star_ce_drop = false;
+        config.stop_on_bond_level_up = false;
+        config.stop_on_bond_max_level = false;
+        config.party_order = None;
+        config.servant_selections.clear();
+        config.mystic_code_id = None;
+        config.support_class_filter_mode = crate::SupportClassFilterMode::CorrespondingClass;
+        config.enable_extra_class_filter = false;
+        config.skip_team_verification = true;
+    }
     Ok((config, snapshot))
 }
 
@@ -353,23 +364,43 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
 
     let assets_dir = resolve_servant_assets_dir(app);
     let ce_assets_dir = resolve_ce_assets_dir(app);
-    let team_check_targets = build_team_check_targets(
-        &project,
-        assets_dir.as_deref(),
-        ce_assets_dir.as_deref(),
-        server,
-    )?;
-    let mystic_code_name = config.mystic_code_id.and_then(|id| {
+    let team_check_targets = if config.interlude_quest.is_some() {
+        // The interlude flow never reads a team layout, so it skips the
+        // normal team verification targets entirely.
+        TeamCheckPlan::empty()
+    } else {
+        build_team_check_targets(
+            &project,
+            assets_dir.as_deref(),
+            ce_assets_dir.as_deref(),
+            server,
+        )?
+    };
+    let mystic_code = config.mystic_code_id.and_then(|id| {
         crate::commands::catalog::get_mystic_codes(app.clone())
             .ok()?
             .into_iter()
             .find(|code| code.id == id)
-            .map(|code| code.name)
     });
+    let mystic_code_name = mystic_code.as_ref().map(|code| code.name.clone());
+    config.mystic_code_skill_icons = mystic_code
+        .as_ref()
+        .map(|code| {
+            code.skills
+                .iter()
+                .map(|skill| skill.icon_key.clone().unwrap_or_default())
+                .collect()
+        })
+        .unwrap_or_default();
+    let auto_battle = crate::commands::auto_battle::resolve_auto_battle_strategy(
+        app,
+        config.auto_battle_takeover,
+        config.auto_battle_profile_id.as_deref(),
+    )?;
     let task_name = battle_notification::task_name(
         &project.name,
         config.rank_up_quest.as_ref(),
-        config.interlude,
+        config.interlude_quest.as_ref(),
     );
     let run_id = uuid::Uuid::new_v4();
     let run = Arc::new(BattleRunHandle::new(
@@ -377,6 +408,9 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         RunnerState::Starting,
         config.max_mission_runs,
     ));
+    if config.skip_team_verification {
+        *run.team_verification.lock().unwrap() = TeamVerificationControl::skipped();
+    }
     let app = app.clone();
     let run_recorder = match BattleRunRecorder::start(&app, config.max_mission_runs, run_id) {
         Ok(recorder) => Some(recorder),
@@ -446,6 +480,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             advanced_mode,
             advanced_scenes,
             server,
+            auto_battle,
             #[cfg(dev)]
             run_id,
         };
@@ -543,11 +578,13 @@ mod craft_essence;
 mod enhancement;
 mod friend_point;
 mod lottery_draw;
+mod servant_enhancement;
 mod startup;
 pub(crate) use craft_essence::*;
 pub(crate) use enhancement::*;
 pub(crate) use friend_point::*;
 pub(crate) use lottery_draw::*;
+pub(crate) use servant_enhancement::*;
 pub(crate) use startup::AutomationSession;
 use startup::{prepare_automation_session, StartupFeedback};
 

@@ -5,6 +5,7 @@ use crate::automation_error::{AutomationResult, AutomationResultExt};
 mod actions;
 mod ap_recovery;
 mod attack;
+mod auto_battle;
 #[cfg(dev)]
 mod battle_trace;
 mod config;
@@ -13,7 +14,7 @@ mod diagnostics;
 mod engine;
 mod fault_injection;
 mod grand;
-mod interlude;
+mod interlude_quest;
 mod party;
 mod prebattle;
 mod progress;
@@ -33,15 +34,16 @@ use config::GrandServantRuntimeConfig;
 pub use config::*;
 pub(crate) use coords::*;
 pub(crate) use grand::*;
-use interlude::InterludeRuntime;
+pub(crate) use interlude_quest::*;
 pub(crate) use party::*;
 use progress::{RunStatistics, Settlement, SupportSearch};
 pub(crate) use rank_up_quest::*;
 pub(crate) use results::*;
 pub(crate) use state::*;
 pub(crate) use support::*;
-use team_verification::TeamCheckPlan;
-pub(crate) use team_verification::{build_team_check_targets, GrandCeExpectation, TeamCheckTarget};
+pub(crate) use team_verification::{
+    build_team_check_targets, GrandCeExpectation, TeamCheckPlan, TeamCheckTarget,
+};
 pub use team_verification::{
     TeamCheckIssue, TeamVerificationControl, TeamVerificationDecision, TeamVerificationReport,
 };
@@ -56,13 +58,17 @@ use crate::screen::{
 use crate::touch::TouchBackend;
 #[cfg(test)]
 use crate::GrandCardRuleSlotConfig;
+#[cfg(test)]
+use crate::SkillSlotRef;
 use crate::{
     default_grand_chain_priority, load_servant_metadata_for_variant, servant_np_card, Action,
     AdvancedBattleScene, AdvancedCardStrategy, AdvancedCommandCardCondition, AdvancedOutputType,
-    AdvancedRule, AttackCard, AttackMemberPriorityItem, AttackMode, BattleScene, BattleTurn,
-    CriticalAttackStrategy, CriticalChainType, GrandCardRuleConfig, GrandCardStrategy,
-    GrandChainPriorityItem, GrandClass, GrandClassDefinition, GrandRoleDefinition,
-    GrandServantConfig, LancerGrandRole, ServantMetadata, Server,
+    AdvancedRule, AttackCard, AttackMemberPriorityItem, AttackMode, AutoBattleStrategy,
+    BattleScene, BattleTurn, CommandCardColor, CommandCardMode, CommandCardStrategy,
+    CriticalAttackStrategy, CriticalChainType, EnemyTargetMode, FailurePolicy, GrandCardRuleConfig,
+    GrandCardStrategy, GrandChainPriorityItem, GrandClass, GrandClassDefinition,
+    GrandRoleDefinition, GrandServantConfig, LancerGrandRole, NoblePhantasmUseMode,
+    ServantMetadata, Server, SkillOrder, SkillTargetMode, SkillUseMode,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -141,6 +147,9 @@ pub(crate) struct BattlePlan {
     pub(crate) advanced_mode: bool,
     pub(crate) advanced_scenes: Vec<AdvancedBattleScene>,
     pub(crate) server: Server,
+    /// Resolved auto-battle strategy snapshot. `None` means the project did
+    /// not enable takeover; `Some` drives the normal-mode fallback turns.
+    pub(crate) auto_battle: Option<AutoBattleStrategy>,
     #[cfg(dev)]
     pub(crate) run_id: uuid::Uuid,
 }
@@ -169,7 +178,7 @@ pub struct Runner {
     sidecar_cache: Arc<Mutex<Option<SidecarClient>>>,
     config: RunConfig,
     rank_up_quest: Option<RankUpQuestRuntime>,
-    interlude: Option<InterludeRuntime>,
+    interlude_quest: Option<InterludeQuestRuntime>,
     scenes: Vec<BattleScene>,
     advanced_mode: bool,
     advanced_scenes: Vec<AdvancedBattleScene>,
@@ -210,6 +219,12 @@ pub struct Runner {
     last_attack_plan: Option<AttackRetryPlan>,
     statistics: RunStatistics,
     settlement: Settlement,
+    /// Resolved auto-battle strategy snapshot. `None` means the project did
+    /// not enable takeover; `Some` drives the normal-mode fallback turns.
+    auto_battle: Option<AutoBattleStrategy>,
+    /// Per-skill cooldown-label OCR text from this turn, kept for diagnostics
+    /// when a supposedly-ready skill turns out to be on cooldown.
+    auto_skill_label_texts: [String; 9],
     /// Pluggable touch-injection backend (see `touch::TouchBackend`).
     /// Bound to the same device as the recognition stream.
     /// The runner just calls `tap` / `swipe` /
@@ -241,11 +256,15 @@ impl Runner {
             advanced_mode,
             advanced_scenes,
             server,
+            auto_battle,
             #[cfg(dev)]
             run_id,
         } = plan;
         let rank_up_quest = config.rank_up_quest.clone().map(RankUpQuestRuntime::new);
-        let interlude = config.interlude.map(InterludeRuntime::new);
+        let interlude_quest = config
+            .interlude_quest
+            .clone()
+            .map(InterludeQuestRuntime::new);
         Self {
             device,
             touch,
@@ -253,7 +272,7 @@ impl Runner {
             sidecar_cache,
             config,
             rank_up_quest,
-            interlude,
+            interlude_quest,
             scenes,
             advanced_mode,
             advanced_scenes,
@@ -278,6 +297,8 @@ impl Runner {
             last_attack_plan: None,
             statistics: RunStatistics::new(run_recorder),
             settlement: Settlement::default(),
+            auto_battle,
+            auto_skill_label_texts: std::array::from_fn(|_| String::new()),
         }
     }
 }

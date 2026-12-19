@@ -58,3 +58,29 @@ fn mystic_code_catalog_exposes_master_figure_and_face_paths() {
         Some(dir.join("master-face-male.png").to_str().unwrap())
     );
 }
+
+#[test]
+fn mystic_code_skill_exposes_the_icon_key_even_without_the_image() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("20");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("mystic-code.json"),
+        r#"{
+            "name": "Test",
+            "skills": [{
+                "id": 980006,
+                "name": "Order Change",
+                "icon": "https://static.atlasacademy.io/JP/SkillIcons/skill_00704.png",
+                "functions": [{ "funcTargetType": "ptselectOneSub" }]
+            }]
+        }"#,
+    )
+    .unwrap();
+
+    let codes = load_mystic_codes_from_dir(temp.path(), crate::Server::Jp);
+    let skill = &codes[0].skills[0];
+    assert_eq!(skill.icon_key.as_deref(), Some("skill_00704"));
+    assert_eq!(skill.icon_path, None);
+    assert_eq!(skill.targeting_mode, MysticCodeSkillMode::OrderChange);
+}

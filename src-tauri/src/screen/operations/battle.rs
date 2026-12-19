@@ -3,6 +3,17 @@
 use super::*;
 
 impl SidecarClient {
+    /// Locate ally portraits in the live skill-target dialog, left to right.
+    pub(crate) fn find_skill_targets(&mut self) -> Result<Vec<Point>, CvError> {
+        let req = request(SidecarCommand::FindSkillTargets, serde_json::json!({}))?;
+        let mut resp = self.send_recv(&req)?;
+        if let Some(error) = resp["error"].as_str() {
+            return Err(CvError::Other(error.to_string()));
+        }
+        serde_json::from_value(resp["targets"].take())
+            .map_err(|error| format!("invalid find_skill_targets response: {error}").into())
+    }
+
     /// Identify the suit and (optionally) servant occupying each fixed
     /// command-card slot on the attack screen.
     ///
@@ -10,6 +21,9 @@ impl SidecarClient {
     /// — pass ``None`` to use the defaults. ``assets_dir`` must contain
     /// ``{servant_id}/card_servant_*.png`` for identification to succeed;
     /// when missing or empty, only suit + slot position are returned.
+    /// ``include_critical_chance`` enables the per-card crit-percentage read,
+    /// which is the single most expensive sub-step after face identification;
+    /// only ask for it when the caller actually consumes crit chances.
     pub fn find_command_cards(
         &mut self,
         image_path: Option<&Path>,
@@ -252,6 +266,49 @@ impl SidecarClient {
     /// NMS, the chosen split + best gap, and a `failReason` enum). Used
     /// only by the `debug_read_battle_scene` Tauri command — the runner
     /// stays on the lean variant.
+    /// Detect which of the nine front-line skill buttons exist in the skill
+    /// bar by scanning each button's white top frame edge. Empty (locked)
+    /// slots show the battle background instead. Used by the CV debug tool
+    /// first; the battle runner can consume it once validated.
+    pub fn find_skill_slots(
+        &mut self,
+        image_path: Option<&Path>,
+        points: &[Point],
+        region: NormRect,
+        threshold: f64,
+        min_fraction: f64,
+    ) -> Result<serde_json::Value, CvError> {
+        let mut req = request(
+            SidecarCommand::FindSkillSlots,
+            serde_json::json!({
+                "points": points
+                    .iter()
+                    .map(|point| serde_json::json!({"x": point.x, "y": point.y}))
+                    .collect::<Vec<_>>(),
+                "region": {
+                    "x": region.x,
+                    "y": region.y,
+                    "w": region.w,
+                    "h": region.h,
+                },
+                "threshold": threshold,
+                "minFraction": min_fraction,
+            }),
+        )?;
+        Self::add_image_path(&mut req, image_path);
+        let resp = self.send_recv(&req)?;
+        if let Some(err) = resp.get("error").and_then(|value| value.as_str()) {
+            if resp
+                .get("slots")
+                .and_then(|value| value.as_array())
+                .is_none()
+            {
+                return Err(CvError::Other(err.to_string()));
+            }
+        }
+        Ok(resp)
+    }
+
     pub fn read_battle_scene_debug(
         &mut self,
         image_path: Option<&Path>,

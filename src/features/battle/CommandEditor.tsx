@@ -5,6 +5,7 @@ import { AdvancedCommandEditor } from "../advanced/AdvancedCommandEditor";
 import { CommandWorkspace, type CommandStep } from "./CommandWorkspace";
 import { useCommandDocument } from "./useCommandDocument";
 import { BattleSceneBlock } from "./BattleSceneBlock";
+import { AutoBattleTakeoverPanel } from "./AutoBattleTakeoverPanel";
 import { preparationSkillUsageBeforeTurn } from "./preparationSkillUsage";
 import {
   deriveTurnPartyMembers,
@@ -33,6 +34,9 @@ interface CommandEditorProps {
   grandClassDefinition?: GrandClassDefinition;
   grandCardStrategy?: GrandCardStrategy;
   turnAttackModesEnabled?: boolean;
+  autoBattleTakeover?: boolean;
+  autoBattleProfileId?: string | null;
+  onAutoBattleChange?: (enabled: boolean, profileId: string | null) => Promise<void>;
   onGrandServantsChange?: (grandServants: GrandServantConfig[]) => void;
 }
 
@@ -51,6 +55,9 @@ export function CommandEditor({
   grandClassDefinition,
   grandCardStrategy,
   turnAttackModesEnabled = false,
+  autoBattleTakeover = false,
+  autoBattleProfileId = null,
+  onAutoBattleChange,
   onGrandServantsChange,
 }: CommandEditorProps) {
   const [step, setStep] = useState<CommandStep>("prep");
@@ -75,6 +82,9 @@ export function CommandEditor({
         grandServants={grandServants}
         grandClassDefinition={grandClassDefinition}
         grandCardStrategy={grandCardStrategy}
+        autoBattleTakeover={autoBattleTakeover}
+        autoBattleProfileId={autoBattleProfileId}
+        onAutoBattleChange={onAutoBattleChange}
         onGrandServantsChange={onGrandServantsChange}
       />
     );
@@ -96,6 +106,14 @@ export function CommandEditor({
     onAddTurn={() => void editor.mutate({ type: "addTurn" })} onDeleteTurn={() => void editor.mutate({ type: "deleteTurn" })}
     configuredWave={activeScene.turns.some(configured)} configuredTurn={configured(activeTurn)}
   >
+    {onAutoBattleChange && (
+      <AutoBattleTakeoverPanel
+        enabled={autoBattleTakeover}
+        profileId={autoBattleProfileId}
+        disabled={editor.busy}
+        onChange={onAutoBattleChange}
+      />
+    )}
     <BattleSceneBlock key={`${projectId}:${activeScene.id}:${activeTurn.id}:${step}`} scene={activeTurn}
       previousSkillUsage={skillEditorLayout === "simple" ? preparationSkillUsageBeforeTurn(initialPartyMembers, scenes, activeIndex, activeTurnIndex) : undefined}
       partyServants={partyMembersToServants(activePartyMembers)} partyMembers={activePartyMembers}

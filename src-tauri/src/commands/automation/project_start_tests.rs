@@ -149,6 +149,33 @@ fn desktop_and_mcp_build_support_and_drop_settings_from_the_same_project() {
 }
 
 #[test]
+fn desktop_and_mcp_read_auto_battle_settings_from_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut project = new_project("自动战斗".into(), false, GrandClass::Saber);
+    project.auto_battle_takeover = true;
+    project.auto_battle_profile_id = Some("profile-a".into());
+    write_projects_to_path(
+        &dir.path().join("projects.json"),
+        std::slice::from_ref(&project),
+    )
+    .unwrap();
+    for start in [
+        BattleStart::Desktop {
+            project_id: project.id.clone(),
+            overrides: Default::default(),
+            workflow: DesktopWorkflow::Battle,
+        },
+        BattleStart::Mcp {
+            project_id: project.id.clone(),
+        },
+    ] {
+        let (run, _) = prepare_battle_start(dir.path(), start, Default::default()).unwrap();
+        assert!(run.auto_battle_takeover);
+        assert_eq!(run.auto_battle_profile_id.as_deref(), Some("profile-a"));
+    }
+}
+
+#[test]
 fn rank_and_interlude_use_their_own_workflows_without_inheriting_repeats() {
     let dir = tempfile::tempdir().unwrap();
     let mut project = new_project("幕间".into(), false, GrandClass::Saber);
@@ -161,27 +188,51 @@ fn rank_and_interlude_use_their_own_workflows_without_inheriting_repeats() {
         std::slice::from_ref(&project),
     )
     .unwrap();
-    for (workflow, rank) in [
-        (
-            DesktopWorkflow::RankUpQuest(RankUpQuestWorkflowConfig::all()),
-            true,
-        ),
-        (
-            DesktopWorkflow::Interlude(InterludeWorkflowConfig::All),
-            false,
-        ),
-    ] {
-        let start = BattleStart::Desktop {
-            project_id: project.id.clone(),
-            overrides: serde_json::from_value(json!({"apRecoveryLimits": {"gold": 1}})).unwrap(),
-            workflow,
-        };
-        let (run, _) = prepare_battle_start(dir.path(), start, Default::default()).unwrap();
-        assert_eq!(run.rank_up_quest.is_some(), rank);
-        assert_eq!(run.interlude.is_some(), !rank);
-        assert!(!run.repeat_mission);
-        assert_eq!(run.max_mission_runs, None);
-        assert_eq!(run.ap_recovery_items, [Gold]);
-        assert_eq!(run.ap_recovery_limits.gold, Some(1));
-    }
+    let start = BattleStart::Desktop {
+        project_id: project.id.clone(),
+        overrides: serde_json::from_value(json!({"apRecoveryLimits": {"gold": 1}})).unwrap(),
+        workflow: DesktopWorkflow::RankUpQuest(RankUpQuestWorkflowConfig::all()),
+    };
+    let (rank_run, _) = prepare_battle_start(dir.path(), start, Default::default()).unwrap();
+    assert!(rank_run.rank_up_quest.is_some());
+    assert!(rank_run.interlude_quest.is_none());
+    assert!(!rank_run.repeat_mission);
+    assert_eq!(rank_run.max_mission_runs, None);
+    assert_eq!(rank_run.ap_recovery_items, [Gold]);
+    assert_eq!(rank_run.ap_recovery_limits.gold, Some(1));
+
+    // The standalone interlude workflow carries its own task settings and
+    // never inherits the project's repeat configuration.
+    let mut config: RunConfig = serde_json::from_value(json!({
+        "projectId": "interlude",
+        "partyOrder": null,
+        "supportClassFilter": null,
+        "supportServantName": null,
+        "servantSelections": [],
+        "maxSupportScrolls": 3,
+        "apRecoveryItems": ["gold"],
+        "apRecoveryLimits": {"gold": 1}
+    }))
+    .unwrap();
+    config.interlude_quest = Some(crate::runner::InterludeWorkflowConfig {
+        task: Default::default(),
+        target: None,
+    });
+    let (run, _) = prepare_battle_start(
+        dir.path(),
+        BattleStart::Interlude {
+            config,
+            project: new_project("幕间任务".into(), false, GrandClass::Saber),
+        },
+        Default::default(),
+    )
+    .unwrap();
+    assert!(run.rank_up_quest.is_none());
+    assert!(run.interlude_quest.is_some());
+    assert!(!run.repeat_mission);
+    assert_eq!(run.max_mission_runs, None);
+    assert_eq!(run.ap_recovery_items, [Gold]);
+    assert_eq!(run.ap_recovery_limits.gold, Some(1));
+    assert!(run.auto_battle_takeover);
+    assert!(run.skip_team_verification);
 }

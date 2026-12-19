@@ -18,9 +18,11 @@ describe("feature toggles", () => {
       craftEssenceEnhancement: true,
       friendPointSummon: true,
       rankUpQuest: true,
+      interlude: true,
       cvDebug: true,
       turnAttackModes: true,
       settingsDebug: true,
+      autoBattle: true,
       tiltedStarOrbitsBackground: true,
     });
   });
@@ -30,9 +32,11 @@ describe("feature toggles", () => {
       craftEssenceEnhancement: true,
       friendPointSummon: true,
       rankUpQuest: true,
+      interlude: true,
       cvDebug: false,
       turnAttackModes: true,
       settingsDebug: false,
+      autoBattle: true,
       tiltedStarOrbitsBackground: true,
     });
   });
@@ -76,9 +80,11 @@ describe("feature toggles", () => {
       craftEssenceEnhancement: true,
       friendPointSummon: true,
       rankUpQuest: true,
+      interlude: true,
       cvDebug: true,
       turnAttackModes: true,
       settingsDebug: false,
+      autoBattle: true,
       tiltedStarOrbitsBackground: true,
     });
   });

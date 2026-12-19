@@ -210,12 +210,23 @@ fn recent_battle_shares_one_account_history_across_all_battle_entries() {
     });
     write_projects_to_path(&root.join("projects.json"), &projects).unwrap();
     let rank = resolve_rank_up_quest_workflow(all(), &Default::default(), Server::Cn).unwrap();
-    let interlude = crate::commands::interlude::resolve_interlude_workflow(
-        all(),
-        &Default::default(),
-        Server::Jp,
-    )
+    let mut interlude_config: RunConfig = serde_json::from_value(serde_json::json!({
+        "projectId": "interlude",
+        "partyOrder": null,
+        "supportClassFilter": null,
+        "supportServantName": null,
+        "servantSelections": [],
+        "maxSupportScrolls": 3
+    }))
     .unwrap();
+    interlude_config.interlude_quest = Some(crate::runner::InterludeWorkflowConfig {
+        task: Default::default(),
+        target: None,
+    });
+    let interlude = BattleStart::Interlude {
+        config: interlude_config,
+        project: projects[3].clone(),
+    };
     let desktop = |index: usize, workflow| BattleStart::Desktop {
         project_id: projects[index].id.clone(),
         overrides: Default::default(),
@@ -225,7 +236,7 @@ fn recent_battle_shares_one_account_history_across_all_battle_entries() {
         desktop(0, DesktopWorkflow::Battle),
         desktop(1, DesktopWorkflow::Battle),
         desktop(2, DesktopWorkflow::RankUpQuest(rank)),
-        desktop(3, DesktopWorkflow::Interlude(interlude)),
+        interlude,
         BattleStart::Mcp {
             project_id: projects[4].id.clone(),
         },
@@ -239,10 +250,12 @@ fn recent_battle_shares_one_account_history_across_all_battle_entries() {
         read_app_ui_settings_from_path(&path)
             .unwrap()
             .recent_battle_project_ids,
-        projects
-            .iter()
-            .rev()
-            .map(|p| p.id.clone())
-            .collect::<Vec<_>>()
+        vec![
+            projects[4].id.clone(),
+            "interlude".into(),
+            projects[2].id.clone(),
+            projects[1].id.clone(),
+            projects[0].id.clone(),
+        ]
     );
 }

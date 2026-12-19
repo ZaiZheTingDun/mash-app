@@ -100,6 +100,9 @@ pub(crate) struct ProjectPatch {
     grand_servants: Option<Vec<GrandServantConfig>>,
     disable_auto_skill_target_recognition: Option<bool>,
     prefer_higher_critical_chance: Option<bool>,
+    auto_battle_takeover: Option<bool>,
+    #[serde(deserialize_with = "present")]
+    auto_battle_profile_id: Option<Option<String>>,
     recognition_settings: Option<RecognitionPatch>,
     support_grand_mode: Option<bool>,
     support_grand_craft_essence_ids: Option<[Option<u32>; 3]>,
@@ -131,6 +134,11 @@ impl ProjectPatch {
         assign(
             &mut project.prefer_higher_critical_chance,
             self.prefer_higher_critical_chance,
+        );
+        assign(&mut project.auto_battle_takeover, self.auto_battle_takeover);
+        assign(
+            &mut project.auto_battle_profile_id,
+            self.auto_battle_profile_id,
         );
         if let Some(settings) = self.recognition_settings {
             settings.apply_to(project);
