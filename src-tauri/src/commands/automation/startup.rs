@@ -158,7 +158,7 @@ mod tests {
             lease.bind_device("device-a").unwrap();
             let result = take_or_spawn_sidecar(&shared, primary.server, |server| {
                 assert_eq!(server, Server::Cn);
-                screen::SidecarClient::spawn_on_old_macos()
+                screen::SidecarClient::spawn_on_old_macos(server)
             })
             .map_err(StartupError::runtime);
             let session = finish_startup(
@@ -213,7 +213,7 @@ mod tests {
         for result in [
             Ok(()),
             Err(StartupError::stream("device offline".into())),
-            screen::SidecarClient::spawn_on_old_macos()
+            screen::SidecarClient::spawn_on_old_macos(Server::Cn)
                 .map(|_| ())
                 .map_err(StartupError::runtime),
         ] {

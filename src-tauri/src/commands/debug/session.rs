@@ -283,7 +283,7 @@ mod tests {
         let debug = DebugSidecar::new();
         let error = ensure_debug_sidecar_with(&debug, Server::Jp, |server| {
             assert_eq!(server, Server::Jp);
-            SidecarClient::spawn_on_old_macos()
+            SidecarClient::spawn_on_old_macos(server)
         })
         .unwrap_err();
         assert_eq!(
@@ -291,11 +291,11 @@ mod tests {
             "当前系统为 macOS 13.6，CV 运行时需要 macOS 14 或更高版本。请升级系统后重试。"
         );
 
-        let missing = "从者汇总资源缺失或无效，请重新下载资源包";
-        assert_eq!(
-            ensure_debug_sidecar_with(&debug, Server::Jp, |_| Err(missing.into())),
-            Err(missing.into())
-        );
+        let missing =
+            ensure_debug_sidecar_with(&debug, Server::Jp, SidecarClient::spawn_without_catalog)
+                .unwrap_err();
+        assert!(missing.starts_with("未找到从者元数据文件 ("));
+        assert!(missing.ends_with("servants.json)"));
         ensure_debug_sidecar_with(&debug, Server::Jp, |_| Ok(SidecarClient::scripted([]))).unwrap();
         ensure_debug_sidecar_with(&debug, Server::Jp, |_| panic!("unexpected startup check"))
             .unwrap();
