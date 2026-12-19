@@ -5,13 +5,15 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-const workflow = fs.readFileSync(new URL("../../.github/workflows/changes.yml", import.meta.url), "utf8");
+const workflow = fs.readFileSync(new URL("../../.github/workflows/changes.yml", import.meta.url), "utf8")
+  .replaceAll("\r\n", "\n");
 const step = workflow.split("        id: range\n")[1]?.split("\n      - ")[0];
 const command = step?.split("        run: |\n")[1];
 
 test("Storybook paths select frontend checks and are excluded from unknown paths", () => {
   function globs(filter) {
-    const rules = workflow.split(`            ${filter}:\n`)[1].split(/\n {0,12}\S/)[0];
+    const rules = workflow.split(`            ${filter}:\n`)[1]?.split(/\n {0,12}\S/)[0];
+    assert.ok(rules, `Missing ${filter} rules in changes.yml`);
     return Array.from(rules.matchAll(/- '([^']+)'/g), match => match[1]);
   }
   const frontend = globs("frontend").filter(rule => !rule.startsWith("!"));
