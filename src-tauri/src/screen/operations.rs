@@ -372,6 +372,33 @@ impl SidecarClient {
         })
     }
 
+    pub(crate) fn probe_master_skill(
+        &mut self,
+        template_key: &str,
+        dialog_region: NormRect,
+        dialog_threshold: f64,
+        confirm_region: NormRect,
+        capture: bool,
+    ) -> Result<MasterSkillFrame, CvError> {
+        let req = request(
+            SidecarCommand::ProbeSkillUseDialog,
+            serde_json::json!({
+                "masterSkill": true,
+                "templateKey": template_key,
+                "dialogRegion": dialog_region,
+                "dialogThreshold": dialog_threshold,
+                "confirmRegion": confirm_region,
+                "capture": capture,
+            }),
+        )?;
+        let resp = self.send_recv(&req)?;
+        if let Some(error) = resp["error"].as_str() {
+            return Err(error.into());
+        }
+        Ok(serde_json::from_value(resp)
+            .map_err(|error| format!("invalid master skill response: {error}"))?)
+    }
+
     /// Match a skill-use dialog and return the confirm button luma.
     pub fn probe_skill_use_dialog(
         &mut self,

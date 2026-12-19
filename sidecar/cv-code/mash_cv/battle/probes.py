@@ -1,3 +1,4 @@
+import cv2
 import numpy as np
 
 from mash_cv.core.sampling import _read_region_luma
@@ -80,3 +81,24 @@ def _probe_skill_use_dialog(
         "region": match.get("region"),
         "lumaRegion": luma.get("region"),
     }
+
+
+def _master_panel_open(img: np.ndarray) -> bool | None:
+    """Count the upper and lower borders of the three icons, regardless of artwork."""
+    h, w = img.shape[:2]
+    # Normalize only the strip containing the icons to an 800 x 450 reference.
+    strip = img[round(h * 165 / 450):round(h * 225 / 450),
+                round(w * 540 / 800):round(w * 704 / 800)]
+    if not strip.size:
+        return None
+    gray = cv2.cvtColor(cv2.resize(strip, (164, 60), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    edges = cv2.Canny(gray, 50, 100) > 0
+    borders = sum(
+        edges[y-4:y+5, x-18:x+18].sum(axis=1).max() >= 26
+        for x in (27, 82, 137) for y in (9, 51)
+    )
+    if borders >= 5:
+        return True
+    if borders <= 1:
+        return False
+    return None
