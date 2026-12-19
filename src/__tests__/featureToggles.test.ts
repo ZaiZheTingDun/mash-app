@@ -19,8 +19,10 @@ describe("feature toggles", () => {
       friendPointSummon: true,
       rankUpQuest: true,
       cvDebug: true,
+      bench: true,
       turnAttackModes: true,
       settingsDebug: true,
+      autoBattle: true,
       tiltedStarOrbitsBackground: true,
     });
   });
@@ -31,8 +33,10 @@ describe("feature toggles", () => {
       friendPointSummon: true,
       rankUpQuest: true,
       cvDebug: false,
+      bench: false,
       turnAttackModes: true,
       settingsDebug: false,
+      autoBattle: true,
       tiltedStarOrbitsBackground: true,
     });
   });
@@ -70,6 +74,7 @@ describe("feature toggles", () => {
         VITE_FEATURE_FRIEND_POINT_SUMMON: "enabled",
         VITE_FEATURE_RANK_UP_QUEST: "true",
         VITE_FEATURE_CV_DEBUG: "1",
+        VITE_FEATURE_BENCH: "1",
         VITE_FEATURE_TURN_ATTACK_MODES: "true",
       })
     ).toEqual({
@@ -77,8 +82,10 @@ describe("feature toggles", () => {
       friendPointSummon: true,
       rankUpQuest: true,
       cvDebug: true,
+      bench: true,
       turnAttackModes: true,
       settingsDebug: false,
+      autoBattle: true,
       tiltedStarOrbitsBackground: true,
     });
   });

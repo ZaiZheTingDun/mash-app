@@ -12,7 +12,7 @@ const context: PreparationContext = {
     servant: { id: index === 2 ? 1 : index + 1, variantKey: `${index}:1`, name_cn: "", name_jp: "", name_en: "", class: "saber", rarity: 5 },
   })),
   mysticCode: { id: 1, name: "", itemMalePath: null, itemFemalePath: null, masterFigureMalePath: null, masterFigureFemalePath: null, masterFaceMalePath: null, masterFaceFemalePath: null,
-    skills: [{ slot: 1, id: 1, name: "", iconPath: null, targetingMode: "needsTarget" }, { slot: 2, id: 2, name: "", iconPath: null, targetingMode: "noTarget" }, { slot: 3, id: 3, name: "", iconPath: null, targetingMode: "orderChange" }] },
+    skills: [{ slot: 1, id: 1, name: "", iconKey: null, iconPath: null, targetingMode: "needsTarget" }, { slot: 2, id: 2, name: "", iconKey: null, iconPath: null, targetingMode: "noTarget" }, { slot: 3, id: 3, name: "", iconKey: null, iconPath: null, targetingMode: "orderChange" }] },
   disableAutoSkillTargetRecognition: false,
   skillTargetStatus: () => "needsTarget",
   skillSelection: () => null,

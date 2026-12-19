@@ -33,7 +33,9 @@
             "$RESOURCE/assets/mystic-codes/**",
             "**/src-tauri/assets/servants/**",
             "**/src-tauri/assets/ces/**",
-            "**/src-tauri/assets/mystic-codes/**"
+            "**/src-tauri/assets/mystic-codes/**",
+            "$RESOURCE/resources/servers/**",
+            "**/src-tauri/resources/servers/**"
           ]
         }
       }
@@ -82,6 +84,7 @@
       "resources/servers/cn/templates/digit-type-crit/*": "resources/servers/cn/templates/digit-type-crit/",
       "resources/servers/cn/templates/items/*": "resources/servers/cn/templates/items/",
       "resources/servers/cn/templates/enhancement_ce/*": "resources/servers/cn/templates/enhancement_ce/",
+      "resources/servers/cn/templates/enhancement/*": "resources/servers/cn/templates/enhancement/",
       "resources/servers/cn/templates/rank-up-quest/*": "resources/servers/cn/templates/rank-up-quest/",
       "resources/servers/cn/templates/interlude/*": "resources/servers/cn/templates/interlude/",
       "resources/servers/cn/templates/screen_support/*": "resources/servers/cn/templates/screen_support/",

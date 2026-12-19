@@ -6,6 +6,7 @@ import mash_cv.battle.faces as cv_faces
 import mash_cv.core.geometry as cv_geometry
 import mash_cv.core.matching as cv_matching
 import mash_cv.detection.elements as cv_elements
+import numpy as np
 import pytest
 from mash_cv.core.templates import TemplateLoadError
 
@@ -649,3 +650,140 @@ class TestFindCommandCards:
         assert c is not a
         expected_h2 = max(1, int(round(80 * cv_faces.FACE_CROP_REL_H)))
         assert c.shape == (expected_h2, 80)
+
+    def test_servant_identification_screens_candidates_then_verifies(
+        self, cv_session, monkeypatch, tmp_path
+    ):
+        """Candidate faces are screened at the coarse scale and only the
+        shortlist is re-scored at full resolution.
+
+        Pins both halves of the optimisation: the coarse screen must still
+        put the real portrait first, and the full-resolution verification
+        must still reject a portrait that isn't on screen.
+        """
+        self._load(cv_session)
+        width, height = 1920, 1080
+        img = _make_bgr_image(width, height, bgr=(24, 24, 24))
+        slot_px = cv_geometry._slot_to_pixels(
+            cv_cards.DEFAULT_COMMAND_CARD_SLOTS[0], width, height
+        )
+        fx, fy, _fw, _fh = cv_faces._face_search_bbox(slot_px, width, height)
+        target_w = int(round(slot_px[2] * cv_faces.FACE_RESIZE_CARD_REL))
+
+        rng = np.random.default_rng(7)
+        portrait = rng.integers(0, 255, (160, 120), dtype=np.uint8)
+        crop = portrait[: portrait.shape[0] // 2, :]
+        patch = cv2.resize(
+            crop,
+            (target_w, max(1, int(round(target_w * crop.shape[0] / crop.shape[1])))),
+            interpolation=cv2.INTER_AREA,
+        )
+        img[fy + 6 : fy + 6 + patch.shape[0], fx + 4 : fx + 4 + patch.shape[1]] = (
+            cv2.cvtColor(patch, cv2.COLOR_GRAY2BGR)
+        )
+
+        on_screen_id, off_screen_id = 12345, 54321
+        for sid, art in (
+            (on_screen_id, portrait),
+            (off_screen_id, rng.integers(0, 255, (160, 120), dtype=np.uint8)),
+        ):
+            folder = tmp_path / str(sid)
+            folder.mkdir()
+            cv2.imwrite(str(folder / "card_servant_1.png"), art)
+
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        seen_target_widths = []
+        original = cv_faces._score_face_template
+
+        def spy(store, search_roi, path, candidate_w, crop_y0, crop_y1):
+            seen_target_widths.append(candidate_w)
+            return original(store, search_roi, path, candidate_w, crop_y0, crop_y1)
+
+        monkeypatch.setattr(cv_faces, "_score_face_template", spy)
+
+        ident = cv_faces._identify_servant_in_slot(
+            cv_session.store,
+            gray,
+            slot_px,
+            [off_screen_id, on_screen_id],
+            str(tmp_path),
+            0.5,
+        )
+
+        assert ident is not None
+        assert ident["servantId"] == on_screen_id
+        assert ident["ascension"] == 1
+        assert ident["faceScore"] > 0.9
+        # Coarse screen at half the final width, then the full-resolution
+        # verification of the shortlist.
+        coarse_w = int(
+            round(slot_px[2] * cv_faces.FACE_RESIZE_CARD_REL * cv_faces.FACE_COARSE_SCALE)
+        )
+        assert min(seen_target_widths) == coarse_w
+        assert max(seen_target_widths) == target_w
+
+        # A candidate list without the on-screen servant must not produce a
+        # match even though the coarse screen always returns some ranking.
+        assert (
+            cv_faces._identify_servant_in_slot(
+                cv_session.store,
+                gray,
+                slot_px,
+                [off_screen_id],
+                str(tmp_path),
+                0.5,
+            )
+            is None
+        )
+
+    @pytest.mark.skipif(
+        not os.path.isdir(CN_TEMPLATES),
+        reason="production CN templates dir not available",
+    )
+    def test_command_card_crit_reads_are_optional(self, cv_session, monkeypatch):
+        """Callers that don't consume crit chances must not pay for the
+        per-digit read, while the digit ROIs stay available for overlays."""
+        self._load(cv_session)
+        assert cv_session.store.load_templates(CN_TEMPLATES, append=True)["ok"] is True
+        img = cv2.imread(
+            os.path.join(SCREENSHOTS, "battle/cards/cn_command_crit.jpg")
+        )
+        assert img is not None, "battle/cards/cn_command_crit.jpg fixture missing"
+
+        calls = []
+        original = cv_cards._read_crit_digits
+
+        def spy(*args, **kwargs):
+            calls.append(1)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(cv_cards, "_read_crit_digits", spy)
+
+        result = cv_cards._find_command_cards(
+            cv_session.store,
+            img,
+            list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
+            [],
+            None,
+            0.5,
+            False,
+        )
+
+        assert calls == []
+        for card in result["cards"]:
+            assert "critChance" not in card
+            assert "critDigitReads" not in card
+            assert len(card["critDigitRegions"]) == 3
+
+        # The default keeps reading the digits.
+        result = cv_cards._find_command_cards(
+            cv_session.store, img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None
+        )
+        assert calls
+        assert [card.get("critChance") for card in result["cards"]] == [
+            20,
+            70,
+            70,
+            30,
+            60,
+        ]

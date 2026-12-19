@@ -112,7 +112,11 @@ impl Runner {
                     if !self.tap_at("Battle", EQUIPMENT_BUTTON) {
                         return Ok(self.fail_skill_execution(&action_label, "打开御主技能面板失败"));
                     }
-                    battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
+                    battle_step!(
+                        self,
+                        "battle.poll_wait",
+                        thread::sleep(ACTION_DELAY + EQUIPMENT_PANEL_OPEN_EXTRA_WAIT)
+                    );
 
                     self.emit_action(
                         "御主技能",
@@ -400,7 +404,7 @@ impl Runner {
         }
     }
 
-    fn probe_skill_use_dialog(
+    pub(crate) fn probe_skill_use_dialog(
         &mut self,
     ) -> AutomationResult<(SkillUseDialogProbe, Option<PathBuf>)> {
         if self.config.auto_capture_skill_use_probe {
@@ -607,9 +611,17 @@ impl Runner {
         if self.handle_pending_skill_use_dialog_before_skip()? {
             return Ok(());
         }
-        let _ = self.tap_skip_animation_button("普通技能后跳过");
+        self.tap_skill_animation_skip_twice("普通技能后跳过");
         battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
         Ok(())
+    }
+
+    /// Tap the in-game skip/turn-counter pill, wait one second, then tap it
+    /// again. The second tap catches cut-ins that start after the first one.
+    pub(crate) fn tap_skill_animation_skip_twice(&mut self, reason: &str) {
+        let _ = self.tap_skip_animation_button(reason);
+        thread::sleep(Duration::from_secs(1));
+        let _ = self.tap_skip_animation_button(&format!("{reason}（第二次）"));
     }
 
     fn handle_pending_skill_use_dialog_before_skip(&mut self) -> AutomationResult<bool> {

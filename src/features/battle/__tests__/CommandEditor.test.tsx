@@ -267,6 +267,45 @@ describe("CommandEditor pagination", () => {
     expect(within(screen.getByRole("group", { name: "前排 3 技能" })).getByRole("button", { name: "技能 2" })).not.toHaveClass("is-used");
   });
 
+  it("hands configured Grand turns to the Grand flow and blank turns to auto battle", async () => {
+    const user = userEvent.setup();
+    const onAutoBattleChange = vi.fn(async () => {});
+    mockInvoke(async command => {
+      if (command === "load_advanced_battle_scenes") {
+        return [{ id: "advanced", turns: [{ id: "turn", actions: [] }], rules: [] }];
+      }
+      if (command === "list_auto_battle_profiles") {
+        return [{
+          id: "builtin-basic", name: "基础方案", description: "", builtin: true, updatedAt: 0,
+          strategy: {
+            skill: { mode: "readyOnly", selected: [], includeMysticCode: false, disabledMysticCodeSkills: [], order: "servantMajor" },
+            skillTarget: { mode: "ownerSlot", selectedSlot: null },
+            noblePhantasm: { mode: "allReady", maxCount: 3 },
+            commandCard: { mode: "sameColor", colorOrder: ["buster", "arts", "quick"] },
+            enemyTarget: { mode: "default", selected: null },
+            failure: "skipStep",
+          },
+        }];
+      }
+      return [];
+    });
+
+    renderWithTheme(
+      <CommandEditor
+        projectId="grand-takeover"
+        advancedMode
+        partyLineup={[makeServant(1, "甲")]}
+        onAutoBattleChange={onAutoBattleChange}
+      />,
+    );
+
+    expect(
+      await screen.findByText(/未配置技能的冠位回合由自动战斗接管/),
+    ).toBeInTheDocument();
+    await user.click(await screen.findByRole("switch", { name: "自动战斗接管" }));
+    expect(onAutoBattleChange).toHaveBeenCalledWith(true, "builtin-basic");
+  });
+
   it.each([false, true])("shares saved commands when switching skill layout (advanced=%s)", async advancedMode => {
     const user = userEvent.setup();
     const action: PreparationAction = { type: "equipment", id: "same-action", skill: "skill_1", target: null };
@@ -351,8 +390,8 @@ describe("CommandEditor pagination", () => {
       masterFigureMalePath: null, masterFigureFemalePath: null,
       masterFaceMalePath: null, masterFaceFemalePath: null,
       skills: [
-        { id: 1, slot: 1, name: "强化技能", iconPath: null, targetingMode: "noTarget" },
-        { id: 2, slot: 2, name: "恢复技能", iconPath: null, targetingMode: "noTarget" },
+        { id: 1, slot: 1, name: "强化技能", iconKey: null, iconPath: null, targetingMode: "noTarget" },
+        { id: 2, slot: 2, name: "恢复技能", iconKey: null, iconPath: null, targetingMode: "noTarget" },
       ],
     };
     const { container } = renderWithTheme(<CommandEditor projectId="project_1" advancedMode mysticCode={mysticCode}
@@ -396,7 +435,7 @@ describe("CommandEditor pagination", () => {
         masterFigureMalePath: null, masterFigureFemalePath: null,
         masterFaceMalePath: `/codes/${id}/master-face-male.png`,
         masterFaceFemalePath: `/codes/${id}/master-face-female.png`,
-        skills: [{ id: 1, slot: 1, name: "御主礼装技能", iconPath: "/icons/master.png", targetingMode: "needsTarget" }],
+        skills: [{ id: 1, slot: 1, name: "御主礼装技能", iconKey: null, iconPath: "/icons/master.png", targetingMode: "needsTarget" }],
       });
       const actions: PreparationAction[] = [
         { id: "servant", type: "servant", servant: "servant_1", skill: "skill_1", target: "servant_1" },
@@ -1253,7 +1292,7 @@ describe("CommandEditor pagination", () => {
       id: 20, name: "御主礼装", itemMalePath: null, itemFemalePath: null,
       masterFigureMalePath: null, masterFigureFemalePath: null,
       masterFaceMalePath: null, masterFaceFemalePath: null,
-      skills: [{ id: 1, slot: 1, name: "强化技能", iconPath: null, targetingMode: "noTarget" }],
+      skills: [{ id: 1, slot: 1, name: "强化技能", iconKey: null, iconPath: null, targetingMode: "noTarget" }],
     };
     renderWithTheme(<CommandEditor projectId="project_1" advancedMode={mode !== "normal"}
       disableAutoSkillTargetRecognition mysticCode={mysticCode}

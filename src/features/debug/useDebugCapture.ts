@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "../../tauri";
+import { debugTiming } from "./debugTiming";
 import type { DebugCaptureResult, DebugLog, DebugStreamFrameResultDto, DebugStreamStatusDto } from "./debugTypes";
 
 export function useDebugCapture(log: DebugLog) {
@@ -22,7 +23,9 @@ export function useDebugCapture(log: DebugLog) {
     setCapturing(true);
     log("调用 debug_capture…");
     try {
-      const result = await invoke<DebugCaptureResult>("debug_capture");
+      const result = await debugTiming.run("截取画面", () =>
+        invoke<DebugCaptureResult>("debug_capture")
+      );
       setCapture(result);
       setLiveFrame(null);
       setCacheBuster(Date.now());
@@ -40,11 +43,31 @@ export function useDebugCapture(log: DebugLog) {
     }
   }, [log]);
 
+  const pickImage = useCallback(async () => {
+    log("调用 debug_pick_image…");
+    try {
+      const result = await invoke<DebugCaptureResult | null>("debug_pick_image");
+      if (!result) {
+        log("已取消载入截图");
+        return null;
+      }
+      setCapture(result);
+      setLiveFrame(null);
+      setCacheBuster(Date.now());
+      return result;
+    } catch (err) {
+      log(`debug_pick_image 失败: ${err}`, "error");
+      return null;
+    }
+  }, [log]);
+
   const handleConnectStream = useCallback(async () => {
     setConnectingStream(true);
     log("连接 设备视频流…");
     try {
-      const status = await invoke<DebugStreamStatusDto>("debug_stream_connect");
+      const status = await debugTiming.run("连接视频流", () =>
+        invoke<DebugStreamStatusDto>("debug_stream_connect")
+      );
       setStreamStatus(status);
       log(
         status.screenSize
@@ -68,7 +91,9 @@ export function useDebugCapture(log: DebugLog) {
     setDisconnectingStream(true);
     log("断开 设备视频流…");
     try {
-      const status = await invoke<DebugStreamStatusDto>("debug_stream_disconnect");
+      const status = await debugTiming.run("断开视频流", () =>
+        invoke<DebugStreamStatusDto>("debug_stream_disconnect")
+      );
       resetStream(status);
       log("设备视频流 已断开");
       return true;
@@ -107,9 +132,13 @@ export function useDebugCapture(log: DebugLog) {
       if (capturePollingInFlight.current) return;
       capturePollingInFlight.current = true;
       try {
-        const frame = await invoke<DebugStreamFrameResultDto>(
-          "debug_stream_frame",
-          { detectScreen: false }
+        const frame = await debugTiming.run(
+          "动态取帧",
+          () =>
+            invoke<DebugStreamFrameResultDto>("debug_stream_frame", {
+              detectScreen: false,
+            }),
+          { replace: true }
         );
         if (cancelled) return;
         setLiveFrame(frame);
@@ -144,7 +173,7 @@ export function useDebugCapture(log: DebugLog) {
   return {
     capture, liveFrame, imageSrc, streamStatus,
     capturing, connectingStream, disconnectingStream, dynamicCapture, dynamicCapturePaused,
-    takeSnapshot, handleConnectStream, disconnectStream, resetStream,
+    takeSnapshot, pickImage, handleConnectStream, disconnectStream, resetStream,
     handleToggleDynamicCapture, handleToggleDynamicCapturePaused,
   };
 }

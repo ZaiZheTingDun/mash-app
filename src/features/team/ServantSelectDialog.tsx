@@ -1,5 +1,6 @@
 import { usePickerScroll, usePickerViewport } from "./usePickerViewport";
 import { Dialog, PickerHeader } from "../../components/common/MashDialog";
+import { ServantFilterBar } from "../../components/common/ServantFilterBar";
 import { useState, useMemo, useRef, useCallback, useEffect } from "react";
 import {
   Flex,
@@ -10,7 +11,7 @@ import {
   Tooltip,
 } from "@radix-ui/themes";
 import { invoke, convertFileSrc } from "../../tauri";
-import { LayoutGrid, List, Scaling, Search } from "lucide-react";
+import { Check, LayoutGrid, List, Scaling, Search } from "lucide-react";
 import type { Servant } from "../../types/servant";
 import type { ServantPickerAction, ServantPickerSettings } from "../../types/appUiSettings";
 import { PortraitSelectDialog } from "./PortraitSelectDialog";
@@ -19,7 +20,11 @@ import { CLASS_FILTER_OPTIONS, getServantClassIcon, normalizeClassFilter } from 
 interface ServantSelectDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSelect: (servant: Servant) => void;
+  onSelect?: (servant: Servant) => void;
+  /** 多选模式：点击切换勾选，底部确认后一次性提交。 */
+  mode?: "single" | "multiple";
+  selectedVariantKeys?: string[];
+  onConfirm?: (servants: Servant[]) => void;
   servants: Servant[];
   /**
    * Servant ids to hide from the picker. Used by the team-builder to
@@ -33,7 +38,6 @@ interface ServantSelectDialogProps {
   onPortraitSaved?: () => void;
 }
 
-const RARITY_FILTER_OPTIONS = [null, 5, 4, 3, 2, 1] as const;
 const GRID_SIZES = {
   small: { label: "小", faceSize: 48, nextLabel: "中" },
   medium: { label: "中", faceSize: 64, nextLabel: "大" },
@@ -59,12 +63,16 @@ export function ServantSelectDialog({
   open,
   onOpenChange,
   onSelect,
+  mode = "single",
+  selectedVariantKeys,
+  onConfirm,
   servants,
   disabledIds,
   defaultClassFilter,
   portraitRefreshKey,
   onPortraitSaved,
 }: ServantSelectDialogProps) {
+  const multiple = mode === "multiple";
   const [search, setSearch] = useState("");
   const [pickerSettings, setPickerSettings] = useState<ServantPickerSettings | null>(null);
   const [savingPickerSettings, setSavingPickerSettings] = useState(false);
@@ -79,6 +87,17 @@ export function ServantSelectDialog({
   const [faceSrcByKey, setFaceSrcByKey] = useState<Record<string, string | null>>({});
   const [portraitTarget, setPortraitTarget] = useState<Servant | null>(null);
   const [localPortraitRefreshKey, setLocalPortraitRefreshKey] = useState(0);
+  const [checkedVariantKeys, setCheckedVariantKeys] = useState<Set<string>>(
+    () => new Set(selectedVariantKeys ?? []),
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    setCheckedVariantKeys(new Set(selectedVariantKeys ?? []));
+    // Only re-seed when the dialog opens; editing the checked set must not
+    // be reset by an unrelated parent render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastFaceRefreshToken = useRef<string | null>(null);
@@ -258,21 +277,43 @@ export function ServantSelectDialog({
     resetScroll();
   }, [open, defaultClassFilter, resetScroll]);
 
+  const toggleChecked = useCallback((variantKey: string) => {
+    setCheckedVariantKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(variantKey)) next.delete(variantKey);
+      else next.add(variantKey);
+      return next;
+    });
+  }, []);
+
   const handleSelect = useCallback(
     (servant: Servant) => {
-      onSelect(servant);
+      if (multiple) {
+        toggleChecked(servant.variantKey);
+        return;
+      }
+      onSelect?.(servant);
       onOpenChange(false);
       setSearch("");
       setActiveIndex(0);
       resetScroll();
     },
-    [onSelect, onOpenChange, resetScroll]
+    [multiple, onSelect, onOpenChange, resetScroll, toggleChecked]
   );
+
+  const handleConfirm = useCallback(() => {
+    onConfirm?.(servants.filter((servant) => checkedVariantKeys.has(servant.variantKey)));
+    onOpenChange(false);
+    setSearch("");
+    setActiveIndex(0);
+    resetScroll();
+  }, [checkedVariantKeys, onConfirm, onOpenChange, servants, resetScroll]);
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
       onOpenChange(nextOpen);
       if (nextOpen) {
+        setCheckedVariantKeys(new Set(selectedVariantKeys ?? []));
         setClassFilter(normalizeClassFilter(defaultClassFilter));
         setActiveIndex(0);
         resetScroll();
@@ -286,7 +327,7 @@ export function ServantSelectDialog({
         resetScroll();
       }
     },
-    [defaultClassFilter, onOpenChange, resetScroll]
+    [defaultClassFilter, onOpenChange, resetScroll, selectedVariantKeys]
   );
 
   const ensureVisible = usePickerScroll(scrollRef, safeActiveIndex, viewport.height, rowHeight, columns);
@@ -330,7 +371,7 @@ export function ServantSelectDialog({
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <Dialog.Content maxWidth="620px" className="servant-dialog" aria-describedby={undefined}
         onOpenAutoFocus={event => { event.preventDefault(); searchRef.current?.focus(); }}>
-        <PickerHeader title="选择从者" count={filtered.length + " 位"} />
+        <PickerHeader title={multiple ? "选择从者（可多选）" : "选择从者"} count={filtered.length + " 位"} />
 
         <Flex align="center" gap="2" className="servant-search-row">
           <TextField.Root
@@ -391,70 +432,21 @@ export function ServantSelectDialog({
 
         {pickerSettingsError && <Text size="1" color="red" role="alert">{pickerSettingsError}</Text>}
 
-        <Flex gap="2" className="servant-filter-row">
-          <div
-            className="servant-class-filter-grid"
-            role="group"
-            aria-label="职阶筛选"
-          >
-            {classOptions.map((option) => {
-              const selected = classFilter === option.value;
-              return (
-                <button
-                  key={option.value || "all"}
-                  type="button"
-                  className="servant-class-filter-button"
-                  aria-label={option.label}
-                  aria-pressed={selected}
-                  title={option.label}
-                  onClick={() => {
-                    setClassFilter(option.value);
-                    setActiveIndex(0);
-                    resetScroll();
-                  }}
-                >
-                  <img
-                    className="servant-class-filter-icon silver"
-                    src={option.icon}
-                    alt=""
-                  />
-                  <img
-                    className="servant-class-filter-icon gold"
-                    src={option.selectedIcon}
-                    alt=""
-                  />
-                </button>
-              );
-            })}
-          </div>
-          <div
-            className="servant-rarity-filter-grid"
-            role="group"
-            aria-label="稀有度筛选"
-          >
-            {RARITY_FILTER_OPTIONS.map((rarity) => {
-              const selected = rarityFilter === rarity;
-              const label = rarity === null ? "全部稀有度" : `★${rarity}`;
-              return (
-                <button
-                  key={rarity ?? "all"}
-                  type="button"
-                  className={`servant-rarity-filter-button${selected ? " selected" : ""}`}
-                  aria-label={label}
-                  aria-pressed={selected}
-                  title={label}
-                  onClick={() => {
-                    setRarityFilter(rarity);
-                    setActiveIndex(0);
-                    resetScroll();
-                  }}
-                >
-                  {rarity === null ? "全部" : `★${rarity}`}
-                </button>
-              );
-            })}
-          </div>
-        </Flex>
+        <ServantFilterBar
+          classOptions={classOptions}
+          classFilter={classFilter}
+          onClassFilterChange={(value) => {
+            setClassFilter(value);
+            setActiveIndex(0);
+            resetScroll();
+          }}
+          rarityFilter={rarityFilter}
+          onRarityFilterChange={(rarity) => {
+            setRarityFilter(rarity);
+            setActiveIndex(0);
+            resetScroll();
+          }}
+        />
 
         <div
           className="servant-list-scroll"
@@ -478,6 +470,7 @@ export function ServantSelectDialog({
               className={isGrid ? "servant-options-grid" : undefined}
               role="listbox"
               aria-label="从者列表"
+              aria-multiselectable={multiple || undefined}
             >
               {visible.map((servant, i) => {
                 const index = startIndex + i;
@@ -488,9 +481,15 @@ export function ServantSelectDialog({
                     role="option"
                     aria-posinset={index + 1}
                     aria-setsize={filtered.length}
-                    aria-selected={index === safeActiveIndex}
+                    aria-selected={
+                      multiple
+                        ? checkedVariantKeys.has(servant.variantKey)
+                        : index === safeActiveIndex
+                    }
                     aria-label={isGrid ? displayCnName(servant) : undefined}
-                    className={`servant-option ${index === safeActiveIndex ? "focused" : ""}`}
+                    className={`servant-option ${index === safeActiveIndex ? "focused" : ""} ${
+                      multiple && checkedVariantKeys.has(servant.variantKey) ? "checked" : ""
+                    }`}
                     style={{
                       position: "absolute",
                       top: Math.floor(index / columns) * rowHeight,
@@ -523,6 +522,11 @@ export function ServantSelectDialog({
                           <img className="servant-face-image" src={faceSrcByKey[servant.variantKey] ?? ""} alt="" />
                         ) : (
                           <span>{servant.class.slice(0, 2)}</span>
+                        )}
+                        {multiple && checkedVariantKeys.has(servant.variantKey) && (
+                          <span className="servant-option-check" aria-hidden="true">
+                            <Check size={14} strokeWidth={2} />
+                          </span>
                         )}
                         {isGrid && (
                           <img
@@ -571,6 +575,18 @@ export function ServantSelectDialog({
             </div>
           )}
         </div>
+
+        {multiple && (
+          <Flex align="center" justify="between" gap="3" mt="3" className="servant-multi-footer">
+            <Text size="2" color="gray">已选 {checkedVariantKeys.size} 位从者</Text>
+            <Flex gap="2">
+              <Button variant="soft" color="gray" onClick={() => onOpenChange(false)}>
+                取消
+              </Button>
+              <Button onClick={handleConfirm}>确定</Button>
+            </Flex>
+          </Flex>
+        )}
       </Dialog.Content>
 
       {portraitTarget && (

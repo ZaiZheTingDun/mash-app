@@ -20,6 +20,10 @@ pub(crate) struct MysticCodeSkillInfo {
     pub(crate) id: u32,
     pub(crate) slot: u32,
     pub(crate) name: String,
+    /// Icon file stem (for example `skill_00704`). Skills that share one
+    /// icon share this key across mystic codes, which is what lets a
+    /// profile disable every Order Change skill with one entry.
+    pub(crate) icon_key: Option<String>,
     pub(crate) icon_path: Option<String>,
     pub(crate) targeting_mode: MysticCodeSkillMode,
 }
@@ -72,12 +76,20 @@ fn master_image_path(code_dir: &Path, kind: &str, gender: &str) -> Option<String
     path.is_file().then(|| path.to_string_lossy().into_owned())
 }
 
-fn mystic_code_icon_path(assets_root: &Path, skill: &serde_json::Value) -> Option<String> {
+fn mystic_code_icon_key(skill: &serde_json::Value) -> Option<String> {
     let filename = skill
         .get("icon")
         .and_then(|value| value.as_str())
         .and_then(|value| value.rsplit('/').next())?;
-    let path = assets_root.join("icons").join(filename);
+    let stem = filename
+        .rsplit_once('.')
+        .map(|(stem, _)| stem)
+        .unwrap_or(filename);
+    (!stem.is_empty()).then(|| stem.to_string())
+}
+
+fn mystic_code_icon_path(assets_root: &Path, icon_key: &str) -> Option<String> {
+    let path = assets_root.join("icons").join(format!("{icon_key}.png"));
     path.is_file().then(|| path.to_string_lossy().into_owned())
 }
 
@@ -130,11 +142,15 @@ fn load_mystic_codes_from_dir(root: &Path, server: crate::Server) -> Vec<MysticC
                         .and_then(|value| string_field(value, &["name"]))
                         .or_else(|| string_field(skill, &["name"]))
                         .unwrap_or_else(|| format!("技能 {slot}"));
+                    let icon_key = mystic_code_icon_key(skill);
                     Some(MysticCodeSkillInfo {
                         id: skill_id,
                         slot,
                         name: localized,
-                        icon_path: mystic_code_icon_path(assets_root, skill),
+                        icon_path: icon_key
+                            .as_deref()
+                            .and_then(|key| mystic_code_icon_path(assets_root, key)),
+                        icon_key,
                         targeting_mode: mystic_code_skill_mode(skill),
                     })
                 })
