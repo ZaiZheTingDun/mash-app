@@ -155,5 +155,24 @@
     },
     "timing": "immediate",
     "source": "noblePhantasms.functions: forceInstantDeath (self)"
+  },
+  {
+    "servantId": 478,
+    "nameCn": "莉莉丝〔泳装〕",
+    "trigger": {
+      "type": "servantSkillThenNp",
+      "skill": "skill_3",
+      "selection": {
+        "type": "SelectAddInfo",
+        "index": 1,
+        "optionCount": 2
+      },
+      "durationTurns": 3
+    },
+    "effect": {
+      "type": "removeSelf"
+    },
+    "timing": "immediate",
+    "source": "skills[3].functions[23571]: 选择付与宝具后即死状态，1次·3回合，无视毅力及即死耐性"
   }
 ]

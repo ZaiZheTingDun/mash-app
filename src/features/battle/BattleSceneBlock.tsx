@@ -33,7 +33,8 @@ import { ActionRowControls } from "../../components/common/ActionRowControls";
 import { CriticalStrategyEditor } from "./CriticalStrategyEditor";
 import { GrandCardStrategyPanel } from "../advanced/AdvancedGrandStrategyPanel";
 import {
-  deriveMembersAfterAttackCards,
+  deriveReplayAfterAttackCards,
+  type PartyReplay,
   memberRefAt,
   partyMembersToServants,
   resolveMemberRefIndex,
@@ -71,6 +72,7 @@ interface BattleSceneBlockProps {
   scene: BattleTurn;
   partyServants: (Servant | null)[];
   partyMembers?: PartyMember[];
+  partyReplay?: PartyReplay;
   disableAutoSkillTargetRecognition?: boolean;
   mysticCode?: MysticCode | null;
   homeMasterCode?: MysticCode | null;
@@ -475,6 +477,7 @@ export function BattleSceneBlock({
   scene,
   partyServants,
   partyMembers,
+  partyReplay,
   disableAutoSkillTargetRecognition = false,
   mysticCode = null,
   homeMasterCode = null,
@@ -530,6 +533,7 @@ export function BattleSceneBlock({
     preparationActions,
     { members: initialPartyMembers, mysticCode, disableAutoSkillTargetRecognition, skillTargetStatus, skillSelection },
     next => onChange(emptyLegacyFields({ ...scene, preparationActions: next })),
+    partyReplay,
   );
   const {
     scrollToDraft: prepDraftRef,
@@ -537,6 +541,7 @@ export function BattleSceneBlock({
     setDraft: setPrepDraft,
     draftMembers: draftPartyMembers,
     currentMembers: currentPartyMembers,
+    currentReplay,
   } = prep;
   const usedSkills = useMemo(
     () => collectPreparationSkillUsage(initialPartyMembers, preparationActions, previousSkillUsage),
@@ -549,16 +554,16 @@ export function BattleSceneBlock({
   const attackActionLineups = useMemo(
     () =>
       attackPriority.map((_, index) =>
-        deriveMembersAfterAttackCards(
-          currentPartyMembers,
+        deriveReplayAfterAttackCards(
+          currentReplay,
           attackPriority.slice(0, index)
-        )
+        ).members
       ),
-    [attackPriority, currentPartyMembers]
+    [attackPriority, currentReplay]
   );
   const currentAttackPartyMembers = useMemo(
-    () => deriveMembersAfterAttackCards(currentPartyMembers, attackPriority),
-    [attackPriority, currentPartyMembers]
+    () => deriveReplayAfterAttackCards(currentReplay, attackPriority).members,
+    [attackPriority, currentReplay]
   );
   const updateAttackPriority = (next: AttackCard[]) => {
     onChange(emptyLegacyFields({ ...scene, attackPriority: next }));
@@ -576,7 +581,10 @@ export function BattleSceneBlock({
   const finishAttackAction = (source: AttackSource, option: string, commandCodeId: number | null) => {
     const next = [...attackPriority];
     const card = `${source}_${option}`;
-    const ref = memberRefAt(currentPartyMembers, source);
+    const lineup = attackDraft?.targetIndex == null
+      ? currentAttackPartyMembers
+      : attackActionLineups[attackDraft.targetIndex] ?? currentPartyMembers;
+    const ref = memberRefAt(lineup, source);
     const patch = {
       commandCodeId,
       card,

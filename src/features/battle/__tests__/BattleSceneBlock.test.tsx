@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { renderWithTheme } from "../../../test/renderWithTheme";
 import { BattleSceneBlock } from "../BattleSceneBlock";
+import { createPartyReplay, deriveReplayAfterPreparationActions, toPartyMembers } from "../../team/partyServants";
 import type { BattleTurn } from "../../../types/command";
 import type { Servant } from "../../../types/servant";
 import type { PartyMember } from "../../team/partyServants";
@@ -734,6 +735,29 @@ describe("BattleSceneBlock staged action editor", () => {
     const next = onChange.mock.calls[0][0] as BattleTurn;
     expect(next.attackPriority[1]).toMatchObject({
       card: "servant_1_buster",
+    });
+  });
+
+  it("uses Lilith's armed effect from a prior turn when previewing later attack rows", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const lilith = makeServant(478, "泳装莉莉丝");
+    const lineup = [lilith, PARTY[1], PARTY[2], PARTY[3], PARTY[4], PARTY[5]];
+    const partyReplay = deriveReplayAfterPreparationActions(createPartyReplay(toPartyMembers(lineup)), [{
+      type: "servant", id: "lilith-s3", servant: "servant_1", skill: "skill_3", target: null,
+      skillSelection: { type: "SelectAddInfo", index: 1, optionCount: 2 },
+    }]);
+    renderWithTheme(<BattleSceneBlock
+      scene={makeScene({ attackPriority: [{ id: "np", card: "servant_1_np" }, { id: "next", card: null }, { id: "last", card: null }] })}
+      partyServants={lineup} partyReplay={partyReplay} onChange={onChange}
+    />);
+    await user.click(screen.getAllByRole("button", { name: "未设置攻击" })[0]);
+    expect(screen.getByRole("button", { name: "丁" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "泳装莉莉丝" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "丁" }));
+    await user.click(screen.getByRole("button", { name: "红卡" }));
+    expect(onChange.mock.calls[0][0].attackPriority[1]).toMatchObject({
+      card: "servant_1_buster", servantId: PARTY[3]!.id,
     });
   });
 
