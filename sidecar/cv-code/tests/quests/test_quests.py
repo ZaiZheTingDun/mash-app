@@ -99,6 +99,22 @@ def test_find_rank_up_quest_rows_detects_bright_rows_at_supported_sizes(cv_sessi
 
 
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080)))
+def test_find_rank_up_quest_rows_matches_the_scaled_header_label(cv_session, size):
+    """2026-11 CN builds draw the row header ~0.85x smaller than the reference."""
+
+    _load_rank_up_quest_assets(cv_session)
+    image = _rank_up_quest_fixture("scaled-header-cn.png")
+    if (image.shape[1], image.shape[0]) != size:
+        image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+
+    result = cv_rows._find_rank_up_quest_rows(cv_session.settings, cv_session.store, image)
+
+    assert len(result["rows"]) == 3
+    assert all(row["rankUpAnchor"] is not None for row in result["rows"])
+    assert all(row["actionable"] for row in result["rows"])
+
+
+@pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080)))
 def test_find_rank_up_quest_rows_keeps_dark_rows_but_disables_them(cv_session, size):
 
     _load_rank_up_quest_assets(cv_session)

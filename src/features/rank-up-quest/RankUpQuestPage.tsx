@@ -9,6 +9,7 @@ import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
 import { convertFileSrc, invoke } from "../../tauri";
 import { useTaskStatus } from "../status/useWindowTasks";
+import type { BattleApRecoveryItem } from "../../types/project";
 import { ProjectBar } from "../projects/ProjectBar";
 import type { Server } from "../../types/server";
 import type {
@@ -17,6 +18,17 @@ import type {
   RankUpQuestCaptureResult,
   RankUpQuestMode,
 } from "../../types/rankUpQuest";
+import {
+  activeApRecoveryUsage,
+  type BattleRunStatus,
+} from "../../types/battleRunStatus";
+import { ApRecoveryPanel } from "../battle/ApRecoveryPanel";
+import {
+  AP_RECOVERY_OPTIONS,
+  normalizeApRecoveryLimit,
+  orderedApRecoveryItems,
+  projectApRecoveryLimits,
+} from "../battle/apRecoveryModel";
 import type { RunSettingsPatch } from "../../types/project";
 
 interface RankUpQuestPageProps extends Omit<ComponentProps<typeof ProjectBar>, "disabled" | "headerStyle"> {
@@ -26,6 +38,8 @@ interface RankUpQuestPageProps extends Omit<ComponentProps<typeof ProjectBar>, "
   onAutomationStart?: () => void;
   onAutomationStartFailed?: () => void;
   onLogEntry?: (message: string) => void;
+  onUpdateProject: (projectId: string, patch: RunSettingsPatch) => Promise<void>;
+  battleRunStatus?: BattleRunStatus | null;
 }
 
 function rowStyle({ region }: { region: NormalizedRect }) {
@@ -51,6 +65,8 @@ function RankUpQuestServerPage({
   onAutomationStart,
   onAutomationStartFailed,
   onLogEntry,
+  onUpdateProject,
+  battleRunStatus = null,
   mode: draftMode,
   setMode,
   ...projectBarProps
@@ -74,6 +90,38 @@ function RankUpQuestServerPage({
   const selectedProject = useMemo(
     () => projects.find((project) => project.id === activeProjectId) ?? null,
     [activeProjectId, projects],
+  );
+
+  const apRecoveryItems = useMemo(
+    () => orderedApRecoveryItems(selectedProject),
+    [selectedProject],
+  );
+  const apRecoveryLimits = useMemo(
+    () => projectApRecoveryLimits(selectedProject),
+    [selectedProject],
+  );
+  const apRecoveryUsage = activeApRecoveryUsage(battleRunStatus);
+
+  const setApRecoveryItems = useCallback(
+    (items: BattleApRecoveryItem[]) => {
+      if (!selectedProject || running) return;
+      void onUpdateProject(selectedProject.id, {
+        apRecoveryItems: AP_RECOVERY_OPTIONS.map((option) => option.value).filter((value) =>
+          items.includes(value),
+        ),
+      });
+    },
+    [onUpdateProject, running, selectedProject],
+  );
+
+  const setApRecoveryLimit = useCallback(
+    (item: BattleApRecoveryItem, limit: number | null) => {
+      if (!selectedProject || running) return;
+      void onUpdateProject(selectedProject.id, {
+        apRecoveryLimits: { [item]: normalizeApRecoveryLimit(limit) },
+      });
+    },
+    [onUpdateProject, running, selectedProject],
   );
 
   const capturePage = useCallback(() => {
@@ -196,6 +244,15 @@ function RankUpQuestServerPage({
               : "沿用所选队伍的助战条件、战斗指令和行动力恢复设置；忽略普通重复次数。"}
           </Text>
         </Box>
+
+        <ApRecoveryPanel
+          items={apRecoveryItems}
+          limits={apRecoveryLimits}
+          usage={apRecoveryUsage}
+          disabled={running || selectedProject == null}
+          onChangeItems={setApRecoveryItems}
+          onChangeLimit={setApRecoveryLimit}
+        />
 
         {mode === "single" && (
           <Box className="battle-panel">
