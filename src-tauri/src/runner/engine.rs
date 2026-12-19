@@ -204,7 +204,19 @@ impl Runner {
                 return Ok(());
             }
 
-            self.settlement.observe(screen);
+            if let Some(completed) = self.settlement.observe(screen, &self.config, &self.run) {
+                self.emit_run_progress();
+                if matches!(screen, Screen::SupportSelect | Screen::TeamConfirm) {
+                    self.emit(
+                        &screen.to_string(),
+                        &format!("结算后已返回战前页面，补记上一轮（已完成 {completed} 轮）"),
+                    );
+                    if !self.advance_regular_quest(screen) {
+                        self.emit("", "自动化已完成");
+                        return Ok(());
+                    }
+                }
+            }
 
             match screen {
                 Screen::RankUpQuest => {
