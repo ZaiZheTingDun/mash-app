@@ -108,31 +108,6 @@
             }
           }
         }
-      },
-      "detect": {
-        "requiredTemplates": [
-          {
-            "template": "shared/screen_team_party",
-            "region": {
-              "x": 0.1635,
-              "y": 0.1454,
-              "w": 0.0286,
-              "h": 0.0463
-            },
-            "threshold": 0.84
-          },
-          {
-            "template": "screen_team_confirm/button_mission_start",
-            "region": {
-              "x": 0.8187,
-              "y": 0.8519,
-              "w": 0.1812,
-              "h": 0.1481
-            },
-            "threshold": 0.84,
-            "templateReferenceWidth": 1920
-          }
-        ]
       }
     },
     "TeamChange": {
@@ -163,31 +138,6 @@
             }
           }
         }
-      },
-      "detect": {
-        "requiredTemplates": [
-          {
-            "template": "shared/screen_team_party",
-            "region": {
-              "x": 0.1635,
-              "y": 0.1454,
-              "w": 0.0286,
-              "h": 0.0463
-            },
-            "threshold": 0.84
-          },
-          {
-            "template": "button_confirm",
-            "region": {
-              "x": 0.8187,
-              "y": 0.8519,
-              "w": 0.1812,
-              "h": 0.1481
-            },
-            "threshold": 0.84,
-            "templateReferenceWidth": 1920
-          }
-        ]
       }
     },
     "SupportSelect": {

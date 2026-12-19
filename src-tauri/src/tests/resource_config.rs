@@ -188,20 +188,32 @@ fn shared_cv_defines_cannot_use_np_close_button() {
 }
 
 #[test]
-fn shared_cv_uses_the_server_team_confirm_template_path() {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let config_path = manifest_dir
-        .join("resources")
-        .join("servers")
-        .join("shared")
-        .join("cv.json");
-    let config: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
-
-    assert_eq!(
-        config["screens"]["TeamConfirm"]["detect"]["requiredTemplates"][1]["template"],
-        "screen_team_confirm/button_mission_start"
-    );
+fn team_screens_share_detection_and_use_each_servers_button() {
+    let servers = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/servers");
+    let load = |server: &str| -> serde_json::Value {
+        serde_json::from_slice(&fs::read(servers.join(server).join("cv.json")).unwrap()).unwrap()
+    };
+    let shared = load("shared");
+    for (name, button) in [("TeamConfirm", "mission_start"), ("TeamChange", "confirm")] {
+        let screen = &shared["screens"][name];
+        assert_eq!(
+            screen["detect"]["requiredTemplates"],
+            serde_json::json!([{"element": "party_marker"}, {"element": button}])
+        );
+        assert_eq!(
+            screen["variants"]["main"]["elements"]["party_marker"]["template"],
+            "shared/screen_team_party"
+        );
+        for server in crate::Server::ALL {
+            let config = load(server.dir_token());
+            let screen = &config["screens"][name];
+            assert!(screen.get("detect").is_none(), "{server} {name}");
+            assert!(
+                screen["variants"]["main"]["elements"][button]["template"].is_string(),
+                "{server} {name}"
+            );
+        }
+    }
 }
 
 #[test]

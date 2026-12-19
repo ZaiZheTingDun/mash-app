@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { PreparationAction } from "../../types/command";
+import { CatalogRevision } from "../catalogRevision";
 import { deriveMembersAfterPreparationActions } from "../team/partyServants";
 import {
   preparationEditDraft,
+  servantSlotIndex,
   type PartySlot,
   type PrepDraft,
   type PrepSource,
@@ -20,6 +22,7 @@ import {
 interface DraftState {
   actionId: string | null;
   draft: PrepDraft;
+  revision: string;
 }
 
 const hints: Record<PrepDraft["step"], string> = {
@@ -37,6 +40,7 @@ export function usePreparationEditor(
   context: PreparationContext,
   onChange: (actions: PreparationAction[]) => void,
 ) {
+  const revision = useContext(CatalogRevision);
   const [state, setState] = useState<DraftState | null>(null);
   const actionId = state?.actionId ?? null;
   const index = actionId == null ? null : actions.findIndex(action => action.id === actionId);
@@ -47,7 +51,16 @@ export function usePreparationEditor(
   }, [draft]);
 
   // A refresh can remove the edited row without changing the enclosing turn.
-  if (index === -1) setState(null);
+  if (index === -1) {
+    setState(null);
+  } else if (
+    state?.revision !== revision &&
+    (draft?.step === "skillSelection" || draft?.step === "target") &&
+    servantSlotIndex(draft.source) != null
+  ) {
+    // Options and targeting rules belong to the previous server or asset pack.
+    setState({ actionId, revision, draft: { step: "option", source: draft.source } });
+  }
 
   useEffect(() => {
     if (!draft) return;
@@ -73,7 +86,7 @@ export function usePreparationEditor(
 
   const draftMembers = index == null ? currentMembers : lineups[index] ?? members;
   const draftContext = { ...context, members: draftMembers };
-  const setDraft = (draft: PrepDraft) => setState({ actionId, draft });
+  const setDraft = (draft: PrepDraft) => setState({ actionId, draft, revision });
   const commit = (action: PreparationAction) => {
     if (index === -1) return;
     onChange(actionId == null
@@ -95,7 +108,7 @@ export function usePreparationEditor(
       onCancel: () => setState(null),
     },
     edit(action: PreparationAction, initial = preparationEditDraft(action)) {
-      setState({ actionId: action.id, draft: initial });
+      setState({ actionId: action.id, draft: initial, revision });
     },
     remove(index: number) {
       onChange(actions.filter((_, i) => i !== index));

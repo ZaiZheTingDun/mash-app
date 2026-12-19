@@ -38,16 +38,6 @@ impl CraftEssenceSummary {
         }
     }
 
-    pub(super) fn available_in_catalog(&self, server: Server) -> bool {
-        let has_region = |region| self.regions.get(&region).is_some_and(Option::is_some);
-        match server {
-            Server::Tw => has_region(Server::Tw),
-            Server::Jp | Server::Cn => {
-                !has_region(Server::Tw) || has_region(Server::Jp) || has_region(Server::Cn)
-            }
-        }
-    }
-
     pub(super) fn display_name(&self, server: Server) -> &str {
         ce_display_name(server, &self.name, self.name_cn.as_deref(), self.name_tw.as_deref())
     }

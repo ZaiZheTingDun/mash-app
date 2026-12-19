@@ -7,7 +7,7 @@ import { TaskActionButton } from "../../components/common/TaskActionButton";
 import { TaskSecondaryActionButton } from "../../components/common/TaskSecondaryActionButton";
 import { FooterNote } from "../../components/common/FooterNote";
 import type { CaptureHistoryEntry } from "../../types/packetCapture";
-import type { Server } from "../../types/server";
+import { SERVER_LABELS, type Server } from "../../types/server";
 import { CaptureAuthorization } from "./CaptureAuthorization";
 import { CaptureClientPicker } from "./CaptureClientPicker";
 import { CaptureImportDialog } from "./CaptureImportDialog";
@@ -134,7 +134,7 @@ export function PacketCapturePage({ server, onBack, onNavigationLockChange }: { 
         {(capture.error || capture.message) && <CaptureStatusMessage message={capture.error || capture.message} manualEntry={authorization && <Link asChild>
           <button type="button" onClick={() => setAuthorizationDialogId(authorization.requestId)}>手动输入</button>
         </Link>} />}
-        {!captureSupported && <>{(capture.error || capture.message) && " "}台服暂不支持抓包</>}
+        {!captureSupported && <>{(capture.error || capture.message) && " "}{SERVER_LABELS.TW}暂不支持抓包</>}
       </FooterNote>
       <TaskSecondaryActionButton
         label="环境配置"

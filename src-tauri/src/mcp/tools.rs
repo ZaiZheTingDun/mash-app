@@ -414,9 +414,9 @@ mod tests {
     #[test]
     fn mystic_code_search_uses_the_same_server_for_loading_and_labelling() {
         for (profile, requested, server, name) in [
-            (Server::Jp, Some("TW"), "TW", "台服禮裝"),
+            (Server::Jp, Some("TW"), "TW", "繁体字服禮裝"),
             (Server::Tw, Some("JP"), "JP", "日本の礼装"),
-            (Server::Tw, None, "TW", "台服禮裝"),
+            (Server::Tw, None, "TW", "繁体字服禮裝"),
         ] {
             let mut query = json!({ "kind": "mysticCode", "id": 470 });
             if let Some(requested) = requested {
@@ -429,7 +429,7 @@ mod tests {
                     let name = match server {
                         Server::Jp => "日本の礼装",
                         Server::Cn => "国服礼装",
-                        Server::Tw => "台服禮裝",
+                        Server::Tw => "繁体字服禮裝",
                     };
                     Ok(vec![catalog::MysticCodeInfo {
                         id: 470,

@@ -1141,3 +1141,57 @@ fn installed_catalog_fixtures_supply_lists_and_bonuses_without_details() {
     }
     assert_eq!(cache.loads, 2);
 }
+
+#[test]
+fn all_servers_can_select_shared_cards_without_inheriting_other_servers_bonuses() {
+    let (_temp, source) = fixture();
+    let rows = json!([
+        {"collectionNo":1,"name":"JP only","rarity":5,"regions":{
+            "JP":{"bondBonuses":[{"values":[{"percent":5}]}]},"CN":null
+        }},
+        {"collectionNo":2,"collectionNoTW":3,"name":"CN","name_tw":"TW","rarity":4,
+         "regions":{"JP":null,"CN":{},"TW":{}}},
+        {"collectionNo":4,"name":"TW only","rarity":4,"regions":{"TW":{}}},
+        {"collectionNo":5,"name":"No regional data","rarity":4,"regions":{}}
+    ]);
+    let path = source
+        .summaries
+        .as_ref()
+        .unwrap()
+        .join("craft_essences.json");
+    fs::write(&path, rows.to_string()).unwrap();
+    let summaries: Vec<super::super::summaries::CraftEssenceSummary> = read_json(&path).unwrap();
+    let mut cache = PickerCache::default();
+    for (server, regional) in [
+        (Server::Cn, (2, "CN")),
+        (Server::Jp, (2, "CN")),
+        (Server::Tw, (3, "TW")),
+        (Server::Cn, (2, "CN")),
+    ] {
+        let basic = summaries
+            .iter()
+            .filter_map(|ce| CraftEssenceInfo::from_summary(ce, server))
+            .collect::<Vec<_>>();
+        let picker = cache
+            .index(&source, server, 100)
+            .unwrap()
+            .picker_data(100, false, None);
+        for entries in [&basic, &picker.craft_essences] {
+            let cards = entries
+                .iter()
+                .map(|ce| (ce.id, ce.name.as_str()))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                cards,
+                [
+                    (1, "JP only"),
+                    regional,
+                    (4, "TW only"),
+                    (5, "No regional data")
+                ]
+            );
+        }
+        assert_eq!(picker.recommended_ids.contains(&1), server == Server::Jp);
+        assert_eq!(picker.bonus_details.contains_key(&1), server == Server::Jp);
+    }
+}

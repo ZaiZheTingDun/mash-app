@@ -1,6 +1,6 @@
 import { useDeviceConnection } from "./features/status/useDeviceConnection";
 import { Dialog, ConfirmationDialog } from "./components/common/MashDialog";
-import { CommandCodeCatalogRevision } from "./features/battle/commandCodeCatalogRevision";
+import { CatalogRevision } from "./features/catalogRevision";
 import { TeamVerificationDialog } from "./features/battle/TeamVerificationDialog";
 import { PageHeader } from "./components/common/PageHeader";
 import { ObservatoryBackground } from "./components/common/ObservatoryBackground";
@@ -570,6 +570,7 @@ function App({
   return (
     <WindowTasks.Provider value={tasks}>
     <ResourceStatusContext.Provider value={resources}>
+    <CatalogRevision.Provider value={`${server}/${assetsRefreshKey}`}>
     <Flex direction="column" className="app-root" data-theme={theme}>
       <ObservatoryBackground
         composition={setupReady && !settingsOpen && view === "home" ? "home" : "observatory"}
@@ -706,7 +707,6 @@ function App({
                 </Flex>
               ) : view === "command" ? (
                 <>
-                  <CommandCodeCatalogRevision.Provider value={`${server}/${assetsRefreshKey}`}>
                   <CommandEditor
                     skillEditorLayout={skillEditorLayout}
                     homeMasterCode={mysticCodes.find(code => code.id === homeMasterFigureId) ?? null}
@@ -733,7 +733,6 @@ function App({
                       return handleUpdateProject(activeProject.id, { grandServants });
                     }}
                   />
-                  </CommandCodeCatalogRevision.Provider>
                   <Flex justify="between" align="center" className="page-footer">
                     <MysticCodeSelector {...mysticCodeProps} disabled={commandBusy} />
                     <TaskActionButton label="运行设置" eyebrow="NEXT" onClick={handleGotoRunSettings} disabled={!activeProject || commandBusy} />
@@ -828,6 +827,7 @@ function App({
       />
       {deviceResolutionDialog}
     </Flex>
+    </CatalogRevision.Provider>
     </ResourceStatusContext.Provider>
     </WindowTasks.Provider>
   );

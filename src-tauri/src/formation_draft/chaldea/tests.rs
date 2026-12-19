@@ -235,6 +235,16 @@ pub(crate) fn preview_fixture(data: &Value, server: Server) -> (Recording, Previ
 }
 
 #[test]
+fn shared_essence_without_tw_bonus_data_resolves_to_the_picker_id() {
+    let id = catalog::essence_collection_number(Server::Tw, 9400430).unwrap();
+    assert_eq!(id, Some(43));
+    assert!(catalog::craft_essences_for_server(Server::Tw)
+        .unwrap()
+        .iter()
+        .any(|ce| Some(ce.id) == id));
+}
+
+#[test]
 fn unsupported_resources_are_reported_instead_of_using_atlas_ids_as_collection_numbers() {
     let mut data = sample();
     data["team"]["onFieldSvts"][0]["ceId"] = json!(99999999);
