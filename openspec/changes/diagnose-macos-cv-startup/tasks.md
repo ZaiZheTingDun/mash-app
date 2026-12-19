@@ -14,11 +14,11 @@
 ## 3. 验证影响范围
 
 - [x] 3.1 覆盖国服自动化和日服调试场景，验证提示仅发给当前账号，自动化启动被阻止后释放设备且可重试，取消优先。核对 Mash 启动、配置编辑、资源管理和运行时安装状态不受影响。
-- [ ] 3.2 运行 `cargo test --manifest-path src-tauri/Cargo.toml` 并核对 Windows x64 对应测试结果，记录通过、失败及未验证的平台。仅在相应验证通过后勾选任务。
+- [x] 3.2 运行 `cargo test --manifest-path src-tauri/Cargo.toml` 并核对 Windows x64 对应测试结果，记录通过、失败及未验证的平台。仅在相应验证通过后勾选任务。
 
 ## 验证记录
 
 - macOS Apple Silicon 运行完整 Rust 测试，1,409 项通过，11 项忽略。首次在沙箱内运行时，21 个抓包测试因本地监听权限失败，允许本地监听后重跑通过。
 - 本机系统版本读取结果与 `sw_vers` 一致。旧系统阻止启动和升级后重试通过模拟版本验证，未在旧版 macOS 实机上运行。账号提示归属结合启动回调测试和按窗口发送事件的调用路径核对。
 - 前端 App、SetupPage 和 RuntimeBundleButton 三组回归测试共 119 项通过。
-- Windows x64 仅对平台查询和进程模块及其测试做了独立交叉编译检查。本机没有 Windows 执行环境，待核对本次改动的 Windows Rust 测试结果后再勾选 3.2。
+- 提交 `661afa15` 的 [Windows x64 Rust 测试](https://github.com/ZaiZheTingDun/mash-app/actions/runs/50480652867/job/155761819537)通过，1,386 项通过，0 项失败，12 项忽略。已核对版本查询跳过、旧版 macOS 模拟、自动化与调试入口的测试日志。
