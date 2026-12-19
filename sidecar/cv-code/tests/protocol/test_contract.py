@@ -73,6 +73,35 @@ def test_frame_errors_preserve_request_and_command_specific_results():
     assert support["cvFingerprint"] == hashlib.sha256(entry.read_bytes()).hexdigest()[:12]
 
 
+def test_master_skill_extends_the_dialog_probe_only_on_request():
+    actions = SCREENSHOTS / "battle/actions"
+    dialog = {
+        "cmd": "probe_skill_use_dialog", "templateKey": "battle/dialog_skill_use",
+        "dialogRegion": {"x": .421, "y": .211, "w": .135, "h": .08},
+        "confirmRegion": {"x": .566, "y": .565, "w": .039, "h": .044},
+        "imagePath": str(actions / "cn_skill_use_dialog_confirm.png"),
+    }
+    master = {**dialog, "masterSkill": True}
+    no_frame, _, _, missing, _, original, checked, target, swap = exchange(
+        {"cmd": "probe_skill_use_dialog", "masterSkill": True},
+        {"cmd": "load_config", "path": str(SERVERS / "shared/cv.json")},
+        {"cmd": "load_templates", "dir": str(SERVERS / "cn/templates")},
+        master,
+        {"cmd": "load_templates", "dir": str(SERVERS / "shared/templates"), "keyPrefix": "shared", "append": True},
+        dialog,
+        {**master, "id": 13},
+        {**master, "imagePath": str(actions / "select.png")},
+        {**master, "imagePath": str(actions / "cn_order_change_confirm.png")},
+    )
+    assert "no frame" in no_frame["error"] and "masterPanel" not in no_frame
+    assert missing["target"] is None and missing["dialog"]["found"]
+    assert original["found"] and "masterPanel" not in original
+    assert checked["id"] == 13 and checked["dialog"] == original
+    assert not {"jpegB64", "streamId", "frameId"}.intersection(checked)
+    assert target["target"] and not target["orderChange"]
+    assert swap["orderChange"] and not swap["target"]
+
+
 def test_friend_inventory_uses_loaded_templates_and_requested_frame():
     frame = SCREENSHOTS / "friend_point_summon" / "inventory_sale_ten.jpg"
     loaded, result = exchange(
