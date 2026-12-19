@@ -63,9 +63,9 @@ pub(crate) fn spawn_configured_sidecar(
 }
 
 fn take_or_spawn_sidecar(
-    app: &crate::ProfileApp,
     shared_sidecar: &debug::DebugSidecar,
     server: Server,
+    spawn: impl FnOnce(Server) -> Result<screen::SidecarClient, String>,
 ) -> Result<screen::SidecarClient, String> {
     if let Some(client) = shared_sidecar.0.lock().unwrap().take() {
         if client.is_healthy() {
@@ -74,7 +74,7 @@ fn take_or_spawn_sidecar(
         }
         eprintln!("[mash-cv] discarding sidecar after template load failure");
     }
-    spawn_configured_sidecar(app, server)
+    spawn(server)
 }
 
 fn mystic_code_item_templates(assets_dir: &Path, id: u32) -> Vec<PathBuf> {
