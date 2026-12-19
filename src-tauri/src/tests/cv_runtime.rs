@@ -387,10 +387,10 @@ fn online_runtime_checks_selected_platform_once_before_install_and_can_redownloa
             item: &Artifact<'_>,
             file: &mut fs::File,
             _: &AtomicBool,
-        ) -> Result<(), String> {
+        ) -> Result<(u64, Option<u64>), String> {
             assert!(item.size.is_none() && item.timeout.is_none());
             std::io::Write::write_all(file, &self.bytes).unwrap();
-            Ok(())
+            Ok((self.bytes.len() as u64, None))
         }
     }
     let dir = tempfile::tempdir().unwrap();

@@ -92,7 +92,7 @@ pub(crate) trait DownloadIo {
         item: &Artifact<'_>,
         file: &mut File,
         cancel: &AtomicBool,
-    ) -> Result<(), String> {
+    ) -> Result<(u64, Option<u64>), String> {
         let mut builder = reqwest::blocking::Client::builder();
         if let Some(timeout) = item.timeout {
             builder = builder.timeout(timeout);
@@ -111,7 +111,7 @@ pub(crate) trait DownloadIo {
             .or_else(|| response.content_length())
             .filter(|&n| n > 0);
         let start = Instant::now();
-        copy_response(
+        let bytes = copy_response(
             &mut response,
             file,
             cancel,
@@ -119,7 +119,8 @@ pub(crate) trait DownloadIo {
             total,
             || start.elapsed(),
             |p| self.emit(p),
-        )
+        )?;
+        Ok((bytes, total))
     }
 }
 
@@ -137,7 +138,7 @@ fn copy_response(
     total: Option<u64>,
     mut elapsed: impl FnMut() -> Duration,
     mut emit: impl FnMut(Progress),
-) -> Result<(), String> {
+) -> Result<u64, String> {
     let mut buffer = [0; BLOCK];
     let (mut bytes, mut last_bytes, mut last) = (0, 0, Duration::ZERO);
     emit(Progress::sample(kind, 0, total, last));
@@ -163,7 +164,7 @@ fn copy_response(
     if bytes != last_bytes {
         emit(Progress::sample(kind, bytes, total, elapsed()));
     }
-    Ok(())
+    Ok(bytes)
 }
 
 impl Artifact<'_> {
@@ -186,11 +187,15 @@ impl Artifact<'_> {
             .map_err(|e| format!("创建下载文件失败: {e}"))?;
         let result = (|| {
             io.stage(self.kind, "connecting");
-            io.transfer(self, &mut file, cancel)?;
+            let (downloaded_bytes, total_bytes) = io.transfer(self, &mut file, cancel)?;
             file.flush().map_err(|e| format!("写入下载文件失败: {e}"))?;
             drop(file);
             ensure_download_not_cancelled(cancel)?;
-            io.stage(self.kind, "downloaded");
+            io.emit(Progress {
+                downloaded_bytes,
+                total_bytes,
+                ..Progress::stage(self.kind, "downloaded")
+            });
             io.stage(self.kind, "verifying");
             verify(&partial, self.sha256, self.size, cancel)?;
             ensure_download_not_cancelled(cancel)?;

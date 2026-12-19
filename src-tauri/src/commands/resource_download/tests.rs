@@ -83,6 +83,10 @@ fn one_get_per_file_with_or_without_length() {
         assert_eq!(events[2].downloaded_bytes, 3);
         assert_eq!(events[2].total_bytes, total);
         assert_eq!(events[2].eta_seconds, None);
+        assert_eq!(events[3].downloaded_bytes, 3);
+        assert_eq!(events[3].total_bytes, total);
+        assert_eq!(events[3].bytes_per_second, None);
+        assert_eq!(events[3].eta_seconds, None);
     }
 }
 
@@ -207,6 +211,9 @@ fn manifest_size_survives_unknown_length_and_events_are_best_effort() {
     )
     .unwrap();
     assert_eq!(events[1].total_bytes, Some(3));
+    let completed = events.iter().find(|p| p.phase == "downloaded").unwrap();
+    assert_eq!(completed.downloaded_bytes, 3);
+    assert_eq!(completed.total_bytes, Some(3));
     let (send, recv) = std::sync::mpsc::channel();
     drop(recv);
     let mut sink = Vec::new();

@@ -19,7 +19,7 @@ impl DownloadIo for Fixture {
         item: &Artifact<'_>,
         file: &mut fs::File,
         cancel: &AtomicBool,
-    ) -> Result<(), String> {
+    ) -> Result<(u64, Option<u64>), String> {
         let kind = item.kind;
         self.requests.push(kind.to_owned());
         if self.cancel_on.as_deref() == Some(kind) {
@@ -31,8 +31,9 @@ impl DownloadIo for Fixture {
         let source = self
             .source
             .join(item.url.strip_prefix("https://test/").unwrap());
-        file.write_all(&fs::read(source).unwrap()).unwrap();
-        Ok(())
+        let bytes = fs::read(source).unwrap();
+        file.write_all(&bytes).unwrap();
+        Ok((bytes.len() as u64, item.size))
     }
     fn emit(&mut self, event: Progress) {
         self.events.push((event.kind, event.phase.into()));
