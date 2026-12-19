@@ -72,6 +72,28 @@ describe("Summer Lilith conditional retreat", () => {
     expect(replay.members.slice(0, 3)).not.toContainEqual(members[0]);
   });
 
+  it("never assigns another NP in the same chain to a substitute", () => {
+    const lineup = members.map((member, index) => index === 3 ? { ...member, servant: servant(16) } : member);
+    const first = turn([skill()], true);
+    first.attackPriority.push({ id: "again", card: "servant_1_np", memberId: "slot-3", servantId: 16 });
+    const after = deriveTurnPartyReplay(lineup, scenes([first, turn()]), 0, 1);
+    expect(after.members[0]).toEqual(lineup[3]);
+    expect(after.members[3]).toEqual(lineup[4]);
+  });
+
+  it("does not transfer a sacrificed ally's queued NP to the new frontliner", () => {
+    const lineup = members.map((member, index) => ({ ...member, servant: servant([258, 478, 37, 16, 1, 2][index]) }));
+    const after = deriveReplayAfterAttackCards(createPartyReplay(lineup), [{ card: "servant_1_np" }, { card: "servant_2_np" }]);
+    expect(after.members[1]).toEqual(lineup[3]);
+  });
+
+  it("keeps a conditional retreat armed across a critical turn with an inactive normal NP", () => {
+    const first = { ...turn([skill()], true), attackMode: "critical" as const };
+    const waves = scenes([first, turn([], true), turn()]);
+    expect(deriveTurnPartyReplay(members, waves, 0, 1).members).toEqual(members);
+    expect(deriveTurnPartyReplay(members, waves, 0, 2).members[0]).toEqual(members[3]);
+  });
+
   it("does not cancel an existing effect when choosing not to apply it again", () => {
     const replay = deriveReplayAfterPreparationActions(createPartyReplay(members), [skill(), skill({ ...choice, index: 0 })]);
     expect(deriveReplayAfterAttackCards(replay, np).members[0]).toEqual(members[3]);

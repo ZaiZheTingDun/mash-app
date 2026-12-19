@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { PreparationAction } from "../../types/command";
 import { CatalogRevision } from "../catalogRevision";
-import { createPartyReplay, deriveReplayAfterPreparationActions, type PartyReplay } from "../team/partyServants";
+import { deriveMembersAfterPreparationActions } from "../team/partyServants";
 import {
   preparationEditDraft,
   servantSlotIndex,
@@ -39,7 +39,6 @@ export function usePreparationEditor(
   actions: PreparationAction[],
   context: PreparationContext,
   onChange: (actions: PreparationAction[]) => void,
-  initialReplay?: PartyReplay,
 ) {
   const revision = useContext(CatalogRevision);
   const [state, setState] = useState<DraftState | null>(null);
@@ -75,16 +74,15 @@ export function usePreparationEditor(
   }, [draft]);
 
   const { members } = context;
-  const { lineups, currentReplay } = useMemo(() => {
-    let currentReplay = initialReplay ?? createPartyReplay(members);
+  const { lineups, currentMembers } = useMemo(() => {
+    let currentMembers = members;
     const lineups = [];
     for (const action of actions) {
-      lineups.push(currentReplay.members);
-      currentReplay = deriveReplayAfterPreparationActions(currentReplay, [action]);
+      lineups.push(currentMembers);
+      currentMembers = deriveMembersAfterPreparationActions(currentMembers, [action]);
     }
-    return { lineups, currentReplay };
-  }, [members, actions, initialReplay]);
-  const currentMembers = currentReplay.members;
+    return { lineups, currentMembers };
+  }, [members, actions]);
 
   const draftMembers = index == null ? currentMembers : lineups[index] ?? members;
   const draftContext = { ...context, members: draftMembers };
@@ -102,7 +100,7 @@ export function usePreparationEditor(
   };
 
   return {
-    draft, scrollToDraft, draftMembers, lineups, currentMembers, currentReplay, actionId, commit, setDraft,
+    draft, scrollToDraft, draftMembers, lineups, currentMembers, actionId, commit, setDraft,
     heading: {
       hint: draft ? hints[draft.step] : "",
       onReselect: draft?.step === "option" && draft.source !== "commandSpell"

@@ -792,13 +792,25 @@ function applyPreparationAction(
   if (rule) applyRule(members, sourceIndex, rule);
 }
 
-function applyAttackCard(
-  members: PartyMember[],
-  card: string | null | undefined,
-  replay: PartyReplay
-) {
-  const sourceIndex = parseServantPosition(card);
-  if (sourceIndex == null || !card?.endsWith("_np")) return;
+type AttackCards = ReadonlyArray<{ card: string | null | undefined }>;
+
+function applyAttackCards(replay: PartyReplay, cards: AttackCards) {
+  // Bind the entire chain before a retreat can put a substitute in the same slot.
+  const sources = new Set<PartyMember>();
+  for (const { card } of cards) {
+    const index = parseServantPosition(card);
+    if (index == null || index >= 3 || !card?.endsWith("_np")) continue;
+    const source = replay.members[index];
+    if (source?.servant) sources.add(source);
+  }
+  for (const source of sources) {
+    const index = replay.members.indexOf(source);
+    if (index >= 0 && index < 3) applyNp(replay, index);
+  }
+}
+
+function applyNp(replay: PartyReplay, sourceIndex: number) {
+  const { members } = replay;
   const servant = members[sourceIndex]?.servant;
   if (!servant) return;
   const key = memberKey(members[sourceIndex]);
@@ -828,9 +840,9 @@ export function deriveReplayAfterPreparationActions(initial: PartyReplay, action
   return replay;
 }
 
-export function deriveReplayAfterAttackCards(initial: PartyReplay, cards: ReadonlyArray<{ card: string | null | undefined }>): PartyReplay {
+export function deriveReplayAfterAttackCards(initial: PartyReplay, cards: AttackCards): PartyReplay {
   const replay = clonePartyReplay(initial);
-  for (const card of cards) applyAttackCard(replay.members, card.card, replay);
+  applyAttackCards(replay, cards);
   return replay;
 }
 
@@ -843,7 +855,7 @@ export function deriveMembersAfterPreparationActions(
 
 export function deriveMembersAfterAttackCards(
   initialMembers: PartyMember[],
-  cards: ReadonlyArray<{ card: string | null | undefined }>
+  cards: AttackCards
 ): PartyMember[] {
   return deriveReplayAfterAttackCards(createPartyReplay(initialMembers), cards).members;
 }
@@ -859,7 +871,7 @@ export function deriveLineupAfterPreparationActions(
 
 export function deriveLineupAfterAttackCards(
   initialLineup: (Servant | null)[],
-  cards: ReadonlyArray<{ card: string | null | undefined }>
+  cards: AttackCards
 ): (Servant | null)[] {
   return partyMembersToServants(
     deriveMembersAfterAttackCards(toPartyMembers(initialLineup), cards)
@@ -957,8 +969,8 @@ function applyTurnLineupChanges(
     applyPreparationAction(members, action, "immediate", replay);
   }
 
-  for (const card of turn.attackPriority) {
-    applyAttackCard(members, card.card, replay);
+  if ((turn.attackMode ?? "normal") === "normal") {
+    applyAttackCards(replay, turn.attackPriority);
   }
 
   for (const action of turn.preparationActions ?? turn.servantActions) {

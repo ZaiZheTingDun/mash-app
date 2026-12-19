@@ -7,7 +7,7 @@ import { useCommandDocument } from "./useCommandDocument";
 import { BattleSceneBlock } from "./BattleSceneBlock";
 import { preparationSkillUsageBeforeTurn } from "./preparationSkillUsage";
 import {
-  deriveTurnPartyReplay,
+  deriveTurnPartyMembers,
   partyMembersToServants,
   toPartyMembers,
   type PartyMember,
@@ -85,8 +85,7 @@ export function CommandEditor({
   const { scenes, wave: activeIndex, turn: activeTurnIndex } = document;
   const activeScene = scenes[activeIndex];
   const activeTurn = activeScene.turns[activeTurnIndex];
-  const activePartyReplay = deriveTurnPartyReplay(initialPartyMembers, scenes, activeIndex, activeTurnIndex);
-  const activePartyMembers = activePartyReplay.members;
+  const activePartyMembers = deriveTurnPartyMembers(initialPartyMembers, scenes, activeIndex, activeTurnIndex);
   const configured = (turn: BattleTurn) => Boolean(turn.preparationActions?.length || turn.enemyTarget || turn.attackPriority.some(card => card.card) || turn.attackMode !== "normal");
   return <CommandWorkspace
     wave={activeIndex} waveCount={scenes.length} turn={activeTurnIndex} turns={activeScene.turns}
@@ -99,7 +98,7 @@ export function CommandEditor({
   >
     <BattleSceneBlock key={`${projectId}:${activeScene.id}:${activeTurn.id}:${step}`} scene={activeTurn}
       previousSkillUsage={skillEditorLayout === "simple" ? preparationSkillUsageBeforeTurn(initialPartyMembers, scenes, activeIndex, activeTurnIndex) : undefined}
-      partyServants={partyMembersToServants(activePartyMembers)} partyMembers={activePartyMembers} partyReplay={activePartyReplay}
+      partyServants={partyMembersToServants(activePartyMembers)} partyMembers={activePartyMembers}
       disableAutoSkillTargetRecognition={disableAutoSkillTargetRecognition} mysticCode={mysticCode} homeMasterCode={homeMasterCode} mysticCodeGender={mysticCodeGender}
       skillEditorLayout={skillEditorLayout}
       turnAttackModesEnabled={turnAttackModesEnabled} step={step}

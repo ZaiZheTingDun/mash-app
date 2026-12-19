@@ -131,6 +131,25 @@ pub(crate) fn normal_current_party_members_from(
     .members
 }
 
+// Saved normal priorities survive mode changes. Only normal mode uses them,
+// and a single NP slot can be selected at most once in the same hand.
+fn planned_np_slots(turn: &BattleTurn) -> impl Iterator<Item = usize> + '_ {
+    let priorities = match turn.attack_mode {
+        AttackMode::Normal => turn.attack_priority.as_slice(),
+        AttackMode::Critical | AttackMode::Advanced => &[],
+    };
+    let mut used = [false; 3];
+    priorities.iter().filter_map(move |card| {
+        let (position, kind) = parse_priority_card(card.card.as_deref()?)?;
+        let index = position - 1;
+        if kind != "np" || used[index] {
+            return None;
+        }
+        used[index] = true;
+        Some(index)
+    })
+}
+
 pub(crate) fn normal_party_state_from(
     members: [Option<PartyMemberRuntime>; 6],
     scenes: &[BattleScene],
@@ -168,9 +187,7 @@ pub(crate) fn normal_party_state_from(
             }
 
             if before_current_scene || before_current_turn {
-                party.submit_attack(turn.attack_priority.iter().filter_map(|card| {
-                    parse_index(card.card.as_deref()?.strip_suffix("_np")?, "servant_")
-                }));
+                party.submit_attack(planned_np_slots(turn));
                 party.resolve_attack();
             }
         }

@@ -171,3 +171,37 @@ fn saved_support_in_slot_three_retires_before_the_next_wave() {
         ]
     );
 }
+
+#[test]
+fn hidden_normal_np_does_not_consume_the_buff_or_skip_end_of_turn_skills() {
+    for mode in [AttackMode::Critical, AttackMode::Advanced] {
+        let mut original = party();
+        original[1].as_mut().unwrap().servant_id = Some(315);
+        let habetrot = serde_json::from_value(serde_json::json!({
+            "type": "servant", "id": "withdraw", "servant": "servant_2", "skill": "skill_3"
+        }))
+        .unwrap();
+        let mut first = turn(vec![skill(chosen(1)), habetrot], vec![card("servant_1_np")]);
+        first.attack_mode = mode;
+        let scenes = [scene(vec![first, turn(vec![], vec![card("servant_1_np")])])];
+        let before = normal_current_party_members_from(original.clone(), &scenes, 0, 1, None);
+        assert_eq!(before[0], original[0]);
+        assert_eq!(before[1], original[3]);
+        let after = normal_current_party_members_from(original.clone(), &scenes, 0, 2, None);
+        assert_eq!(after[0], original[4]);
+    }
+}
+
+#[test]
+fn repeated_np_priorities_count_as_one_use_per_turn() {
+    let mut original = party();
+    original[0].as_mut().unwrap().servant_id = Some(463);
+    let scenes = [scene(vec![
+        turn(vec![], vec![card("servant_1_np"), card("servant_1_np")]),
+        turn(vec![], vec![card("servant_1_np")]),
+    ])];
+    let before = normal_current_party_members_from(original.clone(), &scenes, 0, 1, None);
+    assert_eq!(before[0], original[0]);
+    let after = normal_current_party_members_from(original.clone(), &scenes, 0, 2, None);
+    assert_eq!(after[0], original[3]);
+}
