@@ -28,11 +28,22 @@ pub(super) trait SkillIo {
     fn target(&mut self, point: Point) -> bool;
     fn wait_activation(&mut self) -> AutomationResult<bool>;
     fn finish(&mut self) -> AutomationResult<bool>;
-    fn fail(&mut self, label: &str, reason: &str) -> bool;
+    fn fail(&mut self, label: &str, reason: &str) -> SkillExecution;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SkillExecution {
+    Applied,
+    AlreadyUsed,
+    Failed,
 }
 
 impl OrdinarySkill<'_> {
-    pub(super) fn play(&self, io: &mut impl SkillIo, verify: bool) -> AutomationResult<bool> {
+    pub(super) fn play(
+        &self,
+        io: &mut impl SkillIo,
+        verify: bool,
+    ) -> AutomationResult<SkillExecution> {
         let expected = skill_post_tap_expectation(self.selection, self.target, false);
         let mut retry = false;
         loop {
@@ -48,14 +59,14 @@ impl OrdinarySkill<'_> {
             match io.confirm(self.label, expected)? {
                 None if can_retry => continue,
                 None => return Ok(io.fail(self.label, SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE)),
-                Some(SkillPostTapOutcome::AlreadyUsed) => return Ok(true),
+                Some(SkillPostTapOutcome::AlreadyUsed) => return Ok(SkillExecution::AlreadyUsed),
                 Some(
                     SkillPostTapOutcome::Confirmed | SkillPostTapOutcome::ProceedWithoutDialog,
                 ) => {}
             }
             if let Some(option) = self.selection {
                 if !io.choose(option, self.label) {
-                    return Ok(false);
+                    return Ok(SkillExecution::Failed);
                 }
             }
             if let Some(point) = self.target {
@@ -82,7 +93,7 @@ impl OrdinarySkill<'_> {
             if !io.finish()? {
                 return Ok(io.fail(self.label, "等待攻击按钮超时"));
             }
-            return Ok(true);
+            return Ok(SkillExecution::Applied);
         }
     }
 }
@@ -145,8 +156,9 @@ impl SkillIo for Runner {
         self.skip_after_skill()?;
         self.wait_for_attack_button("Battle", SKILL_WAIT_TIMEOUT)
     }
-    fn fail(&mut self, label: &str, reason: &str) -> bool {
-        self.fail_skill_execution(label, reason)
+    fn fail(&mut self, label: &str, reason: &str) -> SkillExecution {
+        self.fail_skill_execution(label, reason);
+        SkillExecution::Failed
     }
 }
 

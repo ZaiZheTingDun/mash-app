@@ -9,6 +9,7 @@ import type {
   BattleScene,
   BattleTurn,
   PreparationAction,
+  SkillSelection,
 } from "../../types/command";
 import type { Servant } from "../../types/servant";
 import changeOrderRulesJson from "../../../src-tauri/src/resources/change_order_servants.json";
@@ -27,7 +28,8 @@ type ChangeOrderRule = {
   servantId: number;
   trigger:
     | { type: "attackCard"; card: "np"; activationUseCount?: number }
-    | { type: "servantSkill"; skill: string };
+    | { type: "servantSkill"; skill: string }
+    | { type: "servantSkillThenNp"; skill: string; selection: SkillSelection; durationTurns: number };
   effect:
     | { type: "removeSelf" }
     | { type: "removeFirstAlly" }
@@ -36,6 +38,31 @@ type ChangeOrderRule = {
 };
 
 const CHANGE_ORDER_RULES = changeOrderRulesJson as ChangeOrderRule[];
+
+/** A derived preview of backend commands; never persisted or edited by the UI. */
+export interface PartyReplay {
+  members: PartyMember[];
+  npUseCounts: Map<string, number>;
+  pendingNpEffects: { memberKey: string; rule: ChangeOrderRule; remainingTurns: number }[];
+}
+
+function memberKey(member: PartyMember): string {
+  return member.memberId
+    ? `member:${member.memberId}`
+    : `servant:${member.servant?.id}:${member.isSupport}`;
+}
+
+export function createPartyReplay(members: PartyMember[]): PartyReplay {
+  return { members: members.map((member) => ({ ...member })), npUseCounts: new Map(), pendingNpEffects: [] };
+}
+
+function clonePartyReplay(replay: PartyReplay): PartyReplay {
+  return {
+    members: replay.members.map((member) => ({ ...member })),
+    npUseCounts: new Map(replay.npUseCounts),
+    pendingNpEffects: replay.pendingNpEffects.map((pending) => ({ ...pending })),
+  };
+}
 
 export function toPartyMembers(lineup: (Servant | null)[]): PartyMember[] {
   return lineup.map((servant) => ({ memberId: null, servant, isSupport: false }));
@@ -713,7 +740,8 @@ function applyRule(
 function applyPreparationAction(
   members: PartyMember[],
   action: PreparationAction,
-  timing: ChangeOrderRule["timing"] = "immediate"
+  timing: ChangeOrderRule["timing"] = "immediate",
+  replay?: PartyReplay
 ) {
   const resolvedAction = resolvePreparationAction(action, members);
   if (timing === "endOfTurn" && action.type !== "servant") return;
@@ -742,6 +770,18 @@ function applyPreparationAction(
   if (sourceIndex == null || !resolvedAction.skill) return;
   const servant = members[sourceIndex]?.servant;
   if (!servant) return;
+  if (timing === "immediate" && replay) {
+    for (const rule of CHANGE_ORDER_RULES) {
+      const trigger = rule.trigger;
+      const selection = resolvedAction.skillSelection;
+      if (rule.servantId !== servant.id || trigger.type !== "servantSkillThenNp" ||
+        trigger.skill !== resolvedAction.skill || selection?.type !== trigger.selection.type ||
+        selection.index !== trigger.selection.index || selection.optionCount !== trigger.selection.optionCount) continue;
+      const key = memberKey(members[sourceIndex]);
+      replay.pendingNpEffects = replay.pendingNpEffects.filter((pending) => pending.memberKey !== key || pending.rule !== rule);
+      replay.pendingNpEffects.push({ memberKey: key, rule, remainingTurns: trigger.durationTurns });
+    }
+  }
   const rule = CHANGE_ORDER_RULES.find(
     (r) =>
       r.servantId === servant.id &&
@@ -752,17 +792,30 @@ function applyPreparationAction(
   if (rule) applyRule(members, sourceIndex, rule);
 }
 
-function applyAttackCard(
-  members: PartyMember[],
-  card: string | null | undefined,
-  npUseCounts: Map<number, number>
-) {
-  const sourceIndex = parseServantPosition(card);
-  if (sourceIndex == null || !card?.endsWith("_np")) return;
+type AttackCards = ReadonlyArray<{ card: string | null | undefined }>;
+
+function applyAttackCards(replay: PartyReplay, cards: AttackCards) {
+  // Bind the entire chain before a retreat can put a substitute in the same slot.
+  const sources = new Set<PartyMember>();
+  for (const { card } of cards) {
+    const index = parseServantPosition(card);
+    if (index == null || index >= 3 || !card?.endsWith("_np")) continue;
+    const source = replay.members[index];
+    if (source?.servant) sources.add(source);
+  }
+  for (const source of sources) {
+    const index = replay.members.indexOf(source);
+    if (index >= 0 && index < 3) applyNp(replay, index);
+  }
+}
+
+function applyNp(replay: PartyReplay, sourceIndex: number) {
+  const { members } = replay;
   const servant = members[sourceIndex]?.servant;
   if (!servant) return;
-  const nextCount = (npUseCounts.get(servant.id) ?? 0) + 1;
-  npUseCounts.set(servant.id, nextCount);
+  const key = memberKey(members[sourceIndex]);
+  const nextCount = (replay.npUseCounts.get(key) ?? 0) + 1;
+  replay.npUseCounts.set(key, nextCount);
   const rule = CHANGE_ORDER_RULES.find(
     (r) =>
       r.servantId === servant.id &&
@@ -773,29 +826,38 @@ function applyAttackCard(
         r.trigger.activationUseCount === nextCount)
   );
   if (rule) applyRule(members, sourceIndex, rule);
+  const effects = replay.pendingNpEffects.filter((pending) => pending.memberKey === key);
+  replay.pendingNpEffects = replay.pendingNpEffects.filter((pending) => pending.memberKey !== key);
+  for (const pending of effects) {
+    const index = members.findIndex((member, i) => i < 3 && member.servant && memberKey(member) === key);
+    if (index !== -1) applyRule(members, index, pending.rule);
+  }
+}
+
+export function deriveReplayAfterPreparationActions(initial: PartyReplay, actions: PreparationAction[]): PartyReplay {
+  const replay = clonePartyReplay(initial);
+  for (const action of actions) applyPreparationAction(replay.members, action, "immediate", replay);
+  return replay;
+}
+
+export function deriveReplayAfterAttackCards(initial: PartyReplay, cards: AttackCards): PartyReplay {
+  const replay = clonePartyReplay(initial);
+  applyAttackCards(replay, cards);
+  return replay;
 }
 
 export function deriveMembersAfterPreparationActions(
   initialMembers: PartyMember[],
   actions: PreparationAction[]
 ): PartyMember[] {
-  const members = initialMembers.map((member) => ({ ...member }));
-  for (const action of actions) {
-    applyPreparationAction(members, action);
-  }
-  return members;
+  return deriveReplayAfterPreparationActions(createPartyReplay(initialMembers), actions).members;
 }
 
 export function deriveMembersAfterAttackCards(
   initialMembers: PartyMember[],
-  cards: ReadonlyArray<{ card: string | null | undefined }>
+  cards: AttackCards
 ): PartyMember[] {
-  const members = initialMembers.map((member) => ({ ...member }));
-  const npUseCounts = new Map<number, number>();
-  for (const card of cards) {
-    applyAttackCard(members, card.card, npUseCounts);
-  }
-  return members;
+  return deriveReplayAfterAttackCards(createPartyReplay(initialMembers), cards).members;
 }
 
 export function deriveLineupAfterPreparationActions(
@@ -809,7 +871,7 @@ export function deriveLineupAfterPreparationActions(
 
 export function deriveLineupAfterAttackCards(
   initialLineup: (Servant | null)[],
-  cards: ReadonlyArray<{ card: string | null | undefined }>
+  cards: AttackCards
 ): (Servant | null)[] {
   return partyMembersToServants(
     deriveMembersAfterAttackCards(toPartyMembers(initialLineup), cards)
@@ -838,15 +900,14 @@ export function deriveScenePartyMembers(
   initialMembers: PartyMember[],
   scenes: BattleScene[]
 ): PartyMember[][] {
-  const members = initialMembers.map((member) => ({ ...member }));
+  const replay = createPartyReplay(initialMembers);
   const sceneMembers: PartyMember[][] = [];
-  const npUseCounts = new Map<number, number>();
 
   for (const scene of scenes) {
-    sceneMembers.push(members.map((member) => ({ ...member })));
+    sceneMembers.push(replay.members.map((member) => ({ ...member })));
 
     for (const turn of sceneTurns(scene)) {
-      applyTurnLineupChanges(members, turn, npUseCounts);
+      applyTurnLineupChanges(replay, turn);
     }
   }
 
@@ -859,21 +920,29 @@ export function deriveTurnPartyMembers(
   targetSceneIndex: number,
   targetTurnIndex: number
 ): PartyMember[] {
-  const members = initialMembers.map((member) => ({ ...member }));
-  const npUseCounts = new Map<number, number>();
+  return deriveTurnPartyReplay(initialMembers, scenes, targetSceneIndex, targetTurnIndex).members;
+}
+
+export function deriveTurnPartyReplay(
+  initialMembers: PartyMember[],
+  scenes: BattleScene[],
+  targetSceneIndex: number,
+  targetTurnIndex: number
+): PartyReplay {
+  const replay = createPartyReplay(initialMembers);
 
   for (const [sceneIndex, scene] of scenes.entries()) {
     if (sceneIndex > targetSceneIndex) break;
     const turns = sceneTurns(scene);
     for (const [turnIndex, turn] of turns.entries()) {
       if (sceneIndex === targetSceneIndex && turnIndex >= targetTurnIndex) {
-        return members.map((member) => ({ ...member }));
+        return replay;
       }
-      applyTurnLineupChanges(members, turn, npUseCounts);
+      applyTurnLineupChanges(replay, turn);
     }
   }
 
-  return members.map((member) => ({ ...member }));
+  return replay;
 }
 
 function sceneTurns(scene: BattleScene): BattleTurn[] {
@@ -892,19 +961,25 @@ function sceneTurns(scene: BattleScene): BattleTurn[] {
 }
 
 function applyTurnLineupChanges(
-  members: PartyMember[],
-  turn: BattleTurn,
-  npUseCounts: Map<number, number>
+  replay: PartyReplay,
+  turn: BattleTurn
 ) {
+  const members = replay.members;
   for (const action of turn.preparationActions ?? turn.servantActions) {
-    applyPreparationAction(members, action, "immediate");
+    applyPreparationAction(members, action, "immediate", replay);
   }
 
-  for (const card of turn.attackPriority) {
-    applyAttackCard(members, card.card, npUseCounts);
+  if ((turn.attackMode ?? "normal") === "normal") {
+    applyAttackCards(replay, turn.attackPriority);
   }
 
   for (const action of turn.preparationActions ?? turn.servantActions) {
     applyPreparationAction(members, action, "endOfTurn");
   }
+  const presentKeys = new Set(members.filter((member) => member.servant).map(memberKey));
+  const frontKeys = new Set(members.slice(0, 3).filter((member) => member.servant).map(memberKey));
+  replay.pendingNpEffects = replay.pendingNpEffects.filter((pending) => {
+    if (frontKeys.has(pending.memberKey)) pending.remainingTurns -= 1;
+    return pending.remainingTurns > 0 && presentKeys.has(pending.memberKey);
+  });
 }

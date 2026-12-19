@@ -40,6 +40,7 @@ impl Runner {
     pub(crate) fn execute_turn_skills(&mut self, turn: &BattleTurn) -> AutomationResult<bool> {
         #[cfg(dev)]
         let _span = battle_span!(self, "battle.skills").entered();
+        self.ensure_observed_party();
         for action in turn_preparation_actions(turn) {
             match action {
                 Action::Servant {
@@ -80,8 +81,10 @@ impl Runner {
                         selection: skill_selection.as_ref(),
                     };
                     let verify = self.config.verify_skill_activation;
-                    if !skill.play(self, verify)? {
-                        return Ok(false);
+                    match skill.play(self, verify)? {
+                        SkillExecution::Failed => return Ok(false),
+                        SkillExecution::AlreadyUsed => continue,
+                        SkillExecution::Applied => {}
                     }
                 }
                 Action::Equipment {
@@ -159,8 +162,10 @@ impl Runner {
                             selection: None,
                         };
                         let verify = self.config.verify_skill_activation;
-                        if !skill.play(self, verify)? {
-                            return Ok(false);
+                        match skill.play(self, verify)? {
+                            SkillExecution::Failed => return Ok(false),
+                            SkillExecution::AlreadyUsed => continue,
+                            SkillExecution::Applied => {}
                         }
                     }
                 }
@@ -256,6 +261,9 @@ impl Runner {
                 Action::EnemyTarget { target, .. } => {
                     self.select_enemy_target(target.as_deref())?;
                 }
+            }
+            if self.ensure_observed_party().apply_action(action) {
+                self.emit_debug("Battle", "已记录宝具后退场状态");
             }
         }
         Ok(true)
@@ -727,7 +735,7 @@ impl Runner {
 }
 
 mod ordinary;
-use ordinary::{OrdinarySkill, SkillActor};
+use ordinary::{OrdinarySkill, SkillActor, SkillExecution};
 
 mod helpers;
 pub(crate) use helpers::*;
