@@ -13,6 +13,11 @@ if TYPE_CHECKING:
     from mash_cv.streaming.protocol import DeviceStream
 
 
+def missing_frame_error(stream: "DeviceStream", pending: str) -> str:
+    """Keep the original stop reason distinct from a temporary gap in a live stream."""
+    return pending if stream.is_alive() else stream.stopped_error
+
+
 class FrameSource:
     def __init__(self, diagnostics: RecognitionDiagnostics) -> None:
         self.recognition_diagnostics = diagnostics
@@ -37,11 +42,7 @@ class FrameSource:
         # instead of failing the CV call immediately.
         frame = self.stream.wait_for_frame(timeout=float(cmd.get("waitSeconds", 5.0)))
         if frame is None:
-            # Distinguish "decoder thread died" from "no frame yet" so the runner
-            # can fail fast instead of silently grinding on a dead stream.
-            if not self.stream.is_alive():
-                return None, self.stream.stopped_error
-            return None, f"no frame available yet from {self.stream.source} stream"
+            return None, missing_frame_error(self.stream, f"no frame available yet from {self.stream.source} stream")
         return frame, None
 
     def start_stream(self, cmd: dict, confirm_retry=None) -> dict:
@@ -155,12 +156,7 @@ class FrameSource:
             return {"ok": False, "error": f"unsupported frame format: {image_format}"}
         frame = self.stream.wait_for_frame(timeout=wait) if wait > 0 else self.stream.get_latest_bgr()
         if frame is None:
-            if not self.stream.is_alive():
-                return {
-                    "ok": False,
-                    "error": self.stream.stopped_error,
-                }
-            return {"ok": False, "error": "no frame available yet"}
+            return {"ok": False, "error": missing_frame_error(self.stream, "no frame available yet")}
         ok, encoded = cv2.imencode(extension, frame, params)
         if not ok:
             return {"ok": False, "error": "frame encoding failed"}

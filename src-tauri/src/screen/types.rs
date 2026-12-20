@@ -232,7 +232,21 @@ pub struct OrderChangeSelectionProbe {
     pub sample_lumas: Vec<f64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+/// All observations come from one snapshot. Missing controls are not negative matches.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MasterSkillFrame {
+    pub stream_id: Option<String>,
+    pub frame_id: Option<u64>,
+    pub master_panel: Option<bool>,
+    pub menu: Option<bool>,
+    pub attack: Option<bool>,
+    pub target: Option<bool>,
+    pub order_change: Option<bool>,
+    pub dialog: Option<SkillUseDialogProbe>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillUseDialogProbe {
     pub found: bool,
