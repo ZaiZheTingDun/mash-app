@@ -204,7 +204,7 @@ pub(super) fn configure_controlled_using(
         shell(script)
     };
     for (package, message) in [
-        ("com.reqable.android", "请先在设备上安装 Reqable"),
+        ("com.reqable.android", target::REQABLE_MISSING),
         (
             package,
             if server == Server::Cn {

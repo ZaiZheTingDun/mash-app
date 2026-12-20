@@ -13,7 +13,7 @@ import { CaptureClientPicker } from "./CaptureClientPicker";
 import { CaptureImportDialog } from "./CaptureImportDialog";
 import { CaptureInventory, CaptureInventorySkeleton } from "./CaptureInventory";
 import { usePacketCapture } from "./usePacketCapture";
-import { openExternalUrl } from "../../tauri";
+import { copyTextToClipboard, openExternalUrl } from "../../tauri";
 
 function dateLabel(timestamp: number) {
   return new Date(timestamp).toLocaleDateString("sv-SE").replace(/-/g, ".");
@@ -23,22 +23,47 @@ function timeLabel(timestamp: number) {
 }
 
 const API_SERVICE_GUIDE = "https://docs.mash.xiaotongx.com/guides/package-capture/#api-%E6%9C%8D%E5%8A%A1";
+const INSTALL_GUIDE = "https://docs.mash.xiaotongx.com/guides/package-capture/#%E5%BF%85%E8%A6%81%E6%9D%A1%E4%BB%B6";
+
+function GuideCopyPrompt({ url }: { url: string }) {
+  const [result, setResult] = useState<"copied" | "failed" | null>(null);
+  const copy = async () => {
+    try {
+      await copyTextToClipboard(url);
+      setResult("copied");
+    } catch {
+      setResult("failed");
+    }
+  };
+  return <span role="alert">
+    {result === "failed" ? "复制失败，请再次点击" : "无法打开浏览器，请点击"}
+    <Link asChild underline="always"><button type="button" onClick={copy}>复制链接</button></Link>
+    {result === "copied" && "（已复制）"}
+  </span>;
+}
 
 function CaptureStatusMessage({ message, manualEntry }: { message: string; manualEntry?: ReactNode }) {
-  const [failedMessage, setFailedMessage] = useState<string | null>(null);
-  return <>{message.split(/(开启 API 服务|创建 API key|复制生成的 API key|手动输入(?: Reqable API key| API key)?)/g).map((part, index) =>
-    part.startsWith("手动输入") && manualEntry
-      ? <Fragment key={index}>{manualEntry}</Fragment>
-      : part === "开启 API 服务" || part === "创建 API key" || part === "复制生成的 API key"
-      ? <a key={index} href={API_SERVICE_GUIDE} target="_blank" rel="noopener noreferrer" onClick={event => {
-        // Handle the desktop bridge explicitly and prevent a second open from
-        // the opener plugin's document-level anchor listener.
-        event.preventDefault();
-        setFailedMessage(null);
-        void openExternalUrl(API_SERVICE_GUIDE).catch(() => setFailedMessage(message));
-      }}>{part}</a>
-      : part,
-  )}{manualEntry && !message.includes("手动输入") && <> {manualEntry}</>}{failedMessage === message && <small role="alert">无法打开浏览器，请手动访问：{API_SERVICE_GUIDE}</small>}</>;
+  const [failedGuide, setFailedGuide] = useState<{ message: string; url: string } | null>(null);
+  const guideLink = (label: string, url: string) =>
+    <a href={url} target="_blank" rel="noopener noreferrer" onClick={event => {
+      // Avoid a second open from the opener plugin's document-level anchor listener.
+      event.preventDefault();
+      setFailedGuide(null);
+      void openExternalUrl(url).catch(() => setFailedGuide({ message, url }));
+    }}>{label}</a>;
+  const parts = message.split(/(请先安装 Reqable|开启 API 服务|创建 API key|复制生成的 API key|手动输入(?: Reqable API key| API key)?)/g);
+  return <>
+    {parts.map((part, index) => {
+      if (part === "请先安装 Reqable") return <Fragment key={index}>请先{guideLink("安装 Reqable", INSTALL_GUIDE)}</Fragment>;
+      if (part.startsWith("手动输入") && manualEntry) return <Fragment key={index}>{manualEntry}</Fragment>;
+      if (part === "开启 API 服务" || part === "创建 API key" || part === "复制生成的 API key") {
+        return <Fragment key={index}>{guideLink(part, API_SERVICE_GUIDE)}</Fragment>;
+      }
+      return part;
+    })}
+    {manualEntry && !message.includes("手动输入") && <> {manualEntry}</>}
+    {failedGuide?.message === message && <> <GuideCopyPrompt url={failedGuide.url} /></>}
+  </>;
 }
 
 function CaptureEmpty({ title, detail, loading = false }: { title: string; detail?: string; loading?: boolean }) {

@@ -1,12 +1,62 @@
 use super::*;
 
 #[test]
+fn missing_reqable_allows_client_selection_and_guides_setup_and_start_until_installed() {
+    for (server, game) in [
+        (Server::Cn, "com.bilibili.fgo.mi"),
+        (Server::Jp, "com.aniplex.fategrandorder"),
+    ] {
+        let store = CaptureTargetStore::default();
+        let packages = [game, "com.reqable.android.helper"];
+        let mut run = device("device", &packages);
+        let list = store
+            .select_using(server, None, "device", game, &mut run)
+            .unwrap();
+        let context = CaptureClientContext {
+            serial: list.serial,
+            server,
+            selected_package: list.selected_package,
+        };
+        for expected in [None, Some(&context)] {
+            assert_eq!(
+                store
+                    .resolve_using(server, None, expected, &mut run)
+                    .unwrap_err(),
+                "当前设备未安装 Reqable。请先安装 Reqable，然后点击「环境配置」。"
+            );
+        }
+        assert_eq!(
+            store
+                .resolve_using(
+                    server,
+                    None,
+                    Some(&context),
+                    &mut device("device", &[game, "com.reqable.android"])
+                )
+                .unwrap(),
+            ("device".into(), game.into())
+        );
+    }
+}
+
+#[test]
+fn package_query_failure_is_not_reported_as_missing_reqable() {
+    let store = CaptureTargetStore::default();
+    let error = store.resolve_using(Server::Cn, None, None, &mut |args| match args {
+        ["devices", "-l"] => Ok(b"List of devices attached\ndevice device\n".to_vec()),
+        _ => Err("device offline".into()),
+    });
+    assert_eq!(error.unwrap_err(), "device offline");
+}
+
+#[test]
 fn operations_reject_a_stale_displayed_server_device_or_client() {
     let store = CaptureTargetStore::default();
     let packages = [
         "com.bilibili.fatego",
         "com.bilibili.fgo.mi",
         "com.aniplex.fategrandorder",
+        "com.reqable.android",
     ];
     store
         .select_using(
@@ -97,6 +147,7 @@ fn a_channel_client_works_without_the_official_app_and_multiple_clients_require_
             "com.android.launcher",
             channel,
             "com.aniplex.fategrandorder",
+            "com.reqable.android",
         ];
         let mut run = device("device", &packages);
         let list = store.list_using(Server::Cn, None, &mut run).unwrap();
@@ -116,7 +167,14 @@ fn a_channel_client_works_without_the_official_app_and_multiple_clients_require_
         );
     }
     let store = CaptureTargetStore::default();
-    let mut run = device("device", &["com.bilibili.fatego", "com.bilibili.fgo.mi"]);
+    let mut run = device(
+        "device",
+        &[
+            "com.bilibili.fatego",
+            "com.bilibili.fgo.mi",
+            "com.reqable.android",
+        ],
+    );
     assert!(store
         .list_using(Server::Cn, None, &mut run)
         .unwrap()
@@ -169,7 +227,7 @@ fn selections_are_isolated_by_device_and_server_and_removed_choices_never_fall_b
             .as_deref(),
         Some("com.aniplex.fategrandorder")
     );
-    let mut removed = device("first", &["com.bilibili.fatego"]);
+    let mut removed = device("first", &["com.bilibili.fatego", "com.reqable.android"]);
     assert!(store
         .list_using(Server::Cn, None, &mut removed)
         .unwrap()

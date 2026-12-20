@@ -59,6 +59,11 @@ export function openExternalUrl(url: string): Promise<void> {
   return tauriOpenUrl(url);
 }
 
+export async function copyTextToClipboard(text: string): Promise<void> {
+  if (shouldUseDevMock()) return navigator.clipboard.writeText(text);
+  return tauriInvoke<void>("plugin:clipboard-manager|write_text", { text });
+}
+
 export function listen<T>(
   event: string,
   handler: (event: Event<T>) => void,
