@@ -55,6 +55,30 @@ def test_shared_config_contains_all_battle_sources_and_separate_ctc_regions():
     assert all(region.width == 0.0297 for region in sources["np_gauge"].regions)
 
 
+def test_middle_enemy_sequence_includes_first_digit_of_seven_digit_hp(tmp_path):
+    raw = tmp_path / "raw" / "battle" / "jp"
+    raw.mkdir(parents=True)
+    for height in (720, 1080, 1440):
+        scale = height / 1080
+        image = np.zeros((height, round(1920 * scale), 3), dtype=np.uint8)
+        # The leading 3 of 3,600,806 starts at x=540 in a 1920-wide JP frame.
+        image[round(66 * scale):round(90 * scale), round(540 * scale):round(557 * scale)] = 255
+        assert cv2.imwrite(str(raw / f"{height}.png"), image)
+
+    extract_dataset(tmp_path)
+    rows = (tmp_path / "sequence-manifest.jsonl").read_text().splitlines()
+    middle = [r for r in map(json.loads, rows) if r["source"] == "enemy_hp" and r["slot"] == 1]
+    assert len(middle) == 3
+    for row in middle:
+        width, height = row["resolution"]
+        x, _, w, _ = row["sourceBboxPx"]
+        assert x < round(540 * height / 1080)
+        assert x + w == round(width * 0.375)
+        crop = cv2.imread(str(tmp_path / row["image"]))
+        original = cv2.imread(str(raw / f"{height}.png"))
+        assert np.count_nonzero(crop) == np.count_nonzero(original)
+
+
 def test_extract_dataset_writes_manifest_and_preserves_existing_labels(tmp_path):
     dataset_root = tmp_path / "data"
     raw_dir = dataset_root / "raw" / "cn"

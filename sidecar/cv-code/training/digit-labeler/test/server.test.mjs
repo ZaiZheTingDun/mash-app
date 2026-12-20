@@ -139,3 +139,107 @@ test("HTTP server returns the page and catalog", async () => {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test("CTC requests share predictions without changing labels or persisting suggestions", async (t) => {
+  const { store, sequence, dataRoot } = await fixture({ withSequence: true });
+  const expected = { [sequence.id]: { label: "007", confidence: 0.4, confident: false } };
+  let calls = 0;
+  const server = createLabelServer(store, {
+    predict: async (root) => {
+      assert.equal(root, dataRoot);
+      calls += 1;
+      return expected;
+    },
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/api/sequence-suggestions`;
+  const responses = await Promise.all([fetch(url), fetch(url)]);
+  for (const response of responses) assert.deepEqual(await response.json(), expected);
+  assert.equal(calls, 1);
+  assert.equal(store.catalog().sequences[0].label, null);
+  const manifest = join(dataRoot, "sequence-manifest.jsonl");
+  assert.deepEqual(JSON.parse(await readFile(manifest, "utf8")), sequence);
+  await store.setSequenceLabel(sequence.id, "107");
+  assert.deepEqual(JSON.parse(await readFile(manifest, "utf8")), { ...sequence, label: "107" });
+});
+
+async function suggestionFixture(t, predict) {
+  const { store, sequence } = await fixture({ withSequence: true });
+  const other = { ...sequence, id: "other", label: "13" };
+  await writeFile(store.sequenceManifestPath, [sequence, other].map((s) => JSON.stringify(s)).join("\n"));
+  await store.initialize();
+  const server = createLabelServer(store, { predict });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/api`;
+  const load = () => fetch(`${url}/sequence-suggestions`);
+  async function save(label) {
+    const response = await fetch(`${url}/sequence-label`, {
+      method: "POST", body: JSON.stringify({ id: other.id, label }),
+    });
+    assert.equal(response.status, 200);
+  }
+  return { store, sequence, server, load, save };
+}
+
+test("clearing an existing label fills only the missing CTC suggestion and keeps it on refresh", async (t) => {
+  const calls = [];
+  const { store, sequence, load, save } = await suggestionFixture(t, async (_root, ids) => {
+    calls.push(ids);
+    return ids ? { other: { label: "13" } } : { [sequence.id]: { label: "90" } };
+  });
+  const original = { [sequence.id]: { label: "90" } };
+  const predictions = { ...original, other: { label: "13" } };
+  assert.deepEqual(await (await load()).json(), original);
+  await save(null);
+  for (const result of await Promise.all([load(), load()])) assert.deepEqual(await result.json(), predictions);
+  await save("invalid");
+  await save(null);
+  assert.deepEqual(await (await load()).json(), predictions);
+  assert.deepEqual(calls, [undefined, ["other"]]);
+  assert.equal(store.sequences[1].label, null);
+});
+
+test("clearing during the initial batch queues a targeted prediction that can be retried", async (t) => {
+  const started = Promise.withResolvers();
+  const first = Promise.withResolvers();
+  const calls = [];
+  const { sequence, server, load, save } = await suggestionFixture(t, async (_root, ids) => {
+    calls.push(ids);
+    if (calls.length === 1) {
+      started.resolve();
+      return first.promise;
+    }
+    if (calls.length === 2) throw new Error("temporary failure");
+    return { other: { label: "13" } };
+  });
+  const initial = load();
+  await started.promise;
+  await save(null);
+  const original = { [sequence.id]: { label: "90" } };
+  server.once("request", () => first.resolve(original));
+  const reload = load();
+  assert.deepEqual(await (await initial).json(), original);
+  assert.equal((await reload).status, 503);
+  assert.deepEqual(await (await load()).json(), { ...original, other: { label: "13" } });
+  assert.deepEqual(calls, [undefined, ["other"], ["other"]]);
+});
+
+test("prediction failure allows manual labeling and a retry", async (t) => {
+  const { store, sequence } = await fixture({ withSequence: true });
+  let calls = 0;
+  const server = createLabelServer(store, {
+    predict: async () => {
+      if (++calls === 1) throw new Error("model unavailable");
+      return {};
+    },
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/api/sequence-suggestions`;
+  assert.equal((await fetch(url)).status, 503);
+  assert.equal((await store.setSequenceLabel(sequence.id, "12")).label, "12");
+  assert.equal((await fetch(url)).status, 200);
+  assert.equal(calls, 2);
+});

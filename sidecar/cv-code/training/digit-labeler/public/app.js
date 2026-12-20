@@ -1,5 +1,7 @@
+import { handleInvalidShortcut } from "./shortcuts.js";
+
 const state = { samples: [], sequences: [], mode: "digit", visible: [], cursor: 0,
-  histories: { digit: [], sequence: [] }, busy: false };
+  histories: { digit: [], sequence: [] }, busy: false, predictionStatus: "" };
 const byId = (id) => document.getElementById(id);
 const allItems = () => state.mode === "digit" ? state.samples : state.sequences;
 const history = () => state.histories[state.mode];
@@ -34,11 +36,68 @@ function applyFilters(keepId = null) {
 
 function current() { return state.visible[state.cursor] ?? null; }
 
-function confirmSuggestion() {
+function currentSuggestion() {
   const sample = current();
-  const label = state.mode === "digit" ? sample?.suggestion?.label : sample?.suggestedLabel;
-  if (!sample || sample.label !== null || !label) return;
-  saveLabel(label);
+  if (!sample || sample.label !== null) return null;
+  if (sample.suggestion) return sample.suggestion;
+  return sample.suggestedLabel ? { label: sample.suggestedLabel } : null;
+}
+
+function confirmSuggestion() {
+  const suggestion = currentSuggestion();
+  if (suggestion) saveLabel(suggestion.label);
+}
+
+function renderSuggestion() {
+  const suggestion = currentSuggestion();
+  const status = byId("sequenceStatus");
+  status.hidden = state.mode !== "sequence" || current()?.label !== null || (!state.predictionStatus && !!suggestion);
+  status.textContent = state.predictionStatus || "没有候选，请输入数字或标记无效";
+  const panel = byId("suggestionPanel");
+  panel.hidden = !suggestion;
+  if (!suggestion) return;
+  panel.classList.toggle("low-confidence", suggestion.confident === false);
+  byId("suggestionValue").textContent = suggestion.label === "invalid" ? "无效（没有数字）" : suggestion.label;
+  if (suggestion.confidence !== undefined) {
+    byId("suggestionCaption").textContent = state.mode === "digit" ? "模型识别候选" : "CTC 整串识别候选";
+    const percent = Math.round(suggestion.confidence * 100);
+    byId("suggestionConfidence").textContent = suggestion.confident
+      ? `模型置信度 ${percent}%`
+      : `置信度较低 ${percent}%，请仔细确认`;
+  } else {
+    byId("suggestionCaption").textContent = "单字标签拼接候选";
+    byId("suggestionConfidence").textContent = "请核对完整区域，有遗漏时直接输入正确数字";
+  }
+  byId("confirmSuggestionButton").disabled = state.busy;
+}
+
+let suggestionRequest = 0;
+async function loadSequenceSuggestions() {
+  const request = ++suggestionRequest;
+  state.predictionStatus = "正在生成 CTC 推荐，可继续手动标注…";
+  renderSuggestion();
+  try {
+    const response = await fetch("/api/sequence-suggestions");
+    const suggestions = await response.json();
+    if (request !== suggestionRequest) return;
+    if (!response.ok) throw new Error(suggestions.error);
+    for (const sample of state.sequences) {
+      sample.suggestion = suggestions[sample.id] ?? null;
+    }
+    state.predictionStatus = "";
+  } catch {
+    if (request !== suggestionRequest) return;
+    state.predictionStatus = "CTC 推荐暂不可用，可继续手动标注或刷新页面重试";
+  }
+  // Update only the candidate so a late response never clears a correction in progress.
+  renderSuggestion();
+}
+
+function updateLabel(mode, sample, label) {
+  sample.label = label;
+  if (mode === "sequence" && label === null && !sample.suggestion) {
+    void loadSequenceSuggestions();
+  }
 }
 
 function render() {
@@ -53,7 +112,8 @@ function render() {
   byId("cropTitle").textContent = state.mode === "digit" ? "待标注字符" : "待标注完整数字区域";
   byId("shortcutHint").textContent = state.mode === "digit"
     ? "快捷键：Enter 确认模型候选，0–9 直接重标，X 标记无效，S 跳过，U 撤销，←/→ 浏览，Backspace 清除标签。"
-    : "输入完整数字后按 Enter 保存；可确认单字拼接候选，或标记无效。S 跳过，U 撤销，←/→ 浏览。";
+    : "Enter 确认候选，输入正确数字后按 Enter 保存。X 标记无效，S 跳过，U 撤销，←/→ 浏览。";
+  renderSuggestion();
   if (!sample) {
     byId("contextImage").removeAttribute("src");
     byId("cropImage").removeAttribute("src");
@@ -61,34 +121,12 @@ function render() {
     byId("position").textContent = "当前筛选没有样本";
     byId("sourceMeta").textContent = "可切换筛选条件继续查看";
     byId("labelMeta").textContent = "";
-    byId("suggestionPanel").hidden = true;
     return;
   }
   byId("position").textContent = `${state.cursor + 1} / ${state.visible.length}`;
   byId("sourceMeta").textContent = `${sample.screenshotType ?? "battle"} · ${sample.server.toUpperCase()} · ${sample.source} #${sample.slot ?? "—"} · ${sample.resolution.join("×")}`;
   byId("labelMeta").textContent = `当前标签：${sample.label ?? "未标注"}`;
   if (state.mode === "sequence") byId("sequenceInput").value = sample.label === "invalid" ? "" : sample.label ?? "";
-  const suggestion = sample.label === null
-    ? state.mode === "digit" ? sample.suggestion : sample.suggestedLabel
-    : null;
-  const suggestionPanel = byId("suggestionPanel");
-  suggestionPanel.hidden = !suggestion;
-  if (suggestion) {
-    byId("suggestionCaption").textContent = state.mode === "digit" ? "模型识别候选" : "旧单字标签拼接候选（请核对整张图）";
-    byId("suggestionValue").textContent = (state.mode === "digit" ? suggestion.label : suggestion) === "invalid"
-      ? "无效（没有数字）"
-      : state.mode === "digit" ? suggestion.label : suggestion;
-    if (state.mode === "digit") {
-      const confidencePercent = Math.round(suggestion.confidence * 100);
-      byId("suggestionConfidence").textContent = suggestion.confident
-        ? `模型置信度 ${confidencePercent}%`
-        : `置信度较低 ${confidencePercent}%，请仔细确认`;
-    } else {
-      byId("suggestionConfidence").textContent = "核对无误后点击确认；有遗漏时直接输入正确数字";
-    }
-  }
-  byId("confirmSuggestionButton").disabled = !suggestion || state.busy;
-  byId("confirmSuggestionButton").textContent = state.mode === "digit" ? "确认候选 Enter" : "确认这串数字";
   byId("cropImage").src = sample.cropUrl;
   byId("contextImage").src = sample.rawUrl ?? "";
   const [x, y, width, height] = sample.sourceBboxPx;
@@ -129,7 +167,8 @@ async function saveLabel(label) {
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "保存失败");
     state.histories[mode].push({ id: sample.id, label: sample.label });
-    allItems().find((item) => item.id === sample.id).label = payload.label;
+    updateLabel(mode, sample, payload.label);
+    if (mode === "sequence") byId("sequenceInput").blur();
     const oldCursor = state.cursor;
     applyFilters();
     state.cursor = Math.min(oldCursor, Math.max(0, state.visible.length - 1));
@@ -144,19 +183,20 @@ async function saveLabel(label) {
 
 async function undo() {
   if (!history().length || state.busy) return;
+  const mode = state.mode;
   const previous = history().pop();
   const sample = allItems().find((item) => item.id === previous.id);
   if (!sample) return;
   state.busy = true;
   try {
-    const response = await fetch(state.mode === "digit" ? "/api/label" : "/api/sequence-label", {
+    const response = await fetch(mode === "digit" ? "/api/label" : "/api/sequence-label", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: previous.id, label: previous.label }),
     });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "撤销失败");
-    sample.label = payload.label;
+    updateLabel(mode, sample, payload.label);
     applyFilters(previous.id);
     byId("message").textContent = "已撤销";
   } catch (error) {
@@ -207,9 +247,25 @@ async function boot() {
   byId("undoButton").addEventListener("click", undo);
   byId("confirmSuggestionButton").addEventListener("click", confirmSuggestion);
   document.addEventListener("keydown", (event) => {
-    if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) return;
+    if (event.target instanceof HTMLSelectElement || event.isComposing) return;
+    if (handleInvalidShortcut(event, saveLabel)) return;
+    if (state.mode === "sequence" && event.key === "Enter") {
+      if (event.target instanceof HTMLButtonElement && event.target !== byId("sequenceMode")) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      const value = byId("sequenceInput").value.trim();
+      if (value) saveLabel(value);
+      else confirmSuggestion();
+      return;
+    }
+    if (event.target instanceof HTMLInputElement) return;
     if (state.mode === "sequence") {
-      if (event.key.toLowerCase() === "s" || event.key === "ArrowRight") move(1);
+      if (/^[0-9]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        const input = byId("sequenceInput");
+        input.focus();
+        input.value = event.key;
+      } else if (event.key.toLowerCase() === "s" || event.key === "ArrowRight") move(1);
       else if (event.key === "ArrowLeft") move(-1);
       else if (event.key.toLowerCase() === "u") undo();
       else if (event.key === "Backspace" || event.key === "Delete") saveLabel(null);
@@ -219,13 +275,13 @@ async function boot() {
       event.preventDefault();
       confirmSuggestion();
     } else if (/^[0-9]$/.test(event.key)) saveLabel(event.key);
-    else if (event.key.toLowerCase() === "x") saveLabel("invalid");
     else if (event.key.toLowerCase() === "s" || event.key === "ArrowRight") move(1);
     else if (event.key === "ArrowLeft") move(-1);
     else if (event.key.toLowerCase() === "u") undo();
     else if (event.key === "Backspace" || event.key === "Delete") saveLabel(null);
   });
   applyFilters();
+  if (state.sequences.some((sample) => sample.label === null)) void loadSequenceSuggestions();
 }
 
 boot().catch((error) => { byId("message").textContent = String(error); });

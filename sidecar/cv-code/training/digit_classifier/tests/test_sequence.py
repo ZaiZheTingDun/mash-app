@@ -145,6 +145,12 @@ def test_verified_ctc_target_uses_whole_region_label_not_joined_digits(tmp_path)
 
     assert result[0].label == "190"
     assert result[0].split == "train"
+    assert result[0].frame_height is None
+    entry["resolution"] = [1280, 720]
+    path.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    assert load_verified_sequences(
+        path, [], screenshot_type="battle", sources=("np_gauge",), split_seed=1,
+    )[0].frame_height == 720
     entry["label"] = None
     path.write_text(json.dumps(entry) + "\n", encoding="utf-8")
     assert load_verified_sequences(
