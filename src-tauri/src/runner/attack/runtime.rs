@@ -69,11 +69,7 @@ impl Runner {
     }
 
     pub(crate) fn handle_attack(&mut self) -> AutomationResult<()> {
-        if !battle_step!(
-            self,
-            "battle.speed_check",
-            self.ensure_battle_speed_level_two()
-        )? {
+        if !battle_step!(self, "battle.speed_check", self.poll_battle_speed())? {
             return Ok(());
         }
 
@@ -192,48 +188,6 @@ impl Runner {
                 }
             },
         )
-    }
-
-    fn ensure_battle_speed_level_two(&mut self) -> AutomationResult<bool> {
-        let mut switch_requested = false;
-        loop {
-            if self.is_cancelled() {
-                return Ok(false);
-            }
-            let speed_two = match self
-                .sidecar()
-                .find_element_by_name(None, ATTACK_SCREEN, ATTACK_SCREEN_SPEED_2_ELEMENT)
-                .recoverable()?
-            {
-                Ok(matched) => matched.found,
-                Err(err) => {
-                    self.fail_action("Attack", "检测战斗速度", err.to_string());
-                    return Ok(false);
-                }
-            };
-            if speed_two {
-                return Ok(true);
-            }
-            let speed_one = match self
-                .sidecar()
-                .find_element_by_name(None, ATTACK_SCREEN, ATTACK_SCREEN_SPEED_1_ELEMENT)
-                .recoverable()?
-            {
-                Ok(matched) => matched.found,
-                Err(err) => {
-                    self.fail_action("Attack", "检测战斗速度", err.to_string());
-                    return Ok(false);
-                }
-            };
-            if speed_one && !switch_requested {
-                self.emit("Attack", "检测到战斗速度为一级，现在切换为二级。");
-                if !self.tap_at("Attack", ATTACK_SCREEN_SPEED_BUTTON) {
-                    return Ok(false);
-                }
-                switch_requested = true;
-            }
-            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
-        }
     }
 
     pub(super) fn read_attack_state(
