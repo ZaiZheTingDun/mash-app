@@ -129,7 +129,7 @@ export const Workspace: StoryObj<typeof RulePanel> = {
   parameters: { withSidebar: true },
 };
 
-function GrandTurn() {
+function GrandTurn({ autoSwap = false }: { autoSwap?: boolean }) {
   const [turn, setTurn] = useState<AdvancedBattleTurn>({
     id: "2",
     actions: [],
@@ -147,9 +147,23 @@ function GrandTurn() {
     { id: 65, variantKey: "65:1", name_cn: "德雷克", name_jp: "", name_en: "", class: "Rider", rarity: 5 },
     null, null,
   ]);
-  return <GrandAttackEditor turn={turn} members={members} attackOrder={[3, 1, 2, null, null, null]}
+  return <GrandAttackEditor turn={turn} members={members}
+    autoOrderChangeSlot={autoSwap ? 3 : null}
+    attackOrder={autoSwap ? [0, 1, 2, 3, null, null] : [3, 1, 2, null, null, null]}
     faces={{}} onChange={setTurn} />;
 }
+
+export const GrandAutomaticSwap: StoryObj = {
+  name: "戴冠战 · 普通出卡与自动换位",
+  parameters: { withSidebar: true, grand: true },
+  render: () => <GrandTurn autoSwap />,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "普通出卡" }));
+    await userEvent.click(canvas.getAllByRole("button", { name: "未设置攻击" })[0]);
+    await expect(canvas.getByRole("button", { name: "泳装莉莉丝" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "德雷克" })).toBeVisible();
+  },
+};
 
 export const GrandNormalAttack: StoryObj = {
   name: "戴冠战 · 普通出卡与递补从者",

@@ -8,7 +8,7 @@ pub(crate) fn grand_attack_priority(
 ) -> Vec<AttackCard> {
     let mut resolved = priority.to_vec();
     for entry in &mut resolved {
-        let Some((_, kind)) = entry.card.as_deref().and_then(parse_priority_card) else {
+        let Some(kind) = grand_priority_card_kind(entry) else {
             continue;
         };
         let position = if let Some(id) = &entry.member_id {
@@ -51,7 +51,8 @@ mod tests {
             {"id":"b","card":"servant_2_arts","servantId":10,"isSupport":true,"commandCodeId":5},
             {"id":"c","card":"servant_2_quick"},
             {"id":"d","card":"servant_3_buster","memberId":"ally","commandCodeId":7},
-            {"id":"e","card":"servant_1_np","memberId":"gone","servantId":10}
+            {"id":"e","card":"servant_1_np","memberId":"gone","servantId":10},
+            {"id":"f","card":"servant_4_quick","memberId":"owned","commandCodeId":8}
         ]))
         .unwrap();
         let resolved = grand_attack_priority(&members, &priorities);
@@ -62,10 +63,13 @@ mod tests {
         assert_eq!(resolved[3].card.as_deref(), Some("servant_2_buster"));
         assert_eq!(resolved[3].command_code_id, Some(7));
         assert_eq!(resolved[4].card, None);
+        assert_eq!(resolved[5].card.as_deref(), Some("servant_3_quick"));
+        assert_eq!(resolved[5].command_code_id, Some(8));
         members.swap(2, 3);
         let resolved = grand_attack_priority(&members, &priorities);
         assert_eq!(resolved[0].card, None);
         assert_eq!(resolved[0].member_id.as_deref(), Some("owned"));
+        assert_eq!(resolved[5].card, None);
         assert_eq!(priorities[0].card.as_deref(), Some("servant_1_np"));
     }
 }

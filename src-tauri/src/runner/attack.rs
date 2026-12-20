@@ -347,10 +347,21 @@ pub(crate) fn pick_by_priority_with_crit(
 }
 
 pub(crate) fn parse_priority_card(card_str: &str) -> Option<(usize, &str)> {
+    parse_card_source(card_str, 3)
+}
+
+// Before an automatic swap, the editor knows the incoming member but not
+// their eventual front slot. Only bound Grand entries can name a reserve.
+pub(crate) fn grand_priority_card_kind(entry: &AttackCard) -> Option<&str> {
+    let bound = entry.member_id.is_some() || entry.servant_id.is_some();
+    parse_card_source(entry.card.as_deref()?, if bound { 6 } else { 3 }).map(|(_, kind)| kind)
+}
+
+fn parse_card_source(card_str: &str, max_position: usize) -> Option<(usize, &str)> {
     let rest = card_str.strip_prefix("servant_")?;
     let (idx_str, kind) = rest.split_once('_')?;
     let field_pos = idx_str.parse::<usize>().ok()?;
-    if !(1..=3).contains(&field_pos) {
+    if !(1..=max_position).contains(&field_pos) {
         return None;
     }
     Some((field_pos, kind))

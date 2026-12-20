@@ -1928,6 +1928,73 @@ describe("CommandEditor pagination", () => {
     expect(button("戴冠战策略")).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("offers only the incoming Grand for normal attacks while automatic order change is enabled", async () => {
+    const user = userEvent.setup();
+    const lineup = ["甲", "乙", "丙", "丁", "戊", "己"].map((name, i) => makeServant(i + 1, name));
+    const members = lineup.map((servant, i) => ({ servant, memberId: "slot-" + i, isSupport: i === 4 }));
+    let saved: AdvancedBattleScene[] = [{
+      id: "scene", rules: [], turns: [{ id: "one", actions: [], attackMode: "normal" }],
+    }];
+    mockInvoke(async (command, args) => {
+      if (command === "load_advanced_battle_scenes") return saved;
+      if (command === "save_advanced_battle_scenes") saved = args.scenes as AdvancedBattleScene[];
+      return [];
+    });
+    renderWithTheme(<CommandEditor projectId="swap" advancedMode partyLineup={lineup} partyMembers={members}
+      grandServants={[{ slotIndex: 4, role: "main" }, { slotIndex: 3, role: "deputy" }]} />);
+    const click = async (name: string | RegExp) => user.click(await screen.findByRole("button", { name }));
+    const open = async () => {
+      await click(/攻击阶段/);
+      await user.click(screen.getAllByRole("button", { name: "未设置攻击" })[0]);
+    };
+    await open();
+    expect(screen.queryByRole("button", { name: "戊" })).not.toBeInTheDocument();
+    await click(/基础配置/);
+    await click("是");
+    await open();
+    for (const name of ["甲", "乙", "丙", "戊"]) expect(screen.getByRole("button", { name })).toBeVisible();
+    for (const name of ["丁", "己"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    await click("戊");
+    expect(screen.getByRole("button", { name: "戊" })).toHaveAttribute("aria-pressed", "true");
+    await click("宝具");
+    await click("添加一项新的行动");
+    await click("戊");
+    await click("蓝卡");
+    const bound = { memberId: "slot-4", servantId: 5, isSupport: true };
+    const priority = saved[0].turns![0].attackPriority!;
+    expect(priority[0]).toMatchObject({ ...bound, card: "servant_5_np" });
+    expect(priority[3]).toMatchObject({ ...bound, card: "servant_5_arts" });
+    await click(/基础配置/);
+    await click("改为配置指令卡");
+    await open();
+    expect(screen.queryByRole("button", { name: "戊" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "从者不在场 宝具" })).toBeVisible();
+    await click(/基础配置/);
+    await click("改为自动换位");
+    await click(/攻击阶段/);
+    expect(screen.getByRole("button", { name: "戊 宝具" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "戊 蓝卡攻击" })).toBeVisible();
+    expect(saved[0].turns![0].attackPriority).toEqual(priority);
+  });
+
+  it("does not duplicate the automatic swap target once the preview puts them in front", async () => {
+    const user = userEvent.setup();
+    const lineup = ["甲", "乙", "丙", "丁"].map((name, i) => makeServant(i + 1, name));
+    mockInvoke(async command => command === "load_advanced_battle_scenes" ? [{
+      id: "scene", rules: [], grandAutoOrderChange: true,
+      turns: [{ id: "one", actions: [], attackMode: "normal" }],
+    }] : [], [{
+      controls: [initialOrder],
+      turns: [{ ...initialPreview.turns[0], attack: [3, 1, 2, null, null, null] }],
+    }]);
+    renderWithTheme(<CommandEditor projectId="front" advancedMode partyLineup={lineup}
+      grandServants={[{ slotIndex: 3, role: "main" }]} />);
+    await user.click(await screen.findByRole("button", { name: /攻击阶段/ }));
+    await user.click(screen.getAllByRole("button", { name: "未设置攻击" })[0]);
+    expect(screen.getByRole("button", { name: "丁" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "甲" })).not.toBeInTheDocument();
+  });
+
   it("shows a missing bound member instead of the support copy or original position in Grand normal attacks", async () => {
     const user = userEvent.setup();
     const drake = makeServant(65, "德雷克");

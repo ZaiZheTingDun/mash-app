@@ -896,6 +896,7 @@ function AdvancedStrategyEditor({
           grandCardStrategy={grandCardStrategy}
           members={partyMembers}
           attackOrder={turnPreview?.attack}
+          autoOrderChangeSlot={grandAutoOrderChange === true ? mainGrandSlot : null}
           faces={faces}
           onChange={onTurnChange}
         />

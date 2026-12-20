@@ -5,15 +5,19 @@ import { membersInOrder } from "../battle/partyPreview";
 import type { PartyMember } from "../team/partyServants";
 import { GrandCardStrategyPanel } from "./AdvancedGrandStrategyPanel";
 
-export function GrandAttackEditor({ turn, grandCardStrategy, members, attackOrder, faces, onChange }: {
+export function GrandAttackEditor({ turn, grandCardStrategy, members, attackOrder, autoOrderChangeSlot, faces, onChange }: {
   turn: AdvancedBattleTurn;
   grandCardStrategy?: GrandCardStrategy;
   members: PartyMember[];
   attackOrder?: PartyOrder;
+  autoOrderChangeSlot?: number | null;
   faces: Record<string, string | null>;
   onChange: (turn: AdvancedBattleTurn) => void;
 }) {
   const mode = turn.attackMode ?? "grand";
+  const incomingIndex = autoOrderChangeSlot == null || !members[autoOrderChangeSlot]?.servant
+    ? -1
+    : (attackOrder?.indexOf(autoOrderChangeSlot) ?? autoOrderChangeSlot);
   return (
     <section className="battle-phase battle-attack-phase">
       <div className="battle-attack-heading">
@@ -32,6 +36,7 @@ export function GrandAttackEditor({ turn, grandCardStrategy, members, attackOrde
           bindToMember
           priority={turn.attackPriority}
           members={membersInOrder(members, attackOrder)}
+          extraSourceIndex={incomingIndex >= 3 ? incomingIndex : undefined}
           faces={faces}
           onChange={attackPriority => onChange({ ...turn, attackPriority })}
         />

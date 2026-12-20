@@ -225,7 +225,7 @@ fn normal_turn_rebinds_after_automatic_order_change() {
     let turn = &mut scene.turns[0];
     turn.attack_mode = crate::GrandAttackMode::Normal;
     turn.attack_priority = serde_json::from_value(json!([
-        {"id":"a","card":"servant_2_np","memberId":"grand","servantId":10},
+        {"id":"a","card":"servant_4_np","memberId":"grand","servantId":10},
         {"id":"b","card":"servant_1_arts","memberId":"support","isSupport":true},
         {"id":"c","card":"servant_1_buster","memberId":"own"}
     ]))

@@ -72,6 +72,23 @@ fn normal_grand_turn_reads_crit_for_manual_startup_only_while_waiting() {
 }
 
 #[test]
+fn automatic_swap_reads_the_incoming_members_np_and_command_codes_before_the_swap() {
+    let mut scenes = turns();
+    scenes[0].grand_auto_order_change = Some(true);
+    scenes[0].turns[0].attack_mode = crate::GrandAttackMode::Normal;
+    scenes[0].turns[0].attack_priority = serde_json::from_value(json!([
+        {"id":"a","card":"servant_6_np","memberId":"main"},
+        {"id":"b","card":"servant_6_buster","memberId":"main","commandCodeId":55}
+    ]))
+    .unwrap();
+    let read =
+        AttackDecision::resolve(&config(), &BattleState::new(), &[], Some(&scenes)).recognition();
+    assert!(read.recognize_noble_phantasms);
+    assert_eq!(read.ids, [55]);
+    assert!(parse_priority_card("servant_6_np").is_none());
+}
+
+#[test]
 fn mixed_turns_read_only_the_active_mode_including_backups_and_the_last_turn() {
     let mut battle = BattleState::new();
     let mut config = config();

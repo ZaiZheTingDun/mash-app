@@ -130,7 +130,9 @@ impl<'a> AttackDecision<'a> {
             AttackRules::Advanced {
                 scene: Some(_),
                 attack: Some(GrandAttack::Normal(ref priority)),
-            } => priority_requires_np(priority),
+            } => priority
+                .iter()
+                .any(|entry| grand_priority_card_kind(entry) == Some("np")),
         }
     }
 
@@ -147,7 +149,13 @@ impl<'a> AttackDecision<'a> {
             AttackRules::Advanced { ref attack, .. } => match attack {
                 Some(GrandAttack::Normal(priority)) => (
                     AttackMode::Normal,
-                    priority_command_code_ids(priority),
+                    priority
+                        .iter()
+                        .filter(|entry| {
+                            grand_priority_card_kind(entry).is_some_and(|kind| kind != "np")
+                        })
+                        .filter_map(|entry| entry.command_code_id)
+                        .collect(),
                     true,
                 ),
                 Some(GrandAttack::Strategy(strategy)) => (

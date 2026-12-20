@@ -174,6 +174,18 @@ for (const view of [desktop, narrow]) {
 }
 
 for (const view of [desktop, compact, narrow]) {
+  test(`grand normal attack automatic swap ${view.width}`, async ({ page }) => {
+    await renderStory(page, "command-cards--grand-automatic-swap", view);
+    const draft = page.locator(".command-attack-draft");
+    const incoming = draft.getByRole("button", { name: "德雷克" });
+    await expect(draft.locator(".command-actor-choice")).toHaveCount(4);
+    await expect(incoming).toBeInViewport();
+    expect(await draft.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await incoming.click();
+    await draft.getByRole("button", { name: "宝具" }).click();
+    await expect(page.getByRole("button", { name: "德雷克 宝具" })).toBeVisible();
+  });
+
   test(`grand normal attack ${view.width}`, async ({ page }) => {
     await renderStory(page, "command-cards--grand-normal-attack", view);
     const modes = page.getByRole("group", { name: "攻击模式" });

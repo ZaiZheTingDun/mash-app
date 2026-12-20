@@ -14,11 +14,12 @@ import { CommandCodeSelect } from "./CommandCodeSelect";
 import { AttackCommandDraft } from "./AttackCommandDraft";
 
 // All fixed and fallback cards use one hand, before any NP takes effect.
-export function NormalAttackEditor({ priority, members, faces, bindToMember = false, onChange }: {
+export function NormalAttackEditor({ priority, members, faces, bindToMember = false, extraSourceIndex, onChange }: {
   priority?: AttackCard[];
   members: PartyMember[];
   faces: Record<string, string | null>;
   bindToMember?: boolean;
+  extraSourceIndex?: number;
   onChange: (priority: AttackCard[]) => void;
 }) {
   const [attackDraft, setAttackDraft] = useState<AttackDraft | null>(null);
@@ -35,12 +36,12 @@ export function NormalAttackEditor({ priority, members, faces, bindToMember = fa
     () => normalizeAttackPriority(priority ?? []),
     [priority]
   );
-  const front = members.slice(0, 3);
   const displaySlot = (card: AttackCard, slot: number) => {
-    if (!bindToMember) return slot;
-    if (card.memberId != null) return front.findIndex(member => member.memberId === card.memberId);
-    if (card.servantId != null) return resolveMemberRefIndex(front, null, null, card.servantId, card.isSupport) ?? -1;
-    return slot;
+    if (!bindToMember || (card.memberId == null && card.servantId == null)) return slot < 3 ? slot : -1;
+    const index = card.memberId != null
+      ? members.findIndex(member => member.memberId === card.memberId)
+      : resolveMemberRefIndex(members, null, null, card.servantId, card.isSupport);
+    return index != null && (index < 3 || index === extraSourceIndex) ? index : -1;
   };
   const finishAttackAction = (source: AttackSource, option: string, commandCodeId: number | null) => {
     const next = [...attackPriority];
@@ -77,7 +78,7 @@ export function NormalAttackEditor({ priority, members, faces, bindToMember = fa
   const renderAttackDraft = (draft: AttackDraft) => (
     <AttackCommandDraft key={`attack-draft-${draft.targetIndex ?? "new"}`} draft={draft}
       initialCode={draft.targetIndex == null ? null : attackPriority[draft.targetIndex]?.commandCodeId}
-      members={members} faces={faces} onDraftChange={setAttackDraft}
+      members={members} extraSourceIndex={extraSourceIndex} faces={faces} onDraftChange={setAttackDraft}
       onSelect={finishAttackAction} onCancel={() => setAttackDraft(null)} />
   );
 
@@ -86,7 +87,7 @@ export function NormalAttackEditor({ priority, members, faces, bindToMember = fa
       {attackPriority.map((card, index) => {
         const rowDraft = attackDraft?.targetIndex === index ? attackDraft : null;
         if (rowDraft) return renderAttackDraft(rowDraft);
-        const match = card.card?.match(/^servant_([1-3])_(np|buster|arts|quick|all)$/);
+        const match = card.card?.match(/^servant_([1-6])_(np|buster|arts|quick|all)$/);
         const source = match ? displaySlot(card, Number(match[1]) - 1) : -1;
         const member = members[source];
         const servant = member?.servant;
