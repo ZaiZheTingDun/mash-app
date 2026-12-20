@@ -247,12 +247,31 @@ pub struct AdvancedMainOutput {
     pub np_card: Option<String>,
 }
 
+/// A Grand turn keeps its startup and control flow regardless of the card picker.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum GrandAttackMode {
+    #[default]
+    Grand,
+    Normal,
+}
+
+impl GrandAttackMode {
+    fn is_grand(&self) -> bool {
+        *self == Self::Grand
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct AdvancedBattleTurn {
     pub id: String,
     #[serde(default)]
     pub actions: Vec<Action>,
+    #[serde(default, skip_serializing_if = "GrandAttackMode::is_grand")]
+    pub attack_mode: GrandAttackMode,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attack_priority: Vec<AttackCard>,
     /// Missing on legacy turns, which inherit the project strategy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grand_card_strategy: Option<GrandCardStrategy>,

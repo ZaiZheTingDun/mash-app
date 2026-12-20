@@ -16,6 +16,10 @@ impl Replay {
 }
 
 impl FollowupIo for Replay {
+    fn members(&self, _: &AdvancedBattleScene) -> [Option<PartyMemberRuntime>; 6] {
+        self.members.clone()
+    }
+
     fn perform_actions(&mut self, turn: &BattleTurn) -> AutomationResult<bool> {
         self.events.push("skills");
         for action in &turn.preparation_actions {
@@ -130,7 +134,7 @@ fn startup_and_order_change_submit_the_code_from_each_new_hand() {
         });
         GrandFollowup {
             scene: &scene,
-            strategy: &strategy,
+            attack: &GrandAttack::Strategy(strategy),
             servants: &[grand_config(40, "buster", "damage")],
             class: GrandClass::Saber,
             prefer_crit: false,

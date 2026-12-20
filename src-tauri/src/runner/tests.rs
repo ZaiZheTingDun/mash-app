@@ -47,7 +47,7 @@ fn rect() -> NormRect {
     }
 }
 
-pub(super) fn command_card(
+pub(crate) fn command_card(
     slot: u32,
     servant_id: Option<u32>,
     suit: Option<&str>,
@@ -97,7 +97,7 @@ fn command_card_with_state(
     }
 }
 
-pub(super) fn np_slot(slot: u32, ready: bool) -> NoblePhantasmMatch {
+pub(crate) fn np_slot(slot: u32, ready: bool) -> NoblePhantasmMatch {
     NoblePhantasmMatch {
         slot,
         card_region: rect(),

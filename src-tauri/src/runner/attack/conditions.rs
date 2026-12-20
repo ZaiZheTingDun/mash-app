@@ -1,16 +1,21 @@
 use super::*;
 
+pub(super) fn active_startup_conditions(
+    scene: &AdvancedBattleScene,
+) -> impl Iterator<Item = &AdvancedCommandCardCondition> {
+    scene
+        .command_conditions
+        .iter()
+        .filter(|condition| condition.servant != "any" || condition.suit != "any")
+}
+
 pub(crate) fn advanced_startup_conditions_match(
     scene: &AdvancedBattleScene,
     cards: &[CommandCardMatch],
     party_ids: &[Option<u32>; 3],
     party_supports: &[bool; 3],
 ) -> bool {
-    let active: Vec<&AdvancedCommandCardCondition> = scene
-        .command_conditions
-        .iter()
-        .filter(|condition| condition.servant != "any" || condition.suit != "any")
-        .collect();
+    let active: Vec<_> = active_startup_conditions(scene).collect();
     if active.is_empty() {
         return true;
     }
@@ -26,10 +31,7 @@ pub(crate) fn advanced_startup_conditions_match(
 }
 
 pub(crate) fn has_advanced_startup_conditions(scene: &AdvancedBattleScene) -> bool {
-    scene
-        .command_conditions
-        .iter()
-        .any(|condition| condition.servant != "any" || condition.suit != "any")
+    active_startup_conditions(scene).next().is_some()
 }
 
 pub(crate) fn grand_startup_can_run_before_attack(

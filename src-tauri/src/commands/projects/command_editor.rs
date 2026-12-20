@@ -1,11 +1,20 @@
 //! Command editor mutations stay backend-owned.
 use super::*;
+use crate::runner::{grand_party_preview, normal_party_preview, RunConfig, ScenePartyPreview};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CommandEditorState {
+    #[serde(flatten)]
+    document: CommandDocument,
+    party_preview: Vec<ScenePartyPreview>,
+}
+
+#[derive(serde::Serialize)]
+struct CommandDocument {
     scenes: Vec<Value>,
     wave: usize,
     turn: usize,
@@ -28,7 +37,7 @@ fn default_turn(advanced: bool) -> Value {
         json!({ "id": id, "actions": [] })
     } else {
         json!({ "id": id, "preparationActions": [], "enemyTarget": null,
-            "attackPriority": (0..3).map(|_| json!({"id":uuid::Uuid::new_v4().to_string(),"card":null})).collect::<Vec<_>>(),
+            "attackPriority": (0..3).map(|_| AttackCard::empty()).collect::<Vec<_>>(),
             "attackMode":"normal", "criticalStrategy":{"memberPriority":[],"chainPriority":["mighty","buster","arts","quick"]},
             "advancedCardStrategy":{"customRules":[]} })
     }
@@ -72,6 +81,8 @@ fn normalize_documents(scenes: Vec<Value>, advanced: bool) -> Result<Vec<Value>,
                     scene.turns.push(AdvancedBattleTurn {
                         id: uuid::Uuid::new_v4().to_string(),
                         actions: std::mem::take(&mut scene.startup_actions),
+                        attack_mode: GrandAttackMode::Grand,
+                        attack_priority: Vec::new(),
                         grand_card_strategy: None,
                     });
                 }
@@ -79,6 +90,10 @@ fn normalize_documents(scenes: Vec<Value>, advanced: bool) -> Result<Vec<Value>,
                 normalize_action_ids(&mut scene.control_actions);
                 for turn in &mut scene.turns {
                     normalize_action_ids(&mut turn.actions);
+                    if turn.attack_mode == GrandAttackMode::Normal && turn.attack_priority.len() < 3
+                    {
+                        turn.attack_priority.resize_with(3, AttackCard::empty);
+                    }
                 }
                 for slot in 0..5 {
                     if !scene
@@ -102,15 +117,8 @@ fn normalize_documents(scenes: Vec<Value>, advanced: bool) -> Result<Vec<Value>,
                 let mut scene = scene.normalize_turns();
                 for turn in &mut scene.turns {
                     normalize_action_ids(&mut turn.preparation_actions);
-                    while turn.attack_priority.len() < 3 {
-                        turn.attack_priority.push(AttackCard {
-                            command_code_id: None,
-                            id: uuid::Uuid::new_v4().to_string(),
-                            card: None,
-                            member_id: None,
-                            servant_id: None,
-                            is_support: false,
-                        });
+                    if turn.attack_priority.len() < 3 {
+                        turn.attack_priority.resize_with(3, AttackCard::empty);
                     }
                 }
                 serde_json::to_value(scene).map_err(|e| e.to_string())
@@ -139,18 +147,66 @@ pub(super) fn read_document_from_root(
     normalize_documents(values, advanced)
 }
 
-fn write_document(
-    app: &crate::ProfileApp,
+pub(super) fn update_editor_from_root(
+    root: &Path,
     project_id: &str,
     advanced: bool,
-    scenes: &[Value],
-) -> Result<(), String> {
-    let path = if advanced {
-        project_advanced_battle_scenes_path(app, project_id)
+    edit: Option<(CommandEditorMutation, usize, usize)>,
+) -> Result<CommandEditorState, String> {
+    let scenes = read_document_from_root(root, project_id, advanced)?;
+    let project = read_projects_from_path(&root.join("projects.json"))?
+        .into_iter()
+        .find(|project| project.id == project_id);
+    let document = if let Some((mutation, wave, turn)) = edit {
+        let mut next = mutate_document(scenes, advanced, mutation, wave, turn)?;
+        next.scenes = super::member_references::normalize_member_metadata_for_project(
+            project.as_ref(),
+            next.scenes,
+            advanced,
+        )?;
+        next
     } else {
-        project_battle_scenes_path(app, project_id)
+        CommandDocument {
+            scenes,
+            wave: 0,
+            turn: 0,
+        }
     };
-    write_json_atomic(&path, scenes, "指令配置")
+    // Derive from the normalized document that will be written. Never accept a
+    // projection from a mutation or persist it in either command file.
+    let party_preview = if let Some(project) = project {
+        let config = RunConfig::from_project(&project);
+        if advanced {
+            let scenes = document
+                .scenes
+                .iter()
+                .map(AdvancedBattleScene::deserialize)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            grand_party_preview(&config, &scenes)
+        } else {
+            let scenes = document
+                .scenes
+                .iter()
+                .map(BattleScene::deserialize)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            normal_party_preview(&config, &scenes)
+        }
+    } else {
+        Vec::new()
+    };
+    // Persist backend defaults on load so subsequent edits use the same identities.
+    let path = if advanced {
+        project_advanced_battle_scenes_path_in_root(root, project_id)
+    } else {
+        project_battle_scenes_path_in_root(root, project_id)
+    };
+    write_json_atomic(&path, &document.scenes, "指令配置")?;
+    Ok(CommandEditorState {
+        document,
+        party_preview,
+    })
 }
 
 fn mutate_document(
@@ -159,7 +215,7 @@ fn mutate_document(
     mutation: CommandEditorMutation,
     wave: usize,
     turn: usize,
-) -> Result<CommandEditorState, String> {
+) -> Result<CommandDocument, String> {
     if wave >= scenes.len() {
         return Err("当前面已不存在，请重新加载".into());
     }
@@ -216,7 +272,7 @@ fn mutate_document(
             scenes[wave] = scene;
         }
     }
-    Ok(CommandEditorState {
+    Ok(CommandDocument {
         scenes: normalize_documents(scenes, advanced)?,
         wave: next_wave,
         turn: next_turn,
@@ -231,14 +287,7 @@ pub(crate) fn load_command_editor(
     advanced: bool,
 ) -> Result<CommandEditorState, String> {
     let _guard = editor_lock.lock()?;
-    let scenes = read_document_from_root(&profile_data_dir(&app), &project_id, advanced)?;
-    // Persist backend defaults once so subsequent mutations use the same identities.
-    write_document(&app, &project_id, advanced, &scenes)?;
-    Ok(CommandEditorState {
-        scenes,
-        wave: 0,
-        turn: 0,
-    })
+    update_editor_from_root(&profile_data_dir(&app), &project_id, advanced, None)
 }
 
 #[tauri::command]
@@ -252,17 +301,16 @@ pub(crate) fn mutate_command_editor(
     turn: usize,
 ) -> Result<CommandEditorState, String> {
     let _guard = editor_lock.lock()?;
-    let scenes = read_document_from_root(&profile_data_dir(&app), &project_id, advanced)?;
-    let mut next = mutate_document(scenes, advanced, mutation, wave, turn)?;
-    next.scenes = super::member_references::normalize_stored_member_metadata(
+    update_editor_from_root(
         &profile_data_dir(&app),
         &project_id,
-        next.scenes,
         advanced,
-    )?;
-    write_document(&app, &project_id, advanced, &next.scenes)?;
-    Ok(next)
+        Some((mutation, wave, turn)),
+    )
 }
+
+#[cfg(test)]
+mod preview_tests;
 
 #[cfg(test)]
 mod tests {
@@ -283,6 +331,61 @@ mod tests {
             1
         );
         assert!(advanced[0]["startupActions"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn switching_grand_attack_mode_preserves_both_priorities_and_other_turns() {
+        let scenes = normalize_documents(
+            vec![json!({
+                "id":"a", "turns":[{"id":"one","actions":[]}]
+            })],
+            true,
+        )
+        .unwrap();
+        let added = mutate_document(scenes, true, CommandEditorMutation::AddTurn, 0, 0).unwrap();
+        let old = added.scenes[0]["turns"][0].clone();
+        assert_eq!(old, json!({"id":"one","actions":[]}));
+        let mut turn = added.scenes[0]["turns"][1].clone();
+        assert!(turn.get("attackMode").is_none());
+        assert_eq!(turn["grandCardStrategy"]["customRules"], json!([]));
+        turn["grandCardStrategy"]["customRules"] = json!([{
+            "id":"custom", "name":"首发宝具", "slots":[{"kind":"np","color":"any"}]
+        }]);
+        turn["attackMode"] = json!("normal");
+        let save = |scenes, turn| {
+            mutate_document(
+                scenes,
+                true,
+                CommandEditorMutation::UpdateTurn { turn },
+                0,
+                1,
+            )
+            .unwrap()
+            .scenes
+        };
+        let scenes = save(added.scenes, turn);
+        let mut turn = scenes[0]["turns"][1].clone();
+        let priority = turn["attackPriority"].as_array_mut().unwrap();
+        assert_eq!(priority.len(), 3);
+        assert!(priority.iter().all(|row| row["card"].is_null()));
+        assert_ne!(priority[0]["id"], priority[1]["id"]);
+        priority[0]["card"] = json!("servant_1_np");
+        priority.push(json!({"id":"fallback","card":"servant_2_arts","commandCodeId":12}));
+        turn["attackMode"] = json!("grand");
+        let scenes = save(scenes, turn);
+        let mut restored = scenes[0]["turns"][1].clone();
+        assert!(restored.get("attackMode").is_none());
+        assert_eq!(
+            restored["grandCardStrategy"]["customRules"][0]["id"],
+            "custom"
+        );
+        let priority = restored["attackPriority"].clone();
+        assert_eq!(priority[0]["card"], "servant_1_np");
+        assert_eq!(priority[3]["commandCodeId"], 12);
+        restored["attackMode"] = json!("normal");
+        let reopened = normalize_documents(save(scenes, restored), true).unwrap();
+        assert_eq!(reopened[0]["turns"][1]["attackPriority"], priority);
+        assert_eq!(reopened[0]["turns"][0], old);
     }
 
     #[test]

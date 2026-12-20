@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { renderWithTheme } from "../../../test/renderWithTheme";
 import { BattleSceneBlock } from "../BattleSceneBlock";
-import { deriveTurnPartyMembers } from "../../team/partyServants";
 import type { BattleTurn } from "../../../types/command";
 import type { Servant } from "../../../types/servant";
 import type { PartyMember } from "../../team/partyServants";
@@ -456,6 +455,8 @@ describe("BattleSceneBlock staged action editor", () => {
     const user = userEvent.setup();
     renderWithTheme(
       <BattleSceneBlock
+        preview={{ start: [0, 1, 2, 3, 4, 5], controlCount: 0,
+          actions: [[0, 1, 2, 3, 4, 5], [3, 1, 2, 0, 4, 5]], attack: [3, 1, 2, 0, 4, 5] }}
         scene={makeScene({
           preparationActions: [
             {
@@ -488,6 +489,8 @@ describe("BattleSceneBlock staged action editor", () => {
     const onChange = vi.fn();
     renderWithTheme(
       <BattleSceneBlock
+        preview={{ start: [0, 1, 2, 3, 4, 5], controlCount: 0,
+          actions: [[0, 1, 2, 3, 4, 5], [3, 1, 2, 0, 4, 5]], attack: [3, 1, 2, 0, 4, 5] }}
         scene={makeScene({
           preparationActions: [
             {
@@ -758,18 +761,24 @@ describe("BattleSceneBlock staged action editor", () => {
     });
     const renderTurn = (scene: BattleTurn) => <BattleSceneBlock step="attack" scene={scene}
       partyServants={lineup} partyMembers={members} turnAttackModesEnabled onChange={onChange} />;
-    const nextFront = (turn: BattleTurn) => deriveTurnPartyMembers(members, [{ id: "wave", turns: [turn, makeScene()] }], 0, 1)[0];
+    const nextTurn = (order: (number | null)[]) => <BattleSceneBlock step="attack"
+      scene={makeScene({ attackPriority: [{ id: "np2", card: "servant_1_np" }] })}
+      preview={{ start: order, actions: [order], attack: order, controlCount: 0 }}
+      partyServants={lineup} partyMembers={members} turnAttackModesEnabled onChange={onChange} />;
     const { rerender } = renderWithTheme(renderTurn(first));
 
     await user.click(screen.getByRole("button", { name: mode }));
     const switched = onChange.mock.lastCall![0] as BattleTurn;
     expect(switched.attackPriority).toEqual(first.attackPriority);
-    expect(nextFront(switched)).toEqual(members[0]);
+    rerender(nextTurn([0, 1, 2, 3, 4, 5]));
+    expect(screen.getByRole("button", { name: "重新选择泳装莉莉丝" })).toBeInTheDocument();
 
     rerender(renderTurn(switched));
     await user.click(screen.getByRole("button", { name: "普通模式" }));
     const restored = onChange.mock.lastCall![0] as BattleTurn;
-    expect(nextFront(restored)).toEqual(members[3]);
+    expect(restored.attackMode).toBe("normal");
+    rerender(nextTurn([3, 1, 2, 4, 5, null]));
+    expect(screen.getByRole("button", { name: "重新选择阿拉什" })).toBeInTheDocument();
     rerender(renderTurn(restored));
     await user.click(screen.getAllByRole("button", { name: "未设置攻击" })[0]);
     expect(screen.getByRole("button", { name: "泳装莉莉丝" })).toBeInTheDocument();
@@ -992,6 +1001,8 @@ describe("BattleSceneBlock staged action editor", () => {
   it("displays Waver member actions after Order Change brings him forward", () => {
     const { container } = renderWithTheme(
       <BattleSceneBlock
+        preview={{ start: [0, 1, 2, 3, 4, 5], controlCount: 0,
+          actions: [[0, 1, 2, 3, 4, 5], [0, 3, 2, 1, 4, 5], [0, 3, 2, 1, 4, 5], [0, 3, 2, 1, 4, 5], [0, 3, 2, 1, 4, 5]], attack: [0, 3, 2, 1, 4, 5] }}
         scene={makeScene({
           preparationActions: [
             {

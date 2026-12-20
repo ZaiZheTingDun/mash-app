@@ -431,7 +431,11 @@ fn command_code_rules_survive_config_package_round_trip() {
     let project = json!({"id":"team","name":"队伍","slots":[], "grandCardStrategy":strategy});
     fs::write(root.join("projects.json"), json!([project]).to_string()).unwrap();
     let normal = json!({"id":"s","turns":[{"id":"t","attackMode":"advanced","advancedCardStrategy":strategy, "attackPriority":[{"id":"base","card":"servant_1_buster","commandCodeId":8400120}]}]});
-    let grand = json!({"id":"g","turns":[{"id":"t","grandCardStrategy":strategy}]});
+    let grand = json!({"id":"g","turns":[
+        {"id":"t","grandCardStrategy":strategy,"attackMode":"normal",
+         "attackPriority":[{"id":"fixed","card":"servant_1_arts","commandCodeId":8400140}]},
+        {"id":"s","attackPriority":[{"id":"hidden","card":"servant_2_np"}]}
+    ]});
     write_battle_scenes_to_root(root, "team", &[serde_json::from_value(normal).unwrap()]).unwrap();
     write_advanced_battle_scenes_to_root(root, "team", &[serde_json::from_value(grand).unwrap()])
         .unwrap();
@@ -442,6 +446,14 @@ fn command_code_rules_survive_config_package_round_trip() {
         parse_config_import_from_bytes(&read_config_package_bytes(&zip).unwrap(), &[]).unwrap();
     let entry = &imported.valid[0].entry;
     assert_eq!(entry.battle_scenes[0].turns[0].attack_priority[0].command_code_id, Some(8400120));
+    let turns = &entry.advanced_battle_scenes[0].turns;
+    assert_eq!(turns[0].attack_mode, crate::GrandAttackMode::Normal);
+    assert_eq!(turns[0].attack_priority[0].command_code_id, Some(8400140));
+    assert_eq!(turns[1].attack_mode, crate::GrandAttackMode::Grand);
+    assert_eq!(
+        turns[1].attack_priority[0].card.as_deref(),
+        Some("servant_2_np")
+    );
     for rules in [
         &entry.project.grand_card_strategy.custom_rules,
         &entry.battle_scenes[0].turns[0]

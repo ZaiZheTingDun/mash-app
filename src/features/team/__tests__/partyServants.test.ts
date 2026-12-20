@@ -1,15 +1,9 @@
 import { describe, it, expect } from "vitest";
+import { membersInOrder } from "../../battle/partyPreview";
 import {
-  deriveMembersAfterAttackCards,
-  deriveMembersAfterPreparationActions,
   derivePartyMembers,
-  deriveLineupAfterPreparationActions,
-  deriveLineupAfterAttackCards,
   derivePartyLineup,
   derivePartyServants,
-  deriveScenePartyMembers,
-  deriveScenePartyLineups,
-  deriveScenePartyServants,
   relocatePreparationActionMembers,
   relocateAdvancedBattleSceneMembers,
   relocateBattleSceneMembers,
@@ -70,36 +64,6 @@ const ARASH: Servant = {
   rarity: 1,
 };
 
-const MATSUNAGA: Servant = {
-  id: 486,
-  variantKey: "486",
-  name_cn: "松永久秀",
-  name_jp: "松永久秀",
-  name_en: "Matsunaga Hisahide",
-  class: "Berserker",
-  rarity: 4,
-};
-
-const CHEN_GONG: Servant = {
-  id: 258,
-  variantKey: "258",
-  name_cn: "陈宫",
-  name_jp: "陳宮",
-  name_en: "Chen Gong",
-  class: "Caster",
-  rarity: 2,
-};
-
-const HABETROT: Servant = {
-  id: 315,
-  variantKey: "315",
-  name_cn: "哈贝特洛特",
-  name_jp: "ハベトロット",
-  name_en: "Habetrot",
-  class: "Rider",
-  rarity: 4,
-};
-
 const CHLOE: Servant = {
   id: 388,
   variantKey: "388",
@@ -108,13 +72,6 @@ const CHLOE: Servant = {
   name_en: "Chloe",
   class: "Archer",
   rarity: 4,
-};
-
-const MISS_CRANE: Servant = {
-  ...MERLIN,
-  id: 307,
-  variantKey: "307",
-  name_cn: "克莱恩小姐",
 };
 
 const ULTIMATE_ELISABETH: Servant = {
@@ -133,8 +90,6 @@ const SERVANTS: Servant[] = [
   MERLIN,
   WAVER,
   ARASH,
-  CHEN_GONG,
-  HABETROT,
   CHLOE,
   ULTIMATE_ELISABETH,
 ];
@@ -183,6 +138,25 @@ function makeScene(overrides: Partial<BattleTurn> & { id?: string } = {}): Battl
     ],
   };
 }
+
+describe("membersInOrder", () => {
+  it("maps projected slots to the right copy of a servant and keeps empty positions", () => {
+    const members = derivePartyMembers(makeSlots([
+      { type: "servant", servant: MERLIN },
+      { type: "servant", servant: WAVER },
+      { type: "support", servant: null },
+      { type: "servant", servant: MASH },
+    ]), makeProject(MERLIN.id), SERVANTS);
+    const projected = membersInOrder(members, [2, 3, 0, null, null, null]);
+    expect(projected[0]).toBe(members[2]);
+    expect(projected[0].isSupport).toBe(true);
+    expect(projected[1].servant).toBe(MASH);
+    expect(projected[2]).toBe(members[0]);
+    expect(projected[2].isSupport).toBe(false);
+    expect(projected[3]).toEqual({ servant: null, isSupport: false });
+    expect(membersInOrder(members)).toBe(members);
+  });
+});
 
 describe("derivePartyServants", () => {
   it("uses the pinned support servant when support sits at position 3", () => {
@@ -284,330 +258,6 @@ describe("derivePartyMembers", () => {
     expect(members.map((member) => member.isSupport)).toEqual([false, true, false]);
   });
 
-  it("moves the support slot marker with Order Change", () => {
-    const members = [
-      { servant: MERLIN, isSupport: false },
-      { servant: WAVER, isSupport: false },
-      { servant: MASH, isSupport: false },
-      { servant: ALTRIA, isSupport: true },
-      { servant: CHEN_GONG, isSupport: false },
-      { servant: null, isSupport: false },
-    ];
-
-    const next = deriveMembersAfterPreparationActions(members, [
-      {
-        type: "equipment",
-        id: "eq_1",
-        skill: "skill_3",
-        target: null,
-        orderChange: {
-          front: "servant_2",
-          back: "servant_4",
-        },
-      },
-    ]);
-
-    expect(next.map((member) => member.servant)).toEqual([
-      MERLIN,
-      ALTRIA,
-      MASH,
-      WAVER,
-      CHEN_GONG,
-      null,
-    ]);
-    expect(next.map((member) => member.isSupport)).toEqual([
-      false,
-      true,
-      false,
-      false,
-      false,
-      false,
-    ]);
-  });
-
-  it("keeps the support marker on the substitute after a front-line exit", () => {
-    const members = [
-      { servant: ARASH, isSupport: false },
-      { servant: MERLIN, isSupport: false },
-      { servant: WAVER, isSupport: false },
-      { servant: ALTRIA, isSupport: true },
-      { servant: MASH, isSupport: false },
-      { servant: CHEN_GONG, isSupport: false },
-    ];
-
-    const next = deriveMembersAfterAttackCards(members, [
-      { card: "servant_1_np" },
-    ]);
-
-    expect(next.map((member) => member.servant)).toEqual([
-      ALTRIA,
-      MERLIN,
-      WAVER,
-      MASH,
-      CHEN_GONG,
-      null,
-    ]);
-    expect(next.map((member) => member.isSupport)).toEqual([
-      true,
-      false,
-      false,
-      false,
-      false,
-      false,
-    ]);
-  });
-
-  it("carries the support marker across battle scene transitions", () => {
-    const lineups = deriveScenePartyMembers(
-      [
-        { servant: ARASH, isSupport: false },
-        { servant: MERLIN, isSupport: false },
-        { servant: WAVER, isSupport: false },
-        { servant: ALTRIA, isSupport: true },
-        { servant: MASH, isSupport: false },
-        { servant: CHEN_GONG, isSupport: false },
-      ],
-      [
-        makeScene({ attackPriority: [{ id: "atk_0", card: "servant_1_np" }] }),
-        makeScene({ id: "scene_2" }),
-      ]
-    );
-
-    expect(lineups[1].map((member) => member.servant)).toEqual([
-      ALTRIA,
-      MERLIN,
-      WAVER,
-      MASH,
-      CHEN_GONG,
-      null,
-    ]);
-    expect(lineups[1].map((member) => member.isSupport)).toEqual([
-      true,
-      false,
-      false,
-      false,
-      false,
-      false,
-    ]);
-  });
-});
-
-describe("deriveScenePartyServants", () => {
-  it("keeps end-of-turn skill exits out of same-turn preparation lineups", () => {
-    const lineup = deriveLineupAfterPreparationActions(
-      [HABETROT, MERLIN, WAVER, ALTRIA, MASH, CHEN_GONG],
-      [
-        {
-          type: "servant",
-          id: "sa_1",
-          servant: "servant_1",
-          skill: "skill_3",
-          target: null,
-        },
-      ]
-    );
-
-    expect(lineup).toEqual([HABETROT, MERLIN, WAVER, ALTRIA, MASH, CHEN_GONG]);
-  });
-
-  it("replaces Arash with the first back-line servant after an NP scene", () => {
-    const lineups = deriveScenePartyServants(
-      [ARASH, MERLIN, WAVER, ALTRIA, MASH, null],
-      [
-        makeScene({ attackPriority: [{ id: "atk_0", card: "servant_1_np" }] }),
-        makeScene({ id: "scene_2" }),
-      ]
-    );
-
-    expect(lineups[0]).toEqual([ARASH, MERLIN, WAVER]);
-    expect(lineups[1]).toEqual([ALTRIA, MERLIN, WAVER]);
-  });
-
-  it("brings in Matsunaga's substitute after a Noble Phantasm but keeps him after a normal card", () => {
-    const lineup = [MATSUNAGA, MERLIN, WAVER, ALTRIA];
-    const lineups = deriveScenePartyServants(lineup, [
-      makeScene({ attackPriority: [{ id: "normal", card: "servant_1_buster" }] }),
-      makeScene({ id: "scene_2", attackPriority: [{ id: "np", card: "servant_1_np" }] }),
-      makeScene({ id: "scene_3" }),
-    ]);
-
-    expect(lineups).toEqual([
-      [MATSUNAGA, MERLIN, WAVER],
-      [MATSUNAGA, MERLIN, WAVER],
-      [ALTRIA, MERLIN, WAVER],
-    ]);
-  });
-
-  it("compacts the back line after a servant leaves and a substitute enters", () => {
-    const lineups = deriveScenePartyLineups(
-      [ARASH, MERLIN, WAVER, ALTRIA, MASH, CHEN_GONG],
-      [
-        makeScene({ attackPriority: [{ id: "atk_0", card: "servant_1_np" }] }),
-        makeScene({ id: "scene_2" }),
-      ]
-    );
-
-    expect(lineups[1]).toEqual([ALTRIA, MERLIN, WAVER, MASH, CHEN_GONG, null]);
-  });
-
-  it("sacrifices Chen Gong's first non-self front-line ally", () => {
-    const lineups = deriveScenePartyServants(
-      [CHEN_GONG, MERLIN, WAVER, ALTRIA, MASH, null],
-      [
-        makeScene({ attackPriority: [{ id: "atk_0", card: "servant_1_np" }] }),
-        makeScene({ id: "scene_2" }),
-      ]
-    );
-
-    expect(lineups[0]).toEqual([CHEN_GONG, MERLIN, WAVER]);
-    expect(lineups[1]).toEqual([CHEN_GONG, ALTRIA, WAVER]);
-  });
-
-  it("moves Chloe to the reserve tail at turn end before a later order change", () => {
-    const lineups = deriveScenePartyLineups(
-      [CHLOE, MERLIN, WAVER, ALTRIA, MASH, CHEN_GONG],
-      [
-        makeScene({
-          preparationActions: [
-            {
-              type: "servant",
-              id: "sa_1",
-              servant: "servant_1",
-              skill: "skill_2",
-              target: null,
-            },
-          ],
-        }),
-        makeScene({
-          id: "scene_2",
-          preparationActions: [
-            {
-              type: "equipment",
-              id: "eq_1",
-              skill: "skill_3",
-              target: null,
-              orderChange: {
-                front: "servant_1",
-                back: "servant_4",
-              },
-            },
-          ],
-        }),
-        makeScene({ id: "scene_3" }),
-      ]
-    );
-
-    expect(lineups[1]).toEqual([ALTRIA, MERLIN, WAVER, MASH, CHEN_GONG, CHLOE]);
-    expect(lineups[2]).toEqual([MASH, MERLIN, WAVER, ALTRIA, CHEN_GONG, CHLOE]);
-  });
-
-  it.each([
-    {
-      name: "full reserves",
-      initial: [MISS_CRANE, MERLIN, WAVER, ALTRIA, MASH, CHEN_GONG],
-      expected: [ALTRIA, MERLIN, WAVER, MASH, CHEN_GONG, MISS_CRANE],
-    },
-    {
-      name: "gaps in the reserve queue",
-      initial: [MISS_CRANE, MERLIN, WAVER, null, ALTRIA, MASH],
-      expected: [ALTRIA, MERLIN, WAVER, MASH, MISS_CRANE, null],
-    },
-    {
-      name: "one reserve",
-      initial: [MISS_CRANE, MERLIN, WAVER, null, null, MASH],
-      expected: [MASH, MERLIN, WAVER, MISS_CRANE, null, null],
-    },
-    {
-      name: "no reserves at the next turn boundary",
-      initial: [MISS_CRANE, MERLIN, WAVER, null, null, null],
-      expected: [MISS_CRANE, MERLIN, WAVER, null, null, null],
-    },
-    {
-      name: "only one front-line ally",
-      initial: [MISS_CRANE, null, null, ALTRIA, MASH, null],
-      expected: [MISS_CRANE, null, null, ALTRIA, MASH, null],
-    },
-  ])("applies Miss Crane's NP retreat with $name", ({ initial, expected }) => {
-    expect(deriveLineupAfterAttackCards(initial, [{ card: "servant_1_np" }])).toEqual(expected);
-    expect(deriveLineupAfterAttackCards(initial, [{ card: "servant_1_a" }])).toEqual(initial);
-  });
-
-  it("preserves owned and support identities when Miss Crane retreats from slot two", () => {
-    const members = [
-      { memberId: "merlin", servant: MERLIN, isSupport: false },
-      { memberId: "crane-support", servant: MISS_CRANE, isSupport: true },
-      { memberId: "waver", servant: WAVER, isSupport: false },
-      { memberId: "crane-owned", servant: MISS_CRANE, isSupport: false },
-      { memberId: "mash", servant: MASH, isSupport: false },
-      { memberId: "altria", servant: ALTRIA, isSupport: false },
-    ];
-    const result = deriveMembersAfterAttackCards(members, [{ card: "servant_2_np" }]);
-    expect(result).toEqual([members[0], members[3], members[2], members[4], members[5], members[1]]);
-    expect(members[1].memberId).toBe("crane-support");
-  });
-
-  it("keeps Miss Crane in the current scene and applies her NP retreat to the next scene", () => {
-    const initial = [MISS_CRANE, MERLIN, WAVER, ALTRIA, MASH, CHEN_GONG];
-    const lineups = deriveScenePartyLineups(initial, [
-      makeScene({ attackPriority: [{ id: "crane-np", card: "servant_1_np" }] }),
-      makeScene({ id: "scene_2" }),
-    ]);
-    expect(lineups).toEqual([initial, [ALTRIA, MERLIN, WAVER, MASH, CHEN_GONG, MISS_CRANE]]);
-  });
-
-  it("replaces Habetrot after using her third skill", () => {
-    const lineups = deriveScenePartyLineups(
-      [HABETROT, MERLIN, WAVER, ALTRIA, MASH, CHEN_GONG],
-      [
-        makeScene({
-          preparationActions: [
-            {
-              type: "servant",
-              id: "sa_1",
-              servant: "servant_1",
-              skill: "skill_3",
-              target: null,
-            },
-          ],
-        }),
-        makeScene({ id: "scene_2" }),
-      ]
-    );
-
-    expect(lineups[0]).toEqual([HABETROT, MERLIN, WAVER, ALTRIA, MASH, CHEN_GONG]);
-    expect(lineups[1]).toEqual([ALTRIA, MERLIN, WAVER, MASH, CHEN_GONG, null]);
-  });
-
-  it("replaces Ultimate Elisabeth after using her third skill", () => {
-    const lineups = deriveScenePartyLineups(
-      [MERLIN, ULTIMATE_ELISABETH, WAVER, ALTRIA, MASH, CHEN_GONG],
-      [
-        makeScene({
-          preparationActions: [
-            {
-              type: "servant",
-              id: "sa_1",
-              servant: "servant_2",
-              skill: "skill_3",
-              target: null,
-            },
-          ],
-        }),
-        makeScene({ id: "scene_2" }),
-      ]
-    );
-
-    expect(lineups[0]).toEqual([
-      MERLIN,
-      ULTIMATE_ELISABETH,
-      WAVER,
-      ALTRIA,
-      MASH,
-      CHEN_GONG,
-    ]);
-    expect(lineups[1]).toEqual([MERLIN, ALTRIA, WAVER, MASH, CHEN_GONG, null]);
-  });
-
   it("derives the full lineup with a pinned support before scene simulation", () => {
     const slots = makeSlots([
       { type: "servant", servant: ARASH },
@@ -624,32 +274,9 @@ describe("deriveScenePartyServants", () => {
     ]);
   });
 
-  it("applies configured Order Change to later scene lineups", () => {
-    const lineups = deriveScenePartyLineups(
-      [ARASH, MERLIN, WAVER, ALTRIA, MASH, CHEN_GONG],
-      [
-        makeScene({
-          preparationActions: [
-            {
-              type: "equipment",
-              id: "eq_1",
-              skill: "skill_3",
-              target: null,
-              orderChange: {
-                front: "servant_2",
-                back: "servant_5",
-              },
-            },
-          ],
-        }),
-        makeScene({ id: "scene_2" }),
-      ]
-    );
+});
 
-    expect(lineups[0]).toEqual([ARASH, MERLIN, WAVER, ALTRIA, MASH, CHEN_GONG]);
-    expect(lineups[1]).toEqual([ARASH, MASH, WAVER, ALTRIA, MERLIN, CHEN_GONG]);
-  });
-
+describe("relocating member references", () => {
   it("relocates legacy startup actions to the same member after team reorder", () => {
     const previousMembers = [
       { memberId: "slot-a", servant: ARASH, isSupport: false },
@@ -831,6 +458,17 @@ describe("deriveScenePartyServants", () => {
           },
         ],
         startupActions: [],
+        turns: [{
+          id: "turn-1",
+          actions: [],
+          attackMode: "grand",
+          attackPriority: [{
+            id: "hidden",
+            card: "servant_3_arts",
+            commandCodeId: 7,
+            memberId: "slot-c",
+          }],
+        }],
         rules: [
           {
             id: "rule_1",
@@ -866,6 +504,10 @@ describe("deriveScenePartyServants", () => {
       memberId: "slot-a",
       servantId: ARASH.id,
       isSupport: false,
+    });
+    expect(relocated.turns?.[0].attackPriority?.[0]).toMatchObject({
+      card: "servant_2_arts", commandCodeId: 7, memberId: "slot-c",
+      servantId: MASH.id, isSupport: true,
     });
     expect(relocated.commandConditions?.[0]).toMatchObject({
       servant: "servant_2",

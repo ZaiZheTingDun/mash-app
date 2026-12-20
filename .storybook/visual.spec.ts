@@ -173,6 +173,41 @@ for (const view of [desktop, narrow]) {
   });
 }
 
+for (const view of [desktop, compact, narrow]) {
+  test(`grand normal attack automatic swap ${view.width}`, async ({ page }) => {
+    await renderStory(page, "command-cards--grand-automatic-swap", view);
+    const draft = page.locator(".command-attack-draft");
+    const incoming = draft.getByRole("button", { name: "德雷克" });
+    await expect(draft.locator(".command-actor-choice")).toHaveCount(4);
+    await expect(incoming).toBeInViewport();
+    expect(await draft.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await incoming.click();
+    await draft.getByRole("button", { name: "宝具" }).click();
+    await expect(page.getByRole("button", { name: "德雷克 宝具" })).toBeVisible();
+  });
+
+  test(`grand normal attack ${view.width}`, async ({ page }) => {
+    await renderStory(page, "command-cards--grand-normal-attack", view);
+    const modes = page.getByRole("group", { name: "攻击模式" });
+    // The decorative diamond intentionally extends below the button border.
+    // Measure just the text against each button, excluding that absolute child.
+    const clipped = await modes.getByRole("button").evaluateAll(buttons => buttons.filter(button => {
+      const label = document.createRange();
+      label.selectNodeContents(button.lastChild!);
+      const text = label.getBoundingClientRect();
+      const bounds = button.getBoundingClientRect();
+      return label.getClientRects().length !== 1 || text.left < bounds.left || text.right > bounds.right
+        || text.top < bounds.top || text.bottom > bounds.bottom;
+    }).map(button => button.textContent));
+    expect(clipped).toEqual([]);
+    await expect(modes.getByRole("button", { name: "普通出卡" })).toHaveAttribute("aria-pressed", "true");
+    const row = page.locator(".command-attack-row").filter({ hasText: "德雷克" });
+    await expect(row.getByRole("button", { name: "重新选择德雷克" })).toBeInViewport();
+    await expect(row.getByRole("button", { name: "更换纹章，纹章：人类" })).toBeInViewport();
+    expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  });
+}
+
 for (const view of [large, narrow]) {
   test(`rule interaction ${view.width}`, async ({ page }) => {
     await renderStory(page, "command-cards--workspace", view);

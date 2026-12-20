@@ -82,14 +82,14 @@ impl Runner {
         let preferences = decision.preferences;
         let current_turn = match decision.rules {
             AttackRules::Normal(turn) => turn.cloned(),
-            AttackRules::Advanced { scene, strategy } => {
+            AttackRules::Advanced { scene, attack } => {
                 let (party_ids, party_supports) = scene
-                    .filter(|_| strategy.is_some())
+                    .filter(|_| attack.is_some())
                     .map(|scene| self.advanced_current_frontline(scene))
                     .unwrap_or_else(|| self.current_or_initial_frontline());
                 let plan = super::advanced_runtime::AdvancedPlan {
                     scene: scene.cloned(),
-                    strategy: strategy.cloned(),
+                    attack,
                     preferences,
                 };
                 let Some((cards, nps)) = self.read_attack_state_for(&party_ids, read)? else {

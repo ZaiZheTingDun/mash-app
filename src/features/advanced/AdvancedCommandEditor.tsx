@@ -25,19 +25,19 @@ import { AddRowTrigger } from "../../components/common/AddRowTrigger";
 import { FaceChip } from "./AdvancedFaceChip";
 import { AdvancedCommandCardButton } from "./AdvancedCommandCardButton";
 import { GrandOutputSettings } from "./AdvancedGrandOutputSettings";
-import { GrandCardStrategyPanel } from "./AdvancedGrandStrategyPanel";
+import { GrandAttackEditor } from "./GrandAttackEditor";
 import {
   EMPTY_STARTUP_ACTIONS,
   SKILL_LABELS,
   createDefaultAdvancedTurn,
   defaultCommandCard,
   mainGrandBackSlot,
+  normalizeGrandServants,
   prepSummary,
   type FrontServant,
   type PartySlot,
 } from "./advancedCommandModel";
 import {
-  deriveMembersAfterPreparationActions,
   memberRefAt,
   partyMembersToServants,
   resolveMemberRefIndex,
@@ -56,6 +56,7 @@ import { useServantSkillSelections } from "../battle/useServantSkillSelections";
 import type {
   AdvancedBattleScene,
   AdvancedBattleTurn,
+  ScenePartyPreview,
   AdvancedCommandCardCondition,
   PreparationAction,
 } from "../../types/command";
@@ -290,6 +291,7 @@ function AdvancedPreparationActionSummary({
 function AdvancedStrategyEditor({
   skillEditorLayout,
   scene,
+  preview,
   partyMembers,
   faces,
   skillIcons,
@@ -311,6 +313,7 @@ function AdvancedStrategyEditor({
 }: {
   skillEditorLayout: SkillEditorLayout;
   scene: AdvancedBattleScene;
+  preview?: ScenePartyPreview;
   partyMembers: PartyMember[];
   faces: Record<string, string | null>;
   skillIcons: Record<string, SkillIcons>;
@@ -345,13 +348,6 @@ function AdvancedStrategyEditor({
   const orderChangeConfig = grandServants.find((config) => config.slotIndex === mainGrandSlot);
   const orderChangeRole = orderChangeConfig?.role ?? orderChangeConfig?.lancerRole;
   const orderChangeLabel = `${grandClassDefinition?.roles.find((role) => role.role === orderChangeRole)?.label ?? "主"}冠位从者`;
-  const startupSelectableSlots = useMemo(() => {
-    const slots = [0, 1, 2];
-    if (mainGrandSlot != null && grandAutoOrderChange === true) {
-      slots.push(mainGrandSlot);
-    }
-    return slots;
-  }, [grandAutoOrderChange, mainGrandSlot]);
   const commandConditions = scene.commandConditions ?? [0, 1, 2, 3, 4].map(defaultCommandCard);
   const controlActions = scene.controlActions ?? EMPTY_STARTUP_ACTIONS;
   const turns = useMemo(
@@ -360,15 +356,13 @@ function AdvancedStrategyEditor({
   );
   const activeTurn = turns[activeTurnIndex] ?? turns[0];
   const startupActions = activeTurn.actions;
-  const previousTurnActions = useMemo(
-    () => turns.slice(0, activeTurnIndex).flatMap((turn) => turn.actions),
-    [activeTurnIndex, turns]
-  );
+  const turnPreview = preview?.turns[activeTurnIndex];
   const context = { mysticCode, disableAutoSkillTargetRecognition, skillTargetStatus, skillSelection };
   const control = usePreparationEditor(
     controlActions,
     { ...context, members: partyMembers },
     actions => onChange({ ...scene, controlActions: actions }),
+    preview?.controls,
   );
   const {
     scrollToDraft: controlDraftRef,
@@ -376,14 +370,11 @@ function AdvancedStrategyEditor({
     setDraft: setControlDraft,
     draftMembers: controlMembers,
   } = control;
-  const turnStartMembers = useMemo(
-    () => deriveMembersAfterPreparationActions(control.currentMembers, previousTurnActions),
-    [control.currentMembers, previousTurnActions]
-  );
   const prep = usePreparationEditor(
     startupActions,
-    { ...context, members: turnStartMembers },
+    { ...context, members: partyMembers },
     actions => onTurnChange({ ...activeTurn, actions }),
+    turnPreview?.actions,
   );
   const {
     scrollToDraft: prepDraftRef,
@@ -392,10 +383,18 @@ function AdvancedStrategyEditor({
     draftMembers: prepMembers,
     currentMembers: currentPartyMembers,
   } = prep;
-  const usedSkills = useMemo(
-    () => collectPreparationSkillUsage(partyMembers, [...controlActions, ...previousTurnActions, ...startupActions]),
-    [partyMembers, controlActions, previousTurnActions, startupActions]
-  );
+  const startupSelectableSlots = [0, 1, 2];
+  if (mainGrandSlot != null && grandAutoOrderChange === true) {
+    const grandIndex = prepMembers.indexOf(partyMembers[mainGrandSlot]);
+    if (grandIndex >= 3) startupSelectableSlots.push(grandIndex);
+  }
+  const usedSkills = useMemo(() => {
+    let used = collectPreparationSkillUsage(partyMembers, controlActions.slice(0, turnPreview?.controlCount ?? 0), preview?.controls);
+    for (let index = 0; index <= activeTurnIndex; index++) {
+      used = collectPreparationSkillUsage(partyMembers, turns[index].actions, preview?.turns[index]?.actions, used);
+    }
+    return used;
+  }, [partyMembers, controlActions, turnPreview, preview, activeTurnIndex, turns]);
   const editingCard =
     editingCardSlot == null
       ? null
@@ -892,12 +891,14 @@ function AdvancedStrategyEditor({
       />}
 
       {step === "attack" && (
-        <GrandCardStrategyPanel
-          strategy={activeTurn.grandCardStrategy ?? grandCardStrategy}
-          embedded
-          partyMembers={partyMembers}
+        <GrandAttackEditor
+          turn={activeTurn}
+          grandCardStrategy={grandCardStrategy}
+          members={partyMembers}
+          attackOrder={turnPreview?.attack}
+          autoOrderChangeSlot={grandAutoOrderChange === true ? mainGrandSlot : null}
           faces={faces}
-          onChange={strategy => onTurnChange({ ...activeTurn, grandCardStrategy: strategy })}
+          onChange={onTurnChange}
         />
       )}
 
@@ -986,7 +987,13 @@ export function AdvancedCommandEditor({
   onGrandServantsChange,
 }: AdvancedCommandEditorProps) {
   const [step, setStep] = useState<CommandStep>("basic");
-  const editor = useCommandDocument<AdvancedBattleScene>(projectId, true);
+  const initialPartyMembers = useMemo(
+    () => partyMembers ?? toPartyMembers(partyLineup),
+    [partyMembers, partyLineup]
+  );
+  const editor = useCommandDocument<AdvancedBattleScene>(
+    projectId, true, initialPartyMembers, normalizeGrandServants(grandServants, grandClassDefinition), grandClassDefinition?.id,
+  );
   const [projectBusy, setProjectBusy] = useState(false);
   const [projectError, setProjectError] = useState<string | null>(null);
   useEffect(() => {
@@ -999,10 +1006,6 @@ export function AdvancedCommandEditor({
     catch(reason) { setProjectError(String(reason)); }
     finally { setProjectBusy(false); }
   };
-  const initialPartyMembers = useMemo(
-    () => partyMembers ?? toPartyMembers(partyLineup),
-    [partyMembers, partyLineup]
-  );
   const initialPartyLineup = useMemo(
     () => partyMembersToServants(initialPartyMembers),
     [initialPartyMembers]
@@ -1014,7 +1017,9 @@ export function AdvancedCommandEditor({
   const skillSelection = useServantSkillSelections(initialPartyLineup);
 
   const document = editor.document;
-  if (!document) return <Text color={editor.error ? "red" : "gray"}>{editor.error ?? (projectId ? "加载指令…" : "请先选择队伍")}</Text>;
+  if (!document) return editor.error
+    ? <Text color="red" role="alert">{editor.error} <Button onClick={editor.retry}>重试</Button></Text>
+    : <Text color="gray">{projectId ? "加载指令…" : "请先选择队伍"}</Text>;
   const scene = document.scenes[0];
   const activeTurnIndex = document.turn;
   const activeTurn = scene.turns?.[activeTurnIndex];
@@ -1023,11 +1028,12 @@ export function AdvancedCommandEditor({
     step={activeStep} onStep={setStep} busy={editor.busy || projectBusy} error={projectError ?? editor.error}
     onTurn={turn => editor.navigate(0, turn)}
     onAddTurn={() => void editor.mutate({type:"addTurn"})} onDeleteTurn={() => void editor.mutate({type:"deleteTurn"})}
-    configuredTurn={Boolean(activeTurn?.actions.length || activeTurn?.grandCardStrategy?.customRules?.length)}
+    configuredTurn={Boolean(activeTurn?.actions.length || activeTurn?.grandCardStrategy?.customRules?.length
+      || activeTurn?.attackMode === "normal" || activeTurn?.attackPriority?.some(card => card.card))}
   >
       <AdvancedStrategyEditor key={`${projectId}:${scene.id}:${activeTurn?.id}:${activeStep}`}
           skillEditorLayout={skillEditorLayout}
-          scene={scene} partyMembers={initialPartyMembers} faces={faces} skillIcons={skillIcons} commandSpellIcons={commandSpellIcons}
+          scene={scene} preview={document.partyPreview[0]} partyMembers={initialPartyMembers} faces={faces} skillIcons={skillIcons} commandSpellIcons={commandSpellIcons}
           mysticCode={mysticCode} homeMasterCode={homeMasterCode} mysticCodeGender={mysticCodeGender} skillTargetStatus={skillTargetStatus} skillSelection={skillSelection}
           disableAutoSkillTargetRecognition={disableAutoSkillTargetRecognition}
           grandServants={grandServants} grandClassDefinition={grandClassDefinition}

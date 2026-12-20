@@ -10,8 +10,8 @@ import type {
 import type { Servant } from "../../types/servant";
 
 export type PrepSource = "enemyTarget" | "equipment" | "commandSpell" | PartySlot;
-export type AttackSource = `servant_${1 | 2 | 3}`;
 export type PartySlot = `servant_${1 | 2 | 3 | 4 | 5 | 6}`;
+export type AttackSource = PartySlot;
 export type EnemyTarget = `enemy_${1 | 2 | 3 | 4 | 5 | 6}`;
 export type PrepDraft =
   | { step: "source" }

@@ -186,7 +186,26 @@ export interface AdvancedMainOutput {
 export interface AdvancedBattleTurn {
   id: string;
   actions: PreparationAction[];
+  /** Omitted for the original Grand Battle strategy. */
+  attackMode?: "grand" | "normal";
+  attackPriority?: AttackCard[];
   grandCardStrategy?: GrandCardStrategy;
+}
+
+/** Original slot indexes in display order. A null slot is vacant. */
+export type PartyOrder = (number | null)[];
+
+export interface TurnPartyPreview {
+  start: PartyOrder;
+  /** Before each action, plus one final entry for appending an action. */
+  actions: PartyOrder[];
+  attack: PartyOrder;
+  controlCount: number;
+}
+
+export interface ScenePartyPreview {
+  controls: PartyOrder[];
+  turns: TurnPartyPreview[];
 }
 
 export interface AdvancedBattleScene {

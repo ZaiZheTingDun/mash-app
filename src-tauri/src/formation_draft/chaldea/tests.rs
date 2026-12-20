@@ -8,7 +8,7 @@ use flate2::{write::GzEncoder, Compression};
 use serde_json::json;
 use std::io::Write;
 
-struct TestSkills;
+struct TestSkills(Server);
 
 impl replay::Skills for TestSkills {
     fn has_code(&self, id: u32) -> bool {
@@ -27,7 +27,8 @@ impl replay::Skills for TestSkills {
         _: &str,
         skill: u32,
     ) -> (SkillTargetingMode, Option<SkillSelectionEntry>) {
-        let selection = ((id, skill) == (478, 3)).then(|| SkillSelectionEntry {
+        let has_choice = self.0 == Server::Jp && (id, skill) == (478, 3);
+        let selection = has_choice.then(|| SkillSelectionEntry {
             servant_collection_no: id,
             skill_id: 2682650,
             skill_num: skill,
@@ -130,7 +131,7 @@ fn records_follow_member_identity_across_swaps_and_wave_edits() {
         Some(77881),
         Server::Cn,
         None,
-        &TestSkills,
+        &TestSkills(Server::Cn),
     )
     .unwrap();
     assert_eq!(info.turns.len(), 2, "{:?}", info.warnings);
@@ -187,7 +188,7 @@ fn missing_support_can_be_corrected_and_incomplete_records_leave_an_editable_lin
         None,
         Server::Cn,
         None,
-        &TestSkills,
+        &TestSkills(Server::Cn),
     )
     .unwrap();
     assert_eq!(info.support_slot, 3);
@@ -199,7 +200,7 @@ fn missing_support_can_be_corrected_and_incomplete_records_leave_an_editable_lin
         None,
         Server::Cn,
         Some(1),
-        &TestSkills,
+        &TestSkills(Server::Cn),
     )
     .unwrap();
     assert_eq!(entry.project.slots[0].kind, "support");
@@ -217,7 +218,7 @@ fn missing_or_invalid_swap_is_not_replaced_with_an_unrelated_target() {
             None,
             Server::Cn,
             None,
-            &TestSkills,
+            &TestSkills(Server::Cn),
         )
         .unwrap();
         assert!(entry.turns.is_empty());
@@ -235,7 +236,7 @@ pub(crate) fn id_fixture(data: &Value, team_id: u64) -> (Recording, Preview) {
     let response = hyper::Response::new(payload.to_string()).into();
     cache.read_response(team_id, response).unwrap();
     let (share, id) = cache.read(source::Source::Id(team_id)).unwrap();
-    convert(share, id, Server::Jp, None, &TestSkills).unwrap()
+    convert(share, id, Server::Jp, None, &TestSkills(Server::Jp)).unwrap()
 }
 
 pub(crate) fn preview_fixture(data: &Value, server: Server) -> (Recording, Preview) {
@@ -246,7 +247,7 @@ pub(crate) fn preview_fixture(data: &Value, server: Server) -> (Recording, Previ
     let (data, id) = Cache::default()
         .read(source::parse(&input).unwrap().unwrap())
         .unwrap();
-    convert(data, id, server, None, &TestSkills).unwrap()
+    convert(data, id, server, None, &TestSkills(server)).unwrap()
 }
 
 #[test]
@@ -269,7 +270,7 @@ fn unsupported_resources_are_reported_instead_of_using_atlas_ids_as_collection_n
         None,
         Server::Cn,
         None,
-        &TestSkills,
+        &TestSkills(Server::Cn),
     )
     .unwrap();
     assert!(entry.project.slots[0].craft_essence_id.is_none());
@@ -325,7 +326,7 @@ fn explicit_enemy_targets_follow_the_board_and_are_reapplied_on_later_turns() {
         None,
         Server::Cn,
         None,
-        &TestSkills,
+        &TestSkills(Server::Cn),
     )
     .unwrap();
     let entry = recording.to_entry(None, None).unwrap();
@@ -361,7 +362,7 @@ fn changing_target_at_attack_keeps_the_original_skill_target() {
         None,
         Server::Cn,
         None,
-        &TestSkills,
+        &TestSkills(Server::Cn),
     )
     .unwrap();
     let entry = recording.to_entry(None, None).unwrap();
@@ -389,7 +390,7 @@ fn support_scores_use_only_the_selected_class_and_unlocked_squares() {
             None,
             Server::Cn,
             Some(slot),
-            &TestSkills,
+            &TestSkills(Server::Cn),
         )
         .unwrap()
         .0
@@ -409,8 +410,12 @@ fn both_modes_preserve_card_owners_targets_and_automatic_turns() {
     data["actions"] = json!([
         {"type":"skill","svt":0,"skill":1,"options":{"enemyTarget":1}},
         {"type":"attack","options":{"enemyTarget":0},"attacks":[
-            {"svt":2,"isTD":true},{"svt":0,"cardType":1},{"svt":2,"cardType":3}]},
-        {"type":"attack","attacks":[]}
+            {"svt":2,"isTD":true},{"svt":0,"cardType":1},{"svt":2,"cardType":3},
+            {"svt":2,"cardType":4}]},
+        {"type":"attack","attacks":[]},
+        {"type":"attack","attacks":[{"svt":2,"cardType":"extra"}]},
+        {"type":"attack","attacks":[{"svt":0,"cardType":1},{"svt":2,"cardType":3}]},
+        {"type":"attack","attacks":[{"svt":2,"isTD":true}]}
     ]);
     data["delegate"] = json!({});
     let (recording, _) = convert(
@@ -418,13 +423,13 @@ fn both_modes_preserve_card_owners_targets_and_automatic_turns() {
         None,
         Server::Cn,
         None,
-        &TestSkills,
+        &TestSkills(Server::Cn),
     )
     .unwrap();
     let normal = recording.to_entry(None, None).unwrap();
     let grand = recording.to_entry(None, Some(GrandClass::Saber)).unwrap();
 
-    assert_eq!(normal.battle_scenes.len(), 2);
+    assert_eq!(normal.battle_scenes.len(), 5);
     let first = &normal.battle_scenes[0].turns[0];
     assert_eq!(first.enemy_target.as_deref(), Some("enemy_3"));
     let keys: Vec<_> = first
@@ -441,34 +446,35 @@ fn both_modes_preserve_card_owners_targets_and_automatic_turns() {
     assert_eq!(grand.advanced_battle_scenes.len(), 1);
     let scene = &grand.advanced_battle_scenes[0];
     assert!(scene.enemy_target.is_none());
-    assert_eq!(scene.turns.len(), 2);
+    assert_eq!(scene.grand_auto_order_change, Some(false));
+    assert_eq!(scene.turns.len(), 5);
     assert!(matches!(scene.turns[0].actions.as_slice(), [
         Action::EnemyTarget { target: Some(before), .. }, Action::Servant { .. },
         Action::EnemyTarget { target: Some(after), .. }
     ] if before == "enemy_2" && after == "enemy_3"));
-    assert!(scene.turns[1].actions.is_empty());
-    assert!(scene.turns[1].grand_card_strategy.is_none());
-    let rule = &scene.turns[0]
-        .grand_card_strategy
-        .as_ref()
-        .unwrap()
-        .custom_rules[0];
-    assert_eq!(rule.slots.len(), 3);
-    for (i, (slot, kind, color)) in [
-        (2, "np", "any"),
-        (0, "command", "arts"),
-        (2, "command", "quick"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let card = &rule.slots[i];
-        assert_eq!(card.kind, kind);
-        assert_eq!(card.color, color);
-        assert_eq!(card.slot_index, Some(slot as u32));
+    for (i, &slot) in [2, 0, 2].iter().enumerate() {
+        let card = &scene.turns[0].attack_priority[i];
         assert_eq!(card.member_id.as_ref(), Some(&grand.project.slots[slot].id));
-        assert_eq!(card.member_id, first.attack_priority[i].member_id);
         assert_eq!(card.is_support, slot == 2);
         assert_eq!(card.servant_id, Some(2));
+    }
+    for turn in &scene.turns[1..3] {
+        assert_eq!(turn.attack_mode, crate::GrandAttackMode::Grand);
+        assert!(turn.attack_priority.is_empty());
+        assert!(turn.grand_card_strategy.is_none());
+        assert!(turn.actions.is_empty());
+    }
+    for (index, count) in [(0, 3), (3, 2), (4, 1)] {
+        let turn = &scene.turns[index];
+        assert_eq!(turn.attack_mode, crate::GrandAttackMode::Normal);
+        assert!(turn.grand_card_strategy.is_none());
+        assert_eq!(turn.attack_priority.len(), 3);
+        for (i, card) in turn.attack_priority.iter().enumerate() {
+            let expected = &normal.battle_scenes[index].turns[0].attack_priority[i];
+            assert_eq!(card.card, expected.card);
+            assert_eq!(card.member_id, expected.member_id);
+            assert_eq!(card.card.is_some(), i < count);
+            assert_eq!(card.member_id.is_some(), i < count);
+        }
     }
 }

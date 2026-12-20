@@ -347,10 +347,21 @@ pub(crate) fn pick_by_priority_with_crit(
 }
 
 pub(crate) fn parse_priority_card(card_str: &str) -> Option<(usize, &str)> {
+    parse_card_source(card_str, 3)
+}
+
+// Before an automatic swap, the editor knows the incoming member but not
+// their eventual front slot. Only bound Grand entries can name a reserve.
+pub(crate) fn grand_priority_card_kind(entry: &AttackCard) -> Option<&str> {
+    let bound = entry.member_id.is_some() || entry.servant_id.is_some();
+    parse_card_source(entry.card.as_deref()?, if bound { 6 } else { 3 }).map(|(_, kind)| kind)
+}
+
+fn parse_card_source(card_str: &str, max_position: usize) -> Option<(usize, &str)> {
     let rest = card_str.strip_prefix("servant_")?;
     let (idx_str, kind) = rest.split_once('_')?;
     let field_pos = idx_str.parse::<usize>().ok()?;
-    if !(1..=3).contains(&field_pos) {
+    if !(1..=max_position).contains(&field_pos) {
         return None;
     }
     Some((field_pos, kind))
@@ -362,13 +373,16 @@ pub(crate) fn priority_card_is_np(card_str: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn priority_requires_np(priority: &[AttackCard]) -> bool {
+    priority
+        .iter()
+        .filter_map(|entry| entry.card.as_deref())
+        .any(priority_card_is_np)
+}
+
 pub(crate) fn battle_turn_requires_np_recognition(turn: &BattleTurn) -> bool {
     match turn.attack_mode {
-        AttackMode::Normal => turn
-            .attack_priority
-            .iter()
-            .filter_map(|entry| entry.card.as_deref())
-            .any(priority_card_is_np),
+        AttackMode::Normal => priority_requires_np(&turn.attack_priority),
         AttackMode::Critical => false,
         AttackMode::Advanced => turn
             .advanced_card_strategy
@@ -397,14 +411,19 @@ pub(crate) fn rule_command_code_ids(rules: &[crate::GrandCardRuleConfig]) -> Vec
         .collect()
 }
 
+fn priority_command_code_ids(priority: &[AttackCard]) -> Vec<u32> {
+    priority
+        .iter()
+        .filter(|entry| attack_card_requires_command_card_recognition(entry))
+        .filter_map(|entry| entry.command_code_id)
+        .collect()
+}
+
 pub(crate) fn turn_command_code_ids(turn: &BattleTurn) -> Vec<u32> {
     match turn.attack_mode {
         AttackMode::Critical => Vec::new(),
         AttackMode::Advanced => rule_command_code_ids(&turn.advanced_card_strategy.custom_rules),
-        AttackMode::Normal => turn.attack_priority.iter()
-            .filter(|entry| attack_card_requires_command_card_recognition(entry))
-            .filter_map(|entry| entry.command_code_id)
-            .collect(),
+        AttackMode::Normal => priority_command_code_ids(&turn.attack_priority),
     }
 }
 
@@ -416,19 +435,13 @@ pub(crate) fn command_code_read_warning(ids: &[u32], read: &crate::screen::Comma
     (!missing.is_empty()).then(|| format!("纹章素材不可用 {missing:?}，按纹章行动设置继续"))
 }
 
-pub(crate) fn grand_card_strategy_for_attack<'a>(
-    scene: &'a AdvancedBattleScene,
+pub(crate) fn grand_turn_for_attack(
+    scene: &AdvancedBattleScene,
     prepared_turn_count: usize,
-    project_strategy: &'a GrandCardStrategy,
-) -> &'a GrandCardStrategy {
+) -> Option<&crate::AdvancedBattleTurn> {
     // Startup arms Turn 1; after the last preparation, keep its attack strategy.
     let turn_index = prepared_turn_count.saturating_sub(1);
-    scene
-        .turns
-        .get(turn_index)
-        .or_else(|| scene.turns.last())
-        .and_then(|turn| turn.grand_card_strategy.as_ref())
-        .unwrap_or(project_strategy)
+    scene.turns.get(turn_index).or_else(|| scene.turns.last())
 }
 
 pub(crate) fn advanced_scene_requires_np_recognition(
@@ -667,6 +680,7 @@ pub(crate) fn rect_center(r: &NormRect) -> Point {
 mod advanced_runtime;
 mod conditions;
 mod decision;
+pub(super) use decision::GrandAttack;
 use decision::{AttackPreferences, AttackRead, AttackRules};
 mod critical;
 mod noble_phantasm;

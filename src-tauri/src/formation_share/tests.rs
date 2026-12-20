@@ -310,6 +310,57 @@ fn local_recognition_fields_and_removed_capabilities_are_rejected() {
 }
 
 #[test]
+fn only_grand_turns_with_normal_attacks_require_feature_eight() {
+    let legacy = &[1, 2, 3, 4, 6, 7];
+    let mut input = entry();
+    input["advancedBattleScenes"] = json!([{"id":"scene","turns":[{
+        "id":"legacy","grandCardStrategy":{"customRules":[{
+            "id":"rule","name":"Chaldea 出卡","slots":[{"kind":"np"},{"kind":"any"},{"kind":"any"}]
+        }]}
+    }]}]);
+    let original = encode(&input).unwrap();
+    assert_eq!(envelope(&original)["f"], json!([1, 2]));
+    let restored = decode_with_features(&original, legacy).unwrap();
+    let legacy_turn = &restored["advancedBattleScenes"][0]["turns"][0];
+    assert!(legacy_turn.get("attackMode").is_none());
+    assert!(legacy_turn.get("attackPriority").is_none());
+    let rule = &legacy_turn["grandCardStrategy"]["customRules"][0];
+    assert_eq!(rule["name"], "Chaldea 出卡");
+    assert_eq!(rule["slots"][2]["kind"], "any");
+
+    for (turn, features) in [
+        (json!({"id":"empty","attackMode":"normal"}), json!([1, 8])),
+        (
+            json!({"id":"hidden","attackPriority":[
+                {"id":"card","card":"servant_3_arts","memberId":"borrowed","isSupport":true,"commandCodeId":8400120}
+            ]}),
+            json!([1, 7, 8]),
+        ),
+    ] {
+        input["advancedBattleScenes"][0]["turns"][0] = turn;
+        let code = encode(&input).unwrap();
+        let mut data = envelope(&code);
+        assert_eq!(data["f"], features);
+        assert!(decode_with_features(&code, legacy)
+            .unwrap_err()
+            .contains("升级"));
+        let decoded = decode(&code).unwrap();
+        let parsed = &decoded["advancedBattleScenes"][0]["turns"][0];
+        if let Some(cards) = parsed["attackPriority"].as_array() {
+            assert!(parsed.get("attackMode").is_none());
+            assert_eq!(cards[0]["memberId"], decoded["project"]["slots"][2]["id"]);
+            assert_eq!(cards[0]["commandCodeId"], 8400120);
+        } else {
+            assert_eq!(parsed["attackMode"], "normal");
+        }
+        data["f"].as_array_mut().unwrap().pop();
+        assert!(decode(&packet(&serde_json::to_vec(&data).unwrap()))
+            .unwrap_err()
+            .contains("功能声明"));
+    }
+}
+
+#[test]
 fn command_code_feature_round_trips_only_when_required() {
     let mut input = entry();
     let contains_feature = |envelope: &Value| {

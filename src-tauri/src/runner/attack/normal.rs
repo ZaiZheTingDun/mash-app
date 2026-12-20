@@ -66,36 +66,38 @@ impl NormalAttackHand<'_> {
         let picks = {
             #[cfg(dev)]
             let _span = runner.decision_span().entered();
-            let actionable = actionable_command_cards(self.cards);
-            let mut used_cards = HashSet::new();
             let priority = priority_override.or_else(|| runner.scene_priority());
-            let mut picks = match priority {
-                Some(priority) => NormalAttackHand {
-                    cards: &actionable,
-                    ..*self
-                }
-                .priority_picks(
-                    priority,
-                    &mut used_cards,
-                    &mut HashSet::new(),
-                    &mut |skip| runner.skipped(skip),
-                ),
-                None => Vec::new(),
-            };
-            // Only the final positional fallback may include unable-to-act cards.
-            for pool in [actionable.as_slice(), self.cards] {
-                if picks.len() < 3 {
-                    fill_remaining(
-                        &mut picks,
-                        pool,
-                        &mut used_cards,
-                        self.preferences.prefer_crit,
-                    );
-                }
-            }
-            picks
+            self.choose(priority.unwrap_or_default(), &mut |skip| {
+                runner.skipped(skip)
+            })
         };
         runner.submit(&picks, self.cards, self.party_ids)
+    }
+
+    pub(super) fn choose(
+        &self,
+        priority: &[AttackCard],
+        on_skip: &mut dyn FnMut(SkippedCode),
+    ) -> Vec<Pick> {
+        let actionable = actionable_command_cards(self.cards);
+        let mut used_cards = HashSet::new();
+        let mut picks = NormalAttackHand {
+            cards: &actionable,
+            ..*self
+        }
+        .priority_picks(priority, &mut used_cards, &mut HashSet::new(), on_skip);
+        // Only the final positional fallback may include unable-to-act cards.
+        for pool in [actionable.as_slice(), self.cards] {
+            if picks.len() < 3 {
+                fill_remaining(
+                    &mut picks,
+                    pool,
+                    &mut used_cards,
+                    self.preferences.prefer_crit,
+                );
+            }
+        }
+        picks
     }
 
     pub(super) fn priority_picks(
@@ -170,6 +172,9 @@ fn fixed_entries(priority: &[AttackCard]) -> [Option<&AttackCard>; 3] {
                 inherited = Some(entry);
             }
             Some(entry)
+        } else if entry.member_id.is_some() || entry.servant_id.is_some() {
+            // An explicitly bound member was unavailable at selection time.
+            None
         } else {
             inherited
         };

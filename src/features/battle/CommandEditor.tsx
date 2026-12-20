@@ -1,14 +1,12 @@
 import type { MysticCodeGender, SkillEditorLayout } from "../../types/appUiSettings";
 import { useEffect, useState } from "react";
-import { Text } from "@radix-ui/themes";
+import { Button, Text } from "@radix-ui/themes";
 import { AdvancedCommandEditor } from "../advanced/AdvancedCommandEditor";
 import { CommandWorkspace, type CommandStep } from "./CommandWorkspace";
 import { useCommandDocument } from "./useCommandDocument";
 import { BattleSceneBlock } from "./BattleSceneBlock";
 import { preparationSkillUsageBeforeTurn } from "./preparationSkillUsage";
 import {
-  deriveTurnPartyMembers,
-  partyMembersToServants,
   toPartyMembers,
   type PartyMember,
 } from "../team/partyServants";
@@ -54,13 +52,13 @@ export function CommandEditor({
   onGrandServantsChange,
 }: CommandEditorProps) {
   const [step, setStep] = useState<CommandStep>("prep");
-  const editor = useCommandDocument<BattleScene>(advancedMode ? null : projectId, false);
+  const initialPartyMembers = partyMembers ?? toPartyMembers(partyLineup);
+  const editor = useCommandDocument<BattleScene>(advancedMode ? null : projectId, false, initialPartyMembers);
   useEffect(() => {
     if (advancedMode) return;
     onBusyChange?.(Boolean(projectId) && (editor.busy || (!editor.document && !editor.error)));
     return () => onBusyChange?.(false);
   }, [advancedMode, projectId, editor.busy, editor.document, editor.error, onBusyChange]);
-  const initialPartyMembers = partyMembers ?? toPartyMembers(partyLineup);
 
   if (advancedMode) {
     return (
@@ -81,11 +79,12 @@ export function CommandEditor({
   }
 
   const document = editor.document;
-  if (!document) return <Text color={editor.error ? "red" : "gray"}>{editor.error ?? (projectId ? "加载指令…" : "请先选择队伍")}</Text>;
+  if (!document) return editor.error
+    ? <Text color="red" role="alert">{editor.error} <Button onClick={editor.retry}>重试</Button></Text>
+    : <Text color="gray">{projectId ? "加载指令…" : "请先选择队伍"}</Text>;
   const { scenes, wave: activeIndex, turn: activeTurnIndex } = document;
   const activeScene = scenes[activeIndex];
   const activeTurn = activeScene.turns[activeTurnIndex];
-  const activePartyMembers = deriveTurnPartyMembers(initialPartyMembers, scenes, activeIndex, activeTurnIndex);
   const configured = (turn: BattleTurn) => Boolean(turn.preparationActions?.length || turn.enemyTarget || turn.attackPriority.some(card => card.card) || turn.attackMode !== "normal");
   return <CommandWorkspace
     wave={activeIndex} waveCount={scenes.length} turn={activeTurnIndex} turns={activeScene.turns}
@@ -97,8 +96,9 @@ export function CommandEditor({
     configuredWave={activeScene.turns.some(configured)} configuredTurn={configured(activeTurn)}
   >
     <BattleSceneBlock key={`${projectId}:${activeScene.id}:${activeTurn.id}:${step}`} scene={activeTurn}
-      previousSkillUsage={skillEditorLayout === "simple" ? preparationSkillUsageBeforeTurn(initialPartyMembers, scenes, activeIndex, activeTurnIndex) : undefined}
-      partyServants={partyMembersToServants(activePartyMembers)} partyMembers={activePartyMembers}
+      previousSkillUsage={skillEditorLayout === "simple" ? preparationSkillUsageBeforeTurn(initialPartyMembers, scenes, activeIndex, activeTurnIndex, document.partyPreview) : undefined}
+      partyServants={partyLineup} partyMembers={initialPartyMembers}
+      preview={document.partyPreview[activeIndex]?.turns[activeTurnIndex]}
       disableAutoSkillTargetRecognition={disableAutoSkillTargetRecognition} mysticCode={mysticCode} homeMasterCode={homeMasterCode} mysticCodeGender={mysticCodeGender}
       skillEditorLayout={skillEditorLayout}
       turnAttackModesEnabled={turnAttackModesEnabled} step={step}
