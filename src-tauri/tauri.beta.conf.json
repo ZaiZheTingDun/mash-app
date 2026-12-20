@@ -1,0 +1,27 @@
+{
+  "productName": "Mash Beta",
+  "identifier": "com.xiaotongx.mash.beta",
+  "mainBinaryName": "mash-beta",
+  "bundle": {
+    "icon": [
+      "icons/beta/32x32.png",
+      "icons/beta/128x128.png",
+      "icons/beta/128x128@2x.png",
+      "icons/beta/icon.icns",
+      "icons/beta/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/beta/icon.ico",
+        "uninstallerIcon": "icons/beta/icon.ico"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://mash.xiaotongx.com/mash/releases/beta/latest.json"
+      ]
+    }
+  }
+}
