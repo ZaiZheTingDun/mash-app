@@ -310,7 +310,7 @@ fn install_with_log_using(
         };
         let package = shell("pm path com.reqable.android")?;
         if !String::from_utf8_lossy(&package).contains("package:") {
-            return Err("请先在设备上安装 Reqable".into());
+            return Err(target::REQABLE_MISSING.into());
         }
         let sdk = shell("getprop ro.build.version.sdk")?;
         String::from_utf8_lossy(&sdk)

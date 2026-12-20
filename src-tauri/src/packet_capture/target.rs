@@ -1,10 +1,14 @@
 use super::{run_adb, select_serial, AdbCommand};
+use crate::runner::LogLevel;
 use crate::Server;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+
+pub(super) const REQABLE_MISSING: &str =
+    "当前设备未安装 Reqable。请先安装 Reqable，然后点击「环境配置」。";
 
 #[derive(Clone, Default)]
 pub(crate) struct CaptureTargetStore {
@@ -42,6 +46,8 @@ pub(crate) struct CaptureAppList {
     server: Server,
     apps: Vec<CaptureApp>,
     selected_package: Option<String>,
+    #[serde(skip)]
+    reqable_installed: bool,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -136,8 +142,9 @@ impl CaptureTargetStore {
         adb_path: &Path,
         selected: Option<&str>,
         expected: Option<&CaptureClientContext>,
+        log: &mut dyn FnMut(LogLevel, &str),
     ) -> Result<(String, String), String> {
-        self.resolve_using(server, selected, expected, &mut |args| {
+        self.resolve_using(server, selected, expected, log, &mut |args| {
             run_adb(adb_path, args)
         })
     }
@@ -147,6 +154,7 @@ impl CaptureTargetStore {
         server: Server,
         selected: Option<&str>,
         expected: Option<&CaptureClientContext>,
+        log: &mut dyn FnMut(LogLevel, &str),
         run: &mut AdbCommand<'_>,
     ) -> Result<(String, String), String> {
         if expected.is_some_and(|context| context.server != server) {
@@ -168,6 +176,10 @@ impl CaptureTargetStore {
                 "请在顶部选择需要抓包的客户端，再进行环境配置".into()
             }
         })?;
+        if !list.reqable_installed {
+            log(LogLevel::Warn, REQABLE_MISSING);
+            return Err(REQABLE_MISSING.into());
+        }
         Ok((list.serial, package))
     }
 
@@ -181,11 +193,11 @@ impl CaptureTargetStore {
         let devices = run(&["devices", "-l"])?;
         let serial = select_serial(&String::from_utf8_lossy(&devices), selected)?;
         let packages = run(&["-s", &serial, "shell", "pm list packages --user 0"])?;
-        let mut apps = installed_apps(
-            server,
-            official_package,
-            &String::from_utf8_lossy(&packages),
-        );
+        let packages = String::from_utf8_lossy(&packages);
+        let reqable_installed = packages
+            .lines()
+            .any(|line| line.trim() == "package:com.reqable.android");
+        let mut apps = installed_apps(server, official_package, &packages);
         apps.sort_by(|a, b| a.package_name.cmp(&b.package_name));
         apps.dedup_by(|a, b| a.package_name == b.package_name);
         let mut saved = self.inner.lock().unwrap();
@@ -209,6 +221,7 @@ impl CaptureTargetStore {
             server,
             apps,
             selected_package,
+            reqable_installed,
         })
     }
 

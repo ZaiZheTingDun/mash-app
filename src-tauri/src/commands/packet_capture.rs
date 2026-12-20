@@ -85,7 +85,7 @@ pub(crate) async fn setup_packet_capture(
     let operation = CaptureOperation::reserve(&app, DeviceOperation::ConfigurePacketCapture)?;
     let log_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let target = operation.prepare(client_context.as_ref())?;
+        let target = operation.prepare(&log_app, client_context.as_ref())?;
         let configured = operation.session.setup(
             &target,
             &mut |level, message| {
@@ -267,7 +267,7 @@ pub(crate) async fn install_capture_certificate(
 ) -> Result<CertificateInstallation, String> {
     let operation = CaptureOperation::reserve(&app, DeviceOperation::InstallCaptureCertificate)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let target = operation.prepare(None)?;
+        let target = operation.prepare(&app, None)?;
         operation.session.install(&target, &operation.cancellation)
     })
     .await
@@ -302,7 +302,7 @@ pub(crate) async fn start_packet_capture(
     let operation = CaptureOperation::reserve(&app, DeviceOperation::StartPacketCapture)?;
     let log_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let target = operation.prepare(client_context.as_ref())?;
+        let target = operation.prepare(&log_app, client_context.as_ref())?;
         let result = operation.session.start(
             &app,
             &target,
@@ -345,7 +345,7 @@ pub(crate) async fn configure_packet_capture(
 ) -> Result<CaptureConfiguration, String> {
     let operation = CaptureOperation::reserve(&app, DeviceOperation::ConfigurePacketCapture)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let target = operation.prepare(None)?;
+        let target = operation.prepare(&app, None)?;
         let configured = operation
             .session
             .configure(&target, &operation.cancellation)?;

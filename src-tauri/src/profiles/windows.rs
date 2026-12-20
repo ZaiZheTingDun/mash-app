@@ -456,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn updater_capability_covers_both_account_window_labels() {
+    fn desktop_capability_grants_clipboard_writes_and_updates_to_both_account_window_labels() {
         let capability: serde_json::Value =
             serde_json::from_str(include_str!("../../capabilities/desktop.json")).unwrap();
         assert_eq!(
@@ -465,7 +465,7 @@ mod tests {
         );
         assert_eq!(
             capability["permissions"],
-            serde_json::json!(["updater:default"])
+            serde_json::json!(["clipboard-manager:allow-write-text", "updater:default"])
         );
     }
 

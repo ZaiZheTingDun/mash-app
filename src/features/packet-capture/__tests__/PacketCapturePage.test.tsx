@@ -276,14 +276,51 @@ describe("PacketCapturePage", () => {
     expect(actions).not.toHaveBeenCalled();
   });
 
-  it("reports a native browser-open failure with a manual URL and allows retry", async () => {
+  it.each(["环境配置", "开始"])("links only the installation action to the prerequisites when %s reports missing Reqable", async name => {
+    const user = userEvent.setup();
+    const message = "当前设备未安装 Reqable。请先安装 Reqable，然后点击「环境配置」。";
+    const url = "https://docs.mash.xiaotongx.com/guides/package-capture/#%E5%BF%85%E8%A6%81%E6%9D%A1%E4%BB%B6";
+    actions.mockRejectedValue(message);
+    vi.mocked(openUrl).mockRejectedValueOnce(new Error("native opener failed"));
+    renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
+    await screen.findByText("暂无历史记录");
+    await user.click(screen.getByRole("button", { name }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    const link = within(alert).getByRole("link", { name: "安装 Reqable" });
+    expect(link).toHaveAttribute("href", url);
+    await user.click(link);
+    expect(openUrl).toHaveBeenCalledExactlyOnceWith(url);
+    const prompt = await within(alert).findByRole("alert");
+    expect(prompt).toHaveTextContent("无法打开浏览器，请点击复制链接");
+    expect(alert).not.toHaveTextContent(url);
+    actions.mockResolvedValueOnce(undefined);
+    await user.click(within(prompt).getByRole("button", { name: "复制链接" }));
+    expect(actions).toHaveBeenLastCalledWith("plugin:clipboard-manager|write_text", { text: url });
+    expect(prompt).toHaveTextContent("已复制");
+    expect(openUrl).toHaveBeenCalledTimes(1);
+    await user.click(link);
+    expect(within(alert).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("allows retrying clipboard writes and opening the API service guide without displaying its URL", async () => {
     const user = userEvent.setup();
     current.capture = { phase: "idle", serial: null, message: "请在 Reqable 设置中开启 API 服务后重试", warnings: [], retryAfterMs: 1000 };
     vi.mocked(openUrl).mockRejectedValueOnce(new Error("native opener failed"));
     renderWithTheme(<PacketCapturePage onBack={vi.fn()} />);
     const link = await screen.findByRole("link", { name: "开启 API 服务" });
     await user.click(link);
-    expect(await screen.findByRole("alert")).toHaveTextContent("无法打开浏览器，请手动访问：https://docs.mash.xiaotongx.com/");
+    const prompt = await screen.findByRole("alert");
+    expect(prompt).not.toHaveTextContent("https://");
+    const copy = within(prompt).getByRole("button", { name: "复制链接" });
+    actions.mockRejectedValueOnce(new Error("clipboard busy")).mockResolvedValueOnce(undefined);
+    await user.click(copy);
+    expect(prompt).toHaveTextContent("复制失败，请再次点击复制链接");
+    await user.click(copy);
+    expect(actions).toHaveBeenLastCalledWith("plugin:clipboard-manager|write_text", {
+      text: "https://docs.mash.xiaotongx.com/guides/package-capture/#api-%E6%9C%8D%E5%8A%A1",
+    });
+    expect(prompt).toHaveTextContent("已复制");
     await user.click(link);
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     expect(openUrl).toHaveBeenCalledTimes(2);
