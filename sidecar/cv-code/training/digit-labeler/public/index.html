@@ -43,6 +43,7 @@
           <strong id="position">—</strong>
           <span id="sourceMeta">—</span>
           <span id="labelMeta">—</span>
+          <span id="sequenceStatus" role="status" hidden></span>
           <div id="suggestionPanel" class="suggestion-panel" hidden>
             <div>
               <span id="suggestionCaption" class="suggestion-caption">模型识别候选</span>
@@ -61,7 +62,7 @@
             <div class="sequence-entry">
               <input id="sequenceInput" type="text" inputmode="numeric" autocomplete="off" maxlength="12" pattern="[0-9]{1,12}" placeholder="输入完整数字，例如 120">
               <button id="saveSequenceButton" type="submit">保存整串数字</button>
-              <button id="invalidSequenceButton" type="button">无效 / 无数字</button>
+              <button id="invalidSequenceButton" type="button" aria-keyshortcuts="X">无效 / 无数字 X</button>
             </div>
           </form>
           <div class="actions">

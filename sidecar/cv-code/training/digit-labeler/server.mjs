@@ -1,9 +1,11 @@
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 const PROJECT_ROOT = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_ROOT = join(PROJECT_ROOT, "public");
@@ -236,12 +238,34 @@ function sequenceSuggestions(samples) {
   return result;
 }
 
-export function createLabelServer(store, { publicRoot = PUBLIC_ROOT } = {}) {
+async function predictSequences(dataRoot) {
+  const { stdout, stderr } = await promisify(execFile)(
+    "poetry", ["run", "python", "-m", "digit_training.suggest_sequences", dataRoot],
+    { cwd: resolve(PROJECT_ROOT, "../digit_classifier"), maxBuffer: 64 * 1024 * 1024 },
+  );
+  if (stderr) console.warn(stderr.trim());
+  return JSON.parse(stdout);
+}
+
+export function createLabelServer(store, { publicRoot = PUBLIC_ROOT, predict = predictSequences } = {}) {
+  let predictions;
+
   return createServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (request.method === "GET" && url.pathname === "/api/catalog") {
         sendJson(response, 200, store.catalog());
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/sequence-suggestions") {
+        try {
+          predictions ??= predict(store.dataRoot);
+          sendJson(response, 200, await predictions);
+        } catch (error) {
+          predictions = undefined;
+          console.warn("CTC prediction failed:", error.message);
+          sendJson(response, 503, { error: "CTC 推荐暂不可用，可继续手动标注或刷新页面重试" });
+        }
         return;
       }
       if (request.method === "POST" && url.pathname === "/api/label") {

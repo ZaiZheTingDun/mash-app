@@ -28,22 +28,22 @@ DEFAULT_MODEL_PATH = (
 DEFAULT_METADATA_PATH = DEFAULT_MODEL_PATH.with_suffix(".json")
 
 
-def _runtime_classifier_type():
+def load_runtime_module(name: str):
     module_path = (
         Path(__file__).resolve().parents[3]
         / "mash_cv"
         / "digits"
-        / "classifier.py"
+        / f"{name}.py"
     )
     spec = importlib.util.spec_from_file_location(
-        "mash_training_runtime_digit_classifier", module_path
+        f"mash_training_runtime_digit_{name}", module_path
     )
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load runtime classifier from {module_path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    return module.DigitClassifier
+    return module
 
 
 def generate_suggestions(
@@ -54,7 +54,7 @@ def generate_suggestions(
     model_path: Path = DEFAULT_MODEL_PATH,
     metadata_path: Path = DEFAULT_METADATA_PATH,
 ) -> dict[str, Any]:
-    classifier_type = _runtime_classifier_type()
+    classifier_type = load_runtime_module("classifier").DigitClassifier
     classifier = classifier_type(model_path, metadata_path)
     samples = load_manifest(manifest_path)
     suggestions: dict[str, dict[str, Any]] = {}

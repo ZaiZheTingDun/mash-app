@@ -67,6 +67,8 @@ main {
 .suggestion-caption { color: #9eabc0; font-size: 12px; }
 #suggestionValue { color: #8fc1ff; font-size: 24px; }
 #suggestionConfidence { color: #b7bbc5; font-size: 12px; }
+.suggestion-panel.low-confidence { background: #392b1b; border-color: #b38342; }
+.low-confidence #suggestionConfidence, .low-confidence #suggestionValue { color: #ffcb80; }
 .confirm-suggestion-button { background: #214f39; border-color: #4b9b70; white-space: nowrap; }
 .confirm-suggestion-button:disabled { opacity: .45; }
 .controls { padding: 14px; border-top: 1px solid #30333b; display: grid; gap: 12px; }

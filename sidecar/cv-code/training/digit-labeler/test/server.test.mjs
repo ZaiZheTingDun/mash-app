@@ -139,3 +139,45 @@ test("HTTP server returns the page and catalog", async () => {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test("CTC requests share predictions without changing labels or persisting suggestions", async (t) => {
+  const { store, sequence, dataRoot } = await fixture({ withSequence: true });
+  const expected = { [sequence.id]: { label: "007", confidence: 0.4, confident: false } };
+  let calls = 0;
+  const server = createLabelServer(store, {
+    predict: async (root) => {
+      assert.equal(root, dataRoot);
+      calls += 1;
+      return expected;
+    },
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/api/sequence-suggestions`;
+  const responses = await Promise.all([fetch(url), fetch(url)]);
+  for (const response of responses) assert.deepEqual(await response.json(), expected);
+  assert.equal(calls, 1);
+  assert.equal(store.catalog().sequences[0].label, null);
+  const manifest = join(dataRoot, "sequence-manifest.jsonl");
+  assert.deepEqual(JSON.parse(await readFile(manifest, "utf8")), sequence);
+  await store.setSequenceLabel(sequence.id, "107");
+  assert.deepEqual(JSON.parse(await readFile(manifest, "utf8")), { ...sequence, label: "107" });
+});
+
+test("prediction failure allows manual labeling and a retry", async (t) => {
+  const { store, sequence } = await fixture({ withSequence: true });
+  let calls = 0;
+  const server = createLabelServer(store, {
+    predict: async () => {
+      if (++calls === 1) throw new Error("model unavailable");
+      return {};
+    },
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/api/sequence-suggestions`;
+  assert.equal((await fetch(url)).status, 503);
+  assert.equal((await store.setSequenceLabel(sequence.id, "12")).label, "12");
+  assert.equal((await fetch(url)).status, 200);
+  assert.equal(calls, 2);
+});
