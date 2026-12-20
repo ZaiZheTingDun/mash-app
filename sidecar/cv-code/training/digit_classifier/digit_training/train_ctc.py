@@ -78,6 +78,7 @@ def normalize_sequence_crop(
     *,
     output_size: tuple[int, int] = (96, 32),
     bright_threshold: int = 140,
+    left_mask_fraction: float = 0.0,
 ) -> np.ndarray:
     """Threshold and letterbox a whole numeric region without segmenting glyphs."""
 
@@ -101,6 +102,9 @@ def normalize_sequence_crop(
     canvas[top : top + resized_height, left : left + resized_width] = (
         resized.astype(np.float32) / 255.0
     )
+    if left_mask_fraction:
+        # Measure the mask inside the resized crop, excluding letterbox padding.
+        canvas[:, left : left + round(resized_width * left_mask_fraction)] = 0.0
     return canvas
 
 
@@ -177,6 +181,36 @@ def greedy_decode(logits: np.ndarray) -> tuple[str, float]:
     return "".join(label), confidence
 
 
+class _TrainingSampler:
+    """Keep the per-source epoch sizes, resampling only ally HP with replacement."""
+
+    def __init__(self, samples: Sequence[SequenceSample], seed: int):
+        self.seed = seed
+        self.epoch = 0
+        self.size = len(samples)
+        self.hp_indices = [i for i, sample in enumerate(samples) if sample.source == "ally_hp"]
+        keys = [
+            (samples[i].frame_height, samples[i].slot, samples[i].label)
+            for i in self.hp_indices
+        ]
+        counts = Counter(keys)
+        weights = np.array([counts[key] ** -0.5 for key in keys])
+        self.probabilities = weights / weights.sum() if keys else None
+
+    def __len__(self):
+        return self.size
+
+    def __iter__(self):
+        rng = np.random.default_rng(self.seed + self.epoch)
+        order = np.arange(self.size)
+        if self.hp_indices:
+            order[self.hp_indices] = rng.choice(
+                self.hp_indices, size=len(self.hp_indices), replace=True, p=self.probabilities
+            )
+        rng.shuffle(order)
+        return iter(order.tolist())
+
+
 class _SequenceDataset:
     @staticmethod
     def create(
@@ -201,11 +235,19 @@ class _SequenceDataset:
                 image = cv2.imread(str(dataset_root / sample.image), cv2.IMREAD_COLOR)
                 if image is None:
                     raise FileNotFoundError(dataset_root / sample.image)
+                offset = self.epoch * len(self.samples) + index
+                mask_fraction = 0.0
+                if augment and sample.source == "ally_hp":
+                    # Keep mask draws independent of the existing geometric augmentation.
+                    mask_rng = np.random.default_rng(8731 + offset)
+                    if mask_rng.random() < 0.5:
+                        mask_fraction = mask_rng.uniform(0.04, 0.09)
                 normalized = normalize_sequence_crop(
-                    image, output_size=(config.input_width, config.input_height)
+                    image, output_size=(config.input_width, config.input_height),
+                    left_mask_fraction=mask_fraction,
                 )
                 if augment:
-                    seed = config.split_seed + self.epoch * len(self.samples) + index
+                    seed = config.split_seed + offset
                     normalized = augment_sequence(
                         normalized, np.random.default_rng(seed)
                     )
@@ -355,11 +397,12 @@ def train(
         )
         for split, split_samples in by_split.items()
     }
+    train_sampler = _TrainingSampler(by_split["train"], config.split_seed)
     loaders = {
         split: DataLoader(
             dataset,
             batch_size=config.batch_size,
-            shuffle=split == "train",
+            sampler=train_sampler if split == "train" else None,
             num_workers=0,
             collate_fn=_collate,
         )
@@ -379,6 +422,7 @@ def train(
     history = []
 
     for epoch in range(config.epochs):
+        train_sampler.epoch = epoch
         datasets["train"].epoch = epoch
         model.train()
         for images, targets, target_lengths, _sample_ids in loaders["train"]:

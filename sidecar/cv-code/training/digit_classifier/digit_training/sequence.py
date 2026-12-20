@@ -32,6 +32,7 @@ class SequenceSample:
     parent_id: str
     slot: int
     split: str
+    frame_height: int | None = None
 
 
 def sequence_sample_id(parent_id: str, screenshot_type: str, source: str, slot: int) -> str:
@@ -97,11 +98,14 @@ def load_verified_sequences(
                 raise ValueError(f"{path}:{line_number}: invalid sequence slot")
             if sample_id != sequence_sample_id(parent_id, screenshot_type, raw["source"], slot):
                 raise ValueError(f"{path}:{line_number}: sequence identity does not match its source")
+            resolution = raw.get("resolution")
+            height = resolution[1] if isinstance(resolution, list) and len(resolution) == 2 else None
             result.append(SequenceSample(
                 sample_id=sample_id, image=image, label=label,
                 source=raw["source"], server=raw["server"],
                 screenshot_type=screenshot_type, parent_id=parent_id,
                 slot=slot, split=split,
+                frame_height=height if isinstance(height, int) else None,
             ))
     return result
 
@@ -183,6 +187,7 @@ def _sequence_sample(
         parent_id=parent_id,
         slot=slot,
         split=next(iter(splits)),
+        frame_height=representative.resolution[1] if representative.resolution else None,
     )
 
 
