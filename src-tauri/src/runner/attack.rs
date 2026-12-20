@@ -686,6 +686,8 @@ mod critical;
 mod noble_phantasm;
 mod runtime;
 mod selection_runtime;
+mod speed;
 pub(crate) use conditions::*;
 pub(crate) use critical::*;
 pub(crate) use noble_phantasm::*;
+pub(super) use speed::BattleSpeedWait;

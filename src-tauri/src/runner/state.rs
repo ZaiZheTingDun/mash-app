@@ -15,6 +15,7 @@ pub(crate) struct BattleState {
     /// Counters below are context carried by this state machine; transient
     /// "where are we in the flow?" facts live in `flow` instead of booleans.
     pub(crate) flow: BattleFlowState,
+    pub(super) speed_wait: BattleSpeedWait,
     /// Submission/last skip time while waiting for attack animations. Cleared
     /// as soon as Battle becomes actionable or another page is recognized.
     attack_animation_skip_at: Option<Instant>,
@@ -109,6 +110,7 @@ impl BattleState {
         Self {
             observed_party: None,
             flow: BattleFlowState::PreBattle,
+            speed_wait: BattleSpeedWait::default(),
             attack_animation_skip_at: None,
             current_scene_index: 0,
             current_turn_index: 0,
@@ -148,6 +150,7 @@ impl BattleState {
             }
             self.flow = transition.next;
             if let BattleFlowEvent::AttackCardsSubmitted { at } = event {
+                self.speed_wait = BattleSpeedWait::default();
                 self.attack_animation_skip_at = Some(at);
             } else if !matches!(self.flow, BattleFlowState::AwaitingAttackResolution { .. }) {
                 self.attack_animation_skip_at = None;
