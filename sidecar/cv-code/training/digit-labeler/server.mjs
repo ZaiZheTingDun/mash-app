@@ -238,9 +238,9 @@ function sequenceSuggestions(samples) {
   return result;
 }
 
-async function predictSequences(dataRoot) {
+async function predictSequences(dataRoot, ids = []) {
   const { stdout, stderr } = await promisify(execFile)(
-    "poetry", ["run", "python", "-m", "digit_training.suggest_sequences", dataRoot],
+    "poetry", ["run", "python", "-m", "digit_training.suggest_sequences", dataRoot, ...ids],
     { cwd: resolve(PROJECT_ROOT, "../digit_classifier"), maxBuffer: 64 * 1024 * 1024 },
   );
   if (stderr) console.warn(stderr.trim());
@@ -249,6 +249,27 @@ async function predictSequences(dataRoot) {
 
 export function createLabelServer(store, { publicRoot = PUBLIC_ROOT, predict = predictSequences } = {}) {
   let predictions;
+  let inFlight;
+  const cleared = new Set();
+
+  async function getPredictions() {
+    // A clear can arrive while the initial batch is still reading the old manifest.
+    while (inFlight) await inFlight;
+    const missing = [...cleared].filter((id) => !predictions?.[id]);
+    cleared.clear();
+    if (predictions && !missing.length) return predictions;
+    try {
+      inFlight = predict(store.dataRoot, predictions ? missing : undefined);
+      const batch = await inFlight;
+      predictions = { ...predictions, ...batch };
+      return predictions;
+    } catch (error) {
+      for (const id of missing) cleared.add(id);
+      throw error;
+    } finally {
+      inFlight = undefined;
+    }
+  }
 
   return createServer(async (request, response) => {
     try {
@@ -259,10 +280,8 @@ export function createLabelServer(store, { publicRoot = PUBLIC_ROOT, predict = p
       }
       if (request.method === "GET" && url.pathname === "/api/sequence-suggestions") {
         try {
-          predictions ??= predict(store.dataRoot);
-          sendJson(response, 200, await predictions);
+          sendJson(response, 200, await getPredictions());
         } catch (error) {
-          predictions = undefined;
           console.warn("CTC prediction failed:", error.message);
           sendJson(response, 503, { error: "CTC 推荐暂不可用，可继续手动标注或刷新页面重试" });
         }
@@ -282,7 +301,10 @@ export function createLabelServer(store, { publicRoot = PUBLIC_ROOT, predict = p
       if (request.method === "POST" && url.pathname === "/api/sequence-label") {
         const payload = await readJsonBody(request);
         if (typeof payload.id !== "string") throw new RequestError(400, "id must be a string");
-        sendJson(response, 200, await store.setSequenceLabel(payload.id, payload.label));
+        const updated = await store.setSequenceLabel(payload.id, payload.label);
+        if (updated.label === null) cleared.add(updated.id);
+        else cleared.delete(updated.id);
+        sendJson(response, 200, updated);
         return;
       }
       if (request.method === "GET" && url.pathname === "/asset") {

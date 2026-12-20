@@ -71,22 +71,33 @@ function renderSuggestion() {
   byId("confirmSuggestionButton").disabled = state.busy;
 }
 
+let suggestionRequest = 0;
 async function loadSequenceSuggestions() {
+  const request = ++suggestionRequest;
   state.predictionStatus = "正在生成 CTC 推荐，可继续手动标注…";
   renderSuggestion();
   try {
     const response = await fetch("/api/sequence-suggestions");
     const suggestions = await response.json();
+    if (request !== suggestionRequest) return;
     if (!response.ok) throw new Error(suggestions.error);
     for (const sample of state.sequences) {
       sample.suggestion = suggestions[sample.id] ?? null;
     }
     state.predictionStatus = "";
   } catch {
+    if (request !== suggestionRequest) return;
     state.predictionStatus = "CTC 推荐暂不可用，可继续手动标注或刷新页面重试";
   }
   // Update only the candidate so a late response never clears a correction in progress.
   renderSuggestion();
+}
+
+function updateLabel(mode, sample, label) {
+  sample.label = label;
+  if (mode === "sequence" && label === null && !sample.suggestion) {
+    void loadSequenceSuggestions();
+  }
 }
 
 function render() {
@@ -156,7 +167,7 @@ async function saveLabel(label) {
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "保存失败");
     state.histories[mode].push({ id: sample.id, label: sample.label });
-    sample.label = payload.label;
+    updateLabel(mode, sample, payload.label);
     if (mode === "sequence") byId("sequenceInput").blur();
     const oldCursor = state.cursor;
     applyFilters();
@@ -172,19 +183,20 @@ async function saveLabel(label) {
 
 async function undo() {
   if (!history().length || state.busy) return;
+  const mode = state.mode;
   const previous = history().pop();
   const sample = allItems().find((item) => item.id === previous.id);
   if (!sample) return;
   state.busy = true;
   try {
-    const response = await fetch(state.mode === "digit" ? "/api/label" : "/api/sequence-label", {
+    const response = await fetch(mode === "digit" ? "/api/label" : "/api/sequence-label", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: previous.id, label: previous.label }),
     });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "撤销失败");
-    sample.label = payload.label;
+    updateLabel(mode, sample, payload.label);
     applyFilters(previous.id);
     byId("message").textContent = "已撤销";
   } catch (error) {

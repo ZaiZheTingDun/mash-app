@@ -11,7 +11,7 @@ import numpy as np
 from .suggest import load_runtime_module
 
 
-def sequence_suggestions(dataset_root: Path) -> dict[str, dict]:
+def sequence_suggestions(dataset_root: Path, sample_ids: set[str] | None = None) -> dict[str, dict]:
     classifier = load_runtime_module("sequence").SequenceClassifier()
     regions = (dataset_root / "regions").resolve()
     suggestions = {}
@@ -21,6 +21,8 @@ def sequence_suggestions(dataset_root: Path) -> dict[str, dict]:
                 continue
             sample = json.loads(line)
             if sample["label"] is not None:
+                continue
+            if sample_ids is not None and sample["id"] not in sample_ids:
                 continue
             path = (dataset_root / sample["image"]).resolve()
             if not path.is_relative_to(regions):
@@ -43,4 +45,4 @@ def sequence_suggestions(dataset_root: Path) -> dict[str, dict]:
 
 
 if __name__ == "__main__":
-    print(json.dumps(sequence_suggestions(Path(sys.argv[1]))))
+    print(json.dumps(sequence_suggestions(Path(sys.argv[1]), set(sys.argv[2:]) or None)))

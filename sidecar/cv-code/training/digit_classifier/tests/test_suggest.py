@@ -46,6 +46,10 @@ def test_sequence_suggestions_without_digit_labels(tmp_path):
     assert suggestions[progress["id"]]["label"] == "13"
     assert 0 < suggestions[progress["id"]]["confidence"] <= 1
     assert suggestions[progress["id"]]["confident"] is True
+    assert len(suggestions) > 1
+    assert sequence_suggestions(tmp_path, {progress["id"]}) == {
+        progress["id"]: suggestions[progress["id"]]
+    }
     assert manifest.read_bytes() == original
     assert all(sample.label is None for sample in load_manifest(tmp_path / "manifest.jsonl"))
 
