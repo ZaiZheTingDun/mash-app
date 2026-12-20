@@ -1,4 +1,5 @@
 use super::{run_adb, select_serial, AdbCommand};
+use crate::runner::LogLevel;
 use crate::Server;
 use std::{
     collections::HashMap,
@@ -141,8 +142,9 @@ impl CaptureTargetStore {
         adb_path: &Path,
         selected: Option<&str>,
         expected: Option<&CaptureClientContext>,
+        log: &mut dyn FnMut(LogLevel, &str),
     ) -> Result<(String, String), String> {
-        self.resolve_using(server, selected, expected, &mut |args| {
+        self.resolve_using(server, selected, expected, log, &mut |args| {
             run_adb(adb_path, args)
         })
     }
@@ -152,6 +154,7 @@ impl CaptureTargetStore {
         server: Server,
         selected: Option<&str>,
         expected: Option<&CaptureClientContext>,
+        log: &mut dyn FnMut(LogLevel, &str),
         run: &mut AdbCommand<'_>,
     ) -> Result<(String, String), String> {
         if expected.is_some_and(|context| context.server != server) {
@@ -174,6 +177,7 @@ impl CaptureTargetStore {
             }
         })?;
         if !list.reqable_installed {
+            log(LogLevel::Warn, REQABLE_MISSING);
             return Err(REQABLE_MISSING.into());
         }
         Ok((list.serial, package))

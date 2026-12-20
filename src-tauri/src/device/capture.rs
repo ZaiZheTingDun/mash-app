@@ -35,6 +35,7 @@ pub(crate) trait CaptureBackend: Send + Sync {
         targets: &CaptureTargetStore,
         server: Server,
         expected: Option<&CaptureClientContext>,
+        log: &mut Log<'_>,
     ) -> Result<(String, String), String>;
     fn reserve(&self, operation: &OperationCancellation, serial: &str) -> Result<(), String>;
     fn setup(
@@ -118,8 +119,15 @@ impl CaptureBackend for AndroidCapture {
         targets: &CaptureTargetStore,
         server: Server,
         expected: Option<&CaptureClientContext>,
+        log: &mut Log<'_>,
     ) -> Result<(String, String), String> {
-        targets.resolve(server, &self.adb_path, self.selected.as_deref(), expected)
+        targets.resolve(
+            server,
+            &self.adb_path,
+            self.selected.as_deref(),
+            expected,
+            log,
+        )
     }
     fn reserve(&self, operation: &OperationCancellation, serial: &str) -> Result<(), String> {
         operation.bind_device(serial)

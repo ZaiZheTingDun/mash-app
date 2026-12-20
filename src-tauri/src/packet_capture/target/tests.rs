@@ -1,5 +1,9 @@
 use super::*;
 
+fn unexpected_log(level: LogLevel, message: &str) {
+    panic!("unexpected target resolution log: {level:?} {message}");
+}
+
 #[test]
 fn missing_reqable_allows_client_selection_and_guides_setup_and_start_until_installed() {
     for (server, game) in [
@@ -18,12 +22,23 @@ fn missing_reqable_allows_client_selection_and_guides_setup_and_start_until_inst
             selected_package: list.selected_package,
         };
         for expected in [None, Some(&context)] {
+            let mut logs = Vec::new();
+            let error = store
+                .resolve_using(
+                    server,
+                    None,
+                    expected,
+                    &mut |level, message| {
+                        logs.push((level, message.to_owned()));
+                    },
+                    &mut run,
+                )
+                .unwrap_err();
             assert_eq!(
-                store
-                    .resolve_using(server, None, expected, &mut run)
-                    .unwrap_err(),
+                error,
                 "当前设备未安装 Reqable。请先安装 Reqable，然后点击「环境配置」。"
             );
+            assert_eq!(logs, [(LogLevel::Warn, error)]);
         }
         assert_eq!(
             store
@@ -31,6 +46,7 @@ fn missing_reqable_allows_client_selection_and_guides_setup_and_start_until_inst
                     server,
                     None,
                     Some(&context),
+                    &mut unexpected_log,
                     &mut device("device", &[game, "com.reqable.android"])
                 )
                 .unwrap(),
@@ -42,10 +58,17 @@ fn missing_reqable_allows_client_selection_and_guides_setup_and_start_until_inst
 #[test]
 fn package_query_failure_is_not_reported_as_missing_reqable() {
     let store = CaptureTargetStore::default();
-    let error = store.resolve_using(Server::Cn, None, None, &mut |args| match args {
-        ["devices", "-l"] => Ok(b"List of devices attached\ndevice device\n".to_vec()),
-        _ => Err("device offline".into()),
-    });
+    let error =
+        store.resolve_using(
+            Server::Cn,
+            None,
+            None,
+            &mut unexpected_log,
+            &mut |args| match args {
+                ["devices", "-l"] => Ok(b"List of devices attached\ndevice device\n".to_vec()),
+                _ => Err("device offline".into()),
+            },
+        );
     assert_eq!(error.unwrap_err(), "device offline");
 }
 
@@ -72,9 +95,13 @@ fn operations_reject_a_stale_displayed_server_device_or_client() {
     }))
     .unwrap();
     assert!(store
-        .resolve_using(Server::Jp, None, Some(&context), &mut |_| panic!(
-            "must reject before device I/O"
-        ))
+        .resolve_using(
+            Server::Jp,
+            None,
+            Some(&context),
+            &mut unexpected_log,
+            &mut |_| panic!("must reject before device I/O")
+        )
         .unwrap_err()
         .contains("服务器已切换"));
     assert!(store
@@ -82,6 +109,7 @@ fn operations_reject_a_stale_displayed_server_device_or_client() {
             Server::Cn,
             None,
             Some(&context),
+            &mut unexpected_log,
             &mut device("second", &packages)
         )
         .unwrap_err()
@@ -92,6 +120,7 @@ fn operations_reject_a_stale_displayed_server_device_or_client() {
                 Server::Cn,
                 None,
                 Some(&context),
+                &mut unexpected_log,
                 &mut device("first", &packages)
             )
             .unwrap(),
@@ -111,6 +140,7 @@ fn operations_reject_a_stale_displayed_server_device_or_client() {
             Server::Cn,
             None,
             Some(&context),
+            &mut unexpected_log,
             &mut device("first", &packages)
         )
         .unwrap_err()
@@ -161,7 +191,7 @@ fn a_channel_client_works_without_the_official_app_and_multiple_clients_require_
         assert_eq!(wire["apps"][0]["packageName"], channel);
         assert_eq!(
             store
-                .resolve_using(Server::Cn, None, None, &mut run)
+                .resolve_using(Server::Cn, None, None, &mut unexpected_log, &mut run)
                 .unwrap(),
             ("device".into(), channel.into())
         );
@@ -182,7 +212,7 @@ fn a_channel_client_works_without_the_official_app_and_multiple_clients_require_
         .is_none());
     assert_eq!(
         store
-            .resolve_using(Server::Cn, None, None, &mut run)
+            .resolve_using(Server::Cn, None, None, &mut unexpected_log, &mut run)
             .unwrap_err(),
         "请在顶部选择需要抓包的客户端，再进行环境配置"
     );
@@ -195,7 +225,7 @@ fn a_channel_client_works_without_the_official_app_and_multiple_clients_require_
     );
     assert_eq!(
         store
-            .resolve_using(Server::Cn, None, None, &mut run)
+            .resolve_using(Server::Cn, None, None, &mut unexpected_log, &mut run)
             .unwrap()
             .1,
         "com.bilibili.fgo.mi"
@@ -234,7 +264,7 @@ fn selections_are_isolated_by_device_and_server_and_removed_choices_never_fall_b
         .selected_package
         .is_none());
     assert!(store
-        .resolve_using(Server::Cn, None, None, &mut removed)
+        .resolve_using(Server::Cn, None, None, &mut unexpected_log, &mut removed)
         .is_err());
     store
         .select_using(
@@ -247,7 +277,7 @@ fn selections_are_isolated_by_device_and_server_and_removed_choices_never_fall_b
         .unwrap();
     assert_eq!(
         store
-            .resolve_using(Server::Cn, None, None, &mut removed)
+            .resolve_using(Server::Cn, None, None, &mut unexpected_log, &mut removed)
             .unwrap()
             .1,
         "com.bilibili.fatego"
@@ -291,7 +321,13 @@ fn stale_devices_servers_missing_apps_and_shell_characters_cannot_be_selected() 
     assert!(empty.apps.is_empty());
     assert!(empty.selected_package.is_none());
     assert!(store
-        .resolve_using(Server::Cn, None, None, &mut device("current", &[]))
+        .resolve_using(
+            Server::Cn,
+            None,
+            None,
+            &mut unexpected_log,
+            &mut device("current", &[])
+        )
         .unwrap_err()
         .contains("请先安装"));
 }
@@ -347,7 +383,7 @@ fn taiwan_capture_rejects_discovery_and_saved_targets_before_device_io() {
     );
     assert_eq!(
         store
-            .resolve_using(Server::Tw, None, None, &mut run)
+            .resolve_using(Server::Tw, None, None, &mut unexpected_log, &mut run)
             .unwrap_err(),
         "繁体字服暂不支持抓包"
     );

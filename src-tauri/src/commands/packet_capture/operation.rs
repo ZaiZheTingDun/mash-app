@@ -38,9 +38,17 @@ impl CaptureOperation {
 
     pub(super) fn prepare(
         &self,
+        app: &crate::ProfileApp,
         expected: Option<&CaptureClientContext>,
     ) -> Result<CaptureTarget, String> {
-        self.prepare_using(|| self.session.resolve(&self.targets, self.server, expected))
+        self.prepare_using(|| {
+            self.session.resolve(
+                &self.targets,
+                self.server,
+                expected,
+                &mut |level, message| crate::operation_log::emit(app, level, message),
+            )
+        })
     }
 
     fn prepare_using(
