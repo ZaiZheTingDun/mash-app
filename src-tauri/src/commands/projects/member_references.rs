@@ -109,8 +109,9 @@ fn walk(
 fn clear_empty_attacks(value: &mut Value) {
     match value {
         Value::Object(object) => {
-            // Old clears reset only `card`; empty attacks have no member.
+            // Old clears reset only `card`. A blank row has no owner or code.
             if object.get("card") == Some(&Value::Null) {
+                object.remove("commandCodeId");
                 object.insert("memberId".into(), Value::Null);
                 object.insert("servantId".into(), Value::Null);
                 object.insert("isSupport".into(), Value::Bool(false));
@@ -137,18 +138,27 @@ pub(super) fn normalize_stored_member_metadata<T: Serialize + DeserializeOwned>(
     scenes: Vec<T>,
     advanced: bool,
 ) -> Result<Vec<T>, String> {
+    let project = read_projects_from_path(&root.join("projects.json"))?
+        .into_iter()
+        .find(|project| project.id == project_id);
+    normalize_member_metadata_for_project(project.as_ref(), scenes, advanced)
+}
+
+pub(super) fn normalize_member_metadata_for_project<T: Serialize + DeserializeOwned>(
+    project: Option<&Project>,
+    scenes: Vec<T>,
+    advanced: bool,
+) -> Result<Vec<T>, String> {
     let key = if advanced {
         "advancedBattleScenes"
     } else {
         "battleScenes"
     };
     let mut value = json!({key: scenes});
-    clear_empty_attacks(&mut value);
-    if let Some(project) = read_projects_from_path(&root.join("projects.json"))?
-        .into_iter()
-        .find(|project| project.id == project_id)
-    {
+    if let Some(project) = project {
         canonicalize_member_metadata(&mut value, &json!(project), true)?;
+    } else {
+        clear_empty_attacks(&mut value);
     }
     serde_json::from_value(value[key].take()).map_err(|error| error.to_string())
 }

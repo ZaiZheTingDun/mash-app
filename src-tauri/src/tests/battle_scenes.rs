@@ -300,6 +300,8 @@ fn advanced_battle_scene_round_trips_rule_groups_and_actions() {
         turns: vec![
             AdvancedBattleTurn {
                 id: "turn_1".into(),
+                attack_mode: Default::default(),
+                attack_priority: Vec::new(),
                 grand_card_strategy: None,
                 actions: vec![Action::Equipment {
                     id: "eq_start".into(),
@@ -313,6 +315,8 @@ fn advanced_battle_scene_round_trips_rule_groups_and_actions() {
             },
             AdvancedBattleTurn {
                 id: "turn_2".into(),
+                attack_mode: Default::default(),
+                attack_priority: Vec::new(),
                 grand_card_strategy: None,
                 actions: Vec::new(),
             },

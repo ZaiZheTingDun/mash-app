@@ -7,7 +7,8 @@ import { renderWithTheme } from "../../../test/renderWithTheme";
 import { GrandCardStrategyPanel } from "../AdvancedGrandStrategyPanel";
 import { defaultRuleSlot } from "../advancedCommandModel";
 import type { GrandCardStrategy } from "../../../types/project";
-import { deriveMembersAfterPreparationActions, type PartyMember } from "../../team/partyServants";
+import { membersInOrder } from "../../battle/partyPreview";
+import type { PartyMember } from "../../team/partyServants";
 
 const members: PartyMember[] = Array.from({ length: 6 }, (_, index) => ({
   memberId: `member-${index}`,
@@ -25,10 +26,7 @@ describe("GrandCardStrategyPanel", () => {
   it("previews the swapped-in member and NP color after a formation edit restores the original slot index", () => {
     const lineup = [...members];
     lineup[3] = { ...members[3], servant: { ...members[3].servant!, noblePhantasmCard: "arts" } };
-    const afterSwap = deriveMembersAfterPreparationActions(lineup, [{
-      type: "equipment", id: "swap", skill: "skill_3", target: null,
-      orderChange: { front: "servant_1", back: "servant_4" },
-    }]);
+    const afterSwap = membersInOrder(lineup, [3, 1, 2, 0, 4, 5]);
     const strategy: GrandCardStrategy = {
       customRules: [{
         id: "rule", name: "换人后的宝具",

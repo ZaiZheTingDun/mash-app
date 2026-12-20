@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
-import type { PreparationAction } from "../../types/command";
+import type { PartyOrder, PreparationAction } from "../../types/command";
 import { CatalogRevision } from "../catalogRevision";
-import { deriveMembersAfterPreparationActions } from "../team/partyServants";
+import { membersInOrder } from "./partyPreview";
 import {
   preparationEditDraft,
   servantSlotIndex,
@@ -39,6 +39,7 @@ export function usePreparationEditor(
   actions: PreparationAction[],
   context: PreparationContext,
   onChange: (actions: PreparationAction[]) => void,
+  orders?: PartyOrder[],
 ) {
   const revision = useContext(CatalogRevision);
   const [state, setState] = useState<DraftState | null>(null);
@@ -74,16 +75,11 @@ export function usePreparationEditor(
   }, [draft]);
 
   const { members } = context;
-  const { lineups, currentMembers } = useMemo(() => {
-    let currentMembers = members;
-    const lineups = [];
-    for (const action of actions) {
-      lineups.push(currentMembers);
-      currentMembers = deriveMembersAfterPreparationActions(currentMembers, [action]);
-    }
-    return { lineups, currentMembers };
-  }, [members, actions]);
-
+  const lineups = useMemo(
+    () => orders?.map(order => membersInOrder(members, order)) ?? [],
+    [members, orders]
+  );
+  const currentMembers = lineups[actions.length] ?? members;
   const draftMembers = index == null ? currentMembers : lineups[index] ?? members;
   const draftContext = { ...context, members: draftMembers };
   const setDraft = (draft: PrepDraft) => setState({ actionId, draft, revision });

@@ -111,6 +111,19 @@ pub struct AttackCard {
     pub is_support: bool,
 }
 
+impl AttackCard {
+    pub(crate) fn empty() -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            card: None,
+            command_code_id: None,
+            member_id: None,
+            servant_id: None,
+            is_support: false,
+        }
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum AttackMode {

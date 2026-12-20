@@ -20,7 +20,16 @@ const GZIP: u8 = 1;
 const SCHEMA_VERSION: u8 = 1;
 const OWNED_GRAND_FEATURE: u8 = 6;
 const COMMAND_CODE_FEATURE: u8 = 7;
-const SUPPORTED_FEATURES: &[u8] = &[1, 2, 3, 4, OWNED_GRAND_FEATURE, COMMAND_CODE_FEATURE];
+const GRAND_NORMAL_ATTACK_FEATURE: u8 = 8;
+const SUPPORTED_FEATURES: &[u8] = &[
+    1,
+    2,
+    3,
+    4,
+    OWNED_GRAND_FEATURE,
+    COMMAND_CODE_FEATURE,
+    GRAND_NORMAL_ATTACK_FEATURE,
+];
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +78,10 @@ pub(crate) fn encode(entry: &Value) -> Result<String, String> {
 }
 
 pub(crate) fn decode(text: &str) -> Result<Value, String> {
+    decode_with_features(text, SUPPORTED_FEATURES)
+}
+
+fn decode_with_features(text: &str, supported_features: &[u8]) -> Result<Value, String> {
     if text.len() > MAX_TEXT_BYTES {
         return Err("分享码过长".into());
     }
@@ -106,7 +119,7 @@ pub(crate) fn decode(text: &str) -> Result<Value, String> {
     if envelope
         .f
         .iter()
-        .any(|feature| !SUPPORTED_FEATURES.contains(feature))
+        .any(|feature| !supported_features.contains(feature))
     {
         return Err("编队使用当前版本不支持的功能，请升级 Mash".into());
     }

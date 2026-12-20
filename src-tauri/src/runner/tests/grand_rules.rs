@@ -136,11 +136,15 @@ fn grand_attack_uses_each_turns_rules_before_builtin_rules_and_repeats_the_last(
         crate::AdvancedBattleTurn {
             id: "first".into(),
             actions: vec![],
+            attack_mode: Default::default(),
+            attack_priority: Vec::new(),
             grand_card_strategy: None,
         },
         crate::AdvancedBattleTurn {
             id: "second".into(),
             actions: vec![],
+            attack_mode: Default::default(),
+            attack_priority: Vec::new(),
             grand_card_strategy: Some(second_turn),
         },
     ];
@@ -150,8 +154,11 @@ fn grand_attack_uses_each_turns_rules_before_builtin_rules_and_repeats_the_last(
         (2, ["NP0", "C0", "C2"]),
         (3, ["NP0", "C0", "C2"]),
     ] {
-        let strategy =
-            grand_card_strategy_for_attack(&scene, prepared_turn_count, &project_strategy);
+        let GrandAttack::Strategy(strategy) =
+            GrandAttack::resolve(&scene, prepared_turn_count, &project_strategy)
+        else {
+            panic!("existing turns should use Grand strategies")
+        };
         let picks = choose_advanced_auto_picks(
             &scene,
             &cards,
@@ -159,7 +166,7 @@ fn grand_attack_uses_each_turns_rules_before_builtin_rules_and_repeats_the_last(
             &[Some(10), Some(20), Some(30)],
             &[false, false, false],
             &grands,
-            strategy,
+            &strategy,
         );
         assert_eq!(pick_labels(&picks), expected);
     }

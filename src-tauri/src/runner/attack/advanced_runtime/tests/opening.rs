@@ -1,14 +1,17 @@
 use super::*;
 use crate::runner::tests::{np_slot, pick_labels};
 
-struct Opening {
+mod retry;
+
+pub(super) struct Opening {
     members: [Option<PartyMemberRuntime>; 6],
     actions: Vec<String>,
     picks: Vec<String>,
+    skips: std::cell::RefCell<Vec<u32>>,
 }
 
 impl Opening {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             members: [
                 frontline_member("own", 0, 10, false),
@@ -20,6 +23,7 @@ impl Opening {
             ],
             actions: Vec::new(),
             picks: Vec::new(),
+            skips: Default::default(),
         }
     }
 
@@ -29,6 +33,10 @@ impl Opening {
 }
 
 impl FollowupIo for Opening {
+    fn members(&self, _: &AdvancedBattleScene) -> [Option<PartyMemberRuntime>; 6] {
+        self.members.clone()
+    }
+
     fn perform_actions(&mut self, turn: &BattleTurn) -> AutomationResult<bool> {
         for action in &turn.preparation_actions {
             let id = match action {
@@ -53,7 +61,7 @@ impl FollowupIo for Opening {
             command_card(2, party[0], Some("q"), None),
             support,
         ];
-        Ok(Some((hand, vec![np_slot(0, true)])))
+        Ok(Some((hand, vec![np_slot(0, true), np_slot(1, true)])))
     }
     fn submit(
         &mut self,
@@ -65,8 +73,8 @@ impl FollowupIo for Opening {
         self.picks.extend(pick_labels(picks));
         Ok(())
     }
-    fn skipped(&self, _: SkippedCode) {
-        panic!("no command code requirements")
+    fn skipped(&self, code: SkippedCode) {
+        self.skips.borrow_mut().push(code.id);
     }
     #[cfg(dev)]
     fn decision_span(&self) -> tracing::Span {
@@ -102,6 +110,235 @@ fn opening_strategy(owner: u32) -> GrandCardStrategy {
         ]}
     ]}))
     .unwrap()
+}
+
+#[test]
+fn waiting_control_uses_the_observed_frontline_and_skips_only_the_unavailable_action() {
+    let mut io = Opening::new();
+    io.members[0] = frontline_member("lilith", 0, 478, false);
+    io.members[3] = frontline_member("drake", 3, 65, false);
+    let mut scene = opening_scene();
+    scene.turns[0].attack_mode = crate::GrandAttackMode::Normal;
+    let drake: Action = serde_json::from_value(json!({
+        "type":"servant","id":"drake-s3","servant":"servant_1","servantId":65,
+        "servantMemberId":"drake","skill":"skill_3"
+    }))
+    .unwrap();
+    scene.control_actions.insert(1, drake);
+    let mut battle = BattleState::new();
+    battle.observed_party = Some(ObservedPartyState::new(io.members.clone()));
+    battle.grand_progress_mut().controls = 1;
+
+    // The preview assumed Turn 1's NP, but the opening hand still hasn't matched.
+    assert!(battle
+        .prepare_waiting_control(&scene, &io.members)
+        .is_none());
+    assert_eq!(battle.grand_progress().controls, 2);
+    assert_eq!(battle.grand_progress().prepared_turns, 0);
+    assert!(!battle.grand_progress().started());
+    let next = battle.prepare_waiting_control(&scene, &io.members).unwrap();
+    assert!(
+        matches!(next.preparation_actions.as_slice(), [Action::Equipment { id, .. }] if id == "control2")
+    );
+    assert_eq!(battle.grand_progress().controls, 2);
+
+    // A previous swap could instead have put Drake in another front slot.
+    battle.grand_progress_mut().controls = 1;
+    battle.observed_party.as_mut().unwrap().members.swap(2, 3);
+    let turn = battle.prepare_waiting_control(&scene, &io.members).unwrap();
+    assert!(
+        matches!(&turn.preparation_actions[0], Action::Servant { servant, .. } if servant.as_deref() == Some("servant_3"))
+    );
+    assert_eq!(battle.grand_progress().controls, 1);
+}
+
+#[test]
+fn waiting_for_a_matching_hand_does_not_consume_a_normal_turn_or_allow_nps() {
+    let mut io = Opening::new();
+    let mut scene = opening_scene();
+    scene.command_conditions.push(
+        serde_json::from_value(json!({
+            "slot":0, "servant":"servant_3", "servantId":30, "suit":"buster"
+        }))
+        .unwrap(),
+    );
+    scene.turns[0].attack_mode = crate::GrandAttackMode::Normal;
+    scene.turns[0].attack_priority = serde_json::from_value(json!([
+        {"id":"a","card":"servant_1_np","memberId":"own"}
+    ]))
+    .unwrap();
+    let mut battle = BattleState::new();
+    let (ids, supports) = io.frontline();
+    let (cards, nps) = io.read_hand(&ids).unwrap().unwrap();
+    assert!(!advanced_startup_conditions_match(
+        &scene, &cards, &ids, &supports
+    ));
+    let turn = battle.prepare_waiting_control(&scene, &io.members).unwrap();
+    let mut flow = GrandFollowup {
+        scene: &scene,
+        attack: &GrandAttack::resolve(&scene, 0, &opening_strategy(10)),
+        servants: &[grand_config(10, "buster", "damage")],
+        class: GrandClass::Saber,
+        prefer_crit: false,
+        code_mode: CommandCodeMode::Strict,
+        allow_np: battle.grand_progress().started(),
+    };
+    flow.play(&mut io, &turn, "返回攻击", |runner| {
+        battle.grand_progress_mut().controls += 1;
+        runner.frontline()
+    })
+    .unwrap();
+    assert!(nps[0].ready);
+    assert_eq!(io.actions, ["control1"]);
+    assert_eq!(io.picks.len(), 3);
+    assert!(io.picks.iter().all(|label| label.starts_with('C')));
+
+    io.picks.clear();
+    let matched = [command_card(4, Some(30), Some("b"), None)];
+    assert!(advanced_startup_conditions_match(
+        &scene, &matched, &ids, &supports
+    ));
+    let plan = GrandStartup::prepare(
+        &scene,
+        battle.grand_progress().controls,
+        &io.members,
+        io.members.clone(),
+        StartupRoute::Matched,
+        |_, _, _| {},
+    );
+    flow.allow_np = plan.progress.started();
+    flow.play(&mut io, &plan.turn, "返回攻击", |runner| {
+        runner.frontline()
+    })
+    .unwrap();
+    assert_eq!(io.actions, ["control1", "control2", "turn1"]);
+    assert_eq!(io.picks, ["NP0", "C0", "C1"]);
+}
+
+#[test]
+fn normal_turn_rebinds_after_automatic_order_change() {
+    let mut io = Opening::new();
+    io.members[0] = frontline_member("own", 0, 15, false);
+    io.members[3] = frontline_member("grand", 3, 10, false);
+    let mut scene = opening_scene();
+    scene.grand_auto_order_change = Some(true);
+    let turn = &mut scene.turns[0];
+    turn.attack_mode = crate::GrandAttackMode::Normal;
+    turn.attack_priority = serde_json::from_value(json!([
+        {"id":"a","card":"servant_2_np","memberId":"grand","servantId":10},
+        {"id":"b","card":"servant_1_arts","memberId":"support","isSupport":true},
+        {"id":"c","card":"servant_1_buster","memberId":"own"}
+    ]))
+    .unwrap();
+    let attack = GrandAttack::resolve(&scene, 0, &opening_strategy(10));
+    let mut main = grand_config(10, "buster", "damage");
+    main.slot_index = 3;
+    let servants = [main];
+    assert!(!grand_startup_can_run_before_attack(&scene, &servants));
+    let (ids, supports) = io.frontline();
+    let (cards, _) = io.read_hand(&ids).unwrap().unwrap();
+    let swap =
+        grand_auto_order_change_action(&cards, &ids, &supports, &servants, GrandClass::Saber)
+            .unwrap();
+    let plan = GrandStartup::prepare(
+        &scene,
+        0,
+        &io.members,
+        io.members.clone(),
+        StartupRoute::AutoOrder(Some(&swap)),
+        |_, _, _| {},
+    );
+    GrandFollowup {
+        scene: &scene,
+        attack: &attack,
+        servants: &servants,
+        class: GrandClass::Saber,
+        prefer_crit: false,
+        code_mode: CommandCodeMode::Strict,
+        allow_np: plan.progress.started(),
+    }
+    .play(&mut io, &plan.turn, "返回攻击", |runner| {
+        runner.frontline()
+    })
+    .unwrap();
+    assert_eq!(io.actions, ["auto_grand_order_change", "control1", "turn1"]);
+    assert_eq!(
+        io.frontline(),
+        ([Some(10), Some(10), Some(30)], [false, true, false])
+    );
+    assert_eq!(io.picks, ["NP0", "C3", "C0"]);
+}
+
+#[test]
+fn direct_normal_priority_never_adds_an_extra_np_or_uses_a_hidden_rule() {
+    let mut io = Opening::new();
+    let (ids, supports) = io.frontline();
+    let (cards, _) = io.read_hand(&ids).unwrap().unwrap();
+    let nps = [np_slot(0, true), np_slot(1, true), np_slot(2, true)];
+    let mut scene = opening_scene();
+    scene.turns[0].grand_card_strategy = Some(opening_strategy(10));
+    scene.turns[0].attack_priority = serde_json::from_value(json!([
+        {"id":"a","card":"servant_3_np","memberId":"ally"},
+        {"id":"b","card":"servant_1_np","memberId":"support","isSupport":true},
+        {"id":"c","card":null}
+    ]))
+    .unwrap();
+    for (mode, expected) in [
+        (crate::GrandAttackMode::Normal, ["NP2", "NP1", "C0"]),
+        (crate::GrandAttackMode::Grand, ["NP0", "C3", "C0"]),
+    ] {
+        scene.turns[0].attack_mode = mode;
+        io.picks.clear();
+        let attack = GrandAttack::resolve(&scene, 1, &GrandCardStrategy::default());
+        GrandFollowup {
+            scene: &scene,
+            attack: &attack,
+            servants: &[grand_config(10, "buster", "damage")],
+            class: GrandClass::Saber,
+            prefer_crit: false,
+            code_mode: CommandCodeMode::Strict,
+            allow_np: true,
+        }
+        .submit_hand(&mut io, &cards, &nps, &ids, &supports)
+        .unwrap();
+        assert_eq!(io.picks, expected);
+    }
+}
+
+#[test]
+fn grand_normal_priorities_use_the_ordinary_code_mode_and_fallback_order() {
+    let mut io = Opening::new();
+    let (ids, supports) = io.frontline();
+    let (cards, _) = io.read_hand(&ids).unwrap().unwrap();
+    let scene = opening_scene();
+    let attack = GrandAttack::Normal(
+        serde_json::from_value(json!([
+            {"id":"a","card":"servant_1_buster","commandCodeId":55},
+            {"id":"b","card":"servant_1_np"},
+            {"id":"c","card":"servant_1_arts","memberId":"support"},
+            {"id":"d","card":"servant_1_quick"}
+        ]))
+        .unwrap(),
+    );
+    for (code_mode, first, skipped) in [
+        (CommandCodeMode::Strict, "C2", vec![55]),
+        (CommandCodeMode::Prefer, "C0", vec![]),
+    ] {
+        io.picks.clear();
+        GrandFollowup {
+            scene: &scene,
+            attack: &attack,
+            servants: &[],
+            class: GrandClass::Saber,
+            prefer_crit: false,
+            code_mode,
+            allow_np: true,
+        }
+        .submit_hand(&mut io, &cards, &[np_slot(0, true)], &ids, &supports)
+        .unwrap();
+        assert_eq!(io.picks, [first, "NP0", "C3"]);
+        assert_eq!(io.skips.take(), skipped);
+    }
 }
 
 #[test]
@@ -184,7 +421,7 @@ fn grand_startup_routes_keep_action_order_and_control_only_turns_suppress_ready_
         );
         GrandFollowup {
             scene: &scene,
-            strategy: &opening_strategy(owner),
+            attack: &GrandAttack::Strategy(opening_strategy(owner)),
             servants: &servants,
             class: GrandClass::Saber,
             prefer_crit: false,
@@ -313,7 +550,7 @@ fn grand_projects_owned_and_support_identities_from_an_already_changed_lineup() 
     );
     GrandFollowup {
         scene: &scene,
-        strategy: &opening_strategy(10),
+        attack: &GrandAttack::Strategy(opening_strategy(10)),
         servants: &[grand_config(10, "buster", "damage")],
         class: GrandClass::Saber,
         prefer_crit: false,

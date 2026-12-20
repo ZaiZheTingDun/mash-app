@@ -61,6 +61,8 @@ fn auto_order_change_startup_flow_replays_control_after_swap() {
         control_actions: vec![first_control, second_control],
         turns: vec![crate::AdvancedBattleTurn {
             id: "turn_1".into(),
+            attack_mode: Default::default(),
+            attack_priority: Vec::new(),
             grand_card_strategy: None,
             actions: vec![startup],
         }],
@@ -123,16 +125,22 @@ fn advanced_startup_flow_interleaves_multi_turn_actions_and_later_controls() {
         turns: vec![
             crate::AdvancedBattleTurn {
                 id: "turn_1".into(),
+                attack_mode: Default::default(),
+                attack_priority: Vec::new(),
                 grand_card_strategy: None,
                 actions: vec![turn_action("turn_1")],
             },
             crate::AdvancedBattleTurn {
                 id: "turn_2".into(),
+                attack_mode: Default::default(),
+                attack_priority: Vec::new(),
                 grand_card_strategy: None,
                 actions: vec![turn_action("turn_2")],
             },
             crate::AdvancedBattleTurn {
                 id: "turn_3".into(),
+                attack_mode: Default::default(),
+                attack_priority: Vec::new(),
                 grand_card_strategy: None,
                 actions: vec![turn_action("turn_3")],
             },
@@ -180,11 +188,15 @@ fn advanced_turn_actions_supports_legacy_and_multi_turn_scenes() {
     scene.turns = vec![
         crate::AdvancedBattleTurn {
             id: "turn_1".into(),
+            attack_mode: Default::default(),
+            attack_priority: Vec::new(),
             grand_card_strategy: None,
             actions: Vec::new(),
         },
         crate::AdvancedBattleTurn {
             id: "turn_2".into(),
+            attack_mode: Default::default(),
+            attack_priority: Vec::new(),
             grand_card_strategy: None,
             actions: vec![Action::EnemyTarget {
                 id: "second".into(),

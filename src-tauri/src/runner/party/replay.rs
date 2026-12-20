@@ -115,13 +115,8 @@ pub(crate) fn normal_current_party_members_from(
     .members
 }
 
-// Saved normal priorities survive mode changes. Only normal mode uses them,
-// and a single NP slot can be selected at most once in the same hand.
-fn planned_np_slots(turn: &BattleTurn) -> impl Iterator<Item = usize> + '_ {
-    let priorities = match turn.attack_mode {
-        AttackMode::Normal => turn.attack_priority.as_slice(),
-        AttackMode::Critical | AttackMode::Advanced => &[],
-    };
+// A single NP slot can be selected at most once in the same hand.
+fn planned_np_slots(priorities: &[AttackCard]) -> impl Iterator<Item = usize> + '_ {
     let mut used = [false; 3];
     priorities.iter().filter_map(move |card| {
         let (position, kind) = parse_priority_card(card.card.as_deref()?)?;
@@ -132,6 +127,31 @@ fn planned_np_slots(turn: &BattleTurn) -> impl Iterator<Item = usize> + '_ {
         used[index] = true;
         Some(index)
     })
+}
+
+impl ObservedPartyState {
+    pub(super) fn replay_action(
+        &mut self,
+        original: &[Option<PartyMemberRuntime>; 6],
+        action: &Action,
+    ) {
+        if let Some(resolved) = resolve_available_member_action(&self.members, original, action) {
+            self.apply_action(&resolved);
+        }
+    }
+
+    pub(super) fn finish_planned_attack(&mut self, priority: &[AttackCard]) {
+        self.submit_attack(planned_np_slots(priority));
+        self.resolve_attack();
+    }
+
+    pub(super) fn finish_normal_turn(&mut self, turn: &BattleTurn) {
+        // Saved normal priorities survive mode changes, but only apply in normal mode.
+        self.finish_planned_attack(match turn.attack_mode {
+            AttackMode::Normal => &turn.attack_priority,
+            AttackMode::Critical | AttackMode::Advanced => &[],
+        });
+    }
 }
 
 pub(crate) fn normal_party_state_from(
@@ -162,17 +182,12 @@ pub(crate) fn normal_party_state_from(
 
             if prep_has_executed {
                 for action in turn_preparation_actions(turn) {
-                    if let Some(resolved) =
-                        resolve_available_member_action(&party.members, &original_members, action)
-                    {
-                        party.apply_action(&resolved);
-                    }
+                    party.replay_action(&original_members, action);
                 }
             }
 
             if before_current_scene || before_current_turn {
-                party.submit_attack(planned_np_slots(turn));
-                party.resolve_attack();
+                party.finish_normal_turn(turn);
             }
         }
         if scene_index == current_scene_index {

@@ -296,21 +296,6 @@ impl ServantPickerSettings {
     }
 }
 
-pub(crate) fn project_battle_scenes_path(app: &crate::ProfileApp, project_id: &str) -> PathBuf {
-    let dir = profile_data_dir(app).join("projects").join(project_id);
-    fs::create_dir_all(&dir).ok();
-    dir.join("battle_scenes.json")
-}
-
-pub(crate) fn project_advanced_battle_scenes_path(
-    app: &crate::ProfileApp,
-    project_id: &str,
-) -> PathBuf {
-    let dir = profile_data_dir(app).join("projects").join(project_id);
-    fs::create_dir_all(&dir).ok();
-    dir.join("advanced_battle_scenes.json")
-}
-
 pub(crate) fn project_battle_scenes_path_in_root(root: &Path, project_id: &str) -> PathBuf {
     root.join("projects")
         .join(project_id)

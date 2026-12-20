@@ -1,22 +1,32 @@
 import { commandEditorDevBridge } from "../../../commandEditorDevMock";
 import { useState, type ComponentProps } from "react";
 import { describe, it, expect, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { renderWithTheme } from "../../../test/renderWithTheme";
 import { CatalogRevision } from "../../catalogRevision";
 import { CommandEditor as ActualCommandEditor } from "../CommandEditor";
-import type { AdvancedBattleScene, BattleScene, PreparationAction } from "../../../types/command";
+import type { AdvancedBattleScene, BattleScene, PreparationAction, ScenePartyPreview } from "../../../types/command";
 import type { MysticCode } from "../../../types/mysticCode";
 import type { GrandCardStrategy, GrandClassDefinition, GrandServantConfig } from "../../../types/project";
 import type { Servant } from "../../../types/servant";
 import maleCommandSpellIcon from "../../../../src-tauri/resources/images/commandspell/commandspell_male.png";
 import femaleCommandSpellIcon from "../../../../src-tauri/resources/images/commandspell/commandspell_female.png";
 
-function mockInvoke(handler: Parameters<typeof commandEditorDevBridge>[0]) {
-  const adapted = commandEditorDevBridge((command,args) => invoke(command,args));
-  vi.mocked(invoke).mockImplementation(((command: string,args: Record<string, unknown>) => command === "load_command_editor" || command === "mutate_command_editor" ? adapted(command,args) : handler(command,args)) as typeof invoke);
+const initialOrder = [0, 1, 2, 3, 4, 5];
+const initialPreview = {
+  controls: [initialOrder],
+  turns: [{ start: initialOrder, actions: [initialOrder, initialOrder], attack: initialOrder, controlCount: 0 }],
+};
+
+function mockInvoke(handler: Parameters<typeof commandEditorDevBridge>[0], preview?: ScenePartyPreview[]) {
+  const adapted = commandEditorDevBridge((command, args) => invoke(command, args));
+  vi.mocked(invoke).mockImplementation((async (command: string, args: Record<string, unknown>) => {
+    if (command !== "load_command_editor" && command !== "mutate_command_editor") return handler(command, args);
+    const result = await adapted(command, args);
+    return preview ? { ...result as object, partyPreview: preview } : result;
+  }) as typeof invoke);
 }
 
 const GRAND_CLASS_DEFINITIONS: GrandClassDefinition[] = [
@@ -95,6 +105,79 @@ describe("CommandEditor pagination", () => {
     renderWithTheme(<CommandEditor projectId="broken-project" advancedMode={advancedMode} partyLineup={[]} onBusyChange={onBusyChange} />);
     expect(await screen.findByText("Error: 读取指令失败")).toBeInTheDocument();
     await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith(false));
+    mockInvoke(async () => []);
+    await userEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByRole("button", { name: "添加 Turn" })).toBeEnabled();
+  });
+
+  it("ignores delayed project and formation loads and refreshes the current turn after Grand changes", async () => {
+    const user = userEvent.setup();
+    const pending: Array<(order: number[]) => void> = [];
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command !== "load_command_editor") return [];
+      return new Promise(resolve => pending.push(order => resolve({
+        scenes: [{
+          id: "scene", rules: [],
+          turns: [{ id: "1", actions: [] }, { id: "2", actions: [] }],
+        }],
+        partyPreview: [{
+          controls: [initialOrder],
+          turns: [initialPreview.turns[0], { start: order, actions: [order], attack: order, controlCount: 0 }],
+        }],
+        wave: 0, turn: 0,
+      })));
+    });
+    const first = [makeServant(478, "泳装莉莉丝"), makeServant(2, "乙"), makeServant(3, "丙"), makeServant(65, "德雷克")];
+    const reordered = [first[0], first[2], first[1], first[3]];
+    const editor = (id: string, partyLineup: Servant[], slotIndex = 0) => (
+      <CommandEditor projectId={id} advancedMode partyLineup={partyLineup} skillEditorLayout="simple"
+        grandServants={[{ slotIndex, role: "main" }]} />
+    );
+    const { rerender } = renderWithTheme(editor("a", first));
+    rerender(editor("b", first));
+    rerender(editor("b", reordered));
+    expect(pending).toHaveLength(3);
+    await act(async () => pending[2]([3, 1, 2, 0, 4, 5]));
+    await user.click(await screen.findByRole("button", { name: "下一回合" }));
+    const column = () => within(screen.getByRole("group", { name: "前排 1 技能" }));
+    expect(column().getByRole("button", { name: "德雷克" })).toBeVisible();
+    await act(async () => {
+      pending[1](initialOrder);
+      pending[0](initialOrder);
+    });
+    expect(column().getByRole("button", { name: "德雷克" })).toBeVisible();
+    rerender(editor("b", reordered, 3));
+    expect(pending).toHaveLength(4);
+    await act(async () => pending[3](initialOrder));
+    expect(screen.getByRole("group", { name: "第 2/2 回合" })).toBeVisible();
+    expect(column().getByRole("button", { name: "泳装莉莉丝" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "上一回合" }));
+    await user.click(screen.getByRole("button", { name: "下一回合" }));
+    expect(pending).toHaveLength(4);
+  });
+
+  it("does not restore the previous project's party when a late save finishes", async () => {
+    const user = userEvent.setup();
+    const lineup = [makeServant(478, "泳装莉莉丝"), makeServant(2, "乙"), makeServant(3, "丙"), makeServant(65, "德雷克")];
+    const document = (order: number[]) => ({
+      scenes: [makeScene("wave", "skill_1")], wave: 0, turn: 0,
+      partyPreview: [{ controls: [], turns: [{ start: order, actions: [order, order], attack: order, controlCount: 0 }] }],
+    });
+    let finish!: () => void;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "load_command_editor") return document((args as { projectId: string }).projectId === "a"
+        ? initialOrder : [3, 1, 2, 0, 4, 5]);
+      if (command === "mutate_command_editor") return new Promise(resolve => { finish = () => resolve(document(initialOrder)); });
+      return [];
+    });
+    const editor = (id: string) => <CommandEditor projectId={id} partyLineup={lineup} skillEditorLayout="simple" />;
+    const { rerender } = renderWithTheme(editor("a"));
+    await user.click(await screen.findByRole("button", { name: "添加 Turn" }));
+    rerender(editor("b"));
+    expect(await screen.findByRole("button", { name: "德雷克" })).toBeVisible();
+    await act(async () => finish());
+    expect(screen.getByRole("button", { name: "德雷克" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "添加 Turn" })).toBeEnabled();
   });
 
   it("opens and cancels a control-action editor beside its own row", async () => {
@@ -605,7 +688,7 @@ describe("CommandEditor pagination", () => {
 
   it("keeps the saved document visible when a backend mutation fails", async () => {
     vi.mocked(invoke).mockImplementation(async command => {
-      if(command === "load_command_editor") return {scenes:[makeScene("stable","skill_1")],wave:0,turn:0};
+      if(command === "load_command_editor") return {scenes:[makeScene("stable","skill_1")],wave:0,turn:0,partyPreview:[initialPreview]};
       if(command === "mutate_command_editor") throw new Error("无法写入配置");
       return [];
     });
@@ -1595,6 +1678,29 @@ describe("CommandEditor pagination", () => {
     expect(screen.getByRole("dialog", {name:"更换冠位从者"}).querySelectorAll(".battle-support-badge")).toHaveLength(1);
   });
 
+  it("keeps grand servant settings open across saved color and priority changes", async () => {
+    const user = userEvent.setup();
+    mockInvoke(async cmd => cmd === "get_servant_face_path" ? null : []);
+    function Editor() {
+      const [grand, setGrand] = useState<GrandServantConfig[]>([{ slotIndex: 0 }]);
+      return <CommandEditor projectId="project_1" advancedMode partyLineup={[makeServant(1, "甲")]}
+        grandServants={grand} onGrandServantsChange={setGrand} />;
+    }
+    const loads = () => vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "load_command_editor").length;
+    const before = loads();
+    renderWithTheme(<Editor />);
+    await user.click(await screen.findByRole("button", { name: "主冠位：甲" }));
+    await user.click(screen.getByRole("combobox", { name: "宝具颜色" }));
+    await user.click(await screen.findByRole("option", { name: "蓝卡" }));
+    expect(screen.getByRole("combobox", { name: "宝具颜色" })).toHaveTextContent("蓝卡");
+    await user.click(screen.getByRole("combobox", { name: "出卡策略" }));
+    await user.click(await screen.findByRole("option", { name: "NP 优先" }));
+    await user.click(screen.getByRole("button", { name: "完成" }));
+    expect(screen.getByRole("combobox", { name: "主冠位宝具颜色" })).toHaveTextContent("蓝卡");
+    expect(screen.getByRole("combobox", { name: "主冠位出卡策略" })).toHaveTextContent("NP 优先");
+    expect(loads() - before).toBe(1);
+  });
+
   it("shows inferred NP color for automatic grand servant settings", async () => {
     const user = userEvent.setup();
     mockInvoke(async (cmd: string) => {
@@ -1746,6 +1852,247 @@ describe("CommandEditor pagination", () => {
     expect(screen.getByRole("button", { name: /第 1 张，任意从者/ })).toBeInTheDocument();
   });
 
+  it("keeps normal cards and the independent Grand strategy through mode changes and reopening", async () => {
+    const user = userEvent.setup();
+    const strategy: GrandCardStrategy = {
+      customRules: [{
+        id: "original", name: "Chaldea 出卡",
+        slots: Array.from({ length: 3 }, () => ({ servantId: null, kind: "any", color: "any" })),
+      }],
+    };
+    const second = { id: "second", actions: [] };
+    let saved: AdvancedBattleScene[] = [{
+      id: "grand", rules: [], grandAutoOrderChange: true,
+      turns: [{ id: "first", actions: [], grandCardStrategy: strategy }, second],
+    }];
+    mockInvoke(async (command, args) => {
+      if (command === "load_advanced_battle_scenes") return saved;
+      if (command === "save_advanced_battle_scenes") saved = args.scenes as AdvancedBattleScene[];
+      if (command === "get_command_codes") return { status: "ready", entries: [{ id: 17, collectionNo: 1, name: "人类" }] };
+      return [];
+    });
+    const lineup = [makeServant(65, "德雷克"), makeServant(2, "乙"), makeServant(3, "丙")];
+    const editor = () => renderWithTheme(
+      <CommandEditor projectId="modes" advancedMode partyLineup={lineup}
+        partyMembers={lineup.map((servant, i) => ({ servant, memberId: "slot-" + i, isSupport: i === 0 }))} />
+    );
+    const { unmount } = editor();
+    const button = (name: string) => screen.getByRole("button", { name });
+    const first = () => saved[0].turns![0];
+    await user.click(await screen.findByRole("button", { name: /攻击阶段/ }));
+    expect(button("戴冠战策略")).toHaveAttribute("aria-pressed", "true");
+    expect(within(screen.getByRole("group", { name: "攻击模式" })).getAllByRole("button")).toHaveLength(2);
+    await user.click(button("普通出卡"));
+    expect(first().attackPriority).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: "未设置攻击" })).toHaveLength(3);
+    const choose = async (label: string, fallback = false) => {
+      await user.click(fallback ? button("添加一项新的行动") : screen.getAllByRole("button", { name: "未设置攻击" })[0]);
+      await user.click(button("德雷克"));
+      await user.click(button(label));
+    };
+    await choose("宝具");
+    await choose("蓝卡");
+    await user.click(button("选择纹章"));
+    await user.click(await screen.findByRole("button", { name: /No\.1.*人类/ }));
+    await choose("任意", true);
+    expect(first().attackPriority).toMatchObject([
+      { card: "servant_1_np", memberId: "slot-0", isSupport: true, servantId: 65 },
+      { card: "servant_1_arts", commandCodeId: 17 },
+      { card: null },
+      { card: "servant_1_all", memberId: "slot-0" },
+    ]);
+    await user.click(button("未设置攻击"));
+    await user.click(button("戴冠战策略"));
+    expect(first()).toMatchObject({ attackMode: "grand", grandCardStrategy: strategy });
+    expect(saved[0].turns![1]).toEqual(second);
+    expect(saved[0].grandAutoOrderChange).toBe(true);
+    expect(saved[0]).not.toHaveProperty("partyPreview");
+    unmount();
+    editor();
+    await user.click(await screen.findByRole("button", { name: /攻击阶段/ }));
+    expect(screen.getByRole("button", { name: /第 1 张，任意从者/ })).toBeVisible();
+    await user.click(button("普通出卡"));
+    expect(button("德雷克 宝具")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "更换纹章，人类" })).toBeVisible();
+    expect(button("未设置攻击")).toBeVisible();
+    await user.click(button("删除行动"));
+    expect(first().attackPriority).toHaveLength(3);
+    await user.click(screen.getAllByRole("button", { name: "清除指令卡" })[1]);
+    expect(first().attackPriority![1]).toMatchObject({ card: null, memberId: null, servantId: null });
+    expect(first().attackPriority![1].commandCodeId).toBeUndefined();
+    await user.click(button("添加一项新的行动"));
+    await user.click(button("戴冠战策略"));
+    await user.click(button("普通出卡"));
+    expect(screen.queryByText("选择前排从者")).not.toBeInTheDocument();
+    await user.click(button("添加 Turn"));
+    expect(button("戴冠战策略")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows a missing bound member instead of the support copy or original position in Grand normal attacks", async () => {
+    const user = userEvent.setup();
+    const drake = makeServant(65, "德雷克");
+    const members = [
+      { memberId: "support", servant: drake, isSupport: true },
+      { memberId: "ally", servant: makeServant(3, "丙"), isSupport: false },
+      { memberId: "third", servant: makeServant(2, "乙"), isSupport: false },
+      { memberId: "owned", servant: drake, isSupport: false },
+    ];
+    mockInvoke(async command => command === "load_advanced_battle_scenes" ? [{
+      id: "scene", rules: [], turns: [{ id: "turn", actions: [], attackMode: "normal", attackPriority: [
+        { id: "own", memberId: "owned", servantId: 65, card: "servant_1_np" },
+        { id: "sup", servantId: 65, isSupport: true, card: "servant_2_arts" },
+        { id: "slot", card: "servant_3_quick" },
+        { id: "fallback", memberId: "ally", card: "servant_1_buster" },
+      ] }],
+    }] : []);
+    renderWithTheme(
+      <CommandEditor projectId="bound" advancedMode partyLineup={members.map(member => member.servant)} partyMembers={members} />
+    );
+    await user.click(await screen.findByRole("button", { name: /攻击阶段/ }));
+    for (const name of ["从者不在场 宝具", "德雷克 蓝卡攻击", "乙 绿卡攻击", "丙 红卡攻击"]) {
+      expect(screen.getByRole("button", { name })).toBeVisible();
+    }
+    expect(screen.getByRole("button", { name: "重新选择德雷克" }).querySelector(".battle-support-badge")).not.toBeNull();
+  });
+
+  it("confirms deletion of a Grand turn configured only with normal attacks, preserving drafts on cancel", async () => {
+    const user = userEvent.setup();
+    const second = { id: "second", actions: [], grandCardStrategy: { customRules: [] } };
+    let saved: AdvancedBattleScene[] = [{
+      id: "grand", rules: [],
+      turns: [{ id: "normal", actions: [], attackMode: "normal", attackPriority: [{ id: "np", card: "servant_1_np" }] }, second],
+    }];
+    mockInvoke(async (command, args) => {
+      if (command === "load_advanced_battle_scenes") return saved;
+      if (command === "save_advanced_battle_scenes") saved = args.scenes as AdvancedBattleScene[];
+      return [];
+    });
+    renderWithTheme(<CommandEditor projectId="remove" advancedMode partyLineup={[makeServant(65, "德雷克")]} />);
+    await user.click(await screen.findByRole("button", { name: /攻击阶段/ }));
+    await user.click(screen.getByRole("button", { name: "添加一项新的行动" }));
+    await user.click(screen.getByRole("button", { name: "删除当前 Turn" }));
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(screen.getByText("选择前排从者")).toBeVisible();
+    expect(saved[0].turns).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "删除当前 Turn" }));
+    await user.click(screen.getByRole("button", { name: "确认删除" }));
+    expect(saved[0].turns).toEqual([second]);
+    expect(screen.queryByText("选择前排从者")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "戴冠战策略" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  describe.each([false, true])("Rust party snapshots (advanced=%s)", advancedMode => {
+    it.each(["guided", "simple"] as const)("uses the replacement's skill history, targets and attack hand in %s mode", async skillEditorLayout => {
+      const user = userEvent.setup();
+      const lineup = [makeServant(478, "泳装莉莉丝"), makeServant(2, "乙"), makeServant(3, "丙"), makeServant(65, "德雷克")];
+      const members = lineup.map((servant, i) => ({ servant, memberId: "slot-" + i, isSupport: i === 3 }));
+      const replacement = [3, 1, 2, null, null, null];
+      const first: PreparationAction[] = [{
+        type: "servant", id: "s3", servant: "servant_1", servantMemberId: "slot-0", skill: "skill_3", target: null,
+        skillSelection: { type: "SelectAddInfo", index: 1, optionCount: 2 },
+      }];
+      const second: PreparationAction[] = [{ type: "servant", id: "second", servant: "servant_1", skill: "skill_1", target: null }];
+      const normal = makeScene("normal", "skill_3");
+      normal.turns = [first, second].map((actions, index) => ({
+        ...normal.turns[0], id: String(index), preparationActions: actions, attackMode: "normal",
+        attackPriority: [{ id: "np", card: "servant_1_np" }],
+      }));
+      const grand: AdvancedBattleScene = {
+        id: "grand", rules: [],
+        turns: normal.turns.map(turn => ({
+          id: turn.id, actions: turn.preparationActions, attackMode: "normal", attackPriority: turn.attackPriority,
+        })),
+      };
+      let saved: PreparationAction[] = [];
+      mockInvoke(async (command, args) => {
+        if (command === "load_battle_scenes") return [normal];
+        if (command === "load_advanced_battle_scenes") return [grand];
+        if (command === "save_advanced_battle_scenes") saved = (args.scenes as AdvancedBattleScene[])[0].turns![1].actions;
+        if (command === "save_battle_scenes") saved = (args.scenes as BattleScene[])[0].turns[1].preparationActions;
+        return [];
+      }, [{
+        controls: [initialOrder],
+        turns: [
+          initialPreview.turns[0],
+          { start: replacement, actions: [replacement, replacement, replacement], attack: replacement, controlCount: 0 },
+        ],
+      }]);
+      renderWithTheme(
+        <CommandEditor projectId="preview" advancedMode={advancedMode} partyLineup={lineup} partyMembers={members}
+          skillEditorLayout={skillEditorLayout} disableAutoSkillTargetRecognition />
+      );
+      await user.click(await screen.findByRole("button", { name: "下一回合" }));
+      const draft = () => within(screen.getByRole("button", { name: "撤销添加行动" }).closest<HTMLElement>(".command-inline-draft")!);
+      await user.click(screen.getByRole("button", { name: "编辑行动 1" }));
+      expect(draft().queryByRole("button", { name: "泳装莉莉丝" })).not.toBeInTheDocument();
+      await user.click(draft().getByRole("button", { name: "乙" }));
+      await user.click(draft().getByRole("button", { name: "技能 1" }));
+      await user.click(draft().getByRole("button", { name: "德雷克" }));
+      expect(saved[0]).toMatchObject({ id: "second", servantMemberId: "slot-1", targetMemberId: "slot-3", targetIsSupport: true });
+
+      if (skillEditorLayout === "simple") {
+        const column = within(screen.getByRole("group", { name: "前排 1 技能" }));
+        const third = column.getByRole("button", { name: "技能 3" });
+        expect(third).not.toHaveClass("is-used");
+        await user.click(screen.getByRole("button", { name: "乙" }));
+        await user.click(third);
+        expect(third).toHaveClass("is-used");
+      } else {
+        await user.click(screen.getByRole("button", { name: "添加技能指令" }));
+        await user.click(draft().getByRole("button", { name: "德雷克" }));
+        await user.click(draft().getByRole("button", { name: "技能 3" }));
+        await user.click(draft().getByRole("button", { name: "乙" }));
+      }
+      expect(saved[1]).toMatchObject({ servantMemberId: "slot-3", servantIsSupport: true, skill: "skill_3", targetMemberId: "slot-1" });
+      await user.click(screen.getByRole("button", { name: /攻击阶段/ }));
+      expect(screen.getByRole("button", { name: "重新选择德雷克" })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "添加一项新的行动" }));
+      expect(screen.getByRole("button", { name: "德雷克" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "泳装莉莉丝" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("distinguishes preparation, later control actions and the actual Grand attack hand", async () => {
+    const user = userEvent.setup();
+    const lineup = [makeServant(478, "泳装莉莉丝"), makeServant(2, "乙"), makeServant(3, "丙"), makeServant(65, "德雷克"), makeServant(16, "阿拉什")];
+    const replacement = [3, 1, 2, 4, null, null];
+    const swapped = [4, 1, 2, 3, null, null];
+    const controlActions: PreparationAction[] = [
+      { type: "servant", servant: "servant_2", skill: "skill_1", id: "first", target: null },
+      { type: "equipment", id: "swap", skill: "skill_3", target: null, orderChange: { front: "servant_1", back: "servant_4" } },
+    ];
+    const scene: AdvancedBattleScene = {
+      id: "scene", rules: [], controlActions,
+      turns: [
+        { id: "first", actions: [{
+          type: "servant", id: "s3", servant: "servant_1", skill: "skill_3", target: null,
+          skillSelection: { type: "SelectAddInfo", index: 1, optionCount: 2 },
+        }], attackMode: "normal", attackPriority: [{ id: "np", card: "servant_1_np" }] },
+        { id: "second", actions: [], attackMode: "normal" },
+      ],
+    };
+    mockInvoke(async command => command === "load_advanced_battle_scenes" ? [scene] : [], [{
+      controls: [initialOrder, replacement, swapped],
+      turns: [
+        { ...initialPreview.turns[0], controlCount: 1 },
+        { start: replacement, actions: [replacement], attack: swapped, controlCount: 1 },
+      ],
+    }]);
+    renderWithTheme(<CommandEditor projectId="controls" advancedMode partyLineup={lineup} skillEditorLayout="simple" />);
+    await user.click(await screen.findByRole("button", { name: /控制行动/ }));
+    await user.click(screen.getByRole("button", { name: "编辑行动 2" }));
+    expect(screen.getByRole("button", { name: "德雷克" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "撤销添加行动" }));
+    await user.click(screen.getByRole("button", { name: "下一回合" }));
+    expect(screen.getByRole("button", { name: "德雷克" })).toBeVisible();
+    expect(within(screen.getByRole("group", { name: "御主礼装技能" })).getByRole("button", { name: "技能 3" })).not.toHaveClass("is-used");
+    expect(within(screen.getByRole("group", { name: "前排 2 技能" })).getByRole("button", { name: "技能 1" })).toHaveClass("is-used");
+    await user.click(screen.getByRole("button", { name: /攻击阶段/ }));
+    await user.click(screen.getAllByRole("button", { name: "未设置攻击" })[0]);
+    expect(screen.getByRole("button", { name: "阿拉什" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "德雷克" })).not.toBeInTheDocument();
+  });
+
   it("uses post-Order Change lineup in advanced startup actions", async () => {
     const user = userEvent.setup();
     const advancedScene: AdvancedBattleScene = {
@@ -1772,6 +2119,7 @@ describe("CommandEditor pagination", () => {
       ],
       rules: [],
     };
+    const swapped = [3, 1, 2, 0, 4, 5];
     mockInvoke(async (cmd: string) => {
       if (cmd === "load_advanced_battle_scenes") {
         return [advancedScene];
@@ -1780,7 +2128,10 @@ describe("CommandEditor pagination", () => {
         return null;
       }
       return [];
-    });
+    }, [{
+      controls: [initialOrder],
+      turns: [{ start: initialOrder, actions: [initialOrder, swapped], attack: swapped, controlCount: 0 }],
+    }]);
 
     renderWithTheme(
       <CommandEditor

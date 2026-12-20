@@ -2,8 +2,7 @@
 use super::*;
 use crate::{
     default_grand_card_priority, default_grand_np_card, AdvancedBattleScene, AdvancedBattleTurn,
-    GrandCardRuleConfig, GrandCardRuleSlotConfig, GrandCardStrategy, GrandClass,
-    GrandServantConfig,
+    GrandAttackMode, GrandClass, GrandServantConfig,
 };
 
 pub(super) fn configure(project: &mut Project, class: GrandClass) {
@@ -67,45 +66,21 @@ fn grand_turn(turn: ResolvedTurn) -> AdvancedBattleTurn {
             target: turn.enemy_target,
         });
     }
+    // An empty recording inherits the Grand strategy. Padding a partial recording
+    // with blank normal rows leaves only command cards eligible to fill the gaps.
+    let (attack_mode, attack_priority) = if turn.attacks.is_empty() {
+        (GrandAttackMode::Grand, Vec::new())
+    } else {
+        (
+            GrandAttackMode::Normal,
+            normal_attack_priority(turn.attacks),
+        )
+    };
     AdvancedBattleTurn {
         id: new_id(),
         actions,
-        grand_card_strategy: card_strategy(turn.attacks),
+        attack_mode,
+        attack_priority,
+        grand_card_strategy: None,
     }
-}
-
-fn card_strategy(cards: Vec<ResolvedAttack>) -> Option<GrandCardStrategy> {
-    if cards.is_empty() {
-        return None;
-    }
-    let mut cards = cards.into_iter();
-    let slots = (0..3)
-        .map(|_| {
-            let attack = cards.next();
-            let (kind, color) = match attack.as_ref().map(|a| a.card) {
-                Some(Card::Np) => ("np", "any"),
-                Some(card) => ("command", card.key()),
-                None => ("any", "any"),
-            };
-            let member = attack.map(|a| a.member);
-            GrandCardRuleSlotConfig {
-                command_code_id: None,
-                slot_index: member.as_ref().map(|m| m.slot_index as u32),
-                servant_id: member.as_ref().and_then(|m| m.servant_id),
-                is_support: member.as_ref().is_some_and(|m| m.is_support),
-                member_id: member.and_then(|m| m.member_id),
-                grand_servant: false,
-                kind: kind.into(),
-                color: color.into(),
-            }
-        })
-        .collect();
-    Some(GrandCardStrategy {
-        custom_rules: vec![GrandCardRuleConfig {
-            id: new_id(),
-            name: "Chaldea 出卡".into(),
-            slots,
-        }],
-        ..Default::default()
-    })
 }

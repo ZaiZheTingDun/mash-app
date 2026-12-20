@@ -188,10 +188,11 @@ pub(super) fn portable_entry(input: &Value) -> Result<Value, String> {
 
 pub(super) fn required_features(entry: &Value) -> Vec<u8> {
     let mut flags = [false; 4];
-    flags[0] = entry["project"]["advancedMode"] == true
-        || entry["advancedBattleScenes"]
-            .as_array()
-            .is_some_and(|a| !a.is_empty());
+    let grand_scenes = entry["advancedBattleScenes"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    flags[0] = entry["project"]["advancedMode"] == true || !grand_scenes.is_empty();
     flags[1] = entry["project"]["supportGrandMode"] == true
         || entry["project"]["grandServants"]
             .as_array()
@@ -256,7 +257,24 @@ pub(super) fn required_features(entry: &Value) -> Vec<u8> {
     }) {
         features.push(OWNED_GRAND_FEATURE);
     }
-    if command_codes { features.push(super::COMMAND_CODE_FEATURE); }
+    if command_codes {
+        features.push(super::COMMAND_CODE_FEATURE);
+    }
+    // Both keys already exist for ordinary battles. Only their use on a Grand
+    // turn requires a new reader, even if a saved priority is currently hidden.
+    if grand_scenes
+        .iter()
+        .filter_map(|scene| scene["turns"].as_array())
+        .flatten()
+        .any(|turn| {
+            turn["attackMode"] == "normal"
+                || turn["attackPriority"]
+                    .as_array()
+                    .is_some_and(|p| !p.is_empty())
+        })
+    {
+        features.push(super::GRAND_NORMAL_ATTACK_FEATURE);
+    }
     features
 }
 

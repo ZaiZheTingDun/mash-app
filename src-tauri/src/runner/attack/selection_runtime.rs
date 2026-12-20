@@ -2,6 +2,21 @@
 
 use super::*;
 
+impl AttackRetryPlan {
+    // A hand of three command cards can be retried even when this turn
+    // deliberately skipped the pre-attack gauge capture.
+    pub(super) fn retry_nps(
+        &self,
+        read: impl FnOnce() -> AutomationResult<Option<Vec<NoblePhantasmMatch>>>,
+    ) -> AutomationResult<Option<Vec<NoblePhantasmMatch>>> {
+        if self.picks.iter().any(|pick| matches!(pick, Pick::Np { .. })) {
+            read()
+        } else {
+            Ok(Some(Vec::new()))
+        }
+    }
+}
+
 impl Runner {
     /// Read the bottom NP gauges while the Battle screen is still visible.
     /// A one-second median-sample window avoids treating a transient dialogue
@@ -409,7 +424,7 @@ impl Runner {
             thread::sleep(ATTACK_RETRY_SCREEN_SETTLE)
         );
 
-        let Some(nps) = self.read_noble_phantasms_for_retry()? else {
+        let Some(nps) = plan.retry_nps(|| self.read_noble_phantasms_for_retry())? else {
             return Ok(());
         };
         let retry_picks = battle_step!(
@@ -430,7 +445,7 @@ impl Runner {
             );
             return Ok(());
         }
-        self.emit("Attack", "指令卡画面已稳定，已重新识别宝具状态并重试选卡");
+        self.emit("Attack", "指令卡画面已稳定，按当前可用状态重试选卡");
         self.tap_picks("Attack", &retry_picks, &plan.cards, &plan.party_ids)?;
         if !self.battle.awaiting_attack_resolution() {
             return Ok(());

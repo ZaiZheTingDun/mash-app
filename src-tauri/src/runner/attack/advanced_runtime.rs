@@ -7,6 +7,7 @@ type AttackFrame = (Vec<CommandCardMatch>, Vec<NoblePhantasmMatch>);
 
 trait FollowupIo {
     fn perform_actions(&mut self, turn: &BattleTurn) -> AutomationResult<bool>;
+    fn members(&self, scene: &AdvancedBattleScene) -> [Option<PartyMemberRuntime>; 6];
     fn open_attack(&mut self, message: &str) -> AutomationResult<bool>;
     fn read_hand(&mut self, party: &[Option<u32>; 3]) -> AutomationResult<Option<AttackFrame>>;
     fn submit(
@@ -23,6 +24,10 @@ trait FollowupIo {
 impl FollowupIo for Runner {
     fn perform_actions(&mut self, turn: &BattleTurn) -> AutomationResult<bool> {
         self.execute_turn_skills(turn)
+    }
+    fn members(&self, scene: &AdvancedBattleScene) -> [Option<PartyMemberRuntime>; 6] {
+        self.battle
+            .grand_members(scene, &self.build_full_party_members())
     }
     fn open_attack(&mut self, message: &str) -> AutomationResult<bool> {
         self.emit("Battle", message);
@@ -54,13 +59,13 @@ impl FollowupIo for Runner {
 
 pub(super) struct AdvancedPlan {
     pub scene: Option<AdvancedBattleScene>,
-    pub strategy: Option<GrandCardStrategy>,
+    pub attack: Option<GrandAttack>,
     pub preferences: AttackPreferences,
 }
 
 struct GrandFollowup<'a> {
     scene: &'a AdvancedBattleScene,
-    strategy: &'a GrandCardStrategy,
+    attack: &'a GrandAttack,
     servants: &'a [GrandServantRuntimeConfig],
     class: GrandClass,
     prefer_crit: bool,
@@ -71,12 +76,33 @@ struct GrandFollowup<'a> {
 impl GrandFollowup<'_> {
     fn choose(
         &self,
+        runner: &impl FollowupIo,
         cards: &[CommandCardMatch],
         nps: &[NoblePhantasmMatch],
         party: &[Option<u32>; 3],
         supports: &[bool; 3],
-        skipped: &mut impl FnMut(SkippedCode),
     ) -> Vec<Pick> {
+        let mut skipped = |skip| runner.skipped(skip);
+        let strategy = match self.attack {
+            GrandAttack::Normal(priority) if self.allow_np => {
+                let priority = grand_attack_priority(&runner.members(self.scene), priority);
+                return NormalAttackHand {
+                    cards,
+                    nps,
+                    party_ids: party,
+                    party_supports: supports,
+                    preferences: AttackPreferences {
+                        prefer_crit: self.prefer_crit,
+                        code_mode: self.code_mode,
+                    },
+                }
+                .choose(&priority, &mut skipped);
+            }
+            // Before startup, don't consume Turn 1's priorities or activate a
+            // saved but inactive custom rule. Retain the Grand no-NP fallback.
+            GrandAttack::Normal(_) => &GrandCardStrategy::default(),
+            GrandAttack::Strategy(strategy) => strategy,
+        };
         choose_advanced_auto_picks_with_crit(
             self.scene,
             cards,
@@ -84,12 +110,28 @@ impl GrandFollowup<'_> {
             party,
             supports,
             self.servants,
-            self.strategy,
+            strategy,
             self.class,
             self.prefer_crit,
             self.code_mode,
-            skipped,
+            &mut skipped,
         )
+    }
+
+    fn submit_hand(
+        &self,
+        runner: &mut impl FollowupIo,
+        cards: &[CommandCardMatch],
+        nps: &[NoblePhantasmMatch],
+        party: &[Option<u32>; 3],
+        supports: &[bool; 3],
+    ) -> AutomationResult<()> {
+        let picks = {
+            #[cfg(dev)]
+            let _span = runner.decision_span().entered();
+            self.choose(runner, cards, nps, party, supports)
+        };
+        runner.submit(&picks, cards, party)
     }
 
     fn play<R: FollowupIo>(
@@ -109,14 +151,7 @@ impl GrandFollowup<'_> {
         let Some((cards, nps)) = runner.read_hand(&party)? else {
             return Ok(());
         };
-        let picks = {
-            #[cfg(dev)]
-            let _span = runner.decision_span().entered();
-            self.choose(&cards, &nps, &party, &supports, &mut |skip| {
-                runner.skipped(skip)
-            })
-        };
-        runner.submit(&picks, &cards, &party)
+        self.submit_hand(runner, &cards, &nps, &party, &supports)
     }
 }
 
@@ -237,6 +272,28 @@ impl GrandStartup {
     }
 }
 
+impl BattleState {
+    fn prepare_waiting_control(
+        &mut self,
+        scene: &AdvancedBattleScene,
+        original: &[Option<PartyMemberRuntime>; 6],
+    ) -> Option<BattleTurn> {
+        let index = self.grand_progress().controls;
+        let action = scene.control_actions.get(index)?;
+        // The editor may have previewed a retreat that hasn't happened yet.
+        let members = self.grand_members(scene, original);
+        let Some(resolved) = resolve_available_member_action(&members, original, action) else {
+            // Skip this row only. A runnable row advances after perform_actions succeeds.
+            self.grand_progress_mut().controls = index + 1;
+            return None;
+        };
+        Some(grand_preparation_turn(
+            format!("{}_control_{}", scene.id, index + 1),
+            vec![resolved],
+        ))
+    }
+}
+
 impl Runner {
     pub(super) fn prepare_grand_startup(
         &mut self,
@@ -288,41 +345,29 @@ impl Runner {
                     startup_actions: Vec::new(),
                     rules: Vec::new(),
                 };
-                let picks = battle_step!(
-                    self,
-                    "battle.card_decision",
-                    GrandFollowup {
-                        scene: &scene,
-                        strategy: plan
-                            .strategy
-                            .as_ref()
-                            .unwrap_or(&self.config.grand_card_strategy),
-                        servants: &grand_servants,
-                        class,
-                        prefer_crit,
-                        code_mode,
-                        allow_np: true,
-                    }
-                    .choose(
-                        &cards,
-                        &nps,
-                        &party_ids,
-                        &party_supports,
-                        &mut |skip| self.emit_skipped_code(skip)
-                    )
-                );
-                self.tap_picks("Attack", &picks, &cards, &party_ids)?;
-                return Ok(());
+                let attack = plan.attack.unwrap_or_else(|| {
+                    GrandAttack::Strategy(self.config.grand_card_strategy.clone())
+                });
+                return GrandFollowup {
+                    scene: &scene,
+                    attack: &attack,
+                    servants: &grand_servants,
+                    class,
+                    prefer_crit,
+                    code_mode,
+                    allow_np: true,
+                }
+                .submit_hand(self, &cards, &nps, &party_ids, &party_supports);
             }
             self.emit("Attack", "无高级指令配置，按默认顺序补位");
             self.pick_and_tap_attack_cards(&cards, &nps, &party_ids, &party_supports, None)?;
             return Ok(());
         };
 
-        if let Some(strategy) = plan.strategy.as_ref() {
+        if let Some(attack) = plan.attack.as_ref() {
             let followup = |allow_np| GrandFollowup {
                 scene: &scene,
-                strategy,
+                attack,
                 servants: &grand_servants,
                 class,
                 prefer_crit,
@@ -343,7 +388,9 @@ impl Runner {
                     )
                 {
                     let control_index = executed_control_count;
-                    if let Some(control_action) = scene.control_actions.get(control_index).cloned()
+                    let original = self.build_full_party_members();
+                    if let Some(control_turn) =
+                        self.battle.prepare_waiting_control(&scene, &original)
                     {
                         self.emit(
                             "Attack",
@@ -361,10 +408,6 @@ impl Runner {
                             );
                             return Ok(());
                         }
-                        let control_turn = grand_preparation_turn(
-                            format!("{}_control_{}", scene.id, control_index + 1),
-                            vec![control_action],
-                        );
                         return followup(false).play(
                             self,
                             &control_turn,
@@ -377,20 +420,17 @@ impl Runner {
                         );
                     }
 
+                    if let Some(action) = scene.control_actions.get(control_index) {
+                        self.emit_action("跳过行动：目标不在前排", skipped_action_log_meta(action));
+                    }
                     self.emit("Attack", "启动条件未满足，按自动优先级攻击且不释放宝具");
-                    let picks = battle_step!(
+                    return followup(false).submit_hand(
                         self,
-                        "battle.card_decision",
-                        followup(false).choose(
-                            &cards,
-                            &nps,
-                            &party_ids,
-                            &party_supports,
-                            &mut |skip| self.emit_skipped_code(skip)
-                        )
+                        &cards,
+                        &nps,
+                        &party_ids,
+                        &party_supports,
                     );
-                    self.tap_picks("Attack", &picks, &cards, &party_ids)?;
-                    return Ok(());
                 }
 
                 let swap = if automatic {
@@ -433,19 +473,13 @@ impl Runner {
                     );
                 }
 
-                let picks = battle_step!(
+                return followup(true).submit_hand(
                     self,
-                    "battle.card_decision",
-                    followup(true).choose(
-                        &cards,
-                        &nps,
-                        &startup_party_ids,
-                        &startup_party_supports,
-                        &mut |skip| self.emit_skipped_code(skip)
-                    )
+                    &cards,
+                    &nps,
+                    &startup_party_ids,
+                    &startup_party_supports,
                 );
-                self.tap_picks("Attack", &picks, &cards, &startup_party_ids)?;
-                return Ok(());
             }
 
             if executed_control_count < scene.control_actions.len() {
@@ -494,28 +528,15 @@ impl Runner {
                     );
                 }
 
-                let picks = battle_step!(
+                return followup(true).submit_hand(
                     self,
-                    "battle.card_decision",
-                    followup(true).choose(
-                        &cards,
-                        &nps,
-                        &control_party_ids,
-                        &control_party_supports,
-                        &mut |skip| self.emit_skipped_code(skip)
-                    )
+                    &cards,
+                    &nps,
+                    &control_party_ids,
+                    &control_party_supports,
                 );
-                self.tap_picks("Attack", &picks, &cards, &control_party_ids)?;
-                return Ok(());
             }
-            let picks = battle_step!(
-                self,
-                "battle.card_decision",
-                followup(true).choose(&cards, &nps, &party_ids, &party_supports, &mut |skip| self
-                    .emit_skipped_code(skip))
-            );
-            self.tap_picks("Attack", &picks, &cards, &party_ids)?;
-            return Ok(());
+            return followup(true).submit_hand(self, &cards, &nps, &party_ids, &party_supports);
         }
 
         let mut cards = cards;

@@ -235,8 +235,14 @@ fn with_scenes(root: &Path) -> [PathBuf; 3] {
         "startupActions":[{"id":"s","type":"commandSpell","target":"servant_1"}],
         "turns":[
             {"id":"first","actions":[{"id":"s","type":"servant","servant":"servant_3","target":"servant_1"}],
+                "attackMode":"normal","attackPriority":[
+                    {"id":"np","card":"servant_3_np","memberId":"slot-2","isSupport":true},
+                    {"id":"arts","card":"servant_1_arts","memberId":"slot-0","commandCodeId":8400120},
+                    {"id":"blank","card":null,"memberId":"deleted","servantId":444,"isSupport":true,"commandCodeId":8400140}
+                ],
                 "grandCardStrategy":rule("a", 0, false)},
-            {"id":"second","grandCardStrategy":rule("b", 2, true)},
+            {"id":"second","grandCardStrategy":rule("b", 2, true),
+                "attackPriority":[{"id":"hidden","card":"servant_3_arts","memberId":"slot-2","commandCodeId":8400140}]},
             {"id":"inherited"}
         ],
         "rules":[{"id":"r","npConditionGroups":[{"id":"g","slots":[{"servant":"servant_1","ready":true}]}],
@@ -320,6 +326,48 @@ fn same_servant_owned_and_borrowed_follow_slot_ids_across_waves_and_grand_turns(
         "servant_1"
     );
     assert_eq!(legacy["actions"][0]["card"], "servant_1_np");
+}
+
+#[test]
+fn grand_attack_rows_follow_members_through_reorder_and_reserve_moves() {
+    let dir = fixture();
+    let root = dir.path();
+    with_scenes(root);
+    save(root, reorder());
+    let scenes = load_advanced_battle_scenes_from_root(root, "team").unwrap();
+    let turns = &scenes[0].turns;
+    assert_eq!(turns[0].attack_mode, crate::GrandAttackMode::Normal);
+    let cards = &turns[0].attack_priority;
+    assert_eq!(cards[0].card.as_deref(), Some("servant_1_np"));
+    assert_eq!(cards[0].member_id.as_deref(), Some("slot-2"));
+    assert_eq!(cards[0].servant_id, Some(444));
+    assert!(cards[0].is_support);
+    assert_eq!(cards[1].card.as_deref(), Some("servant_3_arts"));
+    assert_eq!(cards[1].member_id.as_deref(), Some("slot-0"));
+    assert_eq!(cards[1].servant_id, Some(444));
+    assert!(!cards[1].is_support);
+    assert_eq!(cards[1].command_code_id, Some(8400120));
+    assert!(cards[2].member_id.is_none());
+    assert!(cards[2].servant_id.is_none());
+    assert!(!cards[2].is_support);
+    assert!(cards[2].command_code_id.is_none());
+
+    save(
+        root,
+        json!({"type":"reorder","slotIds":["slot-3","slot-1","slot-0","slot-2","slot-4","slot-5"]}),
+    );
+    let scenes = load_advanced_battle_scenes_from_root(root, "team").unwrap();
+    let turns = &scenes[0].turns;
+    assert_eq!(turns[1].attack_mode, crate::GrandAttackMode::Grand);
+    let hidden = &turns[1].attack_priority[0];
+    assert_eq!(hidden.card.as_deref(), Some("servant_1_arts"));
+    assert_eq!(hidden.member_id.as_deref(), Some("slot-2"));
+    assert!(hidden.is_support);
+    assert_eq!(hidden.command_code_id, Some(8400140));
+    let strategy = turns[1].grand_card_strategy.as_ref().unwrap();
+    let slot = &strategy.custom_rules[0].slots[0];
+    assert_eq!(slot.slot_index, Some(3));
+    assert_eq!(slot.member_id, hidden.member_id);
 }
 
 #[test]

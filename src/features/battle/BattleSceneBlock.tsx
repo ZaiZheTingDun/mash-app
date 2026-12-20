@@ -1,5 +1,5 @@
-import { CommandCodeSelect } from "./CommandCodeSelect";
-import { AttackCommandDraft } from "./AttackCommandDraft";
+import { NormalAttackEditor } from "./NormalAttackEditor";
+import { membersInOrder } from "./partyPreview";
 import { MashSkillTwoSummary } from "./MashSkillTwoChoice";
 import { EnemyTargetActionSummary } from "../../components/common/EnemyTargetActionSummary";
 import { useCommandSpellSkillIcons, type CommandSpellSkillIcons } from "./useCommandSpellSkillIcons";
@@ -8,7 +8,7 @@ import { SimplePreparationPanel } from "./SimplePreparationPanel";
 import { collectPreparationSkillUsage, type PreparationSkillUsage } from "./preparationSkillUsage";
 import { usePreparationEditor } from "./usePreparationEditor";
 import type { MysticCodeGender, SkillEditorLayout } from "../../types/appUiSettings";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useMemo } from "react";
 import type React from "react";
 import { Text } from "@radix-ui/themes";
 import { Cross2Icon } from "@radix-ui/react-icons";
@@ -33,32 +33,25 @@ import { ActionRowControls } from "../../components/common/ActionRowControls";
 import { CriticalStrategyEditor } from "./CriticalStrategyEditor";
 import { GrandCardStrategyPanel } from "../advanced/AdvancedGrandStrategyPanel";
 import {
-  memberRefAt,
   partyMembersToServants,
   resolveMemberRefIndex,
   toPartyMembers,
   type PartyMember,
 } from "../team/partyServants";
 import {
-  CARD_LABELS,
   COMMAND_SPELL_LABELS,
-  FIXED_ATTACK_CARD_COUNT,
   SKILL_LABELS,
   skillSlotIndex,
-  createId,
   emptyLegacyFields,
   lastPreparationTarget,
-  normalizeAttackPriority,
   sourceIndex,
-  type AttackDraft,
-  type AttackSource,
   type EnemyTarget,
   type PartySlot,
   preparationDraftTitle,
   type PrepSource,
 } from "./battleSceneModel";
 import type {
-  AttackCard,
+  TurnPartyPreview,
   BattleTurn,
   PreparationAction,
 } from "../../types/command";
@@ -66,6 +59,7 @@ import type { Servant } from "../../types/servant";
 import { mysticCodeSkill, type MysticCode } from "../../types/mysticCode";
 
 interface BattleSceneBlockProps {
+  preview?: TurnPartyPreview;
   previousSkillUsage?: PreparationSkillUsage;
   skillEditorLayout?: SkillEditorLayout;
   scene: BattleTurn;
@@ -321,35 +315,6 @@ function frontMemberIndex(
   return index != null && index >= 0 && index < 3 ? index : null;
 }
 
-function AttackActionFace({
-  card,
-  partyMembers,
-  faces,
-  onSelect,
-}: {
-  card: AttackCard;
-  partyMembers: PartyMember[];
-  faces: Record<string, string | null>;
-  onSelect: () => void;
-}) {
-  const match = card.card?.match(/^servant_([1-3])_/);
-  if (!match) return <button type="button" className="command-attack-source command-attack-source-placeholder" onClick={onSelect}>请选择从者</button>;
-  const index = Number(match[1]) - 1;
-  const member = partyMembers[index] ?? { servant: null, isSupport: false };
-  const servant = member.servant;
-  return (
-    <button type="button" className="command-attack-source" aria-label={`重新选择${servantLabel(index, servant)}`} title="重新选择从者" onClick={onSelect}>
-      <ServantInlineFace
-        servant={servant}
-        index={index}
-        faceSrc={servant ? faces[servant.variantKey] : null}
-        isSupport={member.isSupport}
-      />
-      <Text className="battle-action-name">{servantLabel(index, servant)}</Text>
-    </button>
-  );
-}
-
 function ActionDeleteButton({ onClick, disabled = false }: { onClick: () => void; disabled?: boolean }) {
   return (
     <button
@@ -357,19 +322,6 @@ function ActionDeleteButton({ onClick, disabled = false }: { onClick: () => void
       className="battle-action-delete"
       aria-label="删除行动"
       disabled={disabled}
-      onClick={onClick}
-    >
-      <Cross2Icon width={13} height={13} />
-    </button>
-  );
-}
-
-function ActionClearButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      className="battle-action-clear"
-      aria-label="清除指令卡"
       onClick={onClick}
     >
       <Cross2Icon width={13} height={13} />
@@ -457,19 +409,8 @@ function actionSummary(
     : `令咒 ${COMMAND_SPELL_LABELS[action.spell ?? ""] ?? "行动"} to ${servantLabel(target, partyServants[target] ?? null)}`;
 }
 
-function attackSummary(card: AttackCard, partyServants: (Servant | null)[]): string {
-  const match = card.card?.match(/^servant_([1-3])_(np|buster|arts|quick|all)$/);
-  if (!match) return "未设置攻击";
-  const index = Number(match[1]) - 1;
-  const kind = match[2];
-  return `${servantLabel(index, partyServants[index] ?? null)} ${CARD_LABELS[kind]}`;
-}
-
-function attackSlotLabel(index: number): string {
-  return index < FIXED_ATTACK_CARD_COUNT ? `指令卡${["一", "二", "三"][index]}` : "";
-}
-
 export function BattleSceneBlock({
+  preview,
   previousSkillUsage,
   skillEditorLayout = "guided",
   scene,
@@ -483,16 +424,6 @@ export function BattleSceneBlock({
   step,
   onChange,
 }: BattleSceneBlockProps) {
-  const [attackDraft, setAttackDraft] = useState<AttackDraft | null>(null);
-  useEffect(() => {
-    if (!attackDraft) return;
-    document.querySelector(".command-content .command-attack-draft")?.scrollIntoView({ block: "nearest" });
-    const cancel = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setAttackDraft(null);
-    };
-    document.addEventListener("keydown", cancel);
-    return () => document.removeEventListener("keydown", cancel);
-  }, [attackDraft]);
   const initialPartyMembers = useMemo(
     () => partyMembers ?? toPartyMembers(partyServants),
     [partyMembers, partyServants]
@@ -530,6 +461,7 @@ export function BattleSceneBlock({
     preparationActions,
     { members: initialPartyMembers, mysticCode, disableAutoSkillTargetRecognition, skillTargetStatus, skillSelection },
     next => onChange(emptyLegacyFields({ ...scene, preparationActions: next })),
+    preview?.actions,
   );
   const {
     scrollToDraft: prepDraftRef,
@@ -539,69 +471,17 @@ export function BattleSceneBlock({
     currentMembers: currentPartyMembers,
   } = prep;
   const usedSkills = useMemo(
-    () => collectPreparationSkillUsage(initialPartyMembers, preparationActions, previousSkillUsage),
-    [initialPartyMembers, preparationActions, previousSkillUsage]
+    () => collectPreparationSkillUsage(initialPartyMembers, preparationActions, preview?.actions, previousSkillUsage),
+    [initialPartyMembers, preparationActions, preview?.actions, previousSkillUsage]
   );
-  const attackPriority = useMemo(
-    () => normalizeAttackPriority(scene.attackPriority ?? []),
-    [scene.attackPriority]
-  );
-  // Every card is selected from the same hand, before any NP takes effect.
-  const attackPartyServants = partyMembersToServants(currentPartyMembers);
-  const updateAttackPriority = (next: AttackCard[]) => {
-    onChange(emptyLegacyFields({ ...scene, attackPriority: next }));
-  };
-
+  const attackMembers = membersInOrder(initialPartyMembers, preview?.attack);
   const updateAttackMode = (attackMode: "normal" | "critical" | "advanced") => {
-    setAttackDraft(null);
     onChange(emptyLegacyFields({ ...scene, attackMode }));
   };
 
   const updateEnemyTarget = (enemyTarget: EnemyTarget | null) => {
     onChange(emptyLegacyFields({ ...scene, enemyTarget }));
   };
-
-  const finishAttackAction = (source: AttackSource, option: string, commandCodeId: number | null) => {
-    const next = [...attackPriority];
-    const card = `${source}_${option}`;
-    const ref = memberRefAt(currentPartyMembers, source);
-    const patch = {
-      commandCodeId,
-      card,
-      memberId: ref.memberId,
-      servantId: ref.servantId,
-      isSupport: ref.isSupport,
-    };
-    if (attackDraft?.targetIndex != null) {
-      next[attackDraft.targetIndex] = {
-        ...(next[attackDraft.targetIndex] ?? { id: createId("atk") }),
-        ...patch,
-      };
-    } else {
-      next.push({ id: createId("atk"), ...patch });
-    }
-    updateAttackPriority(next);
-    setAttackDraft(null);
-  };
-
-  const clearAttackAction = (index: number) => {
-    const next = [...attackPriority];
-    if (!next[index]) return;
-    next[index] = {
-      ...next[index], card: null, commandCodeId: undefined, memberId: null, servantId: null, isSupport: false,
-    };
-    updateAttackPriority(next);
-    if (attackDraft?.targetIndex === index) {
-      setAttackDraft(null);
-    }
-  };
-
-  const renderAttackDraft = (draft: AttackDraft) => (
-    <AttackCommandDraft key={`attack-draft-${draft.targetIndex ?? "new"}`} draft={draft}
-      initialCode={draft.targetIndex == null ? null : attackPriority[draft.targetIndex]?.commandCodeId}
-      members={currentPartyMembers} faces={faces} onDraftChange={setAttackDraft}
-      onSelect={finishAttackAction} onCancel={() => setAttackDraft(null)} />
-  );
 
   const preparationDraftEditor = (
     <div ref={prepDraftRef} className={`battle-add-row${prepDraft ? " command-inline-draft" : ""}`}>
@@ -829,62 +709,16 @@ export function BattleSceneBlock({
           <div className="battle-phase-label">攻击阶段</div>
         )}
         {attackMode === "normal" ? (
-        <div className="battle-action-list">
-          {attackPriority.map((card, index) => {
-            const rowDraft = attackDraft?.targetIndex === index ? attackDraft : null;
-            if (rowDraft) return renderAttackDraft(rowDraft);
-            return (
-              <div className="battle-action-row committed command-attack-row" key={card.id}>
-                {index >= FIXED_ATTACK_CARD_COUNT ? (
-                  <ActionDeleteButton
-                    onClick={() =>
-                      updateAttackPriority(attackPriority.filter((_, i) => i !== index))
-                    }
-                  />
-                ) : (
-                  card.card ? (
-                    <ActionClearButton onClick={() => clearAttackAction(index)} />
-                  ) : (
-                    <span className="battle-action-delete-placeholder" aria-hidden />
-                  )
-                )}
-                {index < FIXED_ATTACK_CARD_COUNT && (
-                  <span className="battle-attack-slot-label">{attackSlotLabel(index)}</span>
-                )}
-                <AttackActionFace
-                  onSelect={() => setAttackDraft({ step: "source", targetIndex: index })}
-                  card={card}
-                  partyMembers={currentPartyMembers}
-                  faces={faces}
-                />
-                <button
-                  type="button"
-                  className="battle-attack-edit"
-                  aria-label={attackSummary(card, attackPartyServants)}
-                  onClick={() => setAttackDraft({ step: "source", targetIndex: index })}
-                >
-                  <Text size="2" weight="medium">
-                    {CARD_LABELS[card.card?.match(/^servant_[1-3]_(np|buster|arts|quick|all)$/)?.[1] ?? ""] ?? "设置攻击"}
-                  </Text>
-                </button>
-                {card.card && !card.card.endsWith("_np") && <CommandCodeSelect value={card.commandCodeId}
-                  onChange={commandCodeId => updateAttackPriority(attackPriority.map((entry, pos) =>
-                    pos === index ? { ...entry, commandCodeId } : entry))} />}
-              </div>
-            );
-          })}
-          {attackDraft?.targetIndex === null ? renderAttackDraft(attackDraft) : (
-            <div className="battle-add-row">
-              <AddRowTrigger iconSize={16} transparentIconBackground
-                onClick={() => setAttackDraft({ step: "source", targetIndex: null })}
-              >添加一项新的行动</AddRowTrigger>
-            </div>
-          )}
-        </div>
+          <NormalAttackEditor
+            priority={scene.attackPriority}
+            members={attackMembers}
+            faces={faces}
+            onChange={attackPriority => onChange(emptyLegacyFields({ ...scene, attackPriority }))}
+          />
         ) : attackMode === "critical" ? (
           <CriticalStrategyEditor
             strategy={scene.criticalStrategy}
-            partyMembers={currentPartyMembers}
+            partyMembers={attackMembers}
             faces={faces}
             onChange={(criticalStrategy) =>
               onChange(emptyLegacyFields({ ...scene, criticalStrategy }))
@@ -893,7 +727,7 @@ export function BattleSceneBlock({
         ) : (
           <GrandCardStrategyPanel
             strategy={{ customRules: scene.advancedCardStrategy?.customRules ?? [] }}
-            partyMembers={currentPartyMembers}
+            partyMembers={attackMembers}
             faces={faces}
             allowGrandServant={false}
             embedded

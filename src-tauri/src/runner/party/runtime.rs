@@ -116,10 +116,19 @@ impl Runner {
     }
 
     pub(crate) fn grand_servant_runtime_configs(&self) -> Vec<GrandServantRuntimeConfig> {
-        let full = self.build_full_party_members();
+        self.config
+            .grand_servants_for_party(&self.build_full_party_members())
+    }
+}
+
+impl RunConfig {
+    pub(super) fn grand_servants_for_party(
+        &self,
+        full: &[Option<PartyMemberRuntime>; 6],
+    ) -> Vec<GrandServantRuntimeConfig> {
         let mut seen = HashSet::new();
-        let mut configs: Vec<_> = self.config.grand_servants.iter().collect();
-        let roles = grand_strategy(self.config.grand_class).definition().roles;
+        let mut configs: Vec<_> = self.grand_servants.iter().collect();
+        let roles = grand_strategy(self.grand_class).definition().roles;
         configs.sort_by_key(|config| {
             config
                 .role
@@ -164,7 +173,9 @@ impl Runner {
             .take(2)
             .collect()
     }
+}
 
+impl Runner {
     pub(crate) fn advanced_current_frontline(
         &self,
         scene: &AdvancedBattleScene,

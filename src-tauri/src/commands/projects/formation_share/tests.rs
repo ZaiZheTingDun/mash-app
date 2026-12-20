@@ -84,6 +84,49 @@ fn share_code_import_preserves_owned_grand_settings_from_the_saved_project() {
 }
 
 #[test]
+fn grand_share_preserves_both_modes_and_same_servant_owners() {
+    let mut entry = fixture();
+    entry.project.advanced_mode = true;
+    let slots = &entry.project.slots;
+    entry.advanced_battle_scenes = serde_json::from_value(json!([{
+        "id":"grand","turns":[{
+            "id":"normal","attackMode":"normal","attackPriority":[
+                {"id":"fixed","card":"servant_3_arts","memberId":slots[2].id,
+                 "isSupport":true,"servantId":309,"commandCodeId":8400120}
+            ],
+            "grandCardStrategy":{"customRules":[{"id":"r","name":"Chaldea 出卡","slots":[
+                {"memberId":slots[0].id,"servantId":309,"isSupport":false,"kind":"np"}
+            ]}]}
+        },{
+            "id":"grand","attackPriority":[{"id":"hidden","card":"servant_1_np","memberId":slots[0].id,
+                                            "servantId":309,"isSupport":false}]
+        }]
+    }])).unwrap();
+    let restored = decode_entry(&code_from_entry(&entry).unwrap()).unwrap();
+    let turns = &restored.advanced_battle_scenes[0].turns;
+    let slots = &restored.project.slots;
+    assert_eq!(turns[0].attack_mode, crate::GrandAttackMode::Normal);
+    let card = &turns[0].attack_priority[0];
+    assert_eq!(card.member_id.as_ref(), Some(&slots[2].id));
+    assert_eq!(card.command_code_id, Some(8400120));
+    assert!(card.is_support);
+    let rule = &turns[0].grand_card_strategy.as_ref().unwrap().custom_rules[0];
+    assert_eq!(rule.slots[0].member_id.as_ref(), Some(&slots[0].id));
+    assert!(!rule.slots[0].is_support);
+    assert_eq!(turns[1].attack_mode, crate::GrandAttackMode::Grand);
+    assert!(turns[1].grand_card_strategy.is_none());
+    assert_eq!(
+        turns[1].attack_priority[0].member_id.as_ref(),
+        Some(&slots[0].id)
+    );
+
+    let mut invalid = serde_json::to_value(entry).unwrap();
+    invalid["advancedBattleScenes"][0]["turns"][0]["attackPriority"][0]["isSupport"] = json!(false);
+    let error = decode_entry(&transport::encode(&invalid).unwrap()).unwrap_err();
+    assert!(error.contains("冠位指令 / 第 1 面 / 第 1 回合 / 第 1 项出卡"));
+}
+
+#[test]
 fn unknown_execution_fields_and_values_cannot_be_silently_dropped() {
     for (key, value) in [
         ("type", json!("futureAction")),
@@ -607,22 +650,21 @@ fn chaldea_grand_import_preserves_swaps_card_owners_and_grouped_turns() {
             ..
         }
     ));
-    let slots = &turn.grand_card_strategy.as_ref().unwrap().custom_rules[0].slots;
-    assert_eq!(slots.len(), 3);
-    assert_eq!(slots[0].kind, "np");
+    assert_eq!(turn.attack_mode, crate::GrandAttackMode::Normal);
+    assert!(turn.grand_card_strategy.is_none());
+    let cards = &turn.attack_priority;
+    assert_eq!(cards.len(), 3);
+    assert_eq!(cards[0].card.as_deref(), Some("servant_3_np"));
     assert_eq!(
-        slots[0].member_id.as_ref(),
+        cards[0].member_id.as_ref(),
         Some(&entry.project.slots[3].id)
     );
-    assert_eq!(slots[0].servant_id, Some(50));
-    assert_eq!(slots[0].slot_index, Some(3));
-    assert_eq!(slots[1].kind, "command");
-    assert_eq!(slots[1].color, "buster");
-    assert_eq!(slots[2].kind, "any");
-    assert!(slots[2].member_id.is_none());
-    let second = scene.turns[1].grand_card_strategy.as_ref().unwrap();
-    let np = &second.custom_rules[0].slots[0];
-    assert_eq!(np.kind, "np");
+    assert_eq!(cards[0].servant_id, Some(50));
+    assert_eq!(cards[1].card.as_deref(), Some("servant_1_buster"));
+    assert!(cards[2].card.is_none());
+    assert!(cards[2].member_id.is_none());
+    let np = &scene.turns[1].attack_priority[0];
+    assert_eq!(np.card.as_deref(), Some("servant_1_np"));
     assert_eq!(np.member_id.as_ref(), Some(&entry.project.slots[0].id));
 }
 

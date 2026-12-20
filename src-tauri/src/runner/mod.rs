@@ -298,3 +298,5 @@ impl Drop for Runner {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::{command_card as test_command_card, np_slot as test_np_slot};

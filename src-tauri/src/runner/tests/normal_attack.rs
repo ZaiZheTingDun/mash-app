@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn grand_priority_unavailable_member_leaves_a_hole_without_inheriting_or_shifting() {
+    let members = [
+        frontline_member("own", 0, 10, false),
+        frontline_member("other", 3, 20, false),
+        None,
+        None,
+        None,
+        None,
+    ];
+    let priority: Vec<AttackCard> = serde_json::from_value(serde_json::json!([
+        {"id":"first", "card":"servant_1_buster", "memberId":"own"},
+        {"id":"missing", "card":"servant_2_np", "memberId":"gone"},
+        {"id":"third", "card":"servant_1_np", "memberId":"own"},
+        {"id":"green", "card":"servant_1_quick", "memberId":"other"}
+    ]))
+    .unwrap();
+    let picks = pick_by_priority(
+        &grand_attack_priority(&members, &priority),
+        &[
+            command_card(0, Some(10), Some("b"), None),
+            command_card(1, Some(10), Some("b"), None),
+            command_card(2, Some(20), Some("q"), None),
+        ],
+        &[np_slot(0, true), np_slot(1, true)],
+        &[Some(10), Some(20), None],
+        &[false; 3],
+        &mut HashSet::new(),
+        &mut HashSet::new(),
+    );
+    assert_eq!(pick_labels(&picks), ["C0", "C2", "NP0"]);
+}
+
+#[test]
 fn normal_priority_skips_missing_chain_card_then_uses_fallbacks() {
     let priority = vec![
         AttackCard {

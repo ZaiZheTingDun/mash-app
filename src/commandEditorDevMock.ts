@@ -1,6 +1,7 @@
 // Browser-only emulation of the editor IPC. Production state is owned by Rust.
-import type { AdvancedBattleScene, BattleScene, BattleTurn } from "./types/command";
+import type { AdvancedBattleScene, BattleScene, BattleTurn, ScenePartyPreview } from "./types/command";
 import type { CommandDocument, CommandMutation } from "./features/battle/useCommandDocument";
+import { normalizeAttackPriority } from "./features/battle/battleSceneModel";
 import { createDefaultAdvancedTurn, createDefaultScene, normalizeScene } from "./features/advanced/advancedCommandModel";
 
 type DocumentScene = BattleScene | AdvancedBattleScene;
@@ -19,6 +20,32 @@ function normalize(scenes: DocumentScene[], advanced: boolean): DocumentScene[] 
   });
 }
 
+// Browser fixtures have no Rust runner. Supply the IPC shape without replaying battle rules.
+function preview(scenes: DocumentScene[]): ScenePartyPreview[] {
+  const initial = [0, 1, 2, 3, 4, 5];
+  return scenes.map(scene => {
+    const controls = (scene as AdvancedBattleScene).controlActions ?? [];
+    return {
+      controls: Array(controls.length + 1).fill(initial),
+      turns: (scene.turns ?? []).map(turn => {
+        const actions = "actions" in turn ? turn.actions : turn.preparationActions ?? [];
+        return {
+          start: initial, attack: initial, controlCount: controls.length,
+          actions: Array(actions.length + 1).fill(initial),
+        };
+      }),
+    };
+  });
+}
+
+function normalizeGrandCards(scenes: DocumentScene[]) {
+  for (const { turns } of scenes as AdvancedBattleScene[]) {
+    for (const turn of turns ?? []) {
+      if (turn.attackMode === "normal") turn.attackPriority = normalizeAttackPriority(turn.attackPriority ?? []);
+    }
+  }
+}
+
 export function commandEditorDevBridge(bridge: Bridge): Bridge {
   const documents=new Map<string,DocumentScene[]>();
   return async(command,args)=>{
@@ -27,8 +54,9 @@ export function commandEditorDevBridge(bridge: Bridge): Bridge {
     const load=advanced?"load_advanced_battle_scenes":"load_battle_scenes",save=advanced?"save_advanced_battle_scenes":"save_battle_scenes";
     if(command==="load_command_editor"){
       const scenes=normalize((await bridge(load,{projectId:args.projectId}) as DocumentScene[] | null) ?? [],advanced);
+      if (advanced) normalizeGrandCards(scenes);
       documents.set(key,scenes);
-      return {scenes,wave:0,turn:0};
+      return { scenes, wave: 0, turn: 0, partyPreview: preview(scenes) } satisfies CommandDocument<DocumentScene>;
     }
     const before=documents.get(key);if(!before)throw Error("请先加载指令");
     const scenes=structuredClone(before);
@@ -52,7 +80,8 @@ export function commandEditorDevBridge(bridge: Bridge): Bridge {
     else if(mutation.type==="updateScene")scenes[wave]=mutation.scene;
     else if(mutation.type==="updateTurn")scenes[wave].turns![turn]=mutation.turn;
     else throw Error("未知指令修改类型");
+    if (advanced) normalizeGrandCards(scenes);
     await bridge(save,{projectId:args.projectId,scenes});documents.set(key,scenes);
-    return {scenes,wave,turn} satisfies CommandDocument<DocumentScene>;
+    return { scenes, wave, turn, partyPreview: preview(scenes) } satisfies CommandDocument<DocumentScene>;
   };
 }

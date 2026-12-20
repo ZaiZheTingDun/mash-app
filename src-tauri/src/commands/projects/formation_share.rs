@@ -82,6 +82,8 @@ fn decode_entry(text: &str) -> Result<ConfigExportEntry, String> {
             scene.turns.push(AdvancedBattleTurn {
                 id: uuid::Uuid::new_v4().to_string(),
                 actions: std::mem::take(&mut scene.startup_actions),
+                attack_mode: Default::default(),
+                attack_priority: Vec::new(),
                 grand_card_strategy: None,
             });
         }

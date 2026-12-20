@@ -312,21 +312,17 @@ struct ResolvedTurn {
     attacks: Vec<ResolvedAttack>,
 }
 
+fn normal_attack_priority(attacks: Vec<ResolvedAttack>) -> Vec<AttackCard> {
+    let mut priority: Vec<_> = attacks
+        .into_iter()
+        .map(ResolvedAttack::into_normal)
+        .collect();
+    priority.resize_with(3, AttackCard::empty);
+    priority
+}
+
 impl ResolvedTurn {
     fn into_normal(self) -> BattleTurn {
-        let mut attack_priority: Vec<_> = self
-            .attacks
-            .into_iter()
-            .map(ResolvedAttack::into_normal)
-            .collect();
-        attack_priority.resize_with(3, || AttackCard {
-            command_code_id: None,
-            id: new_id(),
-            card: None,
-            member_id: None,
-            servant_id: None,
-            is_support: false,
-        });
         BattleTurn {
             id: new_id(),
             preparation_actions: self.actions,
@@ -334,7 +330,7 @@ impl ResolvedTurn {
             equipment_actions: Vec::new(),
             command_spell_actions: Vec::new(),
             enemy_target: self.enemy_target,
-            attack_priority,
+            attack_priority: normal_attack_priority(self.attacks),
             attack_mode: Default::default(),
             critical_strategy: Default::default(),
             advanced_card_strategy: Default::default(),

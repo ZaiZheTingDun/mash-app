@@ -32,6 +32,91 @@ fn turns() -> Vec<AdvancedBattleScene> {
 }
 
 #[test]
+fn normal_grand_turn_reads_crit_for_manual_startup_only_while_waiting() {
+    let config = config();
+    let mut battle = BattleState::new();
+    let mut scenes: Vec<AdvancedBattleScene> = serde_json::from_value(json!([{
+        "id":"scene", "grandAutoOrderChange":false,
+        "commandConditions":[{"slot":0,"servant":"any","suit":"buster","minCritChance":80}],
+        "turns":[{"id":"one","attackMode":"normal"}]
+    }]))
+    .unwrap();
+    let read = AttackDecision::resolve(&config, &battle, &[], Some(&scenes)).recognition();
+    assert!(!read.recognize_critical_chance);
+    let card = command_card(
+        0,
+        Some(65),
+        Some("b"),
+        read.include_critical_chance.then_some(100),
+    );
+    assert!(advanced_startup_conditions_match(
+        &scenes[0],
+        &[card],
+        &[Some(65), None, None],
+        &[false; 3]
+    ));
+    scenes[0].grand_auto_order_change = Some(true);
+    assert!(
+        !AttackDecision::resolve(&config, &battle, &[], Some(&scenes))
+            .recognition()
+            .include_critical_chance
+    );
+    scenes[0].grand_auto_order_change = Some(false);
+    battle.grand_progress_mut().startup_controls = Some(0);
+    battle.grand_progress_mut().prepared_turns = 1;
+    assert!(
+        !AttackDecision::resolve(&config, &battle, &[], Some(&scenes))
+            .recognition()
+            .include_critical_chance
+    );
+}
+
+#[test]
+fn mixed_turns_read_only_the_active_mode_including_backups_and_the_last_turn() {
+    let mut battle = BattleState::new();
+    let mut config = config();
+    config.grand_servants =
+        serde_json::from_value(json!([{"slotIndex":0,"servantId":10}])).unwrap();
+    config.command_code_mode = CommandCodeMode::Prefer;
+    let mut scenes = turns();
+    let priority: Vec<AttackCard> = serde_json::from_value(json!([
+        {"id":"a","card":"servant_1_buster","commandCodeId":55},
+        {"id":"b","card":"servant_2_arts","commandCodeId":55},
+        {"id":"c","card":null},
+        {"id":"d","card":"servant_3_quick","commandCodeId":44}
+    ]))
+    .unwrap();
+    scenes[0].turns[0].attack_priority = priority.clone();
+    scenes[0].turns[1].attack_priority = priority;
+    scenes[0].turns[1].attack_mode = crate::GrandAttackMode::Normal;
+    for (prepared, normal) in [(0, false), (1, false), (2, true), (4, true)] {
+        battle.grand_progress_mut().prepared_turns = prepared;
+        let decision = AttackDecision::resolve(&config, &battle, &[], Some(&scenes));
+        let read = decision.recognition();
+        assert_eq!(decision.preferences.code_mode, CommandCodeMode::Prefer);
+        assert_eq!(read.ids, if normal { vec![44, 55] } else { vec![101] });
+        assert_eq!(decision.requires_np(), !normal);
+        assert_eq!(read.recognize_noble_phantasms, !normal);
+        assert!(read.recognize_command_cards);
+    }
+
+    // At the opening hand both the pre-attack gauge and the post-skill read
+    // use Turn 1. Its explicit NP matters even without a configured Grand.
+    config.grand_servants.clear();
+    config.prefer_higher_critical_chance = true;
+    scenes[0].turns[0].attack_mode = crate::GrandAttackMode::Normal;
+    scenes[0].turns[0].attack_priority[3].card = Some("servant_3_np".into());
+    for prepared in [0, 1] {
+        battle.grand_progress_mut().prepared_turns = prepared;
+        let decision = AttackDecision::resolve(&config, &battle, &[], Some(&scenes));
+        let read = decision.recognition();
+        assert!(decision.requires_np() && read.recognize_noble_phantasms);
+        assert!(read.recognize_critical_chance && read.include_critical_chance);
+        assert_eq!(read.ids, [55]);
+    }
+}
+
+#[test]
 fn each_grand_turn_reads_only_its_templates_then_uses_that_rule_on_the_current_hand() {
     let mut battle = BattleState::new();
     let mut config = config();
@@ -66,7 +151,7 @@ fn each_grand_turn_reads_only_its_templates_then_uses_that_rule_on_the_current_h
         assert!(read.recognize_noble_phantasms && read.recognize_critical_chance);
         let AttackRules::Advanced {
             scene: Some(scene),
-            strategy: Some(strategy),
+            attack: Some(ref attack),
         } = decision.rules
         else {
             panic!("missing strategy")
@@ -87,7 +172,7 @@ fn each_grand_turn_reads_only_its_templates_then_uses_that_rule_on_the_current_h
         }
         let mut followup = GrandFollowup {
             scene,
-            strategy,
+            attack,
             servants: &[grand_config(10, "buster", "damage")],
             class: GrandClass::Saber,
             prefer_crit: decision.preferences.prefer_crit,
@@ -96,11 +181,11 @@ fn each_grand_turn_reads_only_its_templates_then_uses_that_rule_on_the_current_h
         };
         let choose = |flow: &GrandFollowup<'_>| {
             flow.choose(
+                &opening::Opening::new(),
                 &cards,
                 &[np_slot(0, true)],
                 &[Some(10), None, None],
                 &[false; 3],
-                &mut |_| {},
             )
         };
         assert_eq!(pick_labels(&choose(&followup)), expected);
