@@ -8,6 +8,21 @@ fn fixture() -> ConfigExportEntry {
 }
 
 #[test]
+fn shared_formation_excludes_recovery_preferences() {
+    use crate::runner::ApRecoveryItem::Rainbow;
+    let mut entry = fixture();
+    entry.project.ap_recovery_order = vec![Rainbow].into();
+    entry.project.ap_recovery_items = vec![Rainbow];
+    entry.project.ap_recovery_limits.rainbow = Some(2);
+    let restored = decode_entry(&code_from_entry(&entry).unwrap())
+        .unwrap()
+        .project;
+    assert_eq!(restored.ap_recovery_order, Default::default());
+    assert!(restored.ap_recovery_items.is_empty());
+    assert_eq!(restored.ap_recovery_limits, Default::default());
+}
+
+#[test]
 fn fixed_v1_fixture_deserializes_into_current_models_and_reexports() {
     let entry = fixture();
     let code = code_from_entry(&entry).unwrap();

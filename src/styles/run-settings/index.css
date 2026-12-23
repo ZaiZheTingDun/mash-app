@@ -256,7 +256,8 @@
 
 .battle-page .battle-recovery-option,
 .battle-page .battle-recovery-option.is-selected {
-  height: 211.5px;
+  min-height: 211.5px;
+  height: auto;
   display: flex;
   flex-direction: column;
   border-radius: 0;
@@ -266,14 +267,42 @@
 .battle-page .battle-recovery-option .battle-recovery-card,
 .battle-page .battle-recovery-option.is-selected .battle-recovery-card {
   box-sizing: border-box;
-  flex: 0 0 141.75px;
+  flex: none;
   min-height: 141.75px;
-  height: 141.75px;
+  height: auto;
   padding: 27px var(--mash-space-9) 10.5px;
   gap: 0;
   border-radius: 0;
   transform: none;
   box-shadow: none;
+}
+
+.battle-page .battle-recovery-pick:has(.battle-recovery-grip) .battle-recovery-card {
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.battle-page .battle-recovery-grip {
+  position: absolute;
+  top: 4.5px;
+  right: calc(50% + 10px);
+  color: var(--mash-color-text-muted);
+  opacity: 0;
+}
+
+.battle-page .battle-recovery-pick:is(:hover, :focus-within) .battle-recovery-grip {
+  opacity: 1;
+}
+
+.battle-page .battle-recovery-option[data-dragging] {
+  z-index: 1;
+  background: var(--mash-color-surface-default);
+  outline: 1px solid var(--mash-color-axis-default);
+}
+
+.battle-page .battle-recovery-option[data-dragging] .battle-recovery-pick .battle-recovery-card {
+  cursor: grabbing;
 }
 
 .battle-page .battle-recovery-image {
@@ -323,7 +352,7 @@
   position: relative;
   flex: 1;
   min-width: 0;
-  height: 19.5px;
+  height: calc(var(--mash-line-15) + 4.5px);
   padding: 0 0 var(--mash-space-3);
   color: var(--gray-6);
   font-size: var(--mash-font-size-10);
@@ -349,7 +378,7 @@
 }
 
 .battle-page .battle-recovery-counter {
-  width: 108px;
+  width: min(108px, 100%);
   height: 27px;
   border-bottom: 0;
 }
@@ -394,6 +423,23 @@
 
   .battle-page .battle-panel:first-child {
     min-height: 145.5px;
+  }
+}
+
+@media (min-width: 601px) and (max-width: 780px) {
+  .battle-page .battle-recovery-cards {
+    gap: var(--mash-space-6);
+    padding-inline: 0;
+  }
+
+  .battle-page .battle-recovery-option .battle-recovery-card,
+  .battle-page .battle-recovery-option.is-selected .battle-recovery-card,
+  .battle-page .battle-recovery-limit {
+    padding-inline: 0;
+  }
+
+  .battle-page .battle-recovery-limit-modes {
+    gap: var(--mash-space-6);
   }
 }
 

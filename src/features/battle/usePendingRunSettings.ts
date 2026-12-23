@@ -23,8 +23,7 @@ export function usePendingRunSettings(
 ) {
   const [pending, setPending] = useState<PendingEdit[]>([]);
   const updateRunSettings = useCallback(async (projectId: string, patch: RunSettingsPatch) => {
-    // Every control writes one group (repeat mode + count, selected items or
-    // one item limit). Only the latest input in each group can be retried.
+    // Order, selection, individual limits and repeat settings retry independently.
     const edit = { projectId, key: projectPatchFields(patch).sort().join(","), patch };
     setPending((entries) => [
       ...entries.filter((entry) => entry.projectId !== projectId || entry.key !== edit.key),

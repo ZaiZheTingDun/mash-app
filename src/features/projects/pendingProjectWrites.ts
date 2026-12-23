@@ -71,7 +71,7 @@ export class PendingProjectWrites {
       // snapshot would silently replace them, e.g. a fruit cap with unlimited.
       for (const field of failures) {
         if (field === "repeatMode" || field === "repeatCount" ||
-            field === "apRecoveryItems" || field.startsWith("apRecoveryLimits.")) {
+            field === "apRecoveryOrder" || field === "apRecoveryItems" || field.startsWith("apRecoveryLimits.")) {
           throw new Error("运行设置保存失败，请返回运行设置重试保存后再复制。");
         }
       }

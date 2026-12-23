@@ -268,6 +268,25 @@ fn run_config_round_trips_lancer_roles() {
 }
 
 #[test]
+fn recovery_order_filters_unchecked_items_and_preserves_legacy_card_positions() {
+    use ApRecoveryItem::{Bronze, Copper, Gold, Rainbow, Silver};
+    let mut project: crate::Project = serde_json::from_value(serde_json::json!({
+        "id": "p", "name": "旧队伍",
+        "apRecoveryItems": ["rainbow", "copper", "bronze", "gold", "gold"]
+    }))
+    .unwrap();
+    assert_eq!(
+        RunConfig::from_project(&project).ap_recovery_items,
+        [Gold, Bronze, Copper, Rainbow]
+    );
+    project.ap_recovery_order = vec![Silver, Rainbow, Copper, Gold, Bronze].into();
+    assert_eq!(
+        RunConfig::from_project(&project).ap_recovery_items,
+        [Rainbow, Copper, Gold, Bronze]
+    );
+}
+
+#[test]
 fn project_run_uses_saved_lineup_repeat_ap_and_stop_settings() {
     let mut project =
         crate::commands::projects::new_project("周回".into(), false, Default::default());

@@ -17,6 +17,7 @@ import { createInitialProjectSlots } from "../../team/projectSlots";
 
 function makeProject(id: string, name: string): Project {
   return {
+    apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
     id,
     name,
     advancedMode: false,

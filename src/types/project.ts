@@ -199,6 +199,7 @@ export interface Project {
   repeatMission?: boolean;
   repeatMode?: BattleRepeatMode | null;
   repeatCount?: number | null;
+  apRecoveryOrder: BattleApRecoveryItem[];
   apRecoveryItems?: BattleApRecoveryItem[];
   /** Per-item cap for one automation run. `null`/missing means unlimited. */
   apRecoveryLimits?: Partial<Record<BattleApRecoveryItem, number | null>>;
@@ -206,6 +207,7 @@ export interface Project {
 
 /** Only explicitly edited run fields. A null limit restores unlimited use. */
 export interface RunSettingsPatch {
+  apRecoveryOrder?: BattleApRecoveryItem[];
   repeatMode?: BattleRepeatMode;
   repeatCount?: number | null;
   apRecoveryItems?: BattleApRecoveryItem[];

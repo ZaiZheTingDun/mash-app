@@ -159,6 +159,22 @@ describe("invokeDevMock project catalog", () => {
     }
   });
 
+  it("keeps all recovery positions across selection changes and duplication", async () => {
+    const { id } = await invokeDevMock<Project>("create_project", { name: "道具排序" });
+    const apRecoveryOrder = ["bronze", "gold", "copper", "rainbow", "silver"];
+    await invokeDevMock("patch_project", { projectId: id, patch: { apRecoveryOrder } });
+    await invokeDevMock("patch_project", { projectId: id, patch: { apRecoveryItems: ["gold"] } });
+    const copy = await invokeDevMock<Project>("duplicate_project", { sourceId: id, name: "副本" });
+    try {
+      expect(copy).toMatchObject({ apRecoveryOrder, apRecoveryItems: ["gold"] });
+      const saved = await invokeDevMock<Project[]>("list_projects");
+      expect(saved.find(item => item.id === id)?.apRecoveryOrder).toEqual(apRecoveryOrder);
+    } finally {
+      await invokeDevMock("delete_project", { id: copy.id });
+      await invokeDevMock("delete_project", { id });
+    }
+  });
+
   it("keeps recent battle history while hidden and removes deleted teams", async () => {
     const { id } = await invokeDevMock<Project>("create_project", { name: "最近出战" });
     const copy = await invokeDevMock<Project>("duplicate_project", { sourceId: id, name: "副本" });

@@ -63,6 +63,7 @@ const CASTER: Servant = {
 };
 
 const PROJECT: Project = {
+  apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
   id: "project-1",
   name: "project 1",
   supportServantId: null,
@@ -193,6 +194,86 @@ function renderBattlePage(
 }
 
 describe("BattlePage", () => {
+  it("moves an unchecked quartz to the front without changing selection or limits", async () => {
+    mockProjectCommands();
+    const user = userEvent.setup();
+    renderBattlePage({ ...PROJECT, apRecoveryItems: ["gold"], apRecoveryLimits: { gold: 2 } });
+    const quartz = screen.getByRole("checkbox", { name: /圣晶石/ });
+    quartz.focus();
+    await user.keyboard("{ArrowLeft>4/}");
+    expect(screen.getAllByRole("checkbox")[0]).toBe(quartz);
+    expect(quartz).toHaveFocus();
+    expect(quartz).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /黄金果实/ })).toBeChecked();
+    expect(screen.getByRole("spinbutton", { name: "黄金果实使用数量" })).toHaveValue(2);
+    const edits = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "patch_project");
+    expect(edits).toHaveLength(4);
+    expect(edits[3][1]).toEqual({
+      projectId: PROJECT.id,
+      patch: { apRecoveryOrder: ["rainbow", "gold", "silver", "bronze", "copper"] },
+    });
+    await user.keyboard("{ArrowLeft} ");
+    expect(quartz).toBeChecked();
+    expect(invoke).toHaveBeenLastCalledWith("patch_project", {
+      projectId: PROJECT.id, patch: { apRecoveryItems: ["gold", "rainbow"] },
+    });
+  });
+
+  it("uses the current order immediately and skips confirmation for unchecked quartz", async () => {
+    const user = userEvent.setup();
+    const saveNext = holdSaves();
+    renderBattlePage({
+      ...PROJECT, apRecoveryOrder: ["gold", "rainbow", "bronze", "copper", "silver"],
+      apRecoveryItems: ["bronze", "gold"],
+    });
+    screen.getByRole("checkbox", { name: /黄金果实/ }).focus();
+    await user.keyboard("{ArrowRight>2/}");
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    expect(invoke).toHaveBeenLastCalledWith("start_automation", {
+      projectId: PROJECT.id,
+      overrides: expect.objectContaining({
+        apRecoveryOrder: ["rainbow", "bronze", "gold", "copper", "silver"],
+        apRecoveryItems: ["bronze", "gold"],
+      }),
+    });
+    await saveNext();
+    await saveNext();
+  });
+
+  it.each(["取消", "确认开始"])("keeps a failed reorder while confirming quartz and allows retry (%s)", async action => {
+    const user = userEvent.setup();
+    const saveNext = holdSaves();
+    renderBattlePage({
+      ...PROJECT, apRecoveryOrder: ["gold", "rainbow", "bronze", "copper", "silver"],
+      apRecoveryItems: ["gold", "rainbow"], apRecoveryLimits: { rainbow: 1 },
+    });
+    const apRecoveryOrder = ["rainbow", "gold", "bronze", "copper", "silver"];
+    screen.getByRole("checkbox", { name: /圣晶石/ }).focus();
+    await user.keyboard("{ArrowLeft}");
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    await saveNext("顺序写入失败");
+    const dialog = within(screen.getByRole("alertdialog"));
+    expect(dialog.getByRole("alert")).toHaveTextContent("顺序写入失败");
+    await user.click(dialog.getByRole("button", { name: action }));
+    if (action === "取消") {
+      expect(invoke).not.toHaveBeenCalledWith("start_automation", expect.anything());
+      await user.click(screen.getByRole("button", { name: "增加圣晶石使用数量" }));
+      await saveNext();
+    } else {
+      expect(invoke).toHaveBeenCalledWith("start_automation", {
+        projectId: PROJECT.id,
+        overrides: expect.objectContaining({ apRecoveryOrder, apRecoveryLimits: { rainbow: 1 } }),
+      });
+    }
+    expect(screen.getAllByRole("checkbox")[0]).toHaveAccessibleName(/圣晶石/);
+    await user.click(screen.getByRole("button", { name: "重试保存" }));
+    expect(invoke).toHaveBeenLastCalledWith("patch_project", {
+      projectId: PROJECT.id, patch: { apRecoveryOrder },
+    });
+    await saveNext();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("keeps the gold limit when count is changed before either save returns", async () => {
     const user = userEvent.setup();
     const saveNext = holdSaves();
@@ -208,7 +289,7 @@ describe("BattlePage", () => {
       await user.click(screen.getByRole("button", { name: "开始任务" }));
       expect(invoke).toHaveBeenLastCalledWith("start_automation", {
         projectId: PROJECT.id,
-        overrides: { repeatMode: "count", repeatCount: 3, apRecoveryItems: ["gold"], apRecoveryLimits: { gold: 1 } },
+        overrides: { repeatMode: "count", repeatCount: 3, apRecoveryOrder: PROJECT.apRecoveryOrder, apRecoveryItems: ["gold"], apRecoveryLimits: { gold: 1 } },
       });
     };
     await start();
@@ -314,7 +395,7 @@ describe("BattlePage", () => {
         overrides: {
           repeatMode: "count",
           repeatCount: 100,
-          apRecoveryItems: project.apRecoveryItems,
+          apRecoveryOrder: PROJECT.apRecoveryOrder, apRecoveryItems: project.apRecoveryItems,
           apRecoveryLimits: project.apRecoveryLimits,
         },
       });
@@ -509,6 +590,7 @@ describe("BattlePage", () => {
 
     expect(screen.queryByRole("spinbutton", { name: "重复次数" })).not.toBeInTheDocument();
     expect(screen.getByText("1/10")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /圣晶石/ })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "开始任务" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "停止任务" })).toBeEnabled();
   });
@@ -573,7 +655,7 @@ describe("BattlePage", () => {
     expect(invoke).toHaveBeenCalledWith("start_automation", {
       projectId: PROJECT.id,
       overrides: {
-        repeatMode: "infinite", repeatCount: null, apRecoveryItems: ["rainbow"],
+        repeatMode: "infinite", repeatCount: null, apRecoveryOrder: PROJECT.apRecoveryOrder, apRecoveryItems: ["rainbow"],
         apRecoveryLimits: { rainbow: 1 },
       },
     });
@@ -603,7 +685,7 @@ describe("BattlePage", () => {
     expect(invoke).toHaveBeenCalledWith("start_automation", {
       projectId: project.id,
       overrides: {
-        repeatMode: "count", repeatCount: 3, apRecoveryItems: ["rainbow"], apRecoveryLimits: { rainbow: 1 },
+        repeatMode: "count", repeatCount: 3, apRecoveryOrder: PROJECT.apRecoveryOrder, apRecoveryItems: ["rainbow"], apRecoveryLimits: { rainbow: 1 },
       },
     });
   });
@@ -711,7 +793,7 @@ describe("BattlePage", () => {
     expect(invoke).toHaveBeenCalledWith("start_automation", {
       projectId: PROJECT.id,
       overrides: {
-        repeatMode: "count", repeatCount: 4, apRecoveryItems: ["gold"], apRecoveryLimits: { gold: null, silver: 2 },
+        repeatMode: "count", repeatCount: 4, apRecoveryOrder: PROJECT.apRecoveryOrder, apRecoveryItems: ["gold"], apRecoveryLimits: { gold: null, silver: 2 },
       },
     });
     await saveNext();

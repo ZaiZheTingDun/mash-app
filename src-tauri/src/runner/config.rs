@@ -92,18 +92,37 @@ pub enum ApRecoveryItem {
     Copper,
 }
 
-impl ApRecoveryItem {
-    pub(crate) fn ordered(configured: &[Self]) -> impl Iterator<Item = Self> + '_ {
-        [
-            Self::Gold,
-            Self::Silver,
-            Self::Bronze,
-            Self::Copper,
-            Self::Rainbow,
-        ]
-        .into_iter()
-        .filter(|item| configured.contains(item))
+/// A complete permutation, including items currently unchecked in the editor.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "Vec<ApRecoveryItem>")]
+pub struct ApRecoveryOrder(Vec<ApRecoveryItem>);
+
+impl Default for ApRecoveryOrder {
+    fn default() -> Self {
+        Self(ApRecoveryItem::ALL.to_vec())
     }
+}
+
+impl From<Vec<ApRecoveryItem>> for ApRecoveryOrder {
+    fn from(items: Vec<ApRecoveryItem>) -> Self {
+        let mut order = Vec::with_capacity(ApRecoveryItem::ALL.len());
+        for item in items.into_iter().chain(ApRecoveryItem::ALL) {
+            if !order.contains(&item) {
+                order.push(item);
+            }
+        }
+        Self(order)
+    }
+}
+
+impl ApRecoveryItem {
+    const ALL: [Self; 5] = [
+        Self::Gold,
+        Self::Silver,
+        Self::Bronze,
+        Self::Copper,
+        Self::Rainbow,
+    ];
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -438,7 +457,13 @@ impl RunConfig {
             max_support_scrolls: 3,
             repeat_mission,
             max_mission_runs,
-            ap_recovery_items: ApRecoveryItem::ordered(&project.ap_recovery_items).collect(),
+            ap_recovery_items: project
+                .ap_recovery_order
+                .0
+                .iter()
+                .copied()
+                .filter(|item| project.ap_recovery_items.contains(item))
+                .collect(),
             ap_recovery_limits: project.ap_recovery_limits.normalized(),
             stop_on_five_star_ce_drop,
             five_star_ce_drop_target_count: if stop_on_five_star_ce_drop {

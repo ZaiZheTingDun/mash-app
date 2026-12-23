@@ -28,6 +28,7 @@ pub(crate) struct RunSettingsPatch {
     #[serde(deserialize_with = "present")]
     repeat_count: Option<Option<u32>>,
     ap_recovery_items: Option<Vec<ApRecoveryItem>>,
+    ap_recovery_order: Option<crate::runner::ApRecoveryOrder>,
     ap_recovery_limits: HashMap<ApRecoveryItem, Option<u32>>,
 }
 
@@ -37,8 +38,11 @@ impl RunSettingsPatch {
             project.repeat_mode = Some(mode);
         }
         assign(&mut project.repeat_count, self.repeat_count);
-        if let Some(items) = self.ap_recovery_items {
-            project.ap_recovery_items = ApRecoveryItem::ordered(&items).collect();
+        assign(&mut project.ap_recovery_order, self.ap_recovery_order);
+        if let Some(mut items) = self.ap_recovery_items {
+            let mut selected = std::collections::HashSet::new();
+            items.retain(|item| selected.insert(*item));
+            project.ap_recovery_items = items;
         }
         let limits = &mut project.ap_recovery_limits;
         for (item, limit) in self.ap_recovery_limits {

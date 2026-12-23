@@ -19,6 +19,21 @@ pub(crate) enum ApRecoveryPage {
     Bottom,
 }
 
+impl ApRecoveryPage {
+    pub(super) fn scroll_point(self) -> Point {
+        match self {
+            Self::Top => AP_RECOVERY_SCROLLBAR_TOP,
+            Self::Bottom => AP_RECOVERY_SCROLLBAR_BOTTOM,
+        }
+    }
+
+    pub(super) fn observe(&mut self, screen: Screen) {
+        if classify_ap_recovery_close_observation(screen) == ApRecoveryCloseObservation::Closed {
+            *self = Self::Top;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ApRecoveryTemplate {
     pub(crate) item: ApRecoveryItem,
@@ -127,16 +142,6 @@ pub(crate) fn ap_recovery_template(item: ApRecoveryItem) -> ApRecoveryTemplate {
     }
 }
 
-pub(crate) fn ap_recovery_candidates_for_page(
-    configured: &[ApRecoveryItem],
-    page: ApRecoveryPage,
-) -> Vec<ApRecoveryTemplate> {
-    ApRecoveryItem::ordered(configured)
-        .map(ap_recovery_template)
-        .filter(|template| template.page == page)
-        .collect()
-}
-
 pub(crate) fn available_ap_recovery_items(
     configured: &[ApRecoveryItem],
     limits: ApRecoveryLimits,
@@ -156,30 +161,29 @@ pub(crate) fn available_ap_recovery_items(
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ApRecoverySearchOutcome {
     Handled,
-    NoBottomCandidates,
     NotFound,
 }
 
 pub(super) fn search_ap_recovery_pages<T>(
     context: &mut T,
     available: &[ApRecoveryItem],
-    mut try_items: impl FnMut(&mut T, Vec<ApRecoveryTemplate>) -> AutomationResult<bool>,
-    tap_scrollbar: impl FnOnce(&mut T, Point) -> bool,
+    mut page: ApRecoveryPage,
+    mut try_item: impl FnMut(&mut T, ApRecoveryTemplate) -> AutomationResult<bool>,
+    mut tap_scrollbar: impl FnMut(&mut T, ApRecoveryPage) -> bool,
 ) -> AutomationResult<ApRecoverySearchOutcome> {
-    let top_items = ap_recovery_candidates_for_page(available, ApRecoveryPage::Top);
-    if try_items(context, top_items)? {
-        return Ok(ApRecoverySearchOutcome::Handled);
+    // Only adjacent candidates may share a page visit. Regrouping by page
+    // could spend Saint Quartz before a higher-priority fruit.
+    for item in available.iter().copied().map(ap_recovery_template) {
+        if item.page != page {
+            if !tap_scrollbar(context, item.page) {
+                return Ok(ApRecoverySearchOutcome::Handled);
+            }
+            page = item.page;
+        }
+        if try_item(context, item)? {
+            return Ok(ApRecoverySearchOutcome::Handled);
+        }
     }
-
-    let bottom_items = ap_recovery_candidates_for_page(available, ApRecoveryPage::Bottom);
-    if bottom_items.is_empty() {
-        return Ok(ApRecoverySearchOutcome::NoBottomCandidates);
-    }
-
-    if !tap_scrollbar(context, AP_RECOVERY_SCROLLBAR_BOTTOM) || try_items(context, bottom_items)? {
-        return Ok(ApRecoverySearchOutcome::Handled);
-    }
-
     Ok(ApRecoverySearchOutcome::NotFound)
 }
 
@@ -304,6 +308,7 @@ impl Runner {
     }
 
     pub(crate) fn resolve_pending_ap_recovery(&mut self, screen: Screen) {
+        self.ap_recovery_page.observe(screen);
         let (pending, confirmed) =
             resolve_pending_ap_recovery_item(self.statistics.pending_ap_recovery_item, screen);
         self.statistics.pending_ap_recovery_item = pending;
@@ -314,32 +319,45 @@ impl Runner {
 
     fn finish_ap_recovery_attempt(&mut self, item: ApRecoveryItem, outcome: ApRecoveryUseOutcome) {
         match outcome {
-            ApRecoveryUseOutcome::Confirmed => self.record_ap_recovery_usage(item),
+            ApRecoveryUseOutcome::Confirmed => {
+                self.ap_recovery_page = ApRecoveryPage::Top;
+                self.record_ap_recovery_usage(item);
+            }
             ApRecoveryUseOutcome::Pending => self.statistics.pending_ap_recovery_item = Some(item),
             ApRecoveryUseOutcome::Failed => {}
         }
     }
 
-    fn try_ap_recovery_items(&mut self, items: Vec<ApRecoveryTemplate>) -> AutomationResult<bool> {
-        for item in items {
-            match self.find_ap_recovery_item(item).recoverable()? {
-                Ok(Some(point)) => {
-                    let outcome = self.tap_ap_recovery_item(item, point)?;
-                    self.finish_ap_recovery_attempt(item.item, outcome);
-                    return Ok(true);
-                }
-                Ok(None) => {}
-                Err(err) => {
-                    self.fail_action(
-                        "APRecovery",
-                        &format!("识别{}", item.label),
-                        err.to_string(),
-                    );
-                    return Ok(true);
-                }
+    fn try_ap_recovery_item(&mut self, item: ApRecoveryTemplate) -> AutomationResult<bool> {
+        match self.find_ap_recovery_item(item).recoverable()? {
+            Ok(Some(point)) => {
+                let outcome = self.tap_ap_recovery_item(item, point)?;
+                self.finish_ap_recovery_attempt(item.item, outcome);
+            }
+            Ok(None) => return Ok(false),
+            Err(err) => {
+                self.fail_action(
+                    "APRecovery",
+                    &format!("识别{}", item.label),
+                    err.to_string(),
+                );
             }
         }
-        Ok(false)
+        Ok(true)
+    }
+
+    fn scroll_ap_recovery_to(&mut self, page: ApRecoveryPage) -> bool {
+        let message = match page {
+            ApRecoveryPage::Top => "点击滚动条顶部查找道具",
+            ApRecoveryPage::Bottom => "点击滚动条底部查找道具",
+        };
+        self.emit("APRecovery", message);
+        if !self.tap_at("APRecovery", page.scroll_point()) {
+            return false;
+        }
+        thread::sleep(AP_RECOVERY_SCROLL_SETTLE);
+        self.ap_recovery_page = page;
+        true
     }
 
     pub(crate) fn handle_ap_recovery(&mut self) -> AutomationResult<()> {
@@ -369,24 +387,14 @@ impl Runner {
         let outcome = search_ap_recovery_pages(
             self,
             &available,
-            Self::try_ap_recovery_items,
-            |runner, point| {
-                runner.emit("APRecovery", "上半页未找到可用道具，点击滚动条底部继续查找");
-                if !runner.tap_at("APRecovery", point) {
-                    return false;
-                }
-                thread::sleep(AP_RECOVERY_SCROLL_SETTLE);
-                true
-            },
+            self.ap_recovery_page,
+            Self::try_ap_recovery_item,
+            Self::scroll_ap_recovery_to,
         )?;
-
-        let message = match outcome {
-            ApRecoverySearchOutcome::Handled => return Ok(()),
-            ApRecoverySearchOutcome::NoBottomCandidates => "已配置苹果数量不足，停止",
-            ApRecoverySearchOutcome::NotFound => "所有已配置苹果数量不足，停止",
-        };
-        self.emit("APRecovery", message);
-        self.run.finish_with_reason(BattleStopReason::ApUnavailable);
+        if outcome == ApRecoverySearchOutcome::NotFound {
+            self.emit("APRecovery", "所有已配置道具数量不足，停止");
+            self.run.finish_with_reason(BattleStopReason::ApUnavailable);
+        }
         Ok(())
     }
 }

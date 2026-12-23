@@ -7,6 +7,7 @@ import { SupportSettingsDialog } from "../SupportSettingsDialog";
 import type { Project } from "../../../types/project";
 
 const PROJECT: Project = {
+  apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
   id: "support-drawer",
   name: "测试队伍",
   supportServantId: null,
