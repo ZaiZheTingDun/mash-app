@@ -293,76 +293,10 @@ impl Runner {
             );
         }
 
-        // Finish this page's Grand candidates before acting on an ordinary
-        // row boundary. A mixed page ends the scan without another swipe.
-        let grand_section_exhausted =
-            self.config.support_grand_mode && self.support_grand_page_exhausted(&grand_page);
-        // Grand exhaustion must not skip the scrollbar diagnostic probe.
-        Ok(
-            if !support_list_exhausted(grand_section_exhausted, || {
-                self.support_scroll_bar_at_end()
-            })? {
-                self.emit(
-                    "SupportSelect",
-                    &support_not_found_scroll_message(
-                        &meta.name,
-                        self.config.support_grand_mode,
-                        self.search.scroll_count + 1,
-                    ),
-                );
-                if !self.scroll_support_list(&result.diagnostics.confirm_button_anchors) {
-                    return Ok(());
-                }
-                self.search.scroll_count += 1;
-                self.search.levels = SupportLevelPanelProgress::default();
-                support_phase!(
-                    "support.scroll_redraw_wait",
-                    thread::sleep(support_scroll_redraw_wait(self.touch.timing()))
-                );
-            } else if self.search.class
-                .advance_to_all_classes(self.config.support_class_filter_mode)
-            {
-                self.emit(
-                    "SupportSelect",
-                    "对应职阶未找到匹配助战，切换全职阶继续查找…",
-                );
-                self.search.scroll_count = 0;
-                self.search.levels = SupportLevelPanelProgress::default();
-            } else if self.search.refresh_count < SUPPORT_MAX_REFRESHES {
-                #[cfg(dev)]
-                let _span =
-                    tracing::info_span!(target: "mash::support", "support.refresh").entered();
-                let reason = if grand_section_exhausted {
-                    "当前页已出现普通助战，冠位区域已扫完"
-                } else {
-                    "已到底部"
-                };
-                self.emit(
-                    "SupportSelect",
-                    &format!(
-                        "{reason}，刷新助战列表 ({}/{})",
-                        self.search.refresh_count + 1,
-                        SUPPORT_MAX_REFRESHES,
-                    ),
-                );
-                if !self.wait_for_support_refresh_available()? {
-                    return Ok(());
-                }
-                if !self.tap_at("SupportSelect", SUPPORT_REFRESH_BUTTON) {
-                    return Ok(());
-                }
-                self.search.refresh();
-                if !self.confirm_support_refresh_dialog_if_needed()? {
-                    return Ok(());
-                }
-            } else {
-                self.release_support_ocr()?;
-                self.fail_action(
-                    "SupportSelect",
-                    "查找助战",
-                    format!("刷新 {} 次仍未找到 {}", SUPPORT_MAX_REFRESHES, meta.name),
-                );
-            },
+        self.continue_support_search(
+            &grand_page,
+            &result.diagnostics.confirm_button_anchors,
+            Some(&meta.name),
         )
     }
 
@@ -476,69 +410,92 @@ impl Runner {
             }
         }
 
-        let grand_section_exhausted =
-            self.config.support_grand_mode && self.support_grand_page_exhausted(&grand_page);
-        // Grand exhaustion must not skip the scrollbar diagnostic probe.
-        Ok(
-            if !support_list_exhausted(grand_section_exhausted, || {
-                self.support_scroll_bar_at_end()
-            })? {
-                self.emit(
-                    "SupportSelect",
-                    &format!(
-                        "当前{}助战没有匹配礼装，继续滚动… ({})",
-                        if self.config.support_grand_mode {
-                            "冠位"
-                        } else {
-                            "普通"
-                        },
-                        self.search.scroll_count + 1
-                    ),
-                );
-                if !self.scroll_support_list(&result.diagnostics.confirm_button_anchors) {
-                    return Ok(());
-                }
-                self.search.scroll_count += 1;
+        self.continue_support_search(
+            &grand_page,
+            &result.diagnostics.confirm_button_anchors,
+            None,
+        )
+    }
+
+    /// Both servant and CE-only searches consume one swipe only after a
+    /// successful gesture. Skill panel rechecks never consume the allowance.
+    fn continue_support_search(
+        &mut self,
+        grand_page: &SupportGrandPageProbe,
+        anchors: &[NormRect],
+        servant_name: Option<&str>,
+    ) -> AutomationResult<()> {
+        let grand_mode = self.config.support_grand_mode;
+        let max_scrolls = self.config.max_support_scrolls;
+        if grand_mode {
+            self.emit_debug(
+                "SupportSelect",
+                &support_grand_section_probe_message(grand_page, max_scrolls),
+            );
+        }
+        let Some(reason) = support_search_stop_reason(
+            grand_mode && grand_page.has_ordinary_row(),
+            self.search.scroll_count,
+            max_scrolls,
+            || self.support_scroll_bar_at_end(),
+        )?
+        else {
+            let next = self.search.scroll_count + 1;
+            let message = match servant_name {
+                Some(name) => support_not_found_scroll_message(name, grand_mode, next),
+                None => format!(
+                    "当前{}助战没有匹配礼装，继续滚动… ({next})",
+                    if grand_mode { "冠位" } else { "普通" },
+                ),
+            };
+            self.emit("SupportSelect", &message);
+            if self.scroll_support_list(anchors) {
+                self.search.scroll_count = next;
+                self.search.levels = SupportLevelPanelProgress::default();
                 support_phase!(
                     "support.scroll_redraw_wait",
                     thread::sleep(support_scroll_redraw_wait(self.touch.timing()))
                 );
-            } else if self.search.refresh_count < SUPPORT_MAX_REFRESHES {
-                #[cfg(dev)]
-                let _span =
-                    tracing::info_span!(target: "mash::support", "support.refresh").entered();
-                let reason = if grand_section_exhausted {
-                    "当前页已出现普通助战，冠位区域已扫完"
-                } else {
-                    "已到底部"
-                };
-                self.emit(
-                    "SupportSelect",
-                    &format!(
-                        "{reason}，刷新助战列表 ({}/{})",
-                        self.search.refresh_count + 1,
-                        SUPPORT_MAX_REFRESHES
-                    ),
-                );
-                if !self.wait_for_support_refresh_available()? {
-                    return Ok(());
-                }
-                if !self.tap_at("SupportSelect", SUPPORT_REFRESH_BUTTON) {
-                    return Ok(());
-                }
-                self.search.refresh();
-                if !self.confirm_support_refresh_dialog_if_needed()? {
-                    return Ok(());
-                }
-            } else {
-                self.release_support_ocr()?;
-                self.fail_action(
-                    "SupportSelect",
-                    "查找助战",
-                    format!("刷新 {} 次仍未找到匹配礼装的助战", SUPPORT_MAX_REFRESHES),
-                );
-            },
-        )
+            }
+            return Ok(());
+        };
+
+        if servant_name.is_some()
+            && self
+                .search
+                .advance_to_all_classes(self.config.support_class_filter_mode)
+        {
+            self.emit(
+                "SupportSelect",
+                &format!("{reason}，对应职阶未找到匹配助战，切换全职阶继续查找…"),
+            );
+        } else if self.search.refresh_count < SUPPORT_MAX_REFRESHES {
+            #[cfg(dev)]
+            let _span = tracing::info_span!(target: "mash::support", "support.refresh").entered();
+            self.emit(
+                "SupportSelect",
+                &format!(
+                    "{reason}，刷新助战列表 ({}/{})",
+                    self.search.refresh_count + 1,
+                    SUPPORT_MAX_REFRESHES,
+                ),
+            );
+            if !self.wait_for_support_refresh_available()?
+                || !self.tap_at("SupportSelect", SUPPORT_REFRESH_BUTTON)
+            {
+                return Ok(());
+            }
+            self.search.refresh();
+            self.confirm_support_refresh_dialog_if_needed()?;
+        } else {
+            self.release_support_ocr()?;
+            let message = match servant_name {
+                Some(name) => format!("刷新 {SUPPORT_MAX_REFRESHES} 次仍未找到 {name}"),
+                None => format!("刷新 {SUPPORT_MAX_REFRESHES} 次仍未找到匹配礼装的助战"),
+            };
+            self.fail_action("SupportSelect", "查找助战", message);
+        }
+        Ok(())
     }
 
     pub(crate) fn release_support_ocr(&mut self) -> AutomationResult<()> {

@@ -88,14 +88,15 @@ fn desktop_and_mcp_build_support_and_drop_settings_from_the_same_project() {
     project.support_grand_craft_essence_id_lists = [vec![1001, 1002], vec![], vec![1003]];
     project.slots[2].craft_essence_id = Some(1485);
     project.prefer_higher_critical_chance = true;
-    for mode in [
-        SupportClassFilterMode::CorrespondingClass,
-        SupportClassFilterMode::AllClasses,
-        SupportClassFilterMode::Both,
+    for (mode, limit) in [
+        (SupportClassFilterMode::CorrespondingClass, None),
+        (SupportClassFilterMode::AllClasses, Some(0)),
+        (SupportClassFilterMode::Both, Some(5)),
     ] {
         for stop in [false, true] {
             project.recognition_settings = Some(ProjectRecognitionSettings {
                 support_class_filter_mode: Some(mode),
+                max_support_scrolls: limit,
                 stop_on_five_star_ce_drop: Some(stop),
                 five_star_ce_drop_target_count: Some(3),
                 ..Default::default()
@@ -140,6 +141,7 @@ fn desktop_and_mcp_build_support_and_drop_settings_from_the_same_project() {
                 );
                 assert_eq!(run.support_craft_essence_ids, [1485]);
                 assert_eq!(run.support_class_filter_mode, mode);
+                assert_eq!(run.max_support_scrolls, limit);
                 assert!(run.prefer_higher_critical_chance);
                 assert_eq!(run.stop_on_five_star_ce_drop, stop);
                 assert_eq!(run.five_star_ce_drop_target_count, if stop { 3 } else { 1 });

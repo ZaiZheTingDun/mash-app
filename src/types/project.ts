@@ -221,7 +221,8 @@ export type ProjectPatch = RunSettingsPatch & Partial<Pick<Project,
   | "supportGrandStarMapScoreMin" | "supportSkillLevelMins" | "supportAppendSkillLevelMins"
 >> & {
   recognitionSettings?: Pick<ProjectRecognitionSettings,
-    "supportClassFilterMode" | "enableExtraClassFilter" | "stopOnFiveStarCeDrop" | "fiveStarCeDropTargetCount"
+    "supportClassFilterMode" | "maxSupportScrolls" | "enableExtraClassFilter"
+    | "stopOnFiveStarCeDrop" | "fiveStarCeDropTargetCount"
   > & { verifySkillActivation?: boolean | null };
 };
 

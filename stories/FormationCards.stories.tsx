@@ -101,6 +101,19 @@ export const Support: Story = {
   },
 };
 
+export const SupportScrolls: Story = {
+  name: "冠位助战下滑次数",
+  args: formation(false, true),
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(body.getByLabelText("编辑助战筛选设置"));
+    await userEvent.click(await body.findByRole("switch", { name: "冠位从者" }));
+    const input = body.getByRole("spinbutton", { name: "最多下滑次数" });
+    await userEvent.type(input, "5");
+    await expect(input).toHaveValue(5);
+  },
+};
+
 const candidates: Servant[] = [
   {id: 2, variantKey: "2:1", name_cn: "阿尔托莉雅·潘德拉贡", name_jp: "アルトリア・ペンドラゴン", name_en: "", class: "Saber", rarity: 5, noblePhantasmName: "誓约胜利之剑"},
   {id: 284, variantKey: "284:1", name_cn: "阿尔托莉雅·卡斯特", name_jp: "アルトリア・キャスター", name_en: "", class: "Caster", rarity: 5, noblePhantasmName: "环抱着你的希望之星"},

@@ -337,6 +337,8 @@ pub struct ProjectRecognitionSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_class_filter_mode: Option<SupportClassFilterMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_support_scrolls: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_ce_threshold: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_ce_full_gate_threshold: Option<f64>,
