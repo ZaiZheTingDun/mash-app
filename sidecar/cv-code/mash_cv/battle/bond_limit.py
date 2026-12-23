@@ -198,7 +198,7 @@ def _read_bond_limit_page(
         button_region = {**DETAIL_BUTTON_REGION, "y": DETAIL_BUTTON_REGION["y"] + offset}
         button = _read_lines(ocr_service, img, [button_region])[0]
         can_release = "上限开放" in button
-        if not can_release and "圣杯转临" not in button:
+        if not can_release and "圣杯转临" not in button and "从者强化" not in button:
             continue
         level_region = {**DETAIL_LEVEL_REGION, "y": DETAIL_LEVEL_REGION["y"] + offset}
         level, cap = _level(_read_lines(ocr_service, img, [level_region])[0])

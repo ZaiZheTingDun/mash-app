@@ -10,8 +10,9 @@ from ..paths import CN_TEMPLATES, SCREENSHOTS
 
 CAPTURES = SCREENSHOTS / "bond_limit"
 # Projects store collection numbers, not the internal servant ids.
-OBERON, LANCER, SABER, LANCER_ALTER = 316, 119, 2, 78
+OBERON, LANCER, SABER, LANCER_ALTER, MASH = 316, 119, 2, 78, 1
 CATALOG = [
+    {"collectionNo": MASH, "nameCN": "玛修·基列莱特", "className": "shielder"},
     {"collectionNo": OBERON, "nameCN": "奥伯龙", "className": "pretender"},
     {"collectionNo": LANCER, "nameCN": "阿尔托莉雅·潘德拉贡", "className": "lancer"},
     {"collectionNo": SABER, "nameCN": "阿尔托莉雅·潘德拉贡", "className": "saber"},
@@ -42,6 +43,14 @@ def test_detail_below_the_cap_has_no_release_button(read_page, name, level, cap)
     page = read_page(name)
     assert (page["page"], page["level"], page["cap"]) == ("detail", level, cap)
     assert page["servantMatched"] and page["button"] is None
+
+
+def test_mash_detail_with_only_servant_enhancement_has_no_release_button(read_page):
+    page = read_page("cn_detail_mash_12_13.png", MASH)
+    assert page["page"] == "detail"
+    assert page["servantMatched"]
+    assert (page["level"], page["cap"]) == (12, 13)
+    assert page["button"] is None
 
 
 @pytest.mark.parametrize("shift_up", [0, 48])
