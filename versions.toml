@@ -1,5 +1,5 @@
 [app]
-version = "0.39.1"
+version = "0.39.1-beta.138"
 
 [mash_cv.runtime]
 darwin-aarch64 = "0.2.0"
