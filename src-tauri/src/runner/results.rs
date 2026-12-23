@@ -272,6 +272,12 @@ pub(crate) fn is_battle_result_screen(screen: Screen) -> bool {
     )
 }
 
+/// The bond Craft Essence page looks like any Craft Essence detail page, which
+/// the player can open without having fought.
+pub(crate) fn proves_battle_settlement(screen: Screen) -> bool {
+    is_battle_result_screen(screen) && screen != Screen::BattleResultBondCe
+}
+
 impl Runner {
     pub(crate) fn handle_battle_result_bond(&mut self) -> AutomationResult<()> {
         let detected_label = match self.sidecar().detect_label_full(None).recoverable()? {

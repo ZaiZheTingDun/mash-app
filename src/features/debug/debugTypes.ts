@@ -67,6 +67,7 @@ export interface BondLevelUpReadResultDto {
   bondLevelAfter?: number | null;
   servantName?: string | null;
   servantNameMatched?: string | null;
+  servantCollectionNos: number[];
   servantMatchScore?: number | null;
   reason?: string | null;
   confidence?: BondLevelUpConfidenceDto | null;

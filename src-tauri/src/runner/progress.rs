@@ -75,15 +75,12 @@ impl Settlement {
         match (self.round, screen) {
             (Counted, Screen::Battle | Screen::Attack) => self.round = AwaitingResult,
             (Counted, _) => {}
-            // Any Craft Essence detail page looks the same, including one the
-            // player opened before the first fight.
-            (_, Screen::BattleResultBondCe) => {}
             (_, Screen::BattleResultContinue)
             | (Pending, Screen::SupportSelect | Screen::TeamConfirm) => {
                 self.round = Counted;
                 return Some(run.count_settled_round());
             }
-            (_, screen) if is_battle_result_screen(screen) => self.round = Pending,
+            (_, screen) if proves_battle_settlement(screen) => self.round = Pending,
             _ => {}
         }
         None
