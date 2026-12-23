@@ -480,3 +480,68 @@ fn bond_limit_target_follows_the_owned_member_and_resets_on_replacement() {
     project.slots[3].bond_limit_target = Some(99);
     assert_eq!(normalize_project(project).slots[3].bond_limit_target, None);
 }
+
+#[test]
+fn empty_modes_round_trip_and_follow_only_empty_owned_cards() {
+    let dir = fixture();
+    let root = dir.path();
+    let original = reload(root);
+    assert_eq!(original.slots[1].empty_grand_mode, EmptyGrandMode::Normal);
+    for mode in ["auto", "normal", "grand"] {
+        save(
+            root,
+            json!({"type":"setEmptyGrandMode","slotId":"slot-1","mode":mode}),
+        );
+        let saved = reload(root);
+        assert_eq!(json!(saved.slots[1].empty_grand_mode), mode);
+        for i in [0, 2] {
+            assert_eq!(json!(saved.slots[i]), json!(original.slots[i]));
+            assert!(apply_change(
+                &saved,
+                FormationChange::SetEmptyGrandMode {
+                    slot_id: saved.slots[i].id.clone(),
+                    mode: EmptyGrandMode::Auto,
+                },
+                |_| Ok(())
+            )
+            .is_err());
+        }
+    }
+    save(
+        root,
+        json!({"type":"setCraftEssences","slotId":"slot-3","craftEssenceIds":[99999]}),
+    );
+    save(
+        root,
+        json!({"type":"reorder","slotIds":["slot-0","slot-3","slot-2","slot-1","slot-4","slot-5"]}),
+    );
+    let saved = reload(root);
+    assert_eq!(saved.slots[3].empty_grand_mode, EmptyGrandMode::Grand);
+    assert_eq!(saved.slots[1].craft_essence_id, Some(99999));
+}
+
+#[test]
+fn manual_selection_consumes_the_preset_once() {
+    for mode in ["grand", "normal", "auto"] {
+        let dir = fixture();
+        let root = dir.path();
+        let preset = json!({"type":"setEmptyGrandMode","slotId":"slot-3","mode":mode});
+        save(root, preset.clone());
+        let pick = |id: u32| json!({"type":"setServant","slotId":"slot-3","servantId":id});
+        let p = save(root, pick(555));
+        assert_eq!(p.slots[3].owned_grand_mode, mode == "grand");
+        assert_eq!(p.slots[3].empty_grand_mode, EmptyGrandMode::Normal);
+        assert!(apply_change(&p, serde_json::from_value(preset).unwrap(), |_| Ok(())).is_err());
+        let cleared = apply_change(
+            &p,
+            FormationChange::ClearServant {
+                slot_id: "slot-3".into(),
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(cleared.slots[3].empty_grand_mode, EmptyGrandMode::Normal);
+        assert!(!cleared.slots[3].owned_grand_mode);
+        assert!(!save(root, pick(556)).slots[3].owned_grand_mode);
+    }
+}

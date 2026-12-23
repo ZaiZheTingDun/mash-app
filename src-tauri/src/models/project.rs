@@ -5,6 +5,21 @@ use crate::runner::{ApRecoveryItem, ApRecoveryLimits};
 /// Bond caps a lantern can open. Every servant starts with a cap of 10.
 pub(crate) const BOND_LIMIT_TARGETS: std::ops::RangeInclusive<u32> = 11..=15;
 
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum EmptyGrandMode {
+    #[default]
+    Normal,
+    Grand,
+    Auto,
+}
+
+impl EmptyGrandMode {
+    fn is_normal(&self) -> bool {
+        *self == Self::Normal
+    }
+}
+
 /// One cell of the team-builder grid. The frontend stores six of these per
 /// project (5 servant slots + 1 support slot) along with their order, so
 /// drag-and-drop layouts and chosen servants survive across sessions.
@@ -38,6 +53,8 @@ pub struct ProjectSlot {
     pub owned_craft_essence_mlb: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owned_grand_mode: bool,
+    #[serde(default, skip_serializing_if = "EmptyGrandMode::is_normal")]
+    pub empty_grand_mode: EmptyGrandMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owned_grand_bond_craft_essence_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -84,6 +101,7 @@ pub(crate) fn default_project_slots() -> Vec<ProjectSlot> {
         craft_essence_id: None,
         owned_craft_essence_mlb: None,
         owned_grand_mode: false,
+        empty_grand_mode: EmptyGrandMode::Normal,
         owned_grand_bond_craft_essence_id: None,
         owned_grand_craft_essence_id: None,
         owned_grand_craft_essence_mlb: None,

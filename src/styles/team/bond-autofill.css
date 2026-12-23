@@ -59,8 +59,10 @@
 .bond-team tbody tr + tr > * { border-top: 1px solid var(--mash-color-border-subtle); }
 .bond-item { display: flex; align-items: center; gap: var(--space-3); padding-right: var(--space-3); }
 .bond-member { display: grid; grid-template-columns: var(--bond-slot-number-width) minmax(0, 1fr); align-items: center; }
-.bond-member-label { min-width: 0; display: flex; align-items: center; gap: var(--space-2); }
+.bond-member-label { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .bond-member-label > button { flex: none; }
+.bond-member-info { min-width: 0; flex: 1 1 4em; display: grid; gap: var(--space-1); }
+.bond-grand-notice { margin: var(--space-1) var(--space-1) 0 var(--bond-slot-number-width); }
 .bond-item-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--font-size-2); font-weight: var(--mash-weight-medium); }
 .bond-item[data-added] .bond-item-name { color: var(--green-11); }
 .bond-thumb {
@@ -115,7 +117,7 @@
 .bond-bonus-source { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .bond-bonus-list strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bond-footer { padding-block: var(--space-3); border-top: 1px solid var(--mash-color-border-default); }
-@media (max-width: 520px) {
+@media (max-width: 700px) {
   .bond-header, .bond-body, .bond-footer { padding-inline: var(--space-3); }
   .bond-team { --bond-thumb-size: 30px; --bond-slot-number-width: 18px; }
   .bond-item { gap: var(--space-1); padding-right: var(--space-1); }
@@ -124,7 +126,7 @@
   .bond-member-label { display: contents; }
   .bond-member-label > :is(button, .rt-Text) { grid-column: 1 / -1; justify-self: start; max-width: 100%; }
   .bond-member-label > button { padding-inline: var(--space-1); font-size: var(--font-size-1); white-space: normal; }
-  .bond-member-col { width: auto; }
+  .bond-member-col { width: 35%; }
   .bond-rate-col { width: 66px; }
   .bond-mlb { width: 11px; height: 11px; }
   .bond-metrics strong { font-size: var(--font-size-3); }

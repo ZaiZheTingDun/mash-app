@@ -44,6 +44,9 @@ struct Search<'a> {
     seats: Vec<Option<&'a Member>>,
     gear: Vec<Option<&'a Copy>>,
     rewards: Vec<Option<&'a Copy>>,
+    // True only for a currently empty slot that MUST receive a crowned member.
+    fill_grand: Vec<bool>,
+    min_member_cost: u32,
     best: Merit,
     best_key: Option<Key>,
     result: SolveResult,
@@ -61,15 +64,25 @@ pub(super) fn search(input: &SolveInput) -> SolveResult {
         .iter()
         .flat_map(|s| s.equipment.iter().chain(&s.reward).map(|c| c.instance))
         .collect();
-    let normal_open = owned.iter().filter(|s| s.equipment.is_none()).count();
+    let optional: Vec<_> = input
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(i, s)| {
+            *i != input.support && s.member.is_none() && s.empty_mode != EmptyGrandMode::Normal
+        })
+        .map(|(i, _)| i)
+        .collect();
     let reward_open = owned
         .iter()
         .filter(|s| s.reward_open && s.member.is_some() && s.reward.is_none())
         .count();
+    let normal_open = owned.iter().filter(|s| s.equipment.is_none()).count();
+    let max_rewards = reward_open + optional.len();
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for c in &input.copies {
         let normal = c.equipment.cost.is_some();
-        let reward = reward_open > 0 && c.equipment.reward_eligible;
+        let reward = max_rewards > 0 && c.equipment.reward_eligible;
         if (normal || reward) && !reserved.contains(&c.instance) && !c.equipment.effects.is_empty()
         {
             groups
@@ -82,7 +95,7 @@ pub(super) fn search(input: &SolveInput) -> SolveResult {
         .into_iter()
         .map(|((_, normal, reward), mut copies)| {
             copies.sort_by_key(|c| copy_key(c));
-            copies.truncate(usize::from(normal) * normal_open + usize::from(reward) * reward_open);
+            copies.truncate(usize::from(normal) * normal_open + usize::from(reward) * max_rewards);
             copies
         })
         .collect();
@@ -122,6 +135,8 @@ pub(super) fn search(input: &SolveInput) -> SolveResult {
         seats: input.slots.iter().map(|s| s.member.as_ref()).collect(),
         gear: input.slots.iter().map(|s| s.equipment.as_ref()).collect(),
         rewards: input.slots.iter().map(|s| s.reward.as_ref()).collect(),
+        fill_grand: vec![false; input.slots.len()],
+        min_member_cost: 0,
         best: Merit {
             score: 0,
             count: 0,
@@ -149,18 +164,64 @@ pub(super) fn search(input: &SolveInput) -> SolveResult {
         .collect();
     search.best.score = before.iter().sum();
     if before_cost <= input.cap {
-        search.equipment_sets(
-            0,
-            [normal_open, reward_open],
-            before_cost,
-            &mut vec![],
-            &mut vec![],
-        );
+        // Members are already sorted by Cost and deduplicated. Reserve the
+        // cheapest possible cost of the required crowns before choosing CEs.
+        let mut minimum = vec![0u32];
+        for m in search
+            .members
+            .iter()
+            .filter(|m| input.crowned.contains(&m.id))
+            .take(optional.len())
+        {
+            minimum.push(minimum.last().unwrap().saturating_add(m.cost));
+        }
+        search.modes(&optional, &minimum, 0, normal_open, reward_open);
     }
     search.result
 }
 
 impl<'a> Search<'a> {
+    fn modes(
+        &mut self,
+        slots: &[usize],
+        minimum: &[u32],
+        count: usize,
+        normal: usize,
+        rewards: usize,
+    ) {
+        if count >= minimum.len() || minimum[count] > self.input.cap - self.result.before_cost {
+            return;
+        }
+        let Some((&i, rest)) = slots.split_first() else {
+            self.result.branches += 1;
+            self.min_member_cost = minimum[count];
+            self.equipment_sets(
+                0,
+                [normal, rewards + count],
+                self.result.before_cost,
+                &mut vec![],
+                &mut vec![],
+            );
+            return;
+        };
+        self.fill_grand[i] = true;
+        self.modes(rest, minimum, count + 1, normal, rewards);
+        self.fill_grand[i] = false;
+        let unavailable = self.leave_empty(i) && self.gear[i].is_none();
+        self.modes(
+            rest,
+            minimum,
+            count,
+            normal - usize::from(unavailable),
+            rewards,
+        );
+    }
+
+    fn leave_empty(&self, i: usize) -> bool {
+        let slot = &self.input.slots[i];
+        slot.member.is_none() && slot.empty_mode == EmptyGrandMode::Grand && !self.fill_grand[i]
+    }
+
     fn scores(&self) -> Vec<u64> {
         let seats: Vec<_> = self
             .seats
@@ -197,7 +258,7 @@ impl<'a> Search<'a> {
         for i in 0..max {
             let c = self.choices[group][i];
             let Some(price) = c.equipment.cost else { break };
-            if price > self.input.cap - budget {
+            if price > self.input.cap - self.min_member_cost - budget {
                 self.result.pruned += 1;
                 break;
             }
@@ -247,8 +308,8 @@ impl<'a> Search<'a> {
         };
         let open = |i: usize, search: &Self| {
             i != search.input.support
-                && search.input.slots[i].reward_open
-                && search.seats[i].is_some()
+                && (search.fill_grand[i]
+                    || (search.input.slots[i].reward_open && search.seats[i].is_some()))
                 && search.rewards[i].is_none()
         };
         if independent(copy) {
@@ -296,7 +357,12 @@ impl<'a> Search<'a> {
                     .map(|e| (e.accepts_wearer(&m.traits), e.accepts_target(&m.traits)))
                     .collect();
                 groups
-                    .entry((m.earning == BondState::Earning, m.guidance, profile))
+                    .entry((
+                        m.earning == BondState::Earning,
+                        m.guidance,
+                        self.input.crowned.contains(&m.id),
+                        profile,
+                    ))
                     .or_default()
                     .push(m);
             }
@@ -375,7 +441,7 @@ impl<'a> Search<'a> {
             return;
         }
         for i in 0..self.seats.len() {
-            if i == self.input.support || self.gear[i].is_some() {
+            if i == self.input.support || self.gear[i].is_some() || self.leave_empty(i) {
                 continue;
             }
             self.gear[i] = Some(dep[index]);
@@ -416,13 +482,19 @@ impl<'a> Search<'a> {
             for i in open {
                 self.gear[i] = None
             }
-        } else if slot == self.input.support || self.seats[slot].is_some() {
+        } else if slot == self.input.support || self.seats[slot].is_some() || self.leave_empty(slot)
+        {
             self.fill(slot + 1, cost, free, groups, used, bound);
         } else {
             for (g, group) in groups.iter().enumerate() {
                 let Some(&m) = group.get(used[g]) else {
                     continue;
                 };
+                if self.input.slots[slot].empty_mode != EmptyGrandMode::Normal
+                    && self.fill_grand[slot] != self.input.crowned.contains(&m.id)
+                {
+                    continue;
+                }
                 if m.cost > self.input.cap - cost {
                     self.result.pruned += 1;
                     continue;
@@ -433,7 +505,9 @@ impl<'a> Search<'a> {
                 used[g] -= 1;
             }
             self.seats[slot] = None;
-            if self.gear[slot].is_none() || self.input.slots[slot].equipment.is_some() {
+            if !self.fill_grand[slot]
+                && (self.gear[slot].is_none() || self.input.slots[slot].equipment.is_some())
+            {
                 self.fill(slot + 1, cost, free, groups, used, bound);
             }
         }
@@ -456,7 +530,7 @@ impl<'a> Search<'a> {
                     weights += weight;
                     score += b.rates[&m.id] * weight;
                 }
-            } else if i >= next {
+            } else if i >= next && !self.leave_empty(i) {
                 open += 1;
                 back += usize::from(i >= 3);
                 weights += weight;
@@ -510,6 +584,7 @@ impl<'a> Search<'a> {
         self.result.after_cost = cost;
         for (i, c) in self.result.changes.iter_mut().enumerate() {
             c.after = scores[i];
+            c.added_grand = self.fill_grand[i];
             c.member = self.seats[i]
                 .filter(|_| self.input.slots[i].member.is_none())
                 .cloned();

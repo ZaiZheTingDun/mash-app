@@ -605,3 +605,131 @@ fn event_ce_warning_uses_the_catalog_name_even_when_the_card_is_only_in_inventor
     );
     assert!(preview.slots.iter().all(|slot| slot.ce_id != Some(2440)));
 }
+
+#[test]
+fn grand_eligibility_survives_either_copy_order() {
+    let (_, catalog, project, forms) = fixture(Some(5));
+    for instance in [1, 2] {
+        let raw = json!({"cache":{"replaced":{
+            "userGame":[{"costMax":5}],
+            "userSvt":[{"id":1,"svtId":200},{"id":2,"svtId":200}],
+            "userSvtGrand":[{"grandGraphId":1,"userSvtId":instance,"svtId":200}]
+        }}});
+        let inventory = AccountInventory::parse(&raw.to_string(), Server::Cn).unwrap();
+        let prepared = Materials {
+            inventory: &inventory,
+            catalog: &catalog,
+            forms: &forms,
+            server: Server::Cn,
+            ce_root: None,
+            now: 0,
+        }
+        .prepare(&project, &Confirmations::default());
+        assert_eq!(prepared.input.members.len(), 1);
+        assert!(prepared.input.crowned.contains(&2));
+        assert!(prepared.grand_complete);
+    }
+}
+
+#[test]
+fn empty_modes_bind_preview_to_eligibility_and_persist_resolved_slots() {
+    let (mut inventory, mut catalog, mut project, forms) = fixture(Some(5));
+    project.slots[0].empty_grand_mode = EmptyGrandMode::Auto;
+    project.slots[1].empty_grand_mode = EmptyGrandMode::Grand;
+    project.slots[3].servant_id = Some(1);
+    let original = formation(&project);
+    let view = |inv: &AccountInventory, p: &Project| {
+        let materials = Materials {
+            inventory: inv,
+            catalog: &catalog,
+            forms: &forms,
+            server: Server::Cn,
+            ce_root: None,
+            now: 0,
+        };
+        present(p, materials.prepare(p, &Confirmations::default())).0
+    };
+    let missing = view(&inventory, &project);
+    assert!(missing.blockers.is_empty());
+    assert_eq!(missing.slots[0].servant_id, Some(2));
+    assert!(!missing.slots[0].added_grand);
+    assert!(missing.slots[0].grand_notice.is_some());
+    assert!(missing.slots[1].grand_notice.is_some());
+    assert!(missing.slots[1].servant_id.is_none());
+    assert!(missing.slots[2..].iter().all(|s| s.grand_notice.is_none()));
+    inventory.grand_complete = true;
+    let known_empty = view(&inventory, &project);
+    assert!(known_empty.slots.iter().all(|s| s.grand_notice.is_none()));
+    inventory.grand_masters.insert(200);
+    let without_reward = view(&inventory, &project);
+    assert!(without_reward.slots[0].added_grand);
+    assert!(without_reward.slots[0]
+        .reward
+        .as_ref()
+        .unwrap()
+        .ce_id
+        .is_none());
+    assert_eq!(original, formation(&project));
+
+    catalog.ces.insert(330, serde_json::from_value(json!({
+        "id":330, "collectionNo":330, "flag":"svtEquipManaExchange",
+        "regions":{"CN":{"bondBonuses":[{"functionId":90,"limitBreak":4,"values":[{"percent":10}]}]}}
+    })).unwrap());
+    let card = inventory.cards.entry(1005).or_default();
+    card.master_id = 330;
+    card.limit_count = Some(4);
+    let materials = Materials {
+        inventory: &inventory,
+        catalog: &catalog,
+        forms: &forms,
+        server: Server::Cn,
+        ce_root: None,
+        now: 0,
+    };
+    let (preview, plan) = present(
+        &project,
+        materials.prepare(&project, &Confirmations::default()),
+    );
+    assert_eq!(preview.after_cost, Some(5));
+    let first = &preview.slots[0];
+    assert!(first.added_grand && first.added_member && first.added_ce);
+    assert_eq!(first.ce_id, Some(17));
+    assert_eq!(first.reward.as_ref().unwrap().ce_id, Some(330));
+    assert!(first
+        .bonuses
+        .iter()
+        .any(|b| b.source == PreviewSource::RewardEquipment { slot: 0, id: 330 }));
+    let pending = Pending {
+        token: "preview".into(),
+        capture: "record".into(),
+        server: Server::Cn,
+        generation: 1,
+        asset_revision: None,
+        formation: original,
+        plan: Some(plan),
+    };
+    let mut stale = project.clone();
+    stale.slots[0].empty_grand_mode = EmptyGrandMode::Normal;
+    let edited = formation(&stale);
+    assert!(pending.apply(&mut stale, Server::Cn, 1).is_err());
+    assert_eq!(formation(&stale), edited);
+    pending.apply(&mut project, Server::Cn, 1).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("projects.json");
+    super::super::write_projects_to_path(&path, &[project]).unwrap();
+    let saved = super::super::read_projects_from_path(&path)
+        .unwrap()
+        .remove(0);
+    let added = &saved.slots[0];
+    assert!(added.owned_grand_mode);
+    assert_eq!(added.empty_grand_mode, EmptyGrandMode::Normal);
+    assert_eq!(added.servant_id, Some(2));
+    assert_eq!(added.craft_essence_id, Some(17));
+    assert_eq!(added.owned_grand_craft_essence_id, Some(330));
+    assert_eq!(added.owned_grand_craft_essence_mlb, Some(true));
+    assert_eq!(saved.slots[1].empty_grand_mode, EmptyGrandMode::Grand);
+    assert_eq!(saved.slots[3].servant_id, Some(1));
+    let (next, _) = present(&saved, materials.prepare(&saved, &Confirmations::default()));
+    assert_eq!(next.before, preview.after);
+    assert_eq!(next.before_cost, preview.after_cost);
+}

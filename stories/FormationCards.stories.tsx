@@ -64,6 +64,26 @@ export const Empty: Story = {
     await expect(canvas.getByLabelText("选择礼装")).toBeVisible();
   },
 };
+const presets = formation(true, false);
+presets.activeProject.slots[0].emptyGrandMode = "grand";
+presets.activeProject.slots[1].emptyGrandMode = "auto";
+
+export const EmptyModes: Story = {
+  name: "空槽补全模式",
+  args: presets,
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    const trigger = canvas.getByLabelText("第 1 位补全模式");
+    await expect(trigger).toHaveTextContent("冠位");
+    await expect(canvas.getByLabelText("第 2 位补全模式")).toHaveTextContent("自动");
+    trigger.focus();
+    await userEvent.keyboard("{Enter}");
+    await within(canvasElement.ownerDocument.body).findByRole("option", { name: "自动" });
+    await userEvent.keyboard("{End}{Enter}");
+    await expect(args.onFormationChange).toHaveBeenCalledWith({ type: "setEmptyGrandMode", slotId: "slot-0", mode: "auto" });
+  },
+};
+
 export const Party: Story = {
   name: "从者与礼装",
   play: async ({ canvasElement }) => {

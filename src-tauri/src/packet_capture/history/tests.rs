@@ -453,3 +453,37 @@ fn inventory_is_shared_by_concurrent_reads_and_follows_record_eviction_and_delet
     assert!(!wrote);
     assert!(store.account_inventory(&id, Server::Jp).is_err());
 }
+
+#[test]
+fn grand_status_is_local_to_each_profile_record_and_region() {
+    use crate::Server;
+    let temp = tempfile::tempdir().unwrap();
+    let first = HistoryStore::new(temp.path().join("first"));
+    let other = HistoryStore::new(temp.path().join("other"));
+    let insert = |store: &HistoryStore, id: &str, table: &str| {
+        let body =
+            format!(r#"{{"cache":{{"replaced":{{"userSvt":[{{"id":1,"svtId":10}}]{table}}}}}}}"#);
+        let mut state = capture(id, 1, &body);
+        state.response.as_mut().unwrap().url = Some("https://game.fate-go.jp/login/top".into());
+        store.sync(&state).unwrap();
+    };
+    let id = uuid::Uuid::new_v4().to_string();
+    let empty = uuid::Uuid::new_v4().to_string();
+    insert(
+        &first,
+        &id,
+        r#","userSvtGrand":[{"grandGraphId":1,"userSvtId":1,"svtId":10}]"#,
+    );
+    insert(&first, &empty, r#","userSvtGrand":[]"#);
+    insert(&other, &id, "");
+    assert!(first
+        .account_inventory(&id, Server::Jp)
+        .unwrap()
+        .grand_masters
+        .contains(&10));
+    assert!(first.account_inventory(&id, Server::Cn).is_err());
+    let known = first.account_inventory(&empty, Server::Jp).unwrap();
+    let unknown = other.account_inventory(&id, Server::Jp).unwrap();
+    assert!(known.grand_complete && known.grand_masters.is_empty());
+    assert!(!unknown.grand_complete && unknown.grand_masters.is_empty());
+}

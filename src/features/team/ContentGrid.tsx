@@ -419,7 +419,7 @@ export function ContentGrid({
 
   const renderSlot = (slot: SlotItem) => {
     const ownedServant = slot.type === "servant" ? slot.servant : null;
-    const savedSlot = ownedServant ? activeProject?.slots.find((item) => item.id === slot.id) : null;
+    const savedSlot = slot.type === "servant" ? activeProject?.slots.find((item) => item.id === slot.id) : null;
     const ownedGrandMode = savedSlot?.ownedGrandMode === true;
     const ownedExtraCeIds = [
       savedSlot?.ownedGrandBondCraftEssenceId,
@@ -478,6 +478,10 @@ export function ContentGrid({
       onCeAdd={() => openCePicker({ type: "slot", slotId: slot.id }, "add")}
       onCeManage={() => openCeManager({ type: "slot", slotId: slot.id })}
       onCeClear={() => handleCeClear({ type: "slot", slotId: slot.id })}
+      emptyGrand={savedSlot?.type === "servant" && savedSlot.servantId == null && !ownedServant ? {
+        mode: savedSlot.emptyGrandMode ?? "normal",
+        onChange: (mode) => void save(onFormationChange({ type: "setEmptyGrandMode", slotId: slot.id, mode })),
+      } : undefined}
       onGrandModeToggle={slot.type === "support" ? handleGrandModeToggle : toggleOwnedGrand}
       bondLimitRelease={bondLimitReleaseSupported && ownedServant && activeProject ? {
         target: savedSlot?.bondLimitTarget ?? null,

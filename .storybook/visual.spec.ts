@@ -267,6 +267,27 @@ for (const view of [large, narrow]) {
   }
 }
 
+for (const view of [desktop, narrow, compact]) {
+  test(`empty Grand modes and preview ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--empty-modes", view);
+    const modes = page.getByRole("combobox", { name: /位补全模式/ });
+    await expect(modes).toHaveCount(5);
+    await expectTextFits(modes.locator(".rt-SelectTriggerInner"));
+    await modes.first().focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("option", { name: "自动" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(modes.first()).toBeFocused();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await renderStory(page, "project-bar--autofill", view);
+    await expectTextFits(page.locator(".bond-member-info .rt-Text"));
+    const notice = page.locator(".bond-grand-notice");
+    await expectTextFits(notice, false);
+    expect(await notice.evaluate(el => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))).toBeLessThanOrEqual(3.1);
+    await expect(page.getByRole("button", { name: "应用补全" })).toBeInViewport();
+  });
+}
+
 for (const view of [large, compact, narrow]) {
   test(`support summary ${view.width}`, async ({ page }) => {
     await renderStory(page, "formation-cards--support", view);

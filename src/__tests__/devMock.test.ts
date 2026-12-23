@@ -90,6 +90,23 @@ describe("invokeDevMock project catalog", () => {
     }
   });
 
+  it("consumes an empty owned slot preset on manual selection", async () => {
+    const { id: projectId, slots } = await invokeDevMock<Project>("create_project", { name: "预设" });
+    const change = (change: unknown) => invokeDevMock<Project>("mutate_formation", { projectId, change });
+    const slotId = slots[0].id;
+    const preset = { type: "setEmptyGrandMode", slotId, mode: "grand" };
+    try {
+      await expect(change({ ...preset, slotId: slots[2].id })).rejects.toThrow();
+      expect((await change(preset)).slots[0].emptyGrandMode).toBe("grand");
+      const selected = await change({ type: "setServant", slotId, servantId: 2, servantVariantKey: null });
+      expect(selected.slots[0].ownedGrandMode).toBe(true);
+      expect(selected.slots[0].emptyGrandMode).toBeUndefined();
+      await expect(change(preset)).rejects.toThrow();
+    } finally {
+      await invokeDevMock("delete_project", { id: projectId });
+    }
+  });
+
   it("moves same-name owned and borrowed members with their commands and clears only the deleted member", async () => {
     const { id: projectId, slots } = await invokeDevMock<Project>("create_project", { name: "同名助战" });
     const owned = slots[0].id;
