@@ -20,7 +20,7 @@
 
 | 画面 | 行为与下一步 |
 | --- | --- |
-| `SupportSelect` | 筛选助战，进入队伍确认或在重复战斗时直接加载战斗；无匹配时滚动或刷新 |
+| `SupportSelect` | 筛选助战，选中后等待进入队伍确认或直接加载战斗；无匹配时滚动或刷新 |
 | `TeamConfirm` | 统一检查编队，失败时暂停；点击开始后等待加载 |
 | `OwnedGrandCePopup` | 国服识别到仍打开的「概念礼装选择」后，尝试点击「取消」并等待队伍确认；超时请用户手动恢复 |
 | `TeamChange` / `ServantSelect` | 战前队伍调整与成员选择，完成后返回确认 |
@@ -38,13 +38,10 @@
 ```mermaid
 stateDiagram-v2
     [*] --> PreBattle
-    [*] --> AwaitingRepeatSupport: 成功点击重复战斗
-    AwaitingRepeatSupport --> AwaitingBattleLoad: 成功点击助战
-    AwaitingRepeatSupport --> PreBattle: 返回队伍确认
-    PreBattle --> AwaitingBattleLoad: 开始任务点击成功
+    PreBattle --> AwaitingBattleLoad: 成功点击助战或开始任务
     AwaitingBattleLoad --> AwaitingBattleLoad: Unknown 时按间隔尝试跳过开场动画
-    AwaitingBattleLoad --> AwaitingRepeatSupport: 续战选人后仍在助战页或出现 APRecovery
-    AwaitingBattleLoad --> PreBattle: 开始任务后出现 APRecovery 或续战进入编队
+    AwaitingBattleLoad --> PreBattle: 选助战后仍在助战页或进入编队等战前页面
+    AwaitingBattleLoad --> PreBattle: 出现 APRecovery
     AwaitingBattleLoad --> BattleReady: 进入 Battle
     AwaitingBattleLoad --> AttackScreen: 进入 Attack
     PreBattle --> BattleReady: 中途启动且攻击按钮可用
@@ -63,17 +60,17 @@ stateDiagram-v2
 
 ### 开发模式性能追踪
 
-- 显式设置 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` 后，首次成功点击开始任务或从战斗页面接管时创建 `battle.run`。同一周回的 `support.search` 和 `battle.run` 可通过 `run_id` 与 `quest_index` 对照。
+- 显式设置 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` 后，成功点击助战、开始任务或从战斗页面接管时创建 `battle.run`。同一周回的 `support.search` 和 `battle.run` 可通过 `run_id` 与 `quest_index` 对照。
 - 开始任务补点留在同一加载 span。选卡重试留在同一 `battle.turn`，每次成功提交记录实际卡序。页面检测、Runner 等待和 sidecar 请求分别计时。
 - `battle.recognize_cards` 下的 `battle.sidecar` 记录指令卡识别请求在 Rust 端的往返耗时。按 `await_card_presentation` 和 `include_critical_chance` 对照等待卡面与读取暴击率的请求，按 `owner_candidate_count` 和 `owner_matching_requested` 对照从者匹配的请求。各开关来自 Rust 发出的识别请求，耗时为整次往返。
 - 首次确认进入结算页时结束战斗 trace。取消、失败、超时和离页有各自的结果。加载期间的页面观察由现有加载状态确认，战斗中的临时 `Unknown` 保留在当前阶段。
 
 ### 开始任务
 
-- 每次点击前使用同一张临时 PNG 校验队伍确认页、开始按钮、自有从者、已配置的概念礼装及御主礼装。国服自有冠位礼装弹窗使用独立截图，恢复队伍确认后用新帧复核。空从者槽位整槽跳过，助战沿用原有选择检查。点击成功才进入加载等待。
-- 加载期间不重复执行战前操作。补点需距上次点击至少 3 秒、连续两次识别为队伍确认页，并用新帧重新执行统一编队检查；最多点击 3 次（首次加 2 次补点）。
-- 成功点击开始任务（含补点）或重复战斗中成功点击助战满 1 秒后，仅在画面为 `Unknown` 时尝试点击战斗跳过区，两次跳过至少间隔 1 秒。跳过不影响开始按钮的补点计时或加载超时。识别到 `Battle`、`Attack` 或 `APRecovery` 即结束开场跳过，超时当次不再点击。
-- 续战从成功点击「重复战斗」开始，选中助战前不点击跳过区。选中后若仍在助战页或出现其他已知页面，立即交回对应流程。进入队伍确认时照常检查编队，选择助战不占用开始任务的点击次数。首次选助战和手动从结算返回战前页面仍沿用原流程。
+- 每次点击「开始任务」前使用同一张临时 PNG 校验队伍确认页、开始按钮、自有从者、已配置的概念礼装及御主礼装。国服自有冠位礼装弹窗使用独立截图，恢复队伍确认后用新帧复核。空从者槽位整槽跳过，助战沿用原有选择检查。点击成功才进入加载等待。
+- 点击「开始任务」后，加载期间不重复执行战前操作。补点需距上次点击至少 3 秒、连续两次识别为队伍确认页，并用新帧重新执行统一编队检查；最多点击 3 次（首次加 2 次补点）。
+- 成功点击助战或「开始任务」（含补点）满 1 秒后，仅在画面为 `Unknown` 时尝试点击战斗跳过区，两次跳过至少间隔 1 秒。跳过不影响开始按钮的补点计时或加载超时。识别到 `Battle`、`Attack` 或 `APRecovery` 即结束开场跳过，超时当次不再点击。
+- 每次成功点击助战都开始等待加载，包括从助战页启动、手动返回助战页和自动续战。选中前不点击跳过区。选中后若仍在助战页或出现其他已知页面，立即交回对应流程。进入队伍确认页时照常检查编队，点击「开始任务」后重新计时，选择助战不占用开始任务的点击次数。
 - `Unknown` 或其他页面打断连续确认，不触发补点。加载等待按全局识别超时累计，补点或页面交替不重置计数。
 - 到达 `Battle` 后仍需确认攻击按钮可用；进入 AP 恢复时退出加载等待，恢复后重新校验。
 
