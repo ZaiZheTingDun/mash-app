@@ -17,7 +17,7 @@ it("toggles the session and copies the address, token, and Codex configuration s
   renderWithTheme(<SettingsMcpPage />);
 
   const serviceSwitch = await screen.findByRole("switch", { name: "本地 MCP 服务" });
-  const battleAccess = screen.getByRole("switch", { name: "允许运行项目" });
+  const battleAccess = await screen.findByRole("switch", { name: "允许运行项目" });
   expect(serviceSwitch).not.toBeChecked();
   expect(battleAccess).not.toBeChecked();
   await user.click(battleAccess);
