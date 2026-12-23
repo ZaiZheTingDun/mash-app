@@ -10,12 +10,10 @@ impl Runner {
         if !support_phase!("support.select", self.tap_at("SupportSelect", point)) {
             return false;
         }
-        if self.battle.flow == BattleFlowState::AwaitingRepeatSupport {
-            self.transition_battle_flow(BattleFlowEvent::QuestStartTapped {
-                source: BattleLoadSource::RepeatSupport,
-                at: Instant::now(),
-            });
-        }
+        self.transition_battle_flow(BattleFlowEvent::QuestStartTapped {
+            source: BattleLoadSource::SupportSelect,
+            at: Instant::now(),
+        });
         true
     }
 
