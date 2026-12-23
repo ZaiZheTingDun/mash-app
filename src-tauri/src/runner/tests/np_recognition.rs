@@ -23,6 +23,54 @@ fn np_slot_with_gauge_digits(slot: u32, hundreds_visible: Option<bool>) -> Noble
 }
 
 #[test]
+fn pre_attack_log_shows_percentages_in_slot_order_without_debug_fields() {
+    let frame = [(2, 200), (0, 0), (1, 100)]
+        .into_iter()
+        .map(|(slot, value)| NoblePhantasmMatch {
+            gauge_sequence_value: Some(value.to_string()),
+            gauge_sequence_accepted: Some(true),
+            ..np_slot_with_gauge_digits(slot, Some(value >= 100))
+        })
+        .collect::<Vec<_>>();
+    let samples = vec![frame; 3];
+    let nps = aggregate_np_gauge_digit_samples(&samples);
+
+    assert_eq!(
+        diagnostics::format_np_gauge_log(&nps, &samples),
+        "宝具条识别：NP1=0%  NP2=100%  NP3=200%"
+    );
+}
+
+#[test]
+fn pre_attack_log_uses_latest_accepted_reading_consistent_with_readiness() {
+    let samples = [50, 60, 160]
+        .into_iter()
+        .map(|value| {
+            vec![
+                NoblePhantasmMatch {
+                    gauge_sequence_value: Some(value.to_string()),
+                    gauge_sequence_accepted: Some(true),
+                    ..np_slot_with_gauge_digits(0, Some(value >= 100))
+                },
+                NoblePhantasmMatch {
+                    gauge_sequence_value: Some("120".into()),
+                    gauge_sequence_accepted: Some(false),
+                    ..np_slot_with_gauge_digits(1, Some(true))
+                },
+                np_slot_with_gauge_digits(2, Some(false)),
+            ]
+        })
+        .collect::<Vec<_>>();
+    let nps = aggregate_np_gauge_digit_samples(&samples);
+
+    assert!(nps[1].ready);
+    assert_eq!(
+        diagnostics::format_np_gauge_log(&nps, &samples),
+        "宝具条识别：NP1=60%  NP2=未识别  NP3=未识别"
+    );
+}
+
+#[test]
 fn shadow_battle_model_digit_log_orders_turn_and_all_gauge_positions() {
     let mut third = np_slot(2, false);
     third.gauge_digit_model_labels = Some(vec!["未识别".into(), "9".into(), "0".into()]);
@@ -61,10 +109,8 @@ fn np_recognition_diagnostics_joins_digit_and_sequence_results() {
     }
 
     assert_eq!(
-        diagnostics::format_shadow_battle_model_digits(&nps).as_deref(),
-        Some(
-            "影子模式数字验证：回合=2；宝具1[百=未识别 十=3 个=0]；宝具2[百=未识别 十=3 个=0]；宝具3[百=未识别 十=3 个=0]；CNN-CTC 数字验证：回合=2；宝具1=30(0.945)；宝具2=143(0.886)；宝具3=0(0.580 拒绝)"
-        )
+        diagnostics::format_np_gauge_log(&nps, &[]),
+        "影子模式数字验证：回合=2；宝具1[百=未识别 十=3 个=0]；宝具2[百=未识别 十=3 个=0]；宝具3[百=未识别 十=3 个=0]；CNN-CTC 数字验证：回合=2；宝具1=30(0.945)；宝具2=143(0.886)；宝具3=0(0.580 拒绝)"
     );
 }
 
