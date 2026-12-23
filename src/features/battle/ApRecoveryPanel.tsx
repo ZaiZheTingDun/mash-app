@@ -36,6 +36,7 @@ export function ApRecoveryPanel({ order, items, limits, disabled, onChange }: Pr
   // With no project, keep the same disabled placeholders as the rest of the form.
   const positions = order ?? (Object.keys(OPTIONS) as BattleApRecoveryItem[]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const cancelledDrag = useRef(false);
   function move(from: number, to: number) {
     if (!disabled && from >= 0 && to >= 0 && to < positions.length && from !== to) {
       onChange({ apRecoveryOrder: arrayMove(positions, from, to) });
@@ -52,6 +53,7 @@ export function ApRecoveryPanel({ order, items, limits, disabled, onChange }: Pr
       <DndContext
         sensors={sensors}
         collisionDetection={pointerWithin}
+        onDragCancel={() => { cancelledDrag.current = true; }}
         onDragEnd={({ active, over }) => {
           if (over) {
             move(positions.findIndex(item => item === active.id), positions.findIndex(item => item === over.id));
@@ -63,6 +65,14 @@ export function ApRecoveryPanel({ order, items, limits, disabled, onChange }: Pr
             value={items}
             className="battle-recovery-cards"
             disabled={disabled}
+            onPointerDownCapture={() => { cancelledDrag.current = false; }}
+            onClickCapture={event => {
+              // Escape can end a drag long before mouseup. Block the release
+              // click on the label, but keep keyboard activation and new presses.
+              if (!cancelledDrag.current || event.detail === 0) return;
+              event.preventDefault();
+              event.stopPropagation();
+            }}
             onValueChange={value => onChange({ apRecoveryItems: value as BattleApRecoveryItem[] })}
           >
             {positions.map((item, index) => (

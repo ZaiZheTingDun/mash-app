@@ -156,6 +156,31 @@ async function expectTextFits(labels: Locator, singleLine = true) {
   expect.soft(clipped).toEqual([]);
 }
 
+for (const view of [desktop, narrow]) {
+  test(`ap-recovery delayed release after Escape ${view.width}`, async ({ page }) => {
+    await renderStory(page, "ap-recovery--sortable", view);
+    const quartz = page.getByRole("checkbox", { name: /圣晶石/ });
+    const card = page.locator(".battle-recovery-card").filter({ has: quartz });
+    for (const checked of [true, false]) {
+      await expect(quartz).toBeChecked({ checked });
+      await card.hover();
+      const box = (await card.boundingBox())!;
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 - 15, box.y + box.height / 2, { steps: 5 });
+      await expect(page.locator("[data-dragging]")).toHaveCount(1);
+      await page.keyboard.press("Escape");
+      // Reproduce holding the mouse past the pointer sensor's short click guard.
+      await page.waitForTimeout(250);
+      await page.mouse.up();
+      await expect(quartz).toBeChecked({ checked });
+      await expect(page.locator(".battle-recovery-card").nth(3)).toContainText("圣晶石");
+      if (checked) await card.click();
+      else await quartz.press("Space");
+      await expect(quartz).toBeChecked({ checked: !checked });
+    }
+  });
+}
+
 for (const view of [desktop, { ...large, width: 601 }, narrow, { ...narrow, width: 599, fontScale: 100 as const }]) {
   test(`ap-recovery drag and controls ${view.width}`, async ({ page }) => {
     await renderStory(page, "ap-recovery--sortable", view);
