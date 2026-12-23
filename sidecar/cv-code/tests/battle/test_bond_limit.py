@@ -1,4 +1,4 @@
-"""Bond cap pages read from masked 1920x1080 CN captures."""
+"""Bond cap pages read from 1920x1080 CN captures."""
 
 import cv2
 import pytest
@@ -24,25 +24,33 @@ def read_page(cv_session):
     cv_session.ocr_service.set_server("CN")
     cv_session.catalogs.servant_catalog_cache = CATALOG
 
-    def read(name, servant_id=OBERON):
-        image = cv2.imread(str(CAPTURES / f"{name}.jpg"))
+    def read(name, servant_id=OBERON, *, shift_up=0):
+        path = CAPTURES / name
+        image = cv2.imread(str(path if path.suffix else path.with_suffix(".jpg")))
+        if shift_up:
+            # Move the details panel while keeping the servant title fixed.
+            image[300:-shift_up] = image[300 + shift_up :].copy()
         return bond_limit._read_bond_limit_page(cv_session.catalogs, cv_session.ocr_service, image, servant_id)
 
     return read
 
 
-def test_detail_below_the_cap_has_no_release_button(read_page):
-    page = read_page("cn_detail_growing")
-    assert (page["page"], page["level"], page["cap"]) == ("detail", 12, 13)
+@pytest.mark.parametrize(
+    ("name", "level", "cap"), [("cn_detail_growing", 12, 13), ("cn_detail_growing_10_11.png", 10, 11)]
+)
+def test_detail_below_the_cap_has_no_release_button(read_page, name, level, cap):
+    page = read_page(name)
+    assert (page["page"], page["level"], page["cap"]) == ("detail", level, cap)
     assert page["servantMatched"] and page["button"] is None
 
 
-def test_detail_at_the_cap_offers_the_release_button(read_page):
-    page = read_page("cn_detail_at_cap", LANCER)
+@pytest.mark.parametrize("shift_up", [0, 48])
+def test_detail_at_the_cap_offers_the_release_button(read_page, shift_up):
+    page = read_page("cn_detail_at_cap", LANCER, shift_up=shift_up)
     assert (page["page"], page["level"], page["cap"]) == ("detail", 10, 10)
     assert page["servantMatched"]
     assert page["button"]["x"] == pytest.approx(1709 / 1920, abs=0.02)
-    assert page["button"]["y"] == pytest.approx(952 / 1080, abs=0.02)
+    assert page["button"]["y"] == pytest.approx((952 - shift_up) / 1080, abs=0.02)
 
 
 @pytest.mark.parametrize(
