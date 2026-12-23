@@ -73,6 +73,8 @@ interface ContentGridProps {
   needsProjectFieldRetry?: (projectId: string, field: string) => boolean;
   grandClassDefinitions?: GrandClassDefinition[];
   onUpdateActiveProject: (patch: ProjectPatch) => Promise<void>;
+  /** Only servers whose bond-cap screens are recognized offer the setting. */
+  bondLimitReleaseSupported?: boolean;
   onUpdateOwnedGrandSlot: (
     projectId: string, slotId: string, servantId: number, change: OwnedGrandSlotChange,
   ) => Promise<void>;
@@ -87,6 +89,7 @@ export function ContentGrid({
   needsProjectFieldRetry,
   grandClassDefinitions = [],
   onUpdateActiveProject,
+  bondLimitReleaseSupported = false,
   onUpdateOwnedGrandSlot,
 }: ContentGridProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -476,6 +479,12 @@ export function ContentGrid({
       onCeManage={() => openCeManager({ type: "slot", slotId: slot.id })}
       onCeClear={() => handleCeClear({ type: "slot", slotId: slot.id })}
       onGrandModeToggle={slot.type === "support" ? handleGrandModeToggle : toggleOwnedGrand}
+      bondLimitRelease={bondLimitReleaseSupported && ownedServant && activeProject ? {
+        target: savedSlot?.bondLimitTarget ?? null,
+        onChange: (target) => void save(onFormationChange({
+          type: "setBondLimitTarget", slotId: slot.id, servantId: ownedServant.id, target,
+        })),
+      } : undefined}
       onGrandCeSelect={(index) =>
         openCePicker({ type: "grand", index }, index === 1 ? "single" : "add")
       }

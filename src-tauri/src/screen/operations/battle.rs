@@ -200,6 +200,43 @@ impl SidecarClient {
             .map_err(|error| format!("invalid read_bond_level_up response: {error}"))?)
     }
 
+    /// Read whether each bond result column already sits at its cap.
+    pub fn read_bond_columns(
+        &mut self,
+        columns: &[u32],
+    ) -> Result<Vec<Option<BondColumnState>>, CvError> {
+        let req = request(
+            SidecarCommand::ReadBondColumns,
+            serde_json::json!({ "columns": columns }),
+        )?;
+        let resp = self.send_recv_with_timeout(&req, Duration::from_secs(30))?;
+        if let Some(err) = resp.get("error").and_then(|value| value.as_str()) {
+            return Err(CvError::Other(err.to_string()));
+        }
+        Ok(serde_json::from_value(resp["columns"].clone())
+            .map_err(|error| format!("invalid read_bond_columns response: {error}"))?)
+    }
+
+    /// Read the servant detail or bond cap release page for a servant collection
+    /// number, the id projects store.
+    pub fn read_bond_limit_page(
+        &mut self,
+        image_path: Option<&Path>,
+        servant_id: u32,
+    ) -> Result<BondLimitPage, CvError> {
+        let mut req = request(
+            SidecarCommand::ReadBondLimitPage,
+            serde_json::json!({ "collectionNo": servant_id }),
+        )?;
+        Self::add_image_path(&mut req, image_path);
+        let resp = self.send_recv_with_timeout(&req, Duration::from_secs(30))?;
+        if let Some(err) = resp.get("error").and_then(|value| value.as_str()) {
+            return Err(CvError::Other(err.to_string()));
+        }
+        Ok(serde_json::from_value(resp)
+            .map_err(|error| format!("invalid read_bond_limit_page response: {error}"))?)
+    }
+
     /// Send a `read_battle_scene` request to the sidecar and return the
     /// raw JSON response. Shared by both the lean (`read_battle_scene`)
     /// and diagnostic (`read_battle_scene_debug`) variants so the

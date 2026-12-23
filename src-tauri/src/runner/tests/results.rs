@@ -123,7 +123,7 @@ fn manual_return_honors_the_run_limit_and_stop_request_without_tapping() {
         assert_eq!(*run.state.lock().unwrap(), RunnerState::Finished);
         assert_eq!(run.completed_runs(), 1);
         assert_eq!(
-            run.stop_reason.get().copied(),
+            run.stop_reason.get().cloned(),
             requested.then_some(BattleStopReason::AfterRound)
         );
     }
@@ -166,6 +166,7 @@ fn bond_level_read(level: Option<u32>) -> BondLevelUpReadResult {
         bond_level_after: level,
         servant_name: None,
         servant_name_matched: None,
+        servant_collection_no: None,
         reason: None,
         servant_match_score: None,
         confidence: None,
@@ -176,11 +177,11 @@ fn bond_level_read(level: Option<u32>) -> BondLevelUpReadResult {
 #[test]
 fn bond_result_stop_action_ignores_normal_bond_page() {
     assert_eq!(
-        bond_result_stop_action(true, None, false, false),
+        bond_result_stop_action(true, None, false, false, false),
         BondResultStopAction::Continue
     );
     assert_eq!(
-        bond_result_stop_action(false, None, true, true),
+        bond_result_stop_action(false, None, true, true, false),
         BondResultStopAction::Continue
     );
 }
@@ -188,7 +189,7 @@ fn bond_result_stop_action_ignores_normal_bond_page() {
 #[test]
 fn bond_result_stop_action_stops_on_any_level_up_when_enabled() {
     assert_eq!(
-        bond_result_stop_action(true, None, true, false),
+        bond_result_stop_action(true, None, true, false, false),
         BondResultStopAction::StopOnLevelUp
     );
 }
@@ -200,16 +201,29 @@ fn bond_result_stop_action_stops_on_max_level_threshold() {
     let above = bond_level_read(Some(11));
 
     assert_eq!(
-        bond_result_stop_action(true, Some(&below), false, true),
+        bond_result_stop_action(true, Some(&below), false, true, false),
         BondResultStopAction::Continue
     );
     assert_eq!(
-        bond_result_stop_action(true, Some(&max), false, true),
+        bond_result_stop_action(true, Some(&max), false, true, false),
         BondResultStopAction::StopOnMaxLevel
     );
     assert_eq!(
-        bond_result_stop_action(true, Some(&above), false, true),
+        bond_result_stop_action(true, Some(&above), false, true, false),
         BondResultStopAction::StopOnMaxLevel
+    );
+}
+
+#[test]
+fn bond_result_stop_action_releases_selected_servants_instead_of_stopping_at_max() {
+    let max = bond_level_read(Some(10));
+    assert_eq!(
+        bond_result_stop_action(true, Some(&max), false, true, true),
+        BondResultStopAction::Continue
+    );
+    assert_eq!(
+        bond_result_stop_action(true, Some(&max), true, true, true),
+        BondResultStopAction::StopOnLevelUp
     );
 }
 
@@ -218,11 +232,11 @@ fn bond_result_stop_action_continues_when_max_level_read_fails() {
     let failed = bond_level_read(None);
 
     assert_eq!(
-        bond_result_stop_action(true, Some(&failed), false, true),
+        bond_result_stop_action(true, Some(&failed), false, true, false),
         BondResultStopAction::Continue
     );
     assert_eq!(
-        bond_result_stop_action(true, None, false, true),
+        bond_result_stop_action(true, None, false, true, false),
         BondResultStopAction::Continue
     );
 }

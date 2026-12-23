@@ -16,6 +16,9 @@ pub struct ServantSlotConfig {
     pub member_id: Option<String>,
     pub slot_index: u32,
     pub servant_id: u32,
+    /// Bond cap to raise this servant to with lanterns, if any.
+    #[serde(default)]
+    pub bond_limit_target: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -428,6 +431,7 @@ impl RunConfig {
                         member_id: Some(slot.id.clone()),
                         slot_index: index as u32,
                         servant_id: slot.servant_id?,
+                        bond_limit_target: slot.bond_limit_target,
                     })
                 })
                 .collect(),
@@ -736,12 +740,14 @@ pub enum AttackLogPickKind {
     Card,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum BattleStopReason {
     AfterRound,
     ApUnavailable,
     BondLevel,
     CraftEssenceDrop,
+    /// A selected servant is at its bond cap but cannot be released.
+    BondLimit(String),
 }
 
 /// State and controls shared with a single battle worker.

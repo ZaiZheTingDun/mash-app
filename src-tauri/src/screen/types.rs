@@ -794,6 +794,8 @@ pub struct BondLevelUpReadResult {
     #[serde(default)]
     pub servant_name_matched: Option<String>,
     #[serde(default)]
+    pub servant_collection_no: Option<u32>,
+    #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
     pub servant_match_score: Option<f64>,
@@ -801,6 +803,60 @@ pub struct BondLevelUpReadResult {
     pub confidence: Option<serde_json::Value>,
     #[serde(default)]
     pub diagnostics: Option<serde_json::Value>,
+}
+
+/// Cap state of one servant column on the bond result page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BondColumnState {
+    Max,
+    Gaining,
+}
+
+/// Servant detail or bond cap release page. Unread values stay `None`.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BondLimitPage {
+    pub page: String,
+    pub servant_matched: bool,
+    pub level: Option<u32>,
+    pub cap: Option<u32>,
+    pub next_cap: Option<u32>,
+    pub required: Option<u32>,
+    pub owned: Option<u32>,
+    pub qp_required: Option<u64>,
+    pub qp_owned: Option<u64>,
+    pub button: Option<Point>,
+}
+
+impl BondLimitPage {
+    pub fn is_complete_release(&self) -> bool {
+        self.level.is_some()
+            && self.cap.is_some()
+            && self.next_cap.is_some()
+            && self.required.is_some()
+            && self.owned.is_some()
+            && self.qp_required.is_some()
+            && self.qp_owned.is_some()
+            && self.button.is_some()
+    }
+
+    /// Compare everything but the OCR box, which jitters between frames.
+    pub fn same_contents(&self, other: &Self) -> bool {
+        let contents = |page: &Self| {
+            (
+                (
+                    page.page.clone(),
+                    page.servant_matched,
+                    page.level,
+                    page.cap,
+                ),
+                (page.next_cap, page.required, page.owned),
+                (page.qp_required, page.qp_owned, page.button.is_some()),
+            )
+        };
+        contents(self) == contents(other)
+    }
 }
 
 /// Diagnostic payload accompanying every ``find_supports`` response. Always

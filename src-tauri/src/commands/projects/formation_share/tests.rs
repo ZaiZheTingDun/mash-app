@@ -548,10 +548,14 @@ fn member_preview_preserves_unknown_portraits_and_distinguishes_empty_slots() {
 fn local_owned_ce_tier_is_omitted_from_the_portable_code() {
     let mut entry = fixture();
     entry.project.slots[0].owned_craft_essence_mlb = Some(true);
+    entry.project.slots[0].bond_limit_target = Some(14);
     let code = code_from_entry(&entry).unwrap();
     let value = transport::decode(&code).unwrap();
     assert!(value["project"]["slots"][0]
         .get("ownedCraftEssenceMlb")
+        .is_none());
+    assert!(value["project"]["slots"][0]
+        .get("bondLimitTarget")
         .is_none());
     assert!(decode_entry(&code).unwrap().project.slots[0]
         .owned_craft_essence_mlb

@@ -1,0 +1,212 @@
+"""Readers for raising a servant's bond cap with a lantern (CN client)."""
+
+import re
+from typing import Optional
+
+import numpy as np
+
+from mash_cv.battle.bond import _bond_normalize_text
+from mash_cv.core.catalog import ServantCatalog
+from mash_cv.core.text import _fuzzy_score, _ocr_region
+from mash_cv.ocr.service import OcrService
+
+# Bond result page: one text column per owned party position, support excluded.
+BOND_COLUMN_CENTERS = (0.154, 0.328, 0.502, 0.676, 0.850)
+BOND_COLUMN_WIDTH = 0.17
+BOND_COLUMN_TEXT_Y, BOND_COLUMN_TEXT_HEIGHT = 0.68, 0.10
+
+# The cap pages have a fixed layout. Recognizing each field as a single line is
+# far faster than text detection, which also splits "12 / 13" at its two font
+# sizes.
+SERVANT_TITLE_REGION = {"x": 0.55, "y": 0.0, "w": 0.44, "h": 0.13}
+DETAIL_LEVEL_REGION = {"x": 0.6345, "y": 0.667, "w": 0.104, "h": 0.074}
+DETAIL_BUTTON_REGION = {"x": 0.845, "y": 0.862, "w": 0.09, "h": 0.04}
+RELEASE_TITLE_REGION = {"x": 0.63, "y": 0.005, "w": 0.362, "h": 0.09}
+RELEASE_LEVEL_REGION = {"x": 0.339, "y": 0.333, "w": 0.104, "h": 0.074}
+RELEASE_NEXT_LEVEL_REGION = {"x": 0.695, "y": 0.333, "w": 0.104, "h": 0.074}
+# Starting further left would take the foot of the lantern for a digit.
+RELEASE_REQUIRED_REGION = {"x": 0.386, "y": 0.744, "w": 0.052, "h": 0.042}
+RELEASE_OWNED_REGION = {"x": 0.386, "y": 0.778, "w": 0.052, "h": 0.042}
+RELEASE_QP_REQUIRED_REGION = {"x": 0.565, "y": 0.882, "w": 0.122, "h": 0.042}
+RELEASE_QP_OWNED_REGION = {"x": 0.55, "y": 0.942, "w": 0.137, "h": 0.042}
+RELEASE_BUTTON_REGION = {"x": 0.845, "y": 0.89, "w": 0.09, "h": 0.085}
+CONFIRM_PROMPT_REGION = {"x": 0.33, "y": 0.68, "w": 0.33, "h": 0.056}
+CONFIRM_QP_REGION = {"x": 0.52, "y": 0.425, "w": 0.156, "h": 0.05}
+RESULT_PROMPT_REGION = {"x": 0.385, "y": 0.90, "w": 0.23, "h": 0.065}
+RESULT_LEVEL_REGION = {"x": 0.527, "y": 0.727, "w": 0.104, "h": 0.074}
+CONFIRM_BUTTON_REGION = {"x": 0.605, "y": 0.785, "w": 0.10, "h": 0.065}
+
+MAX_BOND_LEVEL = 15
+LINE_MIN_CONFIDENCE = 0.8
+SERVANT_NAME_THRESHOLD = 0.72
+CLASS_LABELS = {
+    "剑兵": "saber",
+    "弓兵": "archer",
+    "枪兵": "lancer",
+    "骑兵": "rider",
+    "魔术师": "caster",
+    "暗杀者": "assassin",
+    "狂战士": "berserker",
+    "盾兵": "shielder",
+    "裁定者": "ruler",
+    "复仇者": "avenger",
+    "他人格": "alterEgo",
+    "月之癌": "moonCancer",
+    "降临者": "foreigner",
+    "身披角色者": "pretender",
+}
+
+
+def _fragments(ocr_service: OcrService, img: np.ndarray, region: dict) -> list[dict]:
+    result = _ocr_region(ocr_service, img, region)
+    if result.get("error"):
+        raise RuntimeError(result["error"])
+    return result["fragments"]
+
+
+def _joined(fragments: list[dict]) -> str:
+    return "".join(str(fragment["text"]) for fragment in fragments)
+
+
+def _read_lines(ocr_service: OcrService, img: np.ndarray, regions: list[dict]) -> list[str]:
+    """Recognize every region as one line of text; unclear lines come back empty."""
+    ocr = ocr_service.get_ocr()
+    if ocr is None:
+        raise RuntimeError("OCR is not available")
+    height, width = img.shape[:2]
+    lines = []
+    for region in regions:
+        x0, y0 = round(region["x"] * width), round(region["y"] * height)
+        crop = img[y0 : y0 + round(region["h"] * height), x0 : x0 + round(region["w"] * width)]
+        results, _elapsed = ocr.text_recognizer([crop])
+        text, confidence = results[0][:2] if results else ("", 0.0)
+        lines.append(re.sub(r"\s", "", str(text)) if float(confidence) >= LINE_MIN_CONFIDENCE else "")
+    return lines
+
+
+def _button(region: dict) -> dict:
+    return {"x": region["x"] + region["w"] / 2, "y": region["y"] + region["h"] / 2}
+
+
+def _number(text: str) -> Optional[int]:
+    digits = re.sub(r"[,，.]", "", text)
+    return int(digits) if digits.isascii() and digits.isdigit() else None
+
+
+def _level(text: str) -> tuple[Optional[int], Optional[int]]:
+    # The end of the label may reach into the crop.
+    match = re.fullmatch(r"级?(\d{1,2})[/／](\d{1,2})", text)
+    if match and 0 <= int(match[1]) <= int(match[2]) <= MAX_BOND_LEVEL:
+        return int(match[1]), int(match[2])
+    return None, None
+
+
+def _servant_on_page(catalogs: ServantCatalog, title: str, collection_no: int) -> bool:
+    """Whether the detail title belongs to servant ``collection_no``.
+
+    Many variants share a name, so the class label and any longer variant name
+    must agree too.
+    """
+    catalog = catalogs.load_servant_catalog()
+    expected = next((s for s in catalog if s.get("collectionNo") == collection_no), None)
+    if expected is None or not expected.get("nameCN"):
+        return False
+    text = _bond_normalize_text(title)
+    label = next((label for label in CLASS_LABELS if text.endswith(label)), None)
+    if label is not None:
+        if CLASS_LABELS[label] != expected.get("className"):
+            return False
+        text = text[: -len(label)]
+    best_name, best_rank = "", (0.0, 0)
+    for servant in catalog:
+        name = _bond_normalize_text(str(servant.get("nameCN") or ""))
+        if not name or (label is not None and servant.get("className") != CLASS_LABELS[label]):
+            continue
+        rank = (_fuzzy_score(text, name), len(name))
+        if rank > best_rank:
+            best_name, best_rank = name, rank
+    return best_rank[0] >= SERVANT_NAME_THRESHOLD and best_name == _bond_normalize_text(expected["nameCN"])
+
+
+def _read_bond_columns(ocr_service: OcrService, img: np.ndarray, columns: list[int]) -> dict:
+    """Read the requested bond result columns as ``max``, ``gaining`` or None.
+
+    Neighbouring point totals nearly touch, so every column gets its own crop.
+    """
+    states: list[Optional[str]] = []
+    for column in columns:
+        state = None
+        if 0 <= column < len(BOND_COLUMN_CENTERS):
+            region = {
+                "x": BOND_COLUMN_CENTERS[column] - BOND_COLUMN_WIDTH / 2,
+                "y": BOND_COLUMN_TEXT_Y,
+                "w": BOND_COLUMN_WIDTH,
+                "h": BOND_COLUMN_TEXT_HEIGHT,
+            }
+            text = _joined(_fragments(ocr_service, img, region)).upper()
+            if "最大" in text:
+                state = "max"
+            elif "NEXT" in text or "+" in text:
+                state = "gaining"
+        states.append(state)
+    return {"columns": states}
+
+
+def _read_bond_limit_page(
+    catalogs: ServantCatalog, ocr_service: OcrService, img: np.ndarray, collection_no: int
+) -> dict:
+    title, prompt, button = _read_lines(
+        ocr_service, img, [RELEASE_TITLE_REGION, CONFIRM_PROMPT_REGION, DETAIL_BUTTON_REGION]
+    )
+    if "上限开放" in title:
+        # The confirmation covers the page below its title.
+        if "是否进行" in prompt:
+            cost, accept = _read_lines(ocr_service, img, [CONFIRM_QP_REGION, CONFIRM_BUTTON_REGION])
+            return {
+                "page": "confirm",
+                "qpRequired": _number(cost),
+                "button": _button(CONFIRM_BUTTON_REGION) if accept in ("决定", "決定") else None,
+            }
+        current, following, required, owned, qp_required, qp_owned, accept = _read_lines(
+            ocr_service,
+            img,
+            [
+                RELEASE_LEVEL_REGION,
+                RELEASE_NEXT_LEVEL_REGION,
+                RELEASE_REQUIRED_REGION,
+                RELEASE_OWNED_REGION,
+                RELEASE_QP_REQUIRED_REGION,
+                RELEASE_QP_OWNED_REGION,
+                RELEASE_BUTTON_REGION,
+            ],
+        )
+        level, cap = _level(current)
+        return {
+            "page": "release",
+            "level": level,
+            "cap": cap,
+            "nextCap": _level(following)[1],
+            "required": _number(required),
+            "owned": _number(owned),
+            "qpRequired": _number(qp_required),
+            "qpOwned": _number(qp_owned),
+            "button": _button(RELEASE_BUTTON_REGION) if accept in ("开放", "開放") else None,
+        }
+
+    can_release = "上限开放" in button
+    if not can_release and "圣杯转临" not in button:
+        prompt, raised = _read_lines(ocr_service, img, [RESULT_PROMPT_REGION, RESULT_LEVEL_REGION])
+        level, cap = _level(raised)
+        if "点击游戏界面" in prompt and cap is not None:
+            return {"page": "result", "level": level, "cap": cap, "button": _button(RESULT_PROMPT_REGION)}
+        return {"page": "other"}
+    level, cap = _level(_read_lines(ocr_service, img, [DETAIL_LEVEL_REGION])[0])
+    name = _joined(_fragments(ocr_service, img, SERVANT_TITLE_REGION))
+    return {
+        "page": "detail",
+        "servantName": name,
+        "servantMatched": _servant_on_page(catalogs, name, collection_no),
+        "level": level,
+        "cap": cap,
+        "button": _button(DETAIL_BUTTON_REGION) if can_release else None,
+    }

@@ -218,6 +218,23 @@ impl Runner {
                 }
             }
 
+            if self.handle_quest_return(screen)? {
+                if matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. }) {
+                    return Ok(());
+                }
+                if matches!(*self.run.state.lock().unwrap(), RunnerState::Finished) {
+                    self.emit("", "自动化已完成");
+                    return Ok(());
+                }
+                unknown_count = 0;
+                battle_step!(
+                    self,
+                    "battle.poll_wait",
+                    support_trace.wait_for_poll(POLL_INTERVAL)
+                );
+                continue;
+            }
+
             match screen {
                 Screen::RankUpQuest => {
                     unknown_count = 0;

@@ -52,7 +52,9 @@ impl Runner {
             return Ok(());
         }
 
-        self.start_quest()?;
+        if self.release_due_bond_limits()? {
+            self.start_quest()?;
+        }
         Ok(())
     }
 

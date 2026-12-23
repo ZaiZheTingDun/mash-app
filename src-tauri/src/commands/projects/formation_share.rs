@@ -198,6 +198,7 @@ fn code_from_entry(entry: &ConfigExportEntry) -> Result<String, String> {
         if let Some(fields) = slot.as_object_mut() {
             fields.remove("ownedCraftEssenceMlb");
             fields.remove("ownedGrandCraftEssenceMlb");
+            fields.remove("bondLimitTarget");
         }
     }
     let code = transport::encode(&value)?;

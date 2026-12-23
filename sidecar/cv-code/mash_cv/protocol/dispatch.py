@@ -40,6 +40,8 @@ HANDLERS = {
     "find_supports": support.find_supports,
     "ocr_region": detection.ocr_region,
     "read_bond_level_up": battle.read_bond_level_up,
+    "read_bond_columns": battle.read_bond_columns,
+    "read_bond_limit_page": battle.read_bond_limit_page,
     "read_level_digits": enhancement.read_level_digits,
     "verify_team_slots": battle.verify_team_slots,
     "recognize_owned_grand_ce": battle.recognize_owned_grand_ce,

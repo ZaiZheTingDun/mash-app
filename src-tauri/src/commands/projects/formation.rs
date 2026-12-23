@@ -33,6 +33,12 @@ pub(crate) enum FormationChange {
         slot_id: String,
         required: bool,
     },
+    /// Carries the servant the user saw, because this setting spends items.
+    SetBondLimitTarget {
+        slot_id: String,
+        servant_id: u32,
+        target: Option<u32>,
+    },
     // The existing delete command keeps its response shape.
     #[serde(skip)]
     ClearServant {
@@ -136,6 +142,20 @@ fn apply_change(
         }
         FormationChange::SetMlbRequired { slot_id, required } => {
             slot_mut(&mut next, &slot_id)?.craft_essence_mlb_required = required;
+        }
+        FormationChange::SetBondLimitTarget {
+            slot_id,
+            servant_id,
+            target,
+        } => {
+            let slot = slot_mut(&mut next, &slot_id)?;
+            if slot.kind != "servant" || slot.servant_id != Some(servant_id) {
+                return Err("从者已更换，请重新设置梦火".into());
+            }
+            if target.is_some_and(|target| !BOND_LIMIT_TARGETS.contains(&target)) {
+                return Err("梦火目标等级必须在 11 到 15 之间".into());
+            }
+            slot.bond_limit_target = target;
         }
     }
     Ok(update_preserving_slot_equipment(previous, next))

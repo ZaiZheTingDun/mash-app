@@ -138,6 +138,7 @@ pub(crate) fn bond_result_stop_action(
     read: Option<&BondLevelUpReadResult>,
     stop_on_bond_level_up: bool,
     stop_on_bond_max_level: bool,
+    releases_bond_limit: bool,
 ) -> BondResultStopAction {
     if !is_level_up_overlay {
         return BondResultStopAction::Continue;
@@ -146,6 +147,7 @@ pub(crate) fn bond_result_stop_action(
         return BondResultStopAction::StopOnLevelUp;
     }
     if stop_on_bond_max_level
+        && !releases_bond_limit
         && read
             .and_then(|result| result.bond_level_after)
             .is_some_and(|level| level >= 10)
@@ -314,11 +316,15 @@ impl Runner {
                     None
                 }
             };
+            let releases_bond_limit = read
+                .as_ref()
+                .is_some_and(|read| self.bond_limit.observe_level_up(read));
             match bond_result_stop_action(
                 is_level_up_overlay,
                 read.as_ref(),
                 self.config.stop_on_bond_level_up,
                 self.config.stop_on_bond_max_level,
+                releases_bond_limit,
             ) {
                 BondResultStopAction::StopOnLevelUp => {
                     let level = read
@@ -361,6 +367,7 @@ impl Runner {
                 self.settlement.bond_handled = true;
                 self.emit("BattleResultBond", "羁绊点数结算，前往下一画面");
             }
+            self.read_bond_result_caps()?;
         }
 
         self.tap_until_screen_label_changes(
@@ -569,7 +576,14 @@ impl Runner {
     pub(super) fn advance_regular_quest(&mut self, screen: Screen) -> bool {
         let run = self.run.clone();
         let next = run.next_battle_after_settlement(screen, self.config.repeat_mission, |repeat| {
-            if repeat {
+            if repeat && self.bond_limit.release_pending() {
+                self.emit(
+                    "BattleResultContinue",
+                    "从者羁绊已达上限，返回关卡列表后喂梦火",
+                );
+                self.bond_limit.begin_quest_return();
+                self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_STOP)
+            } else if repeat {
                 self.emit("BattleResultContinue", "继续重复任务");
                 self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_REPEAT)
             } else {

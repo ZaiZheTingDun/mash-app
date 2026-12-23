@@ -11,6 +11,7 @@ import {
   GrandCraftEssenceOverlay,
 } from "./ContentGridOverlays";
 
+import { BondLimitTargetMenu, type BondLimitTargetMenuProps } from "./BondLimitTargetMenu";
 import { FormationLevels } from "./FormationLevels";
 import type { CraftEssence } from "../../types/craftEssence";
 import type {
@@ -54,6 +55,7 @@ interface SortableSlotProps {
   onCeManage: () => void;
   onCeClear: () => void;
   onGrandModeToggle?: () => void;
+  bondLimitRelease?: BondLimitTargetMenuProps;
   onGrandCeSelect: (index: number) => void;
   onGrandCeAdd: (index: number) => void;
   onGrandCeManage: (index: number) => void;
@@ -101,6 +103,7 @@ export function SortableSlot({
   onCeManage,
   onCeClear,
   onGrandModeToggle,
+  bondLimitRelease,
   onGrandCeSelect,
   onGrandCeAdd,
   onGrandCeManage,
@@ -201,7 +204,7 @@ export function SortableSlot({
                   冠位
                 </button>
               )}
-
+              {bondLimitRelease && <BondLimitTargetMenu {...bondLimitRelease} />}
             </div>
             </div>
           </ContextMenu.Trigger>

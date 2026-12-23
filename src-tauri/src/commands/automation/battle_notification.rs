@@ -34,6 +34,9 @@ fn finished_body(reason: Option<BattleStopReason>, progress: &BattleRunProgressE
         // These conditions fire before the final results screen counts the current round.
         Some(BattleStopReason::BondLevel) => "羁绊等级提升，战斗已自动停止".into(),
         Some(BattleStopReason::CraftEssenceDrop) => "五星礼装掉落达到目标，战斗已自动停止".into(),
+        Some(BattleStopReason::BondLimit(message)) => {
+            format!("{message}，已完成 {count} 轮")
+        }
         None if progress.max_runs.is_some_and(|max| completed < max) => {
             format!("战斗已结束，已完成 {count} 轮")
         }
@@ -73,7 +76,7 @@ impl<N: Fn(String) -> tauri_plugin_notification::Result<()>> Drop for BattleFini
         }
         let body = match state {
             RunnerState::Finished => finished_body(
-                self.run.stop_reason.get().copied(),
+                self.run.stop_reason.get().cloned(),
                 &self.run.progress.lock().unwrap(),
             ),
             RunnerState::Error { message } => failure_body(&message),
