@@ -56,6 +56,3 @@ sidecar/cv-code/training/digit_classifier/runs/
 
 # Mise
 .mise.toml
-
-# Codex
-.codex/environments/

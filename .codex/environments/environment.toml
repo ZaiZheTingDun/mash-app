@@ -1,0 +1,11 @@
+version = 1
+name = "mash-app"
+
+[setup]
+script = '''
+if git fetch origin main; then
+  git merge --ff-only origin/main || echo "无法快进到 origin/main，已保留工作树，请检查分支和本地修改。" >&2
+else
+  echo "获取 origin/main 失败，工作树保留当前版本。" >&2
+fi
+'''
