@@ -51,6 +51,12 @@ fn automatic_stops_do_not_claim_the_battle_goal_was_completed() {
         ),
         (
             Some(20),
+            3,
+            BattleStopReason::ServantInventoryFull,
+            "从者数已超上限，战斗已自动停止，已完成 3/20 轮。请至少留出 1 个从者空位。",
+        ),
+        (
+            Some(20),
             0,
             BattleStopReason::BondLevel,
             "羁绊等级提升，战斗已自动停止",

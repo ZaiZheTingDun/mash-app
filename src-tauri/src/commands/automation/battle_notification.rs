@@ -31,6 +31,9 @@ fn finished_body(reason: Option<BattleStopReason>, progress: &BattleRunProgressE
         Some(BattleStopReason::ApUnavailable) => {
             format!("行动力不足，战斗已结束，已完成 {count} 轮")
         }
+        Some(BattleStopReason::ServantInventoryFull) => {
+            format!("从者数已超上限，战斗已自动停止，已完成 {count} 轮。请至少留出 1 个从者空位。")
+        }
         // These conditions fire before the final results screen counts the current round.
         Some(BattleStopReason::BondLevel) => "羁绊等级提升，战斗已自动停止".into(),
         Some(BattleStopReason::CraftEssenceDrop) => "五星礼装掉落达到目标，战斗已自动停止".into(),

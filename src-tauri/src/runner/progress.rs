@@ -162,6 +162,7 @@ mod tests {
         assert_eq!(settlement.observe(repeat, &config, &run), None);
         assert!(settlement.continue_handled);
         for screen in [
+            Screen::ServantInventoryFull,
             Screen::Unknown,
             repeat,
             Screen::BattleResultLoot,

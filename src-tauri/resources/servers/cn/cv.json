@@ -830,6 +830,20 @@
         }
       }
     },
+    "ServantInventoryFull": {
+      "detect": {
+        "template": "battle-result/text_servant_inventory_full",
+        "templateReferenceWidth": 1920,
+        "region": { "x": 0.375, "y": 0.18, "w": 0.25, "h": 0.11 },
+        "threshold": 0.85,
+        "priority": 20
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    },
     "APRecovery": {
       "detect": {
         "priority": 20,

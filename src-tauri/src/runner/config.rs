@@ -744,6 +744,7 @@ pub enum AttackLogPickKind {
 pub(crate) enum BattleStopReason {
     AfterRound,
     ApUnavailable,
+    ServantInventoryFull,
     BondLevel,
     CraftEssenceDrop,
     /// A selected servant is at its bond cap but cannot be released.

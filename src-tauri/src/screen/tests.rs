@@ -61,6 +61,20 @@ fn template_initialization_requires_explicit_success_and_preserves_error_details
 }
 
 #[test]
+fn battle_detection_requests_and_parses_the_servant_inventory_dialog() {
+    let mut client = SidecarClient::scripted([serde_json::json!({
+        "screen": "ServantInventoryFull", "score": 0.96
+    })]);
+    client.use_battle_detection();
+    assert_eq!(client.detect(None).unwrap(), Screen::ServantInventoryFull);
+    assert!(client.scripted_requests()[0]["screenNames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|name| name == "ServantInventoryFull"));
+}
+
+#[test]
 fn detection_errors_are_not_unknown_screen_observations() {
     let response = serde_json::json!({
         "screen": "Unknown", "score": 0.0,

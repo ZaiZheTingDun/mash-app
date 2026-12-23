@@ -29,6 +29,7 @@
 | `BattleResultBond` / `BattleResultExp` / `BattleResultLoot` | 依次关闭结算及升级提示 |
 | `BattleResultFriendRequest` | 按设置申请或跳过；国服好友上限提示关闭后跳过本次申请 |
 | `BattleResultContinue` | 重复关卡时返回助战选择，并重置战斗上下文；有待喂梦火的从者时改为关闭结算，见[自动喂梦火](#自动喂梦火) |
+| `ServantInventoryFull` | 国服「从者数已超上限」标题优先于背景续战页。保留弹窗，停止自动化并发送含已完成轮数的系统通知，不重复计数。手动留出至少 1 个从者空位后可重新启动 |
 | `APRecovery` | 按配置恢复 AP，再交回页面路由 |
 
 `TeamConfirm` / `TeamChange` 共用队伍栏标记 `party_marker`，分别要求右下角的 `mission_start`、`confirm` 同时命中。检测和点击使用合并后的各服按钮配置。国服「概念礼装选择」标题优先于背景的队伍页面，停止后重启也进入弹窗恢复流程。助战页使用独立页面锚点。`BattleAction` 仅指攻击按钮已可用的处理阶段，不是独立画面。

@@ -55,6 +55,33 @@ def test_battle_without_ap_recovery_dialog_still_routes_to_battle(cv_session):
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "Battle"
 
 
+@pytest.mark.parametrize(
+    "size", [(2560, 1440), (1920, 1080), (1600, 896), (1280, 720), (854, 480), (768, 432)]
+)
+def test_servant_inventory_full_dialog_is_detected(cv_session, size):
+    _load_screen_assets(cv_session)
+    image = cv2.imread(str(SCREENSHOTS / "battle_result/cn_servant_inventory_full.png"))
+    image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image)
+    assert result["screen"] == "ServantInventoryFull"
+
+
+def test_servant_inventory_full_takes_priority_over_a_visible_repeat_button(cv_session):
+    _load_screen_assets(cv_session)
+    image = cv2.imread(str(SCREENSHOTS / "battle_result/cn_servant_inventory_full.png"))
+    image = cv2.resize(image, (2560, 1440))
+    # Give the background a perfect match, even stronger than the scaled dialog title.
+    button = cv2.imread(str(SERVERS / "cn/templates/battle-result/text_battle_result_continue.png"))
+    h, w = button.shape[:2]
+    image[1130:1130 + h, 1520:1520 + w] = button
+    result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image)
+    assert result["screen"] == "ServantInventoryFull"
+
+    image[265:380, 1000:1530] = 0
+    result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image)
+    assert result["screen"] == "BattleResultContinue"
+
+
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080), (1280, 720)))
 def test_friend_limit_dialog_is_detected_over_the_friend_request_page(cv_session, size):
     _load_screen_assets(cv_session)
