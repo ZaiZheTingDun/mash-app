@@ -170,3 +170,34 @@ def test_recorded_backline_servants_and_ces_stay_in_their_own_slots(tmp_path, si
     wrong = verify_team_slots(img, targets)
     assert len(wrong["issues"]) == 3
     assert all(issue["kind"] == "servant" for issue in wrong["issues"])
+
+
+TEAM_TEMPLATES = DATA_DIR / "templates" / "team-confirm"
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1600, 896), (1920, 1080), (2560, 1440)])
+def test_costume_lock_badge_does_not_hide_the_expected_servant(size):
+    """The quest fixes Mash's costume and covers part of her portrait."""
+    img = cv2.imread(str(SCREENSHOTS / "team/cn_confirm_costume_locked.jpg"))
+    img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+    path = TEAM_TEMPLATES / "narrow_servant_1_800190.png"
+    result = verify_team_slots(img, [target(2, path, extra_paths=[TEAM_TEMPLATES / "narrow_servant_444_1.png"])])
+    assert result["issues"] == []
+    check = result["checks"][0]
+    # The plain comparison alone rejects this card.
+    assert check["score"] < check["threshold"]
+    assert check["scoreWithoutCostumeBadge"] > .92
+    assert check["bestTemplate"] == path.name
+    wrong = verify_team_slots(img, [target(slot, path) for slot in (0, 1, 3, 4, 5)])
+    assert len(wrong["issues"]) == 5
+
+
+def test_second_look_still_rejects_look_alikes_and_blank_cards():
+    # Without the corner this portrait scores above the plain 0.80 threshold.
+    img = cv2.imread(str(SCREENSHOTS / "team/cn_confirm_olga.png"))
+    path = TEAM_TEMPLATES / "narrow_servant_415_1.png"
+    result = verify_team_slots(img, [target(0, path)])
+    assert len(result["issues"]) == 1
+    assert result["checks"][0]["scoreWithoutCostumeBadge"] > .80
+    for value in (0, 128, 255):
+        assert len(verify_team_slots(np.full_like(img, value), [target(0, path)])["issues"]) == 1

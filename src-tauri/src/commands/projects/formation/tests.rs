@@ -427,3 +427,56 @@ fn reordered_legacy_project_round_trips_through_a_zip_in_another_account() {
     entry.project.id = "team".into();
     assert_eq!(json!(entry), json!(package.configs[0]));
 }
+
+#[test]
+fn bond_limit_target_follows_the_owned_member_and_resets_on_replacement() {
+    let dir = fixture();
+    let root = dir.path();
+    assert!(reload(root).slots.iter().all(|s| s.bond_limit_target.is_none()));
+    let set = |servant: u32| json!({"type":"setBondLimitTarget","slotId":"slot-0","servantId":servant,"target":14});
+    assert_eq!(save(root, set(444)).slots[0].bond_limit_target, Some(14));
+    // Unrelated edits and moves keep the choice on the same member.
+    save(
+        root,
+        json!({"type":"setCraftEssences","slotId":"slot-0","craftEssenceIds":[]}),
+    );
+    let moved = save(
+        root,
+        json!({"type":"reorder","slotIds":["slot-3","slot-1","slot-2","slot-0","slot-4","slot-5"]}),
+    );
+    assert_eq!(moved.slots[3].bond_limit_target, Some(14));
+    assert_eq!(moved.slots[0].bond_limit_target, None);
+
+    // A stale request, the support and levels no lantern opens are rejected.
+    for (slot, servant, target) in [
+        ("slot-0", 555, 14),
+        ("slot-2", 444, 14),
+        ("slot-0", 444, 10),
+        ("slot-0", 444, 16),
+    ] {
+        let change = FormationChange::SetBondLimitTarget {
+            slot_id: slot.into(),
+            servant_id: servant,
+            target: Some(target),
+        };
+        assert!(mutate_formation_at(root, "team", change, |_| Ok(()), publish).is_err());
+    }
+    let replaced = save(
+        root,
+        json!({"type":"setServant","slotId":"slot-0","servantId":555,"servantVariantKey":"555"}),
+    );
+    assert_eq!(replaced.slots[3].bond_limit_target, None);
+
+    save(root, set(555));
+    let off = json!({"type":"setBondLimitTarget","slotId":"slot-0","servantId":555,"target":null});
+    assert_eq!(save(root, off).slots[3].bond_limit_target, None);
+
+    save(root, set(555));
+    let mut project = reload(root);
+    clear_project_slot_servant(&mut project, "slot-0").unwrap();
+    assert_eq!(project.slots[3].bond_limit_target, None);
+
+    project.slots[3].servant_id = Some(555);
+    project.slots[3].bond_limit_target = Some(99);
+    assert_eq!(normalize_project(project).slots[3].bond_limit_target, None);
+}

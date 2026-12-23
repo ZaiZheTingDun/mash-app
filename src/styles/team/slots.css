@@ -326,6 +326,11 @@
   color: var(--amber-contrast);
 }
 
+.support-grand-toggle.bond-limit-toggle {
+  right: 8px;
+  left: auto;
+}
+
 /* The summary is a five-column grid. Score thresholds and servant level
  * share one compact row, followed by the existing owned-skill/NP row and
  * append-skill row. */

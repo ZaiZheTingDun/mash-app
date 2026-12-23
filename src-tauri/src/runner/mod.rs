@@ -7,6 +7,7 @@ mod ap_recovery;
 mod attack;
 #[cfg(dev)]
 mod battle_trace;
+mod bond_limit;
 mod config;
 mod coords;
 mod diagnostics;
@@ -29,6 +30,7 @@ pub(crate) use actions::*;
 #[cfg(test)]
 pub(crate) use ap_recovery::*;
 pub(crate) use attack::*;
+use bond_limit::BondLimitRuntime;
 use config::GrandServantRuntimeConfig;
 pub use config::*;
 pub(crate) use coords::*;
@@ -210,6 +212,7 @@ pub struct Runner {
     last_attack_plan: Option<AttackRetryPlan>,
     statistics: RunStatistics,
     settlement: Settlement,
+    bond_limit: BondLimitRuntime,
     /// Pluggable touch-injection backend (see `touch::TouchBackend`).
     /// Bound to the same device as the recognition stream.
     /// The runner just calls `tap` / `swipe` /
@@ -246,6 +249,7 @@ impl Runner {
         } = plan;
         let rank_up_quest = config.rank_up_quest.clone().map(RankUpQuestRuntime::new);
         let interlude = config.interlude.map(InterludeRuntime::new);
+        let bond_limit = BondLimitRuntime::new(&config, server);
         Self {
             device,
             touch,
@@ -278,6 +282,7 @@ impl Runner {
             last_attack_plan: None,
             statistics: RunStatistics::new(run_recorder),
             settlement: Settlement::default(),
+            bond_limit,
         }
     }
 }

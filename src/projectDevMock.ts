@@ -70,6 +70,11 @@ function applySlotEdit(project: Project, change: SlotEdit) {
     slot.craftEssenceMlbRequired = change.required;
     return;
   }
+  if (change.type === "setBondLimitTarget") {
+    if (slot.type !== "servant" || slot.servantId !== change.servantId) throw new Error("从者已更换，请重新设置梦火");
+    slot.bondLimitTarget = change.target;
+    return;
+  }
   if (change.type === "setCraftEssences") {
     setEquipment(slot, change.craftEssenceIds);
     return;
@@ -102,6 +107,7 @@ function applySlotEdit(project: Project, change: SlotEdit) {
         throw DUPLICATE_OWNED_SERVANT;
       }
       slot.ownedGrandMode = false;
+      slot.bondLimitTarget = null;
       slot.ownedGrandBondCraftEssenceId = slot.ownedGrandCraftEssenceId = null;
       slot.ownedGrandCraftEssenceMlb = null;
     }

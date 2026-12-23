@@ -1,4 +1,5 @@
 from mash_cv.battle.bond import _read_bond_level_up
+from mash_cv.battle.bond_limit import _read_bond_columns, _read_bond_limit_page
 from mash_cv.battle.cards import DEFAULT_COMMAND_CARD_SLOTS, _find_command_cards
 from mash_cv.battle.noble_phantasms import DEFAULT_NP_CARD_SLOTS, _find_noble_phantasms
 from mash_cv.battle.presentation import _load_command_card_frame
@@ -82,6 +83,20 @@ def read_bond_level_up(session: CvSession, cmd: dict) -> dict:
         img,
         bool(cmd.get("debug", False)),
     )
+
+
+def read_bond_columns(session: CvSession, cmd: dict) -> dict:
+    img, err = session.frames.load_frame(cmd)
+    if img is None:
+        return {"columns": [], "error": err}
+    return _read_bond_columns(session.ocr_service, img, [int(c) for c in cmd.get("columns", [])])
+
+
+def read_bond_limit_page(session: CvSession, cmd: dict) -> dict:
+    img, err = session.frames.load_frame(cmd)
+    if img is None:
+        return {"page": "other", "error": err}
+    return _read_bond_limit_page(session.catalogs, session.ocr_service, img, int(cmd.get("collectionNo", 0)))
 
 
 def verify_team_slots(session: CvSession, cmd: dict) -> dict:

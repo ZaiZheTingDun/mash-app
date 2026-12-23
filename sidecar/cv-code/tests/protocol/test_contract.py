@@ -31,6 +31,8 @@ NO_FRAME = {
     "find_supports": {"supports": []},
     "ocr_region": {"fragments": [], "fullText": ""},
     "read_bond_level_up": {"ok": False, "reason": "frame_unavailable"},
+    "read_bond_columns": {"columns": []},
+    "read_bond_limit_page": {"page": "other"},
     "read_level_digits": {"found": False, "current": None, "max": None},
     "verify_team_slots": {},
     "recognize_owned_grand_ce": {},

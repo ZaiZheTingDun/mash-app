@@ -1065,6 +1065,41 @@ describe("ContentGrid", () => {
     expect(owned.getByLabelText("羁绊礼装：Black Grail")).toBeInTheDocument();
   });
 
+  it("offers a lantern goal only for owned servants on supported servers", async () => {
+    const user = userEvent.setup();
+    const onFormationChange = vi.fn().mockResolvedValue(undefined);
+    const slots = buildSlots();
+    slots[0] = { ...slots[0], servant: MASH };
+    const grid = (supported: boolean, target: number | null) => <ContentGrid
+      servants={SERVANTS} craftEssences={CES} slots={slots}
+      onFormationChange={onFormationChange} onUpdateActiveProject={vi.fn()}
+      bondLimitReleaseSupported={supported}
+      activeProject={{ ...PROJECT, supportServantId: MASH.id, slots: PROJECT.slots.map((slot, index) =>
+        index === 0 ? { ...slot, servantId: MASH.id, bondLimitTarget: target } : slot) }}
+    />;
+    const { rerender } = renderWithTheme(grid(false, 14));
+    expect(screen.queryByRole("button", { name: /自动喂梦火/ })).not.toBeInTheDocument();
+    rerender(grid(true, null));
+    // The borrowed copy of the same servant never gets the menu.
+    expect(screen.getAllByRole("button", { name: /自动喂梦火/ })).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "自动喂梦火：关闭" }));
+    expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(
+      ["关闭", "11 级", "12 级", "13 级", "14 级", "15 级"]);
+    await user.click(screen.getByRole("menuitemradio", { name: "14 级" }));
+    expect(onFormationChange).toHaveBeenLastCalledWith({
+      type: "setBondLimitTarget", slotId: "slot-0", servantId: MASH.id, target: 14,
+    });
+    rerender(grid(true, 14));
+    await user.click(screen.getByRole("button", { name: "自动喂梦火：到 14 级" }));
+    expect(screen.getByRole("menuitemradio", { name: "14 级" })).toBeChecked();
+    await user.click(screen.getByRole("menuitemradio", { name: "关闭" }));
+    expect(onFormationChange).toHaveBeenLastCalledWith({
+      type: "setBondLimitTarget", slotId: "slot-0", servantId: MASH.id, target: null,
+    });
+    // Choosing a level must not reach the card and open the servant picker.
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("selects and clears owned Grand CEs independently without support filters or alternatives", async () => {
     const user = userEvent.setup();
     const onUpdateOwnedGrandSlot = vi.fn().mockResolvedValue(undefined);
