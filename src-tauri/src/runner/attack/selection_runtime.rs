@@ -73,13 +73,17 @@ impl Runner {
             } else {
                 aggregate_np_gauge_samples(&samples)
             };
-            self.emit_np_recognition_diagnostics(screen, &nps);
             let read_complete = if use_digit_readiness {
                 np_gauge_digit_read_complete(&nps)
             } else {
                 np_gauge_read_complete(&nps)
             };
             if read_complete {
+                if use_digit_readiness {
+                    self.emit(screen, &diagnostics::format_np_gauge_log(&nps, &samples));
+                } else {
+                    self.emit_np_recognition_diagnostics(screen, &nps);
+                }
                 return Ok(Some(nps));
             }
             if self.is_cancelled() {

@@ -2,6 +2,36 @@
 
 use super::*;
 
+pub(crate) fn format_np_gauge_log(
+    nps: &[NoblePhantasmMatch],
+    samples: &[Vec<NoblePhantasmMatch>],
+) -> String {
+    if let Some(details) = format_shadow_battle_model_digits(nps) {
+        return details;
+    }
+
+    let gauges = nps
+        .iter()
+        .map(|np| {
+            // The aggregate's middle frame can disagree with the readiness vote.
+            // Use the latest accepted percentage on the winning side instead.
+            let value = samples
+                .iter()
+                .rev()
+                .flatten()
+                .find(|sample| {
+                    sample.slot == np.slot
+                        && sample.gauge_sequence_accepted == Some(true)
+                        && sample.gauge_hundreds_visible == Some(np.ready)
+                })
+                .and_then(|sample| sample.gauge_sequence_value.as_deref())
+                .map_or_else(|| "未识别".into(), |value| format!("{value}%"));
+            format!("NP{}={value}", np.slot + 1)
+        })
+        .collect::<Vec<_>>();
+    format!("宝具条识别：{}", gauges.join("  "))
+}
+
 pub(crate) fn format_shadow_battle_model_digits(nps: &[NoblePhantasmMatch]) -> Option<String> {
     let mut slots: Vec<&NoblePhantasmMatch> = nps.iter().collect();
     slots.sort_by_key(|np| np.slot);
