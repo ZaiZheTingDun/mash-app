@@ -267,10 +267,41 @@ fn entry_animation_skip_stops_on_ap_recovery_and_attack_screen() {
 }
 
 #[test]
-fn entry_animation_skip_requires_arming_after_a_start_tap() {
+fn entry_animation_skip_covers_repeated_quests_without_team_confirmation() {
     let at = Instant::now();
     let mut battle = BattleState::new();
     battle.arm_entry_animation_skip(at);
+    for (millis, screen, due) in [
+        (500, Screen::Unknown, false),
+        (1000, Screen::Unknown, true),
+        (2000, Screen::Unknown, true),
+        (3000, Screen::Battle, true),
+    ] {
+        assert_eq!(
+            entry_skip_due(&mut battle, screen, at + Duration::from_millis(millis)),
+            due,
+            "at {millis} ms on {screen:?}"
+        );
+    }
+    assert_eq!(battle.flow, BattleFlowState::PreBattle);
+    battle.transition(BattleFlowEvent::BattleActionable);
+    assert!(!battle.animation_skip_due(Screen::Unknown, false, at + Duration::from_secs(5)));
+}
+
+#[test]
+fn entry_animation_skip_after_support_selection_yields_to_team_confirmation() {
+    let at = Instant::now();
+    let mut battle = BattleState::new();
+    battle.arm_entry_animation_skip(at);
+    assert!(!battle.animation_skip_due(Screen::TeamConfirm, false, at + Duration::from_secs(2)));
+    // A transient frame while the party is being checked must not be tapped.
+    assert!(!battle.animation_skip_due(Screen::Unknown, false, at + Duration::from_secs(4)));
+}
+
+#[test]
+fn entry_animation_skip_requires_arming() {
+    let at = Instant::now();
+    let mut battle = BattleState::new();
     assert!(!entry_skip_due(
         &mut battle,
         Screen::Unknown,
@@ -287,6 +318,11 @@ fn entry_animation_skip_requires_arming_after_a_start_tap() {
         Screen::Unknown,
         at + Duration::from_secs(3)
     ));
+
+    // A running battle must not be armed by a stray support observation.
+    battle.transition(BattleFlowEvent::BattleActionable);
+    battle.arm_entry_animation_skip(at);
+    assert!(!battle.animation_skip_due(Screen::Unknown, false, at + Duration::from_secs(5)));
 }
 
 #[test]

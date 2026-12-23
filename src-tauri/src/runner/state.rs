@@ -172,9 +172,14 @@ impl BattleState {
         }
     }
 
-    /// Start skipping entry animations after a successful quest-start tap.
+    /// Start skipping entry animations after tapping start or picking a support.
+    /// Repeated quests load directly from support selection. If team
+    /// confirmation appears instead, it disarms the skip until the start tap.
     pub(crate) fn arm_entry_animation_skip(&mut self, at: Instant) {
-        if matches!(self.flow, BattleFlowState::AwaitingBattleLoad { .. }) {
+        if matches!(
+            self.flow,
+            BattleFlowState::PreBattle | BattleFlowState::AwaitingBattleLoad { .. }
+        ) {
             self.animation_skip_at = Some(at);
         }
     }

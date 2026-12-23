@@ -260,6 +260,9 @@ impl Runner {
                         continue;
                     }
                     support_trace.in_scope(|| self.handle_support_select())?;
+                    if self.search.selected {
+                        self.arm_entry_animation_skip();
+                    }
                 }
                 Screen::ServantSelect => {
                     unknown_count = 0;
@@ -434,6 +437,13 @@ impl Runner {
         self.battle_trace
             .on_transition(transition, self.run.completed_runs().saturating_add(1));
         transition
+    }
+
+    pub(super) fn arm_entry_animation_skip(&mut self) {
+        // Interludes can open with a story page that has its own skip flow.
+        if self.interlude.is_none() {
+            self.battle.arm_entry_animation_skip(Instant::now());
+        }
     }
 
     fn skip_animation_if_due(&mut self, screen: Screen, actionable: bool) -> bool {

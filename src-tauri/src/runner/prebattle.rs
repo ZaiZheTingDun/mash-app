@@ -140,15 +140,11 @@ impl Runner {
             if !self.tap_at("TeamConfirm", Point::new(0.90, 0.93)) {
                 return Ok(());
             }
-            let started_at = Instant::now();
             self.transition_battle_flow(BattleFlowEvent::QuestStartTapped {
                 source: BattleLoadSource::TeamConfirm,
-                at: started_at,
+                at: Instant::now(),
             });
-            // Interludes can open with a story page that has its own skip flow.
-            if self.interlude.is_none() {
-                self.battle.arm_entry_animation_skip(started_at);
-            }
+            self.arm_entry_animation_skip();
             self.emit("TeamConfirm", "已点击开始任务，等待进入战斗页面");
             battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
             return Ok(());
