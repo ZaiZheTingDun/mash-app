@@ -109,6 +109,7 @@ function makeSlots(
 
 function makeProject(supportServantId: number | null): Project {
   return {
+    apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
     id: "p1",
     name: "Test",
     supportServantId,

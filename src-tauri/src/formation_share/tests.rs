@@ -221,6 +221,7 @@ fn fixed_v1_fixture_contains_only_supported_formation_data() {
         "repeatMode",
         "repeatCount",
         "apRecoveryItems",
+        "apRecoveryOrder",
         "apRecoveryLimits",
     ] {
         assert!(
@@ -281,6 +282,8 @@ fn local_support_class_and_run_preferences_never_change_the_shared_code() {
         input["project"]["repeatMission"] = json!(false);
         input["project"]["repeatCount"] = json!(99);
         input["project"]["apRecoveryItems"] = json!([]);
+        input["project"]["apRecoveryOrder"] =
+            json!(["rainbow", "silver", "gold", "bronze", "copper"]);
         input["project"]["apRecoveryLimits"] = json!({"gold": 10});
         assert_eq!(encode(&input).unwrap(), expected);
     }

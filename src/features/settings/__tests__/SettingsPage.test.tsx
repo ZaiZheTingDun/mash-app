@@ -27,6 +27,7 @@ const selfCheckStatus: SelfCheckStatus = {
 };
 
 const importedProject: Project = {
+  apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
   id: "imported-1",
   name: "导入配置",
   advancedMode: false,

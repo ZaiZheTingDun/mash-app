@@ -19,6 +19,7 @@ function formation(empty: boolean, support: boolean) {
     craftEssence: !empty && index === 0 ? craftEssences[0] : null,
   }));
   const activeProject: Project = {
+    apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
     id: "preview", name: "日常周回", repeatMission: false,
     slots: createInitialProjectSlots().map((slot, index) => {
       const { servant, craftEssence } = slots[index];

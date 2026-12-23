@@ -1,6 +1,6 @@
 //! Persisted project, support, Grand, recognition, and catalog wire models.
 
-use crate::runner::{ApRecoveryItem, ApRecoveryLimits};
+use crate::runner::{ApRecoveryItem, ApRecoveryLimits, ApRecoveryOrder};
 
 /// Bond caps a lantern can open. Every servant starts with a cap of 10.
 pub(crate) const BOND_LIMIT_TARGETS: std::ops::RangeInclusive<u32> = 11..=15;
@@ -439,7 +439,9 @@ pub struct Project {
     /// Persisted run count used when `repeat_mode == Count`.
     #[serde(default)]
     pub repeat_count: Option<u32>,
-    /// Persisted AP recovery items in UI priority order.
+    #[serde(default)]
+    pub ap_recovery_order: ApRecoveryOrder,
+    /// Selected items only. Their priority comes from ap_recovery_order.
     #[serde(default)]
     pub ap_recovery_items: Vec<ApRecoveryItem>,
     /// Persisted per-run use caps. Missing/null item limits mean unlimited.

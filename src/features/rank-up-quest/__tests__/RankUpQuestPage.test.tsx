@@ -9,6 +9,7 @@ import type { Project } from "../../../types/project";
 import { RankUpQuestPage } from "../RankUpQuestPage";
 
 const PROJECT: Project = {
+  apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
   id: "team-1",
   name: "强化队伍",
   supportServantId: null,
@@ -205,7 +206,7 @@ describe("RankUpQuestPage", () => {
       expect(invoke).toHaveBeenCalledWith("start_rank_up_quest_automation", {
         projectId: "team-1",
         overrides: {
-          apRecoveryItems: ["gold"],
+          apRecoveryOrder: PROJECT.apRecoveryOrder, apRecoveryItems: ["gold"],
           apRecoveryLimits: { gold: 2 },
         },
         workflow: {
@@ -229,7 +230,8 @@ describe("RankUpQuestPage", () => {
     const user = userEvent.setup();
     const title = interlude ? "幕间物语" : "强化任务";
     const command = interlude ? "start_interlude_automation" : "start_rank_up_quest_automation";
-    renderPage({ interlude, projects: [{ ...PROJECT, apRecoveryItems: ["rainbow"] }] });
+    const apRecoveryOrder: Project["apRecoveryOrder"] = ["rainbow", "copper", "gold", "bronze", "silver"];
+    renderPage({ interlude, projects: [{ ...PROJECT, apRecoveryOrder, apRecoveryItems: ["gold", "rainbow"] }] });
     await user.click(screen.getByRole("radio", { name: "按顺序完成所有" + title }));
     const start = screen.getByRole("button", { name: "开始" + title });
     await user.click(start);
@@ -240,7 +242,7 @@ describe("RankUpQuestPage", () => {
     await user.click(screen.getByRole("button", { name: "确认开始" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith(command, {
       projectId: PROJECT.id,
-      overrides: { apRecoveryItems: ["rainbow"], apRecoveryLimits: { gold: 2 } },
+      overrides: { apRecoveryOrder, apRecoveryItems: ["gold", "rainbow"], apRecoveryLimits: { gold: 2 } },
       workflow: { mode: "all", captureId: null, candidateId: null },
     }));
   });
@@ -263,7 +265,7 @@ describe("RankUpQuestPage", () => {
     await user.click(screen.getByRole("button", { name: "确认开始" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("start_rank_up_quest_automation", {
       projectId: PROJECT.id,
-      overrides: { apRecoveryItems: ["rainbow"], apRecoveryLimits: { rainbow: 1 } },
+      overrides: { apRecoveryOrder: PROJECT.apRecoveryOrder, apRecoveryItems: ["rainbow"], apRecoveryLimits: { rainbow: 1 } },
       workflow: { mode: "single", captureId: "capture-1", candidateId: "capture-1:0" },
     }));
   });

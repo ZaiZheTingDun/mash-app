@@ -223,6 +223,7 @@ pub(crate) const AP_RECOVERY_ITEMS_REGION: NormRect = NormRect {
     w: 0.095,
     h: 0.659,
 };
+pub(crate) const AP_RECOVERY_SCROLLBAR_TOP: Point = Point::new(1520.0 / 1920.0, 280.0 / 1080.0);
 pub(crate) const AP_RECOVERY_SCROLLBAR_BOTTOM: Point = Point::new(1520.0 / 1920.0, 820.0 / 1080.0);
 // Center of the right-hand confirmation button, grouped by dialog height.
 pub(crate) const AP_RECOVERY_CONFIRM_UPPER: Point = Point::new(0.66, 0.78);

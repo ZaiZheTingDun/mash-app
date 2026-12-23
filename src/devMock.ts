@@ -152,6 +152,7 @@ let battleStartPanel: "operationLog" | "runStatus" | "none" = "operationLog";
 let projects: Project[] = [
   {
     id: "dev-project-1",
+    apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
     name: "模拟队伍",
     advancedMode: false,
     supportServantId: 4,
@@ -227,6 +228,7 @@ function createProject(name: string, advancedMode = false, grandClass = "saber")
     repeatMode: "single",
     repeatCount: null,
     apRecoveryItems: [],
+    apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
     slots: createInitialProjectSlots(),
   };
 }

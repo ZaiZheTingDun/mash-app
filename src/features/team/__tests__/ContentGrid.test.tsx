@@ -115,6 +115,7 @@ const CES: CraftEssence[] = [
 ];
 
 const PROJECT: Project = {
+  apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
   id: "p1",
   name: "Test Project",
   supportServantId: null,
