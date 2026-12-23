@@ -105,6 +105,51 @@ fn unnamed_level_up_counts_only_when_it_equals_a_known_cap() {
 }
 
 #[test]
+fn shared_name_means_the_servant_in_the_party() {
+    // The overlay only says "美杜莎"; the reader reports the lancer first.
+    const MEDUSA_LANCER: u32 = 146;
+    const MEDUSA_SABER: u32 = 384;
+    let party = |other: u32| {
+        let mut config = config();
+        config.servant_selections[0].servant_id = MEDUSA_SABER;
+        config.servant_selections[0].bond_limit_target = Some(11);
+        config.servant_selections[2].servant_id = other;
+        let mut runtime = BondLimitRuntime::new(&config, Server::Cn);
+        runtime.resolve(1, Some(10), true);
+        runtime.resolve(2, Some(14), true);
+        runtime
+    };
+    let medusa = |level: u32| -> BondLevelUpReadResult {
+        serde_json::from_value(json!({
+            "ok": true, "bondLevelAfter": level, "servantCollectionNo": MEDUSA_LANCER,
+            "servantCollectionNos": [MEDUSA_LANCER, MEDUSA_SABER],
+        }))
+        .unwrap()
+    };
+
+    let mut runtime = party(LANCER);
+    assert!(runtime.observe_level_up(&medusa(9)));
+    assert!(!runtime.release_pending());
+    assert!(runtime.observe_level_up(&medusa(10)));
+    assert_eq!(runtime.next_check().unwrap().servant_id, MEDUSA_SABER);
+    assert!(runtime.release_pending());
+
+    // The lancer may sit in a slot left empty in Mash, so a shared name only
+    // schedules the detail check and never settles the goal.
+    let mut runtime = party(LANCER);
+    assert!(runtime.observe_level_up(&medusa(11)));
+    assert!(runtime.release_pending() && !runtime.targets[0].reached_goal());
+
+    // With both in the party the other one may have leveled up: it must not
+    // settle the goal, while a level equal to the cap still gets checked.
+    let mut runtime = party(MEDUSA_LANCER);
+    runtime.observe_level_up(&medusa(11));
+    assert!(!runtime.release_pending() && !runtime.targets[0].reached_goal());
+    assert!(runtime.observe_level_up(&medusa(10)));
+    assert!(runtime.release_pending());
+}
+
+#[test]
 fn unknown_cap_starts_checking_from_the_base_cap() {
     let mut runtime = BondLimitRuntime::new(&config(), Server::Cn);
     assert!(runtime.observe_level_up(&level_up(Some(MASH), 9)));

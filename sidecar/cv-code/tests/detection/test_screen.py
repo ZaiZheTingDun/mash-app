@@ -788,6 +788,25 @@ class TestDetectScreen:
         assert result["bondLevelAfter"] == expected_level, result.get("diagnostics")
         assert result["confidence"]["bondLevelAfter"] >= 0.85
 
+    def test_bond_level_reader_reports_every_servant_sharing_the_name(self, cv_session):
+        resources = SERVERS / "cn"
+        cv_session.store.load_templates(str(resources / "templates"))
+        cv_session.settings.load_config(str(resources / "cv.json"))
+        cv_session.catalogs.servant_catalog_cache = [
+            {"id": 302700, "collectionNo": 146, "className": "lancer", "nameCN": "美杜莎"},
+            {"id": 100, "collectionNo": 2, "className": "saber", "nameCN": "阿尔托莉雅·潘德拉贡"},
+            {"id": 200, "collectionNo": 384, "className": "saber", "nameCN": "美杜莎"},
+        ]
+        image = cv2.imread(str(SCREENSHOTS / "battle_result/cn_bond_level_up_10_medusa_saber.jpg"))
+        assert image is not None
+
+        result = cv_bond._read_bond_level_up(
+            cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, image
+        )
+
+        assert result["bondLevelAfter"] == 10
+        assert result["servantCollectionNos"] == [146, 384]
+
     @pytest.mark.parametrize("server", ["cn", "jp"])
     @pytest.mark.parametrize("level", [1, 9, 10, 11, 12, 13, 14, 15])
     @pytest.mark.parametrize("width", [1920, 2560])

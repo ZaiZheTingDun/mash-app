@@ -167,6 +167,7 @@ fn bond_level_read(level: Option<u32>) -> BondLevelUpReadResult {
         servant_name: None,
         servant_name_matched: None,
         servant_collection_no: None,
+        servant_collection_nos: Vec::new(),
         reason: None,
         servant_match_score: None,
         confidence: None,
@@ -257,6 +258,7 @@ fn bond_ce_page_between_results_neither_adds_nor_loses_a_round() {
         Screen::Battle,
         Screen::BattleResultBond,
         Screen::BattleResultBondCe,
+        Screen::BattleResultBond,
         Screen::BattleResultExp,
         Screen::BattleResultLoot,
     ] {

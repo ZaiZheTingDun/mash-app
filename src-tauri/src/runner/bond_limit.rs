@@ -83,6 +83,8 @@ struct QuestReturn {
 #[derive(Default)]
 pub(crate) struct BondLimitRuntime {
     targets: Vec<BondLimitTarget>,
+    /// Everyone who can level up, to tell apart servants sharing a name.
+    party: Vec<u32>,
     returning: Option<QuestReturn>,
 }
 
@@ -113,8 +115,15 @@ impl BondLimitRuntime {
                 ignore_column: false,
             })
             .collect();
+        let party = config
+            .servant_selections
+            .iter()
+            .filter(|slot| slot.slot_index < 6)
+            .map(|slot| slot.servant_id)
+            .collect();
         Self {
             targets,
+            party,
             returning: None,
         }
     }
@@ -143,27 +152,44 @@ impl BondLimitRuntime {
         }
     }
 
+    /// The overlay names no class. Among servants sharing the name, the one in
+    /// the party is meant; two of them in the party stay undecided.
+    fn leveled_servant(&self, read: &BondLevelUpReadResult) -> Option<u32> {
+        let mut in_party = self
+            .party
+            .iter()
+            .filter(|id| read.servant_collection_nos.contains(id));
+        match (in_party.next(), in_party.next()) {
+            (Some(id), None) => Some(*id),
+            (Some(_), Some(_)) => None,
+            (None, _) => read.servant_collection_no,
+        }
+    }
+
     /// Returns whether this level-up belongs to a servant with a lantern goal,
     /// which keeps farming at its cap instead of stopping the run.
     pub(crate) fn observe_level_up(&mut self, read: &BondLevelUpReadResult) -> bool {
         let Some(level) = read.bond_level_after else {
             return false;
         };
+        let servant = self.leveled_servant(read);
         let mut selected = false;
         for target in &mut self.targets {
-            let at_cap = match read.servant_collection_no {
+            let at_cap = match servant {
                 Some(id) if id == target.servant_id => {
                     selected = true;
                     // The cap is never below the level, so this also settles a
-                    // goal opened before the run.
-                    if level >= target.goal {
+                    // goal opened before the run. A shared name may still be
+                    // someone in a slot left empty here; the detail page tells.
+                    if level >= target.goal && read.servant_collection_nos.len() < 2 {
                         target.cap = target.cap.max(Some(level));
                     }
                     level >= target.cap.unwrap_or(BASE_BOND_CAP)
                 }
                 Some(_) => false,
-                // The name row can still be animating. A level equal to a
-                // known cap is enough to schedule the detail check.
+                // The name row can still be animating, or fit two servants.
+                // A level equal to a known cap is enough to schedule the
+                // detail check.
                 None => target.cap == Some(level),
             };
             if at_cap {

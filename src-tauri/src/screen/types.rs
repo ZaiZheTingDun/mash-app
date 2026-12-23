@@ -795,6 +795,9 @@ pub struct BondLevelUpReadResult {
     pub servant_name_matched: Option<String>,
     #[serde(default)]
     pub servant_collection_no: Option<u32>,
+    /// Every servant sharing the name on the overlay, which omits the class.
+    #[serde(default)]
+    pub servant_collection_nos: Vec<u32>,
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
