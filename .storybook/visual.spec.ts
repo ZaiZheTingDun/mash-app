@@ -86,6 +86,10 @@ const snapshots: Record<string, Snapshot> = {
   },
   "font-scale-setting--read-error": { views: [desktop, narrow] },
   "formation-cards--support": { views: [desktop, narrow] },
+  "formation-cards--support-scrolls": {
+    views: [desktop, narrow],
+    target: page => page.getByRole("dialog").locator(".support-settings-basic"),
+  },
   "basic-settings--retry": {
     views: [desktop, compact, medium, narrow],
     target: page => page.getByRole("region", { name: "外观" }),
