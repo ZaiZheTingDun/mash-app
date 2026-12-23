@@ -468,6 +468,16 @@ impl Runner {
                     self.emit("TeamConfirm", "等待进入战斗页面…");
                     true
                 }
+                BattleLoadGate::SkipAnimation => {
+                    if !self.is_cancelled() {
+                        battle_step!(
+                            self,
+                            "battle.skip_animation",
+                            self.tap_skip_animation_button("开始任务后等待进入战斗")
+                        );
+                    }
+                    true
+                }
                 BattleLoadGate::RetryStart { attempt } => {
                     battle_step!(self, "battle.start_retry", self.retry_quest_start(attempt))?;
                     true
