@@ -194,14 +194,20 @@ def _read_bond_limit_page(
         }
 
     can_release = "上限开放" in button
-    if not can_release and "圣杯转临" not in button:
+    # A servant at level 120 has no grail left to use and shows no button at all.
+    known_button = can_release or "圣杯转临" in button
+    if not known_button:
         prompt, raised = _read_lines(ocr_service, img, [RESULT_PROMPT_REGION, RESULT_LEVEL_REGION])
         level, cap = _level(raised)
         if "点击游戏界面" in prompt and cap is not None:
             return {"page": "result", "level": level, "cap": cap, "button": _button(RESULT_PROMPT_REGION)}
-        return {"page": "other"}
     level, cap = _level(_read_lines(ocr_service, img, [DETAIL_LEVEL_REGION])[0])
+    if not known_button and (level is None or level == cap < MAX_BOND_LEVEL):
+        # At the cap the release button must be there, so it is still loading.
+        return {"page": "other"}
     name = _joined(_fragments(ocr_service, img, SERVANT_TITLE_REGION))
+    if not known_button and not _bond_normalize_text(name).endswith(tuple(CLASS_LABELS)):
+        return {"page": "other"}
     return {
         "page": "detail",
         "servantName": name,

@@ -11,11 +11,14 @@ from ..paths import CN_TEMPLATES, SCREENSHOTS
 CAPTURES = SCREENSHOTS / "bond_limit"
 # Projects store collection numbers, not the internal servant ids.
 OBERON, LANCER, SABER, LANCER_ALTER = 316, 119, 2, 78
+ISHTAR_ARCHER, ISHTAR_RIDER = 142, 182
 CATALOG = [
     {"collectionNo": OBERON, "nameCN": "奥伯龙", "className": "pretender"},
     {"collectionNo": LANCER, "nameCN": "阿尔托莉雅·潘德拉贡", "className": "lancer"},
     {"collectionNo": SABER, "nameCN": "阿尔托莉雅·潘德拉贡", "className": "saber"},
     {"collectionNo": LANCER_ALTER, "nameCN": "阿尔托莉雅·潘德拉贡〔Alter〕", "className": "lancer"},
+    {"collectionNo": ISHTAR_ARCHER, "nameCN": "伊什塔尔", "className": "archer"},
+    {"collectionNo": ISHTAR_RIDER, "nameCN": "伊什塔尔", "className": "rider"},
 ]
 
 
@@ -35,6 +38,24 @@ def test_detail_below_the_cap_has_no_release_button(read_page):
     page = read_page("cn_detail_growing")
     assert (page["page"], page["level"], page["cap"]) == ("detail", 12, 13)
     assert page["servantMatched"] and page["button"] is None
+
+
+def test_detail_at_level_120_has_no_button_at_all(read_page):
+    page = read_page("cn_detail_level_120", ISHTAR_ARCHER)
+    assert (page["page"], page["level"], page["cap"]) == ("detail", 10, 11)
+    assert page["servantMatched"] and page["button"] is None
+    assert not read_page("cn_detail_level_120", ISHTAR_RIDER)["servantMatched"]
+
+
+def test_detail_at_the_cap_waits_for_the_release_button(cv_session, read_page, monkeypatch):
+    read_lines = bond_limit._read_lines
+
+    def without_button(ocr_service, img, regions):
+        lines = read_lines(ocr_service, img, regions)
+        return ["" if region is bond_limit.DETAIL_BUTTON_REGION else line for region, line in zip(regions, lines)]
+
+    monkeypatch.setattr(bond_limit, "_read_lines", without_button)
+    assert read_page("cn_detail_at_cap", LANCER) == {"page": "other"}
 
 
 def test_detail_at_the_cap_offers_the_release_button(read_page):
