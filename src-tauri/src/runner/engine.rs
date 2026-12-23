@@ -477,9 +477,9 @@ impl Runner {
     fn handle_battle_load_screen(&mut self, screen: Screen) -> AutomationResult<bool> {
         let (origin, skip_reason) = match self.battle.flow {
             BattleFlowState::AwaitingBattleLoad {
-                source: BattleLoadSource::RepeatSupport,
+                source: BattleLoadSource::SupportSelect,
                 ..
-            } => ("SupportSelect", "重复战斗选完助战后等待进入战斗"),
+            } => ("SupportSelect", "选完助战后等待进入战斗"),
             _ => ("TeamConfirm", "开始任务后等待进入战斗"),
         };
         Ok(

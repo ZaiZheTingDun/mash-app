@@ -1,4 +1,4 @@
-"""Bond cap pages read from masked 1920x1080 CN captures."""
+"""Bond cap pages read from 1920x1080 CN captures."""
 
 import cv2
 import pytest
@@ -10,9 +10,10 @@ from ..paths import CN_TEMPLATES, SCREENSHOTS
 
 CAPTURES = SCREENSHOTS / "bond_limit"
 # Projects store collection numbers, not the internal servant ids.
-OBERON, LANCER, SABER, LANCER_ALTER = 316, 119, 2, 78
+OBERON, LANCER, SABER, LANCER_ALTER, MASH = 316, 119, 2, 78, 1
 ISHTAR_ARCHER, ISHTAR_RIDER = 142, 182
 CATALOG = [
+    {"collectionNo": MASH, "nameCN": "玛修·基列莱特", "className": "shielder"},
     {"collectionNo": OBERON, "nameCN": "奥伯龙", "className": "pretender"},
     {"collectionNo": LANCER, "nameCN": "阿尔托莉雅·潘德拉贡", "className": "lancer"},
     {"collectionNo": SABER, "nameCN": "阿尔托莉雅·潘德拉贡", "className": "saber"},
@@ -27,43 +28,61 @@ def read_page(cv_session):
     cv_session.ocr_service.set_server("CN")
     cv_session.catalogs.servant_catalog_cache = CATALOG
 
-    def read(name, servant_id=OBERON):
-        image = cv2.imread(str(CAPTURES / f"{name}.jpg"))
+    def read(name, servant_id=OBERON, *, shift_up=0):
+        path = CAPTURES / name
+        image = cv2.imread(str(path if path.suffix else path.with_suffix(".jpg")))
+        if shift_up:
+            # Move the details panel while keeping the servant title fixed.
+            image[300:-shift_up] = image[300 + shift_up :].copy()
         return bond_limit._read_bond_limit_page(cv_session.catalogs, cv_session.ocr_service, image, servant_id)
 
     return read
 
 
-def test_detail_below_the_cap_has_no_release_button(read_page):
-    page = read_page("cn_detail_growing")
-    assert (page["page"], page["level"], page["cap"]) == ("detail", 12, 13)
+@pytest.mark.parametrize(
+    ("name", "level", "cap"), [("cn_detail_growing", 12, 13), ("cn_detail_growing_10_11.png", 10, 11)]
+)
+def test_detail_below_the_cap_has_no_release_button(read_page, name, level, cap):
+    page = read_page(name)
+    assert (page["page"], page["level"], page["cap"]) == ("detail", level, cap)
     assert page["servantMatched"] and page["button"] is None
 
 
-def test_detail_at_level_120_has_no_button_at_all(read_page):
-    page = read_page("cn_detail_level_120", ISHTAR_ARCHER)
+@pytest.mark.parametrize("shift_up", [0, 48])
+def test_detail_at_level_120_has_no_button_at_all(read_page, shift_up):
+    page = read_page("cn_detail_level_120", ISHTAR_ARCHER, shift_up=shift_up)
     assert (page["page"], page["level"], page["cap"]) == ("detail", 10, 11)
     assert page["servantMatched"] and page["button"] is None
     assert not read_page("cn_detail_level_120", ISHTAR_RIDER)["servantMatched"]
 
 
-def test_detail_at_the_cap_waits_for_the_release_button(cv_session, read_page, monkeypatch):
+def test_detail_at_the_cap_waits_for_the_release_button(read_page, monkeypatch):
     read_lines = bond_limit._read_lines
 
     def without_button(ocr_service, img, regions):
         lines = read_lines(ocr_service, img, regions)
-        return ["" if region is bond_limit.DETAIL_BUTTON_REGION else line for region, line in zip(regions, lines)]
+        button_x = bond_limit.DETAIL_BUTTON_REGION["x"]
+        return ["" if region["x"] == button_x else line for region, line in zip(regions, lines)]
 
     monkeypatch.setattr(bond_limit, "_read_lines", without_button)
     assert read_page("cn_detail_at_cap", LANCER) == {"page": "other"}
 
 
-def test_detail_at_the_cap_offers_the_release_button(read_page):
-    page = read_page("cn_detail_at_cap", LANCER)
+def test_mash_detail_with_only_servant_enhancement_has_no_release_button(read_page):
+    page = read_page("cn_detail_mash_12_13.png", MASH)
+    assert page["page"] == "detail"
+    assert page["servantMatched"]
+    assert (page["level"], page["cap"]) == (12, 13)
+    assert page["button"] is None
+
+
+@pytest.mark.parametrize("shift_up", [0, 48])
+def test_detail_at_the_cap_offers_the_release_button(read_page, shift_up):
+    page = read_page("cn_detail_at_cap", LANCER, shift_up=shift_up)
     assert (page["page"], page["level"], page["cap"]) == ("detail", 10, 10)
     assert page["servantMatched"]
     assert page["button"]["x"] == pytest.approx(1709 / 1920, abs=0.02)
-    assert page["button"]["y"] == pytest.approx(952 / 1080, abs=0.02)
+    assert page["button"]["y"] == pytest.approx((952 - shift_up) / 1080, abs=0.02)
 
 
 @pytest.mark.parametrize(

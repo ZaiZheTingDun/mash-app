@@ -867,7 +867,15 @@
     },
     "APRecovery": {
       "detect": {
-        "template": "battle-result/dialog_ap_recovery",
+        "priority": 20,
+        "templateOptions": [
+          { "template": "battle-result/dialog_ap_recovery" },
+          {
+            "template": "battle-result/dialog_ap_recovery_quantity",
+            "templateReferenceWidth": 1920,
+            "region": { "x": 0.38, "y": 0.06, "w": 0.24, "h": 0.075 }
+          }
+        ],
         "region": {
           "x": 0.423,
           "y": 0.031,

@@ -352,9 +352,9 @@ fn repeated_battle() -> BattleState {
     .unwrap()
 }
 
-fn repeat_support_tapped(at: Instant) -> BattleFlowEvent {
+fn support_tapped(at: Instant) -> BattleFlowEvent {
     BattleFlowEvent::QuestStartTapped {
-        source: BattleLoadSource::RepeatSupport,
+        source: BattleLoadSource::SupportSelect,
         at,
     }
 }
@@ -370,7 +370,7 @@ fn repeat_skips_intro_every_second_only_after_support_selection() {
                 BattleLoadGate::NotWaiting
             );
         }
-        assert!(battle.transition(repeat_support_tapped(at)).accepted);
+        assert!(battle.transition(support_tapped(at)).accepted);
         for (millis, expected) in [
             (999, BattleLoadGate::Waiting),
             (1000, BattleLoadGate::SkipAnimation),
@@ -392,15 +392,15 @@ fn repeat_skips_intro_every_second_only_after_support_selection() {
 }
 
 #[test]
-fn repeat_support_releases_setup_screens_without_spending_start_retries() {
+fn support_selection_releases_setup_screens_without_spending_start_retries() {
     let at = Instant::now();
     for screen in [
         Screen::SupportSelect,
         Screen::APRecovery,
         Screen::TeamConfirm,
     ] {
-        let mut battle = repeated_battle();
-        assert!(battle.transition(repeat_support_tapped(at)).accepted);
+        let mut battle = BattleState::new();
+        assert!(battle.transition(support_tapped(at)).accepted);
         let next = at + Duration::from_secs(3);
         assert_eq!(
             battle.observe_battle_load(screen, next, 10),
@@ -424,7 +424,7 @@ fn repeat_support_releases_setup_screens_without_spending_start_retries() {
                 }
             );
         } else {
-            assert!(battle.transition(repeat_support_tapped(next)).accepted);
+            assert!(battle.transition(support_tapped(next)).accepted);
             assert_eq!(
                 battle.observe_battle_load(Screen::Unknown, next, 10),
                 BattleLoadGate::Waiting
@@ -438,14 +438,23 @@ fn repeat_support_releases_setup_screens_without_spending_start_retries() {
 }
 
 #[test]
-fn first_run_and_manual_return_do_not_start_loading_on_support_selection() {
+fn first_run_and_manual_return_skip_intros_after_support_selection() {
     let at = Instant::now();
     let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, None);
+    run.count_settled_round();
     let manual = run
         .next_battle_after_settlement(Screen::SupportSelect, true, |_| unreachable!())
         .unwrap();
     for mut battle in [BattleState::new(), manual] {
-        assert!(!battle.transition(repeat_support_tapped(at)).accepted);
+        assert!(battle.transition(support_tapped(at)).accepted);
+        assert_eq!(
+            battle.observe_battle_load(Screen::Unknown, at + Duration::from_secs(1), 10),
+            BattleLoadGate::SkipAnimation
+        );
+        assert_eq!(
+            battle.observe_battle_load(Screen::Battle, at + Duration::from_secs(2), 10),
+            BattleLoadGate::NotWaiting
+        );
         assert_eq!(
             battle.observe_battle_load(Screen::Unknown, at + Duration::from_secs(2), 10),
             BattleLoadGate::NotWaiting

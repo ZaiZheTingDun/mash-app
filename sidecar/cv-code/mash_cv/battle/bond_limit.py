@@ -53,6 +53,8 @@ MARK_MIN_VISIBLE_PIXELS = 800
 SERVANT_TITLE_REGION = {"x": 0.55, "y": 0.0, "w": 0.44, "h": 0.13}
 DETAIL_LEVEL_REGION = {"x": 0.6345, "y": 0.667, "w": 0.104, "h": 0.074}
 DETAIL_BUTTON_REGION = {"x": 0.845, "y": 0.862, "w": 0.09, "h": 0.04}
+# The bond row and its action button move together, independently of the title.
+DETAIL_PANEL_OFFSETS = (0.0, -48 / 1080)
 RELEASE_TITLE_REGION = {"x": 0.63, "y": 0.005, "w": 0.362, "h": 0.09}
 RELEASE_LEVEL_REGION = {"x": 0.339, "y": 0.333, "w": 0.104, "h": 0.074}
 RELEASE_NEXT_LEVEL_REGION = {"x": 0.695, "y": 0.333, "w": 0.104, "h": 0.074}
@@ -291,11 +293,10 @@ def _watch_bond_columns(
 def _read_bond_limit_page(
     catalogs: ServantCatalog, ocr_service: OcrService, img: np.ndarray, collection_no: int
 ) -> dict:
-    title, prompt, button = _read_lines(
-        ocr_service, img, [RELEASE_TITLE_REGION, CONFIRM_PROMPT_REGION, DETAIL_BUTTON_REGION]
-    )
+    title = _read_lines(ocr_service, img, [RELEASE_TITLE_REGION])[0]
     if "上限开放" in title:
         # The confirmation covers the page below its title.
+        prompt = _read_lines(ocr_service, img, [CONFIRM_PROMPT_REGION])[0]
         if "是否进行" in prompt:
             cost, accept = _read_lines(ocr_service, img, [CONFIRM_QP_REGION, CONFIRM_BUTTON_REGION])
             return {
@@ -329,26 +330,42 @@ def _read_bond_limit_page(
             "button": _button(RELEASE_BUTTON_REGION) if accept in ("开放", "開放") else None,
         }
 
-    can_release = "上限开放" in button
-    # A servant at level 120 has no grail left to use and shows no button at all.
-    known_button = can_release or "圣杯转临" in button
-    if not known_button:
-        prompt, raised = _read_lines(ocr_service, img, [RESULT_PROMPT_REGION, RESULT_LEVEL_REGION])
-        level, cap = _level(raised)
-        if "点击游戏界面" in prompt and cap is not None:
-            return {"page": "result", "level": level, "cap": cap, "button": _button(RESULT_PROMPT_REGION)}
-    level, cap = _level(_read_lines(ocr_service, img, [DETAIL_LEVEL_REGION])[0])
-    if not known_button and (level is None or level == cap < MAX_BOND_LEVEL):
-        # At the cap the release button must be there, so it is still loading.
-        return {"page": "other"}
-    name = _joined(_fragments(ocr_service, img, SERVANT_TITLE_REGION))
-    if not known_button and not _bond_normalize_text(name).endswith(tuple(CLASS_LABELS)):
-        return {"page": "other"}
-    return {
-        "page": "detail",
-        "servantName": name,
-        "servantMatched": _servant_on_page(catalogs, name, collection_no),
-        "level": level,
-        "cap": cap,
-        "button": _button(DETAIL_BUTTON_REGION) if can_release else None,
-    }
+    def detail_level(offset: float) -> tuple[Optional[int], Optional[int]]:
+        region = {**DETAIL_LEVEL_REGION, "y": DETAIL_LEVEL_REGION["y"] + offset}
+        return _level(_read_lines(ocr_service, img, [region])[0])
+
+    def detail(name: str, level: Optional[int], cap: Optional[int], button: Optional[dict]) -> dict:
+        return {
+            "page": "detail",
+            "servantName": name,
+            "servantMatched": _servant_on_page(catalogs, name, collection_no),
+            "level": level,
+            "cap": cap,
+            "button": button,
+        }
+
+    for offset in DETAIL_PANEL_OFFSETS:
+        button_region = {**DETAIL_BUTTON_REGION, "y": DETAIL_BUTTON_REGION["y"] + offset}
+        button = _read_lines(ocr_service, img, [button_region])[0]
+        can_release = "上限开放" in button
+        if not can_release and "圣杯转临" not in button and "从者强化" not in button:
+            continue
+        level, cap = detail_level(offset)
+        name = _joined(_fragments(ocr_service, img, SERVANT_TITLE_REGION))
+        return detail(name, level, cap, _button(button_region) if can_release else None)
+
+    prompt, raised = _read_lines(ocr_service, img, [RESULT_PROMPT_REGION, RESULT_LEVEL_REGION])
+    level, cap = _level(raised)
+    if "点击游戏界面" in prompt and cap is not None:
+        return {"page": "result", "level": level, "cap": cap, "button": _button(RESULT_PROMPT_REGION)}
+
+    # A fully enhanced servant at level 120 shows no button at all.
+    for offset in DETAIL_PANEL_OFFSETS:
+        level, cap = detail_level(offset)
+        if level is None or level == cap < MAX_BOND_LEVEL:
+            # At the cap the release button must be there, so it is still loading.
+            continue
+        name = _joined(_fragments(ocr_service, img, SERVANT_TITLE_REGION))
+        if _bond_normalize_text(name).endswith(tuple(CLASS_LABELS)):
+            return detail(name, level, cap, None)
+    return {"page": "other"}
