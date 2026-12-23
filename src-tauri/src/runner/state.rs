@@ -256,8 +256,6 @@ impl BattleState {
 pub(crate) enum BattleFlowState {
     /// No battle-start action has been submitted in this quest loop yet.
     PreBattle,
-    /// Repeat was tapped. Selecting support can start the fight directly.
-    AwaitingRepeatSupport,
     /// The runner tapped a button that should eventually lead back to an
     /// actionable Battle screen. Unknown frames are expected while loading.
     AwaitingBattleLoad {
@@ -282,7 +280,7 @@ pub(crate) enum BattleFlowState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BattleLoadSource {
     TeamConfirm,
-    RepeatSupport,
+    SupportSelect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -329,10 +327,7 @@ pub(crate) fn battle_flow_transition(
     let next = match (state, event) {
         (_, BattleFlowEvent::QuestStartTapped { source, at }) => {
             let wait = match (state, source) {
-                (BattleFlowState::PreBattle, BattleLoadSource::TeamConfirm)
-                | (BattleFlowState::AwaitingRepeatSupport, BattleLoadSource::RepeatSupport) => {
-                    Some(BattleLoadWait::new(at))
-                }
+                (BattleFlowState::PreBattle, _) => Some(BattleLoadWait::new(at)),
                 (
                     BattleFlowState::AwaitingBattleLoad {
                         source: BattleLoadSource::TeamConfirm,
@@ -348,14 +343,6 @@ pub(crate) fn battle_flow_transition(
             };
             wait.map(|wait| BattleFlowState::AwaitingBattleLoad { source, wait })
         }
-        // Lingering results and AP recovery can precede the support list.
-        (
-            BattleFlowState::AwaitingRepeatSupport,
-            BattleFlowEvent::BattleLoadObserved {
-                screen: Screen::TeamConfirm | Screen::Battle | Screen::Attack,
-                ..
-            },
-        ) => Some(BattleFlowState::PreBattle),
         (
             BattleFlowState::AwaitingBattleLoad { source, wait },
             BattleFlowEvent::BattleLoadObserved {
@@ -477,18 +464,12 @@ fn observe_battle_load_wait(
     at: Instant,
     timeout_count: u32,
 ) -> (BattleFlowState, BattleLoadGate) {
-    // A repeat support tap may leave the list visible or lead to normal setup.
-    // Route those frames immediately, without counting a start-button attempt.
+    // A support tap can start the fight directly or lead to setup. Let the
+    // normal router handle known pages, including team verification.
     match screen {
         Screen::Battle => return (BattleFlowState::BattleReady, BattleLoadGate::NotWaiting),
         Screen::Attack => return (BattleFlowState::AttackScreen, BattleLoadGate::NotWaiting),
-        Screen::SupportSelect | Screen::APRecovery if source == BattleLoadSource::RepeatSupport => {
-            return (
-                BattleFlowState::AwaitingRepeatSupport,
-                BattleLoadGate::NotWaiting,
-            )
-        }
-        _ if source == BattleLoadSource::RepeatSupport && screen != Screen::Unknown => {
+        _ if source == BattleLoadSource::SupportSelect && screen != Screen::Unknown => {
             return (BattleFlowState::PreBattle, BattleLoadGate::NotWaiting)
         }
         Screen::APRecovery => return (BattleFlowState::PreBattle, BattleLoadGate::NotWaiting),
