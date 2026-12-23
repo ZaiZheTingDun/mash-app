@@ -13,17 +13,51 @@ from ..cv_helpers import _gradient_patch, _make_bgr_image, _save_image
 from ..paths import DATA_DIR, SCREENSHOTS, SERVERS
 
 
-def _load_friend_request_assets(cv_session):
+def _load_screen_assets(cv_session, server="cn"):
     resources = SERVERS
     cv_session.store.load_templates(str(resources / "shared/templates"), key_prefix="shared")
-    cv_session.store.load_templates(str(resources / "cn/templates"), append=True)
+    cv_session.store.load_templates(str(resources / server / "templates"), append=True)
     cv_session.settings.load_config(str(resources / "shared/cv.json"))
-    cv_session.settings.load_config(str(resources / "cn/cv.json"), merge=True)
+    cv_session.settings.load_config(str(resources / server / "cv.json"), merge=True)
+
+
+@pytest.mark.parametrize(
+    ("server", "fixture"),
+    [
+        ("cn", SCREENSHOTS / "ap_recovery/cn_new_item_label.png"),
+        ("jp", SCREENSHOTS / "ap_recovery/jp_disabled_row.png"),
+        ("tw", DATA_DIR / "tw/ap_recovery.jpg"),
+    ],
+)
+def test_ap_recovery_list_has_priority_over_background_screens(cv_session, server, fixture):
+    _load_screen_assets(cv_session, server)
+    screens = cv_session.settings.config["screens"]
+    priority = screens["APRecovery"]["detect"].get("priority", 0)
+    for background in ("Battle", "BattleResultContinue"):
+        assert priority > screens[background]["detect"].get("priority", 0)
+    image = cv2.resize(cv2.imread(str(fixture)), (1920, 1080), interpolation=cv2.INTER_AREA)
+    assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "APRecovery"
+
+
+@pytest.mark.parametrize("item", ["gold", "silver", "bronze", "copper", "saint_quartz"])
+@pytest.mark.parametrize("size", [(1920, 1080), (1600, 896), (1280, 720), (768, 432)])
+def test_ap_recovery_confirmation_covers_the_battle_hud(cv_session, item, size):
+    _load_screen_assets(cv_session)
+    image = cv2.imread(str(SCREENSHOTS / f"ap_recovery/cn_{item}_dialog.png"))
+    # At 768×432 the background battle scores higher than the visible gold apple dialog title.
+    image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "APRecovery"
+
+
+def test_battle_without_ap_recovery_dialog_still_routes_to_battle(cv_session):
+    _load_screen_assets(cv_session)
+    image = cv2.imread(str(SCREENSHOTS / "battle/scene/cn_wave_counter.png"))
+    assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "Battle"
 
 
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080), (1280, 720)))
 def test_friend_limit_dialog_is_detected_over_the_friend_request_page(cv_session, size):
-    _load_friend_request_assets(cv_session)
+    _load_screen_assets(cv_session)
 
     fixture = SCREENSHOTS / "battle_result/cn_friend_limit.png"
     image = cv2.imread(str(fixture))
@@ -66,7 +100,7 @@ def test_friend_limit_dialog_is_detected_over_the_friend_request_page(cv_session
     ),
 )
 def test_friend_limit_probe_does_not_match_other_result_pages(cv_session, filename):
-    _load_friend_request_assets(cv_session)
+    _load_screen_assets(cv_session)
 
     fixture = SCREENSHOTS / filename
     image = cv2.imread(str(fixture))
@@ -82,7 +116,7 @@ def test_friend_limit_probe_does_not_match_other_result_pages(cv_session, filena
 
 
 def test_friend_limit_message_and_close_button_are_independent_probes(cv_session):
-    _load_friend_request_assets(cv_session)
+    _load_screen_assets(cv_session)
 
     fixture = SCREENSHOTS / "battle_result/cn_friend_limit.png"
     image = cv2.imread(str(fixture))
