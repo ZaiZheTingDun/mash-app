@@ -249,14 +249,17 @@ impl BondLimitRuntime {
     }
 
     /// Position of a servant without a goal that reached level 10 or more in
-    /// this battle.
+    /// this battle, judged while a level-up overlay is up.
     pub(crate) fn full_namesake(&self) -> Option<u32> {
         self.namesakes
             .iter()
             .find(|namesake| {
-                namesake.round.leveled_up
-                    && (namesake.round.above_base_cap
-                        || namesake.round.state == Some(BondColumnState::Max))
+                let at_cap = namesake.round.state == Some(BondColumnState::Max);
+                // The artwork may cover the mark before it is complete, but a
+                // servant that was short of its cap a battle ago leveled up too.
+                let leveled_up = namesake.round.leveled_up
+                    || (at_cap && namesake.history == NamesakeHistory::Gaining);
+                leveled_up && (namesake.round.above_base_cap || at_cap)
             })
             .map(|namesake| namesake.slot_index)
     }

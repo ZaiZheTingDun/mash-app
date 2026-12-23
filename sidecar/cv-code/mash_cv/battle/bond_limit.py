@@ -35,10 +35,13 @@ class ColumnMark(NamedTuple):
     x: int
     y: int
     threshold: float
+    # How far above its place the mark is already accepted.
+    drop: int = 0
 
 
-# Only the first two characters of "等级提升": stars cross the other two.
-LEVEL_UP_MARK = ColumnMark("battle-result/text_bond_column_level_up", -104, 532, 0.57)
+# Only the first two characters of "等级提升": stars cross the other two. The
+# mark drops into place while the artwork already slides in from the left.
+LEVEL_UP_MARK = ColumnMark("battle-result/text_bond_column_level_up", -104, 532, 0.57, drop=64)
 # Stands for the first ten levels once the cap is above 10.
 ABOVE_BASE_CAP_MARK = ColumnMark("battle-result/icon_bond_above_base_cap", -126, 646, 0.5)
 MARK_SEARCH_PIXELS = 6
@@ -168,8 +171,9 @@ def _mark_score(store: TemplateStore, img: np.ndarray, column: int, mark: Column
     height, width = template.shape[:2]
     sx, sy = img.shape[1] / DIGIT_REFERENCE_WIDTH, img.shape[0] / DIGIT_REFERENCE_HEIGHT
     x = round(BOND_COLUMN_CENTERS[column] * DIGIT_REFERENCE_WIDTH) + mark.x - MARK_SEARCH_PIXELS
-    y = mark.y - MARK_SEARCH_PIXELS
-    size = (width + 2 * MARK_SEARCH_PIXELS, height + 2 * MARK_SEARCH_PIXELS)
+    drop = 0 if overlay else mark.drop
+    y = mark.y - MARK_SEARCH_PIXELS - drop
+    size = (width + 2 * MARK_SEARCH_PIXELS, height + 2 * MARK_SEARCH_PIXELS + drop)
     crop = img[round(y * sy) : round((y + size[1]) * sy), round(x * sx) : round((x + size[0]) * sx)]
     if crop.shape[1::-1] != size:
         crop = cv2.resize(crop, size, interpolation=cv2.INTER_AREA if sx > 1 else cv2.INTER_CUBIC)

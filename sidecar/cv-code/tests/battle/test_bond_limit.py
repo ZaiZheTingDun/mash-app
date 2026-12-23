@@ -223,6 +223,13 @@ def test_watched_columns_are_read_before_a_level_up_covers_them(watch_columns):
     assert [c["aboveBaseCap"] for c in columns] == [True, True, False, False, True]
 
 
+def test_a_level_up_mark_counts_while_it_still_drops_into_place(read_columns):
+    # 10 -> 11 at the cap, with the artwork already covering the first column.
+    columns = read_columns(cv2.imread(str(CAPTURES / "cn_bond_columns_level_up_dropping.jpg")))
+    assert [c["leveledUp"] for c in columns] == [False, False, False, False, True]
+    assert [c["state"] for c in columns[1:]] == ["gaining", "gaining", "gaining", "max"]
+
+
 def test_watching_columns_gives_up_when_the_totals_never_settle(watch_columns):
     counting = cv2.imread(str(CAPTURES / "cn_bond_columns_counting.jpg"))
     columns, elapsed = watch_columns((60, counting))

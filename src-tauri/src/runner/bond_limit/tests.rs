@@ -377,14 +377,31 @@ mod shared_name {
     }
 
     #[test]
+    fn a_total_that_filled_up_since_the_last_battle_replaces_a_covered_mark() {
+        let full = (OTHER, column(Some(BondColumnState::Max)));
+        let mut runtime = medusas();
+        settle(&mut runtime, &[]);
+        runtime.finish_round();
+        settle(&mut runtime, &[full]);
+        assert!(stops(&mut runtime, &[medusa(10)]));
+
+        // It may have been full all along when no earlier battle tells.
+        let mut runtime = medusas();
+        settle(&mut runtime, &[full]);
+        assert!(!stops(&mut runtime, &[medusa(11)]));
+        runtime.finish_round();
+        settle(&mut runtime, &[full]);
+        assert!(!stops(&mut runtime, &[medusa(11)]));
+    }
+
+    #[test]
     fn an_overlooked_full_bond_stops_a_round_later() {
         let mut runtime = medusas();
         let full = (OTHER, column(Some(BondColumnState::Max)));
         settle(&mut runtime, &[]);
         runtime.finish_round();
-        // The level-up mark was missed. One reading may still be a mistake.
+        // No overlay was seen. One reading alone may still be a mistake.
         settle(&mut runtime, &[full]);
-        assert_eq!(runtime.full_namesake(), None);
         assert_eq!(runtime.overlooked_namesake(), None);
         runtime.finish_round();
         settle(&mut runtime, &[full]);
