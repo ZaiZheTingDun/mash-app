@@ -2548,7 +2548,7 @@ dependencies = [
 
 [[package]]
 name = "mash"
-version = "0.39.1"
+version = "0.39.1-beta.136"
 dependencies = [
  "base64 0.22.1",
  "flate2",
