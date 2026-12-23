@@ -18,6 +18,8 @@ pub(crate) use friend_request::FriendRequestProgress;
 
 /// "Next" arrow on the bond-points result page.
 pub(crate) const BATTLE_RESULT_BOND_NEXT: Point = Point::new(0.041, 0.945);
+/// "Close" on the Craft Essence page that follows reaching bond level 10.
+pub(crate) const BATTLE_RESULT_BOND_CE_CLOSE: Point = Point::new(0.030, 0.057);
 /// "Next" arrow on the EXP-gain result page (same physical button as bond).
 pub(crate) const BATTLE_RESULT_EXP_NEXT: Point = Point::new(0.041, 0.945);
 /// "Next" button on the loot/drops summary page.
@@ -262,6 +264,7 @@ pub(crate) fn is_battle_result_screen(screen: Screen) -> bool {
     matches!(
         screen,
         Screen::BattleResultBond
+            | Screen::BattleResultBondCe
             | Screen::BattleResultExp
             | Screen::BattleResultLoot
             | Screen::BattleResultFriendRequest
@@ -380,6 +383,20 @@ impl Runner {
             "BattleResultBond",
             &detected_label,
             BATTLE_RESULT_BOND_NEXT,
+            BATTLE_RESULT_TAP_INTERVAL,
+            BATTLE_RESULT_TAP_TIMEOUT,
+        )?;
+        Ok(())
+    }
+
+    /// Nothing but its own close button leaves this page, not even the generic
+    /// popup skip.
+    pub(crate) fn handle_battle_result_bond_ce(&mut self) -> AutomationResult<()> {
+        self.emit("BattleResultBondCe", "获得牵绊礼装，关闭礼装页面");
+        self.tap_until_screen_changes(
+            "BattleResultBondCe",
+            Screen::BattleResultBondCe,
+            BATTLE_RESULT_BOND_CE_CLOSE,
             BATTLE_RESULT_TAP_INTERVAL,
             BATTLE_RESULT_TAP_TIMEOUT,
         )?;

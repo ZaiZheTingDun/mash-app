@@ -242,8 +242,36 @@ fn bond_result_stop_action_continues_when_max_level_read_fails() {
 }
 
 #[test]
+fn bond_ce_page_between_results_neither_adds_nor_loses_a_round() {
+    let config: RunConfig = serde_json::from_value(minimal_run_config_json()).unwrap();
+    let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, Some(2));
+    let mut settlement = Settlement::default();
+
+    // Opened by the player before the fight: returning to setup is no settlement.
+    for screen in [
+        Screen::SupportSelect,
+        Screen::BattleResultBondCe,
+        Screen::SupportSelect,
+        Screen::BattleResultBondCe,
+        Screen::TeamConfirm,
+        Screen::Battle,
+        Screen::BattleResultBond,
+        Screen::BattleResultBondCe,
+        Screen::BattleResultExp,
+        Screen::BattleResultLoot,
+    ] {
+        assert_eq!(settlement.observe(screen, &config, &run), None, "{screen}");
+    }
+    assert_eq!(
+        settlement.observe(Screen::BattleResultContinue, &config, &run),
+        Some(1)
+    );
+}
+
+#[test]
 fn battle_result_popup_skip_only_applies_to_result_screens() {
     assert!(is_battle_result_screen(Screen::BattleResultBond));
+    assert!(is_battle_result_screen(Screen::BattleResultBondCe));
     assert!(is_battle_result_screen(Screen::BattleResultExp));
     assert!(is_battle_result_screen(Screen::BattleResultLoot));
     assert!(is_battle_result_screen(Screen::BattleResultFriendRequest));

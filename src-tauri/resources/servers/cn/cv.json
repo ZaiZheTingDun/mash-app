@@ -813,6 +813,41 @@
         }
       }
     },
+    "BattleResultBondCe": {
+      "detect": {
+        "requiredTemplates": [
+          {
+            "template": "battle-result/button_bond_ce_close",
+            "region": {
+              "x": 0,
+              "y": 0,
+              "w": 0.075,
+              "h": 0.115
+            },
+            "threshold": 0.85,
+            "templateReferenceWidth": 1920
+          },
+          {
+            "template": "battle-result/text_battle_result_bond_ce",
+            "region": {
+              "x": 0.895,
+              "y": 0.078,
+              "w": 0.095,
+              "h": 0.055
+            },
+            "threshold": 0.7,
+            "templateReferenceWidth": 1920,
+            "masked": true
+          }
+        ],
+        "priority": 10
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    },
     "BattleResultContinue": {
       "detect": {
         "template": "battle-result/text_battle_result_continue",

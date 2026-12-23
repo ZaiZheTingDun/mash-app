@@ -197,6 +197,16 @@ fn bond_level_up_screen_routes_to_bond_handler() {
 }
 
 #[test]
+fn bond_ce_screen_round_trips_and_is_requested_during_battles() {
+    assert_eq!(
+        "BattleResultBondCe".parse::<Screen>().unwrap(),
+        Screen::BattleResultBondCe
+    );
+    assert_eq!(Screen::BattleResultBondCe.to_string(), "BattleResultBondCe");
+    assert!(super::types::BATTLE_DETECTION_SCREENS.contains(&"BattleResultBondCe"));
+}
+
+#[test]
 fn exp_level_up_screen_routes_to_exp_handler() {
     assert_eq!(
         "BattleResultExpLevelUp".parse::<Screen>().unwrap(),

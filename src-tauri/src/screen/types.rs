@@ -947,6 +947,8 @@ pub enum Screen {
     BattleResultExp,
     /// Bond-points summary.
     BattleResultBond,
+    /// Craft Essence detail page shown when a servant reaches bond level 10.
+    BattleResultBondCe,
     /// Final "Continue / Next" page closing out the result sequence.
     BattleResultContinue,
     /// Friend-request prompt that appears after a battle when an
@@ -973,6 +975,7 @@ pub(super) const BATTLE_DETECTION_SCREENS: &[&str] = &[
     "BattleResultMasterLevelUp",
     "BattleResultBond",
     "BattleResultBondLevelUp",
+    "BattleResultBondCe",
     "BattleResultContinue",
     "BattleResultFriendRequest",
     "APRecovery",
@@ -996,6 +999,7 @@ impl std::fmt::Display for Screen {
             Self::BattleResultLoot => write!(f, "BattleResultLoot"),
             Self::BattleResultExp => write!(f, "BattleResultExp"),
             Self::BattleResultBond => write!(f, "BattleResultBond"),
+            Self::BattleResultBondCe => write!(f, "BattleResultBondCe"),
             Self::BattleResultContinue => write!(f, "BattleResultContinue"),
             Self::BattleResultFriendRequest => write!(f, "BattleResultFriendRequest"),
             Self::APRecovery => write!(f, "APRecovery"),
@@ -1026,6 +1030,7 @@ impl FromStr for Screen {
                 Self::BattleResultExp
             }
             "BattleResultBond" | "BattleResultBondLevelUp" => Self::BattleResultBond,
+            "BattleResultBondCe" => Self::BattleResultBondCe,
             "BattleResultContinue" => Self::BattleResultContinue,
             "BattleResultFriendRequest" => Self::BattleResultFriendRequest,
             "APRecovery" => Self::APRecovery,

@@ -1001,6 +1001,48 @@ class TestDetectScreen:
         assert result["screen"] == "BattleResultBondLevelUp"
         assert result["score"] >= 0.85
 
+    @pytest.mark.parametrize("name", ["cn_bond_ce", "cn_bond_ce_sparkle"])
+    @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (1600, 900), (2560, 1440)])
+    def test_cn_bond_ce_page_detects_real_capture(self, cv_session, name, size):
+        """Reaching bond level 10 opens a page only its close button leaves."""
+        cv_session.store.load_templates(str(SERVERS / "cn/templates"))
+        cv_session.settings.load_config(str(SERVERS / "cn/cv.json"))
+        img = cv2.imread(str(SCREENSHOTS / f"battle_result/{name}.jpg"))
+        frame = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, frame)
+        assert result["screen"] == "BattleResultBondCe"
+
+    def test_cn_bond_ce_page_needs_both_the_close_button_and_the_subtitle(self, cv_session):
+        """Servant details share the close button but show the class instead."""
+        cv_session.store.load_templates(str(SERVERS / "cn/templates"))
+        cv_session.settings.load_config(str(SERVERS / "cn/cv.json"))
+        page = cv2.imread(str(SCREENSHOTS / "battle_result/cn_bond_ce.jpg"))
+        servant = page.copy()
+        title = cv2.imread(str(SCREENSHOTS / "bond_limit/cn_detail_at_cap.jpg"))
+        servant[:144, 1052:1904] = title[:144, 1052:1904]
+        no_close = page.copy()
+        no_close[:120, :120] = 0
+        for frame in (servant, no_close):
+            result = cv_screen._detect_screen(
+                cv_session.settings, cv_session.store, frame, ["BattleResultBondCe"]
+            )
+            assert result["screen"] == "Unknown"
+
+    def test_cn_bond_ce_page_is_not_reported_for_other_captures(self, cv_session):
+        cv_session.store.load_templates(str(SERVERS / "cn/templates"))
+        cv_session.settings.load_config(str(SERVERS / "cn/cv.json"))
+        captures = [
+            path
+            for path in SCREENSHOTS.rglob("*")
+            if path.suffix in (".jpg", ".png") and not path.stem.startswith("cn_bond_ce")
+        ]
+        assert captures
+        for path in captures:
+            result = cv_screen._detect_screen(
+                cv_session.settings, cv_session.store, cv2.imread(str(path)), ["BattleResultBondCe"]
+            )
+            assert result["screen"] == "Unknown", path
+
     def test_jp_battle_result_bond_level_up_detects_real_capture(self, cv_session):
         """JP bond level-up text sits higher than CN, while the battle HUD
         remains visible; the dedicated result screen must still win."""
