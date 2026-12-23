@@ -177,7 +177,7 @@ impl BattleState {
         let Some(last_at) = self.attack_animation_skip_at else {
             return false;
         };
-        if at.saturating_duration_since(last_at) < Duration::from_secs(1) {
+        if at.saturating_duration_since(last_at) < ANIMATION_SKIP_INTERVAL {
             return false;
         }
         self.attack_animation_skip_at = Some(at);
@@ -202,9 +202,8 @@ impl BattleState {
 
     pub(crate) fn resume_after_team_verification(&mut self, at: Instant) {
         if let BattleFlowState::AwaitingBattleLoad { ref mut wait, .. } = self.flow {
-            wait.last_tap_at = at;
+            wait.restart_timers(at);
             wait.polls = 0;
-            wait.team_confirm_polls = 0;
         }
     }
 
@@ -329,9 +328,8 @@ pub(crate) fn battle_flow_transition(
             BattleFlowState::AwaitingBattleLoad { mut wait, .. },
             BattleFlowEvent::QuestStartTapped { source, at },
         ) => {
-            wait.last_tap_at = at;
+            wait.restart_timers(at);
             wait.tap_attempts += 1;
-            wait.team_confirm_polls = 0;
             Some(BattleFlowState::AwaitingBattleLoad { source, wait })
         }
         (BattleFlowState::PreBattle, BattleFlowEvent::QuestStartTapped { source, at }) => {
@@ -412,13 +410,15 @@ pub(crate) fn battle_flow_transition(
     }
 }
 
+const ANIMATION_SKIP_INTERVAL: Duration = Duration::from_secs(1);
 const QUEST_START_RETRY_DELAY: Duration = Duration::from_secs(3);
 const QUEST_START_STABLE_POLLS: u32 = 2;
 const QUEST_START_MAX_TAP_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BattleLoadWait {
-    last_tap_at: Instant,
+    last_start_at: Instant,
+    last_skip_at: Instant,
     tap_attempts: u32,
     polls: u32,
     team_confirm_polls: u32,
@@ -427,11 +427,18 @@ pub(crate) struct BattleLoadWait {
 impl BattleLoadWait {
     pub(crate) fn new(at: Instant) -> Self {
         Self {
-            last_tap_at: at,
+            last_start_at: at,
+            last_skip_at: at,
             tap_attempts: 1,
             polls: 0,
             team_confirm_polls: 0,
         }
+    }
+
+    fn restart_timers(&mut self, at: Instant) {
+        self.last_start_at = at;
+        self.last_skip_at = at;
+        self.team_confirm_polls = 0;
     }
 }
 
@@ -439,6 +446,7 @@ impl BattleLoadWait {
 pub(crate) enum BattleLoadGate {
     NotWaiting,
     Waiting,
+    SkipAnimation,
     RetryStart { attempt: u32 },
     TimedOut,
     StartRetriesExhausted,
@@ -462,7 +470,7 @@ fn observe_battle_load_wait(
 
     wait.polls = wait.polls.saturating_add(1);
     wait.team_confirm_polls = if screen == Screen::TeamConfirm
-        && at.saturating_duration_since(wait.last_tap_at) >= QUEST_START_RETRY_DELAY
+        && at.saturating_duration_since(wait.last_start_at) >= QUEST_START_RETRY_DELAY
     {
         wait.team_confirm_polls.saturating_add(1)
     } else {
@@ -478,6 +486,11 @@ fn observe_battle_load_wait(
                 attempt: wait.tap_attempts + 1,
             }
         }
+    } else if screen == Screen::Unknown
+        && at.saturating_duration_since(wait.last_skip_at) >= ANIMATION_SKIP_INTERVAL
+    {
+        wait.last_skip_at = at;
+        BattleLoadGate::SkipAnimation
     } else {
         BattleLoadGate::Waiting
     };

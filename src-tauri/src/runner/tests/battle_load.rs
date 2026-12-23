@@ -11,8 +11,8 @@ fn battle_load_ignores_setup_frames_during_start_grace_period() {
     for (index, screen) in [
         Screen::TeamConfirm,
         Screen::TeamConfirm,
-        Screen::Unknown,
         Screen::TeamChange,
+        Screen::ServantSelect,
         Screen::SupportSelect,
     ]
     .into_iter()
@@ -92,7 +92,11 @@ fn battle_load_unknown_and_other_screens_break_retry_confirmation() {
         );
         assert_eq!(
             battle.observe_battle_load(screen, at + Duration::from_secs(5), 100),
-            BattleLoadGate::Waiting
+            if screen == Screen::Unknown {
+                BattleLoadGate::SkipAnimation
+            } else {
+                BattleLoadGate::Waiting
+            }
         );
         assert_eq!(
             battle.observe_battle_load(Screen::TeamConfirm, at + Duration::from_secs(6), 100),
@@ -180,7 +184,7 @@ fn battle_load_timeout_counts_mixed_frames_and_survives_a_retry() {
     });
     assert_eq!(
         battle.observe_battle_load(Screen::Unknown, at + Duration::from_secs(1), 5),
-        BattleLoadGate::Waiting
+        BattleLoadGate::SkipAnimation
     );
     assert_eq!(
         battle.observe_battle_load(Screen::TeamConfirm, at + Duration::from_secs(4), 5),
@@ -195,7 +199,7 @@ fn battle_load_timeout_counts_mixed_frames_and_survives_a_retry() {
         at: at + Duration::from_secs(5),
     });
     assert_eq!(
-        battle.observe_battle_load(Screen::Unknown, at + Duration::from_secs(6), 5),
+        battle.observe_battle_load(Screen::Unknown, at + Duration::from_millis(5500), 5),
         BattleLoadGate::Waiting
     );
     assert_eq!(
@@ -219,7 +223,7 @@ fn battle_load_waits_through_unknown_until_battle_or_attack_arrives() {
         for seconds in 1..4 {
             assert_eq!(
                 battle.observe_battle_load(Screen::Unknown, at + Duration::from_secs(seconds), 4),
-                BattleLoadGate::Waiting
+                BattleLoadGate::SkipAnimation
             );
         }
         // A destination arriving on the final allowed poll is still success.
@@ -268,6 +272,49 @@ fn battle_load_ap_recovery_releases_guard_and_allows_a_fresh_start() {
             wait: BattleLoadWait::new(restarted_at)
         }
     );
+}
+
+#[test]
+fn battle_load_without_intro_never_taps_skip() {
+    let mut battle = BattleState::new();
+    let at = Instant::now();
+    assert_eq!(
+        battle.observe_battle_load(Screen::Unknown, at, 100),
+        BattleLoadGate::NotWaiting
+    );
+    battle.transition(BattleFlowEvent::QuestStartTapped {
+        source: BattleLoadSource::TeamConfirm,
+        at,
+    });
+    assert_eq!(
+        battle.observe_battle_load(Screen::Battle, at + Duration::from_secs(1), 100),
+        BattleLoadGate::NotWaiting
+    );
+    assert_eq!(battle.flow, BattleFlowState::BattleReady);
+    assert!(!battle.attack_animation_skip_due(Screen::Battle, false, at + Duration::from_secs(2)));
+}
+
+#[test]
+fn battle_load_skips_only_unknown_frames_once_per_second_until_timeout() {
+    let mut battle = BattleState::new();
+    let at = Instant::now();
+    battle.transition(BattleFlowEvent::QuestStartTapped {
+        source: BattleLoadSource::TeamConfirm,
+        at,
+    });
+    for (millis, screen, expected) in [
+        (999, Screen::Unknown, BattleLoadGate::Waiting),
+        (1000, Screen::TeamConfirm, BattleLoadGate::Waiting),
+        (1100, Screen::Unknown, BattleLoadGate::SkipAnimation),
+        (2099, Screen::Unknown, BattleLoadGate::Waiting),
+        (2100, Screen::Unknown, BattleLoadGate::SkipAnimation),
+        (3100, Screen::Unknown, BattleLoadGate::TimedOut),
+    ] {
+        assert_eq!(
+            battle.observe_battle_load(screen, at + Duration::from_millis(millis), 6),
+            expected
+        );
+    }
 }
 
 #[test]

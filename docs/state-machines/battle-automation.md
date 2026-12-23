@@ -39,6 +39,7 @@
 stateDiagram-v2
     [*] --> PreBattle
     PreBattle --> AwaitingBattleLoad: 开始任务点击成功
+    AwaitingBattleLoad --> AwaitingBattleLoad: Unknown 时按间隔尝试跳过开场动画
     AwaitingBattleLoad --> PreBattle: 出现 APRecovery
     AwaitingBattleLoad --> BattleReady: 进入 Battle
     AwaitingBattleLoad --> AttackScreen: 进入 Attack
@@ -67,6 +68,7 @@ stateDiagram-v2
 
 - 每次点击前使用同一张临时 PNG 校验队伍确认页、开始按钮、自有从者、已配置的概念礼装及御主礼装。国服自有冠位礼装弹窗使用独立截图，恢复队伍确认后用新帧复核。空从者槽位整槽跳过，助战沿用原有选择检查。点击成功才进入加载等待。
 - 加载期间不重复执行战前操作。补点需距上次点击至少 3 秒、连续两次识别为队伍确认页，并用新帧重新执行统一编队检查；最多点击 3 次（首次加 2 次补点）。
+- 成功点击开始任务（含补点）满 1 秒后，仅在画面为 `Unknown` 时尝试点击战斗跳过区，两次跳过至少间隔 1 秒。跳过不影响开始按钮的补点计时或加载超时。识别到 `Battle`、`Attack` 或 `APRecovery` 即结束开场跳过，超时当次不再点击。
 - `Unknown` 或其他页面打断连续确认，不触发补点。加载等待按全局识别超时累计，补点或页面交替不重置计数。
 - 到达 `Battle` 后仍需确认攻击按钮可用；进入 AP 恢复时退出加载等待，恢复后重新校验。
 
