@@ -116,7 +116,13 @@ impl BattleRunHandle {
         self.advance_after_settlement(repeat, |continue_quest| {
             screen != Screen::BattleResultContinue || tap_result_button(continue_quest)
         })
-        .then(BattleState::new)
+        .then(|| {
+            let mut battle = BattleState::new();
+            if screen == Screen::BattleResultContinue {
+                battle.flow = BattleFlowState::AwaitingRepeatSupport;
+            }
+            battle
+        })
     }
 }
 

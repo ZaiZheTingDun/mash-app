@@ -1,8 +1,7 @@
 //! Development telemetry for the Runner's accepted battle transitions.
 
 use super::{
-    is_battle_result_screen, BattleFlowEvent, BattleFlowState, BattleFlowTransition,
-    BattleLoadGate, Pick, Screen,
+    is_battle_result_screen, BattleFlowEvent, BattleFlowTransition, BattleLoadGate, Pick, Screen,
 };
 use crate::telemetry::BATTLE_TARGET;
 use tracing::{field, info_span, Span};
@@ -136,19 +135,22 @@ impl BattleTrace {
                 self.start_taps += 1;
                 self.start_phase(Phase::Load);
             }
-            BattleFlowEvent::BattleLoadObserved { .. } => match transition.battle_load_gate {
+            BattleFlowEvent::BattleLoadObserved { screen, .. } => match transition.battle_load_gate
+            {
                 Some(BattleLoadGate::TimedOut) => {
                     self.finish_with_reason("timed_out", "battle_load")
                 }
                 Some(BattleLoadGate::StartRetriesExhausted) => {
                     self.finish_with_reason("failed", "start_retries_exhausted");
                 }
-                Some(BattleLoadGate::NotWaiting)
-                    if transition.next == BattleFlowState::PreBattle =>
-                {
-                    self.finish_with_reason("left_screen", "ap_recovery");
-                }
-                Some(BattleLoadGate::NotWaiting) => self.end_phase("ready"),
+                Some(BattleLoadGate::NotWaiting) => match screen {
+                    Screen::Battle | Screen::Attack => self.end_phase("ready"),
+                    Screen::APRecovery => self.finish_with_reason("left_screen", "ap_recovery"),
+                    Screen::SupportSelect => {
+                        self.finish_with_reason("left_screen", "support_select")
+                    }
+                    _ => self.finish_with_reason("left_screen", "quest_setup"),
+                },
                 _ => {}
             },
             BattleFlowEvent::BattleActionable => self.begin_turn(),

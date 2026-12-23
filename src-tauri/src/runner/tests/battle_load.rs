@@ -341,3 +341,114 @@ fn battle_load_guard_is_not_active_without_a_successful_start_tap() {
         BattleLoadGate::NotWaiting
     );
 }
+
+fn repeated_battle() -> BattleState {
+    let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, Some(2));
+    run.count_settled_round();
+    run.next_battle_after_settlement(Screen::BattleResultContinue, false, |repeat| {
+        assert!(repeat);
+        true
+    })
+    .unwrap()
+}
+
+fn repeat_support_tapped(at: Instant) -> BattleFlowEvent {
+    BattleFlowEvent::QuestStartTapped {
+        source: BattleLoadSource::RepeatSupport,
+        at,
+    }
+}
+
+#[test]
+fn repeat_skips_intro_every_second_only_after_support_selection() {
+    let at = Instant::now();
+    for destination in [Screen::Battle, Screen::Attack] {
+        let mut battle = repeated_battle();
+        for screen in [Screen::APRecovery, Screen::SupportSelect, Screen::Unknown] {
+            assert_eq!(
+                battle.observe_battle_load(screen, at, 10),
+                BattleLoadGate::NotWaiting
+            );
+        }
+        assert!(battle.transition(repeat_support_tapped(at)).accepted);
+        for (millis, expected) in [
+            (999, BattleLoadGate::Waiting),
+            (1000, BattleLoadGate::SkipAnimation),
+            (1999, BattleLoadGate::Waiting),
+            (2000, BattleLoadGate::SkipAnimation),
+        ] {
+            assert_eq!(
+                battle.observe_battle_load(Screen::Unknown, at + Duration::from_millis(millis), 10),
+                expected
+            );
+        }
+        for screen in [destination, Screen::Unknown] {
+            assert_eq!(
+                battle.observe_battle_load(screen, at + Duration::from_secs(3), 10),
+                BattleLoadGate::NotWaiting
+            );
+        }
+    }
+}
+
+#[test]
+fn repeat_support_releases_setup_screens_without_spending_start_retries() {
+    let at = Instant::now();
+    for screen in [
+        Screen::SupportSelect,
+        Screen::APRecovery,
+        Screen::TeamConfirm,
+    ] {
+        let mut battle = repeated_battle();
+        assert!(battle.transition(repeat_support_tapped(at)).accepted);
+        let next = at + Duration::from_secs(3);
+        assert_eq!(
+            battle.observe_battle_load(screen, next, 10),
+            BattleLoadGate::NotWaiting
+        );
+        assert_eq!(
+            battle.observe_battle_load(Screen::Unknown, next, 10),
+            BattleLoadGate::NotWaiting
+        );
+        if screen == Screen::TeamConfirm {
+            assert_eq!(battle.flow, BattleFlowState::PreBattle);
+            battle.transition(BattleFlowEvent::QuestStartTapped {
+                source: BattleLoadSource::TeamConfirm,
+                at: next,
+            });
+            assert_eq!(
+                battle.flow,
+                BattleFlowState::AwaitingBattleLoad {
+                    source: BattleLoadSource::TeamConfirm,
+                    wait: BattleLoadWait::new(next),
+                }
+            );
+        } else {
+            assert!(battle.transition(repeat_support_tapped(next)).accepted);
+            assert_eq!(
+                battle.observe_battle_load(Screen::Unknown, next, 10),
+                BattleLoadGate::Waiting
+            );
+            assert_eq!(
+                battle.observe_battle_load(Screen::Unknown, next + Duration::from_secs(1), 2),
+                BattleLoadGate::TimedOut
+            );
+        }
+    }
+}
+
+#[test]
+fn first_run_and_manual_return_do_not_start_loading_on_support_selection() {
+    let at = Instant::now();
+    let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, None);
+    let manual = run
+        .next_battle_after_settlement(Screen::SupportSelect, true, |_| unreachable!())
+        .unwrap();
+    for mut battle in [BattleState::new(), manual] {
+        assert!(!battle.transition(repeat_support_tapped(at)).accepted);
+        assert_eq!(
+            battle.observe_battle_load(Screen::Unknown, at + Duration::from_secs(2), 10),
+            BattleLoadGate::NotWaiting
+        );
+    }
+}
