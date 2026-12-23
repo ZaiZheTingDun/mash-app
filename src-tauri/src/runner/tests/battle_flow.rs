@@ -88,13 +88,13 @@ fn battle_flow_runs_full_attack_cycle_through_explicit_states() {
 fn attack_animation_skip_requires_a_successful_submission_and_one_second_between_taps() {
     let mut battle = BattleState::new();
     let at = Instant::now();
-    assert!(!battle.attack_animation_skip_due(Screen::Unknown, false, at));
+    assert!(!battle.animation_skip_due(Screen::Unknown, false, at));
     assert!(
         !battle
             .transition(BattleFlowEvent::AttackCardsSubmitted { at })
             .accepted
     );
-    assert!(!battle.attack_animation_skip_due(Screen::Battle, false, at + Duration::from_secs(2)));
+    assert!(!battle.animation_skip_due(Screen::Battle, false, at + Duration::from_secs(2)));
 
     battle.transition(BattleFlowEvent::AttackScreenDetected);
     battle.transition(BattleFlowEvent::AttackCardsSubmitted { at });
@@ -109,7 +109,7 @@ fn attack_animation_skip_requires_a_successful_submission_and_one_second_between
         (6000, Screen::Unknown, true),
     ] {
         assert_eq!(
-            battle.attack_animation_skip_due(screen, false, at + Duration::from_millis(millis)),
+            battle.animation_skip_due(screen, false, at + Duration::from_millis(millis)),
             due,
             "at {millis} ms on {screen:?}"
         );
@@ -122,12 +122,12 @@ fn attack_animation_skip_stops_when_actionable_even_before_hud_is_readable() {
     let mut battle = BattleState::new();
     battle.transition(BattleFlowEvent::AttackScreenDetected);
     battle.transition(BattleFlowEvent::AttackCardsSubmitted { at });
-    assert!(!battle.attack_animation_skip_due(Screen::Battle, true, at + Duration::from_secs(1)));
+    assert!(!battle.animation_skip_due(Screen::Battle, true, at + Duration::from_secs(1)));
     // Turn progression still waits for the HUD; skips must already be disabled.
     assert!(battle.awaiting_attack_resolution());
-    assert!(!battle.attack_animation_skip_due(Screen::Unknown, false, at + Duration::from_secs(2)));
+    assert!(!battle.animation_skip_due(Screen::Unknown, false, at + Duration::from_secs(2)));
     battle.transition(BattleFlowEvent::PostAttackHudWaitStarted { at });
-    assert!(!battle.attack_animation_skip_due(Screen::Battle, false, at + Duration::from_secs(3)));
+    assert!(!battle.animation_skip_due(Screen::Battle, false, at + Duration::from_secs(3)));
 }
 
 #[test]
@@ -149,24 +149,16 @@ fn attack_animation_skip_stays_disabled_after_another_page_until_next_submission
         let mut battle = BattleState::new();
         battle.transition(BattleFlowEvent::AttackScreenDetected);
         battle.transition(BattleFlowEvent::AttackCardsSubmitted { at });
-        assert!(!battle.attack_animation_skip_due(screen, false, at + Duration::from_secs(1)));
-        assert!(!battle.attack_animation_skip_due(
-            Screen::Unknown,
-            false,
-            at + Duration::from_secs(2)
-        ));
-        assert!(!battle.attack_animation_skip_due(
-            Screen::Battle,
-            false,
-            at + Duration::from_secs(3)
-        ));
+        assert!(!battle.animation_skip_due(screen, false, at + Duration::from_secs(1)));
+        assert!(!battle.animation_skip_due(Screen::Unknown, false, at + Duration::from_secs(2)));
+        assert!(!battle.animation_skip_due(Screen::Battle, false, at + Duration::from_secs(3)));
 
         battle.transition(BattleFlowEvent::PostAttackHudResolved);
         battle.transition(BattleFlowEvent::AttackScreenDetected);
         let next_at = at + Duration::from_secs(4);
         battle.transition(BattleFlowEvent::AttackCardsSubmitted { at: next_at });
-        assert!(!battle.attack_animation_skip_due(Screen::Battle, false, next_at));
-        assert!(battle.attack_animation_skip_due(
+        assert!(!battle.animation_skip_due(Screen::Battle, false, next_at));
+        assert!(battle.animation_skip_due(
             Screen::Unknown,
             false,
             next_at + Duration::from_secs(1)
@@ -180,11 +172,137 @@ fn attack_animation_skip_preserves_lingering_card_screen_recovery() {
     let mut battle = BattleState::new();
     battle.transition(BattleFlowEvent::AttackScreenDetected);
     battle.transition(BattleFlowEvent::AttackCardsSubmitted { at });
-    assert!(!battle.attack_animation_skip_due(Screen::Attack, false, at + Duration::from_secs(1)));
+    assert!(!battle.animation_skip_due(Screen::Attack, false, at + Duration::from_secs(1)));
     assert_eq!(battle.attack_submission_started_at(), Some(at));
-    assert!(battle.attack_animation_skip_due(Screen::Battle, false, at + Duration::from_secs(2)));
+    assert!(battle.animation_skip_due(Screen::Battle, false, at + Duration::from_secs(2)));
     battle.transition(BattleFlowEvent::BattleActionable);
-    assert!(!battle.attack_animation_skip_due(Screen::Unknown, false, at + Duration::from_secs(3)));
+    assert!(!battle.animation_skip_due(Screen::Unknown, false, at + Duration::from_secs(3)));
+}
+
+fn battle_loading_since(at: Instant) -> BattleState {
+    let mut battle = BattleState::new();
+    battle.transition(BattleFlowEvent::QuestStartTapped {
+        source: BattleLoadSource::TeamConfirm,
+        at,
+    });
+    battle.arm_entry_animation_skip(at);
+    battle
+}
+
+/// Mirrors the main loop: the load gate sees each frame before the skip check.
+fn entry_skip_due(battle: &mut BattleState, screen: Screen, at: Instant) -> bool {
+    battle.observe_battle_load(screen, at, 100);
+    battle.animation_skip_due(screen, false, at)
+}
+
+#[test]
+fn entry_animation_skip_taps_unknown_frames_once_per_second_until_actionable() {
+    let at = Instant::now();
+    let mut battle = battle_loading_since(at);
+    for (millis, screen, due) in [
+        (500, Screen::Unknown, false),
+        (1000, Screen::Unknown, true),
+        (1500, Screen::Unknown, false),
+        (2000, Screen::Unknown, true),
+        // The HUD can be recognized before the attack button is available.
+        (2500, Screen::Battle, false),
+        (3000, Screen::Battle, true),
+        (4000, Screen::Unknown, true),
+    ] {
+        assert_eq!(
+            entry_skip_due(&mut battle, screen, at + Duration::from_millis(millis)),
+            due,
+            "at {millis} ms on {screen:?}"
+        );
+    }
+
+    assert_eq!(battle.flow, BattleFlowState::BattleReady);
+    assert!(!battle.animation_skip_due(Screen::Battle, true, at + Duration::from_secs(5)));
+    assert!(!battle.animation_skip_due(Screen::Battle, false, at + Duration::from_secs(6)));
+    assert!(!battle.animation_skip_due(Screen::Unknown, false, at + Duration::from_secs(7)));
+}
+
+#[test]
+fn entry_animation_skip_never_taps_setup_pages_and_restarts_its_delay() {
+    for screen in [
+        Screen::TeamConfirm,
+        Screen::TeamChange,
+        Screen::SupportSelect,
+        Screen::ServantSelect,
+    ] {
+        let at = Instant::now();
+        let mut battle = battle_loading_since(at);
+        for (millis, screen, due) in [
+            (2000, screen, false),
+            (2500, Screen::Unknown, false),
+            (2900, screen, false),
+            (3500, Screen::Unknown, false),
+            (3900, Screen::Unknown, true),
+        ] {
+            assert_eq!(
+                entry_skip_due(&mut battle, screen, at + Duration::from_millis(millis)),
+                due,
+                "at {millis} ms on {screen:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn entry_animation_skip_stops_on_ap_recovery_and_attack_screen() {
+    for screen in [Screen::APRecovery, Screen::Attack] {
+        let at = Instant::now();
+        let mut battle = battle_loading_since(at);
+        assert!(!entry_skip_due(
+            &mut battle,
+            screen,
+            at + Duration::from_secs(2)
+        ));
+        assert!(!entry_skip_due(
+            &mut battle,
+            Screen::Unknown,
+            at + Duration::from_secs(4)
+        ));
+    }
+}
+
+#[test]
+fn entry_animation_skip_requires_arming_after_a_start_tap() {
+    let at = Instant::now();
+    let mut battle = BattleState::new();
+    battle.arm_entry_animation_skip(at);
+    assert!(!entry_skip_due(
+        &mut battle,
+        Screen::Unknown,
+        at + Duration::from_secs(2)
+    ));
+
+    // Interludes tap start without arming, so story pages are left alone.
+    battle.transition(BattleFlowEvent::QuestStartTapped {
+        source: BattleLoadSource::TeamConfirm,
+        at,
+    });
+    assert!(!entry_skip_due(
+        &mut battle,
+        Screen::Unknown,
+        at + Duration::from_secs(3)
+    ));
+}
+
+#[test]
+fn entry_animation_skip_does_not_delay_start_retries() {
+    let at = Instant::now();
+    let mut battle = battle_loading_since(at);
+    assert!(entry_skip_due(
+        &mut battle,
+        Screen::Unknown,
+        at + Duration::from_secs(1)
+    ));
+    battle.observe_battle_load(Screen::TeamConfirm, at + Duration::from_secs(3), 100);
+    assert_eq!(
+        battle.observe_battle_load(Screen::TeamConfirm, at + Duration::from_millis(3500), 100),
+        BattleLoadGate::RetryStart { attempt: 2 }
+    );
 }
 
 #[test]

@@ -200,7 +200,7 @@ impl Runner {
 
             // Battle needs an attack-button probe first; other observations
             // either keep animation skips running (Unknown) or stop them.
-            if screen != Screen::Battle && !self.skip_attack_animation_if_due(screen, false) {
+            if screen != Screen::Battle && !self.skip_animation_if_due(screen, false) {
                 return Ok(());
             }
 
@@ -436,15 +436,15 @@ impl Runner {
         transition
     }
 
-    fn skip_attack_animation_if_due(&mut self, screen: Screen, actionable: bool) -> bool {
+    fn skip_animation_if_due(&mut self, screen: Screen, actionable: bool) -> bool {
         if self
             .battle
-            .attack_animation_skip_due(screen, actionable, Instant::now())
+            .animation_skip_due(screen, actionable, Instant::now())
         {
             return battle_step!(
                 self,
                 "battle.skip_animation",
-                self.tap_skip_animation_button("出卡后等待战斗动作")
+                self.tap_skip_animation_button("等待战斗动作")
             );
         }
         true
@@ -466,6 +466,7 @@ impl Runner {
                 BattleLoadGate::NotWaiting => false,
                 BattleLoadGate::Waiting => {
                     self.emit("TeamConfirm", "等待进入战斗页面…");
+                    self.skip_animation_if_due(screen, false);
                     true
                 }
                 BattleLoadGate::RetryStart { attempt } => {
@@ -517,7 +518,7 @@ impl Runner {
         .map(|m| m.found)
         .unwrap_or(false);
 
-        if !self.skip_attack_animation_if_due(Screen::Battle, attack_present) {
+        if !self.skip_animation_if_due(Screen::Battle, attack_present) {
             return Ok(());
         }
 

@@ -16,9 +16,9 @@ pub(crate) struct BattleState {
     /// "where are we in the flow?" facts live in `flow` instead of booleans.
     pub(crate) flow: BattleFlowState,
     pub(super) speed_wait: BattleSpeedWait,
-    /// Submission/last skip time while waiting for attack animations. Cleared
-    /// as soon as Battle becomes actionable or another page is recognized.
-    attack_animation_skip_at: Option<Instant>,
+    /// Start/last skip time while waiting for battle-entry or attack animations.
+    /// Cleared as soon as Battle becomes actionable or another page is recognized.
+    animation_skip_at: Option<Instant>,
     /// Which battle-scene config index we're executing (0-based into the
     /// `scenes` vec). One config block = one battle scene as labeled in
     /// the HUD's `BATTLE m/n`.
@@ -111,7 +111,7 @@ impl BattleState {
             observed_party: None,
             flow: BattleFlowState::PreBattle,
             speed_wait: BattleSpeedWait::default(),
-            attack_animation_skip_at: None,
+            animation_skip_at: None,
             current_scene_index: 0,
             current_turn_index: 0,
             last_screen_scene: None,
@@ -151,22 +151,52 @@ impl BattleState {
             self.flow = transition.next;
             if let BattleFlowEvent::AttackCardsSubmitted { at } = event {
                 self.speed_wait = BattleSpeedWait::default();
-                self.attack_animation_skip_at = Some(at);
-            } else if !matches!(self.flow, BattleFlowState::AwaitingAttackResolution { .. }) {
-                self.attack_animation_skip_at = None;
+                self.animation_skip_at = Some(at);
+            } else if !self.keeps_animation_skip(event) {
+                self.animation_skip_at = None;
             }
         }
         transition
     }
 
-    pub(crate) fn attack_animation_skip_due(
+    /// Entry skips survive the first Battle frame because the HUD can appear
+    /// before the attack button does.
+    fn keeps_animation_skip(&self, event: BattleFlowEvent) -> bool {
+        match self.flow {
+            BattleFlowState::AwaitingBattleLoad { .. }
+            | BattleFlowState::AwaitingAttackResolution { .. } => true,
+            BattleFlowState::BattleReady => {
+                matches!(event, BattleFlowEvent::BattleLoadObserved { .. })
+            }
+            _ => false,
+        }
+    }
+
+    /// Start skipping entry animations after a successful quest-start tap.
+    pub(crate) fn arm_entry_animation_skip(&mut self, at: Instant) {
+        if matches!(self.flow, BattleFlowState::AwaitingBattleLoad { .. }) {
+            self.animation_skip_at = Some(at);
+        }
+    }
+
+    pub(crate) fn animation_skip_due(
         &mut self,
         screen: Screen,
         actionable: bool,
         at: Instant,
     ) -> bool {
+        // Setup pages can linger or reappear while the quest loads. Restart the
+        // delay so only a full second of unrecognized frames allows a tap.
+        if matches!(self.flow, BattleFlowState::AwaitingBattleLoad { .. })
+            && screen != Screen::Unknown
+        {
+            if let Some(last_at) = &mut self.animation_skip_at {
+                *last_at = at;
+            }
+            return false;
+        }
         if actionable || !matches!(screen, Screen::Battle | Screen::Attack | Screen::Unknown) {
-            self.attack_animation_skip_at = None;
+            self.animation_skip_at = None;
             return false;
         }
         // A lingering card screen belongs to the existing stuck-selection
@@ -174,13 +204,13 @@ impl BattleState {
         if screen == Screen::Attack {
             return false;
         }
-        let Some(last_at) = self.attack_animation_skip_at else {
+        let Some(last_at) = self.animation_skip_at else {
             return false;
         };
         if at.saturating_duration_since(last_at) < Duration::from_secs(1) {
             return false;
         }
-        self.attack_animation_skip_at = Some(at);
+        self.animation_skip_at = Some(at);
         true
     }
 
