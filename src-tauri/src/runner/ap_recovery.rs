@@ -27,10 +27,24 @@ impl ApRecoveryPage {
         }
     }
 
-    pub(super) fn observe(&mut self, screen: Screen) {
-        if classify_ap_recovery_close_observation(screen) == ApRecoveryCloseObservation::Closed {
-            *self = Self::Top;
+    pub(super) fn after_observation(current: Option<Self>, screen: Screen) -> Option<Self> {
+        match classify_ap_recovery_close_observation(screen) {
+            ApRecoveryCloseObservation::Closed => Some(Self::Top),
+            _ => current,
         }
+    }
+
+    // Silver is visible at both ends. Only the outermost icon can establish
+    // that the first candidate's page is already in view, even if depleted.
+    pub(super) fn probe_target(
+        self,
+        visible: impl FnOnce(ApRecoveryTemplate) -> bool,
+    ) -> Option<Self> {
+        let edge = match self {
+            Self::Top => ApRecoveryItem::Rainbow,
+            Self::Bottom => ApRecoveryItem::Copper,
+        };
+        visible(ap_recovery_template(edge)).then_some(self)
     }
 }
 
@@ -167,18 +181,25 @@ pub(super) enum ApRecoverySearchOutcome {
 pub(super) fn search_ap_recovery_pages<T>(
     context: &mut T,
     available: &[ApRecoveryItem],
-    mut page: ApRecoveryPage,
+    mut page: Option<ApRecoveryPage>,
+    cancelled: impl Fn(&T) -> bool,
     mut try_item: impl FnMut(&mut T, ApRecoveryTemplate) -> AutomationResult<bool>,
     mut tap_scrollbar: impl FnMut(&mut T, ApRecoveryPage) -> bool,
 ) -> AutomationResult<ApRecoverySearchOutcome> {
     // Only adjacent candidates may share a page visit. Regrouping by page
     // could spend Saint Quartz before a higher-priority fruit.
     for item in available.iter().copied().map(ap_recovery_template) {
-        if item.page != page {
+        if cancelled(context) {
+            return Ok(ApRecoverySearchOutcome::Handled);
+        }
+        if Some(item.page) != page {
             if !tap_scrollbar(context, item.page) {
                 return Ok(ApRecoverySearchOutcome::Handled);
             }
-            page = item.page;
+            page = Some(item.page);
+            if cancelled(context) {
+                return Ok(ApRecoverySearchOutcome::Handled);
+            }
         }
         if try_item(context, item)? {
             return Ok(ApRecoverySearchOutcome::Handled);
@@ -245,22 +266,11 @@ impl Runner {
         Ok(false)
     }
 
-    fn tap_ap_recovery_item(
-        &mut self,
-        item: ApRecoveryTemplate,
-        point: Point,
-    ) -> AutomationResult<ApRecoveryUseOutcome> {
-        self.emit("APRecovery", &format!("行动力不足，使用{}", item.label));
-        if !self.tap_at("APRecovery", point) {
-            return Ok(ApRecoveryUseOutcome::Failed);
-        }
-        // The quantity dialog is not a separately recognized base screen.
-        // Wait for its animation and tap directly without running CV in between.
-        let deadline = Instant::now()
-            + ap_recovery_confirm_wait_duration(self.config.ap_recovery_confirm_wait_ms);
+    fn wait_ap_recovery_delay(&self, delay: Duration) -> bool {
+        let deadline = Instant::now() + delay;
         while Instant::now() < deadline {
             if self.is_cancelled() {
-                return Ok(ApRecoveryUseOutcome::Failed);
+                return false;
             }
             thread::sleep(
                 deadline
@@ -268,7 +278,22 @@ impl Runner {
                     .min(Duration::from_millis(50)),
             );
         }
-        if self.is_cancelled() {
+        !self.is_cancelled()
+    }
+
+    fn tap_ap_recovery_item(
+        &mut self,
+        item: ApRecoveryTemplate,
+        point: Point,
+    ) -> AutomationResult<ApRecoveryUseOutcome> {
+        self.emit("APRecovery", &format!("行动力不足，使用{}", item.label));
+        if self.is_cancelled() || !self.tap_at("APRecovery", point) {
+            return Ok(ApRecoveryUseOutcome::Failed);
+        }
+        // The quantity dialog is not a separately recognized base screen.
+        // Wait for its animation and tap directly without running CV in between.
+        let delay = ap_recovery_confirm_wait_duration(self.config.ap_recovery_confirm_wait_ms);
+        if !self.wait_ap_recovery_delay(delay) {
             return Ok(ApRecoveryUseOutcome::Failed);
         }
         if !self.tap_at("APRecovery", ap_recovery_confirm_point(item.item)) {
@@ -308,7 +333,7 @@ impl Runner {
     }
 
     pub(crate) fn resolve_pending_ap_recovery(&mut self, screen: Screen) {
-        self.ap_recovery_page.observe(screen);
+        self.ap_recovery_page = ApRecoveryPage::after_observation(self.ap_recovery_page, screen);
         let (pending, confirmed) =
             resolve_pending_ap_recovery_item(self.statistics.pending_ap_recovery_item, screen);
         self.statistics.pending_ap_recovery_item = pending;
@@ -320,7 +345,7 @@ impl Runner {
     fn finish_ap_recovery_attempt(&mut self, item: ApRecoveryItem, outcome: ApRecoveryUseOutcome) {
         match outcome {
             ApRecoveryUseOutcome::Confirmed => {
-                self.ap_recovery_page = ApRecoveryPage::Top;
+                self.ap_recovery_page = Some(ApRecoveryPage::Top);
                 self.record_ap_recovery_usage(item);
             }
             ApRecoveryUseOutcome::Pending => self.statistics.pending_ap_recovery_item = Some(item),
@@ -329,7 +354,11 @@ impl Runner {
     }
 
     fn try_ap_recovery_item(&mut self, item: ApRecoveryTemplate) -> AutomationResult<bool> {
-        match self.find_ap_recovery_item(item).recoverable()? {
+        let found = self.find_ap_recovery_item(item);
+        if self.is_cancelled() {
+            return Ok(true);
+        }
+        match found.recoverable()? {
             Ok(Some(point)) => {
                 let outcome = self.tap_ap_recovery_item(item, point)?;
                 self.finish_ap_recovery_attempt(item.item, outcome);
@@ -352,11 +381,13 @@ impl Runner {
             ApRecoveryPage::Bottom => "点击滚动条底部查找道具",
         };
         self.emit("APRecovery", message);
-        if !self.tap_at("APRecovery", page.scroll_point()) {
+        if self.is_cancelled() || !self.tap_at("APRecovery", page.scroll_point()) {
             return false;
         }
-        thread::sleep(AP_RECOVERY_SCROLL_SETTLE);
-        self.ap_recovery_page = page;
+        if !self.wait_ap_recovery_delay(AP_RECOVERY_SCROLL_SETTLE) {
+            return false;
+        }
+        self.ap_recovery_page = Some(page);
         true
     }
 
@@ -367,7 +398,7 @@ impl Runner {
             &self.run.progress_snapshot().ap_recovery_usage,
             |message| self.emit("APRecovery", message),
         );
-        if available.is_empty() {
+        if available.is_empty() || self.is_cancelled() {
             return Ok(());
         }
 
@@ -384,10 +415,28 @@ impl Runner {
             }
         }
 
+        if self.ap_recovery_page.is_none() && !self.is_cancelled() {
+            let target = ap_recovery_template(available[0]).page;
+            self.ap_recovery_page = target.probe_target(|edge| {
+                // This probe is optional. A miss or error forces an explicit
+                // scroll to the requested page, never a skip to another item.
+                matches!(
+                    self.sidecar().find_element(
+                        None,
+                        edge.template_key,
+                        AP_RECOVERY_ITEMS_REGION,
+                        AP_RECOVERY_ITEM_THRESHOLD,
+                    ),
+                    Ok(Some(_))
+                )
+            });
+        }
+
         let outcome = search_ap_recovery_pages(
             self,
             &available,
             self.ap_recovery_page,
+            Self::is_cancelled,
             Self::try_ap_recovery_item,
             Self::scroll_ap_recovery_to,
         )?;

@@ -211,7 +211,7 @@ pub struct Runner {
     /// and replay the same targets without repeating command-card/NP CV.
     last_attack_plan: Option<AttackRetryPlan>,
     statistics: RunStatistics,
-    ap_recovery_page: ap_recovery::ApRecoveryPage,
+    ap_recovery_page: Option<ap_recovery::ApRecoveryPage>,
     settlement: Settlement,
     bond_limit: BondLimitRuntime,
     /// Pluggable touch-injection backend (see `touch::TouchBackend`).
@@ -282,7 +282,8 @@ impl Runner {
             battle_trace: battle_trace::BattleTrace::new(run_id),
             last_attack_plan: None,
             statistics: RunStatistics::new(run_recorder),
-            ap_recovery_page: ap_recovery::ApRecoveryPage::Top,
+            // A run can start with an already scrolled recovery list on screen.
+            ap_recovery_page: None,
             settlement: Settlement::default(),
             bond_limit,
         }

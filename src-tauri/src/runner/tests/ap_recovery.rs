@@ -56,13 +56,14 @@ enum ApRecoverySearchStep {
 fn trace_ap_recovery_search(
     available: &[ApRecoveryItem],
     in_stock: &[ApRecoveryItem],
-    page: ApRecoveryPage,
+    page: impl Into<Option<ApRecoveryPage>>,
 ) -> (ApRecoverySearchOutcome, Vec<ApRecoverySearchStep>) {
     let mut steps = Vec::new();
     let outcome = search_ap_recovery_pages(
         &mut steps,
         available,
-        page,
+        page.into(),
+        |_| false,
         |steps, item| {
             steps.push(ApRecoverySearchStep::Scan(item.item));
             Ok(in_stock.contains(&item.item))
@@ -215,6 +216,82 @@ fn saved_project_uses_copper_before_quartz_until_its_cap_is_reached() {
 }
 
 #[test]
+fn starting_on_an_existing_list_locates_the_first_candidate_before_scanning() {
+    use ApRecoveryItem::{Bronze, Copper, Gold, Rainbow, Silver};
+    use ApRecoveryPage::{Bottom, Top};
+    use ApRecoverySearchStep::{Scan, TapScrollbar};
+
+    let mut page = None;
+    for screen in [Screen::Unknown, Screen::APRecovery] {
+        page = ApRecoveryPage::after_observation(page, screen);
+    }
+    assert_eq!(page, None);
+
+    // At the bottom Silver is already visible. It must not win over Gold.
+    let visible = [Silver, Bronze, Copper];
+    let top = Top.probe_target(|edge| {
+        assert_eq!(edge.item, Rainbow);
+        visible.contains(&edge.item)
+    });
+    assert_eq!(
+        trace_ap_recovery_search(&[Gold, Silver], &[Gold, Silver], top).1,
+        [TapScrollbar(1520, 280), Scan(Gold)]
+    );
+    let bottom = Bottom.probe_target(|edge| {
+        assert_eq!(edge.item, Copper);
+        visible.contains(&edge.item)
+    });
+    assert_eq!(
+        trace_ap_recovery_search(&[Bronze, Silver], &visible, bottom).1,
+        [Scan(Bronze)]
+    );
+    let top = Top.probe_target(|edge| edge.item == Rainbow);
+    assert_eq!(
+        trace_ap_recovery_search(&[Gold, Silver], &[Gold, Silver], top).1,
+        [Scan(Gold)]
+    );
+    assert_eq!(
+        trace_ap_recovery_search(&[Copper, Gold], &[Copper, Gold], None).1,
+        [TapScrollbar(1520, 820), Scan(Copper)]
+    );
+}
+
+#[test]
+fn stop_during_scroll_or_scan_prevents_all_further_recovery_actions() {
+    use ApRecoveryItem::{Bronze, Gold, Rainbow};
+    use ApRecoverySearchStep::{Scan, TapScrollbar};
+    let order = [Bronze, Gold, Rainbow];
+    for stop_after in 0..=3 {
+        let mut steps = Vec::new();
+        let outcome = search_ap_recovery_pages(
+            &mut steps,
+            &order,
+            Some(ApRecoveryPage::Top),
+            |steps| steps.len() >= stop_after,
+            |steps, item| {
+                steps.push(Scan(item.item));
+                Ok(false)
+            },
+            |steps, page| {
+                let (x, y) = page.scroll_point().to_physical(1920, 1080);
+                steps.push(TapScrollbar(x, y));
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome, ApRecoverySearchOutcome::Handled);
+        assert_eq!(
+            steps,
+            [
+                TapScrollbar(1520, 820),
+                Scan(Bronze),
+                TapScrollbar(1520, 280)
+            ][..stop_after]
+        );
+    }
+}
+
+#[test]
 fn failed_scroll_or_scan_never_falls_through_to_quartz() {
     use ApRecoveryItem::{Bronze, Rainbow};
     use ApRecoveryPage::{Bottom, Top};
@@ -223,7 +300,8 @@ fn failed_scroll_or_scan_never_falls_through_to_quartz() {
     let result = search_ap_recovery_pages(
         &mut page,
         &order,
-        Top,
+        Some(Top),
+        |_| false,
         |_, _| panic!("must not scan after a failed tap"),
         |_, target| {
             assert_eq!(target, Bottom);
@@ -237,7 +315,8 @@ fn failed_scroll_or_scan_never_falls_through_to_quartz() {
     let result = search_ap_recovery_pages(
         &mut page,
         &order,
-        Top,
+        Some(Top),
+        |_| false,
         |_, item| {
             assert_eq!(item.item, Bronze);
             Err("recognition failed".into())
@@ -255,11 +334,11 @@ fn failed_scroll_or_scan_never_falls_through_to_quartz() {
 fn retry_keeps_the_last_page_until_the_list_closes_and_counts_only_once() {
     use ApRecoveryItem::{Bronze, Gold};
     use ApRecoverySearchStep::{Scan, TapScrollbar};
-    let mut page = ApRecoveryPage::Bottom;
+    let mut page = Some(ApRecoveryPage::Bottom);
     let mut pending = Some(Bronze);
     let mut usage = BattleRunApRecoveryUsage::default();
     for screen in [Screen::Unknown, Screen::APRecovery] {
-        page.observe(screen);
+        page = ApRecoveryPage::after_observation(page, screen);
         let (next, confirmed) = resolve_pending_ap_recovery_item(pending, screen);
         assert_eq!(confirmed, None);
         pending = next;
@@ -276,7 +355,7 @@ fn retry_keeps_the_last_page_until_the_list_closes_and_counts_only_once() {
 
     pending = Some(Bronze);
     for screen in [Screen::Unknown, Screen::TeamConfirm, Screen::Battle] {
-        page.observe(screen);
+        page = ApRecoveryPage::after_observation(page, screen);
         let (next, confirmed) = resolve_pending_ap_recovery_item(pending, screen);
         pending = next;
         if let Some(item) = confirmed {
