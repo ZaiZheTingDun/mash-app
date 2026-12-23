@@ -123,13 +123,140 @@ def test_same_name_variants_are_told_apart(cv_session, title, servant_id, matche
     assert bond_limit._servant_on_page(cv_session.catalogs, title, servant_id) is matched
 
 
-def test_bond_columns_separate_capped_servants_from_growing_ones(cv_session):
+@pytest.fixture
+def read_columns(cv_session):
     cv_session.ocr_service.set_server("CN")
+    cv_session.store.load_templates(CN_TEMPLATES)
+
+    def read(image, columns=(0, 1, 2, 3, 4), overlay=False):
+        return bond_limit._read_bond_columns(
+            cv_session.ocr_service, cv_session.store, image, list(columns), overlay
+        )["columns"]
+
+    return read
+
+
+def test_bond_columns_separate_capped_servants_from_growing_ones(read_columns):
     image = cv2.imread(str(CAPTURES / "cn_bond_columns.jpg"))
-    result = bond_limit._read_bond_columns(cv_session.ocr_service, image, [0, 1, 2, 3, 4, 5])
-    assert result == {"columns": ["gaining", "gaining", "gaining", "gaining", "max", None]}
-    blank = bond_limit._read_bond_columns(cv_session.ocr_service, image * 0, [0])
-    assert blank == {"columns": [None]}
+    columns = read_columns(image, [0, 1, 2, 3, 4, 5])
+    assert [c["state"] for c in columns] == ["gaining", "gaining", "gaining", "gaining", "max", None]
+    unread = {"state": None, "leveledUp": False, "aboveBaseCap": False}
+    assert columns[5] == unread
+    assert read_columns(image * 0, [0]) == [unread]
+
+
+def test_bond_columns_show_who_leveled_up_once_the_totals_settle(read_columns):
+    def read(name):
+        return read_columns(cv2.imread(str(CAPTURES / f"{name}.jpg")))
+
+    settled = read("cn_bond_columns_level_up")
+    assert [c["state"] for c in settled] == ["gaining"] * 5
+    assert [c["leveledUp"] for c in settled] == [False, False, True, False, False]
+    assert [c["aboveBaseCap"] for c in settled] == [True, True, False, False, True]
+    # The same page a second earlier: nothing tells yet who ends at the cap.
+    counting = read("cn_bond_columns_counting")
+    assert [c["state"] for c in counting] == [None] * 5
+    assert not any(c["leveledUp"] for c in counting)
+    # The icon can lag behind the totals.
+    pending = read("cn_bond_columns_icon_pending")
+    assert [c["state"] for c in pending] == ["gaining"] * 5
+    assert not any(c["aboveBaseCap"] for c in pending)
+
+
+@pytest.fixture
+def watch_columns(cv_session, monkeypatch):
+    """Play captures back on a fake clock as ``(shown until, image)`` pairs."""
+    cv_session.ocr_service.set_server("CN")
+    cv_session.store.load_templates(CN_TEMPLATES)
+    now = 0.0
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(bond_limit.time, "monotonic", lambda: now)
+    monkeypatch.setattr(bond_limit.time, "sleep", sleep)
+
+    def watch(*frames):
+        nonlocal now
+        now = 0.0
+
+        def grab():
+            return next(image for until, image in frames if now < until)
+
+        columns = bond_limit._watch_bond_columns(cv_session.ocr_service, cv_session.store, grab, [0, 1, 2, 3, 4])
+        return columns["columns"], now
+
+    return watch
+
+
+def test_watched_columns_are_read_before_a_level_up_covers_them(watch_columns):
+    counting, settled, pending = (
+        cv2.imread(str(CAPTURES / f"cn_bond_columns_{name}.jpg")) for name in ("counting", "level_up", "icon_pending")
+    )
+    covered = settled * 0
+    columns, _ = watch_columns((1.1, counting), (1.5, settled), (60, covered))
+    assert [c["state"] for c in columns] == ["gaining"] * 5
+    assert [c["leveledUp"] for c in columns] == [False, False, True, False, False]
+    assert [c["aboveBaseCap"] for c in columns] == [True, True, False, False, True]
+    # Marks may show up on different frames.
+    columns, _ = watch_columns((0.1, pending), (60, settled))
+    assert [c["aboveBaseCap"] for c in columns] == [True, True, False, False, True]
+
+
+def test_watching_columns_gives_up_when_the_totals_never_settle(watch_columns):
+    counting = cv2.imread(str(CAPTURES / "cn_bond_columns_counting.jpg"))
+    columns, elapsed = watch_columns((60, counting))
+    assert [c["state"] for c in columns] == [None] * 5
+    assert not any(c["leveledUp"] for c in columns)
+    assert elapsed < 3
+
+
+@pytest.mark.parametrize("width", [1280, 1920, 2560])
+@pytest.mark.parametrize("name", ["cn_bond_columns", "cn_bond_columns_level_up", "cn_bond_columns_icon_pending"])
+def test_next_totals_mark_the_end_of_the_count(cv_session, name, width):
+    cv_session.store.load_templates(CN_TEMPLATES)
+
+    def settled(capture):
+        image = cv2.imread(str(CAPTURES / f"{capture}.jpg"))
+        image = cv2.resize(image, (width, width * 9 // 16), interpolation=cv2.INTER_AREA)
+        return bond_limit._bond_totals_settled(cv_session.store, image)
+
+    assert settled(name)
+    assert not settled("cn_bond_columns_counting")
+
+
+@pytest.mark.parametrize("width", [1280, 1920, 2560])
+@pytest.mark.parametrize(
+    ("name", "leveled_up", "above_base_cap"),
+    [
+        ("cn_bond_level_up.jpg", 4, []),
+        ("cn_bond_level_up_1.jpg", 4, []),
+        ("cn_bond_level_up_10.jpg", 4, [0, 3]),
+        # 9 -> 10 under the original cap, next to two servants above it.
+        ("cn_bond_level_up_10_medusa_saber.jpg", 4, [0, 1]),
+        ("cn_bond_level_up_11.jpg", 2, [0, 2, 3, 4]),
+        ("cn_bond_level_up_2_jalter_santa_lily.png", 3, []),
+        ("cn_bond_level_up_6.png", 4, []),
+        ("cn_bond_level_up_multi_level.png", 3, []),
+    ],
+)
+def test_marks_behind_the_level_up_overlay_tell_who_leveled_up(
+    cv_session, name, leveled_up, above_base_cap, width
+):
+    cv_session.store.load_templates(CN_TEMPLATES)
+    image = cv2.imread(str(SCREENSHOTS / "battle_result" / name))
+    image = cv2.resize(image, (width, width * 9 // 16), interpolation=cv2.INTER_AREA)
+
+    def marked(mark):
+        return [
+            column
+            for column in range(5)
+            if bond_limit._mark_score(cv_session.store, image, column, mark, True) >= mark.threshold
+        ]
+
+    assert marked(bond_limit.LEVEL_UP_MARK) == [leveled_up]
+    assert marked(bond_limit.ABOVE_BASE_CAP_MARK) == above_base_cap
 
 
 @pytest.mark.parametrize("width", [1920, 2560])

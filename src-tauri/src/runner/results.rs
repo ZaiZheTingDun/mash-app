@@ -147,6 +147,7 @@ pub(crate) fn bond_result_stop_action(
     stop_on_bond_level_up: bool,
     stop_on_bond_max_level: bool,
     releases_bond_limit: bool,
+    full_namesake: bool,
 ) -> BondResultStopAction {
     if !is_level_up_overlay {
         return BondResultStopAction::Continue;
@@ -154,12 +155,10 @@ pub(crate) fn bond_result_stop_action(
     if stop_on_bond_level_up {
         return BondResultStopAction::StopOnLevelUp;
     }
-    if stop_on_bond_max_level
-        && !releases_bond_limit
-        && read
-            .and_then(|result| result.bond_level_after)
-            .is_some_and(|level| level >= 10)
-    {
+    let full_bond = read
+        .and_then(|result| result.bond_level_after)
+        .is_some_and(|level| level >= 10);
+    if stop_on_bond_max_level && (full_namesake || (full_bond && !releases_bond_limit)) {
         return BondResultStopAction::StopOnMaxLevel;
     }
     BondResultStopAction::Continue
@@ -331,6 +330,8 @@ impl Runner {
                     None
                 }
             };
+            self.read_bond_overlay_columns()?;
+            let full_namesake = self.bond_limit.full_namesake();
             let releases_bond_limit = read
                 .as_ref()
                 .is_some_and(|read| self.bond_limit.observe_level_up(read));
@@ -340,6 +341,7 @@ impl Runner {
                 self.config.stop_on_bond_level_up,
                 self.config.stop_on_bond_max_level,
                 releases_bond_limit,
+                full_namesake.is_some(),
             ) {
                 BondResultStopAction::StopOnLevelUp => {
                     let level = read
@@ -355,18 +357,27 @@ impl Runner {
                     return Ok(());
                 }
                 BondResultStopAction::StopOnMaxLevel => {
-                    let level = read
-                        .as_ref()
-                        .and_then(|result| result.bond_level_after)
-                        .unwrap_or(10);
-                    self.emit(
-                        "BattleResultBond",
-                        &format!("检测到牵绊等级达到 {level}，自动停止"),
-                    );
+                    let message = match full_namesake {
+                        Some(slot_index) => {
+                            format!("检测到第 {} 位从者的牵绊已满级，自动停止", slot_index + 1)
+                        }
+                        None => {
+                            let level = read
+                                .as_ref()
+                                .and_then(|result| result.bond_level_after)
+                                .unwrap_or(10);
+                            format!("检测到牵绊等级达到 {level}，自动停止")
+                        }
+                    };
+                    self.emit("BattleResultBond", &message);
                     self.run.finish_with_reason(BattleStopReason::BondLevel);
                     return Ok(());
                 }
-                BondResultStopAction::Continue => {}
+                BondResultStopAction::Continue => {
+                    if let Some(read) = &read {
+                        self.warn_about_unread_namesake(read);
+                    }
+                }
             }
 
             if let Some(level) = read.and_then(|result| result.bond_level_after) {
@@ -382,7 +393,11 @@ impl Runner {
                 self.settlement.bond_handled = true;
                 self.emit("BattleResultBond", "羁绊点数结算，前往下一画面");
             }
-            self.read_bond_result_caps()?;
+            if !self.read_bond_result_columns(&detected_label)?
+                || self.stop_for_overlooked_full_bond()
+            {
+                return Ok(());
+            }
         }
 
         self.tap_until_screen_label_changes(
@@ -626,6 +641,7 @@ impl Runner {
         let Some(next) = next else {
             return false;
         };
+        self.bond_limit.finish_round();
         self.team_changed = false;
         self.servants_placed.clear();
         self.last_attack_plan = None;

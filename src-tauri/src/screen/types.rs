@@ -816,6 +816,18 @@ pub enum BondColumnState {
     Gaining,
 }
 
+/// One servant column on the bond result page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BondColumn {
+    /// `None` when neither the cap label nor the remaining points were legible.
+    pub state: Option<BondColumnState>,
+    /// The portrait carries the level-up stamp of this battle.
+    pub leveled_up: bool,
+    /// The bond gem marks a level of 10 or more under a raised cap.
+    pub above_base_cap: bool,
+}
+
 /// Servant detail or bond cap release page. Unread values stay `None`.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]

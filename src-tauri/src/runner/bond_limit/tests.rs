@@ -32,6 +32,13 @@ fn level_up(servant_id: Option<u32>, level: u32) -> BondLevelUpReadResult {
     .unwrap()
 }
 
+fn column(state: Option<BondColumnState>) -> BondColumn {
+    BondColumn {
+        state,
+        ..BondColumn::default()
+    }
+}
+
 fn page(value: serde_json::Value) -> BondLimitPage {
     serde_json::from_value(value).unwrap()
 }
@@ -104,49 +111,365 @@ fn unnamed_level_up_counts_only_when_it_equals_a_known_cap() {
     assert_eq!(runtime.next_check().unwrap().servant_id, MASH);
 }
 
-#[test]
-fn shared_name_means_the_servant_in_the_party() {
-    // The overlay only says "美杜莎"; the reader reports the lancer first.
+/// The overlay only says "美杜莎"; the saber has a goal, the lancer has none.
+mod shared_name {
+    use super::*;
+
     const MEDUSA_LANCER: u32 = 146;
     const MEDUSA_SABER: u32 = 384;
-    let party = |other: u32| {
-        let mut config = config();
-        config.servant_selections[0].servant_id = MEDUSA_SABER;
-        config.servant_selections[0].bond_limit_target = Some(11);
-        config.servant_selections[2].servant_id = other;
+    /// Result columns: saber, Mash, a slot left empty in Mash, lancer.
+    const SABER: usize = 0;
+    const EMPTY: usize = 2;
+    const OTHER: usize = 3;
+    const COLUMNS: [u32; 5] = [0, 1, 2, 3, 4];
+
+    fn runtime(other: serde_json::Value, saber_goal: Option<u32>) -> BondLimitRuntime {
+        let mut value = crate::runner::tests::minimal_run_config_json();
+        value["supportSlotIndex"] = json!(0);
+        value["stopOnBondMaxLevel"] = json!(true);
+        value["servantSelections"] = json!([
+            { "slotIndex": 1, "servantId": MEDUSA_SABER, "bondLimitTarget": saber_goal },
+            { "slotIndex": 2, "servantId": MASH, "bondLimitTarget": 15 },
+            { "slotIndex": 5, "servantId": LANCER },
+        ]);
+        if !other.is_null() {
+            value["servantSelections"]
+                .as_array_mut()
+                .unwrap()
+                .push(other);
+        }
+        let config = serde_json::from_value(value).unwrap();
         let mut runtime = BondLimitRuntime::new(&config, Server::Cn);
-        runtime.resolve(1, Some(10), true);
-        runtime.resolve(2, Some(14), true);
+        runtime.resolve(1, Some(12), true);
+        runtime.resolve(2, Some(10), true);
         runtime
-    };
-    let medusa = |level: u32| -> BondLevelUpReadResult {
+    }
+
+    fn medusas() -> BondLimitRuntime {
+        runtime(
+            json!({ "slotIndex": 4, "servantId": MEDUSA_LANCER }),
+            Some(15),
+        )
+    }
+
+    fn medusa(level: u32) -> BondLevelUpReadResult {
+        // The reader reports the lancer first.
         serde_json::from_value(json!({
             "ok": true, "bondLevelAfter": level, "servantCollectionNo": MEDUSA_LANCER,
             "servantCollectionNos": [MEDUSA_LANCER, MEDUSA_SABER],
         }))
         .unwrap()
-    };
+    }
 
-    let mut runtime = party(LANCER);
-    assert!(runtime.observe_level_up(&medusa(9)));
-    assert!(!runtime.release_pending());
-    assert!(runtime.observe_level_up(&medusa(10)));
-    assert_eq!(runtime.next_check().unwrap().servant_id, MEDUSA_SABER);
-    assert!(runtime.release_pending());
+    fn gaining() -> BondColumn {
+        column(Some(BondColumnState::Gaining))
+    }
 
-    // The lancer may sit in a slot left empty in Mash, so a shared name only
-    // schedules the detail check and never settles the goal.
-    let mut runtime = party(LANCER);
-    assert!(runtime.observe_level_up(&medusa(11)));
-    assert!(runtime.release_pending() && !runtime.targets[0].reached_goal());
+    fn leveled(state: BondColumnState, above_base_cap: bool) -> BondColumn {
+        BondColumn {
+            state: Some(state),
+            leveled_up: true,
+            above_base_cap,
+        }
+    }
 
-    // With both in the party the other one may have leveled up: it must not
-    // settle the goal, while a level equal to the cap still gets checked.
-    let mut runtime = party(MEDUSA_LANCER);
-    runtime.observe_level_up(&medusa(11));
-    assert!(!runtime.release_pending() && !runtime.targets[0].reached_goal());
-    assert!(runtime.observe_level_up(&medusa(10)));
-    assert!(runtime.release_pending());
+    /// Everyone still gains points except for the given columns.
+    fn settle(runtime: &mut BondLimitRuntime, changes: &[(usize, BondColumn)]) {
+        let mut reads = [gaining(); 5];
+        for (index, read) in changes {
+            reads[*index] = *read;
+        }
+        let columns = runtime.columns_to_read();
+        let reads: Vec<_> = columns.iter().map(|c| reads[*c as usize]).collect();
+        runtime.observe_columns(&columns, &reads);
+    }
+
+    /// The outcome of the overlays in the order they are shown.
+    fn stops(runtime: &mut BondLimitRuntime, overlays: &[BondLevelUpReadResult]) -> bool {
+        overlays.iter().any(|read| {
+            let releases = runtime.observe_level_up(read);
+            let action = bond_result_stop_action(
+                true,
+                Some(read),
+                false,
+                true,
+                releases,
+                runtime.full_namesake().is_some(),
+            );
+            action == BondResultStopAction::StopOnMaxLevel
+        })
+    }
+
+    #[test]
+    fn the_servant_with_a_goal_keeps_farming() {
+        let mut runtime = medusas();
+        settle(
+            &mut runtime,
+            &[(SABER, leveled(BondColumnState::Gaining, true))],
+        );
+        assert!(!stops(&mut runtime, &[medusa(11)]));
+        assert!(!runtime.release_pending());
+
+        // At her own cap she is fed, which still does not stop the run.
+        let mut runtime = medusas();
+        settle(
+            &mut runtime,
+            &[(SABER, leveled(BondColumnState::Max, true))],
+        );
+        assert!(!stops(&mut runtime, &[medusa(12)]));
+        assert!(runtime.release_pending());
+    }
+
+    #[test]
+    fn a_full_namesake_stops_the_run_without_sending_the_other_one_to_be_fed() {
+        let mut runtime = medusas();
+        runtime.targets[0].cap = Some(10);
+        settle(
+            &mut runtime,
+            &[(OTHER, leveled(BondColumnState::Max, false))],
+        );
+        assert!(stops(&mut runtime, &[medusa(10)]));
+        assert_eq!(runtime.full_namesake(), Some(4));
+        assert!(!runtime.release_pending());
+
+        // Its cap may have been raised by hand before.
+        let mut runtime = medusas();
+        settle(
+            &mut runtime,
+            &[(OTHER, leveled(BondColumnState::Gaining, true))],
+        );
+        assert!(stops(&mut runtime, &[medusa(11)]));
+    }
+
+    #[test]
+    fn both_filling_up_in_the_same_battle_stops_whichever_overlay_is_read() {
+        let read = || {
+            let mut runtime = medusas();
+            settle(
+                &mut runtime,
+                &[
+                    (SABER, leveled(BondColumnState::Max, false)),
+                    (OTHER, leveled(BondColumnState::Max, false)),
+                ],
+            );
+            runtime
+        };
+        // Both overlays look the same, and the second one may be tapped away.
+        assert!(stops(&mut read(), &[medusa(10), medusa(10)]));
+        assert!(stops(&mut read(), &[medusa(10)]));
+
+        // One of them got further than the other, in either order.
+        for overlays in [[medusa(11), medusa(10)], [medusa(10), medusa(11)]] {
+            let mut runtime = medusas();
+            settle(
+                &mut runtime,
+                &[
+                    (SABER, leveled(BondColumnState::Gaining, true)),
+                    (OTHER, leveled(BondColumnState::Max, false)),
+                ],
+            );
+            assert!(stops(&mut runtime, &overlays[..1]));
+        }
+    }
+
+    #[test]
+    fn a_namesake_below_level_ten_does_not_stop_the_run() {
+        for overlays in [[medusa(11), medusa(6)], [medusa(6), medusa(11)]] {
+            let mut runtime = medusas();
+            settle(
+                &mut runtime,
+                &[
+                    (SABER, leveled(BondColumnState::Gaining, true)),
+                    (OTHER, leveled(BondColumnState::Gaining, false)),
+                ],
+            );
+            assert!(!stops(&mut runtime, &overlays));
+        }
+    }
+
+    #[test]
+    fn a_namesake_that_was_full_before_the_run_does_not_stop_it() {
+        let mut runtime = medusas();
+        for _ in 0..4 {
+            settle(
+                &mut runtime,
+                &[
+                    (SABER, leveled(BondColumnState::Gaining, true)),
+                    (OTHER, column(Some(BondColumnState::Max))),
+                ],
+            );
+            assert!(!stops(&mut runtime, &[medusa(11)]));
+            assert_eq!(runtime.overlooked_namesake(), None);
+            runtime.finish_round();
+        }
+    }
+
+    #[test]
+    fn two_goals_leave_nobody_to_stop_for() {
+        let mut runtime = runtime(
+            json!({ "slotIndex": 4, "servantId": MEDUSA_LANCER, "bondLimitTarget": 12 }),
+            Some(12),
+        );
+        settle(
+            &mut runtime,
+            &[
+                (SABER, leveled(BondColumnState::Max, false)),
+                (OTHER, leveled(BondColumnState::Max, false)),
+            ],
+        );
+        assert!(!stops(&mut runtime, &[medusa(10), medusa(10)]));
+        assert!(runtime.release_pending());
+    }
+
+    #[test]
+    fn no_goal_at_all_stops_as_usual() {
+        // Mash's cap equals the level, which used to pass for her level-up.
+        let mut runtime = runtime(json!({ "slotIndex": 4, "servantId": MEDUSA_LANCER }), None);
+        assert_eq!(runtime.columns_to_read(), [1]);
+        settle(&mut runtime, &[]);
+        assert!(stops(&mut runtime, &[medusa(10)]));
+        assert!(!runtime.release_pending());
+    }
+
+    #[test]
+    fn a_namesake_in_a_slot_left_empty_counts_too() {
+        let mut runtime = runtime(json!(null), Some(12));
+        settle(
+            &mut runtime,
+            &[(SABER, leveled(BondColumnState::Gaining, true))],
+        );
+        assert!(!stops(&mut runtime, &[medusa(11)]));
+        runtime.finish_round();
+        settle(
+            &mut runtime,
+            &[(EMPTY, leveled(BondColumnState::Max, false))],
+        );
+        assert!(stops(&mut runtime, &[medusa(10)]));
+        assert_eq!(runtime.full_namesake(), Some(3));
+
+        // Nobody may stand there, which must not delay every settlement.
+        let mut reads = COLUMNS.map(|_| gaining());
+        reads[EMPTY] = column(None);
+        assert!(runtime.columns_complete(&COLUMNS, &reads));
+        reads[SABER] = column(None);
+        assert!(!runtime.columns_complete(&COLUMNS, &reads));
+        assert!(!runtime.columns_complete(&COLUMNS, &[column(None); 5]));
+    }
+
+    #[test]
+    fn marks_may_appear_after_the_totals() {
+        let mut runtime = medusas();
+        settle(&mut runtime, &[]);
+        assert_eq!(runtime.full_namesake(), None);
+        // Behind the overlay the total is hidden, but the marks show.
+        settle(
+            &mut runtime,
+            &[(
+                OTHER,
+                BondColumn {
+                    state: None,
+                    leveled_up: true,
+                    above_base_cap: true,
+                },
+            )],
+        );
+        assert!(stops(&mut runtime, &[medusa(11)]));
+    }
+
+    #[test]
+    fn an_overlooked_full_bond_stops_a_round_later() {
+        let mut runtime = medusas();
+        let full = (OTHER, column(Some(BondColumnState::Max)));
+        settle(&mut runtime, &[]);
+        runtime.finish_round();
+        // The level-up mark was missed. One reading may still be a mistake.
+        settle(&mut runtime, &[full]);
+        assert_eq!(runtime.full_namesake(), None);
+        assert_eq!(runtime.overlooked_namesake(), None);
+        runtime.finish_round();
+        settle(&mut runtime, &[full]);
+        assert_eq!(runtime.overlooked_namesake(), Some(4));
+
+        // Someone else may stand there after the party page.
+        runtime.forget_namesakes();
+        settle(&mut runtime, &[full]);
+        runtime.finish_round();
+        settle(&mut runtime, &[full]);
+        assert_eq!(runtime.overlooked_namesake(), None);
+    }
+
+    #[test]
+    fn a_misread_total_is_forgotten_when_points_are_gained_again() {
+        let mut runtime = medusas();
+        let full = (OTHER, column(Some(BondColumnState::Max)));
+        for changes in [&[][..], &[full], &[], &[full]] {
+            settle(&mut runtime, changes);
+            assert_eq!(runtime.overlooked_namesake(), None);
+            runtime.finish_round();
+        }
+    }
+
+    #[test]
+    fn a_battle_starts_without_the_marks_of_the_last_one() {
+        let mut runtime = medusas();
+        settle(
+            &mut runtime,
+            &[(OTHER, leveled(BondColumnState::Gaining, true))],
+        );
+        assert!(runtime.full_namesake().is_some());
+        runtime.finish_round();
+        settle(
+            &mut runtime,
+            &[(SABER, leveled(BondColumnState::Gaining, true))],
+        );
+        assert!(!stops(&mut runtime, &[medusa(11)]));
+    }
+
+    #[test]
+    fn an_unread_namesake_keeps_farming_with_a_warning() {
+        let mut runtime = medusas();
+        settle(&mut runtime, &[(OTHER, column(None))]);
+        assert!(!stops(&mut runtime, &[medusa(10)]));
+        assert_eq!(runtime.unread_namesake(&medusa(10)), Some(4));
+        assert_eq!(runtime.unread_namesake(&medusa(9)), None);
+        assert_eq!(runtime.unread_namesake(&level_up(Some(LANCER), 10)), None);
+    }
+
+    #[test]
+    fn an_unread_own_column_falls_back_to_the_detail_check() {
+        let mut runtime = medusas();
+        assert!(!stops(&mut runtime, &[medusa(11)]));
+        assert!(!runtime.release_pending());
+        assert!(!stops(&mut runtime, &[medusa(12)]));
+        assert!(runtime.release_pending());
+        // The goal itself is only settled by the detail page.
+        let mut runtime = medusas();
+        runtime.targets[0].cap = Some(10);
+        assert!(!stops(&mut runtime, &[medusa(12)]));
+        assert!(runtime.release_pending() && !runtime.targets[0].reached_goal());
+    }
+
+    #[test]
+    fn other_columns_are_read_only_when_they_can_stop_the_run() {
+        assert_eq!(medusas().columns_to_read(), [0, 1, 2, 3]);
+        // Oberon and Mash share their names with nobody.
+        let mut config = config();
+        config.stop_on_bond_max_level = true;
+        assert_eq!(
+            BondLimitRuntime::new(&config, Server::Cn).columns_to_read(),
+            [0, 1]
+        );
+        config.servant_selections[0].servant_id = MEDUSA_SABER;
+        assert_eq!(
+            BondLimitRuntime::new(&config, Server::Cn).columns_to_read(),
+            [0, 1, 2, 3]
+        );
+        config.stop_on_bond_max_level = false;
+        assert_eq!(
+            BondLimitRuntime::new(&config, Server::Cn).columns_to_read(),
+            [0, 1]
+        );
+    }
 }
 
 #[test]
@@ -161,8 +484,11 @@ fn unknown_cap_starts_checking_from_the_base_cap() {
 #[test]
 fn several_capped_columns_are_released_one_after_another() {
     let mut runtime = checked();
-    let max = Some(BondColumnState::Max);
-    runtime.observe_columns(&[0, 1], &[Some(BondColumnState::Gaining), None]);
+    let max = column(Some(BondColumnState::Max));
+    runtime.observe_columns(
+        &[0, 1],
+        &[column(Some(BondColumnState::Gaining)), column(None)],
+    );
     assert!(!runtime.release_pending());
     runtime.observe_columns(&[0, 1], &[max, max]);
     assert_eq!(runtime.next_check().unwrap().slot_index, 1);
@@ -181,7 +507,7 @@ fn several_capped_columns_are_released_one_after_another() {
 #[test]
 fn contradicted_column_cannot_force_a_detour_every_round() {
     let mut runtime = checked();
-    runtime.observe_columns(&[0], &[Some(BondColumnState::Max)]);
+    runtime.observe_columns(&[0], &[column(Some(BondColumnState::Max))]);
     runtime.resolve(1, Some(13), true);
     assert_eq!(runtime.columns_to_read(), [1]);
     // A real level-up still counts.
