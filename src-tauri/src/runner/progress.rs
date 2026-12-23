@@ -9,6 +9,10 @@ pub(super) struct SupportSearch {
     pub(super) refresh_count: u32,
     pub(super) class: SupportClassSearchProgress,
     pub(super) levels: SupportLevelPanelProgress,
+    /// Polls spent waiting for the freshly opened support page to finish its
+    /// fade-in before the class tab is tapped. Reset whenever the page is
+    /// left or a tab action has been performed.
+    pub(super) select_settle_ticks: u8,
     /// Persists across refreshes and repeat battles, but not a fresh quest phase.
     pub(super) extra_configured: bool,
 }
