@@ -470,6 +470,13 @@ impl Runner {
     /// Consume transient screen observations after a successful start tap.
     /// Keep the normal screen router from treating them as fresh setup pages.
     fn handle_battle_load_screen(&mut self, screen: Screen) -> AutomationResult<bool> {
+        let (origin, skip_reason) = match self.battle.flow {
+            BattleFlowState::AwaitingBattleLoad {
+                source: BattleLoadSource::RepeatSupport,
+                ..
+            } => ("SupportSelect", "重复战斗选完助战后等待进入战斗"),
+            _ => ("TeamConfirm", "开始任务后等待进入战斗"),
+        };
         Ok(
             match self
                 .transition_battle_flow(BattleFlowEvent::BattleLoadObserved {
@@ -482,7 +489,7 @@ impl Runner {
             {
                 BattleLoadGate::NotWaiting => false,
                 BattleLoadGate::Waiting => {
-                    self.emit("TeamConfirm", "等待进入战斗页面…");
+                    self.emit(origin, "等待进入战斗页面…");
                     true
                 }
                 BattleLoadGate::SkipAnimation => {
@@ -490,7 +497,7 @@ impl Runner {
                         battle_step!(
                             self,
                             "battle.skip_animation",
-                            self.tap_skip_animation_button("开始任务后等待进入战斗")
+                            self.tap_skip_animation_button(skip_reason)
                         );
                     }
                     true
@@ -508,7 +515,7 @@ impl Runner {
                     self.transition_lifecycle(RunnerLifecycleEvent::Failed {
                         message: message.into(),
                     });
-                    self.emit("TeamConfirm", &format!("{message}，已停止"));
+                    self.emit(origin, &format!("{message}，已停止"));
                     self.save_recognition_failure(message);
                     true
                 }

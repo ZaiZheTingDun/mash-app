@@ -320,7 +320,7 @@ impl Runner {
                 .recoverable()?
             {
                 self.emit("SupportSelect", &format!("找到助战从者: {name}"));
-                if !support_phase!("support.select", self.tap_at("SupportSelect", pos)) {
+                if !self.tap_support_row(pos) {
                     return Ok(());
                 }
                 self.search.selected = true;
@@ -360,10 +360,7 @@ impl Runner {
         }
 
         self.emit("SupportSelect", "选择第一个助战从者");
-        if !support_phase!(
-            "support.select",
-            self.tap_at("SupportSelect", Point::new(0.50, 0.35))
-        ) {
+        if !self.tap_support_row(Point::new(0.50, 0.35)) {
             return Ok(());
         }
         self.search.selected = true;

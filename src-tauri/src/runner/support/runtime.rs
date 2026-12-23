@@ -6,6 +6,19 @@
 use super::*;
 
 impl Runner {
+    pub(super) fn tap_support_row(&mut self, point: Point) -> bool {
+        if !support_phase!("support.select", self.tap_at("SupportSelect", point)) {
+            return false;
+        }
+        if self.battle.flow == BattleFlowState::AwaitingRepeatSupport {
+            self.transition_battle_flow(BattleFlowEvent::QuestStartTapped {
+                source: BattleLoadSource::RepeatSupport,
+                at: Instant::now(),
+            });
+        }
+        true
+    }
+
     pub(crate) fn handle_support_select(&mut self) -> AutomationResult<()> {
         // No servant pinned → preserve the legacy top-row pick unless a CE
         // is configured, in which case the CE alone identifies the row.
@@ -218,10 +231,7 @@ impl Runner {
                 "SupportSelect",
                 &support_found_debug_detail(&meta.name, row),
             );
-            if !support_phase!(
-                "support.select",
-                self.tap_at("SupportSelect", support_row_tap_point(row))
-            ) {
+            if !self.tap_support_row(support_row_tap_point(row)) {
                 return Ok(());
             }
             self.search.select();
@@ -447,10 +457,7 @@ impl Runner {
                 &format!("找到符合礼装条件的助战: {label}（{mlb_summary}）"),
             );
             self.emit_debug("SupportSelect", &format!("礼装匹配助战 {label}"));
-            if !support_phase!(
-                "support.select",
-                self.tap_at("SupportSelect", support_row_tap_point(row))
-            ) {
+            if !self.tap_support_row(support_row_tap_point(row)) {
                 return Ok(());
             }
             self.search.select();
