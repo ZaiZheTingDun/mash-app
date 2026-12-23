@@ -760,6 +760,7 @@
     },
     "APRecovery": {
       "detect": {
+        "priority": 20,
         "template": "battle-result/dialog_ap_recovery",
         "region": {
           "x": 0.423,
