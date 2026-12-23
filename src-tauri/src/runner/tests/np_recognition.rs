@@ -43,31 +43,35 @@ fn pre_attack_log_shows_percentages_in_slot_order_without_debug_fields() {
 
 #[test]
 fn pre_attack_log_uses_latest_accepted_reading_consistent_with_readiness() {
-    let samples = [50, 60, 160]
-        .into_iter()
-        .map(|value| {
-            vec![
-                NoblePhantasmMatch {
-                    gauge_sequence_value: Some(value.to_string()),
-                    gauge_sequence_accepted: Some(true),
-                    ..np_slot_with_gauge_digits(0, Some(value >= 100))
-                },
-                NoblePhantasmMatch {
-                    gauge_sequence_value: Some("120".into()),
-                    gauge_sequence_accepted: Some(false),
-                    ..np_slot_with_gauge_digits(1, Some(true))
-                },
-                np_slot_with_gauge_digits(2, Some(false)),
-            ]
-        })
-        .collect::<Vec<_>>();
-    let nps = aggregate_np_gauge_digit_samples(&samples);
+    // An outlier can be either the last reading or the aggregate's middle frame.
+    for readings in [[50, 60, 160], [50, 160, 60]] {
+        let samples = readings
+            .into_iter()
+            .map(|value| {
+                vec![
+                    NoblePhantasmMatch {
+                        gauge_sequence_value: Some(value.to_string()),
+                        gauge_sequence_accepted: Some(true),
+                        ..np_slot_with_gauge_digits(0, Some(value >= 100))
+                    },
+                    NoblePhantasmMatch {
+                        gauge_sequence_value: Some("120".into()),
+                        gauge_sequence_accepted: Some(false),
+                        ..np_slot_with_gauge_digits(1, Some(true))
+                    },
+                    np_slot_with_gauge_digits(2, Some(false)),
+                ]
+            })
+            .collect::<Vec<_>>();
+        let nps = aggregate_np_gauge_digit_samples(&samples);
 
-    assert!(nps[1].ready);
-    assert_eq!(
-        diagnostics::format_np_gauge_log(&nps, &samples),
-        "宝具条识别：NP1=60%  NP2=未识别  NP3=未识别"
-    );
+        assert!(!nps[0].ready);
+        assert!(nps[1].ready);
+        assert_eq!(
+            diagnostics::format_np_gauge_log(&nps, &samples),
+            "宝具条识别：NP1=60%  NP2=未识别  NP3=未识别"
+        );
+    }
 }
 
 #[test]
