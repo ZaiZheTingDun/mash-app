@@ -558,9 +558,10 @@ describe("ProjectBar", () => {
     };
     const applied = vi.fn();
     const slots = saved.slots.map((s, i) => ({
-      id: s.id, support: s.type === "support", servantId: i === 0 ? 2 : i === 2 || i === 3 ? 1 : null, variant: i === 3 ? "1:1" : null,
-      ceId: i < 2 ? 330 : null, mlb: i < 2 ? i === 0 : null, addedMember: i === 3, addedCe: false,
-      reward: i === 0 ? { ceId: 910, mlb: true, added: true } : undefined,
+      id: s.id, support: s.type === "support", servantId: i === 0 ? 2 : i === 2 || i === 3 ? 1 : i === 4 ? 3 : null, variant: i === 3 ? "1:1" : null,
+      ceId: i < 2 ? 330 : null, mlb: i < 2 ? i === 0 : null, addedMember: i === 3 || i === 4, addedCe: false,
+      addedGrand: i === 4, grandNotice: i === 5 ? "抓包中的戴冠资料不完整" : null,
+      reward: i === 0 ? { ceId: 910, mlb: true, added: true } : i === 4 ? { ceId: null, mlb: null, added: false } : undefined,
       before: 0, after: i === 0 ? 1674000 : 0, note: null,
       bonuses: i === 0 ? [{ kind: "equipment", slot: 0, rate: 1000 }, { kind: "rewardEquipment", slot: 0, id: 910, rate: 500 }, { kind: "borrowed", ids: [2052], rate: 2000, traitLabels: ["秩序", "善"] }, { kind: "frontline", rate: 2000 }, { kind: "startingSupport", rate: 400 }] : [],
     }));
@@ -575,7 +576,7 @@ describe("ProjectBar", () => {
         if (captureId === "latest") return slow;
         if (confirmations.forms[1] === "1:3") return {
           ...preview, previewId: "paladin", afterCost: 28,
-          slots: slots.map((slot) => slot.addedMember ? { ...slot, variant: "1:3" } : slot),
+          slots: slots.map((slot) => slot.addedMember && slot.servantId === 1 ? { ...slot, variant: "1:3" } : slot),
         };
         return preview;
       }
@@ -644,7 +645,11 @@ describe("ProjectBar", () => {
     expect(within(supportReward).getByText("检查报告")).toBeVisible();
     expect(within(supportReward).getByRole("img", { name: "要求满破" })).toBeVisible();
     expect(within(rows[2]).queryByText("高卢战记")).toBeNull();
+    expect(within(rows[3]).getByText("普通")).toBeVisible();
+    expect(within(rows[4]).getByText("冠位")).toBeVisible();
+    expect(within(rows[4]).getAllByText("无礼装")).toHaveLength(2);
     expect(within(rows[5]).getByText("无礼装")).toBeVisible();
+    expect(within(grid).getByText("抓包中的戴冠资料不完整").closest("tr")).toBe(rows[5]);
     await act(async () => { finish({ ...preview, previewId: "stale" }); });
     const costButton = within(rows[3]).getByRole("button", { name: "更改 Cost" });
     expect(within(rows[0]).queryByRole("button", { name: "更改 Cost" })).toBeNull();

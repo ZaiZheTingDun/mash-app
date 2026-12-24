@@ -64,7 +64,12 @@ export function BondFormationPreview({ slots, members, names, equipment, rewards
               {slot.addedMember && <span className="bond-tag">新</span>}
             </div>
             <div className="bond-member-label">
-              <span className="bond-item-name" title={names[i]}>{names[i]}</span>
+              <div className="bond-member-info">
+                <span className="bond-item-name" title={names[i]}>{names[i]}</span>
+                {slot.addedMember && !slot.support && (
+                  <Text size="1" color={slot.addedGrand ? "gold" : "gray"}>{slot.addedGrand ? "冠位" : "普通"}</Text>
+                )}
+              </div>
               {slot.addedMember && !slot.support && slot.servantId === 1 && (
                 slot.variant === "1:3" ? <Text size="1" color="gray">圣骑士 · 16 Cost</Text> :
                 <AlertDialog.Root>
@@ -83,7 +88,11 @@ export function BondFormationPreview({ slots, members, names, equipment, rewards
               )}
             </div>
           </div>
-        </div></th>
+        </div>
+          {slot.grandNotice && <Text as="div" size="1" color="orange" className="bond-grand-notice">
+            {slot.grandNotice}
+          </Text>}
+        </th>
         <td><EquipmentCard ce={ce} card={cards[ce.ids[0]]} support={slot.support} added={slot.addedCe} /></td>
         <td>{reward && <EquipmentCard ce={reward} card={cards[reward.ids[0]]} support={slot.support} added={reward.added} />}</td>
         <td className="bond-rate">

@@ -66,6 +66,11 @@ function applySlotEdit(project: Project, change: SlotEdit) {
   }
   const slot = project.slots.find(item => item.id === change.slotId);
   if (!slot) throw new Error("槽位不存在");
+  if (change.type === "setEmptyGrandMode") {
+    if (slot.type !== "servant" || slot.servantId != null) throw new Error("位置已变化，请重新选择自有空槽");
+    slot.emptyGrandMode = change.mode;
+    return;
+  }
   if (change.type === "setMlbRequired") {
     slot.craftEssenceMlbRequired = change.required;
     return;
@@ -106,7 +111,8 @@ function applySlotEdit(project: Project, change: SlotEdit) {
       )) {
         throw DUPLICATE_OWNED_SERVANT;
       }
-      slot.ownedGrandMode = false;
+      slot.ownedGrandMode = slot.servantId == null && id != null && slot.emptyGrandMode === "grand";
+      delete slot.emptyGrandMode;
       slot.bondLimitTarget = null;
       slot.ownedGrandBondCraftEssenceId = slot.ownedGrandCraftEssenceId = null;
       slot.ownedGrandCraftEssenceMlb = null;

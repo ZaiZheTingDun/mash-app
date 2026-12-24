@@ -37,6 +37,7 @@ fn fixed_v1_fixture_deserializes_into_current_models_and_reexports() {
     assert_eq!(restored.project.support_servant_id, Some(309));
     for slot in &restored.project.slots {
         assert!(!slot.owned_grand_mode);
+        assert_eq!(slot.empty_grand_mode, EmptyGrandMode::Normal);
         assert_eq!(slot.owned_grand_bond_craft_essence_id, None);
         assert_eq!(slot.owned_grand_craft_essence_id, None);
     }
@@ -75,6 +76,54 @@ fn share_preserves_mash_skill_two_forms_in_normal_and_grand_actions() {
     let grand = &restored.advanced_battle_scenes[0].turns[0].actions[0];
     assert_eq!(json!(normal)["skillFormId"], 2550);
     assert_eq!(json!(grand)["skillFormId"], 2477450);
+}
+
+#[test]
+fn empty_grand_modes_survive_sharing_import_and_reload() {
+    use EmptyGrandMode::{Auto, Grand, Normal};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("projects.json");
+    let mut project = new_project("分享空槽".into(), false, GrandClass::Saber);
+    project.slots[0].servant_id = Some(2);
+    project.slots[1].empty_grand_mode = Grand;
+    project.slots[3].empty_grand_mode = Auto;
+    write_projects_to_path(&path, &[project.clone()]).unwrap();
+    let code = code_from_entry(&snapshot_from_root(root, &project.id).unwrap()).unwrap();
+    let mut pending = HashMap::from([(
+        "token".into(),
+        PendingPreview {
+            expires_at: Instant::now() + PREVIEW_LIFETIME,
+            source: PreviewSource::Native(decode_entry(&code).unwrap()),
+        },
+    )]);
+    let imported = import_preview_from_root(
+        root,
+        &mut pending,
+        "token",
+        "导入空槽".into(),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let saved = snapshot_from_root(root, &imported.id).unwrap();
+    assert_eq!(saved.project.slots[0].servant_id, Some(2));
+    assert_eq!(saved.project.slots[2].kind, "support");
+    for (i, mode) in [Normal, Grand, Normal, Auto, Normal, Normal]
+        .into_iter()
+        .enumerate()
+    {
+        let slot = &saved.project.slots[i];
+        assert_eq!(slot.empty_grand_mode, mode);
+        assert!(!slot.owned_grand_mode);
+        if mode == Normal {
+            assert!(json!(slot).get("emptyGrandMode").is_none());
+        } else {
+            assert!(slot.servant_id.is_none());
+        }
+    }
 }
 
 #[test]

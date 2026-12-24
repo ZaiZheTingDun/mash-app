@@ -13,6 +13,7 @@
   "craftEssenceMultiSelect": "cm",
   "craftEssenceMlbRequired": "mlb",
   "ownedGrandMode": "og",
+  "emptyGrandMode": "eg",
   "ownedGrandBondCraftEssenceId": "ogb",
   "ownedGrandCraftEssenceId": "ogc",
   "advancedMode": "am",

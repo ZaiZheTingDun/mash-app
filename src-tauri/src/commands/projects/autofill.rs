@@ -66,6 +66,8 @@ struct PreviewSlot {
     ce_id: Option<u32>,
     mlb: Option<bool>,
     added_member: bool,
+    added_grand: bool,
+    grand_notice: Option<&'static str>,
     added_ce: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     reward: Option<PreviewEquipment>,
@@ -273,8 +275,15 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
                 ce_id: eq.map(|c| c.equipment.id).or(s.craft_essence_id),
                 mlb,
                 added_member: c.member.is_some(),
+                added_grand: c.added_grand,
+                grand_notice: (!support
+                    && s.servant_id.is_none()
+                    && s.empty_grand_mode != EmptyGrandMode::Normal
+                    && !prepared.grand_complete
+                    && !c.added_grand)
+                    .then_some("抓包中的戴冠资料不完整"),
                 added_ce: c.equipment.is_some(),
-                reward: prepared.input.slots[i].reward_open.then(|| {
+                reward: (prepared.input.slots[i].reward_open || c.added_grand).then(|| {
                     let copy = prepared.input.slots[i]
                         .reward
                         .as_ref()
@@ -461,6 +470,8 @@ impl Pending {
             if let Some(m) = &change.member {
                 s.servant_id = Some(m.id);
                 s.servant_variant_key = m.variant.clone();
+                s.owned_grand_mode = change.added_grand;
+                s.empty_grand_mode = EmptyGrandMode::Normal;
             }
             if let Some(c) = &change.equipment {
                 s.craft_essence_id = Some(c.equipment.id);

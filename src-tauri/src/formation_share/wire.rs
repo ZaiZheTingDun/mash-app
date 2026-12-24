@@ -25,6 +25,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("craftEssenceMultiSelect", "cm"),
     ("craftEssenceMlbRequired", "mlb"),
     ("ownedGrandMode", "og"),
+    ("emptyGrandMode", "eg"),
     ("ownedGrandBondCraftEssenceId", "ogb"),
     ("ownedGrandCraftEssenceId", "ogc"),
     ("advancedMode", "am"),
@@ -283,6 +284,14 @@ pub(super) fn required_features(entry: &Value) -> Vec<u8> {
         })
     {
         features.push(super::GRAND_NORMAL_ATTACK_FEATURE);
+    }
+    // Ordinary slots omit the preset. Existing readers can still import
+    // them, even when a filled slot uses the older owned Grand feature.
+    if entry["project"]["slots"]
+        .as_array()
+        .is_some_and(|slots| slots.iter().any(|slot| !slot["emptyGrandMode"].is_null()))
+    {
+        features.push(super::EMPTY_GRAND_MODE_FEATURE);
     }
     if skill_forms {
         features.push(super::SKILL_FORM_FEATURE);

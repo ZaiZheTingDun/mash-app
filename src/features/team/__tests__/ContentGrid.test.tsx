@@ -1035,6 +1035,117 @@ describe("ContentGrid", () => {
     );
   });
 
+  it("saves only the empty slot mode and lets users retry a failed edit", async () => {
+    const user = userEvent.setup();
+    const change = vi.fn().mockRejectedValueOnce(new Error("保存失败")).mockResolvedValue(undefined);
+    const slots = buildSlots();
+    const grid = (selected: boolean) => <ContentGrid
+      servants={SERVANTS} craftEssences={CES} slots={slots}
+      onFormationChange={change} onUpdateActiveProject={vi.fn()} onUpdateOwnedGrandSlot={vi.fn()}
+      activeProject={{ ...PROJECT, slots: PROJECT.slots.map((slot, i) => {
+        if (i === 1) return { ...slot, servantId: 99999 };
+        return i === 0 && selected ? { ...slot, emptyGrandMode: "auto" } : slot;
+      }) }}
+    />;
+    const { rerender } = renderWithTheme(grid(false));
+    const mode = screen.getByRole("combobox", { name: "第 1 位补全模式" });
+    expect(screen.queryByLabelText("第 2 位补全模式")).toBeNull();
+    expect(screen.queryByLabelText("第 3 位补全模式")).toBeNull();
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      expect(mode).toHaveTextContent("普通");
+      await user.click(mode);
+      await user.click(await screen.findByRole("option", { name: "自动" }));
+      expect(change).toHaveBeenCalledTimes(attempt);
+      expect(change).toHaveBeenLastCalledWith({ type: "setEmptyGrandMode", slotId: "slot-0", mode: "auto" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      if (attempt === 1) expect(await screen.findByRole("alert")).toHaveTextContent("保存失败");
+    }
+    rerender(grid(true));
+    expect(mode).toHaveTextContent("自动");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("applies the selected capture's resolved mode and reopens the saved formation", async () => {
+    const user = userEvent.setup();
+    const { id } = await invokeDevMock<Project>("create_project", { name: "补全测试" });
+    function Team() {
+      const { activeProject, handleFormationChange, acceptProject, projectProps } = useProjects(true);
+      if (!activeProject) return null;
+      const slots = activeProject.slots.map(({ id, type, servantId }) => ({
+        id, type, servant: SERVANTS.find((s) => s.id === servantId) ?? null, craftEssence: null,
+      }));
+      return <>
+        <ProjectBar {...projectProps} onOpenProjectSettings={vi.fn()} autofill={{
+          server: "CN", assetRevision: 0, servants: SERVANTS, craftEssences: CES,
+          openCapture: vi.fn(), applied: acceptProject,
+        }} />
+        <ContentGrid servants={SERVANTS} craftEssences={CES} slots={slots} activeProject={activeProject}
+          onFormationChange={handleFormationChange} onUpdateActiveProject={vi.fn()} />
+      </>;
+    }
+    let fail = true;
+    try {
+      await vi.mocked(invoke).withImplementation(async (cmd, args) => {
+        if (cmd === "mutate_formation" && fail) {
+          fail = false;
+          throw new Error("写入失败");
+        }
+        if (cmd === "list_team_autofill_sources") return ["a", "b"].map((id, i) => ({
+          id, server: "CN", capturedAt: 1700000000000 - i * 86400000,
+        }));
+        if (cmd === "preview_team_autofill") {
+          const { captureId } = args as { captureId: string };
+          const grand = captureId === "b";
+          return {
+            previewId: captureId, beforeCost: 0, afterCost: 16, cap: 112, before: 0,
+            after: grand ? 1364000 : 1240000, blockers: [], warnings: [], tiers: [], forms: [],
+            slots: PROJECT.slots.map((s, i) => ({
+              id: s.id, support: i === 2, servantId: i === 0 ? 284 : null,
+              variant: null, ceId: null, mlb: null, addedMember: i === 0, addedGrand: i === 0 && grand,
+              reward: i === 0 && grand ? { ceId: 2, mlb: true, added: true } : undefined,
+              addedCe: false, note: null, before: 0, after: 0, bonuses: [],
+            })),
+          };
+        }
+        if (cmd === "apply_team_autofill") {
+          expect(args).toEqual({ previewId: "b" });
+          const saved = (await invokeDevMock<Project[]>("list_projects")).find(p => p.id === id)!;
+          expect(saved.slots[0].emptyGrandMode).toBe("auto");
+          expect(saved.slots[1].emptyGrandMode).toBe("grand");
+          return invokeDevMock("patch_project", { projectId: id, patch: { slots: saved.slots.map((s, i) =>
+            i === 0 ? { ...s, servantId: 284, ownedGrandMode: true, ownedGrandCraftEssenceId: 2, emptyGrandMode: undefined } : s) } });
+        }
+        return invokeDevMock(cmd, args as Record<string, unknown>);
+      }, async () => {
+        const first = renderWithTheme(<Team />);
+        const select = async (position: number, label: string) => {
+          await user.click(await screen.findByLabelText(`第 ${position} 位补全模式`));
+          await user.click(await screen.findByRole("option", { name: label }));
+        };
+        await select(4, "冠位");
+        expect(await screen.findByRole("alert")).toHaveTextContent("写入失败");
+        await select(1, "自动");
+        await select(2, "冠位");
+        await user.click(screen.getByRole("button", { name: "队伍操作" }));
+        await user.click(await screen.findByRole("menuitem", { name: "自动补全" }));
+        expect(await screen.findByText("0 → 1.24")).toBeVisible();
+        await user.click(screen.getByRole("combobox", { name: "游戏数据" }));
+        await user.click(screen.getAllByRole("option")[1]);
+        expect(await screen.findByText("0 → 1.364")).toBeVisible();
+        expect(screen.getByText("0 → 16")).toBeVisible();
+        await user.click(screen.getByRole("button", { name: "应用补全" }));
+        expect(await screen.findByLabelText("冠位礼装：Black Grail")).toBeVisible();
+        first.unmount();
+        renderWithTheme(<Team />);
+        expect(await screen.findByLabelText("关闭冠位模式")).toBeVisible();
+        expect(screen.getByLabelText("第 2 位补全模式")).toHaveTextContent("冠位");
+        expect(screen.getByLabelText("第 4 位补全模式")).toHaveTextContent("普通");
+      });
+    } finally {
+      await invokeDevMock("delete_project", { id });
+    }
+  });
+
   it("shows the owned Grand switch only on an occupied card and restores all three positions", async () => {
     const user = userEvent.setup();
     const onUpdateOwnedGrandSlot = vi.fn().mockResolvedValue(undefined);

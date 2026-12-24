@@ -123,7 +123,10 @@ export function useProjects(startupReady: boolean) {
   ) => {
     const projectId = activeProjectId;
     if (!projectId) return Promise.resolve();
-    const operation = change.type === "reorder" ? "reorder" : `${change.type}:${change.slotId}`;
+    // A failed preset immediately shows the saved value. Queue it before reads,
+    // but don't leave a retry requirement after the user fills the empty slot.
+    const operation = change.type === "setEmptyGrandMode" ? []
+      : change.type === "reorder" ? "reorder" : `${change.type}:${change.slotId}`;
     return write(projectId, operation, async () => {
       if (change.type === "deleteServant") {
         const { project } = await invoke<{ project: Project }>("delete_slot_servant", {

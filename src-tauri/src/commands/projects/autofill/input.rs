@@ -27,6 +27,7 @@ pub(super) struct Prepared {
     pub tiers: Vec<String>,
     pub reward_tiers: Vec<String>,
     pub uncertain: BTreeSet<u32>,
+    pub grand_complete: bool,
     pub cost_known: bool,
     pub cap: Option<u32>,
 }
@@ -155,18 +156,21 @@ impl Materials<'_> {
                 support,
                 borrowed: vec![],
                 members: vec![],
+                crowned: BTreeSet::new(),
                 copies: vec![],
                 slots: project
                     .slots
                     .iter()
                     .map(|s| Slot {
                         id: s.id.clone(),
+                        empty_mode: s.empty_grand_mode,
                         ..Default::default()
                     })
                     .collect(),
             },
             borrowed_ce_ids: Vec::new(),
             cap,
+            grand_complete: self.inventory.grand_complete,
             cost_known: true,
             warnings: self.inventory.warnings.clone(),
             blockers: BTreeSet::new(),
@@ -203,6 +207,9 @@ impl Materials<'_> {
                         None
                     };
                 if let Some(m) = self.member(s, variant, answers, &mut out) {
+                    if self.inventory.grand_masters.contains(&s.id) {
+                        out.input.crowned.insert(m.id);
+                    }
                     out.input.members.push(m)
                 } else {
                     missing.push(s.collection_no)

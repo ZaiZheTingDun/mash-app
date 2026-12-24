@@ -5,6 +5,9 @@ use crate::runner::grand_strategy;
 
 pub(crate) fn normalize_project(mut project: Project) -> Project {
     for slot in &mut project.slots {
+        if slot.kind != "servant" || slot.servant_id.is_some() {
+            slot.empty_grand_mode = EmptyGrandMode::Normal;
+        }
         if slot.kind != "servant" || slot.servant_id.is_none() {
             slot.clear_owned_grand();
             slot.bond_limit_target = None;
