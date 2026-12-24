@@ -2,7 +2,7 @@
 pub(crate) mod rules;
 mod solver;
 
-use crate::GrandClass;
+use crate::{EmptyGrandMode, GrandClass};
 use rules::{Effect, Equipment, Member};
 
 #[derive(Clone, Debug)]
@@ -16,6 +16,7 @@ pub(crate) struct Slot {
     pub id: String,
     pub member: Option<Member>,
     pub equipment: Option<Copy>,
+    pub empty_mode: EmptyGrandMode,
     pub reward_open: bool,
     pub reward: Option<Copy>,
 }
@@ -26,6 +27,7 @@ pub(crate) struct SolveInput {
     pub support: usize,
     pub borrowed: Vec<Effect>,
     pub members: Vec<Member>,
+    pub crowned: std::collections::BTreeSet<u32>,
     pub copies: Vec<Copy>,
     pub grand: Option<GrandClass>,
     pub cap: u32,
@@ -37,6 +39,7 @@ pub(crate) struct Change {
     pub member: Option<Member>,
     pub equipment: Option<Copy>,
     pub reward: Option<Copy>,
+    pub added_grand: bool,
     pub before: u64,
     pub after: u64,
 }
@@ -47,6 +50,7 @@ pub(crate) struct SolveResult {
     pub before_cost: u32,
     pub after_cost: u32,
     pub conflicts: Vec<String>,
+    pub branches: usize,
     pub visited: u64,
     pub pruned: u64,
 }

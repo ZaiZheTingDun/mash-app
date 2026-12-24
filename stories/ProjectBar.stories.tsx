@@ -62,7 +62,17 @@ export const Manage: Story = {
 };
 
 export const Settings: Story = { name: "队伍设置", play: openProjectDialog("队伍设置") };
-export const Autofill: Story = { name: "自动补全", play: openProjectDialog("自动补全") };
+export const Autofill: Story = {
+  name: "自动补全",
+  play: async (context) => {
+    await openProjectDialog("自动补全")!(context);
+    const body = within(context.canvasElement.ownerDocument.body);
+    const grid = within(await body.findByRole("table", { name: "补全预览" }));
+    await expect(grid.getAllByText("冠位")).toHaveLength(2);
+    await expect(grid.getByText("普通")).toBeVisible();
+    await expect(grid.getByText("抓包中的戴冠资料不完整")).toBeVisible();
+  },
+};
 
 export const Chaldea: Story = {
   name: "导入 Chaldea 编队", args: { sample: true },

@@ -20,6 +20,10 @@ pub(crate) enum FormationChange {
     Reorder {
         slot_ids: Vec<String>,
     },
+    SetEmptyGrandMode {
+        slot_id: String,
+        mode: EmptyGrandMode,
+    },
     SetServant {
         slot_id: String,
         servant_id: u32,
@@ -97,6 +101,13 @@ fn apply_change(
             for (slot, id) in next.slots.iter_mut().zip(slot_ids) {
                 *slot = remaining.remove(id.as_str()).ok_or(error)?.clone();
             }
+        }
+        FormationChange::SetEmptyGrandMode { slot_id, mode } => {
+            let slot = slot_mut(&mut next, &slot_id)?;
+            if slot.kind != "servant" || slot.servant_id.is_some() {
+                return Err("位置已变化，请重新选择自有空槽".into());
+            }
+            slot.empty_grand_mode = mode;
         }
         FormationChange::SetServant {
             slot_id,

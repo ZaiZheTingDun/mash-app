@@ -12,9 +12,11 @@ import {
 } from "./ContentGridOverlays";
 
 import { BondLimitTargetMenu, type BondLimitTargetMenuProps } from "./BondLimitTargetMenu";
+import { MashSelect } from "../../components/common/MashSelect";
 import { FormationLevels } from "./FormationLevels";
 import type { CraftEssence } from "../../types/craftEssence";
 import type {
+  EmptyGrandMode,
   SupportAppendSkillLevelMins,
   SupportGrandBondCeMode,
   SupportGrandCraftEssenceMlbRequired,
@@ -33,6 +35,7 @@ interface SortableSlotProps {
   supportGrandCeCardSrcGroups: (string | null | undefined)[][];
   supportGrandCeMlbRequired: SupportGrandCraftEssenceMlbRequired;
   supportGrandBondCeMode: SupportGrandBondCeMode;
+  emptyGrand?: { mode: EmptyGrandMode; onChange: (mode: EmptyGrandMode) => void };
   ownedGrand?: {
     craftEssenceGroups: CraftEssence[][];
     cardSrcGroups: (string | null | undefined)[][];
@@ -87,6 +90,7 @@ export function SortableSlot({
   supportGrandCeCardSrcGroups,
   supportGrandCeMlbRequired,
   supportGrandBondCeMode,
+  emptyGrand,
   ownedGrand,
   mlbIconSrc,
   bondIconSrc,
@@ -145,7 +149,23 @@ export function SortableSlot({
         <ContextMenu.Root>
           <ContextMenu.Trigger disabled={!servant}>
             <div className="formation-portrait-select" onClick={onSelect}>
-              <div className="slot-header"><span className="formation-slot-number">{String(slotIndex + 1).padStart(2,"0")}</span><span className="formation-servant-name" title={servant?.name_cn}>{servant?.name_cn}</span></div>
+              <div className="slot-header">
+                <span className="formation-slot-number">{String(slotIndex + 1).padStart(2, "0")}</span>
+                {emptyGrand ? (
+                  <div className="empty-grand-mode"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onKeyDown={(event) => event.stopPropagation()}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <MashSelect size="1" label={`第 ${slotIndex + 1} 位补全模式`}
+                      value={emptyGrand.mode} onValueChange={(value) => emptyGrand.onChange(value as EmptyGrandMode)}>
+                      <MashSelect.Item value="normal">普通</MashSelect.Item>
+                      <MashSelect.Item value="grand">冠位</MashSelect.Item>
+                      <MashSelect.Item value="auto">自动</MashSelect.Item>
+                    </MashSelect>
+                  </div>
+                ) : <span className="formation-servant-name" title={servant?.name_cn}>{servant?.name_cn}</span>}
+              </div>
             <div
               className={`servant-portrait${servant ? " filled" : " empty"}${isSupport ? " support" : ""}${isSupport && supportGrandMode ? " grand-support" : ""}${rarityClass ? ` ${rarityClass}` : ""}`}
             >

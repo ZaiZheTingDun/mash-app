@@ -27,6 +27,7 @@ export interface ProjectSlot {
   craftEssenceMlbRequired?: boolean;
   ownedCraftEssenceMlb?: boolean;
   ownedGrandMode?: boolean;
+  emptyGrandMode?: EmptyGrandMode;
   ownedGrandBondCraftEssenceId?: number | null;
   ownedGrandCraftEssenceId?: number | null;
   ownedGrandCraftEssenceMlb?: boolean | null;
@@ -37,7 +38,10 @@ export interface ProjectSlot {
 /** mutate_formation rejects this selection before attempting any write. */
 export const DUPLICATE_OWNED_SERVANT = "duplicateOwnedServant";
 
+export type EmptyGrandMode = "normal" | "grand" | "auto";
+
 export type FormationChange =
+  | { type: "setEmptyGrandMode"; slotId: string; mode: EmptyGrandMode }
   | { type: "reorder"; slotIds: string[] }
   | { type: "setServant"; slotId: string; servantId: number; servantVariantKey: string | null }
   | { type: "setCraftEssences"; slotId: string; craftEssenceIds: number[] }

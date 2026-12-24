@@ -123,7 +123,11 @@ export async function invoke(command: string, args?: PreviewArgs) {
         forms: [], tiers: [], rewardTiers: [], blockers: [], warnings: [],
         slots: [2, 284, 215, 1, 150, 37].map((servantId, i) => ({
           id: "slot-" + i, servantId, variant: servantId + ":1", support: i === 2, addedMember: i > 2,
-          ceId: i === 0 ? 330 : null, mlb: true, addedCe: false, note: null, bonuses: [],
+          ceId: i === 0 || i === 4 ? 330 : null, mlb: true, addedCe: i === 4, note: null,
+          addedGrand: i === 4 || i === 5, grandNotice: i === 3 ? "抓包中的戴冠资料不完整" : null,
+          reward: i === 4 ? { ceId: 910, mlb: true, added: true }
+            : i === 5 ? { ceId: null, mlb: null, added: false } : undefined,
+          bonuses: [],
           before: 0, after: i === 0 ? 1000000 : 0,
         })),
       };
