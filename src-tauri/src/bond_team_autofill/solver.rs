@@ -1,6 +1,9 @@
 //! Enumerate multisets of CE effects, then complete each selection with owned
 //! servants. Teamwide effects independent of their wearer can be placed last.
+mod bounds;
+
 use super::*;
+use bounds::{Ceiling, Matches};
 use rules::{breakdown, BondState, Merit, Seat};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,24 +32,23 @@ fn rate(c: &Copy) -> u64 {
     c.equipment.effects.iter().map(|e| u64::from(e.rate)).sum()
 }
 
-// Relax wearer, position and remaining budget constraints. A capped guide may
-// improve everyone else's score, but must occupy a non-earning seat herself.
-struct Ceiling {
-    rates: BTreeMap<u32, u64>,
-    max_rate: u64,
-    earning_guides: usize,
-    other_guides: usize,
-}
+// Slot identities matter only when placing equipment. Share the multiset
+// search among all arrangements with the same usable capacities.
+type Layouts = BTreeMap<(usize, usize), Vec<Vec<bool>>>;
+
 struct Search<'a> {
     input: &'a SolveInput,
     choices: Vec<Vec<&'a Copy>>,
     members: Vec<&'a Member>,
+    matches: Matches<'a>,
     seats: Vec<Option<&'a Member>>,
     gear: Vec<Option<&'a Copy>>,
     rewards: Vec<Option<&'a Copy>>,
     // True only for a currently empty slot that MUST receive a crowned member.
     fill_grand: Vec<bool>,
     min_member_cost: u32,
+    layouts: Vec<Vec<bool>>,
+    flexible_start: usize,
     best: Merit,
     best_key: Option<Key>,
     result: SolveResult,
@@ -100,7 +102,24 @@ pub(super) fn search(input: &SolveInput) -> SolveResult {
         })
         .collect();
     choices.retain(|g| !g.is_empty());
-    choices.sort_by_key(|g| (independent(g[0]), Reverse(rate(g[0])), copy_key(g[0])));
+    // Positive-cost, wearer-independent copies can be moved to a free
+    // reward slot without changing anyone's score. Zero-cost copies stay
+    // in the explicit search: putting one in either slot can tie on Cost.
+    let flexible = |g: &[&Copy]| {
+        max_rewards > 0
+            && independent(g[0])
+            && g[0].equipment.reward_eligible
+            && g[0].equipment.cost.is_some_and(|cost| cost > 0)
+    };
+    choices.sort_by_key(|g| {
+        (
+            flexible(g),
+            independent(g[0]),
+            Reverse(rate(g[0])),
+            copy_key(g[0]),
+        )
+    });
+    let flexible_start = choices.partition_point(|g| !flexible(g));
     let fixed: BTreeSet<_> = owned
         .iter()
         .filter_map(|s| s.member.as_ref().map(|m| m.id))
@@ -130,6 +149,7 @@ pub(super) fn search(input: &SolveInput) -> SolveResult {
         .collect();
     let mut search = Search {
         input,
+        matches: Matches::new(input, &members, &choices),
         choices,
         members,
         seats: input.slots.iter().map(|s| s.member.as_ref()).collect(),
@@ -137,6 +157,8 @@ pub(super) fn search(input: &SolveInput) -> SolveResult {
         rewards: input.slots.iter().map(|s| s.reward.as_ref()).collect(),
         fill_grand: vec![false; input.slots.len()],
         min_member_cost: 0,
+        layouts: Vec::new(),
+        flexible_start,
         best: Merit {
             score: 0,
             count: 0,
@@ -175,7 +197,19 @@ pub(super) fn search(input: &SolveInput) -> SolveResult {
         {
             minimum.push(minimum.last().unwrap().saturating_add(m.cost));
         }
-        search.modes(&optional, &minimum, 0, normal_open, reward_open);
+        let mut batches = Layouts::new();
+        search.modes(&optional, &minimum, 0, normal_open, &mut batches);
+        for ((count, normal), layouts) in batches.into_iter().rev() {
+            search.min_member_cost = minimum[count];
+            search.layouts = layouts;
+            search.equipment_sets(
+                0,
+                [normal, reward_open + count],
+                before_cost,
+                &mut vec![],
+                &mut vec![],
+            );
+        }
     }
     search.result
 }
@@ -187,25 +221,21 @@ impl<'a> Search<'a> {
         minimum: &[u32],
         count: usize,
         normal: usize,
-        rewards: usize,
+        batches: &mut Layouts,
     ) {
         if count >= minimum.len() || minimum[count] > self.input.cap - self.result.before_cost {
             return;
         }
         let Some((&i, rest)) = slots.split_first() else {
             self.result.branches += 1;
-            self.min_member_cost = minimum[count];
-            self.equipment_sets(
-                0,
-                [normal, rewards + count],
-                self.result.before_cost,
-                &mut vec![],
-                &mut vec![],
-            );
+            batches
+                .entry((count, normal))
+                .or_default()
+                .push(self.fill_grand.clone());
             return;
         };
         self.fill_grand[i] = true;
-        self.modes(rest, minimum, count + 1, normal, rewards);
+        self.modes(rest, minimum, count + 1, normal, batches);
         self.fill_grand[i] = false;
         let unavailable = self.leave_empty(i) && self.gear[i].is_none();
         self.modes(
@@ -213,7 +243,7 @@ impl<'a> Search<'a> {
             minimum,
             count,
             normal - usize::from(unavailable),
-            rewards,
+            batches,
         );
     }
 
@@ -246,10 +276,20 @@ impl<'a> Search<'a> {
         rewards: &mut Vec<&'a Copy>,
     ) {
         self.result.visited += 1;
-        if group == self.choices.len() || remaining == [0, 0] {
-            let mut rewards = rewards.clone();
-            rewards.sort_by_key(|c| (independent(c), copy_key(c)));
-            self.place_rewards(&rewards, picked, cost);
+        if group == self.flexible_start || remaining == [0, 0] {
+            // Even the cheapest flexible copy must fit the remaining budget
+            // outside the reward positions. Avoid enumerating unaffordable sets.
+            let budget = self.input.cap - self.min_member_cost - cost;
+            let mut capacity = remaining;
+            if let Some(affordable) = self.choices[self.flexible_start..]
+                .iter()
+                .filter_map(|g| g[0].equipment.cost)
+                .min()
+                .and_then(|price| budget.checked_div(price))
+            {
+                capacity[0] = remaining[0].min(affordable as usize);
+            }
+            self.flexible_sets(group, capacity, cost, picked, rewards, &mut vec![]);
             return;
         }
         let max = self.choices[group].len().min(remaining[0]);
@@ -301,9 +341,65 @@ impl<'a> Search<'a> {
         }
     }
 
-    fn place_rewards(&mut self, pending: &[&'a Copy], picked: &[&'a Copy], cost: u32) {
+    fn flexible_sets(
+        &mut self,
+        group: usize,
+        remaining: [usize; 2],
+        cost: u32,
+        picked: &mut Vec<&'a Copy>,
+        rewards: &[&'a Copy],
+        flexible: &mut Vec<&'a Copy>,
+    ) {
+        self.result.visited += 1;
+        let capacity = remaining[0] + remaining[1];
+        if group < self.choices.len() && flexible.len() < capacity {
+            let start = flexible.len();
+            let copies = &self.choices[group];
+            flexible.extend_from_slice(&copies[..copies.len().min(capacity - start)]);
+            loop {
+                self.flexible_sets(group + 1, remaining, cost, picked, rewards, flexible);
+                if flexible.len() == start {
+                    break;
+                }
+                flexible.pop();
+            }
+            return;
+        }
+        // For each selected copy the effect is unchanged by the position.
+        // Leave the most expensive copies in the free reward slots. Among
+        // equal prices the ordinary key is compared before the reward key.
+        let mut sorted = flexible.clone();
+        sorted.sort_unstable_by_key(|c| copy_key(c));
+        let (normal, extra) = sorted.split_at(sorted.len().saturating_sub(remaining[1]));
+        let mut budget = cost;
+        for c in normal {
+            let price = c.equipment.cost.unwrap();
+            if price > self.input.cap - self.min_member_cost - budget {
+                self.result.pruned += 1;
+                return;
+            }
+            budget += price;
+        }
+        let start = picked.len();
+        picked.extend_from_slice(normal);
+        let mut pending = rewards.to_vec();
+        pending.extend_from_slice(extra);
+        pending.sort_by_key(|c| (independent(c), copy_key(c)));
+        self.complete(picked, &pending, budget);
+        picked.truncate(start);
+    }
+
+    fn place_rewards(
+        &mut self,
+        pending: &[&'a Copy],
+        dep: &[&'a Copy],
+        free: &[&'a Copy],
+        groups: &[Vec<&'a Member>],
+        cost: u32,
+        bound: &Ceiling,
+    ) {
         let Some((&copy, rest)) = pending.split_first() else {
-            self.complete(picked, cost);
+            self.place(dep, 0, free, groups, cost, bound);
             return;
         };
         let open = |i: usize, search: &Self| {
@@ -321,7 +417,7 @@ impl<'a> Search<'a> {
                 for (&i, &copy) in positions.iter().zip(pending) {
                     self.rewards[i] = Some(copy);
                 }
-                self.complete(picked, cost);
+                self.place(dep, 0, free, groups, cost, bound);
                 for i in positions {
                     self.rewards[i] = None;
                 }
@@ -330,101 +426,29 @@ impl<'a> Search<'a> {
             for i in 0..self.seats.len() {
                 if open(i, self) {
                     self.rewards[i] = Some(copy);
-                    self.place_rewards(rest, picked, cost);
+                    self.place_rewards(rest, dep, free, groups, cost, bound);
                     self.rewards[i] = None;
                 }
             }
         }
     }
 
-    fn complete(&mut self, picked: &[&'a Copy], cost: u32) {
-        let effects: Vec<_> = self
-            .gear
-            .iter()
-            .chain(&self.rewards)
-            .flatten()
-            .flat_map(|c| &c.equipment.effects)
-            .chain(&self.input.borrowed)
-            .chain(picked.iter().flat_map(|c| &c.equipment.effects))
-            .collect();
-        // Equivalent candidates have identical wearer and recipient predicates for every
-        // selected effect. The cheapest k identities suffice for any k seats in a group.
-        let mut groups = BTreeMap::<_, Vec<_>>::new();
-        for &m in &self.members {
-            if m.cost <= self.input.cap - cost {
-                let profile: Vec<_> = effects
-                    .iter()
-                    .map(|e| (e.accepts_wearer(&m.traits), e.accepts_target(&m.traits)))
-                    .collect();
-                groups
-                    .entry((
-                        m.earning == BondState::Earning,
-                        m.guidance,
-                        self.input.crowned.contains(&m.id),
-                        profile,
-                    ))
-                    .or_default()
-                    .push(m);
-            }
-        }
-        let mut groups: Vec<_> = groups.into_values().collect();
-        groups.sort_by_key(|g| {
-            let m = g[0];
-            let matched: u64 = effects
-                .iter()
-                .filter(|e| e.accepts_target(&m.traits) && e.accepts_wearer(&m.traits))
-                .map(|e| u64::from(e.rate))
-                .sum();
-            (
-                Reverse(m.earning == BondState::Earning),
-                Reverse(m.guidance),
-                Reverse(matched),
-                member_key(m),
-            )
-        });
-        let rates: BTreeMap<_, _> = groups
-            .iter()
-            .flatten()
-            .copied()
-            .chain(
-                self.seats
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| *i != self.input.support)
-                    .filter_map(|(_, m)| *m),
-            )
-            .map(|m| {
-                let rate = if m.earning == BondState::Earning {
-                    10000
-                        + effects
-                            .iter()
-                            .filter(|e| e.accepts_target(&m.traits))
-                            .map(|e| u64::from(e.rate))
-                            .sum::<u64>()
-                } else {
-                    0
-                };
-                (m.id, rate)
-            })
-            .collect();
-        let bound = Ceiling {
-            max_rate: groups.iter().map(|g| rates[&g[0].id]).max().unwrap_or(0),
-            earning_guides: groups
-                .iter()
-                .flatten()
-                .filter(|m| m.earning == BondState::Earning && m.guidance)
-                .count(),
-            other_guides: groups
-                .iter()
-                .flatten()
-                .filter(|m| m.earning != BondState::Earning && m.guidance)
-                .count(),
-            rates,
+    fn complete(&mut self, picked: &[&'a Copy], pending: &[&'a Copy], cost: u32) {
+        let Some((groups, bound)) = self.candidate_groups(picked, pending, cost) else {
+            self.result.pruned += 1;
+            return;
         };
         let (dependent, mut free): (Vec<_>, Vec<_>) =
             picked.iter().copied().partition(|c| !independent(c));
         free.sort_by_key(|c| copy_key(c));
-        self.place(&dependent, 0, &free, &groups, cost, &bound);
+        for i in 0..self.layouts.len() {
+            self.fill_grand.clone_from(&self.layouts[i]);
+            if self.upper(0, &bound, &self.fill_grand) < self.best.score {
+                self.result.pruned += 1;
+                continue;
+            }
+            self.place_rewards(pending, &dependent, &free, &groups, cost, &bound);
+        }
     }
 
     fn place(
@@ -460,7 +484,7 @@ impl<'a> Search<'a> {
         bound: &Ceiling,
     ) {
         self.result.visited += 1;
-        if self.upper(slot, bound) < self.best.score {
+        if self.upper(slot, bound, &self.fill_grand) < self.best.score {
             self.result.pruned += 1;
             return;
         }
@@ -511,41 +535,6 @@ impl<'a> Search<'a> {
                 self.fill(slot + 1, cost, free, groups, used, bound);
             }
         }
-    }
-
-    fn upper(&self, next: usize, b: &Ceiling) -> u64 {
-        let mut score = 0;
-        let mut weights = 0;
-        let mut open = 0;
-        let mut back = 0;
-        let mut guides = 0;
-        for (i, &seat) in self.seats.iter().enumerate() {
-            if i == self.input.support {
-                continue;
-            }
-            let weight = 100 + u64::from(i < 3) * 20 + u64::from(self.input.support < 3) * 4;
-            if let Some(m) = seat {
-                guides += u64::from(m.guidance);
-                if m.earning == BondState::Earning {
-                    weights += weight;
-                    score += b.rates[&m.id] * weight;
-                }
-            } else if i >= next && !self.leave_empty(i) {
-                open += 1;
-                back += usize::from(i >= 3);
-                weights += weight;
-                score += b.max_rate * weight;
-            }
-        }
-        let base = 100 + u64::from(self.input.support < 3) * 4;
-        (0..=open.min(b.other_guides))
-            .map(|k| {
-                let loss = k as u64 * base + k.saturating_sub(back) as u64 * 20;
-                let guidance = guides + (open - k).min(b.earning_guides) as u64 + k as u64;
-                score - loss * b.max_rate + (weights - loss) * 2500 * guidance
-            })
-            .max()
-            .unwrap_or(score)
     }
 
     fn consider(&mut self, cost: u32) {
