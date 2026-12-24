@@ -49,6 +49,35 @@ fn fixed_v1_fixture_deserializes_into_current_models_and_reexports() {
 }
 
 #[test]
+fn share_preserves_mash_skill_two_forms_in_normal_and_grand_actions() {
+    let mut entry = fixture();
+    entry.project.slots[0].servant_id = Some(1);
+    entry.project.slots[0].servant_variant_key = Some("1:3".into());
+    entry.project.disable_auto_skill_target_recognition = true;
+    let skill = |form_id: u32| {
+        json!({
+            "id":format!("skill-{form_id}"), "type":"servant", "servant":"servant_1",
+            "servantMemberId":entry.project.slots[0].id, "servantId":1,
+            "skill":"skill_2", "skillFormId":form_id, "target":null
+        })
+    };
+    entry.battle_scenes = serde_json::from_value(json!([{
+        "id":"normal","turns":[{"id":"turn-1","preparationActions":[skill(2550)]}]
+    }]))
+    .unwrap();
+    entry.advanced_battle_scenes = serde_json::from_value(json!([{
+        "id":"grand","turns":[{"id":"turn-2","actions":[skill(2477450)]}]
+    }]))
+    .unwrap();
+
+    let restored = decode_entry(&code_from_entry(&entry).unwrap()).unwrap();
+    let normal = &restored.battle_scenes[0].turns[0].preparation_actions[0];
+    let grand = &restored.advanced_battle_scenes[0].turns[0].actions[0];
+    assert_eq!(json!(normal)["skillFormId"], 2550);
+    assert_eq!(json!(grand)["skillFormId"], 2477450);
+}
+
+#[test]
 fn share_code_import_preserves_owned_grand_settings_from_the_saved_project() {
     for (enabled, bond_ce, grand_ce) in [
         (true, Some(20), Some(2223)),

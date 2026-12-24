@@ -364,6 +364,34 @@ fn only_grand_turns_with_normal_attacks_require_feature_eight() {
 }
 
 #[test]
+fn skill_form_feature_is_required_only_for_explicit_forms() {
+    let legacy = &[1, 2, 3, 4, 6, 7, 8];
+    let mut input = entry();
+    input["project"]["supportServantId"] = json!(1);
+    input["project"]["supportServantVariantKey"] = json!("1:3");
+    let action = &mut input["battleScenes"][0]["turns"][0]["preparationActions"][0];
+    action["servantId"] = json!(1);
+    action["skill"] = json!("skill_2");
+    let original = encode(&input).unwrap();
+    assert_eq!(envelope(&original)["f"], json!([]));
+    decode_with_features(&original, legacy).unwrap();
+
+    input["battleScenes"][0]["turns"][0]["preparationActions"][0]["skillFormId"] = Value::Null;
+    assert_eq!(encode(&input).unwrap(), original);
+    input["battleScenes"][0]["turns"][0]["preparationActions"][0]["skillFormId"] = json!(2550);
+    let code = encode(&input).unwrap();
+    let mut data = envelope(&code);
+    assert_eq!(data["f"], json!([10]));
+    assert!(decode_with_features(&code, legacy)
+        .unwrap_err()
+        .contains("升级"));
+    data["f"] = json!([]);
+    assert!(decode(&packet(&serde_json::to_vec(&data).unwrap()))
+        .unwrap_err()
+        .contains("功能声明"));
+}
+
+#[test]
 fn command_code_feature_round_trips_only_when_required() {
     let mut input = entry();
     let contains_feature = |envelope: &Value| {

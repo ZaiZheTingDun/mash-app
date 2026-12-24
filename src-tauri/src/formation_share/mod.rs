@@ -21,6 +21,7 @@ const SCHEMA_VERSION: u8 = 1;
 const OWNED_GRAND_FEATURE: u8 = 6;
 const COMMAND_CODE_FEATURE: u8 = 7;
 const GRAND_NORMAL_ATTACK_FEATURE: u8 = 8;
+const SKILL_FORM_FEATURE: u8 = 10;
 const SUPPORTED_FEATURES: &[u8] = &[
     1,
     2,
@@ -29,6 +30,7 @@ const SUPPORTED_FEATURES: &[u8] = &[
     OWNED_GRAND_FEATURE,
     COMMAND_CODE_FEATURE,
     GRAND_NORMAL_ATTACK_FEATURE,
+    SKILL_FORM_FEATURE,
 ];
 
 #[derive(Serialize, Deserialize)]
