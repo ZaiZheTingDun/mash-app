@@ -203,7 +203,9 @@ def _extract_bond_servant_name(row_text: str, keywords: list[str]) -> str:
     text = unicodedata.normalize("NFKC", str(row_text))
     for keyword in keywords:
         text = text.replace(unicodedata.normalize("NFKC", keyword), "")
-    text = re.sub(r"[xX×]\s*\d+\s*(?:获得|獲得|取得)?", "", text)
+    # The overlay is translucent, so the result page behind it can leak into the
+    # end of the row. Left in, it would match a shorter name of another servant.
+    text = re.sub(r"[xX×]\s*\d+.*$", "", text)
     text = re.sub(r"(?:获得|獲得|取得).*$", "", text)
     text = re.sub(r"サーヴァントコイ[ン]?|从者币", "", text)
     text = text.strip(" \t\n\r()（）[]【】「」『』")
@@ -243,6 +245,21 @@ def _best_servant_match(catalogs: ServantCatalog, candidate_text: str, name_fiel
                 "score": float(score),
             }
     return best
+
+
+def _servants_named(catalogs: ServantCatalog, name: str, name_field: str) -> list[int]:
+    """Every servant the coin row can mean: it omits the class, and many share a name."""
+    wanted = _bond_normalize_text(name)
+    return [
+        int(servant["collectionNo"])
+        for servant in catalogs.load_servant_catalog()
+        if isinstance(servant, dict)
+        and servant.get("collectionNo") is not None
+        and _bond_normalize_text(
+            str(servant.get(name_field) or (name_field == "nameCN" and servant.get("nameCNServer")) or "")
+        )
+        == wanted
+    ]
 
 
 def _read_bond_level_up(
@@ -344,6 +361,7 @@ def _read_bond_level_up(
             "servantNameMatched": match["name"],
             "servantId": match["id"],
             "servantCollectionNo": match["collectionNo"],
+            "servantCollectionNos": _servants_named(catalogs, match["name"], name_field),
             "servantMatchScore": float(match["score"]),
         }
     )

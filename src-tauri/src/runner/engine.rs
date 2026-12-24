@@ -321,6 +321,11 @@ impl Runner {
                     last_detected_screen = screen;
                     self.handle_battle_result_bond()?;
                 }
+                Screen::BattleResultBondCe => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_battle_result_bond_ce()?;
+                }
                 Screen::BattleResultExp => {
                     unknown_count = 0;
                     last_detected_screen = screen;

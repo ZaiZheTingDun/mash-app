@@ -80,7 +80,7 @@ impl Settlement {
                 self.round = Counted;
                 return Some(run.count_settled_round());
             }
-            (_, screen) if is_battle_result_screen(screen) => self.round = Pending,
+            (_, screen) if proves_battle_settlement(screen) => self.round = Pending,
             _ => {}
         }
         None

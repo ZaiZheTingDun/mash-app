@@ -795,6 +795,9 @@ pub struct BondLevelUpReadResult {
     pub servant_name_matched: Option<String>,
     #[serde(default)]
     pub servant_collection_no: Option<u32>,
+    /// Every servant sharing the name on the overlay, which omits the class.
+    #[serde(default)]
+    pub servant_collection_nos: Vec<u32>,
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
@@ -811,6 +814,18 @@ pub struct BondLevelUpReadResult {
 pub enum BondColumnState {
     Max,
     Gaining,
+}
+
+/// One servant column on the bond result page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BondColumn {
+    /// `None` when neither the cap label nor the remaining points were legible.
+    pub state: Option<BondColumnState>,
+    /// The portrait carries the level-up stamp of this battle.
+    pub leveled_up: bool,
+    /// The bond gem marks a level of 10 or more under a raised cap.
+    pub above_base_cap: bool,
 }
 
 /// Servant detail or bond cap release page. Unread values stay `None`.
@@ -947,6 +962,8 @@ pub enum Screen {
     BattleResultExp,
     /// Bond-points summary.
     BattleResultBond,
+    /// Craft Essence detail page shown when a servant reaches bond level 10.
+    BattleResultBondCe,
     /// Final "Continue / Next" page closing out the result sequence.
     BattleResultContinue,
     /// Friend-request prompt that appears after a battle when an
@@ -975,6 +992,7 @@ pub(super) const BATTLE_DETECTION_SCREENS: &[&str] = &[
     "BattleResultMasterLevelUp",
     "BattleResultBond",
     "BattleResultBondLevelUp",
+    "BattleResultBondCe",
     "BattleResultContinue",
     "BattleResultFriendRequest",
     "ServantInventoryFull",
@@ -999,6 +1017,7 @@ impl std::fmt::Display for Screen {
             Self::BattleResultLoot => write!(f, "BattleResultLoot"),
             Self::BattleResultExp => write!(f, "BattleResultExp"),
             Self::BattleResultBond => write!(f, "BattleResultBond"),
+            Self::BattleResultBondCe => write!(f, "BattleResultBondCe"),
             Self::BattleResultContinue => write!(f, "BattleResultContinue"),
             Self::BattleResultFriendRequest => write!(f, "BattleResultFriendRequest"),
             Self::ServantInventoryFull => write!(f, "ServantInventoryFull"),
@@ -1030,6 +1049,7 @@ impl FromStr for Screen {
                 Self::BattleResultExp
             }
             "BattleResultBond" | "BattleResultBondLevelUp" => Self::BattleResultBond,
+            "BattleResultBondCe" => Self::BattleResultBondCe,
             "BattleResultContinue" => Self::BattleResultContinue,
             "BattleResultFriendRequest" => Self::BattleResultFriendRequest,
             "ServantInventoryFull" => Self::ServantInventoryFull,

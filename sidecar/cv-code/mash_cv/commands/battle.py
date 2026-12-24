@@ -1,5 +1,5 @@
 from mash_cv.battle.bond import _read_bond_level_up
-from mash_cv.battle.bond_limit import _read_bond_columns, _read_bond_limit_page
+from mash_cv.battle.bond_limit import _read_bond_columns, _read_bond_limit_page, _watch_bond_columns
 from mash_cv.battle.cards import DEFAULT_COMMAND_CARD_SLOTS, _find_command_cards
 from mash_cv.battle.noble_phantasms import DEFAULT_NP_CARD_SLOTS, _find_noble_phantasms
 from mash_cv.battle.presentation import _load_command_card_frame
@@ -86,10 +86,20 @@ def read_bond_level_up(session: CvSession, cmd: dict) -> dict:
 
 
 def read_bond_columns(session: CvSession, cmd: dict) -> dict:
-    img, err = session.frames.load_frame(cmd)
-    if img is None:
-        return {"columns": [], "error": err}
-    return _read_bond_columns(session.ocr_service, img, [int(c) for c in cmd.get("columns", [])])
+    def grab():
+        img, err = session.frames.load_frame(cmd)
+        if img is None:
+            raise RuntimeError(err)
+        return img
+
+    columns = [int(c) for c in cmd.get("columns", [])]
+    overlay = bool(cmd.get("overlay", False))
+    try:
+        if overlay or cmd.get("imagePath"):
+            return _read_bond_columns(session.ocr_service, session.store, grab(), columns, overlay)
+        return _watch_bond_columns(session.ocr_service, session.store, grab, columns)
+    except RuntimeError as error:
+        return {"columns": [], "error": str(error)}
 
 
 def read_bond_limit_page(session: CvSession, cmd: dict) -> dict:

@@ -297,6 +297,30 @@ fn takeover_ends_when_settlement_leaves_the_battle_flow() {
 }
 
 #[test]
+fn takeover_does_not_take_a_craft_essence_page_for_a_finished_battle() {
+    let mut runtime = InterludeRuntime::new(InterludeWorkflowConfig::All);
+    // The player had a Craft Essence open on the party page.
+    assert!(runtime.start_at(Screen::BattleResultBondCe));
+    for screen in [
+        Screen::BattleResultBondCe,
+        Screen::TeamConfirm,
+        Screen::Battle,
+        Screen::BattleResultBond,
+        Screen::BattleResultBondCe,
+    ] {
+        assert_eq!(
+            runtime.observe_battle_takeover(screen),
+            Some(BattleTakeoverAction::Continue),
+            "{screen:?}"
+        );
+    }
+    assert_eq!(
+        runtime.observe_battle_takeover(Screen::InterludeList),
+        Some(BattleTakeoverAction::Finish)
+    );
+}
+
+#[test]
 fn takeover_leaves_interlude_pages_for_the_player() {
     let mut runtime = InterludeRuntime::new(InterludeWorkflowConfig::All);
     assert!(runtime.start_at(Screen::TeamConfirm));

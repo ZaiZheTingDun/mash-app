@@ -52,6 +52,7 @@ impl Runner {
             return Ok(());
         }
 
+        self.bond_limit.forget_namesakes();
         if self.release_due_bond_limits()? {
             self.start_quest()?;
         }

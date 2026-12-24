@@ -244,7 +244,7 @@ impl InterludeRuntime {
         };
 
         let action = if is_battle_result_screen(screen) {
-            *result_seen = true;
+            *result_seen |= proves_battle_settlement(screen);
             BattleTakeoverAction::Continue
         } else if screen == Screen::Unknown {
             BattleTakeoverAction::Continue
@@ -466,7 +466,7 @@ impl Runner {
                     return Ok(false);
                 };
                 attempt.battle_seen |= matches!(screen, Screen::Battle | Screen::Attack);
-                attempt.result_seen |= is_battle_result_screen(screen);
+                attempt.result_seen |= proves_battle_settlement(screen);
                 if screen == Screen::APRecovery {
                     runtime
                         .ap_recovery_before

@@ -393,6 +393,26 @@
     ]
   },
   {
+    "id": 302700,
+    "collectionNo": 146,
+    "nameCN": "美杜莎",
+    "nameJP": "メドゥーサ",
+    "className": "lancer",
+    "type": "normal",
+    "rarity": 4,
+    "noblePhantasms": [
+      {
+        "id": 302702,
+        "nameJP": "女神の抱擁",
+        "nameCN": "女神的拥抱",
+        "nameTW": "女神的擁抱",
+        "name": "Caress of the Medusa",
+        "card": "3",
+        "cardName": "quick"
+      }
+    ]
+  },
+  {
     "id": 105600,
     "collectionNo": 384,
     "nameCN": "美杜莎",
