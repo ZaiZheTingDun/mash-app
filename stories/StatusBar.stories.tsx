@@ -89,6 +89,23 @@ export const Running: Story = {
       phase: "running", completedRuns: 128, maxRuns: 300, apRecoveryUsage: EMPTY_AP_RECOVERY_USAGE,
       startedAtMs: Date.now() - 3_600_000, lastCompletedAtMs: Date.now() - 10_000, endedAtMs: null,
     },
+    battleDailyStatistics: {
+      dayStartMs: new Date().setHours(0, 0, 0, 0), calculatedAtMs: Date.now(),
+      completedRuns: 128, durationMs: 3_600_000, apRecoveryUsage: EMPTY_AP_RECOVERY_USAGE,
+    },
+  },
+  play: async context => {
+    await meta.play(context);
+    const canvas = within(context.canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: /运行状态/ }));
+    const label = await canvas.findByText("单轮时间：");
+    await expect(label.nextElementSibling).toHaveTextContent("28 秒");
+    await expect(label.offsetHeight).toBeLessThanOrEqual(Math.ceil(parseFloat(getComputedStyle(label).lineHeight)));
+    const lastRow = canvas.getByText("今日道具：");
+    lastRow.scrollIntoView({ block: "nearest" });
+    const bounds = lastRow.getBoundingClientRect();
+    await expect(lastRow.ownerDocument.elementFromPoint(bounds.left + 1, bounds.bottom - 1)).toBe(lastRow);
+    await userEvent.click(canvas.getByRole("button", { name: "关闭运行状态" }));
   },
 };
 export const Installing: Story = {

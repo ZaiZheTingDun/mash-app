@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { renderWithTheme } from "../test/renderWithTheme";
 import { createInitialProjectSlots } from "../features/team/projectSlots";
+import { EMPTY_AP_RECOVERY_USAGE } from "../types/battleRunStatus";
 import type { Project } from "../types/project";
 import type { SelfCheckStatus } from "../types/selfCheck";
 import type { PacketCaptureWorkspace } from "../types/packetCapture";
@@ -32,7 +33,7 @@ function mockInvoke(handler: Parameters<typeof commandEditorDevBridge>[0]) {
 }
 
 // Deliver the event to every listener, just like Tauri.
-function mockResourceEvents() {
+function mockWindowEvents() {
   const handlers = new Map<string, Set<Parameters<typeof listen>[1]>>();
   vi.mocked(listen).mockImplementation(async (event, handler) => {
     const listeners = handlers.get(event) ?? new Set<Parameters<typeof listen>[1]>();
@@ -40,8 +41,8 @@ function mockResourceEvents() {
     handlers.set(event, listeners);
     return () => { listeners.delete(handler); };
   });
-  return (event: "resource-manager-requested" | "catalogs-updated", id: number) => {
-    handlers.get(event)?.forEach((handler) => handler({ event, id, payload: null }));
+  return (event: string, id: number, payload: unknown = null) => {
+    handlers.get(event)?.forEach((handler) => handler({ event, id, payload }));
   };
 }
 
@@ -663,7 +664,7 @@ describe("App active project restore", () => {
   it("keeps the repair panel mounted when rechecking after a runtime failure", async () => {
     installAppMock("project-1", { assetVersion: 19 });
     const base = vi.mocked(invoke).getMockImplementation()!;
-    const emitResourceEvent = mockResourceEvents();
+    const emitResourceEvent = mockWindowEvents();
     let recoverRuntime!: () => void;
     const retry = new Promise<void>((resolve) => { recoverRuntime = resolve; });
     let runtimeChecks = 0;
@@ -705,7 +706,7 @@ describe("App active project restore", () => {
   it("loads catalogs when resources are installed through settings while setup is incomplete", async () => {
     const options: { resourcesInstalled: boolean; assetVersion?: number } = { resourcesInstalled: false };
     installAppMock("project-1", options);
-    const emitResourceEvent = mockResourceEvents();
+    const emitResourceEvent = mockWindowEvents();
     const user = userEvent.setup();
     renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
     await screen.findByText("资源管理");
@@ -731,7 +732,7 @@ describe("App active project restore", () => {
     const options = { resourcesInstalled: true, runtimeInstalled: true, assetVersion: 19 };
     installAppMock("project-1", options);
     const baseInvoke = vi.mocked(invoke).getMockImplementation()!;
-    const emitResourceEvent = mockResourceEvents();
+    const emitResourceEvent = mockWindowEvents();
     let nextVersion = 18;
     let finishImport!: () => void;
     mockInvoke(async (command, args) => {
@@ -1532,6 +1533,48 @@ describe("App active project restore", () => {
 
     expect(screen.getByRole("button", { name: "关闭运行状态" })).toBeVisible();
     expect(screen.getByText(text)).toBeVisible();
+  });
+
+  it("updates round time only on completion and resets it per account window", async () => {
+    installAppMock("project-1", { battleStartPanel: "runStatus" });
+    const openWindow = async () => {
+      const emit = mockWindowEvents();
+      const view = renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
+      const panel = within(view.container);
+      await panel.findByText("第一套");
+      return {
+        start: () => emit("mcp-battle-started", 0, 5),
+        finish: () => emit("automation-status", 1, { status: "finished" }),
+        progress: (completedRuns: number, gold = 0) => emit("battle-run-progress", 2, {
+          completedRuns, maxRuns: 5, apRecoveryUsage: { ...EMPTY_AP_RECOVERY_USAGE, gold },
+        }),
+        value: (label: string) => panel.getByText(label).nextElementSibling?.textContent,
+      };
+    };
+    const first = await openWindow();
+    const second = await openWindow();
+    vi.useFakeTimers();
+    try {
+      act(() => { first.start(); second.start(); });
+      act(() => { vi.advanceTimersByTime(80_000); });
+      act(() => { first.progress(1); second.progress(1); });
+      act(() => { vi.advanceTimersByTime(101_000); });
+      act(() => first.progress(2));
+      expect(first.value("单轮时间：")).toBe("1 分钟 30 秒");
+      expect(first.value("预计完成时间：")).toBe("4 分钟 32 秒");
+
+      act(() => { vi.advanceTimersByTime(10_000); });
+      act(() => first.progress(2, 1));
+      expect(first.value("运行时间：")).toBe("3 分钟 11 秒");
+      expect(first.value("预计完成时间：")).toBe("4 分钟 22 秒");
+      expect(first.value("单轮时间：")).toBe("1 分钟 30 秒");
+      act(() => first.finish());
+      act(() => first.start());
+      expect(first.value("单轮时间：")).toBe("—");
+      expect(second.value("单轮时间：")).toBe("1 分钟 20 秒");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stops an MCP battle from the shared status panel", async () => {
