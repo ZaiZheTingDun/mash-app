@@ -75,6 +75,38 @@ def test_frame_errors_preserve_request_and_command_specific_results():
     assert support["cvFingerprint"] == hashlib.sha256(entry.read_bytes()).hexdigest()[:12]
 
 
+@pytest.mark.parametrize(
+    ("capture", "expected", "mean_range"),
+    [
+        ("battle_result/cn_bond_level_up_10.jpg", "Unknown", (74, 85)),
+        ("battle/scene/cn_wave_counter.png", "Battle", (138, 152)),
+    ],
+)
+def test_battle_diagnostics_preserve_template_score_and_explain_luma_decision(
+    capture, expected, mean_range
+):
+    detect = {"cmd": "detect", "screenNames": ["Battle"], "imagePath": str(SCREENSHOTS / capture)}
+    _, _, original, _, plain, recorded, report = exchange(
+        {"cmd": "load_config", "path": str(SERVERS / "shared/cv.json")},
+        {"cmd": "load_templates", "dir": str(SERVERS / "cn/templates")},
+        detect,
+        {"cmd": "load_config", "path": str(SERVERS / "cn/cv.json"), "merge": True},
+        detect,
+        {**detect, "diagnostics": True},
+        {"cmd": "get_recognition_diagnostics"},
+    )
+    assert original["screen"] == "Battle"
+    assert recorded == plain
+    assert recorded["screen"] == expected
+    probe = report["samples"][-1]["candidates"][0]["probes"][0]
+    assert probe["score"] == pytest.approx(original["score"])
+    assert probe["threshold"] == 0.8
+    assert mean_range[0] < probe["meanLuma"] < mean_range[1]
+    assert probe["minMeanLuma"] == 120
+    assert probe["passed"] == (expected == "Battle")
+    assert probe["reason"] == ("label_luma_below_threshold" if expected == "Unknown" else None)
+
+
 def test_master_skill_reports_the_same_missing_dialog_template_as_the_standard_probe():
     dialog = {
         "cmd": "probe_skill_use_dialog", "templateKey": "battle/dialog_skill_use",

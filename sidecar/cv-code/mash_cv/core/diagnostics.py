@@ -46,6 +46,20 @@ def record_match(result: dict, template_key, original_size, scaled_size,
     return result
 
 
+def record_label_luma(template_key: str, mean: float, minimum: float, *, dimmed: bool) -> None:
+    """Annotate the current template probe without losing its correlation score."""
+    collector = _active.get()
+    if collector is None or collector["current"] is None:
+        return
+    probes = collector["current"]["probes"]
+    if not probes or probes[-1]["template"] != template_key:
+        return
+    probe = probes[-1]
+    probe.update(meanLuma=mean, minMeanLuma=minimum)
+    if dimmed:
+        probe.update(passed=False, reason="label_luma_below_threshold")
+
+
 def _declared_probes(rule: dict) -> list[str]:
     if rule.get("templateOptions"):
         return [str(p.get("template")) for p in rule["templateOptions"] if isinstance(p, dict) and p.get("template")]

@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 from mash_cv.core.config import ScreenConfig
-from mash_cv.core.diagnostics import begin_candidate
+from mash_cv.core.diagnostics import begin_candidate, record_label_luma
 from mash_cv.core.geometry import DEFAULT_REGION
 from mash_cv.core.templates import TemplateStore
 from mash_cv.detection.elements import _match_template_spec
@@ -34,7 +34,10 @@ def _battle_label_dimmed(
     if not strokes.any():
         return False
     gray = cv2.cvtColor(img[y : y + h, x : x + w], cv2.COLOR_BGR2GRAY)
-    return float(gray[strokes].mean()) < minimum
+    mean = float(gray[strokes].mean())
+    dimmed = mean < minimum
+    record_label_luma(detect["template"], mean, minimum, dimmed=dimmed)
+    return dimmed
 
 
 def _resolve_required_elements(screen: dict, detect: dict) -> dict:
