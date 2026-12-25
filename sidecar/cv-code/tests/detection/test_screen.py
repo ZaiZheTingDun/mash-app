@@ -7,6 +7,7 @@ import mash_cv.detection.elements as cv_elements
 import mash_cv.detection.screen as cv_screen
 import numpy as np
 import pytest
+from mash_cv.core.session import CvSession
 from mash_cv.core.templates import TemplateLoadError
 
 from ..cv_helpers import _gradient_patch, _make_bgr_image, _save_image
@@ -53,6 +54,107 @@ def test_battle_without_ap_recovery_dialog_still_routes_to_battle(cv_session):
     _load_screen_assets(cv_session)
     image = cv2.imread(str(SCREENSHOTS / "battle/scene/cn_wave_counter.png"))
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "Battle"
+
+
+@pytest.mark.parametrize(
+    ("capture", "expected"),
+    [
+        ("cn_bond_level_up_10.jpg", "BattleResultBondLevelUp"),
+        ("cn_exp_level_up.png", "BattleResultExpLevelUp"),
+    ],
+)
+def test_cn_battle_background_during_result_transition(cv_session, capture, expected):
+    _load_screen_assets(cv_session)
+    settings, store = cv_session.settings, cv_session.store
+    detect = settings.config["screens"]["Battle"]["detect"]
+    rule = detect.pop("labelLuma")
+    image = cv2.imread(str(SCREENSHOTS / "battle_result" / capture))
+    assert cv_screen._detect_screen(settings, store, image)["screen"] == expected
+    # Keep only the real, dimmed HUD to simulate the overlay disappearing.
+    transition = np.zeros_like(image)
+    height = round(image.shape[0] * detect["region"]["h"])
+    transition[:height] = image[:height]
+    assert cv_screen._detect_screen(settings, store, transition)["screen"] == "Battle"
+    detect["labelLuma"] = rule
+    assert cv_screen._detect_screen(settings, store, transition)["screen"] == "Unknown"
+
+
+@pytest.mark.parametrize(
+    "size", [(1280, 720), (1600, 896), (1600, 900), (1600, 904), (1920, 1080), (2560, 1440)]
+)
+def test_cn_battle_label_luma_rejects_only_the_dimmed_candidate(cv_session, size):
+    _load_screen_assets(cv_session)
+    settings, store = cv_session.settings, cv_session.store
+    for path, expected in [
+        ("battle/cards/cn_command_crit.jpg", "Attack"),
+        ("battle_result/cn_exp_level_up.png", "BattleResultExpLevelUp"),
+        ("battle_result/cn_bond_level_up_10.jpg", "BattleResultBondLevelUp"),
+        ("battle/scene/cn_wave_counter.png", "Battle"),
+    ]:
+        image = cv2.resize(cv2.imread(str(SCREENSHOTS / path)), size, interpolation=cv2.INTER_AREA)
+        result = cv_screen._detect_screen(settings, store, image)
+        assert result["screen"] == expected, path
+        assert result == cv_screen._detect_screen(settings, store, image, [expected])
+        if expected != "Battle":
+            assert cv_screen._detect_screen(settings, store, image, ["Battle"])["screen"] == "Unknown"
+
+
+@pytest.mark.parametrize("luma", [119, 120, 121])
+def test_battle_label_luma_checks_only_matched_strokes(cv_session, luma):
+    settings, store = cv_session.settings, cv_session.store
+    detect = {"template": "label", "threshold": 0.8}
+    settings.config = {"screens": {"Battle": {"detect": detect}}}
+    store.templates["label"] = np.array([[0, 0, 180], [180, 0, 180]], dtype=np.uint8)
+    frame = np.zeros((12, 16, 3), dtype=np.uint8)
+    frame[3:5, 6:9][store.templates["label"] > 0] = luma
+    original = cv_screen._detect_screen(settings, store, frame)
+    assert original["screen"] == "Battle"
+    detect["labelLuma"] = {"templateThreshold": 120, "minMean": 120}
+    result = cv_screen._detect_screen(settings, store, frame)
+    assert result == (original if luma >= 120 else {"screen": "Unknown", "score": 0.0})
+    assert cv_screen._detect_screen(settings, store, np.full_like(frame, 255))["screen"] == "Unknown"
+
+
+def test_battle_label_luma_unavailable_keeps_template_score(cv_session, monkeypatch):
+    _load_screen_assets(cv_session)
+    settings, store = cv_session.settings, cv_session.store
+    detect = settings.config["screens"]["Battle"]["detect"]
+    rule = detect.pop("labelLuma")
+    frame = cv2.imread(str(SCREENSHOTS / "battle_result/cn_bond_level_up_10.jpg"))
+    original = cv_screen._detect_screen(settings, store, frame, ["Battle"])
+    assert original["screen"] == "Battle"
+    for invalid in [None, {}, "bad", {**rule, "minMean": 256}, {**rule, "templateThreshold": 255}]:
+        detect["labelLuma"] = invalid
+        assert cv_screen._detect_screen(settings, store, frame, ["Battle"]) == original
+
+    detect["labelLuma"] = rule
+    match = store.match_template_region
+
+    def misaligned_match(*args):
+        result = match(*args)
+        result["region"]["w"] *= 0.5
+        return result
+
+    monkeypatch.setattr(store, "match_template_region", misaligned_match)
+    assert cv_screen._detect_screen(settings, store, frame, ["Battle"]) == original
+
+
+@pytest.mark.parametrize(
+    ("server", "path"),
+    [("jp", SCREENSHOTS / "battle/scene/wave_1_of_3.png"), ("tw", DATA_DIR / "tw/battle_wave_2.jpg")],
+)
+def test_cn_battle_label_luma_is_session_local(cv_session, server, path):
+    _load_screen_assets(cv_session)
+    other = CvSession()
+    try:
+        _load_screen_assets(other, server)
+        dim = cv2.convertScaleAbs(cv2.imread(str(path)), alpha=0.4)
+        assert cv_screen._detect_screen(other.settings, other.store, dim, ["Battle"])["screen"] == "Battle"
+        cn = cv2.imread(str(SCREENSHOTS / "battle_result/cn_bond_level_up_10.jpg"))
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, cn, ["Battle"])
+        assert result["screen"] == "Unknown"
+    finally:
+        other.close()
 
 
 @pytest.mark.parametrize(
@@ -233,6 +335,7 @@ class TestDetectScreen:
         "detect",
         [
             {"template": "missing"},
+            {"template": "missing", "labelLuma": {"templateThreshold": 120, "minMean": 120}},
             {"templates": ["missing"]},
             {"templateOptions": [{"template": "missing"}]},
             {"requiredTemplates": [{"template": "missing"}]},
