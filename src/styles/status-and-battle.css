@@ -228,6 +228,10 @@
   flex-shrink: 0;
 }
 
+.battle-run-status-panel .operation-log-time {
+  min-width: 7em;
+}
+
 .operation-log-msg {
   color: var(--gray-12);
   word-break: break-all;

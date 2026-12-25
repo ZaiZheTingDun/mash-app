@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type Event } from "@tauri-apps/api/event";
 import { renderTaskWindow } from "../../../test/renderTaskWindow";
 import { StatusBar } from "../StatusBar";
+import { EMPTY_AP_RECOVERY_USAGE, type BattleRunStatus } from "../../../types/battleRunStatus";
 import type { Servant } from "../../../types/servant";
 import type { AutomationStatus } from "../../../types/automation";
 
@@ -206,8 +207,36 @@ describe("StatusBar", () => {
     );
 
     expect(screen.getByText("尚无运行记录")).toBeInTheDocument();
+    expect(screen.queryByText("单轮时间：")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "关闭运行状态" }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("shows a stable average for unlimited runs and when reopening a paused or ended run", () => {
+    const run: BattleRunStatus = {
+      phase: "running",
+      startedAtMs: 1_000,
+      endedAtMs: null,
+      lastCompletedAtMs: null,
+      completedRuns: 0,
+      maxRuns: null,
+      apRecoveryUsage: EMPTY_AP_RECOVERY_USAGE,
+    };
+    const view = renderTaskWindow(<StatusBar battleRunStatusOpen battleRunStatus={run} />);
+    const average = () => screen.getByText("单轮时间：").nextElementSibling;
+    expect(average()).toHaveTextContent("—");
+
+    const progress = { ...run, completedRuns: 2, lastCompletedAtMs: 182_000 };
+    view.rerender(<StatusBar battleRunStatusOpen battleRunStatus={progress} />);
+    expect(average()).toHaveTextContent("1 分钟 30 秒");
+    expect(screen.queryByText("预计完成时间：")).not.toBeInTheDocument();
+
+    for (const phase of ["paused", "stopped", "error"] as const) {
+      const status = { ...progress, phase, endedAtMs: phase === "paused" ? null : 220_000 };
+      view.rerender(<StatusBar battleRunStatus={status} />);
+      view.rerender(<StatusBar battleRunStatusOpen battleRunStatus={status} />);
+      expect(average()).toHaveTextContent("1 分钟 30 秒");
+    }
   });
 
   it("renders completed runs, frozen duration, estimate and non-zero recovery items", () => {
@@ -233,6 +262,7 @@ describe("StatusBar", () => {
     );
 
     expect(screen.getByText("30 次 / 30 次")).toBeInTheDocument();
+    expect(screen.getByText("3 分钟 46 秒")).toBeInTheDocument();
     expect(screen.getByText("1 小时 53 分钟 20 秒")).toBeInTheDocument();
     expect(screen.getByText("已完成")).toBeInTheDocument();
     expect(screen.getByAltText("黄金果实")).toBeInTheDocument();
@@ -271,6 +301,7 @@ describe("StatusBar", () => {
     );
 
     expect(screen.getByText("今日运行：")).toBeInTheDocument();
+    expect(screen.queryByText("单轮时间：")).not.toBeInTheDocument();
     expect(screen.getByText("15 次")).toBeInTheDocument();
     expect(screen.getByText("今日时间：")).toBeInTheDocument();
     expect(screen.getByText("1 小时 53 分钟 20 秒")).toBeInTheDocument();

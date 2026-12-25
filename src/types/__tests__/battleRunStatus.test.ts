@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  battleRunAverageMs,
   battleRunRemainingMs,
   displayedDailyBattleDurationMs,
   formatBattleRunDuration,
@@ -33,12 +34,29 @@ describe("battle run status formatting", () => {
     expect(formatBattleRunDuration(27 * 3_600_000)).toBe("27 小时 0 秒");
   });
 
+  it("averages only completed runs, independent of phase and target", () => {
+    const run = status({ startedAtMs: 1_000, lastCompletedAtMs: 182_000 });
+    expect(battleRunAverageMs(run)).toBe(90_500);
+    expect(battleRunAverageMs({ ...run, maxRuns: null, phase: "paused" })).toBe(90_500);
+    expect(battleRunAverageMs({ ...run, phase: "finished", maxRuns: 2 })).toBe(90_500);
+  });
+
+  it("distinguishes missing completions from a nonpositive duration", () => {
+    expect(battleRunAverageMs(status({ completedRuns: 0 }))).toBeNull();
+    expect(battleRunAverageMs(status({ lastCompletedAtMs: null }))).toBeNull();
+    expect(battleRunAverageMs(status({ startedAtMs: 21_000 }))).toBe(0);
+  });
+
   it("estimates remaining time from completed-run average and current progress", () => {
     expect(battleRunRemainingMs(status(), 24_000)).toBe(26_000);
+    expect(battleRunRemainingMs(status({ lastCompletedAtMs: 181_000 }), 191_000)).toBe(261_500);
+    expect(battleRunRemainingMs(status({ lastCompletedAtMs: null }), 24_000)).toBe(36_000);
   });
 
   it("does not estimate before the first completion or after an early stop", () => {
     expect(battleRunRemainingMs(status({ completedRuns: 0 }), 5_000)).toBeNull();
+    expect(battleRunRemainingMs(status({ maxRuns: null }), 24_000)).toBeNull();
+    expect(battleRunRemainingMs(status({ phase: "paused" }), 24_000)).toBeNull();
     expect(battleRunRemainingMs(status({ phase: "stopped" }), 24_000)).toBeNull();
   });
 
