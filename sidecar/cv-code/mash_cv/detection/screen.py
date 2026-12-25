@@ -1,12 +1,43 @@
 from typing import Optional
 
+import cv2
 import numpy as np
 
 from mash_cv.core.config import ScreenConfig
-from mash_cv.core.diagnostics import begin_candidate
+from mash_cv.core.diagnostics import begin_candidate, record_label_luma
 from mash_cv.core.geometry import DEFAULT_REGION
 from mash_cv.core.templates import TemplateStore
 from mash_cv.detection.elements import _match_template_spec
+
+
+def _battle_label_dimmed(
+    store: TemplateStore, img: np.ndarray, tmpl: np.ndarray, detect: dict, match: dict
+) -> bool:
+    """Only reject a match when the label strokes are measurably dimmed."""
+    rule = detect.get("labelLuma")
+    region = match.get("region")
+    if not isinstance(rule, dict) or not region:
+        return False
+    cutoff, minimum = rule.get("templateThreshold"), rule.get("minMean")
+    if not all(type(v) in (int, float) and 0 <= v <= 255 for v in (cutoff, minimum)):
+        return False
+
+    label = store.scale_static_template_for_image(
+        tmpl, img, detect["template"], detect.get("templateReferenceWidth")
+    )
+    height, width = img.shape[:2]
+    x, y = round(region["x"] * width), round(region["y"] * height)
+    w, h = round(region["w"] * width), round(region["h"] * height)
+    if (h, w) != label.shape or x < 0 or y < 0 or x + w > width or y + h > height:
+        return False
+    strokes = label > cutoff
+    if not strokes.any():
+        return False
+    gray = cv2.cvtColor(img[y : y + h, x : x + w], cv2.COLOR_BGR2GRAY)
+    mean = float(gray[strokes].mean())
+    dimmed = mean < minimum
+    record_label_luma(detect["template"], mean, minimum, dimmed=dimmed)
+    return dimmed
 
 
 def _resolve_required_elements(screen: dict, detect: dict) -> dict:
@@ -82,10 +113,15 @@ def _detect_screen(
                     key,
                     det.get("templateReferenceWidth"),
                 )
-                if result.get("found"):
-                    score = float(result.get("score", 0.0))
-                    if score > screen_score:
-                        screen_score = score
+                if not result.get("found"):
+                    continue
+                if (
+                    screen_name == "Battle"
+                    and key == det.get("template")
+                    and _battle_label_dimmed(store, img, tmpl, det, result)
+                ):
+                    continue
+                screen_score = max(screen_score, float(result.get("score", 0.0)))
         priority = int(det.get("priority", 0))
         if screen_score > 0.0 and (
             priority > best_priority or (priority == best_priority and screen_score > best_score)

@@ -249,11 +249,18 @@ fn server_cv_inherits_battle_from_shared_config() {
             .as_object()
             .expect("server Battle override should define elements");
 
-        assert_eq!(
-            battle.len(),
-            1,
-            "{server} Battle override should only customize variants"
-        );
+        if server == "cn" {
+            assert_eq!(battle.len(), 2);
+            assert_eq!(
+                battle["detect"],
+                serde_json::json!({
+                    "labelLuma": { "templateThreshold": 120, "minMean": 120 }
+                }),
+                "cn should inherit the shared battle template, region and threshold"
+            );
+        } else {
+            assert_eq!(battle.len(), 1, "{server} should only customize variants");
+        }
         assert_eq!(
             variants.len(),
             1,
