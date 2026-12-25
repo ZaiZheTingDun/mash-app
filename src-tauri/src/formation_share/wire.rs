@@ -62,6 +62,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("servantMemberId", "m"),
     ("servantIsSupport", "su"),
     ("skill", "k"),
+    ("skillFormId", "kf"),
     ("skillSelection", "ks"),
     ("target", "to"),
     ("targetMemberId", "tm"),
@@ -212,10 +213,16 @@ pub(super) fn required_features(entry: &Value) -> Vec<u8> {
             .get(key)
             .is_some_and(|value| !value.is_null() && Some(value) != defaults.get(key));
     }
-    fn walk(value: &Value, flags: &mut [bool; 4], command_codes: &mut bool) {
+    fn walk(
+        value: &Value,
+        flags: &mut [bool; 4],
+        command_codes: &mut bool,
+        skill_forms: &mut bool,
+    ) {
         match value {
             Value::Object(object) => {
                 *command_codes |= object.get("commandCodeId").is_some_and(|id| !id.is_null());
+                *skill_forms |= object.get("skillFormId").is_some_and(|id| !id.is_null());
                 flags[2] |= object.get("skillSelection").is_some_and(|v| !v.is_null());
                 flags[1] |= object.get("grandServant") == Some(&Value::Bool(true));
                 flags[1] |= object
@@ -232,19 +239,20 @@ pub(super) fn required_features(entry: &Value) -> Vec<u8> {
                     .get("criticalStrategy")
                     .is_some_and(|v| v != &turn_defaults()["criticalStrategy"]);
                 for value in object.values() {
-                    walk(value, flags, command_codes);
+                    walk(value, flags, command_codes, skill_forms);
                 }
             }
             Value::Array(values) => {
                 for value in values {
-                    walk(value, flags, command_codes);
+                    walk(value, flags, command_codes, skill_forms);
                 }
             }
             _ => {}
         }
     }
     let mut command_codes = false;
-    walk(entry, &mut flags, &mut command_codes);
+    let mut skill_forms = false;
+    walk(entry, &mut flags, &mut command_codes, &mut skill_forms);
     let mut features: Vec<u8> = flags
         .iter()
         .enumerate()
@@ -284,6 +292,9 @@ pub(super) fn required_features(entry: &Value) -> Vec<u8> {
         .is_some_and(|slots| slots.iter().any(|slot| !slot["emptyGrandMode"].is_null()))
     {
         features.push(super::EMPTY_GRAND_MODE_FEATURE);
+    }
+    if skill_forms {
+        features.push(super::SKILL_FORM_FEATURE);
     }
     features
 }

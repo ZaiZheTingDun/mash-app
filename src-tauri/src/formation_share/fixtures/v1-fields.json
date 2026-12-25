@@ -50,6 +50,7 @@
   "servantMemberId": "m",
   "servantIsSupport": "su",
   "skill": "k",
+  "skillFormId": "kf",
   "skillSelection": "ks",
   "target": "to",
   "targetMemberId": "tm",
