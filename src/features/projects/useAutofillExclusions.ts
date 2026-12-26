@@ -25,7 +25,7 @@ export function useAutofillExclusions(server: Server, assetRevision: number, rev
 
   useEffect(() => {
     void reload();
-    return () => { request.current++; };
+    return () => { request.current += 1; };
   }, [reload, assetRevision, revision]);
 
   async function update(servantId: number, excluded: boolean) {
