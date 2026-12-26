@@ -12,6 +12,7 @@ CAPTURES = SCREENSHOTS / "bond_limit"
 # Projects store collection numbers, not the internal servant ids.
 OBERON, LANCER, SABER, LANCER_ALTER, MASH = 316, 119, 2, 78, 1
 ISHTAR_ARCHER, ISHTAR_RIDER = 142, 182
+U_OLGA_MARIE = 444
 CATALOG = [
     {"collectionNo": MASH, "nameCN": "玛修·基列莱特", "className": "shielder"},
     {"collectionNo": OBERON, "nameCN": "奥伯龙", "className": "pretender"},
@@ -20,6 +21,7 @@ CATALOG = [
     {"collectionNo": LANCER_ALTER, "nameCN": "阿尔托莉雅·潘德拉贡〔Alter〕", "className": "lancer"},
     {"collectionNo": ISHTAR_ARCHER, "nameCN": "伊什塔尔", "className": "archer"},
     {"collectionNo": ISHTAR_RIDER, "nameCN": "伊什塔尔", "className": "rider"},
+    {"collectionNo": U_OLGA_MARIE, "nameCN": "U－奥尔加玛丽", "className": "unBeastOlgaMarie"},
 ]
 
 
@@ -54,6 +56,14 @@ def test_detail_at_level_120_has_no_button_at_all(read_page, shift_up):
     assert (page["page"], page["level"], page["cap"]) == ("detail", 10, 11)
     assert page["servantMatched"] and page["button"] is None
     assert not read_page("cn_detail_level_120", ISHTAR_RIDER)["servantMatched"]
+
+
+def test_detail_at_level_120_of_an_unbeast_has_no_button(read_page):
+    # The capture from issue #301; the title reads 越兽, a class of its own.
+    page = read_page("cn_detail_level_120_unbeast.png", U_OLGA_MARIE)
+    assert (page["page"], page["level"], page["cap"]) == ("detail", 12, 13)
+    assert page["servantMatched"] and page["button"] is None
+    assert not read_page("cn_detail_level_120_unbeast.png", OBERON)["servantMatched"]
 
 
 def test_detail_at_the_cap_waits_for_the_release_button(read_page, monkeypatch):
@@ -312,7 +322,6 @@ def test_last_played_card_is_found_only_on_the_quest_list(cv_session, tmp_path, 
 @pytest.mark.parametrize(
     ("title", "name", "class_name"),
     [
-        ("U-奥尔加玛丽 越兽", "U－奥尔加玛丽", "unBeastOlgaMarie"),
         ("所多玛之兽／德拉科 兽", "所多玛之兽／德拉科", "beast"),
         ("埃列什基伽勒 兽", "埃列什基伽勒", "beastEresh"),
     ],
