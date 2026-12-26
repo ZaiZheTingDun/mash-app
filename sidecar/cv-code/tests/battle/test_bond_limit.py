@@ -307,3 +307,28 @@ def test_last_played_card_is_found_only_on_the_quest_list(cv_session, tmp_path, 
     assert match["y"] == pytest.approx(270 / 1080, abs=0.01)
     assert not find("team/cn_confirm_battle_start.png")["found"]
     assert not find("battle_result/continue.png")["found"]
+
+
+@pytest.mark.parametrize(
+    ("title", "name", "class_name"),
+    [
+        ("U-奥尔加玛丽 越兽", "U－奥尔加玛丽", "unBeastOlgaMarie"),
+        ("所多玛之兽／德拉科 兽", "所多玛之兽／德拉科", "beast"),
+        ("埃列什基伽勒 兽", "埃列什基伽勒", "beastEresh"),
+    ],
+)
+def test_detail_at_level_120_of_a_beast_has_no_button(read_page, cv_session, monkeypatch, title, name, class_name):
+    # The level 120 capture with a Beast's title: the class label is all that marks a page without a button.
+    cv_session.catalogs.servant_catalog_cache = [{"collectionNo": 444, "nameCN": name, "className": class_name}]
+    fragments = bond_limit._fragments
+    monkeypatch.setattr(
+        bond_limit,
+        "_fragments",
+        lambda ocr, img, region: [{"text": title}]
+        if region == bond_limit.SERVANT_TITLE_REGION
+        else fragments(ocr, img, region),
+    )
+
+    page = read_page("cn_detail_level_120", 444)
+
+    assert (page["page"], page["servantMatched"]) == ("detail", True)

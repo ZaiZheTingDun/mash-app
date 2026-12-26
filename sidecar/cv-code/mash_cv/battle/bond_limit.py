@@ -76,21 +76,24 @@ CONFIRM_BUTTON_REGION = {"x": 0.605, "y": 0.785, "w": 0.10, "h": 0.065}
 MAX_BOND_LEVEL = 15
 LINE_MIN_CONFIDENCE = 0.8
 SERVANT_NAME_THRESHOLD = 0.72
+# Title label -> the catalog classNames it is printed for. 越兽 goes before 兽, which it ends with.
 CLASS_LABELS = {
-    "剑兵": "saber",
-    "弓兵": "archer",
-    "枪兵": "lancer",
-    "骑兵": "rider",
-    "魔术师": "caster",
-    "暗杀者": "assassin",
-    "狂战士": "berserker",
-    "盾兵": "shielder",
-    "裁定者": "ruler",
-    "复仇者": "avenger",
-    "他人格": "alterEgo",
-    "月之癌": "moonCancer",
-    "降临者": "foreigner",
-    "身披角色者": "pretender",
+    "剑兵": ("saber",),
+    "弓兵": ("archer",),
+    "枪兵": ("lancer",),
+    "骑兵": ("rider",),
+    "魔术师": ("caster",),
+    "暗杀者": ("assassin",),
+    "狂战士": ("berserker",),
+    "盾兵": ("shielder",),
+    "裁定者": ("ruler",),
+    "复仇者": ("avenger",),
+    "他人格": ("alterEgo",),
+    "月之癌": ("moonCancer",),
+    "降临者": ("foreigner",),
+    "身披角色者": ("pretender",),
+    "越兽": ("unBeastOlgaMarie",),
+    "兽": ("beast", "beastEresh"),
 }
 
 
@@ -151,13 +154,13 @@ def _servant_on_page(catalogs: ServantCatalog, title: str, collection_no: int) -
     text = _bond_normalize_text(title)
     label = next((label for label in CLASS_LABELS if text.endswith(label)), None)
     if label is not None:
-        if CLASS_LABELS[label] != expected.get("className"):
+        if expected.get("className") not in CLASS_LABELS[label]:
             return False
         text = text[: -len(label)]
     best_name, best_rank = "", (0.0, 0)
     for servant in catalog:
         name = _bond_normalize_text(str(servant.get("nameCN") or ""))
-        if not name or (label is not None and servant.get("className") != CLASS_LABELS[label]):
+        if not name or (label is not None and servant.get("className") not in CLASS_LABELS[label]):
             continue
         rank = (_fuzzy_score(text, name), len(name))
         if rank > best_rank:
