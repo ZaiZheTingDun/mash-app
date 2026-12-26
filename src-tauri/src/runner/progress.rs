@@ -16,19 +16,28 @@ pub(super) struct SupportSearch {
 impl SupportSearch {
     fn reset_rows(&mut self) {
         self.scroll_count = 0;
-        // A refreshed list can snap back to all classes. Discard skill evidence
-        // for the previous row and reapply the tab on the next observation.
-        self.class = SupportClassSearchProgress::default();
+        self.scroll_end = SupportScrollEndProgress::default();
         self.levels = SupportLevelPanelProgress::default();
+    }
+
+    pub(super) fn advance_to_all_classes(&mut self, mode: crate::SupportClassFilterMode) -> bool {
+        if !self.class.advance_to_all_classes(mode) {
+            return false;
+        }
+        self.reset_rows();
+        true
     }
 
     pub(super) fn refresh(&mut self) {
         self.reset_rows();
+        // A refresh can snap back to all classes. Reapply the configured tab.
+        self.class = SupportClassSearchProgress::default();
         self.refresh_count += 1;
     }
 
     pub(super) fn select(&mut self) {
         self.reset_rows();
+        self.class = SupportClassSearchProgress::default();
         self.refresh_count = 0;
         self.selected = true;
     }

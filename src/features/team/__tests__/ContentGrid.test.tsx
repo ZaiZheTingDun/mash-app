@@ -969,13 +969,14 @@ describe("ContentGrid", () => {
     await user.click(screen.getByRole("button", { name: "清空配置" }));
     await user.click(screen.getByRole("button", { name: "应用并关闭" }));
     expect(onUpdateActiveProject).toHaveBeenCalledWith({
+      recognitionSettings: { maxSupportScrolls: null },
       supportServantLevelMin: null, supportStarMapScoreMin: null,
       supportGrandStarMapScoreMin: null, supportNoblePhantasmLevelMin: null,
       supportSkillLevelMins: [null, null, null], supportAppendSkillLevelMins: [null, null, null, null, null],
     });
   });
 
-  it("shows and persists both score thresholds for grand support", async () => {
+  it("saves the scroll limit and both score thresholds for grand support", async () => {
     const user = userEvent.setup();
     const onUpdateActiveProject = vi.fn();
     renderWithTheme(
@@ -992,10 +993,12 @@ describe("ContentGrid", () => {
     await user.click(screen.getByRole("button", { name: "助战筛选设置" }));
     await user.type(screen.getByRole("spinbutton", { name: "星图分值" }), "62");
     await user.type(screen.getByRole("spinbutton", { name: "冠位星图分值" }), "16");
+    await user.type(screen.getByRole("spinbutton", { name: "最多下滑次数" }), "5");
     await user.click(screen.getByRole("button", { name: "应用并关闭" }));
 
     expect(onUpdateActiveProject).toHaveBeenCalledWith(
       expect.objectContaining({
+        recognitionSettings: { maxSupportScrolls: 5 },
         supportStarMapScoreMin: 62,
         supportGrandStarMapScoreMin: 16,
       })

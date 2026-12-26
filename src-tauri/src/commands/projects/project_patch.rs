@@ -64,6 +64,8 @@ struct RecognitionPatch {
     #[serde(deserialize_with = "present")]
     verify_skill_activation: Option<Option<bool>>,
     support_class_filter_mode: Option<SupportClassFilterMode>,
+    #[serde(deserialize_with = "present")]
+    max_support_scrolls: Option<Option<u32>>,
     enable_extra_class_filter: Option<bool>,
     stop_on_five_star_ce_drop: Option<bool>,
     five_star_ce_drop_target_count: Option<u32>,
@@ -79,6 +81,7 @@ impl RecognitionPatch {
         if let Some(mode) = self.support_class_filter_mode {
             settings.support_class_filter_mode = Some(mode);
         }
+        assign(&mut settings.max_support_scrolls, self.max_support_scrolls);
         if let Some(enabled) = self.enable_extra_class_filter {
             settings.enable_extra_class_filter = Some(enabled);
         }

@@ -177,12 +177,6 @@ impl Runner {
         }
     }
 
-    /// Call after this page's eligible Grand candidates have been checked.
-    pub(crate) fn support_grand_page_exhausted(&self, probe: &SupportGrandPageProbe) -> bool {
-        self.emit_debug("SupportSelect", &support_grand_section_probe_message(probe));
-        probe.exhausted()
-    }
-
     /// After tapping the support-list refresh button, confirm the modal when
     /// the server's cv.json defines one. Servers without a modal template
     /// fall back to the legacy fixed settle delay.
@@ -329,7 +323,7 @@ impl Runner {
                 return Ok(());
             }
             // Template miss → fall through to scroll/refresh below.
-            if self.search.scroll_count < self.config.max_support_scrolls {
+            if self.search.scroll_count < self.config.max_support_scrolls.unwrap_or(3) {
                 if !support_phase!(
                     "support.scroll",
                     self.swipe_at(

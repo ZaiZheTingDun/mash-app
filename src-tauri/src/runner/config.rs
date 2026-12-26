@@ -367,8 +367,9 @@ pub struct RunConfig {
     pub support_append_skill_level_mins: [Option<u32>; 5],
     /// Servants to place into specific party slots.
     pub servant_selections: Vec<ServantSlotConfig>,
-    /// Max scrolls before refreshing the support list.
-    pub max_support_scrolls: u32,
+    /// Swipes per support tab. None uses automatic detection, zero checks only the first screen.
+    #[serde(default)]
+    pub max_support_scrolls: Option<u32>,
     /// Repeat indefinitely when true and no round limit is configured.
     #[serde(default)]
     pub repeat_mission: bool,
@@ -454,7 +455,7 @@ impl RunConfig {
                     })
                 })
                 .collect(),
-            max_support_scrolls: 3,
+            max_support_scrolls: recognition.max_support_scrolls,
             repeat_mission,
             max_mission_runs,
             ap_recovery_items: project

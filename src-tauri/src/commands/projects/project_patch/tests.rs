@@ -116,6 +116,33 @@ fn saves_only_the_requested_project_fields_across_reloads() {
 }
 
 #[test]
+fn support_scroll_limit_preserves_zero_and_can_be_cleared_independently() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("projects.json");
+    let project = new_project("助战".into(), false, GrandClass::Saber);
+    write_projects_to_path(&path, std::slice::from_ref(&project)).unwrap();
+    let patch = |settings: Value| {
+        let edit = serde_json::from_value(json!({"recognitionSettings": settings})).unwrap();
+        save_patch(&path, &project.id, edit, |_| Ok(())).unwrap();
+        read_projects_from_path(&path).unwrap()[0]
+            .recognition_settings
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        patch(json!({"maxSupportScrolls": 0})).max_support_scrolls,
+        Some(0)
+    );
+    let saved = patch(json!({"supportClassFilterMode": "both"}));
+    assert_eq!(saved.max_support_scrolls, Some(0));
+    let cleared = patch(json!({"maxSupportScrolls": null}));
+    assert_eq!(cleared.max_support_scrolls, None);
+    assert_eq!(
+        cleared.support_class_filter_mode,
+        Some(SupportClassFilterMode::Both)
+    );
+}
+
+#[test]
 fn preserves_untouched_grand_equipment_and_checks_only_changed_bond_ce() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("projects.json");
