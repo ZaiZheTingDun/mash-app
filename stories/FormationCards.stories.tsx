@@ -1,8 +1,11 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
 import { expect, fn, within, userEvent } from "storybook/test";
 import { craftEssences } from "../.storybook/tauri";
 import { ContentGrid, type SlotItem } from "../src/features/team/ContentGrid";
 import { createInitialProjectSlots } from "../src/features/team/projectSlots";
+import { editPreviewProject } from "../src/projectDevMock";
+import type { CraftEssence } from "../src/types/craftEssence";
 import type { Project } from "../src/types/project";
 import type { Servant } from "../src/types/servant";
 
@@ -198,6 +201,69 @@ function grandFormation(support: boolean) {
   }
   return { activeProject, slots, servants: candidates };
 }
+
+const swapEssences: CraftEssence[] = [
+  { id: 330, name: "迦勒底午餐时光", rarity: 5, category: "manaExchange" },
+  { id: 910, name: "迦勒底午茶时光", rarity: 5, category: "manaExchange" },
+  { id: 988, name: "贝拉·丽莎", rarity: 5, category: "manaExchange" },
+  { id: 80, name: "蒙娜丽莎", rarity: 5, category: "manaExchange" },
+  { id: 191, name: "星之王冠", rarity: 4, category: "bond" },
+  { id: 862, name: "诸神遗留之爱", rarity: 4, category: "bond" },
+];
+
+function swapProject(): Project {
+  const { activeProject } = grandFormation(true);
+  activeProject.slots[0] = {
+    ...activeProject.slots[0], servantId: 2, ownedGrandMode: true,
+    craftEssenceId: 330, craftEssenceIds: [330],
+    ownedGrandBondCraftEssenceId: 191, ownedGrandCraftEssenceId: 910,
+  };
+  activeProject.slots[1].servantId = 37;
+  return {
+    ...activeProject,
+    supportGrandCraftEssenceIds: [910, 862, 80],
+    supportGrandCraftEssenceIdLists: [[910, 988], [862], [80]],
+    supportGrandCraftEssenceMlbRequired: [true, false, false],
+  };
+}
+
+function SwapFormation() {
+  const [project, setProject] = useState(swapProject);
+  const slots = project.slots.map(slot => ({
+    ...slot,
+    servant: candidates.find(s => s.id === slot.servantId) ?? null,
+    craftEssence: swapEssences.find(ce => ce.id === slot.craftEssenceId) ?? null,
+  }));
+  async function edit(command: Parameters<typeof editPreviewProject>[0], args: Record<string, unknown>) {
+    const projects = [project];
+    editPreviewProject(command, { projectId: project.id, ...args }, {
+      projects, battleScenesByProject: new Map(), advancedBattleScenesByProject: new Map(),
+      bondCeId: id => id === 215 ? 862 : undefined,
+    });
+    setProject(projects[0]);
+  }
+  return (
+    <ContentGrid
+      activeProject={project} servants={candidates} craftEssences={swapEssences} slots={slots}
+      onFormationChange={change => change.type === "deleteServant"
+        ? edit("delete_slot_servant", { slotId: change.slotId })
+        : edit("mutate_formation", { change })}
+      onUpdateActiveProject={patch => edit("patch_project", { patch })}
+      onUpdateOwnedGrandSlot={(_, slotId, servantId, change) =>
+        edit("update_owned_grand_slot", { slotId, servantId, change })}
+    />
+  );
+}
+
+export const Swaps: Story = {
+  name: "交换从者和礼装",
+  render: () => <SwapFormation />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByLabelText("冠位礼装 1：迦勒底午茶时光等 2 张")).toBeVisible();
+    await expect(canvas.getByLabelText("选择礼装")).toBeVisible();
+  },
+};
 
 export const OwnedBond: Story = {
   name: "自有冠位牵绊礼装", args: grandFormation(false),

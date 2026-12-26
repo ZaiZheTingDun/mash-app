@@ -1,6 +1,8 @@
 use super::*;
 use serde_json::{json, Value};
 
+mod swap;
+
 fn fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let mut project = new_project("队伍".into(), false, GrandClass::Saber);

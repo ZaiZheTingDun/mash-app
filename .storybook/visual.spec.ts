@@ -384,6 +384,101 @@ for (const view of [desktop, narrow, compact]) {
   });
 }
 
+async function centerOf(locator: Locator) {
+  const { x, y, width, height } = (await locator.boundingBox())!;
+  return { x: x + width / 2, y: y + height / 2 };
+}
+
+// Measure before either end moves. Keep the pointer down to check the preview.
+async function dragOver(page: Page, source: Locator, target: Locator) {
+  await source.hover();
+  const start = await centerOf(source);
+  const end = await centerOf(target);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 8 });
+  return { start, end };
+}
+
+for (const view of [desktop, narrow]) {
+  test(`formation swap nonadjacent servants ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--swaps", view);
+    const portraits = page.locator(".formation-portrait-select");
+    const middle = await centerOf(portraits.nth(1));
+    const { start } = await dragOver(page, portraits.first(), portraits.nth(2));
+    await expect.poll(async () => (await centerOf(portraits.nth(2))).x).toBeCloseTo(start.x, 0);
+    expect(await centerOf(portraits.nth(1))).toEqual(middle);
+    await page.mouse.up();
+    await expect(page.locator(".formation-servant-name")).toHaveText([
+      "斯卡哈·斯卡蒂", "诸葛孔明〔埃尔梅罗Ⅱ世〕", "阿尔托莉雅·潘德拉贡",
+    ]);
+    await expect(page.getByRole("combobox", { name: /位补全模式/ })).toHaveCount(3);
+    const cards = page.locator(".slot-drag-wrapper");
+    await expect(cards.first().getByLabel("冠位礼装 1：迦勒底午茶时光等 2 张")).toBeVisible();
+    await expect(cards.nth(2).getByLabel("羁绊礼装：星之王冠")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test(`formation swap support groups across the bond slot ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--swaps", view);
+    const groups = page.locator(".is-support .grand-ce-slot");
+    const bond = await centerOf(groups.nth(1));
+    const { start } = await dragOver(page, groups.first(), groups.last());
+    await expect.poll(async () => (await centerOf(groups.last())).y).toBeCloseTo(start.y, 0);
+    expect(await centerOf(groups.nth(1))).toEqual(bond);
+    await page.mouse.up();
+    await expect(groups.first()).toHaveAccessibleName("冠位礼装 1：蒙娜丽莎");
+    await expect(groups.first().getByAltText("满破")).toHaveCount(0);
+    await expect(groups.last()).toHaveAccessibleName("冠位礼装 3：迦勒底午茶时光等 2 张");
+    await expect(groups.last().getByAltText("满破")).toBeVisible();
+    await expect(groups.last().locator(".grand-ce-slot-stack b")).toHaveText("2");
+
+    // Dropping on the middle slot must not snap to the nearest eligible group.
+    await dragOver(page, groups.last(), groups.nth(1));
+    await page.mouse.up();
+    await expect(groups.first()).toHaveAccessibleName("冠位礼装 1：蒙娜丽莎");
+    await expect(groups.nth(1)).toHaveAccessibleName("冠位礼装 2：诸神遗留之爱");
+    await expect(groups.last().getByAltText("满破")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test(`formation swap owned essence into empty slot ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--swaps", view);
+    const members = page.locator(".formation-portrait-select");
+    const origin = await centerOf(members.first());
+    const destination = await centerOf(members.nth(1));
+    const source = page.getByLabel("冠位礼装：迦勒底午茶时光", { exact: true });
+    const { end } = await dragOver(page, source, page.getByLabel("选择礼装", { exact: true }));
+    await expect.poll(async () => Math.abs((await centerOf(source)).x - end.x)).toBeLessThan(5);
+    expect(await centerOf(members.first())).toEqual(origin);
+    expect(await centerOf(members.nth(1))).toEqual(destination);
+    await page.mouse.up();
+    const cards = page.locator(".slot-drag-wrapper");
+    await expect(cards.first().getByLabel("选择冠位礼装", { exact: true })).toBeVisible();
+    await expect(cards.first().getByLabel("普通礼装：迦勒底午餐时光")).toBeVisible();
+    await expect(cards.nth(1).getByLabel("礼装：迦勒底午茶时光")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+}
+
+test("formation swap cancellation preserves selection and context menu", async ({ page }) => {
+  await renderStory(page, "formation-cards--swaps", desktop);
+  const portraits = page.locator(".formation-portrait-select");
+  for (const action of ["cancel", "return", "outside"]) {
+    const { start } = await dragOver(page, portraits.first(), portraits.nth(2));
+    if (action === "cancel") await page.keyboard.press("Escape");
+    if (action === "return") await page.mouse.move(start.x, start.y);
+    if (action === "outside") await page.mouse.move(1, 1);
+    await page.mouse.up();
+    await expect(portraits.first()).toContainText("阿尔托莉雅·潘德拉贡");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+  await portraits.first().click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "立绘设置" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await portraits.first().click();
+  await expect(page.getByRole("dialog", { name: "选择从者" })).toBeVisible();
+});
+
 for (const view of [large, compact, narrow]) {
   test(`support summary ${view.width}`, async ({ page }) => {
     await renderStory(page, "formation-cards--support", view);

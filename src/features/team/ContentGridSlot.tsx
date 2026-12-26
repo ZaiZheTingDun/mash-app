@@ -4,7 +4,7 @@ import {
   Text,
 } from "@radix-ui/themes";
 import { PlusIcon, PersonIcon } from "@radix-ui/react-icons";
-import { useSortable } from "@dnd-kit/sortable";
+import { arraySwap, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
   CraftEssenceOverlay,
@@ -14,7 +14,6 @@ import {
 import { BondLimitTargetMenu, type BondLimitTargetMenuProps } from "./BondLimitTargetMenu";
 import { MashSelect } from "../../components/common/MashSelect";
 import { FormationLevels } from "./FormationLevels";
-import type { CraftEssence } from "../../types/craftEssence";
 import type {
   EmptyGrandMode,
   SupportAppendSkillLevelMins,
@@ -37,9 +36,8 @@ interface SortableSlotProps {
   supportGrandBondCeMode: SupportGrandBondCeMode;
   emptyGrand?: { mode: EmptyGrandMode; onChange: (mode: EmptyGrandMode) => void };
   ownedGrand?: {
-    craftEssenceGroups: CraftEssence[][];
+    craftEssenceGroups: EquippedCraftEssence[][];
     cardSrcGroups: (string | null | undefined)[][];
-    savedCraftEssenceIds: readonly (number | null | undefined)[];
     onSelect: (index: number) => void;
     onClear: (index: number) => void;
   };
@@ -120,10 +118,15 @@ export function SortableSlot({
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: slot.id });
+  } = useSortable({
+    id: slot.id,
+    getNewIndex: ({ items, activeIndex, overIndex, id }) =>
+      arraySwap(items, activeIndex, overIndex).indexOf(id),
+  });
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -142,13 +145,19 @@ export function SortableSlot({
       ref={setNodeRef}
       style={style}
       className="slot-drag-wrapper"
-      {...attributes}
-      {...listeners}
     >
       <Flex direction="column" className={`slot-card${isSupport ? " is-support" : ""}${servant ? " is-filled" : " is-empty"}`}>
         <ContextMenu.Root>
           <ContextMenu.Trigger disabled={!servant}>
-            <div className="formation-portrait-select" onClick={onSelect}>
+            <div
+              ref={setActivatorNodeRef}
+              className="formation-portrait-select"
+              {...attributes}
+              onPointerDown={(event) => {
+                if (!(event.target as Element).closest("button")) listeners?.onPointerDown(event);
+              }}
+              onClick={onSelect}
+            >
               <div className="slot-header">
                 <span className="formation-slot-number">{String(slotIndex + 1).padStart(2, "0")}</span>
                 {emptyGrand ? (
@@ -246,12 +255,13 @@ export function SortableSlot({
           </ContextMenu.Content>
         </ContextMenu.Root>
 
-        {(servant || isSupport || slot.craftEssence) && <div className="formation-card-details">
+        {(servant || isSupport || craftEssences.length > 0) && <div className="formation-card-details">
           {isSupport && (
               <FormationLevels onOpen={onSupportSettingsOpen} support level={supportServantLevel} np={supportNpLevel} skills={supportSkillLevels} append={supportAppendSkillLevels} starMapScore={supportStarMapScore} grandStarMapScore={supportGrandMode ? supportGrandStarMapScore : null} />
           )}
               {isSupport && supportGrandMode ? (
                 <GrandCraftEssenceOverlay
+                  slot={slot}
                   craftEssenceGroups={supportGrandCraftEssenceGroups}
                   cardSrcGroups={supportGrandCeCardSrcGroups}
                   mlbRequired={supportGrandCeMlbRequired}
@@ -266,11 +276,13 @@ export function SortableSlot({
                 />
               ) : ownedGrand ? (
                 <GrandCraftEssenceOverlay
+                  slot={slot}
                   {...ownedGrand}
                   slotLabels={["普通礼装", "羁绊礼装", "冠位礼装"]}
                 />
               ) : (
                 <CraftEssenceOverlay
+                  slot={slot}
                   craftEssences={craftEssences}
                   cardSrcs={ceCardSrcs}
                   mlbRequired={isSupport ? slot.craftEssenceMlbRequired ?? true : false}

@@ -40,11 +40,17 @@ export const DUPLICATE_OWNED_SERVANT = "duplicateOwnedServant";
 
 export type EmptyGrandMode = "normal" | "grand" | "auto";
 
+export interface CraftEssenceEndpoint {
+  slotId: string;
+  position: "first" | "third";
+}
+
 export type FormationChange =
   | { type: "setEmptyGrandMode"; slotId: string; mode: EmptyGrandMode }
   | { type: "reorder"; slotIds: string[] }
   | { type: "setServant"; slotId: string; servantId: number; servantVariantKey: string | null }
   | { type: "setCraftEssences"; slotId: string; craftEssenceIds: number[] }
+  | { type: "swapCraftEssences"; from: CraftEssenceEndpoint; to: CraftEssenceEndpoint }
   | { type: "setMlbRequired"; slotId: string; required: boolean }
   | { type: "setBondLimitTarget"; slotId: string; servantId: number; target: number | null };
 
