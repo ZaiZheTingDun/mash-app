@@ -1,6 +1,7 @@
 //! Support-row level, skill, score, and diagnostic evaluation.
 
 use super::*;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SupportLevelFilter {
@@ -14,17 +15,62 @@ pub(crate) enum SupportLevelFilter {
     WaitingForPanel,
 }
 
-#[derive(Debug, Default, Clone)]
-pub(crate) struct SupportLevelPanelProgress {
-    pub(crate) candidate_key: Option<String>,
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct SupportLevelCandidateProgress {
     pub(crate) owned_met: bool,
     pub(crate) append_met: bool,
     /// How many times we've tapped the "技能显示切换" button while still
     /// trying to verify this candidate's skill panels. Bounded by
     /// [`SUPPORT_SKILL_PANEL_MAX_TOGGLE_TAPS`]; exceeding it makes the
-    /// runner give up on this row and continue scrolling. Reset
-    /// implicitly whenever `candidate_key` rolls over.
     pub(crate) panel_toggle_taps: u32,
+}
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct SupportLevelPanelProgress {
+    /// The candidate currently being evaluated. The map keeps separate
+    /// evidence for every visible row because OCR may return same-named rows
+    /// in a different order after the skill panel is toggled.
+    pub(crate) candidate_key: Option<String>,
+    pub(crate) candidates: HashMap<String, SupportLevelCandidateProgress>,
+}
+
+impl SupportLevelPanelProgress {
+    pub(crate) fn activate_candidate(&mut self, key: &str) {
+        self.candidate_key = Some(key.to_string());
+        self.candidates.entry(key.to_string()).or_default();
+    }
+
+    pub(crate) fn current_candidate(&self) -> Option<&SupportLevelCandidateProgress> {
+        self.candidate_key
+            .as_deref()
+            .and_then(|key| self.candidates.get(key))
+    }
+
+    pub(crate) fn current_candidate_mut(&mut self) -> Option<&mut SupportLevelCandidateProgress> {
+        self.candidate_key
+            .as_deref()
+            .and_then(|key| self.candidates.get_mut(key))
+    }
+
+    pub(crate) fn current_toggle_taps(&self) -> u32 {
+        self.current_candidate()
+            .map(|candidate| candidate.panel_toggle_taps)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn increment_current_toggle_taps(&mut self) -> u32 {
+        let candidate = self
+            .current_candidate_mut()
+            .expect("skill panel toggle requires an active candidate");
+        candidate.panel_toggle_taps += 1;
+        candidate.panel_toggle_taps
+    }
+
+    pub(crate) fn discard_current_candidate(&mut self) {
+        if let Some(key) = self.candidate_key.take() {
+            self.candidates.remove(&key);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -195,19 +241,17 @@ pub(crate) fn support_row_matches_level_requirements_with_progress(
     }
 
     let key = support_level_candidate_key(row);
-    if progress.candidate_key.as_deref() != Some(key.as_str()) {
-        progress.candidate_key = Some(key);
-        progress.owned_met = false;
-        progress.append_met = false;
-        progress.panel_toggle_taps = 0;
-    }
+    progress.activate_candidate(&key);
+    let candidate = progress
+        .current_candidate_mut()
+        .expect("candidate was activated before evaluating support levels");
 
     match row.skill_panel.as_deref() {
         Some("owned") if needs_owned => {
             if let Some((index, actual, min)) =
                 support_first_level_mismatch(&row.skill_levels, &config.support_skill_level_mins)
             {
-                progress.owned_met = false;
+                candidate.owned_met = false;
                 return SupportLevelFilter::Fail(format!(
                     "持有技能 {} ≥ {}（实际 {}）",
                     index + 1,
@@ -215,14 +259,14 @@ pub(crate) fn support_row_matches_level_requirements_with_progress(
                     format_actual_level(actual),
                 ));
             }
-            progress.owned_met = true;
+            candidate.owned_met = true;
         }
         Some("append") if needs_append => {
             if let Some((index, actual, min)) = support_first_level_mismatch(
                 &row.append_skill_levels,
                 &config.support_append_skill_level_mins,
             ) {
-                progress.append_met = false;
+                candidate.append_met = false;
                 return SupportLevelFilter::Fail(format!(
                     "追加技能 {} ≥ {}（实际 {}）",
                     index + 1,
@@ -230,12 +274,12 @@ pub(crate) fn support_row_matches_level_requirements_with_progress(
                     format_actual_level(actual),
                 ));
             }
-            progress.append_met = true;
+            candidate.append_met = true;
         }
         Some(_) | None => {}
     }
 
-    if (!needs_owned || progress.owned_met) && (!needs_append || progress.append_met) {
+    if (!needs_owned || candidate.owned_met) && (!needs_append || candidate.append_met) {
         SupportLevelFilter::Pass
     } else {
         SupportLevelFilter::WaitingForPanel

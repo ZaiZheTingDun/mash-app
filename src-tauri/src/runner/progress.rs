@@ -184,17 +184,18 @@ mod tests {
             scroll_count: 3,
             ..Default::default()
         };
-        search.levels.owned_met = true;
-        search.levels.candidate_key = Some("old".into());
+        search.levels.activate_candidate("old");
+        search.levels.current_candidate_mut().unwrap().owned_met = true;
         search.class.tab_done = true;
         search.refresh();
         assert_eq!((search.scroll_count, search.refresh_count), (0, 1));
         assert!(search.extra_configured && !search.class.tab_done);
-        assert!(search.levels.candidate_key.is_none() && !search.levels.owned_met);
-        search.levels.append_met = true;
+        assert!(search.levels.candidate_key.is_none() && search.levels.candidates.is_empty());
+        search.levels.activate_candidate("old");
+        search.levels.current_candidate_mut().unwrap().append_met = true;
         search.select();
         assert!(search.extra_configured && search.selected);
-        assert!(!search.levels.append_met);
+        assert!(search.levels.candidate_key.is_none() && search.levels.candidates.is_empty());
         assert_eq!(search.refresh_count, 0);
         assert!(!SupportSearch::default().extra_configured);
     }
