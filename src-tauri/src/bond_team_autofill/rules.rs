@@ -8,17 +8,17 @@ pub(crate) enum BondState {
     Unknown,
 }
 
-pub(crate) fn bond_cap(mash: bool, rank: Option<u64>, exceed: Option<u64>) -> Option<u64> {
-    if mash && rank? < 10 {
-        // Story gates can cap Mash partway through the displayed rank.
+pub(crate) fn bond_cap(mash: bool, captured: Option<u64>, exceed: Option<u64>) -> Option<u64> {
+    if mash && captured? < 10 {
+        // Only the capture can confirm that Mash has passed her early story gates.
         return None;
     }
     let base: u64 = if mash { 5 } else { 10 };
     Some(base.saturating_add(exceed?))
 }
 
-pub(crate) fn bond_state(mash: bool, rank: Option<u64>, exceed: Option<u64>) -> BondState {
-    let (Some(rank), Some(cap)) = (rank, bond_cap(mash, rank, exceed)) else {
+pub(crate) fn bond_state(rank: Option<u64>, cap: Option<u64>) -> BondState {
+    let (Some(rank), Some(cap)) = (rank, cap) else {
         return BondState::Unknown;
     };
     match rank.cmp(&cap) {
@@ -184,7 +184,7 @@ mod tests {
     fn known_cap_does_not_depend_on_a_matching_rank() {
         assert_eq!(bond_cap(false, None, Some(1)), Some(11));
         assert_eq!(bond_cap(false, Some(11), Some(0)), Some(10));
-        assert_eq!(bond_state(false, Some(11), Some(0)), BondState::Unknown);
+        assert_eq!(bond_state(Some(11), Some(10)), BondState::Unknown);
         assert_eq!(bond_cap(false, Some(8), None), None);
         assert_eq!(bond_cap(true, None, Some(5)), None);
         assert_eq!(bond_cap(true, Some(9), Some(5)), None);
@@ -193,12 +193,11 @@ mod tests {
 
     #[test]
     fn caps_and_guidance_are_independent() {
-        assert_eq!(bond_state(false, Some(10), Some(0)), BondState::Capped);
-        assert_eq!(bond_state(false, Some(10), Some(1)), BondState::Earning);
-        assert_eq!(bond_state(false, Some(15), Some(6)), BondState::Earning);
-        assert_eq!(bond_state(true, Some(3), Some(0)), BondState::Unknown);
-        assert_eq!(bond_state(true, Some(10), Some(5)), BondState::Capped);
-        assert_eq!(bond_state(false, None, Some(0)), BondState::Unknown);
+        assert_eq!(bond_state(Some(10), Some(10)), BondState::Capped);
+        assert_eq!(bond_state(Some(10), Some(11)), BondState::Earning);
+        assert_eq!(bond_state(Some(15), Some(16)), BondState::Earning);
+        assert_eq!(bond_state(Some(3), None), BondState::Unknown);
+        assert_eq!(bond_state(None, Some(10)), BondState::Unknown);
     }
     #[test]
     fn credits_only_eligible_owned_members_and_keeps_capped_wearers_effects() {

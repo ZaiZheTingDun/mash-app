@@ -624,13 +624,14 @@ fn benchmark_regional_inventory() {
                 let Some(cost) = f.cost else { continue };
                 let bond = inv.bonds.get(&s.id);
                 let rank = bond.and_then(|b| b.rank);
+                let cap = rules::bond_cap(s.collection_no == 1, rank, bond.and_then(|b| b.exceed));
                 input.members.push(Member {
                     id: s.collection_no,
                     variant: None,
                     cost,
                     class: s.class_name.clone(),
                     traits: f.traits,
-                    earning: rules::bond_state(false, rank, bond.and_then(|b| b.exceed)),
+                    earning: rules::bond_state(rank, cap),
                     guidance: rank.is_some_and(|r| r >= 15),
                 });
             } else if let Some(ce) = catalog.ces.get(&card.master_id) {

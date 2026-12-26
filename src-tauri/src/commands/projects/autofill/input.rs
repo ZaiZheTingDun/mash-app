@@ -80,12 +80,13 @@ impl Materials<'_> {
         let exceed = progress.and_then(|b| b.exceed);
         let corrected = prefs.overrides.get(&id).copied();
         let rank = corrected.or(captured);
+        let cap = bond_cap(id == 1, captured, exceed);
         PreviewBond {
             captured,
             rank,
-            cap: bond_cap(id == 1, rank, exceed),
+            cap,
             manual: corrected.is_some(),
-            state: bond_state(id == 1, rank, exceed),
+            state: bond_state(rank, cap),
         }
     }
 

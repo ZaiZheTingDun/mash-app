@@ -149,6 +149,59 @@ fn exclusions_preserve_ownership_and_equipment_even_if_no_candidates_remain() {
 }
 
 #[test]
+fn manual_mash_rank_neither_erases_a_known_cap_nor_unlocks_a_story_gate() {
+    let (mut inv, catalog, mut project, forms) = fixture(Some(3));
+    project.slots[0].servant_id = Some(1);
+    let answers = serde_json::from_value(json!({"priorityMembers": [
+        {"slotId":"slot-0","servantId":1}
+    ]}))
+    .unwrap();
+    let preview = |inventory: &AccountInventory, overrides| {
+        let materials = Materials {
+            inventory,
+            catalog: &catalog,
+            forms: &forms,
+            ce_root: None,
+            server: Server::Cn,
+            now: 0,
+        };
+        let prefs = Preferences {
+            overrides,
+            ..Default::default()
+        };
+        let prepared = materials.prepare_with(&project, &answers, &prefs);
+        present(&project, prepared).0
+    };
+
+    let mash = inv.bonds.get_mut(&100).unwrap();
+    mash.rank = Some(14);
+    mash.exceed = Some(10);
+    let corrected = preview(&inv, BTreeMap::from([(1, 9)]));
+    let bond = corrected.slots[0].bond.unwrap();
+    assert_eq!(
+        (bond.captured, bond.rank, bond.cap),
+        (Some(14), Some(9), Some(15))
+    );
+    assert_eq!(bond.state, BondState::Earning);
+    assert!(bond.manual && corrected.priority_after > 0);
+    let restored = preview(&inv, BTreeMap::new());
+    assert_eq!(corrected.priority_before, restored.priority_before);
+    assert_eq!(corrected.priority_after, restored.priority_after);
+    assert_eq!(restored.slots[0].bond.unwrap().rank, Some(14));
+
+    let mash = inv.bonds.get_mut(&100).unwrap();
+    mash.rank = Some(9);
+    mash.exceed = Some(5);
+    let unknown = preview(&inv, BTreeMap::from([(1, 10)]));
+    let bond = unknown.slots[0].bond.unwrap();
+    assert_eq!(
+        (bond.rank, bond.cap, bond.state),
+        (Some(10), None, BondState::Unknown)
+    );
+    assert_eq!(unknown.priority_after, 0);
+}
+
+#[test]
 fn effective_ranks_drive_personal_and_team_guidance_in_both_directions() {
     let (mut inv, catalog, mut project, forms) = fixture(Some(3));
     project.slots[0].servant_id = Some(2);
