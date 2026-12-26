@@ -198,7 +198,7 @@ impl Runner {
                         previous_candidate_key.as_deref(),
                         &current_candidate_key,
                     );
-                    if self.search.levels.panel_toggle_taps
+                    if self.search.levels.current_toggle_taps()
                         < SUPPORT_SKILL_PANEL_MAX_TOGGLE_TAPS
                     {
                         waiting_for_skill_panel = true;
@@ -211,7 +211,7 @@ impl Runner {
                             "切换面板已达上限，跳过当前助战，继续检查同屏候选…；识别 {diagnostic}"
                         ),
                     );
-                    self.search.levels = SupportLevelPanelProgress::default();
+                    self.search.levels.discard_current_candidate();
                 }
                 SupportLevelFilter::Fail(reason) => {
                     if !level_filter_reasons.contains(&reason) {
@@ -261,12 +261,12 @@ impl Runner {
             // observed. The per-row cap is enforced inside the scan loop
             // so an exhausted top candidate can fall through to another
             // visible candidate before we scroll/refresh.
-            self.search.levels.panel_toggle_taps += 1;
+            let panel_toggle_taps = self.search.levels.increment_current_toggle_taps();
             self.emit(
                 "SupportSelect",
                 &format!(
                     "找到从者，主动点击技能显示切换 ({}/{}){}",
-                    self.search.levels.panel_toggle_taps,
+                    panel_toggle_taps,
                     SUPPORT_SKILL_PANEL_MAX_TOGGLE_TAPS,
                     skill_wait_diagnostic
                         .as_deref()
