@@ -37,6 +37,24 @@ pub(crate) use session::{
     DebugStreamStatus,
 };
 
+/// Keep the selected transport and device reserved only for the duration
+/// of the capture. The user can browse the returned preview without a lease.
+pub(crate) fn with_capture_stream<T>(
+    app: &crate::ProfileApp,
+    lease: &crate::device_operation::DeviceOperationLease,
+    operation: impl FnOnce(&mut crate::screen::SidecarClient) -> Result<T, String>,
+) -> Result<T, String> {
+    let debug = app.state::<DebugSidecar>();
+    let server = current_server(&app.state::<Mutex<Server>>());
+    let connection = crate::device::manager::acquire(app)?;
+    let device = connection
+        .target(app)?
+        .connect(app, crate::device::ConnectionPurpose::Capture)?;
+    device.reserve(&lease.cancellation())?;
+    ensure_debug_stream(app, &debug, server, &device)?;
+    session::with_debug_client(app, &debug, server, operation)
+}
+
 fn cv_element_spec(
     app: &crate::ProfileApp,
     server: Server,

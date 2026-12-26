@@ -5,6 +5,28 @@
 
 use super::*;
 
+pub(super) enum Selection {
+    Pinned(Arc<crate::pinned_support::PinnedSupport>),
+    Servant(u32),
+    CraftEssence,
+    First,
+}
+
+pub(super) fn selection(
+    config: &RunConfig,
+    pinned: Option<Arc<crate::pinned_support::PinnedSupport>>,
+) -> Selection {
+    if let Some(target) = pinned {
+        Selection::Pinned(target)
+    } else if let Some(id) = config.support_servant_id {
+        Selection::Servant(id)
+    } else if config.support_ce_filter_enabled() {
+        Selection::CraftEssence
+    } else {
+        Selection::First
+    }
+}
+
 impl Runner {
     pub(super) fn tap_support_row(&mut self, point: Point) -> bool {
         if !support_phase!("support.select", self.tap_at("SupportSelect", point)) {
@@ -18,15 +40,13 @@ impl Runner {
     }
 
     pub(crate) fn handle_support_select(&mut self) -> AutomationResult<()> {
-        // No servant pinned → preserve the legacy top-row pick unless a CE
-        // is configured, in which case the CE alone identifies the row.
-        let Some(servant_id) = self.config.support_servant_id else {
-            if self.support_ce_filter_enabled() {
-                self.handle_support_ce_only_select()?;
-            } else {
-                self.legacy_pick_first_support()?;
-            }
-            return Ok(());
+        // A pinned search owns every outcome, including a temporarily unreadable
+        // frame. Never let a miss fall through to a CE-only or first-row tap.
+        let servant_id = match selection(&self.config, self.pinned_support.clone()) {
+            Selection::Pinned(target) => return self.handle_pinned_support(&target),
+            Selection::CraftEssence => return self.handle_support_ce_only_select(),
+            Selection::First => return self.legacy_pick_first_support(),
+            Selection::Servant(id) => id,
         };
 
         // Lazy-load (name, np_names, class_name) once per run. The shared
@@ -152,7 +172,7 @@ impl Runner {
         // pick = first match, but optional CE / level filters can reject
         // rows before we tap.
         let grand_page = SupportGrandPageProbe::from_diagnostics(&result.diagnostics);
-        let ce_filter_enabled = self.support_ce_filter_enabled();
+        let ce_filter_enabled = self.config.support_ce_filter_enabled();
         let mut waiting_for_skill_panel = false;
         let mut ce_filter_reasons: Vec<String> = Vec::new();
         let mut ce_filter_debug_summaries: Vec<String> = Vec::new();

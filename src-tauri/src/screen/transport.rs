@@ -39,7 +39,7 @@ impl SidecarTransport {
         if let Some(obj) = tagged.as_object_mut() {
             obj.insert("id".into(), serde_json::Value::from(id));
         } else {
-            return Err(format!("send_recv: request must be a JSON object, got {request}").into());
+            return Err("send_recv: request must be a JSON object".into());
         }
 
         let child = self
@@ -63,7 +63,7 @@ impl SidecarTransport {
                 .recv_timeout(remaining)
                 .map_err(|e| format!("sidecar response timeout: {e}"))?;
             let parsed: serde_json::Value = serde_json::from_str(&response)
-                .map_err(|e| format!("invalid JSON from sidecar: {e}: {response}"))?;
+                .map_err(|e| format!("invalid JSON from sidecar: {e}"))?;
             match parsed.get("id").and_then(|v| v.as_u64()) {
                 Some(rid) if rid == id => {
                     if parsed["retryReady"].as_bool() == Some(true) {
@@ -86,9 +86,7 @@ impl SidecarTransport {
                     return Ok(parsed);
                 }
                 Some(rid) => {
-                    eprintln!(
-                        "[mash-cv] dropping stale response id={rid} (expected {id}): {response}"
-                    );
+                    eprintln!("[mash-cv] dropping stale response id={rid} (expected {id})");
                     continue;
                 }
                 None => {
@@ -96,10 +94,9 @@ impl SidecarTransport {
                     // must echo the id. A response without one almost certainly
                     // means the sidecar binary is from an older build -- tell
                     // the operator instead of silently corrupting CV results.
-                    return Err(format!(
-                        "sidecar response missing 'id' field (rebuild mash-cv sidecar): {response}"
-                    )
-                    .into());
+                    return Err(
+                        "sidecar response missing 'id' field (rebuild mash-cv sidecar)".into(),
+                    );
                 }
             }
         }

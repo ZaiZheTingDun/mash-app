@@ -34,6 +34,7 @@ impl AutomationKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DeviceOperation {
     Automation(AutomationKind),
+    CaptureSupport,
     ResetResolution,
     ResetAdbConnection,
     InstallCaptureCertificate,
@@ -56,6 +57,7 @@ impl DeviceOperation {
     fn busy_message(self) -> String {
         match self {
             Self::Automation(kind) => format!("{}正在运行中，请先停止", kind.label()),
+            Self::CaptureSupport => "正在读取助战画面，请稍后重试".into(),
             Self::ResetResolution => "设备分辨率正在重置，请稍后重试".into(),
             Self::ResetAdbConnection => "ADB 连接正在重置，请稍后重试".into(),
             Self::InstallCaptureCertificate => "抓包证书正在安装，请稍后重试".into(),

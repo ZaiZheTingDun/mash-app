@@ -1,5 +1,6 @@
+import { createPinPreview } from "./pinnedSupportDevMock";
 import { generalConnection, nativeConnection } from "./test/deviceConnection";
-import type { ThresholdKey } from "./features/settings/recognitionSettingsModel";
+import { DEFAULT_RECOGNITION_SETTINGS, type ThresholdKey } from "./features/settings/recognitionSettingsModel";
 import { commandEditorDevBridge } from "./commandEditorDevMock";
 import { createInitialProjectSlots } from "./features/team/projectSlots";
 import type { AdvancedBattleScene, BattleScene } from "./types/command";
@@ -112,6 +113,7 @@ function deviceResolutionStatus(): DeviceResolutionStatus {
   return { serial: selectedAdbSerial, displayId: 0, physicalSize, overrideSize, effectiveSize: overrideSize ?? physicalSize };
 }
 let server: Server = "JP";
+const pinPreview = createPinPreview();
 const previewTasks = new Set<string>();
 let previewEnhancementMode: CraftEssenceEnhancementMode = "qpEfficient";
 const profiles: Profile[] = [{ id: "preview-profile", name: "默认配置", server }];
@@ -123,7 +125,7 @@ let supportMlbIconThreshold = 0.7;
 let supportBondIconThreshold = 0.7;
 let touchControlMode: TouchControlMode = "scrcpy";
 let commandCodeMode: "strict" | "prefer" = "strict";
-let noblePhantasmDetectionMode: "card" | "gauge" | "gaugeBeforeAttack" = "card";
+let noblePhantasmDetectionMode = DEFAULT_RECOGNITION_SETTINGS.noblePhantasmDetectionMode;
 let stopOnBondLevelUp = false;
 let stopOnBondMaxLevel = false;
 let verifySkillActivation = false;
@@ -321,6 +323,21 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
           : null,
       } as T;
     }
+    case "get_pinned_support":
+      return (server === "CN" ? pinPreview.saved.get(String(args.projectId))?.target ?? null : null) as T;
+    case "get_pinned_support_preview":
+      if (server !== "CN") throw new Error("仅国服支持固定助战");
+      return pinPreview.preview(String(args.projectId)) as T;
+    case "capture_support_candidates":
+      return await pinPreview.capture() as T;
+    case "pin_support_candidate":
+      return await pinPreview.select(String(args.projectId), String(args.candidateId)) as T;
+    case "unpin_support":
+      pinPreview.saved.delete(String(args.projectId));
+      return undefined as T;
+    case "discard_support_capture":
+    case "resolve_pinned_support_pause":
+    case "get_pinned_support_pause":
     case "get_team_verification":
       return null as T;
     case "get_mystic_codes":
@@ -841,11 +858,7 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       commandCodeMode = args.value === "prefer" ? "prefer" : "strict";
       return recognitionSettings() as T;
     case "set_noble_phantasm_detection_mode":
-      if (
-        args.value === "card" ||
-        args.value === "gauge" ||
-        args.value === "gaugeBeforeAttack"
-      ) {
+      if (args.value === "card" || args.value === "gaugeBeforeAttack") {
         noblePhantasmDetectionMode = args.value;
       }
       return recognitionSettings() as T;

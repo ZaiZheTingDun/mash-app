@@ -101,6 +101,7 @@
       "resources/servers/tw/templates/screen_support/*": "resources/servers/tw/templates/screen_support/",
       "resources/servers/tw/templates/screen_team_confirm/*": "resources/servers/tw/templates/screen_team_confirm/",
       "resources/images/*": "resources/images/",
+      "resources/images/class/*": "resources/images/class/",
       "resources/scrcpy/scrcpy-server.jar": "resources/scrcpy/scrcpy-server.jar",
       "resources/assets-manifest.json": "resources/assets-manifest.json",
       "resources/runtime-manifest.json": "resources/runtime-manifest.json",

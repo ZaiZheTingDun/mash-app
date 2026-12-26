@@ -23,10 +23,17 @@ fn selection(io: &mut Opening, scene: &AdvancedBattleScene) -> AttackRetryPlan {
 }
 
 fn submit(battle: &mut BattleState, picks: &[Pick]) {
+    let at = Instant::now();
+    let entry = if battle.awaiting_attack_resolution() {
+        BattleFlowEvent::AttackReturnTapped { at }
+    } else {
+        BattleFlowEvent::BattleActionable
+    };
     for event in [
-        BattleFlowEvent::BattleActionable,
+        entry,
+        BattleFlowEvent::AttackButtonTapped { at },
         BattleFlowEvent::AttackScreenDetected,
-        BattleFlowEvent::AttackCardsSubmitted { at: Instant::now() },
+        BattleFlowEvent::AttackCardsSubmitted { at },
     ] {
         assert!(battle.transition(event).accepted);
     }
@@ -41,8 +48,11 @@ fn command_only_retry_does_not_require_a_pre_attack_gauge_sample() {
         {"id":"a","card":"servant_1_quick"}
     ]))
     .unwrap();
-    let mut config: RunConfig = serde_json::from_value(minimal_run_config_json()).unwrap();
-    config.noble_phantasm_detection_mode = NoblePhantasmDetectionMode::GaugeBeforeAttack;
+    let config: RunConfig = serde_json::from_value(minimal_run_config_json()).unwrap();
+    assert_eq!(
+        config.noble_phantasm_detection_mode,
+        NoblePhantasmDetectionMode::GaugeBeforeAttack
+    );
     let mut battle = BattleState::new();
     battle.grand_progress_mut().startup_controls = Some(0);
     battle.grand_progress_mut().prepared_turns = 1;
@@ -52,19 +62,59 @@ fn command_only_retry_does_not_require_a_pre_attack_gauge_sample() {
     let plan = selection(&mut io, &scenes[0]);
     battle.observed_party = Some(ObservedPartyState::new(io.members));
     submit(&mut battle, &plan.picks);
+    assert!(!AttackDecision::resolve(&config, &battle, &[], Some(&scenes)).requires_np());
+    assert!(battle.pre_attack_nps.is_none());
     let nps = plan
-        .retry_nps(|| Ok(battle.pre_attack_nps.clone()))
+        .retry_nps(|| panic!("command-only retries must skip NP recognition"))
         .unwrap()
         .unwrap();
     let retry = refresh_retry_picks_for_np_state(&plan.picks, &plan.cards, &nps, false);
     assert_eq!(retry.len(), 3);
     assert_eq!(pick_labels(&retry), pick_labels(&plan.picks));
     submit(&mut battle, &retry);
+    assert_eq!(battle.grand_progress().next_turn(&scenes[0]).unwrap().0, 2);
     assert!(
         battle
             .transition(BattleFlowEvent::PostAttackHudResolved)
             .accepted
     );
+}
+
+#[test]
+fn retry_uses_fresh_gauge_digits_and_keeps_the_other_np_and_command_card() {
+    let mut scene = opening_scene();
+    scene.turns[0].attack_mode = crate::GrandAttackMode::Normal;
+    scene.turns[0].attack_priority = serde_json::from_value(json!([
+        {"id":"a","card":"servant_1_np","memberId":"own"},
+        {"id":"b","card":"servant_2_np","memberId":"support","isSupport":true}
+    ]))
+    .unwrap();
+    let mut io = Opening::new();
+    let plan = selection(&mut io, &scene);
+    assert_eq!(pick_labels(&plan.picks), ["NP0", "NP1", "C0"]);
+    let mut battle = BattleState::new();
+    battle.observed_party = Some(ObservedPartyState::new(io.members));
+    submit(&mut battle, &plan.picks);
+
+    // On returning to Battle, NP0 has lost charge but still looks bright.
+    let frame = [90, 100, 0]
+        .into_iter()
+        .enumerate()
+        .map(|(slot, percent)| NoblePhantasmMatch {
+            gauge_sequence_value: Some(percent.to_string()),
+            gauge_sequence_accepted: Some(true),
+            gauge_hundreds_visible: Some(percent >= 100),
+            np_glow_ready: Some(slot == 0),
+            ..np_slot(slot as u32, slot == 0)
+        })
+        .collect();
+    battle.pre_attack_nps = Some(aggregate_np_gauge_digit_samples(&vec![frame; 3]));
+    let nps = plan
+        .retry_nps(|| Ok(battle.pre_attack_nps.take()))
+        .unwrap()
+        .unwrap();
+    let retry = refresh_retry_picks_for_np_state(&plan.picks, &plan.cards, &nps, false);
+    assert_eq!(pick_labels(&retry), ["C1", "NP1", "C0"]);
 }
 
 #[test]

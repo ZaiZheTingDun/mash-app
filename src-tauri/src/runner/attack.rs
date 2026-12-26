@@ -684,6 +684,7 @@ pub(super) use decision::GrandAttack;
 use decision::{AttackPreferences, AttackRead, AttackRules};
 mod critical;
 mod noble_phantasm;
+mod reentry;
 mod runtime;
 mod selection_runtime;
 mod speed;

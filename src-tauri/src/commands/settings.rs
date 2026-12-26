@@ -35,18 +35,13 @@ pub(crate) const UNKNOWN_SCREEN_TIMEOUT_COUNT_MIN: u32 = 50;
 pub(crate) const UNKNOWN_SCREEN_TIMEOUT_COUNT_MAX: u32 = 1_000;
 pub(crate) const UNKNOWN_SCREEN_TIMEOUT_COUNT_UNLIMITED: u32 = 9_999;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NoblePhantasmDetectionMode {
     Card,
-    Gauge,
+    #[default]
+    #[serde(alias = "gauge")]
     GaugeBeforeAttack,
-}
-
-impl Default for NoblePhantasmDetectionMode {
-    fn default() -> Self {
-        Self::Card
-    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -57,16 +52,12 @@ pub enum CommandCodeMode {
     Prefer,
 }
 
-fn default_noble_phantasm_detection_mode() -> NoblePhantasmDetectionMode {
-    NoblePhantasmDetectionMode::Card
-}
-
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecognitionSettings {
     #[serde(default)]
     pub command_code_mode: CommandCodeMode,
-    #[serde(default = "default_noble_phantasm_detection_mode")]
+    #[serde(default)]
     pub noble_phantasm_detection_mode: NoblePhantasmDetectionMode,
     #[serde(default = "default_support_ce_threshold")]
     pub support_ce_threshold: f64,
@@ -102,7 +93,7 @@ impl Default for RecognitionSettings {
     fn default() -> Self {
         Self {
             command_code_mode: Default::default(),
-            noble_phantasm_detection_mode: NoblePhantasmDetectionMode::Card,
+            noble_phantasm_detection_mode: Default::default(),
             support_ce_threshold: SUPPORT_CE_THRESHOLD_DEFAULT,
             support_ce_full_gate_threshold: SUPPORT_CE_FULL_GATE_THRESHOLD_DEFAULT,
             support_mlb_icon_threshold: SUPPORT_ICON_THRESHOLD_DEFAULT,
@@ -186,7 +177,7 @@ fn update_recognition_settings(
     update: impl FnOnce(&mut RecognitionSettings),
 ) -> Result<RecognitionSettings, String> {
     update_persisted_state(state, update, |settings| {
-        save_recognition_settings(app, settings)
+        save_recognition_settings(app.data_root(), settings)
     })
 }
 
@@ -337,8 +328,8 @@ fn update_check_settings_path(app: &crate::ProfileApp) -> PathBuf {
     crate::paths::app_data_dir(app).join("update_check_settings.json")
 }
 
-fn recognition_settings_path(app: &crate::ProfileApp) -> PathBuf {
-    profile_data_dir(app).join("recognition_settings.json")
+fn recognition_settings_path(root: &Path) -> PathBuf {
+    root.join("recognition_settings.json")
 }
 
 pub(crate) fn load_server_setting_from_root(root: &Path, fallback: Server) -> Result<Server, String> {
@@ -357,7 +348,7 @@ pub(crate) fn load_server_setting_from_root(root: &Path, fallback: Server) -> Re
 pub(crate) fn load_recognition_settings(
     root: &Path,
 ) -> Result<RecognitionSettings, String> {
-    let path = root.join("recognition_settings.json");
+    let path = recognition_settings_path(root);
     let settings: RecognitionSettings = read_json_or_default(&path, "识别设置")?;
     Ok(RecognitionSettings {
         command_code_mode: settings.command_code_mode,
@@ -391,11 +382,11 @@ pub(crate) fn load_recognition_settings(
     })
 }
 
-fn save_recognition_settings(
-    app: &crate::ProfileApp,
+pub(super) fn save_recognition_settings(
+    root: &Path,
     settings: &RecognitionSettings,
 ) -> Result<(), String> {
-    let path = recognition_settings_path(app);
+    let path = recognition_settings_path(root);
     write_json_atomic(&path, settings, "识别设置")
 }
 
@@ -648,10 +639,12 @@ pub(crate) fn set_server(
         .require_idle()
         .map_err(|_| "自动化正在运行中，请先停止后再切换服务器".to_string())?;
 
-    let path = server_settings_path(&app);
-    let json = serde_json::json!({ "server": value.to_string() });
-    write_json_atomic(&path, &json, "服务器设置")?;
-    *state.lock().unwrap() = value;
+    save_server(
+        &server_settings_path(&app),
+        &state,
+        &app.state::<super::pinned_support::PendingCapture>(),
+        value,
+    )?;
     let _ = app.emit("packet-capture-context-changed", ());
     crate::profiles::windows::profile_changed(&app);
 
@@ -663,6 +656,41 @@ pub(crate) fn set_server(
     }
 
     Ok(())
+}
+
+fn save_server(
+    path: &Path,
+    state: &Mutex<Server>,
+    pending: &super::pinned_support::PendingCapture,
+    value: Server,
+) -> Result<(), String> {
+    let json = serde_json::json!({ "server": value.to_string() });
+    write_json_atomic(path, &json, "服务器设置")?;
+    let mut server = state.lock().unwrap();
+    *server = value;
+    if value != Server::Cn {
+        pending.clear();
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_server_switch_keeps_pinned_support_visible() {
+    use crate::pinned_support::{test_target, PinnedSupports};
+    let tmp = tempfile::tempdir().unwrap();
+    let state = Mutex::new(Server::Cn);
+    let pending = super::pinned_support::PendingCapture::default();
+    let pins = PinnedSupports::default();
+    let profile = uuid::Uuid::new_v4();
+    pins.replace(profile, "a".into(), test_target());
+    let visible = || pins.get(profile, "a", *state.lock().unwrap()).is_some();
+    // The destination is a directory so the atomic write cannot be committed.
+    assert!(save_server(tmp.path(), &state, &pending, Server::Jp).is_err());
+    assert!(visible());
+    for server in [Server::Jp, Server::Tw, Server::Cn] {
+        save_server(&tmp.path().join("server.json"), &state, &pending, server).unwrap();
+        assert_eq!(visible(), server == Server::Cn);
+    }
 }
 
 #[tauri::command]

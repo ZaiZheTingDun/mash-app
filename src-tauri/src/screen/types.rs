@@ -574,10 +574,8 @@ pub(crate) struct CommandCardRead {
 
 /// Result of NP-readiness detection for a single Noble Phantasm card slot.
 ///
-/// One record is returned per slot regardless of readiness so callers can
-/// render every slot in a debug overlay. ``ready`` is the primary signal;
-/// ``edge_frac`` and ``std_bgr`` expose the legacy upper-card measurements so
-/// thresholds can be re-tuned from the debug UI without code changes.
+/// The sidecar reports gauge brightness in `ready` for debugging. Before
+/// selection the runner replaces it with the configured card or digit result.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NoblePhantasmMatch {
@@ -589,23 +587,16 @@ pub struct NoblePhantasmMatch {
     /// Backward-compatible legacy upper-card threshold.
     #[serde(default)]
     pub edge_threshold: f64,
-    /// Legacy upper NP-card detector result. This is exposed for debug /
-    /// future configuration only; current readiness is driven by the bottom
-    /// gauge glow cap.
+    /// Upper NP-card readiness on the Attack screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_ready: Option<bool>,
-    /// Which detector produced the final ``ready`` flag: ``"glow"`` for the
-    /// bottom gauge cap, ``"gaugeDigits"`` for the pre-attack hundreds-slot
-    /// detector, or ``"unknown"`` when it could not be read.
+    /// Raw source (`glow` or `unknown`) or runner decision (`card` or `gaugeDigits`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready_source: Option<String>,
-    /// Number of visible digits in the bottom NP gauge ROI. Debug-only for
-    /// glow-based modes.
+    /// Number of visible digits in the bottom NP gauge ROI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gauge_digit_count: Option<u32>,
-    /// Whether the fixed hundreds digit slot contains a valid digit. The
-    /// pre-attack gauge mode uses this as its readiness signal because a
-    /// visible hundreds digit means the gauge is at least 100%.
+    /// Whether NP reached 100% according to the percentage or hundreds digit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gauge_hundreds_visible: Option<bool>,
     /// Hundreds, tens, and ones produced by the trained classifier while
@@ -630,8 +621,7 @@ pub struct NoblePhantasmMatch {
     pub turn_sequence_accepted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gauge_region: Option<NormRect>,
-    /// Probe for the bright NP-charge slot near the right end of the
-    /// bottom gauge. Current readiness is driven by this score.
+    /// Brightness probe at the right end of the gauge for the debug overlay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub np_glow_region: Option<NormRect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1086,4 +1076,30 @@ pub(crate) struct FriendInventory {
     pub gold: Option<bool>,
     #[serde(default)]
     pub free: bool,
+}
+
+// These are private sidecar inputs to the picker. In particular, reference
+// images must never be serialized into an IPC display value or project.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SupportCaptureRow {
+    pub preview_png: String,
+    #[serde(default)]
+    pub avatar_png: Option<String>,
+    #[serde(default)]
+    pub class_png: Option<String>,
+    #[serde(default)]
+    pub master_name: String,
+    #[serde(default)]
+    pub servant_name: String,
+    #[serde(default)]
+    pub np_name: String,
+    pub reference: Option<serde_json::Value>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SupportAssetScores {
+    pub face_scores: Vec<Option<f64>>,
+    pub class_scores: Vec<Option<f64>>,
 }

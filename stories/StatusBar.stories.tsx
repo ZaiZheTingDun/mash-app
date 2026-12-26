@@ -6,6 +6,7 @@ import { StatusBar } from "../src/features/status/StatusBar";
 import { UpdateRestartDialog } from "../src/features/settings/UpdateRestartDialog";
 import { useWindowTasks, WindowTasks } from "../src/features/status/useWindowTasks";
 import { EMPTY_AP_RECOVERY_USAGE, isBattleRunActive } from "../src/types/battleRunStatus";
+import { previewPinnedSupportPause } from "../.storybook/tauri";
 
 const availableUpdate = { currentVersion: "0.5.4", version: "0.5.5", body: "状态栏更新示例" };
 
@@ -81,6 +82,24 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = { name: "常规" };
+export const PinnedSupportPaused: Story = {
+  name: "运行状态中的固定助战",
+  beforeEach: previewPinnedSupportPause,
+  args: {
+    battleRunStatus: {
+      phase: "paused", completedRuns: 2, maxRuns: 10, apRecoveryUsage: { ...EMPTY_AP_RECOVERY_USAGE, gold: 1 },
+      startedAtMs: Date.now() - 150_000, lastCompletedAtMs: Date.now() - 10_000, endedAtMs: null,
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const run = await canvas.findByRole("button", { name: "运行状态 · 已暂停" });
+    await expect(canvas.queryByRole("alertdialog")).toBeNull();
+    await expect(canvas.queryByRole("button", { name: "重新查找" })).toBeNull();
+    await userEvent.click(run);
+    await expect(await canvas.findByText(/刷新 99 次后仍未找到/)).toBeVisible();
+  },
+};
 export const Running: Story = {
   name: "运行次数和可用更新",
   args: {

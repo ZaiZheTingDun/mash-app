@@ -424,55 +424,14 @@ impl Runner {
                 ),
             }
         }
-        let nps = if !recognize_noble_phantasms {
+        let nps = if recognize_noble_phantasms {
+            let Some(nps) = self.read_attack_nps(false)? else {
+                return Ok(None);
+            };
+            nps
+        } else {
             self.battle.pre_attack_nps = None;
             Vec::new()
-        } else {
-            match np_detection_mode {
-                NoblePhantasmDetectionMode::Card => loop {
-                    let mut nps = match battle_step!(
-                        self,
-                        "battle.recognize_np",
-                        self.sidecar().find_noble_phantasms(None, None)
-                    )
-                    .recoverable()?
-                    {
-                        Ok(n) => n,
-                        Err(err) => {
-                            self.fail_action("Attack", "识别宝具卡", err.to_string());
-                            return Ok(None);
-                        }
-                    };
-                    self.emit_np_recognition_diagnostics("Attack", &nps);
-                    apply_np_detection_mode(&mut nps, np_detection_mode);
-
-                    if np_card_read_complete(&nps) {
-                        break nps;
-                    }
-                    if self.is_cancelled() {
-                        return Ok(None);
-                    }
-                    self.emit("Attack", "宝具卡尚未识别完整，等待卡面稳定后重试");
-                    battle_step!(self, "battle.card_settle_wait", thread::sleep(ACTION_DELAY));
-                },
-                NoblePhantasmDetectionMode::Gauge => {
-                    let Some(nps) = self.read_noble_phantasm_gauges("Attack", false)? else {
-                        return Ok(None);
-                    };
-                    nps
-                }
-                NoblePhantasmDetectionMode::GaugeBeforeAttack => {
-                    let Some(nps) = self.battle.pre_attack_nps.clone() else {
-                        self.fail_action(
-                            "Attack",
-                            "读取攻击前宝具条",
-                            "未找到攻击前缓存的宝具条识别结果".into(),
-                        );
-                        return Ok(None);
-                    };
-                    nps
-                }
-            }
         };
 
         if recognize_command_cards {
@@ -537,10 +496,6 @@ impl Runner {
                     },
                 );
             }
-        }
-
-        if reads_np_gauge_before_attack(np_detection_mode) {
-            self.battle.pre_attack_nps = None;
         }
 
         Ok(Some((cards, nps)))

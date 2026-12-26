@@ -3,6 +3,16 @@
 use super::*;
 use crate::commands::catalog::{ce_card_path, pick_ce_card_in};
 
+impl RunConfig {
+    pub(super) fn support_ce_filter_enabled(&self) -> bool {
+        if self.support_grand_mode {
+            (0..3).any(|index| !grand_support_ce_ids(self, index).is_empty())
+        } else {
+            !ordinary_support_ce_ids(self).is_empty()
+        }
+    }
+}
+
 impl Runner {
     /// Resolve all ordinary-support CE templates. The ordered multi-select
     /// list takes precedence; a legacy single id is used as fallback.
@@ -47,14 +57,6 @@ impl Runner {
             );
         }
         path
-    }
-
-    pub(crate) fn support_ce_filter_enabled(&self) -> bool {
-        if self.config.support_grand_mode {
-            (0..3).any(|index| !grand_support_ce_ids(&self.config, index).is_empty())
-        } else {
-            !ordinary_support_ce_ids(&self.config).is_empty()
-        }
     }
 
     #[cfg_attr(

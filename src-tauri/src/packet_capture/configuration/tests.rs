@@ -1,4 +1,5 @@
 use super::super::tests::encoded_shell_output;
+use super::super::SetupCommand;
 use super::*;
 const PACKAGE: &str = "com.bilibili.fatego";
 
@@ -212,6 +213,7 @@ struct Scenario {
     stop_disconnect: bool,
     absent_config: bool,
     cancel_onboarding: bool,
+    cancel_after_ca_read: bool,
     cancel_certificate: bool,
     cancel_write: bool,
 }
@@ -239,7 +241,7 @@ fn fake_with_logs(
     let mut disconnected = false;
     let mut device_reads = 0;
     let mut root_ready = !scenario.requires_adb_root;
-    let mut prepare = |selected: Option<&str>, run: &mut AdbCommand<'_>| {
+    let mut prepare = |selected: Option<&str>, run: &mut SetupCommand<'_>| {
         if scenario.setup {
             super::super::setup_controlled_using(
                 server,
@@ -250,11 +252,17 @@ fn fake_with_logs(
                 &cancellation,
             )
         } else {
-            configure_controlled_using(server, package, selected, run, &cancellation)
-                .map_err(SetupError::into_message)
+            configure_controlled_using(
+                server,
+                package,
+                selected,
+                &mut |args| run(args, None),
+                &cancellation,
+            )
+            .map_err(SetupError::into_message)
         }
     };
-    let result = prepare(Some("test-device"), &mut |args| {
+    let result = prepare(Some("test-device"), &mut |args, input| {
         if args == ["devices", "-l"] {
             device_reads += 1;
             if scenario.offline_after_install && device_reads > 1 {
@@ -276,7 +284,12 @@ fn fake_with_logs(
             });
         }
         assert_eq!(&args[..3], &["-s", "test-device", "shell"]);
-        let command = args[3];
+        let command = if let Some(script) = input {
+            assert_eq!(&args[3..], &["-T", "sh -c 'sh -s'"]);
+            std::str::from_utf8(script).unwrap()
+        } else {
+            args[3]
+        };
         commands.push(command.into());
         if command.contains("uiautomator dump") {
             if scenario.cancel_onboarding {
@@ -294,6 +307,9 @@ fn fake_with_logs(
         if command.contains(
             "head -c 65537 /data/user/0/com.reqable.android/files/certificate/reqable-root.crt",
         ) {
+            if scenario.cancel_after_ca_read {
+                cancellation.cancel();
+            }
             return Ok(encoded_shell_output(include_bytes!(
                 "../../../tests/fixtures/packet-capture/ca.pem"
             )));
@@ -302,6 +318,7 @@ fn fake_with_logs(
             return Err("No such file".into());
         }
         if command.contains("MASH_CA_INSTALLED") {
+            assert!(input.is_some());
             if scenario.cancel_certificate {
                 cancellation.cancel();
             }
@@ -690,6 +707,11 @@ fn stopping_setup_interrupts_onboarding_and_certificate_stages_and_rolls_back_an
         Scenario {
             setup: true,
             cancel_onboarding: true,
+            ..Default::default()
+        },
+        Scenario {
+            setup: true,
+            cancel_after_ca_read: true,
             ..Default::default()
         },
         Scenario {

@@ -603,6 +603,98 @@ for (const view of [desktop, medium, compact, narrow]) {
   }
 }
 
+for (const view of [desktop, narrow]) {
+  test(`pinned-support selection, keyboard and card at ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--pinned-support-picker", view);
+    const dialog = page.getByRole("dialog");
+    const card = page.locator(".slot-card.is-support");
+    const opener = card.locator(".formation-portrait-select");
+    const first = dialog.getByRole("button", { name: /星空下的迦勒底御主/ });
+    await expect(first).toBeInViewport({ ratio: 0.99 });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(opener).toBeFocused();
+    await opener.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "固定助战" }).click();
+    const firstImage = await first.locator("img").getAttribute("src");
+    await first.focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(card).toHaveCSS("width", "144px");
+    await expect(card).toHaveCSS("height", "438px");
+    await expect(card.getByTitle("星空下的迦勒底御主")).toHaveCSS("text-overflow", "ellipsis");
+    const art = card.getByRole("img");
+    await expect(art).toHaveCSS("object-fit", "contain");
+    await expect.poll(() => art.evaluate((image: HTMLImageElement) => image.naturalHeight > image.naturalWidth)).toBe(true);
+    await expectTextFits(card.locator(".formation-servant-name"));
+    const viewOriginal = card.getByRole("button", { name: "查看原始截图", exact: true });
+    await viewOriginal.press("Enter");
+    const savedImage = dialog.getByAltText("固定时选中的助战行");
+    await expect(savedImage).toHaveAttribute("src", firstImage!);
+    await expect(savedImage).toBeInViewport({ ratio: 1 });
+    await savedImage.hover();
+    await expect(dialog.getByRole("button", { name: "关闭" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(viewOriginal).toBeFocused();
+    await card.getByTitle("玛修·基列莱特").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "重新选择助战" }).click();
+    const second = dialog.getByRole("button", { name: /未识别.*阿尔托莉雅/ });
+    const secondImage = await second.locator("img").getAttribute("src");
+    await second.click();
+    const unknown = card.locator(".servant-portrait").getByText("从者身份未确认");
+    await expect(unknown).toBeVisible();
+    await expect(art).toHaveCount(0);
+    await expectTextFits(unknown, false);
+    const center = await centerOf(card.locator(".servant-portrait"));
+    expect(await centerOf(unknown)).toEqual(center);
+    await expect(card).toHaveCSS("height", "438px");
+    await unknown.hover();
+    await expect(page.getByRole("tooltip")).toHaveText("无法确认是否与配置一致，请检查技能和出卡");
+    await viewOriginal.click();
+    await expect(savedImage).toHaveAttribute("src", secondImage!);
+    await expect(dialog.getByRole("button", { name: "关闭" })).toBeInViewport({ ratio: 1 });
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await expect(viewOriginal).toBeFocused();
+    await card.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "解除固定" }).click();
+    await expect(card.getByRole("button", { name: "助战筛选设置" })).toBeVisible();
+  });
+
+  test(`pinned-support identity hints stay inside the card at ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--pinned-support-mismatch", view);
+    const support = page.locator(".slot-card.is-support");
+    const top = await support.boundingBox();
+    await expect(support.getByRole("img")).toBeVisible();
+    await support.getByLabel("固定助战配置提醒").hover();
+    await expect(page.getByRole("tooltip")).toContainText("战斗仍按斯卡哈·斯卡蒂的指令执行");
+    await renderStory(page, "formation-cards--pinned-support-fallback", view);
+    expect(await support.boundingBox()).toEqual(top);
+    await support.getByRole("button", { name: "查看原始截图", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    await expect(support.getByText("从者身份未确认")).toBeFocused();
+    await expect(page.getByRole("tooltip")).toHaveText("无法确认是否与配置一致，请检查技能和出卡");
+  });
+
+  test(`pinned-support pause actions at ${view.width}`, async ({ page }) => {
+    await renderStory(page, "status-bar--pinned-support-paused", view);
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    const panel = page.locator(".battle-run-status-panel");
+    const retry = panel.getByRole("button", { name: "重新查找" });
+    const stop = panel.getByRole("button", { name: "停止战斗" });
+    await expect(panel.getByText(/刷新 99 次后仍未找到/)).toBeInViewport();
+    await expect(retry).toBeInViewport({ ratio: 1 });
+    await expect(stop).toBeInViewport({ ratio: 1 });
+    await expectTextFits(panel.getByRole("button"));
+    await retry.focus();
+    await page.keyboard.press("Tab");
+    await expect(stop).toBeFocused();
+    if (view === desktop) await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    await expect(retry).toBeHidden();
+    await expect(panel).toBeVisible();
+  });
+}
+
 test("Escape returns focus one level at a time through the support drawer", async ({ page }) => {
   await renderStory(page, "formation-cards--manage-support", compact);
   await expect(page.getByRole("textbox")).toBeFocused();

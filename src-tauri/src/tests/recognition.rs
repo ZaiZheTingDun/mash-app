@@ -1,4 +1,45 @@
 use super::*;
+use crate::commands::settings::NoblePhantasmDetectionMode::{Card, GaugeBeforeAttack};
+
+#[test]
+fn np_detection_defaults_to_pre_attack_and_preserves_saved_preferences() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let path = root.join("recognition_settings.json");
+    let initial = commands::settings::load_recognition_settings(root).unwrap();
+    assert_eq!(initial.noble_phantasm_detection_mode, GaugeBeforeAttack);
+    assert_eq!(
+        serde_json::to_value(initial).unwrap()["noblePhantasmDetectionMode"],
+        "gaugeBeforeAttack"
+    );
+    assert!(!path.exists());
+
+    for (stored, mode, canonical) in [
+        (None, GaugeBeforeAttack, "gaugeBeforeAttack"),
+        (Some("gauge"), GaugeBeforeAttack, "gaugeBeforeAttack"),
+        (
+            Some("gaugeBeforeAttack"),
+            GaugeBeforeAttack,
+            "gaugeBeforeAttack",
+        ),
+        (Some("card"), Card, "card"),
+    ] {
+        let mut input =
+            serde_json::json!({"supportCeThreshold": 0.66, "verifySkillActivation": true});
+        if let Some(value) = stored {
+            input["noblePhantasmDetectionMode"] = value.into();
+        }
+        std::fs::write(&path, input.to_string()).unwrap();
+
+        let settings = commands::settings::load_recognition_settings(root).unwrap();
+        assert_eq!(settings.noble_phantasm_detection_mode, mode);
+        let output = serde_json::to_value(settings).unwrap();
+        assert_eq!(output["noblePhantasmDetectionMode"], canonical);
+        assert_eq!(output["supportCeThreshold"], 0.66);
+        assert_eq!(output["verifySkillActivation"], true);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), input.to_string());
+    }
+}
 
 #[test]
 fn project_recognition_settings_round_trip_as_camel_case() {
@@ -150,7 +191,7 @@ fn battle_result_loot_screenshot_path_uses_debug_directory_and_sortable_name() {
 fn effective_recognition_settings_inherit_global_without_project_override() {
     let global = RecognitionSettings {
         command_code_mode: Default::default(),
-        noble_phantasm_detection_mode: commands::settings::NoblePhantasmDetectionMode::Card,
+        noble_phantasm_detection_mode: Card,
         support_ce_threshold: 0.61,
         support_ce_full_gate_threshold: 0.41,
         support_mlb_icon_threshold: 0.62,
@@ -180,17 +221,14 @@ fn effective_recognition_settings_inherit_global_without_project_override() {
     assert!(effective.support_full_list_ocr_fallback);
     assert_eq!(effective.unknown_screen_timeout_count, 120);
     assert_eq!(effective.ap_recovery_confirm_wait_ms, 1_500);
-    assert_eq!(
-        effective.noble_phantasm_detection_mode,
-        commands::settings::NoblePhantasmDetectionMode::Card
-    );
+    assert_eq!(effective.noble_phantasm_detection_mode, Card);
 }
 
 #[test]
 fn effective_recognition_settings_use_project_override() {
     let global = RecognitionSettings {
         command_code_mode: Default::default(),
-        noble_phantasm_detection_mode: commands::settings::NoblePhantasmDetectionMode::Gauge,
+        noble_phantasm_detection_mode: GaugeBeforeAttack,
         support_ce_threshold: 0.61,
         support_ce_full_gate_threshold: 0.41,
         support_mlb_icon_threshold: 0.62,
@@ -229,8 +267,5 @@ fn effective_recognition_settings_use_project_override() {
     assert!(effective.support_full_list_ocr_fallback);
     assert_eq!(effective.unknown_screen_timeout_count, 120);
     assert_eq!(effective.ap_recovery_confirm_wait_ms, 1_500);
-    assert_eq!(
-        effective.noble_phantasm_detection_mode,
-        commands::settings::NoblePhantasmDetectionMode::Gauge
-    );
+    assert_eq!(effective.noble_phantasm_detection_mode, GaugeBeforeAttack);
 }

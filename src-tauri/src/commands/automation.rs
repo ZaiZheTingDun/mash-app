@@ -42,9 +42,9 @@ use crate::models::ProjectRecognitionSettings;
 
 use crate::runner::{
     build_team_check_targets, grand_strategy, AutomationEvent, BattlePlan, BattleResources,
-    BattleRunHandle, InterludeWorkflowConfig, LogLevel, RankUpQuestStartRequest,
-    RankUpQuestWorkflowConfig, RunConfig, Runner, RunnerHandle, RunnerLifecycleEvent, RunnerState,
-    TeamVerificationDecision, TeamVerificationReport,
+    BattleRunHandle, InterludeWorkflowConfig, LogLevel, PinnedSupportDecision, PinnedSupportPause,
+    RankUpQuestStartRequest, RankUpQuestWorkflowConfig, RunConfig, Runner, RunnerHandle,
+    RunnerLifecycleEvent, RunnerState, TeamVerificationDecision, TeamVerificationReport,
 };
 use crate::screen;
 use crate::server::Server;
@@ -311,6 +311,28 @@ fn prepare_battle_start(
     Ok((config, snapshot))
 }
 
+// All entry points bind the pin to the requested project once, before the
+// worker starts. Skill actions, party identities and verification still come
+// from the unchanged project snapshot.
+fn battle_plan(
+    config: RunConfig,
+    snapshot: ConfigExportEntry,
+    server: Server,
+    #[cfg(dev)] run_id: uuid::Uuid,
+    lookup: impl FnOnce(&str, Server) -> Option<Arc<crate::pinned_support::PinnedSupport>>,
+) -> BattlePlan {
+    BattlePlan {
+        pinned_support: lookup(&config.project_id, server),
+        config,
+        scenes: snapshot.battle_scenes,
+        advanced_mode: snapshot.project.advanced_mode,
+        advanced_scenes: snapshot.advanced_battle_scenes,
+        server,
+        #[cfg(dev)]
+        run_id,
+    }
+}
+
 pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Result<String, String> {
     let automation_lease = app
         .state::<DeviceOperationCoordinator>()
@@ -319,14 +341,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     let asset_reader = crate::storage_management::retain_assets_for_battle(app)?;
     let started_by_mcp = matches!(start, BattleStart::Mcp { .. });
     let account_settings = *app.state::<Mutex<RecognitionSettings>>().lock().unwrap();
-    let (
-        mut config,
-        ConfigExportEntry {
-            project,
-            battle_scenes: scenes,
-            advanced_battle_scenes: advanced_scenes,
-        },
-    ) = {
+    let (mut config, snapshot) = {
         let store = app.state::<ProjectStoreLock>();
         let _guard = store.lock()?;
         prepare_battle_start(
@@ -336,7 +351,6 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         )?
     };
     let device_target = crate::device::DeviceTarget::current(&app)?;
-    let advanced_mode = project.advanced_mode;
     let server = *app.state::<Mutex<Server>>().lock().unwrap();
     let debug_settings = *app.state::<Mutex<DebugSettings>>().lock().unwrap();
     config.auto_capture_battle_before_attack = debug_settings.auto_capture_battle_before_attack;
@@ -354,7 +368,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     let assets_dir = resolve_servant_assets_dir(app);
     let ce_assets_dir = resolve_ce_assets_dir(app);
     let team_check_targets = build_team_check_targets(
-        &project,
+        &snapshot.project,
         assets_dir.as_deref(),
         ce_assets_dir.as_deref(),
         server,
@@ -367,7 +381,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             .map(|code| code.name)
     });
     let task_name = battle_notification::task_name(
-        &project.name,
+        &snapshot.project.name,
         config.rank_up_quest.as_ref(),
         config.interlude,
     );
@@ -386,13 +400,21 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         }
     };
 
+    let plan = battle_plan(
+        config,
+        snapshot,
+        server,
+        #[cfg(dev)]
+        run_id,
+        |id, server| crate::pinned_support::for_battle(&app, id, server),
+    );
     app.state::<Mutex<RunnerHandle>>()
         .lock()
         .unwrap()
         .replace_current(run.clone(), started_by_mcp);
 
     if started_by_mcp {
-        let _ = app.emit("mcp-battle-started", config.max_mission_runs);
+        let _ = app.emit("mcp-battle-started", plan.config.max_mission_runs);
     }
     let debug_sidecar = app.state::<debug::DebugSidecar>().0.clone();
     std::thread::spawn(move || {
@@ -440,15 +462,6 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         ) else {
             return;
         };
-        let plan = BattlePlan {
-            config,
-            scenes,
-            advanced_mode,
-            advanced_scenes,
-            server,
-            #[cfg(dev)]
-            run_id,
-        };
         let resources = BattleResources {
             assets_dir,
             ce_assets_dir,
@@ -469,6 +482,27 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     });
 
     Ok(run_id.to_string())
+}
+
+#[tauri::command]
+pub(crate) fn get_pinned_support_pause(
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+) -> Option<PinnedSupportPause> {
+    handle_state.lock().unwrap().current.pinned_support_pause()
+}
+
+#[tauri::command]
+pub(crate) fn resolve_pinned_support_pause(
+    run_id: String,
+    check_id: u64,
+    decision: PinnedSupportDecision,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+) -> Result<(), String> {
+    handle_state
+        .lock()
+        .unwrap()
+        .current
+        .resolve_pinned_support_pause(&run_id, check_id, decision)
 }
 
 #[tauri::command]
@@ -544,6 +578,7 @@ mod enhancement;
 mod friend_point;
 mod lottery_draw;
 mod startup;
+pub(crate) use battle_notification::notify_missing_pinned_support;
 pub(crate) use craft_essence::*;
 pub(crate) use enhancement::*;
 pub(crate) use friend_point::*;

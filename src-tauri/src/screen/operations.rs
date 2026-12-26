@@ -511,6 +511,7 @@ impl SidecarClient {
 mod battle;
 mod enhancement;
 mod interlude;
+pub(crate) mod pinned_match;
 mod rank_up_quest;
 mod support;
 mod team_verification;
