@@ -43,7 +43,7 @@ fn priorities_match_only_existing_owned_slots_and_preview_uses_camel_case() {
         .iter()
         .filter(|row| row["support"] == true || row["servantId"].is_null())
         .all(|row| row.get("bond").is_some_and(|b| b.is_null())));
-    assert_eq!(json["exclusions"], json!([]));
+    assert!(json.get("exclusions").is_none());
     assert!(json.get("candidates").is_none());
     let mash = view
         .slots
@@ -60,6 +60,39 @@ fn priorities_match_only_existing_owned_slots_and_preview_uses_camel_case() {
     project.slots[0].servant_id = Some(1);
     let (replaced, _) = present(&project, materials.prepare(&project, &answers));
     assert_eq!(replaced.priority_count, 0);
+}
+
+#[test]
+fn exclusions_use_regional_catalog_costs_without_a_capture_and_survive_missing_assets() {
+    let (_, catalog, _, _) = fixture(None);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for server in [Server::Cn, Server::Jp] {
+        exclusions::set(root, server, 999, true).unwrap();
+        exclusions::set(root, server, 2, true).unwrap();
+        let saved = exclusions::set(root, server, 1, true).unwrap();
+        assert_eq!(saved, exclusions::read(root, server).unwrap());
+        // The list keeps Mash's ordinary Cost even with her 16 Cost CN costume.
+        let rows = exclusions::present(saved, server, Some(&catalog));
+        assert_eq!(
+            serde_json::to_value(rows).unwrap(),
+            json!([
+                {"servantId":1,"cost":0},
+                {"servantId":2,"cost":3},
+                {"servantId":999,"cost":null}
+            ])
+        );
+        let updated = exclusions::set(root, server, 2, false).unwrap();
+        let rows = exclusions::present(updated, server, None);
+        assert_eq!(
+            serde_json::to_value(rows).unwrap(),
+            json!([{"servantId":1,"cost":null},{"servantId":999,"cost":null}])
+        );
+        assert_eq!(
+            exclusions::set(root, server, 999, false).unwrap(),
+            BTreeSet::from([1])
+        );
+    }
 }
 
 #[test]
@@ -132,14 +165,6 @@ fn exclusions_preserve_ownership_and_equipment_even_if_no_candidates_remain() {
         assert_eq!(view.slots[2].servant_id, Some(2));
         assert!(view.slots[0].added_ce);
         assert!(view.slots.iter().all(|s| !s.added_member));
-        assert_eq!(
-            serde_json::to_value(&view.exclusions).unwrap(),
-            json!([
-                {"servantId":1,"cost":0},
-                {"servantId":2,"cost":3},
-                {"servantId":999,"cost":null}
-            ])
-        );
     }
     inv.cards.remove(&1002);
     assert!(preview(&inv, &project, &answers)

@@ -1200,7 +1200,7 @@ describe("ContentGrid", () => {
           const grand = captureId === "b";
           return {
             previewId: captureId, beforeCost: 0, afterCost: 16, cap: 112, before: 0,
-            priorityCount: 0, priorityBefore: 0, priorityAfter: 0, exclusions: [],
+            priorityCount: 0, priorityBefore: 0, priorityAfter: 0,
             after: grand ? 1364000 : 1240000, blockers: [], warnings: [], tiers: [], rewardTiers: [], forms: [],
             slots: PROJECT.slots.map((s, i) => ({
               id: s.id, support: i === 2, servantId: i === 0 ? 284 : null,

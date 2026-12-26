@@ -1,5 +1,5 @@
 import { createInitialProjectSlots } from "../src/features/team/projectSlots";
-import type { AutofillBond, AutofillPreview, AutofillSlot, BondBonus, PriorityMember } from "../src/types/bondAutofill";
+import type { AutofillBond, AutofillExclusion, AutofillPreview, AutofillSlot, BondBonus, PriorityMember } from "../src/types/bondAutofill";
 import type { Project } from "../src/types/project";
 import type { Servant } from "../src/types/servant";
 import type { Server } from "../src/types/server";
@@ -23,6 +23,7 @@ const stats = new Map<number, { cost: number; rank: number; cap: number | null }
 );
 
 export interface AutofillArgs {
+  server?: Server;
   captureId?: string;
   servantId?: number;
   excluded?: boolean;
@@ -53,6 +54,12 @@ export function createAutofillMock(server: Server = "CN", grandSlots = false) {
     id, server, capturedAt: i === 0 ? new Date(2026, 11, 25, 20, 36).getTime() : new Date(2026, 11, 24, 9, 20).getTime(),
   }));
 
+  function listExclusions(): AutofillExclusion[] {
+    return [...excluded].sort((a, b) => a - b).map(servantId => ({
+      servantId, cost: stats.get(servantId)?.cost ?? null,
+    }));
+  }
+
   function preview({ captureId, confirmations }: AutofillArgs): AutofillPreview {
     const mash = server === "JP" || captureId === "older";
     const paladin = confirmations?.forms?.[1] === "1:3";
@@ -69,7 +76,6 @@ export function createAutofillMock(server: Server = "CN", grandSlots = false) {
     const pool = mash ? [1, 37, 17, 11, 215, 16, 316] : [17, 11, 37, 215, 16, 316];
     if (grandSlots) pool.unshift(258);
     const cost = (id: number) => id === 1 && paladin ? 16 : stats.get(id)!.cost;
-    const exclusions = Array.from(excluded, servantId => ({ servantId, cost: cost(servantId) }));
     const open = pool.filter(id => !excluded.has(id));
     const guidesTeam = (id: number) => (bond(id).rank ?? 0) >= 15;
     if (priority.some(p => bond(p.servantId).state === "earning")) {
@@ -121,8 +127,8 @@ export function createAutofillMock(server: Server = "CN", grandSlots = false) {
       afterCost: team.slice(fixed.length).reduce((total, id) => total + cost(id), beforeCost + (equippedGrand ? 12 : 0)),
       before: sum(slots, "before"), after: sum(slots, "after"), priorityCount: selected.length,
       priorityBefore: sum(selected, "before"), priorityAfter: sum(selected, "after"),
-      slots, exclusions, forms: [], tiers: [], rewardTiers: [], blockers: [], warnings: [],
+      slots, forms: [], tiers: [], rewardTiers: [], blockers: [], warnings: [],
     };
   }
-  return { server, servants, project, sources, preview, excluded, edits };
+  return { server, servants, project, sources, preview, listExclusions, excluded, edits };
 }

@@ -5,8 +5,9 @@ import { Badge, Button, Callout, Flex, Spinner, Text } from "@radix-ui/themes";
 import { ReloadIcon } from "@radix-ui/react-icons";
 import { BondFormationPreview } from "./BondFormationPreview";
 import { BondExclusionsDialog } from "./BondExclusionsDialog";
+import { useAutofillExclusions } from "./useAutofillExclusions";
 import { invoke } from "../../tauri";
-import type { AutofillExclusion, AutofillPreview, PriorityMember } from "../../types/bondAutofill";
+import type { AutofillPreview, PriorityMember } from "../../types/bondAutofill";
 import type { AutofillSource } from "../../types/packetCapture";
 import type { Project } from "../../types/project";
 import type { CraftEssence } from "../../types/craftEssence";
@@ -41,7 +42,6 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
   const [answers, setAnswers] = useState(initialAnswers);
   const [priorityMembers, setPriorityMembers] = useState<PriorityMember[]>([]);
   const [preview, setPreview] = useState<AutofillPreview | null>(null);
-  const [exclusions, setExclusions] = useState<AutofillExclusion[] | null>(null);
   const [notice, setNotice] = useState<{ message: string; undoId?: number } | null>(null);
   const [saveError, setSaveError] = useState("");
   const [loadingSources, setLoadingSources] = useState(true);
@@ -50,6 +50,7 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState("");
   const [revision, retry] = useState(0);
+  const exclusions = useAutofillExclusions(server, assetRevision, revision);
   const [preferenceRevision, refresh] = useState(0);
   const exclusionsButton = useRef<HTMLButtonElement>(null);
 
@@ -67,7 +68,10 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
   }, [server, revision]);
 
   useEffect(() => {
-    if (!capture || loadingSources) return;
+    if (!capture || loadingSources) {
+      setComputing(false);
+      return;
+    }
     let current = true;
     setComputing(true);
     setError("");
@@ -77,7 +81,6 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
       : null).then((next) => {
         if (!current || !next) return;
         setPreview(next);
-        setExclusions(next.exclusions);
       })
       .catch((e) => { if (current) { setPreview(null); setError(String(e)); } })
       .finally(() => { if (current) setComputing(false); });
@@ -113,7 +116,7 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
     try {
       await write();
       setNotice({ message, undoId });
-      setComputing(true);
+      if (capture && !loadingSources) setComputing(true);
       refresh(v => v + 1);
     } finally {
       setSaving(false);
@@ -122,7 +125,7 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
 
   function setExcluded(servantId: number, excluded: boolean) {
     const label = name(lookup(servantId, null), servantId);
-    return savePreference(() => invoke<void>("set_team_autofill_excluded", { server, servantId, excluded }),
+    return savePreference(() => exclusions.update(servantId, excluded),
       `${excluded ? "已排除" : "已解除排除"} · ${label}`, excluded ? servantId : undefined);
   }
 
@@ -196,16 +199,16 @@ export function BondAutofillDialog({ project, server, assetRevision, servants, c
       <header className="bond-header">
         <Dialog.Title size="5" mb="0">自动补全</Dialog.Title>
         <Dialog.Description className="sr-only">{project.name}</Dialog.Description>
-        {!!sources.length && <Flex align="center" wrap="wrap" gap="2" ml="auto">
-          <BondExclusionsDialog triggerRef={exclusionsButton} server={server} servants={servants} exclusions={exclusions}
-            error={error} saving={saving} applying={applying} computing={loadingSources || computing}
-            onRemove={id => setExcluded(id, false)} onRetry={recalculate} />
-          <label className="bond-field">游戏数据
+        <Flex align="center" wrap="wrap" gap="2" ml="auto">
+          <BondExclusionsDialog triggerRef={exclusionsButton} server={server} servants={servants} exclusions={exclusions.entries}
+            error={exclusions.error} saving={saving} applying={applying} loading={exclusions.loading}
+            onRemove={id => setExcluded(id, false)} onRetry={exclusions.reload} />
+          {sources.length > 0 && <label className="bond-field">游戏数据
             <MashSelect label="游戏数据" value={capture} disabled={applying || saving} onValueChange={selectRecord}>
               {sources.map((r) => <MashSelect.Item key={r.id} value={r.id}>{SERVER_LABELS[r.server]} · {new Date(r.capturedAt).toLocaleString("zh-CN", { hour12: false })}</MashSelect.Item>)}
             </MashSelect>
-          </label>
-        </Flex>}
+          </label>}
+        </Flex>
       </header>
       <div className="bond-body">
       {(loadingSources || (computing && !preview)) && <Flex align="center" gap="2" my="3" role="status"><Spinner size="1" />{loadingSources ? "正在读取抓包列表…" : "正在计算补全方案…"}</Flex>}

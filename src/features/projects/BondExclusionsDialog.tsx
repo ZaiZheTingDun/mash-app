@@ -1,5 +1,5 @@
-import { ListBulletIcon, MagnifyingGlassIcon, PersonIcon } from "@radix-ui/react-icons";
-import { Badge, Button, Flex, Text, TextField } from "@radix-ui/themes";
+import { ListBulletIcon, PersonIcon } from "@radix-ui/react-icons";
+import { Badge, Button, Flex, Text } from "@radix-ui/themes";
 import { useMemo, useRef, useState, type RefObject } from "react";
 import { Dialog } from "../../components/common/MashDialog";
 import type { AutofillExclusion } from "../../types/bondAutofill";
@@ -13,9 +13,9 @@ interface Props {
   server: Server;
   servants: Servant[];
   exclusions: AutofillExclusion[] | null;
-  error: string | null;
+  error: string;
   saving: boolean;
-  computing: boolean;
+  loading: boolean;
   applying: boolean;
   onRemove: (id: number) => Promise<void>;
   onRetry: () => void;
@@ -39,12 +39,10 @@ export function BondExclusionsDialog({ triggerRef, ...props }: Props & { trigger
   </Dialog.Root>;
 }
 
-function ExclusionList({ servants, exclusions, error, saving, computing, onRemove, onRetry }: Props) {
-  const [query, setQuery] = useState("");
+function ExclusionList({ servants, exclusions, error, saving, loading, onRemove, onRetry }: Props) {
   const [failure, setFailure] = useState("");
   const [scrollTop, setScrollTop] = useState(0);
-  const scroll = useRef<HTMLDivElement>(null);
-  const search = useRef<HTMLInputElement>(null);
+  const done = useRef<HTMLButtonElement>(null);
   const { measure, rowHeight, height } = usePickerViewport(56, 6);
   const entries = useMemo(() => {
     if (!exclusions?.length) return [];
@@ -54,13 +52,10 @@ function ExclusionList({ servants, exclusions, error, saving, computing, onRemov
       const servant = catalog.get(servantId) ?? null;
       const name = servant?.name_cn || servant?.name_jp || `从者 #${servantId}`;
       const label = servant ? getServantClassIcon(servant).label : "职阶未知";
-      const keywords = [name, label, servant?.class, servant?.name_cn_server, servant?.name_jp, servant?.name_en,
-        servant?.nameTW, servant?.name_other].join(" ").toLowerCase();
-      return { servantId, cost, servant, name, label, keywords };
+      return { servantId, cost, servant, name, label };
     });
   }, [exclusions, servants]);
-  const matches = entries.filter(entry => entry.keywords.includes(query.trim().toLowerCase()));
-  const visible = matches.slice(
+  const visible = entries.slice(
     Math.max(0, Math.floor(scrollTop / rowHeight) - 2), Math.ceil((scrollTop + height) / rowHeight) + 2,
   );
   const faces = useServantFaceImages(visible.map(item => item.servant));
@@ -69,25 +64,17 @@ function ExclusionList({ servants, exclusions, error, saving, computing, onRemov
     setFailure("");
     try {
       await onRemove(id);
-      search.current?.focus({ preventScroll: true });
+      requestAnimationFrame(() => done.current?.focus({ preventScroll: true }));
     } catch (e) {
       setFailure(String(e));
     }
   }
 
   return <>
-    <TextField.Root type="search" aria-label="搜索从者" placeholder="搜索已排除的从者名称或职阶"
-      ref={search} value={query} onChange={event => {
-        setQuery(event.target.value);
-        if (scroll.current) scroll.current.scrollTop = 0;
-        setScrollTop(0);
-      }}>
-      <TextField.Slot><MagnifyingGlassIcon /></TextField.Slot>
-    </TextField.Root>
-    <div className="bond-candidates" ref={scroll} onScroll={event => setScrollTop(event.currentTarget.scrollTop)}>
+    <div className="bond-candidates" onScroll={event => setScrollTop(event.currentTarget.scrollTop)}>
       <div className="bond-candidate" aria-hidden="true" ref={measure} />
-      {matches.length > 0 && <Text as="p" size="1" color="gray" weight="medium" my="2">已排除 · {matches.length}</Text>}
-      {matches.map(({ servantId, cost, servant, name, label }) => {
+      {entries.length > 0 && <Text as="p" size="1" color="gray" weight="medium" my="2">已排除 · {entries.length}</Text>}
+      {entries.map(({ servantId, cost, servant, name, label }) => {
         const face = servant && faces[servant.variantKey];
         return <div key={servantId} className="bond-candidate">
           <div className="bond-thumb">
@@ -98,23 +85,21 @@ function ExclusionList({ servants, exclusions, error, saving, computing, onRemov
             <Text size="1" color="gray">{label} · Cost {cost ?? "待定"}</Text>
           </div>
           <Button size="1" variant="soft" color="gray" aria-label={`从排除名单移除${name}`}
-            disabled={saving || computing} onClick={() => void remove(servantId)}>
+            disabled={saving} onClick={() => void remove(servantId)}>
             移除
           </Button>
         </div>;
       })}
-      {!matches.length && !error && !computing && <Text as="p" size="2" color="gray" mt="3">
-        {entries.length ? "没有匹配的从者" : "暂无已排除的从者"}
-      </Text>}
+      {!entries.length && !error && !loading && <Text as="p" size="2" color="gray" mt="3">暂无已排除的从者</Text>}
     </div>
     {failure && <Text as="p" role="alert" size="2" color="red">{failure}</Text>}
     {error && <Flex align="center" gap="2" wrap="wrap" mt="2">
       <Text role="alert" size="2" color="amber">{error}{exclusions && " 这里显示上次读取的名单。"}</Text>
-      <Button size="1" variant="soft" disabled={saving || computing} onClick={onRetry}>重新计算</Button>
+      <Button size="1" variant="soft" disabled={saving || loading} onClick={onRetry}>重新读取</Button>
     </Flex>}
     <Dialog.Actions mt="3">
-      <Text role="status" mr="auto" color="gray" size="1">{saving ? "保存中…" : computing ? "重新计算中…" : "修改后自动保存"}</Text>
-      <Dialog.Close><Button disabled={saving}>完成</Button></Dialog.Close>
+      <Text role="status" mr="auto" color="gray" size="1">{saving ? "保存中…" : loading ? "正在读取名单…" : "修改后自动保存"}</Text>
+      <Dialog.Close><Button ref={done} disabled={saving}>完成</Button></Dialog.Close>
     </Dialog.Actions>
   </>;
 }

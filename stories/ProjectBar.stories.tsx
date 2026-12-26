@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
-import { previewGrandAutofill, previewJpAutofill } from "../.storybook/tauri";
+import { previewAutofillNoCapture, previewGrandAutofill, previewJpAutofill } from "../.storybook/tauri";
 import { ProjectBarPreview } from "./ProjectBarPreview";
 
 const meta = {
@@ -102,6 +102,19 @@ export const AutofillJp: Story = {
     await body.findByRole("button", { name: "更改 Cost" });
     await expect(body.getByText("諸葛孔明〔エルメロイⅡ世〕")).toBeVisible();
     await expect(body.getByText("上限待定")).toBeVisible();
+  },
+};
+export const AutofillNoCapture: Story = {
+  name: "自动补全 · 无抓包管理排除名单", args: Autofill.args, beforeEach: previewAutofillNoCapture,
+  play: async context => {
+    await openProjectDialog("自动补全")!(context);
+    const body = within(context.canvasElement.ownerDocument.body);
+    await body.findByRole("button", { name: "前往数据抓包" });
+    await expect(body.queryByRole("table", { name: "补全预览" })).not.toBeInTheDocument();
+    await userEvent.click(await body.findByRole("button", { name: "排除名单 2" }));
+    const list = within(await body.findByRole("dialog", { name: "排除名单" }));
+    await expect(list.getAllByRole("button", { name: /^从排除名单移除/ })).toHaveLength(2);
+    await expect(list.queryByRole("searchbox")).not.toBeInTheDocument();
   },
 };
 

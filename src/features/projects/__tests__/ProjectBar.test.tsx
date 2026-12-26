@@ -568,11 +568,12 @@ describe("ProjectBar", () => {
       bonuses: i === 0 ? [{ kind: "equipment", slot: 0, rate: 1000 }, { kind: "rewardEquipment", slot: 0, id: 910, rate: 500 }, { kind: "borrowed", ids: [2052], rate: 2000, traitLabels: ["秩序", "善"] }, { kind: "frontline", rate: 2000 }, { kind: "startingSupport", rate: 400 }] : [],
     }));
     const preview = { previewId: "new", before: 0, after: 1674000, beforeCost: 0, afterCost: 12, cap: 112,
-      priorityCount: 0, priorityBefore: 0, priorityAfter: 0, exclusions: [],
+      priorityCount: 0, priorityBefore: 0, priorityAfter: 0,
       slots, blockers: [], warnings: ["库存提示样例"], tiers: [], rewardTiers: [], forms: [] };
     let finish!: (value: typeof preview) => void;
     const slow = new Promise<typeof preview>((resolve) => { finish = resolve; });
     vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      if (cmd === "list_team_autofill_exclusions") return [];
       if (cmd === "list_team_autofill_sources") return ["latest","older"].map((id, i) => ({ id, server: "CN", capturedAt: 1700000000000 - i * 86400000 }));
       if (cmd === "preview_team_autofill") {
         const { captureId, confirmations } = args as { captureId: string; confirmations: { forms: Record<string, string> } };

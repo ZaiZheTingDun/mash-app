@@ -730,24 +730,46 @@ for (const view of [desktop, compact, narrow]) {
     await expect(exclude).toBeVisible();
     await roster.click();
     const list = page.getByRole("dialog", { name: "排除名单" });
-    const search = list.getByRole("searchbox", { name: "搜索从者" });
     const remove = list.getByRole("button", { name: "从排除名单移除奥伯龙" });
+    const done = list.getByRole("button", { name: "完成" });
     await expect(remove).toBeVisible();
-    await expect(list.getByText(/可排除|阿拉什|诸葛孔明/)).toHaveCount(0);
+    await expect(list.locator("input")).toHaveCount(0);
+    await expect(list.getByText(/搜索|没有匹配|可排除|阿拉什|诸葛孔明/)).toHaveCount(0);
     await expect(list.getByRole("button", { name: /^排除/ })).toHaveCount(0);
-    await search.fill("术阶");
-    await expect(remove).toBeHidden();
-    await expect(list.getByText("没有匹配的从者")).toBeVisible();
-    await search.fill("奥伯龙");
     await remove.click();
     await expect(list.getByText("暂无已排除的从者")).toBeVisible();
-    await expect(list.getByRole("button", { name: "完成" })).toBeInViewport({ ratio: 1 });
+    await expect(done).toBeFocused();
+    await expect(done).toBeInViewport({ ratio: 1 });
     await page.keyboard.press("Escape");
     await expect(roster).toBeFocused();
     await expect(roster).toHaveAccessibleName("排除名单 0");
     await expect(apply).toBeInViewport({ ratio: 1 });
     await apply.click();
     await expect(table).toBeHidden();
+  });
+}
+
+for (const view of [desktop, narrow]) {
+  test(`autofill exclusions without captures at ${view.width}`, async ({ page }) => {
+    await renderStory(page, "project-bar--autofill-no-capture", view);
+    const list = page.getByRole("dialog", { name: "排除名单" });
+    const remove = list.getByRole("button", { name: "从排除名单移除阿拉什" });
+    const remaining = list.getByRole("button", { name: "从排除名单移除奥伯龙" });
+    await expect(list.getByText(/Cost 3$/)).toBeVisible();
+    await expect(list.getByText(/Cost 16$/)).toBeVisible();
+    await expect(remove).toBeInViewport({ ratio: 1 });
+    await remove.click();
+    await expect(remove).toHaveCount(0);
+    await expect(remaining).toBeEnabled();
+    await expect(list.locator("button:focus")).toHaveAccessibleName(/^(从排除名单移除奥伯龙|完成)$/);
+    await list.getByRole("button", { name: "完成" }).click();
+    const roster = page.getByRole("button", { name: "排除名单 1" });
+    await expect(roster).toBeFocused();
+    await expect(page.getByRole("button", { name: "前往数据抓包" })).toBeEnabled();
+    await expect(page.getByRole("combobox", { name: "游戏数据" })).toHaveCount(0);
+    await roster.click();
+    await expect(remaining).toBeVisible();
+    await expect(remove).toHaveCount(0);
   });
 }
 
@@ -765,6 +787,9 @@ test("autofill JP long names and Mash at 150%", async ({ page }) => {
   await expect(edit).toHaveAttribute("data-accent-color", "amber");
   await expect(page.getByText("圣骑士 · 16 Cost")).toBeVisible();
   await expect(page.getByRole("button", { name: "应用补全" })).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "排除マシュ・キリエライト" }).click();
+  await page.getByRole("button", { name: "排除名单 2" }).click();
+  await expect(page.getByRole("dialog", { name: "排除名单" }).getByText(/Cost 0$/)).toBeVisible();
 });
 
 test("large text keeps team settings and autofill actions reachable", async ({ page }) => {

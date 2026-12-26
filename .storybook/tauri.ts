@@ -81,6 +81,11 @@ export function previewGrandAutofill() {
 export function previewJpAutofill() {
   autofill = createAutofillMock("JP");
 }
+export function previewAutofillNoCapture() {
+  autofill = createAutofillMock();
+  autofill.sources.length = 0;
+  autofill.excluded.add(16);
+}
 const defaultEmulator: EmulatorOptions = {
   supported: true, mode: "other", selectedPath: null,
   installations: ["D:\\Games\\MuMuPlayer"], scanError: null, otherOverrideReady: false,
@@ -127,11 +132,15 @@ export async function invoke(command: string, args?: PreviewArgs) {
       return autofill.sources;
     case "preview_team_autofill":
       return autofill.preview(args ?? {});
+    case "list_team_autofill_exclusions":
     case "set_team_autofill_excluded":
-      if (args?.servantId == null) throw new Error("请指定从者");
-      if (args.excluded) autofill.excluded.add(args.servantId);
-      else autofill.excluded.delete(args.servantId);
-      return;
+      if (args?.server !== autofill.server) throw new Error("预览依据已变化，请重新计算");
+      if (command === "set_team_autofill_excluded") {
+        if (args.servantId == null) throw new Error("请指定从者");
+        if (args.excluded) autofill.excluded.add(args.servantId);
+        else autofill.excluded.delete(args.servantId);
+      }
+      return autofill.listExclusions();
     case "set_team_autofill_bond_rank": {
       const key = args?.captureId + ":" + args?.servantId;
       if (args?.rank == null) autofill.edits.delete(key);

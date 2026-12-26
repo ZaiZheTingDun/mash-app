@@ -60,7 +60,7 @@ impl Preferences {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ExcludedServant {
+pub(crate) struct ExcludedServant {
     servant_id: u32,
     cost: Option<u32>,
 }
@@ -97,7 +97,6 @@ pub(crate) struct Preview {
     priority_count: usize,
     priority_before: u64,
     priority_after: u64,
-    exclusions: Vec<ExcludedServant>,
     slots: Vec<PreviewSlot>,
     warnings: Vec<String>,
     blockers: Vec<String>,
@@ -373,11 +372,6 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
         priority_count: prepared.input.priority.len(),
         priority_before: slots.iter().filter(|s| s.priority).map(|s| s.before).sum(),
         priority_after: slots.iter().filter(|s| s.priority).map(|s| s.after).sum(),
-        exclusions: prepared
-            .exclusions
-            .into_iter()
-            .map(|(servant_id, cost)| ExcludedServant { servant_id, cost })
-            .collect(),
         slots,
         warnings: warnings.into_iter().collect(),
         blockers: blockers.into_iter().collect(),
@@ -436,11 +430,11 @@ fn formation(p: &Project) -> serde_json::Value {
 }
 const STALE: &str = "预览依据已变化，请重新计算";
 
-fn save_preference(
+fn with_preferences<T>(
     app: &crate::ProfileApp,
     server: Server,
-    save: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
+    action: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
     let store = app.state::<ProjectStoreLock>();
     let _guard = store.lock()?;
     let current = app.state::<Mutex<Server>>();
@@ -448,7 +442,38 @@ fn save_preference(
     if *active != server {
         return Err(STALE.into());
     }
-    save()
+    action()
+}
+
+async fn team_autofill_exclusions(
+    app: crate::ProfileApp,
+    server: Server,
+    change: Option<(u32, bool)>,
+) -> Result<Vec<ExcludedServant>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = profile_data_dir(&app);
+        let ids = with_preferences(&app, server, || match change {
+            Some((id, excluded)) => exclusions::set(&root, server, id, excluded),
+            None => exclusions::read(&root, server),
+        })?;
+        // Catalog data only enriches the confirmed list. Missing assets must
+        // never hide a saved entry or turn a successful edit into a failure.
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let catalog = planner_catalog().ok();
+        Ok(exclusions::present(ids, server, catalog.as_deref()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn list_team_autofill_exclusions(
+    app: crate::ProfileApp,
+    server: Server,
+) -> Result<Vec<ExcludedServant>, String> {
+    team_autofill_exclusions(app, server, None).await
 }
 
 #[tauri::command]
@@ -457,14 +482,8 @@ pub(crate) async fn set_team_autofill_excluded(
     server: Server,
     servant_id: u32,
     excluded: bool,
-) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        save_preference(&app, server, || {
-            exclusions::set(&profile_data_dir(&app), server, servant_id, excluded)
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+) -> Result<Vec<ExcludedServant>, String> {
+    team_autofill_exclusions(app, server, Some((servant_id, excluded))).await
 }
 
 #[tauri::command]
@@ -492,7 +511,7 @@ pub(crate) async fn set_team_autofill_bond_rank(
         } else {
             None
         };
-        save_preference(&app, server, || {
+        with_preferences(&app, server, || {
             history.set_bond_override(&capture_id, server, servant_id, correction)
         })
     })

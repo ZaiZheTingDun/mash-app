@@ -1,5 +1,6 @@
 //! Callers hold the profile's project lock across reads, edits and application.
 use super::*;
+use crate::commands::catalog::autofill::PlannerCatalog;
 
 const LABEL: &str = "补全排除名单";
 
@@ -19,7 +20,7 @@ pub(super) fn set(
     server: Server,
     servant_id: u32,
     excluded: bool,
-) -> Result<(), String> {
+) -> Result<BTreeSet<u32>, String> {
     update(root, server, servant_id, excluded, |lists| {
         write_json_atomic(&path(root), lists, LABEL)
     })
@@ -31,7 +32,7 @@ fn update(
     servant_id: u32,
     excluded: bool,
     save: impl FnOnce(&Lists) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<BTreeSet<u32>, String> {
     let mut lists: Lists = read_json_or_default(&path(root), LABEL)?;
     let list = lists.entry(server).or_default();
     let changed = if excluded {
@@ -42,7 +43,37 @@ fn update(
     if changed {
         save(&lists)?;
     }
-    Ok(())
+    Ok(lists.remove(&server).unwrap_or_default())
+}
+
+pub(super) fn present(
+    ids: BTreeSet<u32>,
+    server: Server,
+    catalog: Option<&PlannerCatalog>,
+) -> Vec<ExcludedServant> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    // Keep Mash's default form in the list, independent of temporary
+    // Paladin choices made in a particular preview.
+    let mut entries: BTreeMap<_, _> = ids.into_iter().map(|id| (id, None)).collect();
+    if let Some(catalog) = catalog {
+        for servant in catalog.servants.values() {
+            if let Some(cost) = entries.get_mut(&servant.collection_no) {
+                let forms: &[u32] = if servant.collection_no == 1 {
+                    &[1]
+                } else {
+                    &[]
+                };
+                *cost = servant.facts(server, forms, now).cost;
+            }
+        }
+    }
+    entries
+        .into_iter()
+        .map(|(servant_id, cost)| ExcludedServant { servant_id, cost })
+        .collect()
 }
 
 #[cfg(test)]

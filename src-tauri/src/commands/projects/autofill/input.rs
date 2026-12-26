@@ -23,7 +23,6 @@ pub(super) struct Materials<'a> {
 pub(super) struct Prepared {
     pub input: SolveInput,
     pub bonds: BTreeMap<u32, PreviewBond>,
-    pub exclusions: BTreeMap<u32, Option<u32>>,
     pub borrowed_ce_ids: Vec<Vec<u32>>,
     pub warnings: BTreeSet<String>,
     pub blockers: BTreeSet<String>,
@@ -211,8 +210,6 @@ impl Materials<'_> {
             },
             borrowed_ce_ids: Vec::new(),
             bonds: BTreeMap::new(),
-            // Even a servant missing from this capture must remain removable.
-            exclusions: prefs.excluded.iter().map(|&id| (id, None)).collect(),
             cap,
             grand_complete: self.inventory.grand_complete,
             cost_known: true,
@@ -237,10 +234,7 @@ impl Materials<'_> {
                     continue;
                 };
                 entry.insert(s);
-                if let Some(cost) = out.exclusions.get_mut(&id) {
-                    *cost = s
-                        .facts(self.server, if id == 1 { &[1] } else { &[] }, self.now)
-                        .cost;
+                if prefs.excluded.contains(&id) {
                     continue;
                 }
                 if project

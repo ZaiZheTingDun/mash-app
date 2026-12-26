@@ -54,7 +54,6 @@ export interface AutofillPreview {
   priorityCount: number;
   priorityBefore: number;
   priorityAfter: number;
-  exclusions: AutofillExclusion[];
   slots: AutofillSlot[];
   warnings: string[];
   blockers: string[];

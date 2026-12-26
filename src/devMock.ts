@@ -707,6 +707,7 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
     case "stop_packet_capture":
     case "start_packet_capture":
       throw new Error("请在 Mash 桌面端连接设备后执行此操作");
+    case "list_team_autofill_exclusions":
     case "list_team_autofill_sources":
       return [] as T;
     case "get_packet_capture_workspace":

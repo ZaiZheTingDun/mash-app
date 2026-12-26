@@ -164,7 +164,6 @@
 .bond-rank input { text-align: center; font-variant-numeric: tabular-nums; appearance: textfield; }
 .bond-rank input::-webkit-inner-spin-button { appearance: none; }
 .rt-DialogContent.bond-exclusions { display: flex; flex-direction: column; max-height: calc(100dvh - 40px); }
-.bond-exclusions .rt-TextFieldRoot { flex: none; }
 .bond-candidates { overflow-y: auto; max-height: min(390px, 46dvh); position: relative; scrollbar-gutter: stable; }
 .bond-candidate {
   --bond-thumb-size: 34px;
