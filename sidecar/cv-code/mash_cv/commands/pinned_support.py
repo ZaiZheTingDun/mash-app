@@ -107,7 +107,7 @@ def _rows(session: CvSession, cmd: dict, *, capture: bool) -> dict:
                     "avatarPng": _encode(row.avatar),
                     "classPng": _encode(row.class_icon),
                     "reference": {key: _encode(value) for key, value in vars(row.images).items()}
-                    if row.images.complete() else None,
+                    if row.can_capture_reference() else None,
                 })
         else:
             reference = cmd.get("reference")

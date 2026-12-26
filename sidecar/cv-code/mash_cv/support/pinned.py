@@ -38,6 +38,11 @@ class SupportCandidate:
     class_icon: np.ndarray | None
     images: SupportImages
 
+    def can_capture_reference(self) -> bool:
+        # A clipped Grand badge can shift all three text crops. Require the
+        # full row top only when saving a reference for later comparisons.
+        return self.anchor["y"] >= (LIST_TOP - ROW_TOP) / 1080 and self.images.complete()
+
 
 def support_scrollbar(store: TemplateStore, image: np.ndarray, probe) -> dict:
     """Keep the two tips independent: one visible tip is not a short list."""

@@ -64,6 +64,23 @@ def test_capture_and_independent_process_match_original_pixels():
     assert changed["server"] == "TW" and no_reference["rows"] == [] and no_reference["error"]
 
 
+def test_capture_keeps_preview_when_header_obscures_grand_badge(tmp_path):
+    image = cv2.imread(str(SCREENSHOTS / "support/cn_grand_bond.png"))
+    image = cv2.resize(image, (1920, 1080), interpolation=cv2.INTER_AREA)
+    # Scroll Beni-Enma's button from y=769 to y=262. Her name is still
+    # visible, but the header hides part of the Grand layout marker.
+    image[260:556] = image[767:1063]
+    image[556:1063] = 0
+    path = tmp_path / "cn_grand_clipped.png"
+    path.write_bytes(cv2.imencode(".png", image)[1].tobytes())
+    *_, capture = exchange(*CONFIG, {"cmd": "capture_support_candidates", "imagePath": str(path)})
+    row, = capture["rows"]
+    assert row["anchor"]["y"] == 262 / 1080
+    assert row["reference"] is None
+    preview = cv2.imdecode(np.frombuffer(base64.b64decode(row["previewPng"]), np.uint8), cv2.IMREAD_COLOR)
+    assert np.array_equal(preview, image[260:506, 67:1813])
+
+
 def test_errors_and_dialog_cannot_return_a_target_or_expose_images():
     cmd = {"cmd": "match_pinned_support", "imagePath": SECOND, "id": 1}
     invalid = {"master": "invalid-pixel-data"}
@@ -121,6 +138,26 @@ def live(cv_session, monkeypatch):
         "afterStreamId": capture["streamId"],
         "afterFrameId": capture["frameId"],
     }
+
+
+def test_top_edge_only_limits_manual_capture(live):
+    session, stream, _ = live
+    image = cv2.imread(FIRST)
+    reference = capture_support_candidates(session, {})["rows"][0]["reference"]
+    for y in (285, 286):
+        # Move the first ordinary row up from y=301. All four matching
+        # regions are visible on both sides of the manual capture boundary.
+        delta = 301 - y
+        moved = image.copy()
+        moved[260:1063 - delta] = image[260 + delta:1063]
+        stream._publish_frame(moved)
+        first, second, _ = capture_support_candidates(session, {})["rows"]
+        assert first["anchor"]["y"] == y / 1080
+        assert (first["reference"] is not None) == (y == 286)
+        assert second["reference"] is not None
+        match = match_pinned_support(session, {"reference": reference})["rows"][0]
+        assert match["anchor"] == first["anchor"]
+        assert all(match[f"{kind}Score"] >= .9 for kind in ("master", "portrait", "name", "np"))
 
 
 def test_new_frame_required_and_no_result_after_disconnect_or_replacement(live, monkeypatch):
