@@ -13,7 +13,7 @@ use std::sync::{Arc, MutexGuard};
 pub(crate) struct ProjectStoreLock {
     mutex: Mutex<()>,
     work: Arc<ProfileWork>,
-    autofill: Mutex<HashMap<String, autofill::Pending>>,
+    autofill: Mutex<HashMap<String, autofill::Request>>,
 }
 
 pub(crate) struct ProjectStoreGuard<'a> {

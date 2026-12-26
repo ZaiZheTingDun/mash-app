@@ -451,6 +451,110 @@ test("resizing a picker keeps its active grid result visible", async ({ page }) 
   await expect(picker).toBeHidden();
 });
 
+for (const view of [desktop, compact, narrow]) {
+  test(`autofill priority, editing and exclusions at ${view.width}`, async ({ page }) => {
+    await renderStory(page, "project-bar--autofill-priority", view);
+    const table = page.getByRole("table", { name: "补全预览" });
+    const header = page.locator(".bond-header");
+    const roster = header.getByRole("button", { name: /排除名单/ });
+    const source = header.locator(".bond-field");
+    const [listBox, sourceBox] = await Promise.all([roster.boundingBox(), source.boundingBox()]);
+    expect(listBox!.x + listBox!.width).toBeLessThanOrEqual(sourceBox!.x);
+    expect(Math.abs(listBox!.y - sourceBox!.y)).toBeLessThanOrEqual(2);
+    async function expectAlignedActions() {
+      await expectTextFits(table.locator(".bond-member-actions button"), false);
+      await expectTextFits(table.locator(".bond-member-actions > button:first-child, .bond-rank-value"));
+      const positions = await table.locator(".bond-member-actions").evaluateAll(rows => rows.map(row => {
+        const action = row.querySelector(":scope > button:first-child")!.getBoundingClientRect();
+        const rank = row.querySelector(".bond-rank-value")!.getClientRects()[0];
+        const pencil = row.querySelector(":scope > button + button svg")!.getBoundingClientRect();
+        const offsetY = (pencil.top + pencil.bottom - rank.top - rank.bottom) / 2;
+        return { action: action.left, rank: rank.left, pencil: pencil.left, offsetY };
+      }));
+      expect(positions).toHaveLength(5);
+      for (const column of ["action", "rank", "pencil"] as const) {
+        const left = positions.map(row => row[column]);
+        expect(Math.max(...left) - Math.min(...left)).toBeLessThanOrEqual(1);
+      }
+      for (const row of positions) expect(Math.abs(row.offsetY)).toBeLessThanOrEqual(2);
+      if (view.width >= compact.width) expect(positions[0].rank - positions[0].action).toBeGreaterThan(40);
+    }
+    const apply = page.getByRole("button", { name: "应用补全" });
+    await expect(table.getByRole("columnheader")).toHaveText(["从者", "普通礼装", "报酬提升礼装", "牵绊加成"]);
+    await expect(table.locator(".bond-member .bond-art")).toHaveCount(6);
+    await expect(table.locator("tr[data-priority]")).toHaveCount(2);
+    await expect(table.getByRole("row").nth(1)).toContainText("迦勒底晚餐时光");
+    await expect(page.getByText("3.224 → 3.968")).toBeVisible();
+    expect(await page.locator(".bond-body").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expectAlignedActions();
+    await expect(apply).toBeInViewport({ ratio: 1 });
+    await page.getByRole("button", { name: /梅林的牵绊加成/ }).click();
+    await expect(page.getByText("阿拉什 · 梦火的引导")).toBeVisible();
+    await page.getByRole("button", { name: "关闭", exact: true }).click();
+
+    const edit = page.getByRole("button", { name: /修改梅林的牵绊等级/ });
+    await edit.click();
+    const editor = page.getByRole("dialog", { name: "修改牵绊等级" });
+    const rank = editor.getByRole("spinbutton", { name: "当前牵绊等级" });
+    await expect(rank).toBeFocused();
+    await editor.getByRole("button", { name: "增加一级" }).click();
+    await expect(rank).toHaveValue("11");
+    await editor.getByRole("button", { name: "保存并重算" }).click();
+    await expect(edit).toHaveText("牵绊 11/11");
+    await expect(edit).toHaveAttribute("data-accent-color", "amber");
+    await expect(table.getByRole("row").nth(2)).toContainText("已满");
+    await expectAlignedActions();
+    await edit.click();
+    await expect(editor.getByRole("button", { name: "恢复抓包值" })).toBeInViewport({ ratio: 1 });
+    await editor.getByRole("button", { name: "恢复抓包值" }).click();
+    await expect(edit).toHaveText("牵绊 10/11");
+    await expect(edit).toHaveAttribute("data-accent-color", "gray");
+
+    const exclude = page.getByRole("button", { name: "排除阿拉什" });
+    await exclude.click();
+    await expect(exclude).toBeHidden();
+    await expect(roster).toHaveAccessibleName("排除名单 2");
+    await page.getByRole("button", { name: "撤销" }).click();
+    await expect(exclude).toBeVisible();
+    await roster.click();
+    const list = page.getByRole("dialog", { name: "排除名单" });
+    const search = list.getByRole("searchbox", { name: "搜索从者" });
+    const remove = list.getByRole("button", { name: "从排除名单移除奥伯龙" });
+    await expect(remove).toBeVisible();
+    await expect(list.getByText(/可排除|阿拉什|诸葛孔明/)).toHaveCount(0);
+    await expect(list.getByRole("button", { name: /^排除/ })).toHaveCount(0);
+    await search.fill("术阶");
+    await expect(remove).toBeHidden();
+    await expect(list.getByText("没有匹配的从者")).toBeVisible();
+    await search.fill("奥伯龙");
+    await remove.click();
+    await expect(list.getByText("暂无已排除的从者")).toBeVisible();
+    await expect(list.getByRole("button", { name: "完成" })).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(roster).toBeFocused();
+    await expect(roster).toHaveAccessibleName("排除名单 0");
+    await expect(apply).toBeInViewport({ ratio: 1 });
+    await apply.click();
+    await expect(table).toBeHidden();
+  });
+}
+
+test("autofill JP long names and Mash at 150%", async ({ page }) => {
+  await renderStory(page, "project-bar--autofill-jp", narrow);
+  const cost = page.getByRole("button", { name: "更改 Cost" });
+  await cost.click();
+  await page.getByRole("button", { name: "更改并重新计算" }).click();
+  await expect(page.getByText("圣骑士 · 16 Cost")).toBeVisible();
+  const edit = page.getByRole("button", { name: /修改諸葛孔明/ });
+  await edit.click();
+  await page.getByRole("button", { name: "增加一级" }).click();
+  await page.getByRole("button", { name: "保存并重算" }).click();
+  await expect(edit).toHaveText("牵绊 15/15");
+  await expect(edit).toHaveAttribute("data-accent-color", "amber");
+  await expect(page.getByText("圣骑士 · 16 Cost")).toBeVisible();
+  await expect(page.getByRole("button", { name: "应用补全" })).toBeInViewport({ ratio: 1 });
+});
+
 test("large text keeps team settings and autofill actions reachable", async ({ page }) => {
   await renderStory(page, "project-bar--settings", narrow);
   const close = page.getByRole("button", { name: "关闭队伍设置" });

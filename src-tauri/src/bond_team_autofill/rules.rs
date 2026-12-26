@@ -1,22 +1,26 @@
 use std::cmp::Ordering;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) enum BondState {
     Earning,
     Capped,
     Unknown,
 }
 
-pub(crate) fn bond_state(mash: bool, rank: Option<u64>, exceed: Option<u64>) -> BondState {
-    let (Some(rank), Some(exceed)) = (rank, exceed) else {
-        return BondState::Unknown;
-    };
-    if mash && rank < 10 {
+pub(crate) fn bond_cap(mash: bool, rank: Option<u64>, exceed: Option<u64>) -> Option<u64> {
+    if mash && rank? < 10 {
         // Story gates can cap Mash partway through the displayed rank.
-        return BondState::Unknown;
+        return None;
     }
     let base: u64 = if mash { 5 } else { 10 };
-    let cap = base.saturating_add(exceed);
+    Some(base.saturating_add(exceed?))
+}
+
+pub(crate) fn bond_state(mash: bool, rank: Option<u64>, exceed: Option<u64>) -> BondState {
+    let (Some(rank), Some(cap)) = (rank, bond_cap(mash, rank, exceed)) else {
+        return BondState::Unknown;
+    };
     match rank.cmp(&cap) {
         Ordering::Less => BondState::Earning,
         Ordering::Equal => BondState::Capped,
@@ -167,6 +171,7 @@ pub(crate) fn breakdown(seats: &[Seat], support: usize, borrowed: &[Effect]) -> 
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Merit {
+    pub priority: u64,
     pub score: u64,
     pub count: usize,
     pub cost: std::cmp::Reverse<u32>,
@@ -175,6 +180,17 @@ pub(crate) struct Merit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn known_cap_does_not_depend_on_a_matching_rank() {
+        assert_eq!(bond_cap(false, None, Some(1)), Some(11));
+        assert_eq!(bond_cap(false, Some(11), Some(0)), Some(10));
+        assert_eq!(bond_state(false, Some(11), Some(0)), BondState::Unknown);
+        assert_eq!(bond_cap(false, Some(8), None), None);
+        assert_eq!(bond_cap(true, None, Some(5)), None);
+        assert_eq!(bond_cap(true, Some(9), Some(5)), None);
+        assert_eq!(bond_cap(true, Some(10), Some(5)), Some(10));
+    }
+
     #[test]
     fn caps_and_guidance_are_independent() {
         assert_eq!(bond_state(false, Some(10), Some(0)), BondState::Capped);

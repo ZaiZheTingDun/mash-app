@@ -123,6 +123,7 @@ pub(super) fn search(input: &SolveInput) -> SolveResult {
         gear: input.slots.iter().map(|s| s.equipment.as_ref()).collect(),
         rewards: input.slots.iter().map(|s| s.reward.as_ref()).collect(),
         best: Merit {
+            priority: 0,
             score: 0,
             count: 0,
             cost: Reverse(before_cost),
@@ -147,6 +148,7 @@ pub(super) fn search(input: &SolveInput) -> SolveResult {
             ..Default::default()
         })
         .collect();
+    search.best.priority = search.priority_score(&before);
     search.best.score = before.iter().sum();
     if before_cost <= input.cap {
         search.equipment_sets(
@@ -161,6 +163,21 @@ pub(super) fn search(input: &SolveInput) -> SolveResult {
 }
 
 impl<'a> Search<'a> {
+    fn is_priority(&self, i: usize) -> bool {
+        i != self.input.support
+            && self.input.slots[i].member.is_some()
+            && self.input.priority.contains(&i)
+    }
+
+    fn priority_score(&self, scores: &[u64]) -> u64 {
+        scores
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.is_priority(*i))
+            .map(|(_, score)| score)
+            .sum()
+    }
+
     fn scores(&self) -> Vec<u64> {
         let seats: Vec<_> = self
             .seats
@@ -394,7 +411,7 @@ impl<'a> Search<'a> {
         bound: &Ceiling,
     ) {
         self.result.visited += 1;
-        if self.upper(slot, bound) < self.best.score {
+        if self.upper(slot, bound) < (self.best.priority, self.best.score) {
             self.result.pruned += 1;
             return;
         }
@@ -439,7 +456,9 @@ impl<'a> Search<'a> {
         }
     }
 
-    fn upper(&self, next: usize, b: &Ceiling) -> u64 {
+    fn upper(&self, next: usize, b: &Ceiling) -> (u64, u64) {
+        let mut priority_score = 0;
+        let mut priority_weights = 0;
         let mut score = 0;
         let mut weights = 0;
         let mut open = 0;
@@ -453,8 +472,13 @@ impl<'a> Search<'a> {
             if let Some(m) = seat {
                 guides += u64::from(m.guidance);
                 if m.earning == BondState::Earning {
+                    let value = b.rates[&m.id] * weight;
                     weights += weight;
-                    score += b.rates[&m.id] * weight;
+                    score += value;
+                    if self.is_priority(i) {
+                        priority_weights += weight;
+                        priority_score += value;
+                    }
                 }
             } else if i >= next {
                 open += 1;
@@ -467,16 +491,22 @@ impl<'a> Search<'a> {
         (0..=open.min(b.other_guides))
             .map(|k| {
                 let loss = k as u64 * base + k.saturating_sub(back) as u64 * 20;
-                let guidance = guides + (open - k).min(b.earning_guides) as u64 + k as u64;
-                score - loss * b.max_rate + (weights - loss) * 2500 * guidance
+                let guidance = (guides + (open - k).min(b.earning_guides) as u64 + k as u64) * 2500;
+                // Only open seats can be sacrificed for guides. All priority
+                // recipients are fixed, so they keep their full position weights.
+                (
+                    priority_score + priority_weights * guidance,
+                    score - loss * b.max_rate + (weights - loss) * guidance,
+                )
             })
             .max()
-            .unwrap_or(score)
+            .unwrap_or((priority_score, score))
     }
 
     fn consider(&mut self, cost: u32) {
         let scores = self.scores();
         let merit = Merit {
+            priority: self.priority_score(&scores),
             score: scores.iter().sum(),
             count: self.seats.iter().flatten().count(),
             cost: Reverse(cost),

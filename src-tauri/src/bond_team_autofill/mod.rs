@@ -24,6 +24,8 @@ pub(crate) struct Slot {
 pub(crate) struct SolveInput {
     pub slots: Vec<Slot>,
     pub support: usize,
+    /// Indices of existing owned members whose combined earnings take priority.
+    pub priority: std::collections::BTreeSet<usize>,
     pub borrowed: Vec<Effect>,
     pub members: Vec<Member>,
     pub copies: Vec<Copy>,

@@ -2,6 +2,7 @@ import { generalConnection, nativeConnection } from "../src/test/deviceConnectio
 import type { Profile } from "../src/types/profile";
 import type { EmulatorMode, EmulatorOptions } from "../src/types/emulator";
 import { createServantPickerMock } from "../src/servantPickerDevMock";
+import { createAutofillMock, type AutofillArgs } from "./bondAutofill";
 import type { CraftEssence } from "../src/types/craftEssence";
 import { DEFAULT_RECOGNITION_SETTINGS } from "../src/features/settings/recognitionSettingsModel";
 import type { CommandCodeCatalog } from "../src/features/debug/debugTypes";
@@ -26,7 +27,7 @@ const pickerImages = import.meta.glob<string>("../src/assets/preview/pickers/*.w
   eager: true, import: "default",
 });
 const pickerImage = (key: string) => pickerImages["../src/assets/preview/pickers/" + key + ".webp"] ?? null;
-const pickerCatalog: CraftEssence[] = [
+export const pickerCatalog: CraftEssence[] = [
   {id: 910, name: "迦勒底午茶时光", rarity: 5, category: "manaExchange"},
   {id: 330, name: "迦勒底午餐时光", rarity: 5, category: "manaExchange"},
   {id: 988, name: "贝拉·丽莎", rarity: 5, category: "manaExchange"},
@@ -73,6 +74,10 @@ const switches = new Map([
 ]);
 let recognition = DEFAULT_RECOGNITION_SETTINGS;
 let servantPicker = createServantPickerMock();
+export let autofill = createAutofillMock();
+export function previewJpAutofill() {
+  autofill = createAutofillMock("JP");
+}
 const defaultEmulator: EmulatorOptions = {
   supported: true, mode: "other", selectedPath: null,
   installations: ["D:\\Games\\MuMuPlayer"], scanError: null, otherOverrideReady: false,
@@ -94,14 +99,14 @@ export function resetPreviewSettings() {
   emulator = defaultEmulator;
   recognition = DEFAULT_RECOGNITION_SETTINGS;
   servantPicker = createServantPickerMock();
+  autofill = createAutofillMock();
 }
 
-interface PreviewArgs {
+interface PreviewArgs extends AutofillArgs {
   backend?: string;
   value?: unknown;
   action?: unknown;
   supportSlot?: number;
-  servantId?: number;
   craftEssenceId?: number;
   grandBondOnly?: boolean;
   mode?: EmulatorMode;
@@ -116,17 +121,22 @@ export async function invoke(command: string, args?: PreviewArgs) {
   }
   switch (command) {
     case "list_team_autofill_sources":
-      return ["recent", "older"].map((id, i) => ({ id, server: "CN", capturedAt: 1700000000000 - i * 86400000 }));
+      return autofill.sources;
     case "preview_team_autofill":
-      return {
-        previewId: "preview", beforeCost: 28, afterCost: 40, cap: 112, before: 0, after: 1000000,
-        forms: [], tiers: [], rewardTiers: [], blockers: [], warnings: [],
-        slots: [2, 284, 215, 1, 150, 37].map((servantId, i) => ({
-          id: "slot-" + i, servantId, variant: servantId + ":1", support: i === 2, addedMember: i > 2,
-          ceId: i === 0 ? 330 : null, mlb: true, addedCe: false, note: null, bonuses: [],
-          before: 0, after: i === 0 ? 1000000 : 0,
-        })),
-      };
+      return autofill.preview(args ?? {});
+    case "set_team_autofill_excluded":
+      if (args?.servantId == null) throw new Error("请指定从者");
+      if (args.excluded) autofill.excluded.add(args.servantId);
+      else autofill.excluded.delete(args.servantId);
+      return;
+    case "set_team_autofill_bond_rank": {
+      const key = args?.captureId + ":" + args?.servantId;
+      if (args?.rank == null) autofill.edits.delete(key);
+      else autofill.edits.set(key, args.rank);
+      return;
+    }
+    case "apply_team_autofill":
+      return autofill.project;
     case "get_servant_portrait_path":
       return null;
     case "get_servant_face_path":

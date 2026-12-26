@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
+import { previewJpAutofill } from "../.storybook/tauri";
 import { ProjectBarPreview } from "./ProjectBarPreview";
 
 const meta = {
@@ -62,7 +63,39 @@ export const Manage: Story = {
 };
 
 export const Settings: Story = { name: "队伍设置", play: openProjectDialog("队伍设置") };
-export const Autofill: Story = { name: "自动补全", play: openProjectDialog("自动补全") };
+export const Autofill: Story = {
+  name: "自动补全", args: { autofillSample: true },
+  play: async context => {
+    await openProjectDialog("自动补全")!(context);
+    const body = within(context.canvasElement.ownerDocument.body);
+    await body.findByRole("table", { name: "补全预览" });
+    await expect(body.getAllByRole("row")).toHaveLength(7);
+    await expect(body.getByRole("button", { name: "梅林优先" })).toHaveAttribute("aria-pressed", "false");
+  },
+};
+export const AutofillPriority: Story = {
+  name: "自动补全 · 多人优先", args: Autofill.args,
+  play: async context => {
+    await Autofill.play!(context);
+    const body = within(context.canvasElement.ownerDocument.body);
+    for (const name of ["阿尔托莉雅·潘德拉贡优先", "梅林优先"]) {
+      await userEvent.click(await body.findByRole("button", { name, pressed: false }));
+      await body.findByRole("button", { name, pressed: true });
+    }
+    await expect(body.getByRole("button", { name: "排除阿拉什" })).toBeVisible();
+    await expect(body.getByText(/优先收益.*2 人/)).toBeVisible();
+  },
+};
+export const AutofillJp: Story = {
+  name: "自动补全 · 日服与剧情上限", args: Autofill.args, beforeEach: previewJpAutofill,
+  play: async context => {
+    await openProjectDialog("自动补全")!(context);
+    const body = within(context.canvasElement.ownerDocument.body);
+    await body.findByRole("button", { name: "更改 Cost" });
+    await expect(body.getByText("諸葛孔明〔エルメロイⅡ世〕")).toBeVisible();
+    await expect(body.getByText("上限待定")).toBeVisible();
+  },
+};
 
 export const Chaldea: Story = {
   name: "导入 Chaldea 编队", args: { sample: true },
