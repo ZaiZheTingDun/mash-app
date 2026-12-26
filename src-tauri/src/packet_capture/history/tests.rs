@@ -18,12 +18,19 @@ fn capture(id: &str, time: u64, raw: &str) -> ResponseState {
 fn history_revision_tracks_commits_across_import_live_capture_and_delete() {
     let temp = tempfile::tempdir().unwrap();
     let store = HistoryStore::new(temp.path().into());
-    let imported = ImportedBody::parse(br#"{"response":[{"nid":"login","resCode":"00"}]}"#.to_vec()).unwrap();
+    let imported =
+        ImportedBody::parse(br#"{"response":[{"nid":"login","resCode":"00"}]}"#.to_vec()).unwrap();
     let import_id = uuid::Uuid::new_v4();
     let live_id = uuid::Uuid::new_v4().to_string();
     let live = capture(&live_id, 2, "login");
     assert_eq!(store.sync(&Default::default()).unwrap().revision, 0);
-    assert_eq!(store.save_import(import_id, &imported, crate::Server::Cn, 1).unwrap().revision, 1);
+    assert_eq!(
+        store
+            .save_import(import_id, &imported, crate::Server::Cn, 1)
+            .unwrap()
+            .revision,
+        1
+    );
     assert_eq!(store.sync(&live).unwrap().revision, 2);
     assert_eq!(store.sync(&live).unwrap().revision, 2);
     assert_eq!(store.delete(Some(&live_id)).unwrap().revision, 3);
@@ -446,10 +453,21 @@ fn inventory_is_shared_by_concurrent_reads_and_follows_record_eviction_and_delet
     let reloaded = store.account_inventory(&id, Server::Jp).unwrap();
     assert!(!Arc::ptr_eq(&initial, &reloaded));
     assert_eq!(reloaded.cost_max, Some(113));
-    assert_eq!(store.with_autofill_record(&id, || Ok(42)).unwrap(), 42);
+    let expected = BTreeMap::new();
+    assert_eq!(
+        store
+            .with_autofill_record(&id, Server::Jp, &expected, || Ok(42))
+            .unwrap(),
+        42
+    );
     store.delete(Some(&id)).unwrap();
     let mut wrote = false;
-    assert!(store.with_autofill_record(&id, || { wrote = true; Ok(()) }).is_err());
+    assert!(store
+        .with_autofill_record(&id, Server::Jp, &expected, || {
+            wrote = true;
+            Ok(())
+        })
+        .is_err());
     assert!(!wrote);
     assert!(store.account_inventory(&id, Server::Jp).is_err());
 }
@@ -486,4 +504,171 @@ fn grand_status_is_local_to_each_profile_record_and_region() {
     let unknown = other.account_inventory(&id, Server::Jp).unwrap();
     assert!(known.grand_complete && known.grand_masters.is_empty());
     assert!(!unknown.grand_complete && unknown.grand_masters.is_empty());
+}
+
+fn bond_capture(id: &str, time: u64, server: crate::Server) -> ResponseState {
+    let (url, raw) = match server {
+        crate::Server::Cn => (
+            "https://le1-ios-fate.bilibiligame.net/rongame_beta/rgfate/60_1001/ac.php?_key=toplogin",
+            r#"{"cache":{"replaced":{"userGame":[{"costMax":"114"}],
+            "userSvt":[{"id":"20","svtId":"800100"}],
+            "userSvtCollection":[{"svtId":"800100","friendshipRank":"7","friendshipExceedCount":"0"}]}}}"#,
+        ),
+        crate::Server::Jp => (
+            "https://game.fate-go.jp/login/top",
+            r#"{"response":[{"success":{"cache":{"replaced":{"userGame":[{"costMax":114}],
+            "userSvt":[{"id":20,"svtId":800100}],
+            "userSvtCollection":[{"svtId":800100,"friendshipRank":7,"friendshipExceedCount":0}]}}}}]}"#,
+        ),
+        _ => unreachable!(),
+    };
+    let mut state = capture(id, time, raw);
+    state.response.as_mut().unwrap().url = Some(url.into());
+    state
+}
+
+// Exercise the live save path from integration tests outside packet_capture
+// without exposing the private response type to production code.
+impl HistoryStore {
+    pub(crate) fn sync_test_login(&self, server: crate::Server, time: u64, body: String) -> String {
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut state = bond_capture(&id, time, server);
+        let response = state.response.as_mut().unwrap();
+        response.byte_length = body.len();
+        response.body = body;
+        self.sync(&state).unwrap();
+        id
+    }
+}
+
+#[test]
+fn legacy_bond_edits_survive_restart_without_changing_inventory_or_export() {
+    use crate::Server;
+    for (server, other) in [(Server::Cn, Server::Jp), (Server::Jp, Server::Cn)] {
+        let temp = tempfile::tempdir().unwrap();
+        let open = || HistoryStore::new(temp.path().into());
+        let id = uuid::Uuid::new_v4().to_string();
+        let live = bond_capture(&id, 1, server);
+        let raw = &live.response.as_ref().unwrap().body;
+        let store = open();
+        store.sync(&live).unwrap();
+        let mut legacy = store.inner.lock().unwrap().index.clone();
+        legacy.servers.clear();
+        store.save_index(&legacy).unwrap();
+        let store = open();
+        assert!(store.bond_overrides(&id, server).unwrap().is_empty());
+        assert!(store.set_bond_override(&id, other, 1, Some(11)).is_err());
+        let original = store.account_inventory(&id, server).unwrap();
+        store.set_bond_override(&id, server, 1, Some(8)).unwrap();
+        store.set_bond_override(&id, server, 1, Some(9)).unwrap();
+        let cached = store.account_inventory(&id, server).unwrap();
+        assert!(Arc::ptr_eq(&original, &cached));
+        assert_eq!(cached.bonds[&800100].rank, Some(7));
+        assert_eq!(cached.bonds[&800100].exceed, Some(0));
+
+        let store = open();
+        let expected = BTreeMap::from([(1, 9)]);
+        assert_eq!(store.bond_overrides(&id, server).unwrap(), expected);
+        assert!(store.bond_overrides(&id, other).is_err());
+        assert_eq!(&store.body(&id).unwrap(), raw);
+        let path = temp.path().join("export.txt");
+        store.record(&id).unwrap().export_to(&path).unwrap();
+        assert_eq!(fs::read(path).unwrap(), raw.as_bytes());
+        store.set_bond_override(&id, server, 1, None).unwrap();
+        assert!(open().bond_overrides(&id, server).unwrap().is_empty());
+        let stale = store.with_autofill_record(&id, server, &expected, || -> Result<(), String> {
+            panic!("must not apply a plan after restoring the captured rank")
+        });
+        assert_eq!(stale.unwrap_err(), "预览依据已变化，请重新计算");
+    }
+}
+
+#[test]
+fn only_a_new_live_login_in_the_same_profile_and_region_expires_edits() {
+    use crate::Server::{Cn, Jp};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("first");
+    let store = HistoryStore::new(root.clone());
+    let other = HistoryStore::new(temp.path().join("other"));
+    let id = uuid::Uuid::new_v4().to_string();
+    let jp = uuid::Uuid::new_v4().to_string();
+    let live = bond_capture(&id, 1, Cn);
+    store.sync(&live).unwrap();
+    store.set_bond_override(&id, Cn, 1, Some(9)).unwrap();
+    store.sync(&live).unwrap();
+    store.sync(&ResponseState::default()).unwrap();
+    store.sync(&bond_capture(&jp, 2, Jp)).unwrap();
+    store.set_bond_override(&jp, Jp, 1, Some(12)).unwrap();
+    other.sync(&live).unwrap();
+    assert!(other.bond_overrides(&id, Cn).unwrap().is_empty());
+    other.set_bond_override(&id, Cn, 1, Some(11)).unwrap();
+    let import =
+        ImportedBody::parse(br#"{"response":[{"nid":"login","resCode":"00"}]}"#.to_vec()).unwrap();
+    let imported = uuid::Uuid::new_v4();
+    store.save_import(imported, &import, Cn, 10).unwrap();
+    let imported = imported.to_string();
+    assert!(store.bond_overrides(&imported, Cn).unwrap().is_empty());
+    store.set_bond_override(&imported, Cn, 1, Some(8)).unwrap();
+    let expected = BTreeMap::from([(1, 9)]);
+    assert_eq!(store.bond_overrides(&id, Cn).unwrap(), expected);
+    store
+        .with_autofill_record(&id, Cn, &expected, || Ok(()))
+        .unwrap();
+    assert!(store
+        .with_autofill_record(&id, Jp, &expected, || Ok(()))
+        .is_err());
+
+    // The import's timestamp is still the newest when this live record arrives.
+    let next = uuid::Uuid::new_v4().to_string();
+    store.sync(&bond_capture(&next, 3, Cn)).unwrap();
+    assert!(store
+        .with_autofill_record(&id, Cn, &expected, || Ok(()))
+        .is_err());
+    let store = HistoryStore::new(root.clone());
+    for key in [&id, &imported, &next] {
+        assert!(store.bond_overrides(key, Cn).unwrap().is_empty());
+    }
+    assert_eq!(store.bond_overrides(&jp, Jp).unwrap()[&1], 12);
+    assert_eq!(other.bond_overrides(&id, Cn).unwrap()[&1], 11);
+    store.set_bond_override(&id, Cn, 1, Some(10)).unwrap();
+    store.delete(Some(&jp)).unwrap();
+    assert!(store.set_bond_override(&jp, Jp, 1, Some(10)).is_err());
+    assert!(store
+        .with_autofill_record(&jp, Jp, &BTreeMap::new(), || Ok(()))
+        .is_err());
+    let store = HistoryStore::new(root);
+    assert_eq!(store.bond_overrides(&id, Cn).unwrap()[&1], 10);
+    assert!(!store
+        .inner
+        .lock()
+        .unwrap()
+        .index
+        .bond_overrides
+        .contains_key(&jp));
+    store.delete(None).unwrap();
+    assert!(store.inner.lock().unwrap().index.bond_overrides.is_empty());
+}
+
+#[test]
+fn failed_edit_or_live_index_write_preserves_confirmed_ranks_until_retry() {
+    use crate::Server::Cn;
+    let temp = tempfile::tempdir().unwrap();
+    let store = HistoryStore::new(temp.path().into());
+    let id = uuid::Uuid::new_v4().to_string();
+    store.sync(&bond_capture(&id, 1, Cn)).unwrap();
+    store.set_bond_override(&id, Cn, 1, Some(8)).unwrap();
+    let index = temp.path().join("index.json");
+    let backup = temp.path().join("previous.json");
+    fs::rename(&index, &backup).unwrap();
+    fs::create_dir(&index).unwrap();
+    assert!(store.set_bond_override(&id, Cn, 1, Some(9)).is_err());
+    let next = bond_capture(&uuid::Uuid::new_v4().to_string(), 2, Cn);
+    assert!(store.sync(&next).is_err());
+    assert_eq!(store.bond_overrides(&id, Cn).unwrap()[&1], 8);
+    fs::remove_dir(&index).unwrap();
+    fs::rename(&backup, &index).unwrap();
+    let reopened = HistoryStore::new(temp.path().into());
+    assert_eq!(reopened.bond_overrides(&id, Cn).unwrap()[&1], 8);
+    reopened.sync(&next).unwrap();
+    assert!(reopened.bond_overrides(&id, Cn).unwrap().is_empty());
 }

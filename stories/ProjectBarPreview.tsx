@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { fn } from "storybook/test";
+import { autofill, pickerCatalog } from "../.storybook/tauri";
 import { ProjectSettingsDialog } from "../src/features/projects/ProjectSettingsDialog";
 import { ProjectBar } from "../src/features/projects/ProjectBar";
 import { createInitialProjectSlots } from "../src/features/team/projectSlots";
@@ -46,8 +47,8 @@ const actions = {
   onReorderProjectsInGroup: fn(async () => {}),
 };
 
-export function ProjectBarPreview({ longName = false, disabled = false, sample = false }) {
-  const projects = sample ? sampleProjects : normalProjects;
+export function ProjectBarPreview({ longName = false, disabled = false, sample = false, autofillSample = false }) {
+  const projects = autofillSample ? [autofill.project, ...normalProjects.slice(1)] : sample ? sampleProjects : normalProjects;
   const [selected, setSelected] = useState(longName ? "1" : "0");
   const [settings, setSettings] = useState(false);
   return <>
@@ -58,7 +59,7 @@ export function ProjectBarPreview({ longName = false, disabled = false, sample =
       ]}
       onOpenProjectSettings={() => setSettings(true)}
       autofill={{
-        server: "CN", assetRevision: 0, servants: [], craftEssences: [],
+        server: autofill.server, assetRevision: 0, servants: autofill.servants, craftEssences: pickerCatalog,
         openCapture: fn(), applied: fn(),
       }}
       projects={projects}

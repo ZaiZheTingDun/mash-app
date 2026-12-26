@@ -561,15 +561,19 @@ describe("ProjectBar", () => {
       id: s.id, support: s.type === "support", servantId: i === 0 ? 2 : i === 2 || i === 3 ? 1 : i === 4 ? 3 : null, variant: i === 3 ? "1:1" : null,
       ceId: i < 2 ? 330 : null, mlb: i < 2 ? i === 0 : null, addedMember: i === 3 || i === 4, addedCe: false,
       addedGrand: i === 4, grandNotice: i === 5 ? "抓包中的戴冠资料不完整" : null,
+      priority: false, bond: i === 0 ? { captured: 8, rank: 8, cap: 10, manual: false, state: "earning" }
+        : i === 3 || i === 4 ? { captured: 10, rank: 10, cap: 10, manual: false, state: "capped" } : null,
       reward: i === 0 ? { ceId: 910, mlb: true, added: true } : i === 4 ? { ceId: null, mlb: null, added: false } : undefined,
       before: 0, after: i === 0 ? 1674000 : 0, note: null,
       bonuses: i === 0 ? [{ kind: "equipment", slot: 0, rate: 1000 }, { kind: "rewardEquipment", slot: 0, id: 910, rate: 500 }, { kind: "borrowed", ids: [2052], rate: 2000, traitLabels: ["秩序", "善"] }, { kind: "frontline", rate: 2000 }, { kind: "startingSupport", rate: 400 }] : [],
     }));
     const preview = { previewId: "new", before: 0, after: 1674000, beforeCost: 0, afterCost: 12, cap: 112,
+      priorityCount: 0, priorityBefore: 0, priorityAfter: 0,
       slots, blockers: [], warnings: ["库存提示样例"], tiers: [], rewardTiers: [], forms: [] };
     let finish!: (value: typeof preview) => void;
     const slow = new Promise<typeof preview>((resolve) => { finish = resolve; });
     vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      if (cmd === "list_team_autofill_exclusions") return [];
       if (cmd === "list_team_autofill_sources") return ["latest","older"].map((id, i) => ({ id, server: "CN", capturedAt: 1700000000000 - i * 86400000 }));
       if (cmd === "preview_team_autofill") {
         const { captureId, confirmations } = args as { captureId: string; confirmations: { forms: Record<string, string> } };
@@ -647,6 +651,11 @@ describe("ProjectBar", () => {
     expect(within(rows[2]).queryByText("高卢战记")).toBeNull();
     expect(within(rows[3]).getByText("普通")).toBeVisible();
     expect(within(rows[4]).getByText("冠位")).toBeVisible();
+    for (const added of rows.slice(3, 5)) {
+      expect(within(added).getByRole("button", { name: /^排除/ })).toBeVisible();
+      expect(within(added).getByRole("button", { name: /修改.*牵绊等级/ })).toBeVisible();
+      expect(within(added).queryByRole("button", { name: /优先/ })).toBeNull();
+    }
     expect(within(rows[4]).getAllByText("无礼装")).toHaveLength(2);
     expect(within(rows[5]).getByText("无礼装")).toBeVisible();
     expect(within(grid).getByText("抓包中的戴冠资料不完整").closest("tr")).toBe(rows[5]);

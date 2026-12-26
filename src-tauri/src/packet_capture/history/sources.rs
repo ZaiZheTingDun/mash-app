@@ -23,7 +23,7 @@ pub(super) fn index_server(index: &mut HistoryIndex, record: &CaptureRecord) {
 
 // Older pretty-printed records put response.url before the potentially large body.
 // Deserialize only that header. Compact/reordered legacy JSON uses a metadata projection.
-fn legacy_server(path: &Path) -> Option<Server> {
+pub(super) fn legacy_server(path: &Path) -> Option<Server> {
     let file = fs::File::open(path).ok()?;
     let mut reader = BufReader::new(file);
     let mut prefix = String::new();

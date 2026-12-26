@@ -1200,12 +1200,15 @@ describe("ContentGrid", () => {
           const grand = captureId === "b";
           return {
             previewId: captureId, beforeCost: 0, afterCost: 16, cap: 112, before: 0,
-            after: grand ? 1364000 : 1240000, blockers: [], warnings: [], tiers: [], forms: [],
+            priorityCount: 0, priorityBefore: 0, priorityAfter: 0,
+            after: grand ? 1364000 : 1240000, blockers: [], warnings: [], tiers: [], rewardTiers: [], forms: [],
             slots: PROJECT.slots.map((s, i) => ({
               id: s.id, support: i === 2, servantId: i === 0 ? 284 : null,
               variant: null, ceId: null, mlb: null, addedMember: i === 0, addedGrand: i === 0 && grand,
+              priority: false, grandNotice: null,
+              bond: i === 0 ? { captured: 8, rank: 8, cap: 10, manual: false, state: "earning" } : null,
               reward: i === 0 && grand ? { ceId: 2, mlb: true, added: true } : undefined,
-              addedCe: false, note: null, before: 0, after: 0, bonuses: [],
+              addedCe: false, note: null, before: 0, after: i === 0 ? (grand ? 1364000 : 1240000) : 0, bonuses: [],
             })),
           };
         }

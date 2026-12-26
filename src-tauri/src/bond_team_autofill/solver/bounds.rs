@@ -141,7 +141,7 @@ impl<'a> Search<'a> {
         if self
             .layouts
             .iter()
-            .all(|layout| self.upper(0, &bound, layout) < self.best.score)
+            .all(|layout| self.cannot_match_best(0, &bound, layout))
         {
             return None;
         }
@@ -176,7 +176,9 @@ impl<'a> Search<'a> {
         Some((groups, bound))
     }
 
-    pub(super) fn upper(&self, next: usize, b: &Ceiling, layout: &[bool]) -> u64 {
+    pub(super) fn cannot_match_best(&self, next: usize, b: &Ceiling, layout: &[bool]) -> bool {
+        let mut priority_score = 0;
+        let mut priority_weights = 0;
         let mut score = 0;
         let mut weights = 0;
         let mut open = 0;
@@ -192,8 +194,13 @@ impl<'a> Search<'a> {
             if let Some(m) = seat {
                 guides += u64::from(m.guidance);
                 if m.earning == BondState::Earning {
+                    let value = b.rates[self.matches.index[&m.id]] * weight;
                     weights += weight;
-                    score += b.rates[self.matches.index[&m.id]] * weight;
+                    score += value;
+                    if self.is_priority(i) {
+                        priority_weights += weight;
+                        priority_score += value;
+                    }
                 }
             } else if i >= next {
                 let category = match self.input.slots[i].empty_mode {
@@ -217,13 +224,17 @@ impl<'a> Search<'a> {
         // position weights at the lowest open rate. Losing any other
         // earning positions can only reduce the attainable score further.
         let base = 100 + u64::from(self.input.support < 3) * 4;
-        (0..=open.min(b.other_guides))
-            .map(|k| {
-                let loss = k as u64 * base + k.saturating_sub(back) as u64 * 20;
-                let guidance = guides + (open - k).min(b.earning_guides) as u64 + k as u64;
-                score - loss * lowest + (weights - loss) * 2500 * guidance
-            })
-            .max()
-            .unwrap_or(score)
+        // Priority recipients are fixed, so sacrificing an open seat for
+        // guidance never reduces their position weights. Keep ties for the
+        // secondary comparisons of member count, Cost and stable keys.
+        (0..=open.min(b.other_guides)).all(|k| {
+            let loss = k as u64 * base + k.saturating_sub(back) as u64 * 20;
+            let guidance = (guides + (open - k).min(b.earning_guides) as u64 + k as u64) * 2500;
+            let upper = (
+                priority_score + priority_weights * guidance,
+                score - loss * lowest + (weights - loss) * guidance,
+            );
+            upper < (self.best.priority, self.best.score)
+        })
     }
 }

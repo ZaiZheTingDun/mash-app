@@ -6,7 +6,7 @@ use super::{
 use crate::storage::{write_bytes_atomic, write_json_atomic};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs,
     io::{self, BufReader},
     path::{Path, PathBuf},
@@ -85,6 +85,10 @@ struct HistoryIndex {
     version: u8,
     #[serde(default)]
     servers: std::collections::HashMap<String, crate::Server>,
+    // Capture ID -> servant collection number -> manual rank. The capture's
+    // region is recorded once in servers, including when editing legacy data.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    bond_overrides: BTreeMap<String, BTreeMap<u32, u64>>,
     records: Vec<CaptureHistoryEntry>,
     // Commit removals before unlinking payloads. Interrupted cleanup can be retried
     // without rediscovering deleted records during a future startup.
@@ -96,6 +100,7 @@ impl Default for HistoryIndex {
         Self {
             version: 1,
             servers: Default::default(),
+            bond_overrides: BTreeMap::new(),
             records: Vec::new(),
             pending_deletions: Vec::new(),
         }
@@ -349,17 +354,82 @@ impl HistoryStore {
         Ok(inventory)
     }
 
-    /// Keep a deletion from interleaving with the final project write.
-    pub(crate) fn with_autofill_record<T>(
-        &self, id: &str, write: impl FnOnce() -> Result<T, String>,
+    fn with_autofill_index<T>(
+        &self,
+        id: &str,
+        server: crate::Server,
+        action: impl FnOnce(&mut HistoryIndex) -> Result<T, String>,
     ) -> Result<T, String> {
         let _location = self.reserve_location()?;
-        let inner = self.inner.lock().map_err(|e| e.to_string())?;
-        self.ensure_available()?;
-        if !inner.index.records.iter().any(|e| e.id == id) {
-            return Err("抓包已删除，请切换记录并重新计算".into());
+        let mut inner = self.inner.lock().map_err(|e| e.to_string())?;
+        self.load(&mut inner)?;
+        let region = if let Some(region) = inner.index.servers.get(id) {
+            Some(*region)
+        } else {
+            // Old indexes may lack the region even when accessed directly
+            // without listing the autofill sources first.
+            drop(inner);
+            let region = sources::legacy_server(&self.path(id)?);
+            inner = self.inner.lock().map_err(|e| e.to_string())?;
+            region
+        };
+        if region != Some(server) || !inner.index.records.iter().any(|e| e.id == id) {
+            return Err("预览依据已变化，请重新计算".into());
         }
-        write()
+        inner.index.servers.entry(id.into()).or_insert(server);
+        action(&mut inner.index)
+    }
+
+    pub(crate) fn bond_overrides(
+        &self,
+        id: &str,
+        server: crate::Server,
+    ) -> Result<BTreeMap<u32, u64>, String> {
+        self.with_autofill_index(id, server, |index| {
+            Ok(index.bond_overrides.get(id).cloned().unwrap_or_default())
+        })
+    }
+
+    pub(crate) fn set_bond_override(
+        &self,
+        id: &str,
+        server: crate::Server,
+        servant_id: u32,
+        rank: Option<u64>,
+    ) -> Result<(), String> {
+        self.with_autofill_index(id, server, |index| {
+            let mut next = index.clone();
+            if let Some(rank) = rank {
+                next.bond_overrides
+                    .entry(id.into())
+                    .or_default()
+                    .insert(servant_id, rank);
+            } else if let Some(ranks) = next.bond_overrides.get_mut(id) {
+                ranks.remove(&servant_id);
+                if ranks.is_empty() {
+                    next.bond_overrides.remove(id);
+                }
+            }
+            self.save_index(&next)?;
+            *index = next;
+            Ok(())
+        })
+    }
+
+    /// Keep deletions and rank changes from interleaving with the project write.
+    pub(crate) fn with_autofill_record<T>(
+        &self,
+        id: &str,
+        server: crate::Server,
+        expected: &BTreeMap<u32, u64>,
+        write: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.with_autofill_index(id, server, |index| {
+            if index.bond_overrides.get(id).unwrap_or(&BTreeMap::new()) != expected {
+                return Err("预览依据已变化，请重新计算".into());
+            }
+            write()
+        })
     }
 
     fn view(&self, inner: &Inner) -> CaptureHistoryState {
@@ -438,6 +508,15 @@ impl HistoryStore {
         write_json_atomic(&path, &record, "抓包记录")?;
         let mut index = inner.index.clone();
         sources::index_server(&mut index, &record);
+        // Expire corrections in the same commit that publishes a new live
+        // login, independently of the timestamps of any imported records.
+        if record.entry.imported.is_none() {
+            if let Some(server) = record.server() {
+                index
+                    .bond_overrides
+                    .retain(|id, _| index.servers.get(id) != Some(&server));
+            }
+        }
         index.records.push(record.entry.clone());
         sort_entries(&mut index.records);
         if let Err(error) = self.save_index(&index) {
@@ -472,6 +551,7 @@ impl HistoryStore {
             let mut index = inner.index.clone();
             index.records.retain(|entry| !removed.contains(&entry.id));
             index.servers.retain(|id, _| !removed.contains(id));
+            index.bond_overrides.retain(|id, _| !removed.contains(id));
             index.pending_deletions = ids.clone();
             self.save_index(&index)?;
             inner.index = index;

@@ -6,9 +6,29 @@ export type BondBonus = { rate: number } & (
   | { kind: "frontline" | "startingSupport" }
 );
 
+export interface PriorityMember {
+  slotId: string;
+  servantId: number;
+}
+
+export interface AutofillExclusion {
+  servantId: number;
+  cost: number | null;
+}
+
+export interface AutofillBond {
+  captured: number | null;
+  rank: number | null;
+  cap: number | null;
+  manual: boolean;
+  state: "earning" | "capped" | "unknown";
+}
+
 export interface AutofillSlot {
   id: string;
   support: boolean;
+  priority: boolean;
+  bond: AutofillBond | null;
   servantId: number | null;
   variant: string | null;
   ceId: number | null;
@@ -31,6 +51,9 @@ export interface AutofillPreview {
   cap: number | null;
   before: number;
   after: number;
+  priorityCount: number;
+  priorityBefore: number;
+  priorityAfter: number;
   slots: AutofillSlot[];
   warnings: string[];
   blockers: string[];

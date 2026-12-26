@@ -1,3 +1,6 @@
+mod preferences;
+mod workflow;
+
 use super::*;
 use crate::{
     commands::catalog::autofill::{PlannerCatalog, PlannerCe, PlannerServant},
@@ -74,21 +77,27 @@ fn owned_grand_autofill_applies_and_reloads_both_equipment_positions() {
         b.source == (PreviewSource::RewardEquipment { slot: 0, id: 330 }) && b.rate == 1000
     }));
     let pending = Pending {
-        token: "owned-grand".into(),
         capture: "capture".into(),
         server: Server::Cn,
         generation: 1,
         asset_revision: None,
         formation: formation(&project),
-        plan: Some(plan),
+        preferences: Preferences::default(),
+        plan,
     };
     let mut edited = project.clone();
     edited.slots[0].owned_grand_mode = false;
-    assert!(pending.apply(&mut edited, Server::Cn, 1).is_err());
+    assert!(pending
+        .apply(&mut edited, Server::Cn, 1, &BTreeSet::new())
+        .is_err());
     edited.slots[0].owned_grand_mode = true;
     edited.slots[0].owned_grand_craft_essence_id = Some(988);
-    assert!(pending.apply(&mut edited, Server::Cn, 1).is_err());
-    pending.apply(&mut project, Server::Cn, 1).unwrap();
+    assert!(pending
+        .apply(&mut edited, Server::Cn, 1, &BTreeSet::new())
+        .is_err());
+    pending
+        .apply(&mut project, Server::Cn, 1, &BTreeSet::new())
+        .unwrap();
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("projects.json");
     super::super::write_projects_to_path(&path, &[project]).unwrap();
@@ -153,31 +162,41 @@ fn owned_grand_reward_only_preview_can_be_applied_at_the_cost_cap() {
         .all(|change| change.member.is_none() && change.equipment.is_none()));
     assert_eq!(plan.changes[0].reward.as_ref().unwrap().equipment.id, 2512);
 
-    let mut pending = Pending {
+    let mut request = Request {
         token: "reward-only".into(),
+        pending: None,
+    };
+    let make_plan = |plan| Pending {
         capture: "capture".into(),
         server: Server::Jp,
         generation: 1,
         asset_revision: None,
         formation: formation(&project),
-        plan: None,
+        preferences: Preferences::default(),
+        plan,
     };
     let published = publish_preview(preview, plan, |plan| {
-        pending.plan = Some(plan);
-        Ok(pending.token.clone())
+        request.publish("reward-only".into(), make_plan(plan))
     })
     .unwrap();
+    assert_eq!(published.preview_id.as_deref(), Some("reward-only"));
+    let stale = solve(&materials.prepare(&project, &Confirmations::default()).input);
     assert_eq!(
-        published.preview_id.as_deref(),
-        Some(pending.token.as_str())
+        request
+            .publish("older".into(), make_plan(stale))
+            .unwrap_err(),
+        STALE
     );
+    let pending = request.pending.unwrap();
 
     // Saving a different bond CE while the preview is open should not change
     // the plan or replace the newly selected bond CE when applying.
     project.slots[0].owned_grand_bond_craft_essence_id = Some(401);
     project.support_grand_craft_essence_id_lists[1] = vec![286];
     project.support_grand_bond_ce_mode = SupportGrandBondCeMode::BondNp;
-    pending.apply(&mut project, Server::Jp, 1).unwrap();
+    pending
+        .apply(&mut project, Server::Jp, 1, &BTreeSet::new())
+        .unwrap();
     assert_eq!(project.slots[0].craft_essence_id, None);
     assert_eq!(project.slots[0].owned_grand_craft_essence_id, Some(2512));
     assert_eq!(project.slots[0].owned_grand_craft_essence_mlb, Some(true));
@@ -271,21 +290,36 @@ fn preview_and_application_keep_stable_slots_and_bind_to_the_inputs() {
         .unwrap()
         .contains("instance"));
     let pending = Pending {
-        token: "one".into(),
         capture: "capture".into(),
         server: Server::Cn,
         generation: 1,
         asset_revision: None,
         formation: initial,
-        plan: Some(plan),
+        preferences: Preferences::default(),
+        plan,
     };
-    assert!(pending.apply(&mut p, Server::Jp, 1).is_err());
-    assert!(pending.apply(&mut p, Server::Cn, 2).is_err());
+    assert!(pending
+        .apply(&mut p, Server::Jp, 1, &BTreeSet::new())
+        .is_err());
+    assert!(pending
+        .apply(&mut p, Server::Cn, 2, &BTreeSet::new())
+        .is_err());
     let mut edited = p.clone();
+    assert_eq!(
+        pending
+            .apply(&mut edited, Server::Cn, 1, &BTreeSet::from([1]))
+            .unwrap_err(),
+        STALE
+    );
+    assert_eq!(formation(&edited), formation(&p));
     edited.slots.swap(0, 1);
-    assert!(pending.apply(&mut edited, Server::Cn, 1).is_err());
+    assert!(pending
+        .apply(&mut edited, Server::Cn, 1, &BTreeSet::new())
+        .is_err());
     p.name = "改名".into();
-    pending.apply(&mut p, Server::Cn, 1).unwrap();
+    pending
+        .apply(&mut p, Server::Cn, 1, &BTreeSet::new())
+        .unwrap();
     assert_eq!(p.name, "改名");
     assert_eq!(p.slots[3].id, slot_id);
     assert_eq!(p.slots[3].servant_id, Some(2));
@@ -297,7 +331,9 @@ fn preview_and_application_keep_stable_slots_and_bind_to_the_inputs() {
         .iter()
         .filter(|s| s.craft_essence_id.is_some())
         .all(|s| s.owned_craft_essence_mlb == Some(true)));
-    assert!(pending.apply(&mut p, Server::Cn, 1).is_err());
+    assert!(pending
+        .apply(&mut p, Server::Cn, 1, &BTreeSet::new())
+        .is_err());
 }
 
 #[test]
@@ -350,15 +386,15 @@ fn autofill_only_adds_confirmed_mlb_copies_after_reserving_equipped_copies() {
     assert!(additions.next().is_none());
     let mut applied = project.clone();
     Pending {
-        token: "mlb".into(),
         capture: "capture".into(),
         server: Server::Cn,
         generation: 1,
         asset_revision: None,
         formation: formation(&project),
-        plan: Some(plan),
+        preferences: Preferences::default(),
+        plan,
     }
-    .apply(&mut applied, Server::Cn, 1)
+    .apply(&mut applied, Server::Cn, 1, &BTreeSet::new())
     .unwrap();
     assert_eq!(applied.slots[0].craft_essence_id, Some(17));
     assert_eq!(applied.slots[0].owned_craft_essence_mlb, Some(false));
@@ -471,15 +507,17 @@ fn mash_cost_follows_the_saved_form_or_the_confirmed_candidate_form() {
         .position(|s| s.added_member && s.variant.as_deref() == Some("1:3"))
         .unwrap();
     let pending = Pending {
-        token: "paladin".into(),
         capture: "capture".into(),
         server: Server::Cn,
         generation: 1,
         asset_revision: None,
         formation: formation(&project),
-        plan: Some(plan),
+        preferences: Preferences::default(),
+        plan,
     };
-    pending.apply(&mut project, Server::Cn, 1).unwrap();
+    pending
+        .apply(&mut project, Server::Cn, 1, &BTreeSet::new())
+        .unwrap();
     assert_eq!(
         project.slots[slot].servant_variant_key.as_deref(),
         Some("1:3")
@@ -700,20 +738,24 @@ fn empty_modes_bind_preview_to_eligibility_and_persist_resolved_slots() {
         .iter()
         .any(|b| b.source == PreviewSource::RewardEquipment { slot: 0, id: 330 }));
     let pending = Pending {
-        token: "preview".into(),
         capture: "record".into(),
         server: Server::Cn,
         generation: 1,
         asset_revision: None,
         formation: original,
-        plan: Some(plan),
+        preferences: Preferences::default(),
+        plan,
     };
     let mut stale = project.clone();
     stale.slots[0].empty_grand_mode = EmptyGrandMode::Normal;
     let edited = formation(&stale);
-    assert!(pending.apply(&mut stale, Server::Cn, 1).is_err());
+    assert!(pending
+        .apply(&mut stale, Server::Cn, 1, &BTreeSet::new())
+        .is_err());
     assert_eq!(formation(&stale), edited);
-    pending.apply(&mut project, Server::Cn, 1).unwrap();
+    pending
+        .apply(&mut project, Server::Cn, 1, &BTreeSet::new())
+        .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("projects.json");
     super::super::write_projects_to_path(&path, &[project]).unwrap();

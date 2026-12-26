@@ -1,4 +1,4 @@
-//! Preview and apply are separate profile-scoped operations. Only the latter writes.
+//! Only application writes the formation. Preferences are saved independently.
 use super::*;
 use crate::bond_team_autofill::{
     rules::{member_score, BondState, BonusSource, Effect, Seat},
@@ -11,8 +11,10 @@ use crate::commands::catalog::{
 use crate::packet_capture::HistoryStore;
 use crate::profiles::shared_resources::{asset_change_revision, Resource};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
+mod exclusions;
 mod input;
 use input::{Materials, Prepared};
 #[cfg(test)]
@@ -21,12 +23,55 @@ mod tests;
 const GRAND_AUTOFILL_CE_SLOTS: [usize; 2] = [0, 2];
 
 #[derive(Default, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub(crate) struct Confirmations {
     forms: BTreeMap<u32, String>,
     tiers: BTreeMap<String, bool>,
-    #[serde(rename = "rewardTiers")]
     reward_tiers: BTreeMap<String, bool>,
+    priority_members: Vec<PriorityMember>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PriorityMember {
+    slot_id: String,
+    servant_id: u32,
+}
+
+#[derive(Default)]
+struct Preferences {
+    excluded: BTreeSet<u32>,
+    overrides: BTreeMap<u32, u64>,
+}
+
+impl Preferences {
+    fn read(
+        root: &Path,
+        history: &HistoryStore,
+        capture: &str,
+        server: Server,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            excluded: exclusions::read(root, server)?,
+            overrides: history.bond_overrides(capture, server)?,
+        })
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExcludedServant {
+    servant_id: u32,
+    cost: Option<u32>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct PreviewBond {
+    captured: Option<u64>,
+    rank: Option<u64>,
+    cap: Option<u64>,
+    manual: bool,
+    state: BondState,
 }
 
 #[derive(Serialize)]
@@ -49,6 +94,9 @@ pub(crate) struct Preview {
     cap: Option<u32>,
     before: u64,
     after: u64,
+    priority_count: usize,
+    priority_before: u64,
+    priority_after: u64,
     slots: Vec<PreviewSlot>,
     warnings: Vec<String>,
     blockers: Vec<String>,
@@ -61,6 +109,8 @@ pub(crate) struct Preview {
 struct PreviewSlot {
     id: String,
     support: bool,
+    priority: bool,
+    bond: Option<PreviewBond>,
     servant_id: Option<u32>,
     variant: Option<String>,
     ce_id: Option<u32>,
@@ -264,6 +314,10 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
             PreviewSlot {
                 id: s.id.clone(),
                 support,
+                priority: prepared.input.priority.contains(&i),
+                bond: id
+                    .filter(|_| !support)
+                    .and_then(|id| prepared.bonds.get(&id).copied()),
                 servant_id: id,
                 variant: member.and_then(|m| m.variant.clone()).or_else(|| {
                     if support {
@@ -315,6 +369,9 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
         cap: prepared.cap,
         before: slots.iter().map(|s| s.before).sum(),
         after: slots.iter().map(|s| s.after).sum(),
+        priority_count: prepared.input.priority.len(),
+        priority_before: slots.iter().filter(|s| s.priority).map(|s| s.before).sum(),
+        priority_after: slots.iter().filter(|s| s.priority).map(|s| s.after).sum(),
         slots,
         warnings: warnings.into_iter().collect(),
         blockers: blockers.into_iter().collect(),
@@ -325,14 +382,29 @@ fn present(project: &Project, prepared: Prepared) -> (Preview, SolveResult) {
     (view, result)
 }
 
-pub(super) struct Pending {
+pub(super) struct Request {
     token: String,
+    pending: Option<Pending>,
+}
+
+impl Request {
+    fn publish(&mut self, token: String, pending: Pending) -> Result<String, String> {
+        if self.token != token {
+            return Err(STALE.into());
+        }
+        self.pending = Some(pending);
+        Ok(token)
+    }
+}
+
+struct Pending {
     capture: String,
     server: Server,
     generation: u64,
     asset_revision: Option<String>,
     formation: serde_json::Value,
-    plan: Option<SolveResult>,
+    preferences: Preferences,
+    plan: SolveResult,
 }
 
 fn formation(p: &Project) -> serde_json::Value {
@@ -358,6 +430,95 @@ fn formation(p: &Project) -> serde_json::Value {
 }
 const STALE: &str = "预览依据已变化，请重新计算";
 
+fn with_preferences<T>(
+    app: &crate::ProfileApp,
+    server: Server,
+    action: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let store = app.state::<ProjectStoreLock>();
+    let _guard = store.lock()?;
+    let current = app.state::<Mutex<Server>>();
+    let active = current.lock().unwrap();
+    if *active != server {
+        return Err(STALE.into());
+    }
+    action()
+}
+
+async fn team_autofill_exclusions(
+    app: crate::ProfileApp,
+    server: Server,
+    change: Option<(u32, bool)>,
+) -> Result<Vec<ExcludedServant>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = profile_data_dir(&app);
+        let ids = with_preferences(&app, server, || match change {
+            Some((id, excluded)) => exclusions::set(&root, server, id, excluded),
+            None => exclusions::read(&root, server),
+        })?;
+        // Catalog data only enriches the confirmed list. Missing assets must
+        // never hide a saved entry or turn a successful edit into a failure.
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let catalog = planner_catalog().ok();
+        Ok(exclusions::present(ids, server, catalog.as_deref()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn list_team_autofill_exclusions(
+    app: crate::ProfileApp,
+    server: Server,
+) -> Result<Vec<ExcludedServant>, String> {
+    team_autofill_exclusions(app, server, None).await
+}
+
+#[tauri::command]
+pub(crate) async fn set_team_autofill_excluded(
+    app: crate::ProfileApp,
+    server: Server,
+    servant_id: u32,
+    excluded: bool,
+) -> Result<Vec<ExcludedServant>, String> {
+    team_autofill_exclusions(app, server, Some((servant_id, excluded))).await
+}
+
+#[tauri::command]
+pub(crate) async fn set_team_autofill_bond_rank(
+    app: crate::ProfileApp,
+    server: Server,
+    capture_id: String,
+    servant_id: u32,
+    rank: Option<u64>,
+) -> Result<(), String> {
+    let lease = app.state::<ProfileWork>().reserve_io()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
+        let history = app.state::<Arc<HistoryStore>>();
+        let correction = if let Some(value) = rank {
+            let inventory = history.account_inventory(&capture_id, server)?;
+            let catalog = planner_catalog()?;
+            let captured = catalog
+                .servants
+                .values()
+                .find(|s| s.collection_no == servant_id)
+                .and_then(|s| inventory.bonds.get(&s.id))
+                .and_then(|b| b.rank);
+            (Some(value) != captured).then_some(value)
+        } else {
+            None
+        };
+        with_preferences(&app, server, || {
+            history.set_bond_override(&capture_id, server, servant_id, correction)
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn publish_preview(
     mut preview: Preview,
     plan: SolveResult,
@@ -381,36 +542,38 @@ pub(crate) async fn preview_team_autofill(
     confirmations: Confirmations,
 ) -> Result<Preview, String> {
     let lease = app.state::<ProfileWork>().reserve_io()?;
+    // Reserve the newest request before scheduling work. A slow worker must
+    // never replace the result of a later priority selection for this team.
+    let token = uuid::Uuid::new_v4().to_string();
+    app.state::<ProjectStoreLock>()
+        .autofill
+        .lock()
+        .unwrap()
+        .insert(
+            project_id.clone(),
+            Request {
+                token: token.clone(),
+                pending: None,
+            },
+        );
     tauri::async_runtime::spawn_blocking(move || {
         let _lease = lease;
         let store = app.state::<ProjectStoreLock>();
-        let token = uuid::Uuid::new_v4().to_string();
         let server = *app.state::<Mutex<Server>>().lock().unwrap();
         let generation = catalog_generation();
         let asset_revision = asset_change_revision(&app_data_dir(&app));
-        let project = {
+        let history = app.state::<Arc<HistoryStore>>();
+        let (project, preferences) = {
             let _guard = store.lock()?;
             let project = read_projects(&app)?
                 .into_iter()
                 .find(|p| p.id == project_id)
                 .ok_or("队伍已删除")?;
-            store.autofill.lock().unwrap().insert(
-                project_id.clone(),
-                Pending {
-                    token: token.clone(),
-                    capture: capture_id.clone(),
-                    server,
-                    generation,
-                    asset_revision: asset_revision.clone(),
-                    formation: formation(&project),
-                    plan: None,
-                },
-            );
-            project
+            let preferences =
+                Preferences::read(&profile_data_dir(&app), &history, &capture_id, server)?;
+            (project, preferences)
         };
-        let inventory = app
-            .state::<Arc<HistoryStore>>()
-            .account_inventory(&capture_id, server)?;
+        let inventory = history.account_inventory(&capture_id, server)?;
         let catalog = planner_catalog()?;
         let forms = regional_forms(server);
         let empty = BTreeMap::new();
@@ -426,7 +589,7 @@ pub(crate) async fn preview_team_autofill(
                 .unwrap_or_default()
                 .as_secs(),
         };
-        let mut prepared = adapter.prepare(&project, &confirmations);
+        let mut prepared = adapter.prepare_with(&project, &confirmations, &preferences);
         if forms.is_err() {
             prepared
                 .warnings
@@ -440,12 +603,18 @@ pub(crate) async fn preview_team_autofill(
                 return Err(STALE.into());
             }
             let mut previews = store.autofill.lock().unwrap();
-            let pending = previews
-                .get_mut(&project_id)
-                .filter(|p| p.token == token)
-                .ok_or(STALE)?;
-            pending.plan = Some(plan);
-            Ok(token)
+            previews.get_mut(&project_id).ok_or(STALE)?.publish(
+                token,
+                Pending {
+                    capture: capture_id,
+                    server,
+                    generation,
+                    asset_revision,
+                    formation: formation(&project),
+                    preferences,
+                    plan,
+                },
+            )
         })
     })
     .await
@@ -453,15 +622,21 @@ pub(crate) async fn preview_team_autofill(
 }
 
 impl Pending {
-    fn apply(&self, project: &mut Project, server: Server, generation: u64) -> Result<(), String> {
+    fn apply(
+        &self,
+        project: &mut Project,
+        server: Server,
+        generation: u64,
+        excluded: &BTreeSet<u32>,
+    ) -> Result<(), String> {
         if self.server != server
             || self.generation != generation
+            || &self.preferences.excluded != excluded
             || self.formation != formation(project)
         {
             return Err(STALE.into());
         }
-        let plan = self.plan.as_ref().ok_or(STALE)?;
-        for change in &plan.changes {
+        for change in &self.plan.changes {
             let s = project
                 .slots
                 .iter_mut()
@@ -499,19 +674,25 @@ pub(crate) async fn apply_team_autofill(
         let server_state = app.state::<Mutex<Server>>();
         let server = server_state.lock().unwrap();
         let mut previews = store.autofill.lock().unwrap();
-        let (id, pending) = previews
+        let (id, request) = previews
             .iter()
             .find(|(_, p)| p.token == preview_id)
             .ok_or(STALE)?;
+        let pending = request.pending.as_ref().ok_or(STALE)?;
         let mut projects = read_projects(&app)?;
         let project = projects.iter_mut().find(|p| &p.id == id).ok_or(STALE)?;
         if pending.asset_revision != asset_change_revision(&app_data_dir(&app)) {
             return Err(STALE.into());
         }
-        pending.apply(project, *server, catalog_generation())?;
+        let excluded = exclusions::read(&profile_data_dir(&app), *server)?;
+        pending.apply(project, *server, catalog_generation(), &excluded)?;
         let saved = project.clone();
-        app.state::<Arc<HistoryStore>>()
-            .with_autofill_record(&pending.capture, || write_projects(&app, &projects))?;
+        app.state::<Arc<HistoryStore>>().with_autofill_record(
+            &pending.capture,
+            *server,
+            &pending.preferences.overrides,
+            || write_projects(&app, &projects),
+        )?;
         previews.remove(&saved.id);
         Ok(saved)
     })

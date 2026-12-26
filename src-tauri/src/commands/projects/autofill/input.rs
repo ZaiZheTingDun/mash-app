@@ -1,6 +1,8 @@
 //! Translate one profile's immutable capture, regional catalog and project.
 use super::*;
-use crate::bond_team_autofill::rules::{bond_state, BondState, Effect, Equipment, Member};
+use crate::bond_team_autofill::rules::{
+    bond_cap, bond_state, BondState, Effect, Equipment, Member,
+};
 use crate::bond_team_autofill::{Copy, Slot, SolveInput};
 use crate::commands::catalog::{
     autofill::{PlannerCatalog, PlannerServant},
@@ -20,6 +22,7 @@ pub(super) struct Materials<'a> {
 
 pub(super) struct Prepared {
     pub input: SolveInput,
+    pub bonds: BTreeMap<u32, PreviewBond>,
     pub borrowed_ce_ids: Vec<Vec<u32>>,
     pub warnings: BTreeSet<String>,
     pub blockers: BTreeSet<String>,
@@ -70,12 +73,29 @@ fn forms_for<'a>(groups: &'a [Vec<u32>], id: u32, key: Option<&str>) -> &'a [u32
 }
 
 impl Materials<'_> {
+    fn bond(&self, id: u32, servant: Option<&PlannerServant>, prefs: &Preferences) -> PreviewBond {
+        let progress = servant.and_then(|s| self.inventory.bonds.get(&s.id));
+        let captured = progress.and_then(|b| b.rank);
+        let exceed = progress.and_then(|b| b.exceed);
+        let corrected = prefs.overrides.get(&id).copied();
+        let rank = corrected.or(captured);
+        let cap = bond_cap(id == 1, captured, exceed);
+        PreviewBond {
+            captured,
+            rank,
+            cap,
+            manual: corrected.is_some(),
+            state: bond_state(rank, cap),
+        }
+    }
+
     fn member(
         &self,
         s: &PlannerServant,
         configured: Option<&str>,
         answers: &Confirmations,
         out: &mut Prepared,
+        bond: PreviewBond,
     ) -> Option<Member> {
         let id = s.collection_no;
         let groups = self.forms.get(&id).map_or(&[][..], Vec::as_slice);
@@ -129,20 +149,28 @@ impl Materials<'_> {
         if facts.uncertain_traits {
             out.uncertain.insert(id);
         }
-        let b = self.inventory.bonds.get(&s.id);
-        let rank = b.and_then(|b| b.rank);
         Some(Member {
             id,
             variant,
             cost,
             class: display_class_name(&s.class_name),
             traits: facts.traits,
-            earning: bond_state(id == 1, rank, b.and_then(|b| b.exceed)),
-            guidance: rank.is_some_and(|r| r >= 15),
+            earning: bond.state,
+            guidance: bond.rank.is_some_and(|r| r >= 15),
         })
     }
 
+    #[cfg(test)]
     pub fn prepare(&self, project: &Project, answers: &Confirmations) -> Prepared {
+        self.prepare_with(project, answers, &Preferences::default())
+    }
+
+    pub fn prepare_with(
+        &self,
+        project: &Project,
+        answers: &Confirmations,
+        prefs: &Preferences,
+    ) -> Prepared {
         let cap = self.inventory.cost_max.and_then(|v| u32::try_from(v).ok());
         let support = project
             .slots
@@ -154,6 +182,18 @@ impl Materials<'_> {
                 cap: cap.unwrap_or_default(),
                 grand: project.advanced_mode.then_some(project.grand_class),
                 support,
+                priority: project
+                    .slots
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, slot)| {
+                        (slot.kind != "support"
+                            && answers.priority_members.iter().any(|m| {
+                                m.slot_id == slot.id && Some(m.servant_id) == slot.servant_id
+                            }))
+                        .then_some(i)
+                    })
+                    .collect(),
                 borrowed: vec![],
                 members: vec![],
                 crowned: BTreeSet::new(),
@@ -169,6 +209,7 @@ impl Materials<'_> {
                     .collect(),
             },
             borrowed_ce_ids: Vec::new(),
+            bonds: BTreeMap::new(),
             cap,
             grand_complete: self.inventory.grand_complete,
             cost_known: true,
@@ -184,15 +225,18 @@ impl Materials<'_> {
                 .insert("抓包缺少账号 Cost 上限，请切换同服登录抓包".into());
         }
         let mut bag = BTreeMap::<u32, Vec<(u64, Option<bool>)>>::new();
-        let mut owned = BTreeSet::new();
-        let mut seen = BTreeSet::new();
+        let mut owned = BTreeMap::new();
         let mut missing = Vec::new();
         for (&instance, card) in &self.inventory.cards {
             if let Some(s) = self.catalog.servants.get(&card.master_id) {
-                if !seen.insert(s.id) {
+                let id = s.collection_no;
+                let std::collections::btree_map::Entry::Vacant(entry) = owned.entry(id) else {
+                    continue;
+                };
+                entry.insert(s);
+                if prefs.excluded.contains(&id) {
                     continue;
                 }
-                owned.insert(s.collection_no);
                 if project
                     .slots
                     .iter()
@@ -206,7 +250,9 @@ impl Materials<'_> {
                     } else {
                         None
                     };
-                if let Some(m) = self.member(s, variant, answers, &mut out) {
+                let bond = self.bond(id, Some(s), prefs);
+                out.bonds.insert(id, bond);
+                if let Some(m) = self.member(s, variant, answers, &mut out, bond) {
                     if self.inventory.grand_masters.contains(&s.id) {
                         out.input.crowned.insert(m.id);
                     }
@@ -237,18 +283,23 @@ impl Materials<'_> {
                 (slot.servant_id, slot.servant_variant_key.as_deref())
             };
             let Some(id) = id else { continue };
-            if !borrowed && !owned.contains(&id) {
+            if !borrowed && !owned.contains_key(&id) {
                 out.blockers.insert(format!(
                     "第 {} 位从者 #{id} 的持有状态待核实，请切换抓包",
                     i + 1
                 ));
             }
-            let servant = self
-                .catalog
-                .servants
-                .values()
-                .find(|s| s.collection_no == id);
-            let configured = if borrowed {
+            let servant = owned.get(&id).copied().or_else(|| {
+                self.catalog
+                    .servants
+                    .values()
+                    .find(|s| s.collection_no == id)
+            });
+            let bond = (!borrowed).then(|| self.bond(id, servant, prefs));
+            let configured = if let Some(bond) = bond {
+                out.bonds.insert(id, bond);
+                servant.and_then(|s| self.member(s, variant, answers, &mut out, bond))
+            } else {
                 servant.map(|s| {
                     let groups = self.forms.get(&id).map_or(&[][..], Vec::as_slice);
                     let facts = s.facts(self.server, forms_for(groups, id, variant), self.now);
@@ -263,8 +314,6 @@ impl Materials<'_> {
                         guidance: false,
                     }
                 })
-            } else {
-                servant.and_then(|s| self.member(s, variant, answers, &mut out))
             };
             if configured.is_none() && !borrowed {
                 out.cost_known = false;
@@ -280,8 +329,8 @@ impl Materials<'_> {
                 cost: 0,
                 class: String::new(),
                 traits: vec![],
-                earning: BondState::Unknown,
-                guidance: false,
+                earning: bond.map_or(BondState::Capped, |b| b.state),
+                guidance: bond.and_then(|b| b.rank).is_some_and(|r| r >= 15),
             }));
         }
         self.equipment(project, answers, bag, &mut out);
