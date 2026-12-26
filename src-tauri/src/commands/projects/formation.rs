@@ -9,6 +9,22 @@ use tempfile::NamedTempFile;
 // This is an input rejection before any write, not a persistence error.
 // The frontend may still share the unchanged, saved formation.
 const DUPLICATE_OWNED_SERVANT: &str = "duplicateOwnedServant";
+const INVALID_CE_SWAP: &str = "礼装位置已变化，请重新拖动";
+
+#[derive(serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CraftEssenceEndpoint {
+    slot_id: String,
+    position: CraftEssencePosition,
+}
+
+// The second Grand position is always the servant's own bond CE.
+#[derive(serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum CraftEssencePosition {
+    First,
+    Third,
+}
 
 #[derive(serde::Deserialize)]
 #[serde(
@@ -32,6 +48,10 @@ pub(crate) enum FormationChange {
     SetCraftEssences {
         slot_id: String,
         craft_essence_ids: Vec<u32>,
+    },
+    SwapCraftEssences {
+        from: CraftEssenceEndpoint,
+        to: CraftEssenceEndpoint,
     },
     SetMlbRequired {
         slot_id: String,
@@ -77,6 +97,74 @@ fn slot_mut<'a>(project: &'a mut Project, id: &str) -> Result<&'a mut ProjectSlo
         .iter_mut()
         .find(|slot| slot.id == id)
         .ok_or_else(|| format!("未找到编队位置：{id}"))
+}
+
+impl CraftEssencePosition {
+    fn read_owned(&self, slot: &ProjectSlot) -> Result<(Option<u32>, Option<bool>), String> {
+        match self {
+            Self::First if slot.servant_id.is_some() || slot.craft_essence_id.is_some() => {
+                Ok((slot.craft_essence_id, slot.owned_craft_essence_mlb))
+            }
+            Self::Third if slot.owned_grand_mode => Ok((
+                slot.owned_grand_craft_essence_id,
+                slot.owned_grand_craft_essence_mlb,
+            )),
+            _ => Err(INVALID_CE_SWAP.into()),
+        }
+    }
+
+    fn write_owned(&self, slot: &mut ProjectSlot, (id, mlb): (Option<u32>, Option<bool>)) {
+        match self {
+            Self::First => {
+                slot.craft_essence_id = id;
+                slot.craft_essence_ids = id.into_iter().collect();
+                slot.craft_essence_multi_select = false;
+                slot.owned_craft_essence_mlb = mlb;
+            }
+            Self::Third => {
+                slot.owned_grand_craft_essence_id = id;
+                slot.owned_grand_craft_essence_mlb = mlb;
+            }
+        }
+    }
+}
+
+fn swap_craft_essences(
+    project: &mut Project,
+    from: CraftEssenceEndpoint,
+    to: CraftEssenceEndpoint,
+) -> Result<(), String> {
+    if from == to {
+        return Err(INVALID_CE_SWAP.into());
+    }
+    let index = |id: &str| {
+        project
+            .slots
+            .iter()
+            .position(|slot| slot.id == id)
+            .ok_or(INVALID_CE_SWAP)
+    };
+    let a = index(&from.slot_id)?;
+    let b = index(&to.slot_id)?;
+    match (
+        project.slots[a].kind.as_str(),
+        project.slots[b].kind.as_str(),
+    ) {
+        ("servant", "servant") => {
+            // Both positions can belong to the same member.
+            let source = from.position.read_owned(&project.slots[a])?;
+            let target = to.position.read_owned(&project.slots[b])?;
+            from.position.write_owned(&mut project.slots[a], target);
+            to.position.write_owned(&mut project.slots[b], source);
+        }
+        ("support", "support") if a == b && project.support_grand_mode => {
+            project.support_grand_craft_essence_id_lists.swap(0, 2);
+            project.support_grand_craft_essence_ids.swap(0, 2);
+            project.support_grand_craft_essence_mlb_required.swap(0, 2);
+        }
+        _ => return Err(INVALID_CE_SWAP.into()),
+    }
+    Ok(())
 }
 
 fn apply_change(
@@ -150,6 +238,12 @@ fn apply_change(
             slot.craft_essence_id = craft_essence_ids.first().copied();
             slot.craft_essence_multi_select = slot.kind == "support" && craft_essence_ids.len() > 1;
             slot.craft_essence_ids = craft_essence_ids;
+        }
+        FormationChange::SwapCraftEssences { from, to } => {
+            // The saved project is already normalized. Restoring equipment by
+            // member below would undo the exchange and lose the assigned tiers.
+            swap_craft_essences(&mut next, from, to)?;
+            return Ok(next);
         }
         FormationChange::SetMlbRequired { slot_id, required } => {
             slot_mut(&mut next, &slot_id)?.craft_essence_mlb_required = required;

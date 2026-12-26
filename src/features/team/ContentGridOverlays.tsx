@@ -1,14 +1,18 @@
 import { useState } from "react";
 import { Text } from "@radix-ui/themes";
 import { Cross2Icon, PlusIcon } from "@radix-ui/react-icons";
+import { useDraggable, useDroppable } from "@dnd-kit/core";
+import { CSS, useCombinedRefs } from "@dnd-kit/utilities";
 import type React from "react";
-import { singleCraftEssenceToClear, type EquippedCraftEssence } from "./contentGridTypes";
+import { singleCraftEssenceToClear, type EquippedCraftEssence, type SlotItem } from "./contentGridTypes";
 import type {
+  CraftEssenceEndpoint,
   SupportGrandBondCeMode,
   SupportGrandCraftEssenceMlbRequired,
 } from "../../types/project";
 
 interface CraftEssenceOverlayProps {
+  slot: SlotItem;
   craftEssences: EquippedCraftEssence[];
   cardSrcs: (string | null | undefined)[];
   mlbRequired: boolean;
@@ -20,9 +24,9 @@ interface CraftEssenceOverlayProps {
 }
 
 interface GrandCraftEssenceOverlayProps {
+  slot: SlotItem;
   craftEssenceGroups: EquippedCraftEssence[][];
   cardSrcGroups: (string | null | undefined)[][];
-  savedCraftEssenceIds?: readonly (number | null | undefined)[];
   mlbRequired?: SupportGrandCraftEssenceMlbRequired;
   mlbIconSrc?: string | null;
   grandBondCeMode?: SupportGrandBondCeMode;
@@ -35,11 +39,64 @@ interface GrandCraftEssenceOverlayProps {
   onClear: (index: number) => void;
 }
 
+type PlateProps = React.HTMLAttributes<HTMLDivElement> & {
+  owner: SlotItem;
+  index?: number;
+  filled: boolean;
+};
+
+function CraftEssencePlate({ owner, index, filled, ...props }: PlateProps) {
+  // Neither the dedicated bond slot nor ordinary support has a swap partner.
+  if (index === 1 || (index == null && owner.type === "support")) {
+    return <div {...props} />;
+  }
+  const endpoint: CraftEssenceEndpoint = { slotId: owner.id, position: index === 2 ? "third" : "first" };
+  return <SwappablePlate endpoint={endpoint} group={owner.type} filled={filled} {...props} />;
+}
+
+function SwappablePlate({ endpoint, group, filled, ...props }: React.HTMLAttributes<HTMLDivElement> & {
+  endpoint: CraftEssenceEndpoint;
+  group: SlotItem["type"];
+  filled: boolean;
+}) {
+  const id = `ce:${endpoint.position}:${endpoint.slotId}`;
+  const data = { endpoint, group };
+  const { setNodeRef: setDropRef, isOver } = useDroppable({ id, data });
+  const { setNodeRef: setDragRef, listeners, transform, isDragging, activeNodeRect, over } =
+    useDraggable({ id, data, disabled: !filled });
+  const ref = useCombinedRefs(setDropRef, setDragRef);
+  // Keep the hit boxes fixed. Only the occupied target travels back to the
+  // source, which can have a different size (ordinary vs. grand).
+  const returning = isOver && !isDragging && filled && activeNodeRect && over;
+  const preview = returning ? {
+    x: activeNodeRect.left - over.rect.left,
+    y: activeNodeRect.top - over.rect.top,
+    scaleX: activeNodeRect.width / over.rect.width,
+    scaleY: activeNodeRect.height / over.rect.height,
+  } : transform;
+
+  return (
+    <div
+      {...props}
+      ref={ref}
+      onPointerDown={(event) => {
+        if (!(event.target as Element).closest("button")) listeners?.onPointerDown(event);
+      }}
+      data-dragging={isDragging || undefined}
+      style={{
+        transform: CSS.Transform.toString(preview),
+        transformOrigin: returning ? "top left" : undefined,
+      }}
+    />
+  );
+}
+
 /**
  * Plate pinned to the bottom of the servant portrait, sized to the
  * natural CE card aspect (`--ce-card-aspect` in CSS).
  */
 export function CraftEssenceOverlay({
+  slot,
   craftEssences: selected,
   cardSrcs,
   mlbRequired,
@@ -63,7 +120,9 @@ export function CraftEssenceOverlay({
   };
 
   return (
-    <div
+    <CraftEssencePlate
+      owner={slot}
+      filled={primary != null}
       className={`ce-overlay${primary ? " filled" : " empty"}${isStack ? " stacked" : ""}`}
       onClick={handleClick}
       role="button"
@@ -168,14 +227,14 @@ export function CraftEssenceOverlay({
           <span className="ce-condition-badge ce-condition-icon-mlb">满</span>
         )
       )}
-    </div>
+    </CraftEssencePlate>
   );
 }
 
 export function GrandCraftEssenceOverlay({
+  slot,
   craftEssenceGroups,
   cardSrcGroups,
-  savedCraftEssenceIds,
   mlbRequired,
   mlbIconSrc,
   grandBondCeMode = "any",
@@ -196,16 +255,18 @@ export function GrandCraftEssenceOverlay({
         const craftEssence = craftEssences[0] ?? null;
         const cardSrc = cardSrcGroups[index]?.[0];
         const label = slotLabels?.[index] ?? `冠位礼装 ${index + 1}`;
-        const savedId = savedCraftEssenceIds?.[index];
-        const ceName = craftEssence?.name ?? (savedId != null ? `未识别 #${savedId}` : null);
+        const ceName = craftEssence?.name;
         const isStack = craftEssences.length > 1;
         const visibleStackSize = Math.min(craftEssences.length, 4);
         const showCardImage =
           craftEssence != null && cardSrc != null && failedCardSrcs[index] !== cardSrc;
         const open = craftEssence && index !== 1 && onManage ? onManage : onSelect;
         return (
-          <div
+          <CraftEssencePlate
             key={index}
+            owner={slot}
+            index={index}
+            filled={ceName != null}
             className={`grand-ce-slot${ceName != null ? " filled" : " empty"}${isStack ? " stacked" : ""}`}
             role="button"
             tabIndex={0}
@@ -242,7 +303,7 @@ export function GrandCraftEssenceOverlay({
                         zIndex: 4 - stackIndex,
                       }}
                     >
-                      {src ? <img src={src} alt="" /> : ce.name}
+                      {src ? <img src={src} alt="" draggable={false} /> : ce.name}
                     </span>
                   );
                 })}
@@ -316,7 +377,7 @@ export function GrandCraftEssenceOverlay({
                 <span className="ce-condition-badge ce-condition-icon-bond">绊</span>
               )
             )}
-          </div>
+          </CraftEssencePlate>
         );
       })}
     </div>

@@ -315,6 +315,18 @@ button.formation-levels {
   aspect-ratio: 132 / 60;
 }
 
+/* Let a moving CE paint over the other cards without lifting its owner. */
+.formation-card-details .grand-ce-overlay {
+  z-index: auto;
+}
+
+.formation-card-details :is(.ce-overlay, .grand-ce-slot)[data-dragging] {
+  z-index: 12;
+  pointer-events: none;
+  opacity: 0.85;
+  outline: 2px solid var(--blue-9);
+}
+
 .formation-card-details .ce-overlay-corner {
   display: none;
 }
