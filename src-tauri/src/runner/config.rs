@@ -2,7 +2,7 @@
 //! These types are serialized to the frontend, so serde names are part of IPC API.
 
 use super::*;
-use crate::commands::settings::NoblePhantasmDetectionMode;
+use crate::commands::settings::{default_network_retry_limit, NoblePhantasmDetectionMode};
 use crate::{ProjectRepeatMode, SupportClassFilterMode};
 
 // ---------------------------------------------------------------------------
@@ -299,6 +299,8 @@ pub struct RunConfig {
     /// Consecutive Unknown detections allowed during ordinary screen transitions.
     #[serde(default = "default_unknown_screen_timeout_count")]
     pub unknown_screen_timeout_count: u32,
+    #[serde(default = "default_network_retry_limit")]
+    pub network_retry_limit: Option<std::num::NonZeroU32>,
     /// Delay after selecting an AP recovery item, before tapping confirmation.
     #[serde(default = "default_ap_recovery_confirm_wait_ms")]
     pub ap_recovery_confirm_wait_ms: u32,
@@ -489,6 +491,7 @@ impl RunConfig {
             auto_capture_bond_level_up: false,
             verify_skill_activation: false,
             unknown_screen_timeout_count: default_unknown_screen_timeout_count(),
+            network_retry_limit: default_network_retry_limit(),
             ap_recovery_confirm_wait_ms: default_ap_recovery_confirm_wait_ms(),
             auto_capture_battle_result_loot: false,
             auto_capture_battle_before_attack: false,

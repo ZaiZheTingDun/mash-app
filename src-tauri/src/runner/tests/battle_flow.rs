@@ -1,6 +1,62 @@
 use super::*;
 
 #[test]
+fn network_retry_targets_the_right_button_at_most_once_every_three_seconds() {
+    let mut retry = super::engine::NetworkRetryState::default();
+    let now = Instant::now();
+    let point = retry.target(now, None).unwrap().unwrap();
+    let (tap_x, tap_y) = point.to_physical(1920, 1080);
+    assert!((1060..1456).contains(&tap_x) && (800..890).contains(&tap_y));
+    retry.record_tap(now);
+    assert!(retry
+        .target(now + Duration::from_millis(2999), None)
+        .unwrap()
+        .is_none());
+    assert!(retry
+        .target(now + Duration::from_secs(3), None)
+        .unwrap()
+        .is_some());
+}
+
+#[test]
+fn network_retry_counts_taps_not_polls_and_waits_for_the_last_result() {
+    let mut retry = super::engine::NetworkRetryState::default();
+    let limit = std::num::NonZeroU32::new(2);
+    let now = Instant::now();
+    let interval = Duration::from_secs(3);
+    for tap_time in [now, now + interval] {
+        for _ in 0..5 {
+            assert!(retry.target(tap_time, limit).unwrap().is_some());
+        }
+        retry.record_tap(tap_time);
+        retry.observe_screen(Screen::Unknown);
+        assert!(retry
+            .target(tap_time + Duration::from_secs(2), limit)
+            .unwrap()
+            .is_none());
+    }
+    let next = now + interval * 2;
+    assert!(retry.target(next, limit).unwrap_err().contains("2 次"));
+    assert!(retry.target(next, None).unwrap().is_some());
+    retry.observe_screen(Screen::Battle);
+    assert!(retry.target(next, limit).unwrap().is_some());
+}
+
+#[test]
+fn network_retry_recovery_resets_limit_without_bypassing_cooldown() {
+    let mut retry = super::engine::NetworkRetryState::default();
+    let limit = std::num::NonZeroU32::new(1);
+    let now = Instant::now();
+    retry.record_tap(now);
+    retry.observe_screen(Screen::SupportSelect);
+    assert!(retry.target(now, limit).unwrap().is_none());
+    assert!(retry
+        .target(now + Duration::from_secs(3), limit)
+        .unwrap()
+        .is_some());
+}
+
+#[test]
 fn unknown_screen_wait_message_includes_localized_server() {
     assert_eq!(
         super::engine::unknown_screen_wait_message(Server::Cn, 1, 75),

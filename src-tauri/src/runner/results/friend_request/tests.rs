@@ -5,6 +5,21 @@ fn page(request_available: bool) -> Observation {
 }
 
 #[test]
+fn reconnecting_renews_the_wait_without_sending_another_friend_request() {
+    let mut progress = FriendRequestProgress::default();
+    let now = Instant::now();
+    assert_eq!(progress.next_action(page(true), now), NextAction::Request);
+    progress.observe_screen(Screen::NetworkRetry);
+    progress.observe_screen(Screen::Unknown);
+    let resumed = now + BATTLE_RESULT_TAP_TIMEOUT;
+    assert_eq!(progress.next_action(page(true), resumed), NextAction::Wait);
+    assert_eq!(
+        progress.next_action(page(true), resumed + BATTLE_RESULT_TAP_TIMEOUT),
+        NextAction::TimedOut
+    );
+}
+
+#[test]
 fn friend_limit_dialog_is_closed_then_skipped_without_requesting_again() {
     let mut progress = FriendRequestProgress::default();
     let now = Instant::now();

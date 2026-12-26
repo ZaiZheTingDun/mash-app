@@ -10,6 +10,7 @@ import { invoke } from "../../tauri";
 import { useDeviceConnection, type DeviceConnection } from "../status/useDeviceConnection";
 import type { NoblePhantasmDetectionMode, RecognitionSettings } from "../../types/recognition";
 import {
+  NETWORK_RETRY_LIMIT_DEFAULT,
   normalizeRecognitionSettings,
   UNKNOWN_SCREEN_TIMEOUT_COUNT_DEFAULT,
   UNKNOWN_SCREEN_TIMEOUT_COUNT_MAX,
@@ -37,6 +38,11 @@ export function SettingsAdvancedPage({ active }: { active: boolean }) {
   );
   const [timeoutEnabled, setTimeoutEnabled] = useState(true);
   const timeoutSaveSequence = useRef(0);
+  const [retryEnabled, setRetryEnabled] = useState<boolean>();
+  const [retryDraft, setRetryDraft] = useState(String(NETWORK_RETRY_LIMIT_DEFAULT));
+  const savedRetryLimit = useRef<number | null>(NETWORK_RETRY_LIMIT_DEFAULT);
+  const retrySaveQueue = useRef(Promise.resolve());
+  const retrySaveSequence = useRef(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
@@ -179,13 +185,38 @@ export function SettingsAdvancedPage({ active }: { active: boolean }) {
     [saveTimeoutCount, timeoutDraft]
   );
 
+  const saveRetryLimit = (value: number | null) => {
+    const sequence = ++retrySaveSequence.current;
+    setError(null);
+    setSavedMessage(null);
+    setRetryEnabled(value !== null);
+    retrySaveQueue.current = retrySaveQueue.current.then(async () => {
+      try {
+        const settings = await invoke<RecognitionSettings>("set_network_retry_limit", { value });
+        savedRetryLimit.current = settings.networkRetryLimit;
+        if (sequence !== retrySaveSequence.current) return;
+        setSavedMessage("已自动保存，下次启动自动化时生效");
+      } catch (err) {
+        if (sequence !== retrySaveSequence.current) return;
+        setRetryEnabled(savedRetryLimit.current !== null);
+        setRetryDraft(String(savedRetryLimit.current ?? NETWORK_RETRY_LIMIT_DEFAULT));
+        setError(String(err));
+      }
+    });
+  };
+
   const loadSettings = useCallback(async () => {
     setError(null);
     setSavedMessage(null);
     try {
-      applySettings(normalizeRecognitionSettings(
+      await retrySaveQueue.current;
+      const settings = normalizeRecognitionSettings(
         await invoke<RecognitionSettings>("get_recognition_settings")
-      ));
+      );
+      applySettings(settings);
+      savedRetryLimit.current = settings.networkRetryLimit;
+      setRetryEnabled(settings.networkRetryLimit !== null);
+      setRetryDraft(String(settings.networkRetryLimit ?? NETWORK_RETRY_LIMIT_DEFAULT));
     } catch (err) {
       setError(String(err));
     }
@@ -285,6 +316,27 @@ export function SettingsAdvancedPage({ active }: { active: boolean }) {
             disabled={saving || !timeoutEnabled} />
           <Text size="2" color="gray">次</Text>
           <DiamondSwitch checked={timeoutEnabled} onCheckedChange={toggleTimeoutLimit} disabled={saving} aria-label="画面识别超时" />
+        </SettingsRow>
+        <SettingsRow label="网络重试上限" description="日服断线后，连续重试仍未恢复时停止。关闭则不限次数">
+          <TextField.Root type="number" min={1} max={4_294_967_295} step={1} value={retryDraft}
+            onChange={({ currentTarget }) => {
+              setRetryDraft(currentTarget.value);
+              if (currentTarget.value && currentTarget.validity.valid) {
+                saveRetryLimit(currentTarget.valueAsNumber);
+              } else {
+                retrySaveSequence.current++;
+                setSavedMessage(null);
+              }
+            }}
+            onBlur={({ currentTarget }) => {
+              if (!currentTarget.value || !currentTarget.validity.valid) {
+                setRetryDraft(String(savedRetryLimit.current ?? NETWORK_RETRY_LIMIT_DEFAULT));
+              }
+            }}
+            aria-label="网络重试次数" className="recognition-threshold-input" disabled={saving || !retryEnabled} />
+          <Text size="2" color="gray">次</Text>
+          <DiamondSwitch checked={retryEnabled ?? false} disabled={saving || retryEnabled === undefined}
+            onCheckedChange={enabled => saveRetryLimit(enabled ? Number(retryDraft) : null)} aria-label="网络重试上限" />
         </SettingsRow>
         <SettingsRow label="纹章行动" description={codeMode === "strict"
           ? "该指令卡严格匹配指令卡颜色+纹章，纹章识别失败视为该指令卡不存在"

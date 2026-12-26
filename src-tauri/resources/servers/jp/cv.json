@@ -758,6 +758,43 @@
         }
       }
     },
+    "NetworkRetry": {
+      "detect": {
+        "priority": 30,
+        "requiredTemplates": [
+          { "element": "disconnected" },
+          { "element": "retry" }
+        ]
+      },
+      "variants": {
+        "main": {
+          "elements": {
+            "disconnected": {
+              "template": "network/text_disconnected",
+              "region": {
+                "x": 0.47,
+                "y": 0.31,
+                "w": 0.31,
+                "h": 0.11
+              },
+              "threshold": 0.85,
+              "templateReferenceWidth": 1920
+            },
+            "retry": {
+              "template": "network/button_retry",
+              "region": {
+                "x": 0.56,
+                "y": 0.72,
+                "w": 0.19,
+                "h": 0.12
+              },
+              "threshold": 0.85,
+              "templateReferenceWidth": 1920
+            }
+          }
+        }
+      }
+    },
     "APRecovery": {
       "detect": {
         "priority": 20,

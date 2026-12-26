@@ -160,6 +160,7 @@ pub(crate) fn effective_recognition_settings(
             .unwrap_or(global.enable_extra_class_filter),
         support_full_list_ocr_fallback: global.support_full_list_ocr_fallback,
         unknown_screen_timeout_count: global.unknown_screen_timeout_count,
+        network_retry_limit: global.network_retry_limit,
         ap_recovery_confirm_wait_ms: global.ap_recovery_confirm_wait_ms,
         auto_friend_request: global.auto_friend_request,
     }
@@ -306,6 +307,7 @@ fn prepare_battle_start(
         .unwrap_or_default();
     config.support_full_list_ocr_fallback = recognition_settings.support_full_list_ocr_fallback;
     config.unknown_screen_timeout_count = recognition_settings.unknown_screen_timeout_count;
+    config.network_retry_limit = recognition_settings.network_retry_limit;
     config.ap_recovery_confirm_wait_ms = recognition_settings.ap_recovery_confirm_wait_ms;
     config.auto_friend_request = recognition_settings.auto_friend_request;
     Ok((config, snapshot))
@@ -559,6 +561,41 @@ mod recent_battle_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_retry_limit_is_loaded_per_profile_for_desktop_and_mcp() {
+        use crate::commands::projects::{new_project, write_projects_to_path};
+        use crate::commands::settings::load_recognition_settings;
+        use crate::models::GrandClass;
+        use std::num::NonZeroU32;
+
+        let project = new_project("重试".into(), false, GrandClass::Saber);
+        for (json, expected) in [
+            ("{}", NonZeroU32::new(30)),
+            (r#"{"networkRetryLimit":7}"#, NonZeroU32::new(7)),
+            (r#"{"networkRetryLimit":null}"#, None),
+        ] {
+            let profile = tempfile::tempdir().unwrap();
+            let root = profile.path();
+            write_projects_to_path(&root.join("projects.json"), std::slice::from_ref(&project))
+                .unwrap();
+            std::fs::write(root.join("recognition_settings.json"), json).unwrap();
+            let settings = load_recognition_settings(root).unwrap();
+            for start in [
+                BattleStart::Desktop {
+                    project_id: project.id.clone(),
+                    overrides: Default::default(),
+                    workflow: DesktopWorkflow::Battle,
+                },
+                BattleStart::Mcp {
+                    project_id: project.id.clone(),
+                },
+            ] {
+                let (config, _) = prepare_battle_start(root, start, settings).unwrap();
+                assert_eq!(config.network_retry_limit, expected);
+            }
+        }
+    }
 
     #[test]
     fn desktop_and_mcp_start_with_the_active_accounts_command_code_mode() {

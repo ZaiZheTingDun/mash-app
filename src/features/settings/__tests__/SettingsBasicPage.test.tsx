@@ -23,6 +23,7 @@ const SETTINGS: RecognitionSettings = {
   enableExtraClassFilter: true,
   supportFullListOcrFallback: false,
   unknownScreenTimeoutCount: 100,
+  networkRetryLimit: 30,
   apRecoveryConfirmWaitMs: 1000,
 };
 

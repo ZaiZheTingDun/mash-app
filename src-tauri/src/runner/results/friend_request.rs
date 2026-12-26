@@ -36,7 +36,9 @@ enum NextAction {
 impl FriendRequestProgress {
     pub(crate) fn observe_screen(&mut self, screen: Screen) {
         // A transition animation must not permit another request to the same player.
-        if !matches!(screen, Screen::BattleResultFriendRequest | Screen::Unknown) {
+        if screen == Screen::NetworkRetry {
+            self.phase_started_at = None;
+        } else if !matches!(screen, Screen::BattleResultFriendRequest | Screen::Unknown) {
             *self = Self::default();
         }
     }

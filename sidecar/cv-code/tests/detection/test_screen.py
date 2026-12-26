@@ -22,6 +22,36 @@ def _load_screen_assets(cv_session, server="cn"):
     cv_session.settings.load_config(str(resources / server / "cv.json"), merge=True)
 
 
+@pytest.mark.parametrize("size", [(1920, 1080), (1600, 896), (1280, 720), (2560, 1440)])
+def test_jp_network_retry_at_different_resolutions(cv_session, size):
+    _load_screen_assets(cv_session, "jp")
+    image = cv2.imread(str(SCREENSHOTS / "battle_result/jp_network_retry.png"))
+    image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "NetworkRetry"
+
+
+def test_jp_network_retry_takes_priority_over_background(cv_session):
+    _load_screen_assets(cv_session, "jp")
+    image = cv2.imread(str(SCREENSHOTS / "battle_result/jp_network_retry.png"))
+    background = cv2.imread(str(SCREENSHOTS / "ap_recovery/jp_disabled_row.png"))
+    background = cv2.resize(background, (1920, 1080), interpolation=cv2.INTER_AREA)
+    image[:200] = background[:200]
+    background_only = cv_screen._detect_screen(cv_session.settings, cv_session.store, image, ["APRecovery"])
+    assert background_only["screen"] == "APRecovery"
+    assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "NetworkRetry"
+
+
+@pytest.mark.parametrize("missing", ["message", "button"])
+def test_jp_network_retry_requires_both_message_and_button(cv_session, missing):
+    _load_screen_assets(cv_session, "jp")
+    image = cv2.imread(str(SCREENSHOTS / "battle_result/jp_network_retry.png"))
+    if missing == "message":
+        image[:540] = 0
+    else:
+        image[540:] = 0
+    assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] != "NetworkRetry"
+
+
 @pytest.mark.parametrize(
     ("server", "fixture"),
     [

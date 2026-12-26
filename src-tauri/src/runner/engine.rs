@@ -6,6 +6,45 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(super) struct NetworkRetryState {
+    last_tap: Option<Instant>,
+    attempts: u32,
+}
+
+impl NetworkRetryState {
+    pub(super) fn observe_screen(&mut self, screen: Screen) {
+        if !matches!(screen, Screen::Unknown | Screen::NetworkRetry) {
+            self.attempts = 0;
+        }
+    }
+
+    pub(super) fn target(
+        &self,
+        now: Instant,
+        limit: Option<std::num::NonZeroU32>,
+    ) -> Result<Option<Point>, String> {
+        if self
+            .last_tap
+            .is_some_and(|last| now.duration_since(last) < Duration::from_secs(3))
+        {
+            return Ok(None);
+        }
+        if limit.is_some_and(|max| self.attempts >= max.get()) {
+            return Err(format!(
+                "已达到网络重试上限（{} 次），仍未恢复连接",
+                self.attempts
+            ));
+        }
+        Ok(Some(NETWORK_RETRY_BUTTON))
+    }
+
+    pub(super) fn record_tap(&mut self, now: Instant) {
+        self.last_tap = Some(now);
+        self.attempts = self.attempts.saturating_add(1);
+    }
+}
+
 pub(super) fn unknown_screen_wait_message(
     server: Server,
     unknown_count: u32,
@@ -108,6 +147,7 @@ impl Runner {
 
         let mut unknown_count: u32 = 0;
         let mut last_detected_screen = Screen::Unknown;
+        let mut network_retry = NetworkRetryState::default();
 
         loop {
             self.checkpoint_run_statistics_if_due();
@@ -135,6 +175,44 @@ impl Runner {
                 detection
             };
             let screen = match detection.recoverable()? {
+                Ok(Screen::NetworkRetry) => {
+                    unknown_count = 0;
+                    self.settlement
+                        .friend_request
+                        .observe_screen(Screen::NetworkRetry);
+                    if self.is_cancelled() {
+                        continue;
+                    }
+                    let limit = self.config.network_retry_limit;
+                    match network_retry.target(Instant::now(), limit) {
+                        Ok(Some(point)) => {
+                            if !self.tap_at("NetworkRetry", point) {
+                                return Ok(());
+                            }
+                            network_retry.record_tap(Instant::now());
+                            let count = network_retry.attempts;
+                            let progress = limit
+                                .map_or_else(|| count.to_string(), |max| format!("{count}/{max}"));
+                            self.emit(
+                                "NetworkRetry",
+                                &format!(
+                                    "与游戏服务器的连接已断开，点击「やり直す」重试（{progress}）"
+                                ),
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(message) => {
+                            self.transition_lifecycle(RunnerLifecycleEvent::Failed {
+                                message: message.clone(),
+                            });
+                            self.emit("NetworkRetry", &format!("{message}，已停止"));
+                            self.save_recognition_failure(&message);
+                            return Ok(());
+                        }
+                    }
+                    support_trace.wait_for_poll(POLL_INTERVAL);
+                    continue;
+                }
                 Ok(s) => s,
                 Err(e) => {
                     self.transition_lifecycle(RunnerLifecycleEvent::Failed {
@@ -146,6 +224,7 @@ impl Runner {
                 }
             };
 
+            network_retry.observe_screen(screen);
             #[cfg(dev)]
             self.battle_trace.observe_exit(screen, self.is_cancelled());
 
@@ -236,6 +315,7 @@ impl Runner {
             }
 
             match screen {
+                Screen::NetworkRetry => unreachable!("handled before battle routing"),
                 Screen::RankUpQuest => {
                     unknown_count = 0;
                     last_detected_screen = screen;

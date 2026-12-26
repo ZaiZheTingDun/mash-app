@@ -140,6 +140,22 @@ async function renderStory(page: Page, id: string, view: View) {
   expect(errors).toEqual([]);
 }
 
+for (const view of [desktop, narrow]) {
+  test(`network retry limit in advanced settings (${view.appearance})`, async ({ page }) => {
+    await renderStory(page, "advanced-settings--default", view);
+    const input = page.getByRole("spinbutton", { name: "网络重试次数" });
+    const toggle = page.getByRole("switch", { name: "网络重试上限" });
+    await expect(toggle).toBeChecked();
+    await expect(input).toHaveValue("30");
+    await input.fill("7");
+    await toggle.click();
+    await expect(input).toBeDisabled();
+    await toggle.click();
+    await expect(input).toBeEnabled();
+    await expect(input).toHaveValue("7");
+  });
+}
+
 async function expectTextFits(labels: Locator, singleLine = true) {
   await expect(labels.first()).toBeVisible();
   const clipped = await labels.evaluateAll((elements, oneLine) => {
