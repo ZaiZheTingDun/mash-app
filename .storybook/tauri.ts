@@ -81,7 +81,11 @@ const switches = new Map([
 let recognition = DEFAULT_RECOGNITION_SETTINGS;
 let servantPicker = createServantPickerMock();
 let pinPreview = createPinPreview();
+let pinReadState: "loading" | "failed" | undefined;
 let pause: PinnedSupportPause | null = null;
+export function previewPinRead(state: "loading" | "failed") {
+  pinReadState = state;
+}
 export async function previewPinnedSupport(candidateId: string, warning?: string | null) {
   return pinPreview.select("preview", candidateId, warning);
 }
@@ -126,6 +130,7 @@ export function resetPreviewSettings() {
   recognition = DEFAULT_RECOGNITION_SETTINGS;
   servantPicker = createServantPickerMock();
   pinPreview = createPinPreview();
+  pinReadState = undefined;
   pause = null;
   autofill = createAutofillMock();
 }
@@ -172,6 +177,11 @@ export async function invoke(command: string, args?: PreviewArgs) {
     case "apply_team_autofill":
       return autofill.project;
     case "get_pinned_support":
+      if (pinReadState === "loading") return new Promise<never>(() => {});
+      if (pinReadState === "failed") {
+        pinReadState = undefined;
+        throw new Error("暂时无法读取队伍");
+      }
       return pinPreview.saved.get(args?.projectId ?? "")?.target ?? null;
     case "get_pinned_support_preview":
       return pinPreview.preview(args?.projectId ?? "");

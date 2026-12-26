@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, fn, within, userEvent } from "storybook/test";
-import { craftEssences, previewPinnedSupport } from "../.storybook/tauri";
+import { craftEssences, previewPinRead, previewPinnedSupport } from "../.storybook/tauri";
 import { ContentGrid, type SlotItem } from "../src/features/team/ContentGrid";
 import { createInitialProjectSlots } from "../src/features/team/projectSlots";
 import { editPreviewProject } from "../src/projectDevMock";
@@ -162,12 +162,37 @@ const candidates: Servant[] = [
 
 const pinArgs = { ...formation(true, false), servants: candidates, pinSupportEnabled: true };
 
+export const PinnedSupportLoading: Story = {
+  name: "固定助战 · 读取中",
+  args: { ...formation(false, true), pinSupportEnabled: true },
+  beforeEach: () => previewPinRead("loading"),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText("正在读取助战…")).toBeVisible();
+    await expect(canvas.queryByLabelText("编辑助战筛选设置")).toBeNull();
+    await expect(canvas.getByLabelText("礼装：万华镜")).toBeVisible();
+  },
+};
+
+export const PinnedSupportReadError: Story = {
+  name: "固定助战 · 读取失败后重试",
+  args: { ...formation(false, true), pinSupportEnabled: true },
+  beforeEach: () => previewPinRead("failed"),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText("固定状态未知")).toBeVisible();
+    await expect(canvas.queryByLabelText("编辑助战筛选设置")).toBeNull();
+    await userEvent.click(canvas.getByRole("button", { name: "重新读取" }));
+    await expect(await canvas.findByLabelText("编辑助战筛选设置")).toBeVisible();
+  },
+};
+
 export const PinnedSupportPicker: Story = {
   name: "固定助战 · 选择游戏画面中的助战",
   args: pinArgs,
   play: async ({ canvasElement }) => {
     const body = within(canvasElement.ownerDocument.body);
-    await userEvent.pointer({ keys: "[MouseRight]", target: body.getByText("助战") });
+    await userEvent.pointer({ keys: "[MouseRight]", target: await body.findByText("助战") });
     await userEvent.click(await body.findByRole("menuitem", { name: "固定助战" }));
     await body.findByRole("button", { name: /星空下的迦勒底御主/ });
   },

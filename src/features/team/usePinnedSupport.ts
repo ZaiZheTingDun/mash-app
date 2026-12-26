@@ -34,7 +34,9 @@ export function usePinnedSupport(project: Project | null) {
   }, [projectId, configuredId, configuredVariant, attempt]);
 
   if (!projectId) return null;
-  const target = confirmed?.projectId === projectId ? confirmed.target : null;
+  // Only an explicit null from Rust (or a successful unpin) exposes the
+  // ordinary filters. An initial read that is pending or failed is unknown.
+  const target = confirmed?.projectId === projectId ? confirmed.target : undefined;
   return {
     projectId,
     target,

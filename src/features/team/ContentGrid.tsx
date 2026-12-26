@@ -147,7 +147,7 @@ export function ContentGrid({
   const target = pin?.target;
   const displayedSupport = target
     ? servants.find(s => s.id === target.servantId && s.variantKey === target.variantKey) ?? null
-    : configuredSupport;
+    : pin && target === undefined ? null : configuredSupport;
   const displaySlots: SlotItem[] = slots.map((s) =>
     s.type === "support" ? { ...s, servant: displayedSupport } : s
   );

@@ -137,6 +137,7 @@ describe("固定助战", () => {
     } satisfies Project;
     pin.mockResolvedValue({ ...pinned, warning: "固定的是梅林，战斗仍按奥伯龙的指令执行，请检查技能和出卡。" });
     renderWithTheme(grid(active));
+    await screen.findByRole("button", { name: "编辑助战筛选设置" });
     const details = support().querySelector(".formation-card-details")!.textContent;
     await menu("固定助战");
     await userEvent.click(await screen.findByRole("button", { name: /星星.*梅林/ }));
@@ -218,11 +219,38 @@ describe("固定助战", () => {
     expect(pin).not.toHaveBeenCalled();
   });
 
+  it("keeps pinning and owned slots available while waiting for the ordinary support configuration", async () => {
+    let finish!: () => void;
+    get.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(null); }));
+    renderWithTheme(grid({ ...project, supportServantId: 316, supportGrandMode: true }));
+    const loading = within(support()).getByText("正在读取助战…");
+    await userEvent.click(loading);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(support()).queryByText("奥伯龙")).toBeNull();
+    expect(within(support()).queryByLabelText("关闭冠位模式")).toBeNull();
+    expect(within(support()).queryByLabelText("冠位礼装设置")).toBeNull();
+    fireEvent.contextMenu(support());
+    expect(await screen.findByRole("menuitem", { name: "固定助战" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "删除" })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    fireEvent.contextMenu(screen.getByText("梅林"));
+    expect(await screen.findByRole("menuitem", { name: "删除" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await act(async () => finish());
+    expect(within(support()).getByText("奥伯龙")).toBeVisible();
+    expect(within(support()).getByLabelText("关闭冠位模式")).toBeEnabled();
+    expect(within(support()).getAllByRole("button", { name: /选择冠位礼装/ })).toHaveLength(3);
+    await userEvent.click(within(support()).getByRole("button", { name: "助战筛选设置" }));
+    expect(await screen.findByRole("dialog", { name: "助战筛选设置" })).toBeVisible();
+  });
+
   it("recovers a failed read, uses the screenshot for broken artwork and rechecks the configured identity", async () => {
     get.mockRejectedValueOnce("读取失败").mockResolvedValueOnce(pinned)
       .mockResolvedValueOnce({ ...pinned, warning: "战斗仍按奥伯龙的指令执行" });
     const { rerender } = renderWithTheme(grid());
-    await userEvent.click(await screen.findByRole("button", { name: "重新读取" }));
+    expect(await screen.findByText("固定状态未知")).toBeVisible();
+    expect(within(support()).queryByRole("button", { name: "助战筛选设置" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "重新读取" }));
     await screen.findByText("固定助战");
     const image = within(support()).getByRole("img");
     await waitFor(() => expect(image).toHaveAttribute("src", "asset://art"));

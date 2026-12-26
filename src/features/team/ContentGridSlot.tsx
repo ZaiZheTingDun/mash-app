@@ -147,6 +147,7 @@ export function SortableSlot({
 
   const activator = useRef<HTMLDivElement | null>(null);
   const target = pin?.target;
+  const showConfig = !pin || target === null;
 
   const portrait = (
     <div
@@ -159,7 +160,7 @@ export function SortableSlot({
       onPointerDown={(event) => {
         if (!(event.target as Element).closest("button")) listeners?.onPointerDown(event);
       }}
-      onClick={target ? undefined : onSelect}
+      onClick={showConfig ? onSelect : undefined}
     >
       <div className="slot-header">
         <span className="formation-slot-number">{String(slotIndex + 1).padStart(2, "0")}</span>
@@ -180,7 +181,7 @@ export function SortableSlot({
         {pin && target && <PinnedSupportPreview key={pin.projectId} projectId={pin.projectId} />}
       </div>
       <div
-        className={`servant-portrait${servant || target ? " filled" : " empty"}${isSupport ? " support" : ""}${isSupport && !target && supportGrandMode ? " grand-support" : ""}${rarityClass ? ` ${rarityClass}` : ""}`}
+        className={`servant-portrait${servant || target ? " filled" : " empty"}${isSupport ? " support" : ""}${isSupport && showConfig && supportGrandMode ? " grand-support" : ""}${rarityClass ? ` ${rarityClass}` : ""}`}
       >
         {target ? (
           <PinnedSupportPortrait target={target} portraitSrc={portraitSrc} />
@@ -205,7 +206,7 @@ export function SortableSlot({
           >
             <PersonIcon width={28} height={28} className="support-slot-icon" />
             <Text size="1" weight="medium" className="support-slot-label">
-              助战
+              {showConfig ? "助战" : pin.error ? "固定状态未知" : "正在读取助战…"}
             </Text>
           </Flex>
         ) : (
@@ -222,10 +223,10 @@ export function SortableSlot({
             </Text>
           </Flex>
         )}
-        {isSupport && !target && (
+        {isSupport && showConfig && (
           <span className="support-corner-badge">支援</span>
         )}
-        {!target && onGrandModeToggle && (
+        {showConfig && onGrandModeToggle && (
           <button
             type="button"
             className={`support-grand-toggle${grandMode ? " active" : ""}`}
@@ -253,7 +254,7 @@ export function SortableSlot({
           <span title={target.servantName}><small>从者</small>{target.servantName || "未识别"}</span>
         </div>
       ) : (
-        (servant || isSupport || craftEssences.length > 0) && <div className="formation-card-details">
+        showConfig && (servant || isSupport || craftEssences.length > 0) && <div className="formation-card-details">
           {isSupport && (
             <FormationLevels onOpen={onSupportSettingsOpen} support level={supportServantLevel} np={supportNpLevel} skills={supportSkillLevels} append={supportAppendSkillLevels} starMapScore={supportStarMapScore} grandStarMapScore={supportGrandMode ? supportGrandStarMapScore : null} />
           )}
