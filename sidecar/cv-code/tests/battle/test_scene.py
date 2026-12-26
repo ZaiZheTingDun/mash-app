@@ -317,3 +317,10 @@ def test_bond_servant_match_prefers_exact_variant_over_perfect_substring(cv_sess
     result = cv_bond._best_servant_match(cv_session.catalogs, "贞德·Alter·Santa·Lily", "nameCN")
     assert result["id"] == 2
     assert result["score"] == 1.0
+
+
+def test_bond_servant_name_drops_result_page_text_behind_the_overlay():
+    # Read from a real capture: the bond gain of the page underneath ends the row.
+    for tail in ("×20获得5,436(+13,218)", "。×20获得6(+13,218)", "×40获得"):
+        name = cv_bond._extract_bond_servant_name(f"从者币（贞德〔Alter〕）{tail}", ["从者币"])
+        assert cv_bond._bond_normalize_text(name) == "贞德alter"

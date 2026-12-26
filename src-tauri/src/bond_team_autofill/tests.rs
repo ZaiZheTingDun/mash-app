@@ -39,6 +39,7 @@ fn empty() -> SolveInput {
         priority: Default::default(),
         borrowed: vec![],
         members: vec![],
+        crowned: Default::default(),
         copies: vec![],
         grand: None,
         cap: 99,
@@ -120,8 +121,10 @@ fn oracle(input: &SolveInput) -> (Merit, TeamKey) {
                     .iter()
                     .filter(|m| {
                         allowed(input.grand, m)
-                            && !slots.iter().enumerate().any(|(i, s)| {
-                                i != input.support
+                            && (slots[i].empty_mode != EmptyGrandMode::Grand
+                                || input.crowned.contains(&m.id))
+                            && !slots.iter().enumerate().any(|(j, s)| {
+                                j != input.support
                                     && s.member.as_ref().is_some_and(|x| x.id == m.id)
                             })
                     })
@@ -130,6 +133,10 @@ fn oracle(input: &SolveInput) -> (Merit, TeamKey) {
             )
         }
         for m in members {
+            if input.slots[i].member.is_none() {
+                slots[i].reward_open = slots[i].empty_mode != EmptyGrandMode::Normal
+                    && m.as_ref().is_some_and(|m| input.crowned.contains(&m.id));
+            }
             slots[i].member = m;
             let mut ces = vec![slots[i].equipment.clone()];
             if slots[i].member.is_some() && slots[i].equipment.is_none() {
@@ -205,6 +212,16 @@ fn check(input: &SolveInput) -> SolveResult {
     let mut slots = input.slots.clone();
     for (s, c) in slots.iter_mut().zip(&result.changes) {
         assert_eq!(s.id, c.slot);
+        assert_eq!(
+            c.added_grand,
+            s.empty_mode != EmptyGrandMode::Normal
+                && c.member
+                    .as_ref()
+                    .is_some_and(|m| input.crowned.contains(&m.id))
+        );
+        if s.member.is_none() && c.member.is_none() {
+            assert!(c.reward.is_none() && c.equipment.is_none());
+        }
         if c.member.is_some() {
             s.member = c.member.clone()
         }
@@ -656,19 +673,50 @@ fn benchmark_regional_inventory() {
             );
         }
     }
+}
+#[test]
+#[ignore = "synthetic inventory timing"]
+fn benchmark_empty_modes() {
+    use std::time::Instant;
     let mut large = empty();
     large.members = (1..=480).map(|id| member(id, id % 17)).collect();
     large.copies = (1..=1000)
         .map(|id| gear(id, if id % 5 == 0 { 1000 } else { 500 }, 12))
         .collect();
-    let start = Instant::now();
-    let plan = solve(&large);
-    println!(
-        "large 480/1000 solve={:?} visited={} pruned={}",
-        start.elapsed(),
-        plan.visited,
-        plan.pruned
-    );
+    for c in &mut large.copies {
+        c.equipment.reward_eligible = true;
+    }
+    large.crowned = (1..=9).map(|id| id * 17 - 1).collect();
+    for mode in ["normal", "mixed", "auto"] {
+        for (i, slot) in large.slots.iter_mut().enumerate() {
+            if i == large.support {
+                continue;
+            }
+            slot.empty_mode = match (mode, i) {
+                ("mixed", 0) => EmptyGrandMode::Grand,
+                ("mixed", 1) | ("auto", _) => EmptyGrandMode::Auto,
+                _ => EmptyGrandMode::Normal,
+            };
+        }
+        let start = Instant::now();
+        let plan = solve(&large);
+        println!(
+            "{mode} 480/1000 solve={:?} branches={} visited={} pruned={}",
+            start.elapsed(),
+            plan.branches,
+            plan.visited,
+            plan.pruned
+        );
+        assert!(plan.after_cost <= large.cap);
+        assert_eq!(
+            plan.branches,
+            match mode {
+                "normal" => 1,
+                "mixed" => 4,
+                _ => 32,
+            }
+        );
+    }
 }
 
 #[test]
@@ -680,10 +728,216 @@ fn separate_borrowed_copy_of_owned_identity_cannot_reduce_the_score_ceiling() {
     });
     input.members = vec![member(2, 1), member(3, 3)];
     input.copies.push(gear(7, 500, 2));
-    let r = solve(&input);
+    let r = check(&input);
     assert_eq!(r.changes.iter().filter(|c| c.member.is_some()).count(), 2);
     assert_eq!(
         r.changes.iter().map(|c| c.after).sum::<u64>(),
         2 * 10500 * 124
     );
+}
+
+#[test]
+fn empty_modes_match_independent_enumeration() {
+    use EmptyGrandMode::*;
+    let mut input = empty();
+    input.slots.truncate(4);
+    input.members = vec![member(1, 4), member(2, 1), member(3, 3)];
+    input.crowned.insert(1);
+    input.copies = vec![gear(10, 500, 2), gear(11, 1000, 12)];
+    input.copies[1].equipment.reward_eligible = true;
+    for mode in [Normal, Grand, Auto] {
+        input.slots[0].empty_mode = mode;
+        for other in [Grand, Auto, Normal] {
+            input.slots[1].empty_mode = other;
+            input.slots[3].empty_mode = Auto;
+            for cap in [1, 4, 6, 8, 10] {
+                input.cap = cap;
+                for wearer in [vec![], vec![1], vec![2]] {
+                    input.copies[1].equipment.effects[0].wearer_any = wearer;
+                    check(&input);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn auto_slot_keeps_the_lower_team_score_when_a_guide_benefits_the_priority_member() {
+    let mut input = empty();
+    input.slots.truncate(3);
+    input.slots[0].member = Some(member(1, 0));
+    input.slots[1].empty_mode = EmptyGrandMode::Auto;
+    input.cap = 3;
+    input.members = vec![
+        member(2, 3),
+        Member {
+            earning: BondState::Capped,
+            guidance: true,
+            ..member(3, 3)
+        },
+    ];
+    input.crowned.insert(2);
+    let mut reward = gear(10, 1000, 12);
+    reward.equipment.reward_eligible = true;
+    input.copies.push(reward);
+
+    // The crowned layout is searched first and earns more for the whole team.
+    let team = check(&input);
+    assert!(team.changes[1].added_grand);
+    assert_eq!(team.changes[1].reward.as_ref().unwrap().instance, 10);
+    assert_eq!(team.changes[0].after, 1_364_000);
+    input.priority.insert(0);
+    let guided = check(&input);
+    assert_eq!(guided.changes[1].member.as_ref().unwrap().id, 3);
+    assert!(!guided.changes[1].added_grand);
+    assert!(guided.changes[1].reward.is_none());
+    assert_eq!(guided.changes[0].after, 1_550_000);
+
+    input.slots[1].empty_mode = EmptyGrandMode::Grand;
+    assert!(check(&input).changes[1].added_grand);
+}
+
+#[test]
+fn grand_slot_does_not_take_priority_and_auto_can_choose_either() {
+    use EmptyGrandMode::*;
+    let mut input = empty();
+    input.slots.truncate(3);
+    input.cap = 5;
+    input.slots[0].empty_mode = Grand;
+    input.members = vec![member(1, 5), member(2, 3)];
+    input.crowned.insert(1);
+    // Same score and count. Cheaper member wins even with a feasible Grand slot.
+    assert!(check(&input).changes[0].member.is_none());
+    input.copies = vec![gear(3, 1500, 2), gear(4, 1000, 12)];
+    input.copies[1].equipment.reward_eligible = true;
+    assert!(check(&input).changes[0].member.is_none());
+    input.slots[0].empty_mode = Auto;
+    input.slots[1].empty_mode = Grand;
+    let normal = check(&input);
+    assert_eq!(normal.changes[0].member.as_ref().unwrap().id, 2);
+    input.copies[0].equipment.effects[0].rate = 500;
+    let grand = check(&input);
+    assert!(grand.changes[0].added_grand);
+    assert_eq!(grand.changes[0].reward.as_ref().unwrap().instance, 4);
+    input.cap = 7;
+    let both = check(&input);
+    assert_eq!(both.after_cost, 7);
+    assert_eq!(both.changes[0].equipment.as_ref().unwrap().instance, 3);
+    assert_eq!(both.changes[0].reward.as_ref().unwrap().instance, 4);
+    input.slots[0].empty_mode = Normal;
+    input.members.truncate(1);
+    input.copies.clear();
+    assert!(!check(&input).changes[0].added_grand);
+    input.slots[0].empty_mode = Auto;
+    assert!(check(&input).changes[0].added_grand);
+    input.grand = Some(GrandClass::Extra1Earth);
+    assert!(check(&input).changes.iter().all(|c| c.member.is_none()));
+    input.members[0].class = "Ruler".into();
+    assert!(check(&input).changes[0].added_grand);
+    input.grand = Some(GrandClass::Saber);
+    assert!(check(&input).changes.iter().all(|c| c.member.is_none()));
+}
+
+#[test]
+fn shared_capacity_search_matches_oracle_for_mixed_slots_and_guides() {
+    use EmptyGrandMode::*;
+    let mut input = empty();
+    input.slots.truncate(4);
+    input.slots[0].empty_mode = Auto;
+    input.slots[1].empty_mode = Grand;
+    input.slots[3].empty_mode = Auto;
+    input.slots[2].member = Some(member(1, 0));
+    input.crowned.extend([1, 2]);
+    input.members = vec![member(1, 2), member(2, 1), member(3, 0), member(4, 3)];
+    input.members[1].earning = BondState::Capped;
+    input.members[1].guidance = true;
+    input.copies = vec![gear(10, 500, 3), gear(11, 500, 5), gear(12, 1000, 3)];
+    for c in &mut input.copies {
+        c.equipment.reward_eligible = true;
+    }
+    input.copies[2].equipment.effects[0].target_groups = vec![vec![1], vec![0]];
+    // One ordinary position may already be occupied. The layouts with
+    // one crown do not necessarily have equal usable ordinary capacity.
+    for locked in [None, Some(gear(20, 200, 1))] {
+        input.slots[0].equipment = locked;
+        for pricing in [Some(3), Some(0), None] {
+            input.copies[0].equipment.cost = pricing;
+            for wearer in [vec![], vec![2]] {
+                input.copies[2].equipment.effects[0].wearer_any = wearer;
+                for cap in [2, 5, 9, 15] {
+                    input.cap = cap;
+                    check(&input);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn interchangeable_gear_preserves_cost_and_normal_first_tie_breaks() {
+    let mut input = empty();
+    input.slots.truncate(3);
+    input.slots[0].empty_mode = EmptyGrandMode::Grand;
+    input.crowned.insert(1);
+    input.members = vec![member(1, 0), member(2, 0)];
+    input.copies = vec![gear(12, 1000, 8), gear(11, 500, 8), gear(10, 250, 1)];
+    for c in &mut input.copies {
+        c.equipment.reward_eligible = true;
+    }
+    let result = check(&input);
+    assert_eq!(result.after_cost, 9);
+    assert_eq!(result.changes[0].reward.as_ref().unwrap().instance, 12);
+    input.copies.reverse();
+    check(&input);
+}
+
+#[test]
+#[ignore = "synthetic inventory timing with diverse target conditions"]
+fn benchmark_diverse_empty_modes() {
+    use std::time::Instant;
+    let mut input = empty();
+    input.cap = 112;
+    input.members = (1..=204)
+        .map(|id| {
+            let mut m = member(id, [4, 7, 12, 16][id as usize % 4]);
+            m.traits = (0..8).filter(|bit| id & (1 << bit) != 0).collect();
+            m
+        })
+        .collect();
+    input.copies = [1000, 500, 500, 500, 500, 500, 250, 250, 250]
+        .into_iter()
+        .chain([2000; 8])
+        .enumerate()
+        .map(|(i, rate)| {
+            let mut c = gear(i as u32 + 1, rate, 12);
+            c.equipment.reward_eligible = true;
+            if i >= 9 {
+                c.equipment.effects[0].target_any = vec![(i - 9) as u32];
+            }
+            c
+        })
+        .collect();
+    for count in [7, 12] {
+        input.crowned = (1..=count).map(|i| i * 17).collect();
+        for auto in [0, 1, 2, 5] {
+            for (i, slot) in [0, 1, 3, 4, 5].into_iter().enumerate() {
+                input.slots[slot].empty_mode = if i < auto {
+                    EmptyGrandMode::Auto
+                } else {
+                    EmptyGrandMode::Normal
+                };
+            }
+            let start = Instant::now();
+            let result = solve(&input);
+            println!(
+                "{count} crowns, {auto} auto: {:?}, visited={}, pruned={}, score={}, cost={}",
+                start.elapsed(),
+                result.visited,
+                result.pruned,
+                result.changes.iter().map(|c| c.after).sum::<u64>(),
+                result.after_cost
+            );
+            assert!(result.after_cost <= input.cap);
+        }
+    }
 }

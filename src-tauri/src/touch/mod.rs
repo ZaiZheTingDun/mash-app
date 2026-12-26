@@ -13,7 +13,7 @@
 
 use crate::adb::Adb;
 
-const TOUCH_JITTER_PX: i32 = 6;
+pub(crate) const TOUCH_JITTER_PX: i32 = 6;
 
 pub mod adb_input;
 mod gesture;

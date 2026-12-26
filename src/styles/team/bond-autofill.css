@@ -61,18 +61,19 @@
 .bond-team tr[data-priority] { background: var(--mash-color-surface-selected); }
 .bond-team tr[data-priority] .bond-slot-number { color: var(--mash-color-state-selected); font-weight: var(--mash-weight-semibold); }
 .bond-team[aria-busy="true"] tbody td,
+.bond-team[aria-busy="true"] .bond-grand-notice,
 .bond-team[aria-busy="true"] .bond-item[data-added] { visibility: hidden; }
 .bond-item { display: flex; align-items: center; gap: var(--space-3); padding-right: var(--space-3); }
 .bond-member { display: grid; grid-template-columns: var(--bond-slot-number-width) minmax(0, 1fr); align-items: center; }
 .bond-member-label { flex: 1; min-width: 0; }
-.bond-member-title, .bond-member-actions { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.bond-member-title, .bond-member-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; }
 .bond-member-title > button { flex: none; }
+.bond-member-info { min-width: 0; flex: 1 1 4em; display: grid; gap: var(--space-1); }
+.bond-grand-notice { margin: var(--space-1) var(--space-1) 0 var(--bond-slot-number-width); }
 .bond-member-actions {
   --icon-size: 13px;
   --action-spacing: calc(var(--icon-size) + var(--mash-space-3) + 2 * var(--space-1));
-  flex-wrap: wrap;
   align-items: flex-start;
-  gap: var(--space-1);
   margin: var(--mash-space-2) 0 0 calc(-1 * var(--space-1));
 }
 .bond-member-actions button {
@@ -186,7 +187,7 @@
   .bond-member-title > button { padding-inline: var(--space-1); font-size: var(--font-size-1); white-space: normal; }
   .bond-member-actions { grid-column: 1 / -1; margin-top: 0; }
 }
-@media (max-width: 520px) {
+@media (max-width: 700px) {
   .bond-header, .bond-body, .bond-footer { padding-inline: var(--space-3); }
   .bond-team { --bond-thumb-size: 30px; --bond-slot-number-width: 18px; }
   .bond-item { gap: var(--space-1); padding-right: var(--space-1); }
@@ -195,8 +196,10 @@
   .bond-rate-col { width: 66px; }
   .bond-rate { white-space: normal; overflow-wrap: anywhere; }
   .bond-mlb { width: 11px; height: 11px; }
+  .bond-metrics strong { font-size: var(--font-size-3); }
+}
+@media (max-width: 520px) {
   .bond-metrics { grid-auto-flow: row; }
   .bond-metrics > div { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; justify-content: space-between; }
   .bond-metrics > div + div { border-inline-start: 0; border-top: 1px solid var(--mash-color-border-default); }
-  .bond-metrics strong { font-size: var(--font-size-3); }
 }

@@ -73,23 +73,28 @@ export function BondFormationPreview({ slots, members, names, equipment, rewards
             </div>
             <div className="bond-member-label">
               <div className="bond-member-title">
-              <span className="bond-item-name" title={names[i]}>{names[i]}</span>
-              {slot.addedMember && !slot.support && slot.servantId === 1 && (
-                slot.variant === "1:3" ? <Text size="1" color="gray">圣骑士 · 16 Cost</Text> :
-                <AlertDialog.Root>
-                  <AlertDialog.Trigger>
-                    <Button size="1" variant="soft" disabled={busy}>更改 Cost</Button>
-                  </AlertDialog.Trigger>
-                  <AlertDialog.Content maxWidth="380px">
-                    <AlertDialog.Title>更改玛修 Cost</AlertDialog.Title>
-                    <AlertDialog.Description size="2">将玛修从普通形态（0 Cost）更改为圣骑士形态（16 Cost），并重新计算补全方案？</AlertDialog.Description>
-                    <AlertDialog.Actions mt="4">
-                      <AlertDialog.Cancel><Button variant="soft" color="gray">取消</Button></AlertDialog.Cancel>
-                      <AlertDialog.Action><Button onClick={onConfirmMashPaladin}>更改并重新计算</Button></AlertDialog.Action>
-                    </AlertDialog.Actions>
-                  </AlertDialog.Content>
-                </AlertDialog.Root>
-              )}
+                <div className="bond-member-info">
+                  <span className="bond-item-name" title={names[i]}>{names[i]}</span>
+                  {slot.addedMember && !slot.support && (
+                    <Text size="1" color={slot.addedGrand ? "gold" : "gray"}>{slot.addedGrand ? "冠位" : "普通"}</Text>
+                  )}
+                </div>
+                {slot.addedMember && !slot.support && servantId === 1 && (
+                  slot.variant === "1:3" ? <Text size="1" color="gray">圣骑士 · 16 Cost</Text> :
+                  <AlertDialog.Root>
+                    <AlertDialog.Trigger>
+                      <Button size="1" variant="soft" disabled={busy}>更改 Cost</Button>
+                    </AlertDialog.Trigger>
+                    <AlertDialog.Content maxWidth="380px">
+                      <AlertDialog.Title>更改玛修 Cost</AlertDialog.Title>
+                      <AlertDialog.Description size="2">将玛修从普通形态（0 Cost）更改为圣骑士形态（16 Cost），并重新计算补全方案？</AlertDialog.Description>
+                      <AlertDialog.Actions mt="4">
+                        <AlertDialog.Cancel><Button variant="soft" color="gray">取消</Button></AlertDialog.Cancel>
+                        <AlertDialog.Action><Button onClick={onConfirmMashPaladin}>更改并重新计算</Button></AlertDialog.Action>
+                      </AlertDialog.Actions>
+                    </AlertDialog.Content>
+                  </AlertDialog.Root>
+                )}
               </div>
               {!slot.support && servantId != null && <div className="bond-member-actions">
                 {slot.addedMember
@@ -105,7 +110,11 @@ export function BondFormationPreview({ slots, members, names, equipment, rewards
               </div>}
             </div>
           </div>
-        </div></th>
+        </div>
+          {slot.grandNotice && <Text as="div" size="1" color="orange" className="bond-grand-notice">
+            {slot.grandNotice}
+          </Text>}
+        </th>
         <td><EquipmentCard ce={ce} card={cards[ce.ids[0]]} support={slot.support} added={slot.addedCe} /></td>
         <td>{reward && <EquipmentCard ce={reward} card={cards[reward.ids[0]]} support={slot.support} added={reward.added} />}</td>
         <td className="bond-rate">

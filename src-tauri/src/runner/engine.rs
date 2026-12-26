@@ -321,6 +321,11 @@ impl Runner {
                     last_detected_screen = screen;
                     self.handle_battle_result_bond()?;
                 }
+                Screen::BattleResultBondCe => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_battle_result_bond_ce()?;
+                }
                 Screen::BattleResultExp => {
                     unknown_count = 0;
                     last_detected_screen = screen;
@@ -340,6 +345,15 @@ impl Runner {
                     unknown_count = 0;
                     last_detected_screen = screen;
                     self.handle_battle_result_continue()?;
+                }
+                Screen::ServantInventoryFull => {
+                    self.run
+                        .finish_with_reason(BattleStopReason::ServantInventoryFull);
+                    self.emit_warn(
+                        "ServantInventoryFull",
+                        "从者数已超上限，自动化已停止。请至少留出 1 个从者空位后重新启动。",
+                    );
+                    return Ok(());
                 }
                 Screen::APRecovery => {
                     unknown_count = 0;

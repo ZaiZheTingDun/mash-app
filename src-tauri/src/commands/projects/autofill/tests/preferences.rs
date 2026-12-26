@@ -63,6 +63,44 @@ fn priorities_match_only_existing_owned_slots_and_preview_uses_camel_case() {
 }
 
 #[test]
+fn excluding_and_restoring_a_crowned_candidate_keeps_its_corrected_rank() {
+    let (mut inventory, catalog, mut project, forms) = fixture(Some(3));
+    inventory.grand_masters.insert(200);
+    inventory.grand_complete = true;
+    inventory.bonds.get_mut(&200).unwrap().exceed = Some(5);
+    project.slots[0].empty_grand_mode = EmptyGrandMode::Grand;
+    project.slots[1].servant_id = Some(1);
+    let materials = Materials {
+        inventory: &inventory,
+        catalog: &catalog,
+        forms: &forms,
+        ce_root: None,
+        server: Server::Cn,
+        now: 0,
+    };
+    let preview = |excluded| {
+        let prefs = Preferences {
+            excluded,
+            overrides: BTreeMap::from([(2, 15)]),
+        };
+        let prepared = materials.prepare_with(&project, &Confirmations::default(), &prefs);
+        present(&project, prepared).0
+    };
+    let excluded = preview(BTreeSet::from([2]));
+    assert!(excluded.slots.iter().all(|slot| !slot.added_member));
+    let restored = preview(BTreeSet::new());
+    let slot = &restored.slots[0];
+    assert!(slot.added_grand && slot.added_member);
+    assert_eq!(slot.servant_id, Some(2));
+    let bond = slot.bond.unwrap();
+    assert_eq!(
+        (bond.captured, bond.rank, bond.state),
+        (Some(2), Some(15), BondState::Capped)
+    );
+    assert_eq!(slot.after, 0);
+}
+
+#[test]
 fn exclusions_preserve_ownership_and_equipment_even_if_no_candidates_remain() {
     let (mut inv, catalog, mut project, forms) = fixture(Some(25));
     project.slots[0].servant_id = Some(2);

@@ -15,10 +15,50 @@ fn legacy_zero_counts_are_unset_in_both_the_editor_and_the_runner() {
     assert_eq!(project.repeat_count, None);
     assert_eq!(project.ap_recovery_limits.gold, None);
     assert_eq!(project.ap_recovery_limits.silver, Some(4));
+    assert_eq!(
+        json!(project.ap_recovery_order),
+        json!(["gold", "silver", "bronze", "copper", "rainbow"])
+    );
     let run = crate::runner::RunConfig::from_project(project);
     assert_eq!(run.max_mission_runs, project.repeat_count);
     assert_eq!(run.ap_recovery_limits, project.ap_recovery_limits);
     assert_eq!(std::fs::read_to_string(path).unwrap(), legacy.to_string());
+}
+
+#[test]
+fn complete_order_survives_reload_without_enabling_items_or_leaking_to_another_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("projects.json");
+    let other = dir.path().join("other.json");
+    let project = new_project("队伍".into(), false, GrandClass::Saber);
+    for file in [&path, &other] {
+        write_projects_to_path(file, std::slice::from_ref(&project)).unwrap();
+    }
+    let edit = |change| {
+        save_patch(
+            &path,
+            &project.id,
+            serde_json::from_value(change).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap()
+    };
+    edit(json!({"apRecoveryOrder": ["bronze", "gold", "bronze", "copper", "rainbow"]}));
+    let saved = read_projects_from_path(&path).unwrap().remove(0);
+    let order = json!(["bronze", "gold", "copper", "rainbow", "silver"]);
+    assert_eq!(json!(saved.ap_recovery_order), order);
+    assert!(saved.ap_recovery_items.is_empty());
+    edit(json!({"apRecoveryItems": ["gold", "bronze"]}));
+    edit(json!({"apRecoveryLimits": {"gold": 3}}));
+    let updated = edit(json!({"repeatMode": "count", "repeatCount": 2}));
+    assert_eq!(json!(updated.ap_recovery_order), order);
+    assert_eq!(updated.ap_recovery_items.len(), 2);
+    assert_eq!(updated.ap_recovery_limits.gold, Some(3));
+    assert_eq!(updated.repeat_count, Some(2));
+    assert_eq!(
+        read_projects_from_path(&other).unwrap()[0].ap_recovery_order,
+        project.ap_recovery_order
+    );
 }
 
 #[test]
@@ -47,6 +87,7 @@ fn saves_only_the_requested_project_fields_across_reloads() {
         )
         .unwrap()
     };
+    patch(json!({"apRecoveryOrder": ["silver", "gold"]}));
     patch(json!({"apRecoveryLimits": {"gold": 1}}));
     patch(json!({"repeatMode": "count", "repeatCount": 3}));
     patch(json!({"name": "重命名"}));
@@ -61,6 +102,8 @@ fn saves_only_the_requested_project_fields_across_reloads() {
     assert_eq!(recognition.verify_skill_activation, None);
     assert_eq!(recognition.support_ce_threshold, Some(0.85));
     assert_eq!(saved[1].id, b.id);
+    assert_ne!(saved[0].ap_recovery_order, saved[1].ap_recovery_order);
+    assert_eq!(saved[1].ap_recovery_order, b.ap_recovery_order);
     assert_eq!(saved[1].ap_recovery_limits.gold, None);
     assert_eq!(saved[1].repeat_count, None);
     patch(json!({"apRecoveryLimits": {"gold": null}}));

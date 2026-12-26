@@ -14,6 +14,7 @@ const servants = ["甲", "乙", "丙", "丁"].map((name_cn, index) => ({
 }));
 const project: Project = {
   id: "p1", name: "队伍", repeatMission: false, advancedMode: false, supportServantId: 2,
+  apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
   slots: createInitialProjectSlots().map((slot, i) => ({ ...slot, servantId: [2, 3, 2][i] ?? null })),
 };
 const earning = { captured: 8, rank: 8, cap: 10, manual: false, state: "earning" } as const;
@@ -27,6 +28,7 @@ const base: AutofillPreview = {
   slots: project.slots.map(({ id, type }, i) => ({
     id, support: type === "support", servantId: [2, 3, 2, 4][i] ?? null, variant: null,
     priority: false, addedCe: i === 0, addedMember: i === 3, ceId: i === 0 ? 330 : null, mlb: i === 0,
+    addedGrand: false, grandNotice: null,
     before: i === 0 ? 1_000_000 : 0, after: i === 0 ? 1_100_000 : i === 3 ? 1_000_000 : 0,
     bonuses: i === 0 ? [{ kind: "equipment", slot: 0, rate: 1000 }] : [], note: null,
     bond: i === 1 ? { ...earning, cap: null, state: "unknown" } : i === 0 || i === 3 ? earning : null,

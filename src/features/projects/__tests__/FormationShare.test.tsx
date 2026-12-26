@@ -10,7 +10,7 @@ import { createInitialProjectSlots } from "../../team/projectSlots";
 
 function renderProjectBar(overrides: Partial<ComponentProps<typeof ProjectBar>> = {}) {
   return renderWithTheme(<ProjectBar
-    projects={[{ id: "p1", name: "队伍甲", advancedMode: false, supportServantId: null, slots: createInitialProjectSlots(), repeatMission: false }]}
+    projects={[{ apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"], id: "p1", name: "队伍甲", advancedMode: false, supportServantId: null, slots: createInitialProjectSlots(), repeatMission: false }]}
     projectCatalog={{ schemaVersion: 1, groups: [{ id: "weekly", name: "周回", projectIds: ["p1"] }], ungroupedProjectIds: [] }}
     activeProjectId="p1"
     onProjectSelect={vi.fn()}

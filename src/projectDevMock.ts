@@ -1,8 +1,14 @@
 // Browser preview only. Desktop edits and scene updates are owned by Rust.
 import { relocateGrandServants, relocateGrandCardStrategySlots } from "./features/advanced/grandRuleSlots";
 import { relocateBattleSceneMembers, relocateAdvancedBattleSceneMembers } from "./features/team/partyServants";
+import {
+  normalizeSupportGrandCraftEssenceIdLists, normalizeSupportGrandCraftEssenceMlbRequired,
+} from "./features/team/supportSettingsModel";
 import type { AdvancedBattleScene, BattleScene } from "./types/command";
-import { DUPLICATE_OWNED_SERVANT, type ProjectPatch, type FormationChange, type OwnedGrandSlotChange, type Project, type ProjectSlot } from "./types/project";
+import {
+  DUPLICATE_OWNED_SERVANT, type CraftEssenceEndpoint, type FormationChange, type OwnedGrandSlotChange,
+  type Project, type ProjectPatch, type ProjectSlot,
+} from "./types/project";
 
 type EditCommand = "patch_project" | "mutate_formation" | "delete_slot_servant" | "update_owned_grand_slot";
 type SlotEdit = FormationChange | { type: "clearServant"; slotId: string };
@@ -51,7 +57,58 @@ function setEquipment(slot: ProjectSlot, ids: number[]) {
   if (slot.craftEssenceId !== previous) delete slot.ownedCraftEssenceMlb;
 }
 
+function swapCraftEssences(project: Project, from: CraftEssenceEndpoint, to: CraftEssenceEndpoint) {
+  const error = "礼装位置已变化，请重新拖动";
+  const source = project.slots.find(slot => slot.id === from.slotId);
+  const target = project.slots.find(slot => slot.id === to.slotId);
+  if (!source || !target || source.type !== target.type ||
+      (source === target && from.position === to.position) ||
+      [from, to].some(end => end.position !== "first" && end.position !== "third")) {
+    throw new Error(error);
+  }
+  if (source.type === "support") {
+    if (source !== target || !project.supportGrandMode) throw new Error(error);
+    const [first, bond, third] = normalizeSupportGrandCraftEssenceIdLists(
+      project.supportGrandCraftEssenceIdLists, project.supportGrandCraftEssenceIds,
+    );
+    const [firstMlb, bondMlb, thirdMlb] = normalizeSupportGrandCraftEssenceMlbRequired(
+      project.supportGrandCraftEssenceMlbRequired,
+    );
+    project.supportGrandCraftEssenceIdLists = [third, bond, first];
+    project.supportGrandCraftEssenceIds = [third[0] ?? null, bond[0] ?? null, first[0] ?? null];
+    project.supportGrandCraftEssenceMlbRequired = [thirdMlb, bondMlb, firstMlb];
+    return;
+  }
+
+  function read(slot: ProjectSlot, position: CraftEssenceEndpoint["position"]) {
+    if (position === "third") {
+      if (!slot.ownedGrandMode) throw new Error(error);
+      return { id: slot.ownedGrandCraftEssenceId, mlb: slot.ownedGrandCraftEssenceMlb };
+    }
+    const id = slot.craftEssenceId ?? slot.craftEssenceIds?.[0];
+    if (slot.servantId == null && id == null) throw new Error(error);
+    return { id, mlb: slot.ownedCraftEssenceMlb };
+  }
+  function write(slot: ProjectSlot, position: CraftEssenceEndpoint["position"], ce: ReturnType<typeof read>) {
+    if (position === "third") {
+      slot.ownedGrandCraftEssenceId = ce.id ?? null;
+      slot.ownedGrandCraftEssenceMlb = ce.mlb ?? null;
+    } else {
+      setEquipment(slot, ce.id == null ? [] : [ce.id]);
+      if (ce.mlb == null) delete slot.ownedCraftEssenceMlb;
+      else slot.ownedCraftEssenceMlb = ce.mlb;
+    }
+  }
+  const left = read(source, from.position);
+  const right = read(target, to.position);
+  write(source, from.position, right);
+  write(target, to.position, left);
+}
+
 function applySlotEdit(project: Project, change: SlotEdit) {
+  if (change.type === "swapCraftEssences") {
+    return swapCraftEssences(project, change.from, change.to);
+  }
   if (change.type === "reorder") {
     const remaining = new Map(project.slots.map(slot => [slot.id, slot]));
     const error = "编队位置已变化，请重新排列";
@@ -66,6 +123,11 @@ function applySlotEdit(project: Project, change: SlotEdit) {
   }
   const slot = project.slots.find(item => item.id === change.slotId);
   if (!slot) throw new Error("槽位不存在");
+  if (change.type === "setEmptyGrandMode") {
+    if (slot.type !== "servant" || slot.servantId != null) throw new Error("位置已变化，请重新选择自有空槽");
+    slot.emptyGrandMode = change.mode;
+    return;
+  }
   if (change.type === "setMlbRequired") {
     slot.craftEssenceMlbRequired = change.required;
     return;
@@ -106,7 +168,8 @@ function applySlotEdit(project: Project, change: SlotEdit) {
       )) {
         throw DUPLICATE_OWNED_SERVANT;
       }
-      slot.ownedGrandMode = false;
+      slot.ownedGrandMode = slot.servantId == null && id != null && slot.emptyGrandMode === "grand";
+      delete slot.emptyGrandMode;
       slot.bondLimitTarget = null;
       slot.ownedGrandBondCraftEssenceId = slot.ownedGrandCraftEssenceId = null;
       slot.ownedGrandCraftEssenceMlb = null;

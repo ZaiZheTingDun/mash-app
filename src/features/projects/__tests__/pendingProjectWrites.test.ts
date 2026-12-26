@@ -82,6 +82,19 @@ describe("pending project writes", () => {
     await expect(writes.wait("a")).resolves.toBeUndefined();
   });
 
+  it("only retries a failed recovery order within its own profile and project", async () => {
+    const writes = new PendingProjectWrites();
+    const otherProfile = new PendingProjectWrites();
+    const order = projectPatchFields({ apRecoveryOrder: ["rainbow", "gold", "silver", "bronze", "copper"] });
+    await expect(writes.track("a", order, async () => { throw new Error("写入失败"); })).rejects.toThrow();
+    await writes.track("a", "apRecoveryItems", async () => {});
+    await expect(otherProfile.wait("a", "duplicate")).resolves.toBeUndefined();
+    await expect(writes.wait("b", "duplicate")).resolves.toBeUndefined();
+    await expect(writes.wait("a", "duplicate")).rejects.toThrow("运行设置");
+    await writes.track("a", order, async () => {});
+    await expect(writes.wait("a", "duplicate")).resolves.toBeUndefined();
+  });
+
   it("only holds up copying for run inputs that still differ from the saved team", async () => {
     const writes = new PendingProjectWrites();
     const fail = async () => { throw new Error("写入失败"); };

@@ -200,14 +200,16 @@ impl SidecarClient {
             .map_err(|error| format!("invalid read_bond_level_up response: {error}"))?)
     }
 
-    /// Read whether each bond result column already sits at its cap.
+    /// Read the cap state and level-up marks of each bond result column, which
+    /// stay visible behind the level-up `overlay`.
     pub fn read_bond_columns(
         &mut self,
         columns: &[u32],
-    ) -> Result<Vec<Option<BondColumnState>>, CvError> {
+        overlay: bool,
+    ) -> Result<Vec<BondColumn>, CvError> {
         let req = request(
             SidecarCommand::ReadBondColumns,
-            serde_json::json!({ "columns": columns }),
+            serde_json::json!({ "columns": columns, "overlay": overlay }),
         )?;
         let resp = self.send_recv_with_timeout(&req, Duration::from_secs(30))?;
         if let Some(err) = resp.get("error").and_then(|value| value.as_str()) {

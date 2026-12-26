@@ -167,6 +167,7 @@ fn bond_level_read(level: Option<u32>) -> BondLevelUpReadResult {
         servant_name: None,
         servant_name_matched: None,
         servant_collection_no: None,
+        servant_collection_nos: Vec::new(),
         reason: None,
         servant_match_score: None,
         confidence: None,
@@ -177,11 +178,11 @@ fn bond_level_read(level: Option<u32>) -> BondLevelUpReadResult {
 #[test]
 fn bond_result_stop_action_ignores_normal_bond_page() {
     assert_eq!(
-        bond_result_stop_action(true, None, false, false, false),
+        bond_result_stop_action(true, None, false, false, false, false),
         BondResultStopAction::Continue
     );
     assert_eq!(
-        bond_result_stop_action(false, None, true, true, false),
+        bond_result_stop_action(false, None, true, true, false, false),
         BondResultStopAction::Continue
     );
 }
@@ -189,7 +190,7 @@ fn bond_result_stop_action_ignores_normal_bond_page() {
 #[test]
 fn bond_result_stop_action_stops_on_any_level_up_when_enabled() {
     assert_eq!(
-        bond_result_stop_action(true, None, true, false, false),
+        bond_result_stop_action(true, None, true, false, false, false),
         BondResultStopAction::StopOnLevelUp
     );
 }
@@ -201,15 +202,15 @@ fn bond_result_stop_action_stops_on_max_level_threshold() {
     let above = bond_level_read(Some(11));
 
     assert_eq!(
-        bond_result_stop_action(true, Some(&below), false, true, false),
+        bond_result_stop_action(true, Some(&below), false, true, false, false),
         BondResultStopAction::Continue
     );
     assert_eq!(
-        bond_result_stop_action(true, Some(&max), false, true, false),
+        bond_result_stop_action(true, Some(&max), false, true, false, false),
         BondResultStopAction::StopOnMaxLevel
     );
     assert_eq!(
-        bond_result_stop_action(true, Some(&above), false, true, false),
+        bond_result_stop_action(true, Some(&above), false, true, false, false),
         BondResultStopAction::StopOnMaxLevel
     );
 }
@@ -218,11 +219,11 @@ fn bond_result_stop_action_stops_on_max_level_threshold() {
 fn bond_result_stop_action_releases_selected_servants_instead_of_stopping_at_max() {
     let max = bond_level_read(Some(10));
     assert_eq!(
-        bond_result_stop_action(true, Some(&max), false, true, true),
+        bond_result_stop_action(true, Some(&max), false, true, true, false),
         BondResultStopAction::Continue
     );
     assert_eq!(
-        bond_result_stop_action(true, Some(&max), true, true, true),
+        bond_result_stop_action(true, Some(&max), true, true, true, false),
         BondResultStopAction::StopOnLevelUp
     );
 }
@@ -232,18 +233,47 @@ fn bond_result_stop_action_continues_when_max_level_read_fails() {
     let failed = bond_level_read(None);
 
     assert_eq!(
-        bond_result_stop_action(true, Some(&failed), false, true, false),
+        bond_result_stop_action(true, Some(&failed), false, true, false, false),
         BondResultStopAction::Continue
     );
     assert_eq!(
-        bond_result_stop_action(true, None, false, true, false),
+        bond_result_stop_action(true, None, false, true, false, false),
         BondResultStopAction::Continue
+    );
+}
+
+#[test]
+fn bond_ce_page_between_results_neither_adds_nor_loses_a_round() {
+    let config: RunConfig = serde_json::from_value(minimal_run_config_json()).unwrap();
+    let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, Some(2));
+    let mut settlement = Settlement::default();
+
+    // Opened by the player before the fight: returning to setup is no settlement.
+    for screen in [
+        Screen::SupportSelect,
+        Screen::BattleResultBondCe,
+        Screen::SupportSelect,
+        Screen::BattleResultBondCe,
+        Screen::TeamConfirm,
+        Screen::Battle,
+        Screen::BattleResultBond,
+        Screen::BattleResultBondCe,
+        Screen::BattleResultBond,
+        Screen::BattleResultExp,
+        Screen::BattleResultLoot,
+    ] {
+        assert_eq!(settlement.observe(screen, &config, &run), None, "{screen}");
+    }
+    assert_eq!(
+        settlement.observe(Screen::BattleResultContinue, &config, &run),
+        Some(1)
     );
 }
 
 #[test]
 fn battle_result_popup_skip_only_applies_to_result_screens() {
     assert!(is_battle_result_screen(Screen::BattleResultBond));
+    assert!(is_battle_result_screen(Screen::BattleResultBondCe));
     assert!(is_battle_result_screen(Screen::BattleResultExp));
     assert!(is_battle_result_screen(Screen::BattleResultLoot));
     assert!(is_battle_result_screen(Screen::BattleResultFriendRequest));

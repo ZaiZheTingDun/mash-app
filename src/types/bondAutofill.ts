@@ -34,6 +34,8 @@ export interface AutofillSlot {
   ceId: number | null;
   mlb: boolean | null;
   addedMember: boolean;
+  addedGrand: boolean;
+  grandNotice: string | null;
   addedCe: boolean;
   reward?: { ceId: number | null; mlb: boolean | null; added: boolean };
   before: number;

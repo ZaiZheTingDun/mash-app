@@ -75,6 +75,9 @@ const switches = new Map([
 let recognition = DEFAULT_RECOGNITION_SETTINGS;
 let servantPicker = createServantPickerMock();
 export let autofill = createAutofillMock();
+export function previewGrandAutofill() {
+  autofill = createAutofillMock("CN", true);
+}
 export function previewJpAutofill() {
   autofill = createAutofillMock("JP");
 }

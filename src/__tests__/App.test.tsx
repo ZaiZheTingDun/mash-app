@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { renderWithTheme } from "../test/renderWithTheme";
 import { createInitialProjectSlots } from "../features/team/projectSlots";
+import { EMPTY_AP_RECOVERY_USAGE } from "../types/battleRunStatus";
 import type { Project } from "../types/project";
 import type { SelfCheckStatus } from "../types/selfCheck";
 import type { PacketCaptureWorkspace } from "../types/packetCapture";
@@ -32,7 +33,7 @@ function mockInvoke(handler: Parameters<typeof commandEditorDevBridge>[0]) {
 }
 
 // Deliver the event to every listener, just like Tauri.
-function mockResourceEvents() {
+function mockWindowEvents() {
   const handlers = new Map<string, Set<Parameters<typeof listen>[1]>>();
   vi.mocked(listen).mockImplementation(async (event, handler) => {
     const listeners = handlers.get(event) ?? new Set<Parameters<typeof listen>[1]>();
@@ -40,18 +41,20 @@ function mockResourceEvents() {
     handlers.set(event, listeners);
     return () => { listeners.delete(handler); };
   });
-  return (event: "resource-manager-requested" | "catalogs-updated", id: number) => {
-    handlers.get(event)?.forEach((handler) => handler({ event, id, payload: null }));
+  return (event: string, id: number, payload: unknown = null) => {
+    handlers.get(event)?.forEach((handler) => handler({ event, id, payload }));
   };
 }
 
 const projects: Project[] = [
   {
+    apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
     id: "project-1",
     name: "第一套",
     slots: createInitialProjectSlots(),
   },
   {
+    apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
     id: "project-2",
     name: "第二套",
     slots: createInitialProjectSlots(),
@@ -200,8 +203,9 @@ describe("App active project restore", () => {
     await screen.findByLabelText("礼装：迦勒底之人");
     await user.click(await screen.findByRole("button", { name: "国服" }));
     await user.click(await screen.findByRole("menuitemradio", { name: "繁体字服" }));
-    await waitFor(() => expect(screen.queryByLabelText("礼装：迦勒底之人")).toBeNull());
-    await user.click(screen.getByLabelText("清除礼装"));
+    expect(await screen.findByLabelText("礼装：未识别 #2509")).toBeVisible();
+    const second = await screen.findByLabelText("礼装：万华镜");
+    await user.click(within(second).getByLabelText("清除礼装"));
     await waitFor(() => expect(saved.slots[1].craftEssenceId).toBeNull());
     expect(saved.slots[0].craftEssenceIds).toEqual([2509]);
     await user.click(screen.getByRole("button", { name: "繁体字服" }));
@@ -661,7 +665,7 @@ describe("App active project restore", () => {
   it("keeps the repair panel mounted when rechecking after a runtime failure", async () => {
     installAppMock("project-1", { assetVersion: 19 });
     const base = vi.mocked(invoke).getMockImplementation()!;
-    const emitResourceEvent = mockResourceEvents();
+    const emitResourceEvent = mockWindowEvents();
     let recoverRuntime!: () => void;
     const retry = new Promise<void>((resolve) => { recoverRuntime = resolve; });
     let runtimeChecks = 0;
@@ -703,7 +707,7 @@ describe("App active project restore", () => {
   it("loads catalogs when resources are installed through settings while setup is incomplete", async () => {
     const options: { resourcesInstalled: boolean; assetVersion?: number } = { resourcesInstalled: false };
     installAppMock("project-1", options);
-    const emitResourceEvent = mockResourceEvents();
+    const emitResourceEvent = mockWindowEvents();
     const user = userEvent.setup();
     renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
     await screen.findByText("资源管理");
@@ -729,7 +733,7 @@ describe("App active project restore", () => {
     const options = { resourcesInstalled: true, runtimeInstalled: true, assetVersion: 19 };
     installAppMock("project-1", options);
     const baseInvoke = vi.mocked(invoke).getMockImplementation()!;
-    const emitResourceEvent = mockResourceEvents();
+    const emitResourceEvent = mockWindowEvents();
     let nextVersion = 18;
     let finishImport!: () => void;
     mockInvoke(async (command, args) => {
@@ -980,7 +984,7 @@ describe("App active project restore", () => {
         projectId: project.id,
         overrides: {
           repeatMode: "infinite", repeatCount: null,
-          apRecoveryItems: ["gold", "rainbow"], apRecoveryLimits: { rainbow: 1 },
+          apRecoveryOrder: projects[0].apRecoveryOrder, apRecoveryItems: ["gold", "rainbow"], apRecoveryLimits: { rainbow: 1 },
         },
       });
       return;
@@ -1066,6 +1070,33 @@ describe("App active project restore", () => {
     });
   });
 
+  it("isolates pending recovery order between profile windows with the same project id", async () => {
+    const user = userEvent.setup();
+    installAppMock(projects[0].id, { projectList: [projects[0]], battleStartPanel: "none" });
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    mockInvoke(async (command, args) => {
+      if (command !== "patch_project") return base(command, args);
+      await pending;
+      return { ...projects[0], ...args.patch as Partial<Project> };
+    });
+    const open = async () => {
+      const view = renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
+      await user.click(await screen.findByRole("button", { name: "指令设置" }));
+      await user.click(await screen.findByRole("button", { name: "运行设置" }));
+      return view;
+    };
+    const first = await open();
+    screen.getByRole("checkbox", { name: /黄金果实/ }).focus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getAllByRole("checkbox")[0]).toHaveAccessibleName(/白银果实/);
+    first.unmount();
+    await open();
+    await act(async () => release());
+    expect(screen.getAllByRole("checkbox")[0]).toHaveAccessibleName(/黄金果实/);
+  });
+
   it.each(["start", "switch", "rename"])("keeps pending run inputs scoped to their team across %s", async (action) => {
     const user = userEvent.setup();
     const list: Project[] = [
@@ -1106,6 +1137,9 @@ describe("App active project restore", () => {
     };
     const view = await mount();
     await click("黄金果实当前无限使用，点击设置数量");
+    const apRecoveryOrder = ["bronze", "gold", "silver", "copper", "rainbow"];
+    screen.getByRole("checkbox", { name: /青铜果实/ }).focus();
+    await user.keyboard("{ArrowLeft>2/}");
     await click("增加重复次数");
     expect(screen.getByRole("spinbutton", { name: "黄金果实使用数量" })).toHaveValue(1);
     expect(screen.getByRole("spinbutton", { name: "重复次数" })).toHaveValue(3);
@@ -1113,7 +1147,7 @@ describe("App active project restore", () => {
       await click("开始任务");
       expect(invoke).toHaveBeenCalledWith("start_automation", {
         projectId: "project-1",
-        overrides: { repeatMode: "count", repeatCount: 3, apRecoveryItems: ["gold"], apRecoveryLimits: { gold: 1 } },
+        overrides: { repeatMode: "count", repeatCount: 3, apRecoveryOrder, apRecoveryItems: ["gold"], apRecoveryLimits: { gold: 1 } },
       });
     };
     if (action === "start") await start();
@@ -1138,13 +1172,16 @@ describe("App active project restore", () => {
     await act(async () => release());
     expect(list[0]).toMatchObject({
       name: action === "rename" ? "新队名" : "第一套",
+      apRecoveryOrder,
       repeatCount: action === "switch" ? 4 : 3, apRecoveryLimits: { gold: 1 },
     });
     if (action === "switch") {
       expect(screen.getByRole("spinbutton", { name: "重复次数" })).toHaveValue(7);
       await click("开始任务");
       expect(invoke).toHaveBeenCalledWith("start_automation", {
-        projectId: "project-2", overrides: expect.objectContaining({ repeatCount: 7, apRecoveryItems: [] }),
+        projectId: "project-2", overrides: expect.objectContaining({
+          repeatCount: 7, apRecoveryItems: [], apRecoveryOrder: projects[1].apRecoveryOrder,
+        }),
       });
       return;
     }
@@ -1499,6 +1536,48 @@ describe("App active project restore", () => {
     expect(screen.getByText(text)).toBeVisible();
   });
 
+  it("updates round time only on completion and resets it per account window", async () => {
+    installAppMock("project-1", { battleStartPanel: "runStatus" });
+    const openWindow = async () => {
+      const emit = mockWindowEvents();
+      const view = renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
+      const panel = within(view.container);
+      await panel.findByText("第一套");
+      return {
+        start: () => emit("mcp-battle-started", 0, 5),
+        finish: () => emit("automation-status", 1, { status: "finished" }),
+        progress: (completedRuns: number, gold = 0) => emit("battle-run-progress", 2, {
+          completedRuns, maxRuns: 5, apRecoveryUsage: { ...EMPTY_AP_RECOVERY_USAGE, gold },
+        }),
+        value: (label: string) => panel.getByText(label).nextElementSibling?.textContent,
+      };
+    };
+    const first = await openWindow();
+    const second = await openWindow();
+    vi.useFakeTimers();
+    try {
+      act(() => { first.start(); second.start(); });
+      act(() => { vi.advanceTimersByTime(80_000); });
+      act(() => { first.progress(1); second.progress(1); });
+      act(() => { vi.advanceTimersByTime(101_000); });
+      act(() => first.progress(2));
+      expect(first.value("单轮时间：")).toBe("1 分钟 30 秒");
+      expect(first.value("预计完成时间：")).toBe("4 分钟 32 秒");
+
+      act(() => { vi.advanceTimersByTime(10_000); });
+      act(() => first.progress(2, 1));
+      expect(first.value("运行时间：")).toBe("3 分钟 11 秒");
+      expect(first.value("预计完成时间：")).toBe("4 分钟 22 秒");
+      expect(first.value("单轮时间：")).toBe("1 分钟 30 秒");
+      act(() => first.finish());
+      act(() => first.start());
+      expect(first.value("单轮时间：")).toBe("—");
+      expect(second.value("单轮时间：")).toBe("1 分钟 20 秒");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stops an MCP battle from the shared status panel", async () => {
     let onMcpBattleStart: Parameters<typeof listen>[1] | undefined;
     vi.mocked(listen).mockImplementation(async (event, handler) => {
@@ -1543,7 +1622,7 @@ describe("App active project restore", () => {
 
     await act(async () => finishRefresh([
       ...projects,
-      { id: "project-3", name: "MCP 编队", slots: createInitialProjectSlots() },
+      { apRecoveryOrder: projects[0].apRecoveryOrder, id: "project-3", name: "MCP 编队", slots: createInitialProjectSlots() },
     ]));
 
     expect(screen.getByRole("button", { name: "第二套" })).toBeVisible();
@@ -2158,6 +2237,7 @@ describe("App active project restore", () => {
     const slots = createInitialProjectSlots();
     slots[0] = { ...slots[0], servantId: 1 };
     const invalidProject: Project = {
+      apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
       id: "project-invalid-rule",
       name: "失效规则",
       advancedMode: true,

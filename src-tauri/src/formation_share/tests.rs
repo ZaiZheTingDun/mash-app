@@ -120,6 +120,36 @@ fn future_formats_features_and_fields_are_never_silently_ignored() {
 }
 
 #[test]
+fn empty_grand_modes_declare_a_separate_capability_only_when_present() {
+    let legacy = &[1, 2, 3, 4, 6, 7, 8];
+    let mut input = entry();
+    let original = encode(&input).unwrap();
+    assert_eq!(envelope(&original)["f"], json!([]));
+    assert!(decode_with_features(&original, legacy).is_ok());
+
+    for mode in ["grand", "auto"] {
+        input["project"]["slots"][3]["emptyGrandMode"] = json!(mode);
+        let code = encode(&input).unwrap();
+        let mut data = envelope(&code);
+        assert_eq!(data["f"], json!([9]));
+        assert_eq!(data["c"]["p"]["s"][3]["eg"], mode);
+        assert_eq!(
+            decode(&code).unwrap()["project"]["slots"][3]["emptyGrandMode"],
+            mode
+        );
+        assert!(decode_with_features(&code, legacy)
+            .unwrap_err()
+            .contains("升级"));
+        data["f"] = json!([]);
+        assert!(decode(&packet(&serde_json::to_vec(&data).unwrap()))
+            .unwrap_err()
+            .contains("功能声明"));
+    }
+    input["project"]["slots"][0]["ownedGrandMode"] = json!(true);
+    assert_eq!(envelope(&encode(&input).unwrap())["f"], json!([6, 9]));
+}
+
+#[test]
 fn each_owned_grand_setting_requires_the_owned_grand_capability() {
     let original = entry();
     assert_eq!(envelope(&encode(&original).unwrap())["f"], json!([]));
@@ -221,6 +251,7 @@ fn fixed_v1_fixture_contains_only_supported_formation_data() {
         "repeatMode",
         "repeatCount",
         "apRecoveryItems",
+        "apRecoveryOrder",
         "apRecoveryLimits",
     ] {
         assert!(
@@ -281,6 +312,8 @@ fn local_support_class_and_run_preferences_never_change_the_shared_code() {
         input["project"]["repeatMission"] = json!(false);
         input["project"]["repeatCount"] = json!(99);
         input["project"]["apRecoveryItems"] = json!([]);
+        input["project"]["apRecoveryOrder"] =
+            json!(["rainbow", "silver", "gold", "bronze", "copper"]);
         input["project"]["apRecoveryLimits"] = json!({"gold": 10});
         assert_eq!(encode(&input).unwrap(), expected);
     }
@@ -358,6 +391,42 @@ fn only_grand_turns_with_normal_attacks_require_feature_eight() {
             .unwrap_err()
             .contains("功能声明"));
     }
+}
+
+#[test]
+fn skill_form_feature_is_required_only_for_explicit_forms() {
+    let legacy = &[1, 2, 3, 4, 6, 7, 8, 9];
+    let mut input = entry();
+    input["project"]["supportServantId"] = json!(1);
+    input["project"]["supportServantVariantKey"] = json!("1:3");
+    let action = &mut input["battleScenes"][0]["turns"][0]["preparationActions"][0];
+    action["servantId"] = json!(1);
+    action["skill"] = json!("skill_2");
+    let original = encode(&input).unwrap();
+    assert_eq!(envelope(&original)["f"], json!([]));
+    decode_with_features(&original, legacy).unwrap();
+
+    input["battleScenes"][0]["turns"][0]["preparationActions"][0]["skillFormId"] = Value::Null;
+    assert_eq!(encode(&input).unwrap(), original);
+    input["battleScenes"][0]["turns"][0]["preparationActions"][0]["skillFormId"] = json!(2550);
+    let code = encode(&input).unwrap();
+    let mut data = envelope(&code);
+    assert_eq!(data["f"], json!([10]));
+    assert!(decode_with_features(&code, legacy)
+        .unwrap_err()
+        .contains("升级"));
+    data["f"] = json!([]);
+    assert!(decode(&packet(&serde_json::to_vec(&data).unwrap()))
+        .unwrap_err()
+        .contains("功能声明"));
+
+    input["project"]["slots"][3]["emptyGrandMode"] = json!("auto");
+    let combined = encode(&input).unwrap();
+    assert_eq!(envelope(&combined)["f"], json!([9, 10]));
+    let restored = decode(&combined).unwrap();
+    assert_eq!(restored["project"]["slots"][3]["emptyGrandMode"], "auto");
+    let actions = &restored["battleScenes"][0]["turns"][0]["preparationActions"];
+    assert_eq!(actions[0]["skillFormId"], 2550);
 }
 
 #[test]

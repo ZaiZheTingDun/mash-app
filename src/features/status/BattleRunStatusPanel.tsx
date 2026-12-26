@@ -8,6 +8,7 @@ import copperFruitImage from "../../../src-tauri/resources/images/item_fruit_bro
 import saintQuartzImage from "../../../src-tauri/resources/images/item_saint_quartz.png";
 import type { BattleApRecoveryItem } from "../../types/project";
 import {
+  battleRunAverageMs,
   battleRunRemainingMs,
   displayedDailyBattleDurationMs,
   formatBattleRunDuration,
@@ -75,6 +76,7 @@ export function BattleRunStatusPanel({
   }, [active, status?.startedAtMs]);
 
   const displayNowMs = status?.endedAtMs ?? nowMs;
+  const averageRunMs = status == null ? null : battleRunAverageMs(status);
   const elapsedText =
     status == null
       ? null
@@ -142,6 +144,12 @@ export function BattleRunStatusPanel({
                 <div className="operation-log-entry">
                   <span className="operation-log-time">运行时间：</span>
                   <span className="operation-log-msg">{elapsedText}</span>
+                </div>
+                <div className="operation-log-entry">
+                  <span className="operation-log-time">单轮时间：</span>
+                  <span className="operation-log-msg">
+                    {averageRunMs == null ? "—" : formatBattleRunDuration(averageRunMs)}
+                  </span>
                 </div>
                 {estimateText != null && (
                   <div className="operation-log-entry">

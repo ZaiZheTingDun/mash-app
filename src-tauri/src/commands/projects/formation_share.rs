@@ -70,6 +70,7 @@ fn decode_entry(text: &str) -> Result<ConfigExportEntry, String> {
     entry.project.repeat_mode = Some(ProjectRepeatMode::Single);
     entry.project.repeat_count = None;
     entry.project.ap_recovery_items.clear();
+    entry.project.ap_recovery_order = Default::default();
     entry.project.ap_recovery_limits = Default::default();
 
     entry.battle_scenes = entry

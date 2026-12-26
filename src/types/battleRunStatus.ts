@@ -56,20 +56,25 @@ export function formatBattleRunDuration(
   return parts.join(" ");
 }
 
+export function battleRunAverageMs(
+  status: BattleRunStatus,
+  lastCompletedAtMs = status.lastCompletedAtMs,
+): number | null {
+  if (status.completedRuns === 0 || lastCompletedAtMs == null) return null;
+  return Math.max(0, lastCompletedAtMs - status.startedAtMs) / status.completedRuns;
+}
+
 export function battleRunRemainingMs(
   status: BattleRunStatus,
   nowMs: number,
 ): number | null {
-  if (status.maxRuns == null || status.completedRuns === 0) return null;
+  if (status.maxRuns == null) return null;
+  const lastCompletedAtMs = status.lastCompletedAtMs ?? nowMs;
+  const averageRunMs = battleRunAverageMs(status, lastCompletedAtMs);
+  if (averageRunMs == null) return null;
   if (status.completedRuns >= status.maxRuns) return 0;
   if (status.phase !== "starting" && status.phase !== "running") return null;
 
-  const lastCompletedAtMs = status.lastCompletedAtMs ?? nowMs;
-  const elapsedAtLastCompletion = Math.max(
-    0,
-    lastCompletedAtMs - status.startedAtMs,
-  );
-  const averageRunMs = elapsedAtLastCompletion / status.completedRuns;
   const elapsedSinceLastCompletion = Math.max(0, nowMs - lastCompletedAtMs);
   return Math.max(
     0,

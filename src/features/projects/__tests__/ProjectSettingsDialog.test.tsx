@@ -17,6 +17,7 @@ const saveThreshold = vi.fn(async (projectId: string, key: ThresholdKey, value: 
 
 function makeProject(overrides?: Partial<Project>): Project {
   const project: Project = {
+    apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
     id: "project-1",
     name: "项目甲",
     advancedMode: false,

@@ -378,6 +378,12 @@
       }
     },
     "Battle": {
+      "detect": {
+        "labelLuma": {
+          "templateThreshold": 120,
+          "minMean": 120
+        }
+      },
       "variants": {
         "main": {
           "elements": {
@@ -813,6 +819,41 @@
         }
       }
     },
+    "BattleResultBondCe": {
+      "detect": {
+        "requiredTemplates": [
+          {
+            "template": "battle-result/button_bond_ce_close",
+            "region": {
+              "x": 0,
+              "y": 0,
+              "w": 0.075,
+              "h": 0.115
+            },
+            "threshold": 0.85,
+            "templateReferenceWidth": 1920
+          },
+          {
+            "template": "battle-result/text_battle_result_bond_ce",
+            "region": {
+              "x": 0.895,
+              "y": 0.078,
+              "w": 0.095,
+              "h": 0.055
+            },
+            "threshold": 0.7,
+            "templateReferenceWidth": 1920,
+            "masked": true
+          }
+        ],
+        "priority": 10
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    },
     "BattleResultContinue": {
       "detect": {
         "template": "battle-result/text_battle_result_continue",
@@ -823,6 +864,20 @@
           "h": 0.098
         },
         "threshold": 0.85
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    },
+    "ServantInventoryFull": {
+      "detect": {
+        "template": "battle-result/text_servant_inventory_full",
+        "templateReferenceWidth": 1920,
+        "region": { "x": 0.375, "y": 0.18, "w": 0.25, "h": 0.11 },
+        "threshold": 0.85,
+        "priority": 20
       },
       "variants": {
         "main": {

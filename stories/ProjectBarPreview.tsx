@@ -16,6 +16,7 @@ const names = [
   "素材收集",
 ];
 const makeProjects = (labels: string[]): Project[] => labels.map((name, i) => ({
+  apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
   id: String(i), name, advancedMode: false, supportServantId: null,
   slots: createInitialProjectSlots(), repeatMission: false,
 }));

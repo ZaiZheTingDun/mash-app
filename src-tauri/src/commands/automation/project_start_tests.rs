@@ -1,7 +1,7 @@
 use super::*;
 use crate::commands::projects::{new_project, write_projects_to_path};
 use crate::models::{GrandClass, ProjectRepeatMode, SupportClassFilterMode};
-use crate::runner::ApRecoveryItem::{Copper, Gold, Rainbow, Silver};
+use crate::runner::ApRecoveryItem::{Bronze, Copper, Gold, Rainbow, Silver};
 use serde_json::json;
 
 #[test]
@@ -19,8 +19,9 @@ fn desktop_uses_pending_fields_then_matches_the_saved_run_while_mcp_uses_only_sa
     let edits = || {
         serde_json::from_value::<RunSettingsPatch>(json!({
             "repeatMode": "count", "repeatCount": 3,
-            "apRecoveryItems": ["rainbow", "copper", "gold", "gold"],
-            "apRecoveryLimits": {"gold": 1, "rainbow": 2}
+            "apRecoveryItems": ["rainbow", "copper", "gold", "gold", "bronze"],
+            "apRecoveryOrder": ["bronze", "gold", "copper", "rainbow", "silver"],
+            "apRecoveryLimits": {"gold": 1, "copper": 1, "rainbow": 2}
         }))
         .unwrap()
     };
@@ -40,8 +41,9 @@ fn desktop_uses_pending_fields_then_matches_the_saved_run_while_mcp_uses_only_sa
     let pending = prepare(desktop(edits()));
     assert_eq!(pending.max_mission_runs, Some(3));
     assert!(!pending.repeat_mission);
-    assert_eq!(pending.ap_recovery_items, [Gold, Copper, Rainbow]);
+    assert_eq!(pending.ap_recovery_items, [Bronze, Gold, Copper, Rainbow]);
     assert_eq!(pending.ap_recovery_limits.gold, Some(1));
+    assert_eq!(pending.ap_recovery_limits.copper, Some(1));
     assert_eq!(pending.ap_recovery_limits.silver, Some(3));
     assert_eq!(pending.ap_recovery_limits.rainbow, Some(2));
     let saved = prepare(mcp());

@@ -61,6 +61,20 @@ fn template_initialization_requires_explicit_success_and_preserves_error_details
 }
 
 #[test]
+fn battle_detection_requests_and_parses_the_servant_inventory_dialog() {
+    let mut client = SidecarClient::scripted([serde_json::json!({
+        "screen": "ServantInventoryFull", "score": 0.96
+    })]);
+    client.use_battle_detection();
+    assert_eq!(client.detect(None).unwrap(), Screen::ServantInventoryFull);
+    assert!(client.scripted_requests()[0]["screenNames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|name| name == "ServantInventoryFull"));
+}
+
+#[test]
 fn detection_errors_are_not_unknown_screen_observations() {
     let response = serde_json::json!({
         "screen": "Unknown", "score": 0.0,
@@ -194,6 +208,16 @@ fn bond_level_up_screen_routes_to_bond_handler() {
         "BattleResultBondLevelUp".parse::<Screen>().unwrap(),
         Screen::BattleResultBond
     );
+}
+
+#[test]
+fn bond_ce_screen_round_trips_and_is_requested_during_battles() {
+    assert_eq!(
+        "BattleResultBondCe".parse::<Screen>().unwrap(),
+        Screen::BattleResultBondCe
+    );
+    assert_eq!(Screen::BattleResultBondCe.to_string(), "BattleResultBondCe");
+    assert!(super::types::BATTLE_DETECTION_SCREENS.contains(&"BattleResultBondCe"));
 }
 
 #[test]

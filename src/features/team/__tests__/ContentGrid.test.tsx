@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { renderWithTheme } from "../../../test/renderWithTheme";
 import { invokeDevMock } from "../../../devMock";
+import { editPreviewProject } from "../../../projectDevMock";
 import { ProjectBar } from "../../projects/ProjectBar";
 import { useProjects } from "../../projects/useProjects";
 import { ContentGrid as ActualContentGrid, type SlotItem } from "../ContentGrid";
@@ -15,19 +16,21 @@ import type { CraftEssence } from "../../../types/craftEssence";
 import type { GrandClassDefinition, Project } from "../../../types/project";
 import { useCraftEssencePickerData } from "../useCraftEssencePickerData";
 
-// jsdom has no layout for dnd-kit's collision detection. Supply the two
-// resolved slot ids and keep the grid's real drop handler.
-vi.mock("@dnd-kit/core", async (importOriginal) => {
-  const dnd = await importOriginal<typeof import("@dnd-kit/core")>();
-  return { ...dnd, DndContext: (props: ComponentProps<typeof dnd.DndContext>) => (
-    <dnd.DndContext {...props}>
-      <button onClick={() => props.onDragEnd?.({
-        active: { id: "slot-2" }, over: { id: "slot-0" },
-      } as import("@dnd-kit/core").DragEndEvent)}>将助战拖到首位</button>
-      {props.children}
-    </dnd.DndContext>
-  ) };
-});
+// jsdom has no layout. Give the two cards (or two individual CE slots)
+// distinct bounds and exercise the real sensor, collision and drop handlers.
+async function dragGrid(from: Element, to: Element) {
+  for (const [index, node] of [from, to].entries()) {
+    const target = node.matches(".formation-portrait-select")
+      ? node.closest(".slot-drag-wrapper")! : node;
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(100 * index, 10, 90, 50));
+  }
+  await userEvent.setup().pointer([
+    { target: from, keys: "[MouseLeft>]", coords: { clientX: 30, clientY: 30 } },
+    { target: from, coords: { clientX: 40, clientY: 30 } },
+    { target: to, coords: { clientX: 130, clientY: 30 } },
+    { target: to, keys: "[/MouseLeft]" },
+  ]);
+}
 
 vi.mock("../useCraftEssencePickerData", () => ({
   useCraftEssencePickerData: vi.fn((catalog: CraftEssence[], grandBondOnly: boolean, servantId: number | null) => ({
@@ -115,6 +118,7 @@ const CES: CraftEssence[] = [
 ];
 
 const PROJECT: Project = {
+  apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
   id: "p1",
   name: "Test Project",
   supportServantId: null,
@@ -285,16 +289,113 @@ describe("ContentGrid", () => {
     );
   });
 
-  it("moves the support instance before a matching owned servant using only slot identities", async () => {
+  it.each([
+    [2, 0, [2, 1, 0, 3, 4, 5]],
+    [0, 3, [3, 1, 2, 0, 4, 5]],
+    [0, 5, [5, 1, 2, 3, 4, 0]],
+  ] as const)("swaps only slots %i and %i even with a matching support or an empty slot", async (from, to, order) => {
     const slots = buildSlots();
     slots[0].servant = MASH;
+    slots[3].servant = ALTRIA_CASTER;
     const onFormationChange = vi.fn();
-    renderWithTheme(<ContentGrid servants={SERVANTS} craftEssences={CES} slots={slots}
+    const { container } = renderWithTheme(<ContentGrid servants={SERVANTS} craftEssences={CES} slots={slots}
       activeProject={{ ...PROJECT, supportServantId: MASH.id }}
       onFormationChange={onFormationChange} onUpdateActiveProject={vi.fn()} />);
-    await userEvent.setup().click(screen.getByText("将助战拖到首位"));
+    const portraits = container.querySelectorAll(".formation-portrait-select");
+    await dragGrid(portraits[from], portraits[to]);
+    expect(onFormationChange).toHaveBeenCalledTimes(1);
     expect(onFormationChange).toHaveBeenCalledWith({
-      type: "reorder", slotIds: ["slot-2", "slot-0", "slot-1", "slot-3", "slot-4", "slot-5"],
+      type: "reorder", slotIds: order.map(index => slots[index].id),
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  describe("equipment drag targets", () => {
+    function renderEquipment(supportGrandMode = true) {
+      const slots = buildSlots();
+      slots[0].servant = MASH;
+      slots[1].servant = ALTRIA_CASTER;
+      const raw = createInitialProjectSlots();
+      Object.assign(raw[0], {
+        servantId: MASH.id, ownedGrandMode: true, craftEssenceId: 1,
+        ownedGrandBondCraftEssenceId: 191, ownedGrandCraftEssenceId: 2,
+      });
+      raw[1].servantId = ALTRIA_CASTER.id;
+      raw[2].craftEssenceIds = [1, 2];
+      const project: Project = {
+        ...PROJECT, slots: raw, supportGrandMode, supportServantId: MASH.id,
+        supportGrandCraftEssenceIdLists: [[1, 2], [191], []],
+      };
+      const change = vi.fn().mockResolvedValue(undefined);
+      renderWithTheme(<ContentGrid servants={SERVANTS} craftEssences={CES} slots={slots}
+        activeProject={project} onFormationChange={change} onUpdateActiveProject={vi.fn()} />);
+      return change;
+    }
+
+    it.each([
+      ["普通礼装：Kaleidoscope", "冠位礼装：Black Grail", 0, "first", 0, "third"],
+      ["冠位礼装：Black Grail", "选择礼装", 0, "third", 1, "first"],
+      ["冠位礼装 1：Kaleidoscope等 2 张", "选择冠位礼装 3", 2, "first", 2, "third"],
+    ] as const)("submits one equipment swap from %s to %s", async (source, target, a, first, b, second) => {
+      const change = renderEquipment();
+      await dragGrid(screen.getByLabelText(source), screen.getByLabelText(target));
+      expect(change).toHaveBeenCalledExactlyOnceWith({
+        type: "swapCraftEssences",
+        from: { slotId: `slot-${a}`, position: first },
+        to: { slotId: `slot-${b}`, position: second },
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it.each([
+      ["羁绊礼装：未识别 #191", "选择礼装", true],
+      ["普通礼装：Kaleidoscope", "羁绊礼装：未识别 #191", true],
+      ["冠位礼装 2：未识别 #191", "选择冠位礼装 3", true],
+      ["冠位礼装 1：Kaleidoscope等 2 张", "选择礼装", true],
+      ["冠位礼装：Black Grail", "选择冠位礼装 3", true],
+      ["礼装：Kaleidoscope等 2 张", "选择礼装", false],
+    ] as const)("does not drag equipment or the entire card from %s onto %s", async (source, target, grand) => {
+      const change = renderEquipment(grand);
+      await dragGrid(screen.getByLabelText(source), screen.getByLabelText(target));
+      expect(change).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("keeps both slots after a failed swap and accepts a retry", async () => {
+      const change = renderEquipment().mockRejectedValueOnce("写入失败");
+      const swap = () => dragGrid(screen.getByLabelText("普通礼装：Kaleidoscope"), screen.getByLabelText("冠位礼装：Black Grail"));
+      await swap();
+      expect(await screen.findByRole("alert")).toHaveTextContent("写入失败");
+      await swap();
+      expect(change).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("swaps a missing item in a partial CN catalog and restores it when reopening with JP data", async () => {
+      const slots = buildSlots();
+      slots[0].servant = MASH;
+      slots[1].servant = ALTRIA_CASTER;
+      const raw = createInitialProjectSlots();
+      Object.assign(raw[0], { servantId: MASH.id, craftEssenceId: 330, craftEssenceIds: [330] });
+      Object.assign(raw[1], { servantId: ALTRIA_CASTER.id, craftEssenceId: 80, craftEssenceIds: [80] });
+      const projects: Project[] = [{ ...PROJECT, slots: raw }];
+      const cn = [{ ...CES[0], id: 330, name: "迦勒底午餐时光" }];
+      const jp = [{ ...CES[0], id: 330, name: "カルデア・ランチタイム" }, { ...CES[1], id: 80, name: "モナ・リザ" }];
+      const open = (catalog: CraftEssence[]) => renderWithTheme(<ContentGrid servants={SERVANTS}
+        craftEssences={catalog} slots={slots} activeProject={projects[0]} onUpdateActiveProject={vi.fn()}
+        onFormationChange={async change => {
+          editPreviewProject("mutate_formation", { projectId: PROJECT.id, change }, {
+            projects, battleScenesByProject: new Map(), advancedBattleScenesByProject: new Map(),
+            bondCeId: () => undefined,
+          });
+        }} />);
+      const first = open(cn);
+      await dragGrid(screen.getByLabelText("礼装：迦勒底午餐时光"), screen.getByLabelText("礼装：未识别 #80"));
+      first.unmount();
+      const { container } = open(jp);
+      const cards = container.querySelectorAll(".slot-card");
+      expect(within(cards[0] as HTMLElement).getByLabelText("礼装：モナ・リザ")).toBeVisible();
+      expect(within(cards[1] as HTMLElement).getByLabelText("礼装：カルデア・ランチタイム")).toBeVisible();
     });
   });
 
@@ -364,7 +465,9 @@ describe("ContentGrid", () => {
     slots[1].craftEssence = visible;
     renderWithTheme(<ContentGrid servants={SERVANTS} craftEssences={[visible]} slots={slots}
       activeProject={{ ...PROJECT, slots: raw }} onFormationChange={onFormationChange} onUpdateActiveProject={vi.fn()} />);
-    await userEvent.setup().click(screen.getByLabelText("清除礼装"));
+    expect(screen.getByLabelText("礼装：未识别 #2509")).toBeVisible();
+    const second = screen.getByLabelText(`礼装：${visible.name}`);
+    await userEvent.setup().click(within(second).getByLabelText("清除礼装"));
     expect(onFormationChange).toHaveBeenCalledWith({ type: "setCraftEssences", slotId: "slot-1", craftEssenceIds: [] });
   });
 
@@ -1032,6 +1135,120 @@ describe("ContentGrid", () => {
         supportGrandCraftEssenceIds: [null, null, 2],
       })
     );
+  });
+
+  it("saves only the empty slot mode and lets users retry a failed edit", async () => {
+    const user = userEvent.setup();
+    const change = vi.fn().mockRejectedValueOnce(new Error("保存失败")).mockResolvedValue(undefined);
+    const slots = buildSlots();
+    const grid = (selected: boolean) => <ContentGrid
+      servants={SERVANTS} craftEssences={CES} slots={slots}
+      onFormationChange={change} onUpdateActiveProject={vi.fn()} onUpdateOwnedGrandSlot={vi.fn()}
+      activeProject={{ ...PROJECT, slots: PROJECT.slots.map((slot, i) => {
+        if (i === 1) return { ...slot, servantId: 99999 };
+        return i === 0 && selected ? { ...slot, emptyGrandMode: "auto" } : slot;
+      }) }}
+    />;
+    const { rerender } = renderWithTheme(grid(false));
+    const mode = screen.getByRole("combobox", { name: "第 1 位补全模式" });
+    expect(screen.queryByLabelText("第 2 位补全模式")).toBeNull();
+    expect(screen.queryByLabelText("第 3 位补全模式")).toBeNull();
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      expect(mode).toHaveTextContent("普通");
+      await user.click(mode);
+      await user.click(await screen.findByRole("option", { name: "自动" }));
+      expect(change).toHaveBeenCalledTimes(attempt);
+      expect(change).toHaveBeenLastCalledWith({ type: "setEmptyGrandMode", slotId: "slot-0", mode: "auto" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      if (attempt === 1) expect(await screen.findByRole("alert")).toHaveTextContent("保存失败");
+    }
+    rerender(grid(true));
+    expect(mode).toHaveTextContent("自动");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("applies the selected capture's resolved mode and reopens the saved formation", async () => {
+    const user = userEvent.setup();
+    const { id } = await invokeDevMock<Project>("create_project", { name: "补全测试" });
+    function Team() {
+      const { activeProject, handleFormationChange, acceptProject, projectProps } = useProjects(true);
+      if (!activeProject) return null;
+      const slots = activeProject.slots.map(({ id, type, servantId }) => ({
+        id, type, servant: SERVANTS.find((s) => s.id === servantId) ?? null, craftEssence: null,
+      }));
+      return <>
+        <ProjectBar {...projectProps} onOpenProjectSettings={vi.fn()} autofill={{
+          server: "CN", assetRevision: 0, servants: SERVANTS, craftEssences: CES,
+          openCapture: vi.fn(), applied: acceptProject,
+        }} />
+        <ContentGrid servants={SERVANTS} craftEssences={CES} slots={slots} activeProject={activeProject}
+          onFormationChange={handleFormationChange} onUpdateActiveProject={vi.fn()} />
+      </>;
+    }
+    let fail = true;
+    try {
+      await vi.mocked(invoke).withImplementation(async (cmd, args) => {
+        if (cmd === "mutate_formation" && fail) {
+          fail = false;
+          throw new Error("写入失败");
+        }
+        if (cmd === "list_team_autofill_sources") return ["a", "b"].map((id, i) => ({
+          id, server: "CN", capturedAt: 1700000000000 - i * 86400000,
+        }));
+        if (cmd === "preview_team_autofill") {
+          const { captureId } = args as { captureId: string };
+          const grand = captureId === "b";
+          return {
+            previewId: captureId, beforeCost: 0, afterCost: 16, cap: 112, before: 0,
+            priorityCount: 0, priorityBefore: 0, priorityAfter: 0, exclusions: [],
+            after: grand ? 1364000 : 1240000, blockers: [], warnings: [], tiers: [], rewardTiers: [], forms: [],
+            slots: PROJECT.slots.map((s, i) => ({
+              id: s.id, support: i === 2, servantId: i === 0 ? 284 : null,
+              variant: null, ceId: null, mlb: null, addedMember: i === 0, addedGrand: i === 0 && grand,
+              priority: false, grandNotice: null,
+              bond: i === 0 ? { captured: 8, rank: 8, cap: 10, manual: false, state: "earning" } : null,
+              reward: i === 0 && grand ? { ceId: 2, mlb: true, added: true } : undefined,
+              addedCe: false, note: null, before: 0, after: i === 0 ? (grand ? 1364000 : 1240000) : 0, bonuses: [],
+            })),
+          };
+        }
+        if (cmd === "apply_team_autofill") {
+          expect(args).toEqual({ previewId: "b" });
+          const saved = (await invokeDevMock<Project[]>("list_projects")).find(p => p.id === id)!;
+          expect(saved.slots[0].emptyGrandMode).toBe("auto");
+          expect(saved.slots[1].emptyGrandMode).toBe("grand");
+          return invokeDevMock("patch_project", { projectId: id, patch: { slots: saved.slots.map((s, i) =>
+            i === 0 ? { ...s, servantId: 284, ownedGrandMode: true, ownedGrandCraftEssenceId: 2, emptyGrandMode: undefined } : s) } });
+        }
+        return invokeDevMock(cmd, args as Record<string, unknown>);
+      }, async () => {
+        const first = renderWithTheme(<Team />);
+        const select = async (position: number, label: string) => {
+          await user.click(await screen.findByLabelText(`第 ${position} 位补全模式`));
+          await user.click(await screen.findByRole("option", { name: label }));
+        };
+        await select(4, "冠位");
+        expect(await screen.findByRole("alert")).toHaveTextContent("写入失败");
+        await select(1, "自动");
+        await select(2, "冠位");
+        await user.click(screen.getByRole("button", { name: "队伍操作" }));
+        await user.click(await screen.findByRole("menuitem", { name: "自动补全" }));
+        expect(await screen.findByText("0 → 1.24")).toBeVisible();
+        await user.click(screen.getByRole("combobox", { name: "游戏数据" }));
+        await user.click(screen.getAllByRole("option")[1]);
+        expect(await screen.findByText("0 → 1.364")).toBeVisible();
+        expect(screen.getByText("0 → 16")).toBeVisible();
+        await user.click(screen.getByRole("button", { name: "应用补全" }));
+        expect(await screen.findByLabelText("冠位礼装：Black Grail")).toBeVisible();
+        first.unmount();
+        renderWithTheme(<Team />);
+        expect(await screen.findByLabelText("关闭冠位模式")).toBeVisible();
+        expect(screen.getByLabelText("第 2 位补全模式")).toHaveTextContent("冠位");
+        expect(screen.getByLabelText("第 4 位补全模式")).toHaveTextContent("普通");
+      });
+    } finally {
+      await invokeDevMock("delete_project", { id });
+    }
   });
 
   it("shows the owned Grand switch only on an occupied card and restores all three positions", async () => {

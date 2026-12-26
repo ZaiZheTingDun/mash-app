@@ -7,6 +7,7 @@ import mash_cv.detection.elements as cv_elements
 import mash_cv.detection.screen as cv_screen
 import numpy as np
 import pytest
+from mash_cv.core.session import CvSession
 from mash_cv.core.templates import TemplateLoadError
 
 from ..cv_helpers import _gradient_patch, _make_bgr_image, _save_image
@@ -53,6 +54,134 @@ def test_battle_without_ap_recovery_dialog_still_routes_to_battle(cv_session):
     _load_screen_assets(cv_session)
     image = cv2.imread(str(SCREENSHOTS / "battle/scene/cn_wave_counter.png"))
     assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "Battle"
+
+
+@pytest.mark.parametrize(
+    ("capture", "expected"),
+    [
+        ("cn_bond_level_up_10.jpg", "BattleResultBondLevelUp"),
+        ("cn_exp_level_up.png", "BattleResultExpLevelUp"),
+    ],
+)
+def test_cn_battle_background_during_result_transition(cv_session, capture, expected):
+    _load_screen_assets(cv_session)
+    settings, store = cv_session.settings, cv_session.store
+    detect = settings.config["screens"]["Battle"]["detect"]
+    rule = detect.pop("labelLuma")
+    image = cv2.imread(str(SCREENSHOTS / "battle_result" / capture))
+    assert cv_screen._detect_screen(settings, store, image)["screen"] == expected
+    # Keep only the real, dimmed HUD to simulate the overlay disappearing.
+    transition = np.zeros_like(image)
+    height = round(image.shape[0] * detect["region"]["h"])
+    transition[:height] = image[:height]
+    assert cv_screen._detect_screen(settings, store, transition)["screen"] == "Battle"
+    detect["labelLuma"] = rule
+    assert cv_screen._detect_screen(settings, store, transition)["screen"] == "Unknown"
+
+
+@pytest.mark.parametrize(
+    "size", [(1280, 720), (1600, 896), (1600, 900), (1600, 904), (1920, 1080), (2560, 1440)]
+)
+def test_cn_battle_label_luma_rejects_only_the_dimmed_candidate(cv_session, size):
+    _load_screen_assets(cv_session)
+    settings, store = cv_session.settings, cv_session.store
+    for path, expected in [
+        ("battle/cards/cn_command_crit.jpg", "Attack"),
+        ("battle_result/cn_exp_level_up.png", "BattleResultExpLevelUp"),
+        ("battle_result/cn_bond_level_up_10.jpg", "BattleResultBondLevelUp"),
+        ("battle/scene/cn_wave_counter.png", "Battle"),
+    ]:
+        image = cv2.resize(cv2.imread(str(SCREENSHOTS / path)), size, interpolation=cv2.INTER_AREA)
+        result = cv_screen._detect_screen(settings, store, image)
+        assert result["screen"] == expected, path
+        assert result == cv_screen._detect_screen(settings, store, image, [expected])
+        if expected != "Battle":
+            assert cv_screen._detect_screen(settings, store, image, ["Battle"])["screen"] == "Unknown"
+
+
+@pytest.mark.parametrize("luma", [119, 120, 121])
+def test_battle_label_luma_checks_only_matched_strokes(cv_session, luma):
+    settings, store = cv_session.settings, cv_session.store
+    detect = {"template": "label", "threshold": 0.8}
+    settings.config = {"screens": {"Battle": {"detect": detect}}}
+    store.templates["label"] = np.array([[0, 0, 180], [180, 0, 180]], dtype=np.uint8)
+    frame = np.zeros((12, 16, 3), dtype=np.uint8)
+    frame[3:5, 6:9][store.templates["label"] > 0] = luma
+    original = cv_screen._detect_screen(settings, store, frame)
+    assert original["screen"] == "Battle"
+    detect["labelLuma"] = {"templateThreshold": 120, "minMean": 120}
+    result = cv_screen._detect_screen(settings, store, frame)
+    assert result == (original if luma >= 120 else {"screen": "Unknown", "score": 0.0})
+    assert cv_screen._detect_screen(settings, store, np.full_like(frame, 255))["screen"] == "Unknown"
+
+
+def test_battle_label_luma_unavailable_keeps_template_score(cv_session, monkeypatch):
+    _load_screen_assets(cv_session)
+    settings, store = cv_session.settings, cv_session.store
+    detect = settings.config["screens"]["Battle"]["detect"]
+    rule = detect.pop("labelLuma")
+    frame = cv2.imread(str(SCREENSHOTS / "battle_result/cn_bond_level_up_10.jpg"))
+    original = cv_screen._detect_screen(settings, store, frame, ["Battle"])
+    assert original["screen"] == "Battle"
+    for invalid in [None, {}, "bad", {**rule, "minMean": 256}, {**rule, "templateThreshold": 255}]:
+        detect["labelLuma"] = invalid
+        assert cv_screen._detect_screen(settings, store, frame, ["Battle"]) == original
+
+    detect["labelLuma"] = rule
+    match = store.match_template_region
+
+    def misaligned_match(*args):
+        result = match(*args)
+        result["region"]["w"] *= 0.5
+        return result
+
+    monkeypatch.setattr(store, "match_template_region", misaligned_match)
+    assert cv_screen._detect_screen(settings, store, frame, ["Battle"]) == original
+
+
+@pytest.mark.parametrize(
+    ("server", "path"),
+    [("jp", SCREENSHOTS / "battle/scene/wave_1_of_3.png"), ("tw", DATA_DIR / "tw/battle_wave_2.jpg")],
+)
+def test_cn_battle_label_luma_is_session_local(cv_session, server, path):
+    _load_screen_assets(cv_session)
+    other = CvSession()
+    try:
+        _load_screen_assets(other, server)
+        dim = cv2.convertScaleAbs(cv2.imread(str(path)), alpha=0.4)
+        assert cv_screen._detect_screen(other.settings, other.store, dim, ["Battle"])["screen"] == "Battle"
+        cn = cv2.imread(str(SCREENSHOTS / "battle_result/cn_bond_level_up_10.jpg"))
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, cn, ["Battle"])
+        assert result["screen"] == "Unknown"
+    finally:
+        other.close()
+
+
+@pytest.mark.parametrize(
+    "size", [(2560, 1440), (1920, 1080), (1600, 896), (1280, 720), (854, 480), (768, 432)]
+)
+def test_servant_inventory_full_dialog_is_detected(cv_session, size):
+    _load_screen_assets(cv_session)
+    image = cv2.imread(str(SCREENSHOTS / "battle_result/cn_servant_inventory_full.png"))
+    image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image)
+    assert result["screen"] == "ServantInventoryFull"
+
+
+def test_servant_inventory_full_takes_priority_over_a_visible_repeat_button(cv_session):
+    _load_screen_assets(cv_session)
+    image = cv2.imread(str(SCREENSHOTS / "battle_result/cn_servant_inventory_full.png"))
+    image = cv2.resize(image, (2560, 1440))
+    # Give the background a perfect match, even stronger than the scaled dialog title.
+    button = cv2.imread(str(SERVERS / "cn/templates/battle-result/text_battle_result_continue.png"))
+    h, w = button.shape[:2]
+    image[1130:1130 + h, 1520:1520 + w] = button
+    result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image)
+    assert result["screen"] == "ServantInventoryFull"
+
+    image[265:380, 1000:1530] = 0
+    result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image)
+    assert result["screen"] == "BattleResultContinue"
 
 
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080), (1280, 720)))
@@ -206,6 +335,7 @@ class TestDetectScreen:
         "detect",
         [
             {"template": "missing"},
+            {"template": "missing", "labelLuma": {"templateThreshold": 120, "minMean": 120}},
             {"templates": ["missing"]},
             {"templateOptions": [{"template": "missing"}]},
             {"requiredTemplates": [{"template": "missing"}]},
@@ -822,6 +952,25 @@ class TestDetectScreen:
         assert result["bondLevelAfter"] == expected_level, result.get("diagnostics")
         assert result["confidence"]["bondLevelAfter"] >= 0.85
 
+    def test_bond_level_reader_reports_every_servant_sharing_the_name(self, cv_session):
+        resources = SERVERS / "cn"
+        cv_session.store.load_templates(str(resources / "templates"))
+        cv_session.settings.load_config(str(resources / "cv.json"))
+        cv_session.catalogs.servant_catalog_cache = [
+            {"id": 302700, "collectionNo": 146, "className": "lancer", "nameCN": "美杜莎"},
+            {"id": 100, "collectionNo": 2, "className": "saber", "nameCN": "阿尔托莉雅·潘德拉贡"},
+            {"id": 200, "collectionNo": 384, "className": "saber", "nameCN": "美杜莎"},
+        ]
+        image = cv2.imread(str(SCREENSHOTS / "battle_result/cn_bond_level_up_10_medusa_saber.jpg"))
+        assert image is not None
+
+        result = cv_bond._read_bond_level_up(
+            cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, image
+        )
+
+        assert result["bondLevelAfter"] == 10
+        assert result["servantCollectionNos"] == [146, 384]
+
     @pytest.mark.parametrize("server", ["cn", "jp"])
     @pytest.mark.parametrize("level", [1, 9, 10, 11, 12, 13, 14, 15])
     @pytest.mark.parametrize("width", [1920, 2560])
@@ -1034,6 +1183,48 @@ class TestDetectScreen:
         )
         assert result["screen"] == "BattleResultBondLevelUp"
         assert result["score"] >= 0.85
+
+    @pytest.mark.parametrize("name", ["cn_bond_ce", "cn_bond_ce_sparkle"])
+    @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (1600, 900), (2560, 1440)])
+    def test_cn_bond_ce_page_detects_real_capture(self, cv_session, name, size):
+        """Reaching bond level 10 opens a page only its close button leaves."""
+        cv_session.store.load_templates(str(SERVERS / "cn/templates"))
+        cv_session.settings.load_config(str(SERVERS / "cn/cv.json"))
+        img = cv2.imread(str(SCREENSHOTS / f"battle_result/{name}.jpg"))
+        frame = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, frame)
+        assert result["screen"] == "BattleResultBondCe"
+
+    def test_cn_bond_ce_page_needs_both_the_close_button_and_the_subtitle(self, cv_session):
+        """Servant details share the close button but show the class instead."""
+        cv_session.store.load_templates(str(SERVERS / "cn/templates"))
+        cv_session.settings.load_config(str(SERVERS / "cn/cv.json"))
+        page = cv2.imread(str(SCREENSHOTS / "battle_result/cn_bond_ce.jpg"))
+        servant = page.copy()
+        title = cv2.imread(str(SCREENSHOTS / "bond_limit/cn_detail_at_cap.jpg"))
+        servant[:144, 1052:1904] = title[:144, 1052:1904]
+        no_close = page.copy()
+        no_close[:120, :120] = 0
+        for frame in (servant, no_close):
+            result = cv_screen._detect_screen(
+                cv_session.settings, cv_session.store, frame, ["BattleResultBondCe"]
+            )
+            assert result["screen"] == "Unknown"
+
+    def test_cn_bond_ce_page_is_not_reported_for_other_captures(self, cv_session):
+        cv_session.store.load_templates(str(SERVERS / "cn/templates"))
+        cv_session.settings.load_config(str(SERVERS / "cn/cv.json"))
+        captures = [
+            path
+            for path in SCREENSHOTS.rglob("*")
+            if path.suffix in (".jpg", ".png") and not path.stem.startswith("cn_bond_ce")
+        ]
+        assert captures
+        for path in captures:
+            result = cv_screen._detect_screen(
+                cv_session.settings, cv_session.store, cv2.imread(str(path)), ["BattleResultBondCe"]
+            )
+            assert result["screen"] == "Unknown", path
 
     def test_jp_battle_result_bond_level_up_detects_real_capture(self, cv_session):
         """JP bond level-up text sits higher than CN, while the battle HUD

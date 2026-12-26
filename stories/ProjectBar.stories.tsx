@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
-import { previewJpAutofill } from "../.storybook/tauri";
+import { previewGrandAutofill, previewJpAutofill } from "../.storybook/tauri";
 import { ProjectBarPreview } from "./ProjectBarPreview";
 
 const meta = {
@@ -63,20 +63,28 @@ export const Manage: Story = {
 };
 
 export const Settings: Story = { name: "队伍设置", play: openProjectDialog("队伍设置") };
+const openAutofill: NonNullable<Story["play"]> = async context => {
+  await openProjectDialog("自动补全")!(context);
+  const body = within(context.canvasElement.ownerDocument.body);
+  const grid = within(await body.findByRole("table", { name: "补全预览" }));
+  await expect(grid.getAllByRole("row")).toHaveLength(7);
+  await expect(grid.getByRole("button", { name: "梅林优先" })).toHaveAttribute("aria-pressed", "false");
+};
 export const Autofill: Story = {
-  name: "自动补全", args: { autofillSample: true },
+  name: "自动补全", args: { autofillSample: true }, beforeEach: previewGrandAutofill,
   play: async context => {
-    await openProjectDialog("自动补全")!(context);
+    await openAutofill(context);
     const body = within(context.canvasElement.ownerDocument.body);
-    await body.findByRole("table", { name: "补全预览" });
-    await expect(body.getAllByRole("row")).toHaveLength(7);
-    await expect(body.getByRole("button", { name: "梅林优先" })).toHaveAttribute("aria-pressed", "false");
+    const grid = within(body.getByRole("table", { name: "补全预览" }));
+    await expect(grid.getAllByText("冠位")).toHaveLength(2);
+    await expect(grid.getByText("普通")).toBeVisible();
+    await expect(grid.getByText("抓包中的戴冠资料不完整")).toBeVisible();
   },
 };
 export const AutofillPriority: Story = {
   name: "自动补全 · 多人优先", args: Autofill.args,
   play: async context => {
-    await Autofill.play!(context);
+    await openAutofill(context);
     const body = within(context.canvasElement.ownerDocument.body);
     for (const name of ["阿尔托莉雅·潘德拉贡优先", "梅林优先"]) {
       await userEvent.click(await body.findByRole("button", { name, pressed: false }));

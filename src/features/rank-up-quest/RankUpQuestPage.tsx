@@ -126,6 +126,7 @@ function RankUpQuestServerPage({
       request: {
         projectId: selectedProject.id,
         overrides: {
+          apRecoveryOrder: selectedProject.apRecoveryOrder,
           apRecoveryItems: selectedProject.apRecoveryItems ?? [],
           apRecoveryLimits: selectedProject.apRecoveryLimits,
         },

@@ -159,6 +159,7 @@ pub(crate) fn new_project(name: String, advanced_mode: bool, grand_class: GrandC
         repeat_mission: false,
         repeat_mode: Some(ProjectRepeatMode::Single),
         repeat_count: None,
+        ap_recovery_order: Default::default(),
         ap_recovery_items: Vec::new(),
         ap_recovery_limits: Default::default(),
     }
@@ -259,6 +260,11 @@ fn update_preserving_slot_equipment(previous: &Project, project: Project) -> Pro
             slot.owned_grand_craft_essence_mlb = old.owned_grand_craft_essence_mlb;
         } else {
             slot.clear_owned_grand();
+            slot.owned_grand_mode = slot.kind == "servant" && slot.servant_id.is_some()
+                && previous_slot.is_some_and(|old| {
+                    old.kind == "servant" && old.servant_id.is_none()
+                        && old.empty_grand_mode == EmptyGrandMode::Grand
+                });
             slot.bond_limit_target = None;
         }
     }

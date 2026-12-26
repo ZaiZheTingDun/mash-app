@@ -27,6 +27,7 @@ export interface ProjectSlot {
   craftEssenceMlbRequired?: boolean;
   ownedCraftEssenceMlb?: boolean;
   ownedGrandMode?: boolean;
+  emptyGrandMode?: EmptyGrandMode;
   ownedGrandBondCraftEssenceId?: number | null;
   ownedGrandCraftEssenceId?: number | null;
   ownedGrandCraftEssenceMlb?: boolean | null;
@@ -37,10 +38,19 @@ export interface ProjectSlot {
 /** mutate_formation rejects this selection before attempting any write. */
 export const DUPLICATE_OWNED_SERVANT = "duplicateOwnedServant";
 
+export type EmptyGrandMode = "normal" | "grand" | "auto";
+
+export interface CraftEssenceEndpoint {
+  slotId: string;
+  position: "first" | "third";
+}
+
 export type FormationChange =
+  | { type: "setEmptyGrandMode"; slotId: string; mode: EmptyGrandMode }
   | { type: "reorder"; slotIds: string[] }
   | { type: "setServant"; slotId: string; servantId: number; servantVariantKey: string | null }
   | { type: "setCraftEssences"; slotId: string; craftEssenceIds: number[] }
+  | { type: "swapCraftEssences"; from: CraftEssenceEndpoint; to: CraftEssenceEndpoint }
   | { type: "setMlbRequired"; slotId: string; required: boolean }
   | { type: "setBondLimitTarget"; slotId: string; servantId: number; target: number | null };
 
@@ -199,6 +209,7 @@ export interface Project {
   repeatMission?: boolean;
   repeatMode?: BattleRepeatMode | null;
   repeatCount?: number | null;
+  apRecoveryOrder: BattleApRecoveryItem[];
   apRecoveryItems?: BattleApRecoveryItem[];
   /** Per-item cap for one automation run. `null`/missing means unlimited. */
   apRecoveryLimits?: Partial<Record<BattleApRecoveryItem, number | null>>;
@@ -206,6 +217,7 @@ export interface Project {
 
 /** Only explicitly edited run fields. A null limit restores unlimited use. */
 export interface RunSettingsPatch {
+  apRecoveryOrder?: BattleApRecoveryItem[];
   repeatMode?: BattleRepeatMode;
   repeatCount?: number | null;
   apRecoveryItems?: BattleApRecoveryItem[];

@@ -80,7 +80,7 @@ impl Settlement {
                 self.round = Counted;
                 return Some(run.count_settled_round());
             }
-            (_, screen) if is_battle_result_screen(screen) => self.round = Pending,
+            (_, screen) if proves_battle_settlement(screen) => self.round = Pending,
             _ => {}
         }
         None
@@ -162,6 +162,7 @@ mod tests {
         assert_eq!(settlement.observe(repeat, &config, &run), None);
         assert!(settlement.continue_handled);
         for screen in [
+            Screen::ServantInventoryFull,
             Screen::Unknown,
             repeat,
             Screen::BattleResultLoot,

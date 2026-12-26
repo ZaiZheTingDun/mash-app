@@ -67,6 +67,8 @@ fn mystic_code_accepts_an_available_match_even_if_the_other_icon_fails() {
 fn empty_and_support_slots_are_skipped_and_unconfigured_ordinary_ce_is_ignored() {
     let mut project = project();
     project.slots[0].craft_essence_id = Some(1);
+    project.slots[0].empty_grand_mode = crate::EmptyGrandMode::Grand;
+    project.slots[1].empty_grand_mode = crate::EmptyGrandMode::Auto;
     project.slots[2].servant_id = Some(1);
     project.slots[2].craft_essence_id = Some(1);
     for server in [Server::Cn, Server::Jp] {

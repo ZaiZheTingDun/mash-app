@@ -62,6 +62,35 @@ describe("invokeDevMock manual ADB connections", () => {
 });
 
 describe("invokeDevMock project catalog", () => {
+  it("only swaps active CE positions and preserves hidden equipment after a rejected drop", async () => {
+    const { id: projectId, slots } = await invokeDevMock<Project>("create_project", { name: "冠位礼装交换" });
+    const slotId = slots[0].id;
+    const mutate = (change: unknown) => invokeDevMock<Project>("mutate_formation", { projectId, change });
+    const grand = (change: unknown) => invokeDevMock<Project>("update_owned_grand_slot", { projectId, slotId, servantId: 2, change });
+    const from = { slotId, position: "first" };
+    const swap = (to: typeof from) => mutate({ type: "swapCraftEssences", from, to });
+    try {
+      await mutate({ type: "setServant", slotId, servantId: 2, servantVariantKey: "2:1" });
+      await mutate({ type: "setCraftEssences", slotId, craftEssenceIds: [34] });
+      await grand({ type: "mode", enabled: true });
+      await grand({ type: "bondCraftEssence", craftEssenceId: 191 });
+      await grand({ type: "grandCraftEssence", craftEssenceId: 2509 });
+      await expect(swap({ slotId: slots[2].id, position: "first" })).rejects.toThrow("礼装位置");
+      await expect(swap({ slotId, position: "second" })).rejects.toThrow("礼装位置");
+      const swapped = await swap({ slotId, position: "third" });
+      expect(swapped.slots[0]).toMatchObject({
+        craftEssenceId: 2509, craftEssenceIds: [2509], craftEssenceMultiSelect: false,
+        ownedGrandBondCraftEssenceId: 191, ownedGrandCraftEssenceId: 34,
+      });
+      await grand({ type: "mode", enabled: false });
+      await expect(swap({ slotId, position: "third" })).rejects.toThrow("礼装位置");
+      const restored = await grand({ type: "mode", enabled: true });
+      expect(restored.slots).toEqual(swapped.slots);
+    } finally {
+      await invokeDevMock("delete_project", { id: projectId });
+    }
+  });
+
   it("saves equipment by slot through reorders and project patches", async () => {
     const project = await invokeDevMock<Project>("create_project", { name: "换位测试" });
     const projectId = project.id;
@@ -85,6 +114,23 @@ describe("invokeDevMock project catalog", () => {
       await expect(change({ type: "setBondLimitTarget", slotId, servantId: 3, target: 14 })).rejects.toThrow();
       const replaced = await change({ type: "setServant", slotId, servantId: 3, servantVariantKey: "3:1" });
       expect(replaced.slots[0].bondLimitTarget).toBeNull();
+    } finally {
+      await invokeDevMock("delete_project", { id: projectId });
+    }
+  });
+
+  it("consumes an empty owned slot preset on manual selection", async () => {
+    const { id: projectId, slots } = await invokeDevMock<Project>("create_project", { name: "预设" });
+    const change = (change: unknown) => invokeDevMock<Project>("mutate_formation", { projectId, change });
+    const slotId = slots[0].id;
+    const preset = { type: "setEmptyGrandMode", slotId, mode: "grand" };
+    try {
+      await expect(change({ ...preset, slotId: slots[2].id })).rejects.toThrow();
+      expect((await change(preset)).slots[0].emptyGrandMode).toBe("grand");
+      const selected = await change({ type: "setServant", slotId, servantId: 2, servantVariantKey: null });
+      expect(selected.slots[0].ownedGrandMode).toBe(true);
+      expect(selected.slots[0].emptyGrandMode).toBeUndefined();
+      await expect(change(preset)).rejects.toThrow();
     } finally {
       await invokeDevMock("delete_project", { id: projectId });
     }
@@ -156,6 +202,22 @@ describe("invokeDevMock project catalog", () => {
       });
     } finally {
       await invokeDevMock("delete_project", { id: projectId });
+    }
+  });
+
+  it("keeps all recovery positions across selection changes and duplication", async () => {
+    const { id } = await invokeDevMock<Project>("create_project", { name: "道具排序" });
+    const apRecoveryOrder = ["bronze", "gold", "copper", "rainbow", "silver"];
+    await invokeDevMock("patch_project", { projectId: id, patch: { apRecoveryOrder } });
+    await invokeDevMock("patch_project", { projectId: id, patch: { apRecoveryItems: ["gold"] } });
+    const copy = await invokeDevMock<Project>("duplicate_project", { sourceId: id, name: "副本" });
+    try {
+      expect(copy).toMatchObject({ apRecoveryOrder, apRecoveryItems: ["gold"] });
+      const saved = await invokeDevMock<Project[]>("list_projects");
+      expect(saved.find(item => item.id === id)?.apRecoveryOrder).toEqual(apRecoveryOrder);
+    } finally {
+      await invokeDevMock("delete_project", { id: copy.id });
+      await invokeDevMock("delete_project", { id });
     }
   });
 
