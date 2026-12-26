@@ -97,7 +97,7 @@ pub(crate) fn resolve_pending_ap_recovery_item(
         return (None, None);
     };
     match screen {
-        Screen::Unknown => (Some(item), None),
+        Screen::Unknown | Screen::NetworkRetry => (Some(item), None),
         Screen::APRecovery => (None, None),
         _ => (None, Some(item)),
     }
@@ -106,7 +106,7 @@ pub(crate) fn resolve_pending_ap_recovery_item(
 pub(crate) fn classify_ap_recovery_close_observation(screen: Screen) -> ApRecoveryCloseObservation {
     match screen {
         Screen::APRecovery => ApRecoveryCloseObservation::StillOpen,
-        Screen::Unknown => ApRecoveryCloseObservation::Obscured,
+        Screen::Unknown | Screen::NetworkRetry => ApRecoveryCloseObservation::Obscured,
         _ => ApRecoveryCloseObservation::Closed,
     }
 }

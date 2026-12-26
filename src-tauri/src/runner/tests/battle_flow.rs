@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn network_retry_targets_the_right_button_at_most_once_every_three_seconds() {
+    use super::engine::network_retry_target;
+
+    let now = Instant::now();
+    let point = network_retry_target(None, now).unwrap();
+    let (tap_x, tap_y) = point.to_physical(1920, 1080);
+    assert!((1060..1456).contains(&tap_x) && (800..890).contains(&tap_y));
+    assert!(network_retry_target(Some(now), now + Duration::from_millis(2999)).is_none());
+    assert!(network_retry_target(Some(now), now + Duration::from_secs(3)).is_some());
+}
+
+#[test]
 fn unknown_screen_wait_message_includes_localized_server() {
     assert_eq!(
         super::engine::unknown_screen_wait_message(Server::Cn, 1, 75),

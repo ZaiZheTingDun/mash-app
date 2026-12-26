@@ -6,6 +6,12 @@
 
 use super::*;
 
+pub(super) fn network_retry_target(last_tap: Option<Instant>, now: Instant) -> Option<Point> {
+    last_tap
+        .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(3))
+        .then_some(NETWORK_RETRY_BUTTON)
+}
+
 pub(super) fn unknown_screen_wait_message(
     server: Server,
     unknown_count: u32,
@@ -108,6 +114,7 @@ impl Runner {
 
         let mut unknown_count: u32 = 0;
         let mut last_detected_screen = Screen::Unknown;
+        let mut last_network_retry = None;
 
         loop {
             self.checkpoint_run_statistics_if_due();
@@ -135,6 +142,27 @@ impl Runner {
                 detection
             };
             let screen = match detection.recoverable()? {
+                Ok(Screen::NetworkRetry) => {
+                    unknown_count = 0;
+                    self.settlement
+                        .friend_request
+                        .observe_screen(Screen::NetworkRetry);
+                    if let Some(point) = network_retry_target(last_network_retry, Instant::now()) {
+                        if self.is_cancelled() {
+                            continue;
+                        }
+                        self.emit(
+                            "NetworkRetry",
+                            "与游戏服务器的连接已断开，点击「やり直す」重试",
+                        );
+                        if !self.tap_at("NetworkRetry", point) {
+                            return Ok(());
+                        }
+                        last_network_retry = Some(Instant::now());
+                    }
+                    support_trace.wait_for_poll(POLL_INTERVAL);
+                    continue;
+                }
                 Ok(s) => s,
                 Err(e) => {
                     self.transition_lifecycle(RunnerLifecycleEvent::Failed {
@@ -236,6 +264,7 @@ impl Runner {
             }
 
             match screen {
+                Screen::NetworkRetry => unreachable!("handled before battle routing"),
                 Screen::RankUpQuest => {
                     unknown_count = 0;
                     last_detected_screen = screen;

@@ -27,6 +27,19 @@ fn battle_run_progress_serializes_all_recovery_counts() {
 }
 
 #[test]
+fn network_retry_does_not_confirm_ap_recovery() {
+    assert_eq!(
+        classify_ap_recovery_close_observation(Screen::NetworkRetry),
+        ApRecoveryCloseObservation::Obscured
+    );
+    let pending = Some(ApRecoveryItem::Gold);
+    assert_eq!(
+        resolve_pending_ap_recovery_item(pending, Screen::NetworkRetry),
+        (pending, None)
+    );
+}
+
+#[test]
 fn pending_ap_recovery_waits_for_a_recognized_closed_screen() {
     let item = ApRecoveryItem::Gold;
     assert_eq!(

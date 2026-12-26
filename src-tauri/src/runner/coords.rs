@@ -217,6 +217,8 @@ pub(crate) const ORDER_CHANGE_CONFIRM: Point = Point::new(0.500, 0.872);
 /// (which is sized for in-place taps on the battle screen).
 pub(crate) const COMMAND_SPELL_DIALOG_SETTLE: Duration = Duration::from_millis(600);
 
+pub(crate) const NETWORK_RETRY_BUTTON: Point = Point::new(0.655, 0.782);
+
 pub(crate) const AP_RECOVERY_ITEMS_REGION: NormRect = NormRect {
     x: 0.244,
     y: 0.142,
