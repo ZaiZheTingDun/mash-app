@@ -1,4 +1,4 @@
-export type NoblePhantasmDetectionMode = "card" | "gauge" | "gaugeBeforeAttack";
+export type NoblePhantasmDetectionMode = "gaugeBeforeAttack" | "card";
 
 export type CommandCodeMode = "strict" | "prefer";
 

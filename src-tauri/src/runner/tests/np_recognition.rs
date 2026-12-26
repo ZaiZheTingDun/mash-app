@@ -23,21 +23,26 @@ fn np_slot_with_gauge_digits(slot: u32, hundreds_visible: Option<bool>) -> Noble
 }
 
 #[test]
-fn pre_attack_log_shows_percentages_in_slot_order_without_debug_fields() {
-    let frame = [(2, 200), (0, 0), (1, 100)]
+fn pre_attack_digits_override_glow_and_log_percentages_in_slot_order() {
+    let frame = [(2, 200), (0, 99), (1, 100)]
         .into_iter()
         .map(|(slot, value)| NoblePhantasmMatch {
             gauge_sequence_value: Some(value.to_string()),
             gauge_sequence_accepted: Some(true),
-            ..np_slot_with_gauge_digits(slot, Some(value >= 100))
+            gauge_hundreds_visible: Some(value >= 100),
+            ..np_slot_with_detectors(slot, value < 100, None, Some(value < 100))
         })
         .collect::<Vec<_>>();
     let samples = vec![frame; 3];
     let nps = aggregate_np_gauge_digit_samples(&samples);
 
     assert_eq!(
+        nps.iter().map(|np| np.ready).collect::<Vec<_>>(),
+        [false, true, true]
+    );
+    assert_eq!(
         diagnostics::format_np_gauge_log(&nps, &samples),
-        "宝具条识别：NP1=0%  NP2=100%  NP3=200%"
+        "宝具条识别：NP1=99%  NP2=100%  NP3=200%"
     );
 }
 
@@ -120,62 +125,30 @@ fn np_recognition_diagnostics_joins_digit_and_sequence_results() {
 
 #[test]
 fn command_card_presentation_wait_is_skipped_for_card_np_detection() {
-    use crate::commands::settings::NoblePhantasmDetectionMode::{Card, Gauge, GaugeBeforeAttack};
+    use crate::commands::settings::NoblePhantasmDetectionMode::{Card, GaugeBeforeAttack};
 
     assert!(!should_wait_for_command_card_presentation(Card));
-    assert!(should_wait_for_command_card_presentation(Gauge));
     assert!(should_wait_for_command_card_presentation(GaugeBeforeAttack));
 }
 
 #[test]
-fn card_np_detection_mode_uses_legacy_card_ready_signal() {
-    let mut nps = vec![
+fn card_detection_requires_complete_card_signals_even_with_valid_glow() {
+    let mut slots = vec![
         np_slot_with_detectors(0, false, Some(true), Some(false)),
         np_slot_with_detectors(1, true, Some(false), Some(true)),
+        np_slot_with_detectors(2, true, None, Some(true)),
     ];
+    assert!(resolve_np_cards(slots[..2].to_vec()).is_none());
+    assert!(resolve_np_cards(slots.clone()).is_none());
 
-    apply_np_detection_mode(
-        &mut nps,
-        crate::commands::settings::NoblePhantasmDetectionMode::Card,
-    );
-
-    assert!(nps[0].ready);
-    assert!(!nps[1].ready);
-    assert_eq!(nps[0].ready_source.as_deref(), Some("card"));
-    assert_eq!(nps[1].ready_source.as_deref(), Some("card"));
-}
-
-#[test]
-fn gauge_np_detection_mode_preserves_current_glow_signal() {
-    let mut nps = vec![np_slot_with_detectors(0, false, Some(true), Some(false))];
-
-    apply_np_detection_mode(
-        &mut nps,
-        crate::commands::settings::NoblePhantasmDetectionMode::Gauge,
-    );
-
-    assert!(!nps[0].ready);
-    assert_eq!(nps[0].ready_source.as_deref(), Some("glow"));
-}
-
-#[test]
-fn pre_attack_gauge_mode_is_distinct_from_post_attack_gauge_mode() {
-    assert!(!reads_np_gauge_before_attack(
-        crate::commands::settings::NoblePhantasmDetectionMode::Card
-    ));
-    assert!(!reads_np_gauge_before_attack(
-        crate::commands::settings::NoblePhantasmDetectionMode::Gauge
-    ));
-    assert!(reads_np_gauge_before_attack(
-        crate::commands::settings::NoblePhantasmDetectionMode::GaugeBeforeAttack
-    ));
-    assert_eq!(
-        serde_json::to_value(
-            crate::commands::settings::NoblePhantasmDetectionMode::GaugeBeforeAttack,
-        )
-        .unwrap(),
-        serde_json::json!("gaugeBeforeAttack")
-    );
+    slots[2].card_ready = Some(true);
+    let cards = resolve_np_cards(slots).unwrap();
+    assert!(cards[0].ready);
+    assert!(!cards[1].ready);
+    assert!(cards[2].ready);
+    assert!(cards
+        .iter()
+        .all(|np| np.ready_source.as_deref() == Some("card")));
 }
 
 #[test]
@@ -352,21 +325,8 @@ fn np_gauge_digit_read_requires_three_slots_with_valid_hundreds_results() {
 
     let mut obscured = complete.clone();
     obscured[1].gauge_hundreds_visible = None;
+    obscured[1].np_glow_score = Some(0.9);
     assert!(!np_gauge_digit_read_complete(&obscured));
-}
-
-#[test]
-fn np_gauge_read_retries_until_all_three_slots_have_glow_scores() {
-    let mut complete = vec![np_slot(0, true), np_slot(1, false), np_slot(2, true)];
-    complete[0].np_glow_score = Some(0.8);
-    complete[1].np_glow_score = Some(0.3);
-    complete[2].np_glow_score = Some(0.7);
-    assert!(np_gauge_read_complete(&complete));
-
-    let mut obscured = complete.clone();
-    obscured[1].np_glow_score = None;
-    assert!(!np_gauge_read_complete(&obscured));
-
-    assert!(!np_gauge_read_complete(&complete[..2]));
-    assert!(!np_gauge_read_complete(&[]));
+    let nps = aggregate_np_gauge_digit_samples(&[complete.clone(), complete, obscured]);
+    assert!(!np_gauge_digit_read_complete(&nps));
 }

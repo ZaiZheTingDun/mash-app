@@ -252,10 +252,26 @@ impl BattleState {
     }
 }
 
+/// Neither route may execute turn preparation when it revisits Battle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AttackReentry {
+    Takeover,
+    Retry,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BattleFlowState {
     /// No battle-start action has been submitted in this quest loop yet.
     PreBattle,
+    /// Keep the purpose across missed taps and late screen transitions.
+    ReturningToBattle {
+        purpose: AttackReentry,
+        started_at: Instant,
+    },
+    ReopeningAttack {
+        purpose: AttackReentry,
+        started_at: Instant,
+    },
     /// The runner tapped a button that should eventually lead back to an
     /// actionable Battle screen. Unknown frames are expected while loading.
     AwaitingBattleLoad {
@@ -295,6 +311,9 @@ pub(crate) enum BattleFlowEvent {
         timeout_count: u32,
     },
     BattleLoadRetryDeferred,
+    AttackReturnTapped {
+        at: Instant,
+    },
     BattleActionable,
     AttackButtonTapped {
         at: Instant,
@@ -372,9 +391,30 @@ pub(crate) fn battle_flow_transition(
         (BattleFlowState::BattleReady, BattleFlowEvent::AttackButtonTapped { at }) => {
             Some(BattleFlowState::AwaitingAttackScreen { started_at: at })
         }
+        (state, BattleFlowEvent::AttackReturnTapped { at }) => {
+            let purpose = match state {
+                BattleFlowState::PreBattle => Some(AttackReentry::Takeover),
+                BattleFlowState::AwaitingAttackResolution { .. } => Some(AttackReentry::Retry),
+                BattleFlowState::ReturningToBattle { purpose, .. } => Some(purpose),
+                _ => None,
+            };
+            purpose.map(|purpose| BattleFlowState::ReturningToBattle {
+                purpose,
+                started_at: at,
+            })
+        }
+        (
+            BattleFlowState::ReturningToBattle { purpose, .. }
+            | BattleFlowState::ReopeningAttack { purpose, .. },
+            BattleFlowEvent::AttackButtonTapped { at },
+        ) => Some(BattleFlowState::ReopeningAttack {
+            purpose,
+            started_at: at,
+        }),
         (
             BattleFlowState::PreBattle
             | BattleFlowState::AwaitingBattleLoad { .. }
+            | BattleFlowState::ReopeningAttack { .. }
             | BattleFlowState::BattleReady
             | BattleFlowState::AwaitingAttackScreen { .. },
             BattleFlowEvent::AttackScreenDetected,

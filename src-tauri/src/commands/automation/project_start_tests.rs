@@ -5,6 +5,70 @@ use crate::runner::ApRecoveryItem::{Bronze, Copper, Gold, Rainbow, Silver};
 use serde_json::json;
 
 #[test]
+fn np_detection_follows_the_active_account_and_migrates_only_on_save() {
+    use crate::commands::settings::{
+        load_recognition_settings, save_recognition_settings,
+        NoblePhantasmDetectionMode::{Card, GaugeBeforeAttack},
+    };
+
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let mut project = new_project("主队".into(), false, GrandClass::Saber);
+    project.recognition_settings = Some(ProjectRecognitionSettings {
+        support_ce_threshold: Some(0.66),
+        ..Default::default()
+    });
+    for root in [first.path(), second.path()] {
+        write_projects_to_path(&root.join("projects.json"), std::slice::from_ref(&project))
+            .unwrap();
+    }
+    let check_start = |root: &Path, mode| {
+        let account = load_recognition_settings(root).unwrap();
+        for start in [
+            BattleStart::Desktop {
+                project_id: project.id.clone(),
+                overrides: Default::default(),
+                workflow: DesktopWorkflow::Battle,
+            },
+            BattleStart::Mcp {
+                project_id: project.id.clone(),
+            },
+        ] {
+            let (run, _) = prepare_battle_start(root, start, account).unwrap();
+            assert_eq!(run.noble_phantasm_detection_mode, mode);
+            assert_eq!(run.support_ce_threshold, 0.66);
+        }
+        account
+    };
+    check_start(first.path(), GaugeBeforeAttack);
+
+    let first_path = first.path().join("recognition_settings.json");
+    let second_path = second.path().join("recognition_settings.json");
+    let card = r#"{"noblePhantasmDetectionMode":"card"}"#;
+    let legacy = r#"{"noblePhantasmDetectionMode":"gauge","supportCeThreshold":0.73}"#;
+    std::fs::write(&first_path, card).unwrap();
+    std::fs::write(&second_path, legacy).unwrap();
+    check_start(first.path(), Card);
+    let mut account = check_start(second.path(), GaugeBeforeAttack);
+    assert_eq!(std::fs::read_to_string(&second_path).unwrap(), legacy);
+
+    account.verify_skill_activation = true;
+    save_recognition_settings(second.path(), &account).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&second_path).unwrap()).unwrap();
+    assert_eq!(saved["noblePhantasmDetectionMode"], "gaugeBeforeAttack");
+    assert_eq!(saved["supportCeThreshold"], 0.73);
+    assert_eq!(saved["verifySkillActivation"], true);
+    check_start(second.path(), GaugeBeforeAttack);
+
+    account.noble_phantasm_detection_mode = Card;
+    save_recognition_settings(second.path(), &account).unwrap();
+    check_start(second.path(), Card);
+    check_start(first.path(), Card);
+    assert_eq!(std::fs::read_to_string(first_path).unwrap(), card);
+}
+
+#[test]
 fn desktop_uses_pending_fields_then_matches_the_saved_run_while_mcp_uses_only_saved_settings() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

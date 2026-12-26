@@ -153,7 +153,9 @@ impl BattleTrace {
                 },
                 _ => {}
             },
-            BattleFlowEvent::BattleActionable => self.begin_turn(),
+            BattleFlowEvent::BattleActionable | BattleFlowEvent::AttackReturnTapped { .. } => {
+                self.begin_turn()
+            }
             BattleFlowEvent::AttackButtonTapped { .. } => self.start_phase(Phase::AttackScreen),
             BattleFlowEvent::AttackScreenDetected => {
                 if self
