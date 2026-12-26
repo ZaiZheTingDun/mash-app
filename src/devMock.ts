@@ -1,3 +1,4 @@
+import { createPinPreview } from "./pinnedSupportDevMock";
 import { generalConnection, nativeConnection } from "./test/deviceConnection";
 import { DEFAULT_RECOGNITION_SETTINGS, type ThresholdKey } from "./features/settings/recognitionSettingsModel";
 import { commandEditorDevBridge } from "./commandEditorDevMock";
@@ -112,6 +113,7 @@ function deviceResolutionStatus(): DeviceResolutionStatus {
   return { serial: selectedAdbSerial, displayId: 0, physicalSize, overrideSize, effectiveSize: overrideSize ?? physicalSize };
 }
 let server: Server = "JP";
+const pinPreview = createPinPreview();
 const previewTasks = new Set<string>();
 let previewEnhancementMode: CraftEssenceEnhancementMode = "qpEfficient";
 const profiles: Profile[] = [{ id: "preview-profile", name: "默认配置", server }];
@@ -321,6 +323,21 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
           : null,
       } as T;
     }
+    case "get_pinned_support":
+      return (server === "CN" ? pinPreview.saved.get(String(args.projectId))?.target ?? null : null) as T;
+    case "get_pinned_support_preview":
+      if (server !== "CN") throw new Error("仅国服支持固定助战");
+      return pinPreview.preview(String(args.projectId)) as T;
+    case "capture_support_candidates":
+      return await pinPreview.capture() as T;
+    case "pin_support_candidate":
+      return await pinPreview.select(String(args.projectId), String(args.candidateId)) as T;
+    case "unpin_support":
+      pinPreview.saved.delete(String(args.projectId));
+      return undefined as T;
+    case "discard_support_capture":
+    case "resolve_pinned_support_pause":
+    case "get_pinned_support_pause":
     case "get_team_verification":
       return null as T;
     case "get_mystic_codes":

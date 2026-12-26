@@ -1077,3 +1077,29 @@ pub(crate) struct FriendInventory {
     #[serde(default)]
     pub free: bool,
 }
+
+// These are private sidecar inputs to the picker. In particular, reference
+// images must never be serialized into an IPC display value or project.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SupportCaptureRow {
+    pub preview_png: String,
+    #[serde(default)]
+    pub avatar_png: Option<String>,
+    #[serde(default)]
+    pub class_png: Option<String>,
+    #[serde(default)]
+    pub master_name: String,
+    #[serde(default)]
+    pub servant_name: String,
+    #[serde(default)]
+    pub np_name: String,
+    pub reference: Option<serde_json::Value>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SupportAssetScores {
+    pub face_scores: Vec<Option<f64>>,
+    pub class_scores: Vec<Option<f64>>,
+}

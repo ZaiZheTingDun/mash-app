@@ -22,6 +22,8 @@ import { useCeCards, usePortraits } from "./contentGridAssets";
 import { SortableSlot } from "./ContentGridSlot";
 import { SupportSettingsDialog } from "./SupportSettingsDialog";
 import { PortraitSelectDialog } from "./PortraitSelectDialog";
+import { PinnedSupportPicker } from "./PinnedSupportPicker";
+import { usePinnedSupport } from "./usePinnedSupport";
 import {
   grandClassToServantClass,
   normalizeSupportAppendSkillLevels,
@@ -79,12 +81,8 @@ interface ContentGridProps {
   craftEssences: CraftEssence[];
   slots: SlotItem[];
   onFormationChange: (change: FormationChange | { type: "deleteServant"; slotId: string }) => Promise<void>;
-  /**
-   * Active project, the source of truth for the pinned support servant.
-   * When `null`, the support slot still renders but selecting a servant
-   * is a no-op until a project is created/selected.
-  */
   activeProject: Project | null;
+  pinSupportEnabled?: boolean;
   needsProjectFieldRetry?: (projectId: string, field: string) => boolean;
   grandClassDefinitions?: GrandClassDefinition[];
   onUpdateActiveProject: (patch: ProjectPatch) => Promise<void>;
@@ -101,6 +99,7 @@ export function ContentGrid({
   slots,
   onFormationChange,
   activeProject,
+  pinSupportEnabled = false,
   needsProjectFieldRetry,
   grandClassDefinitions = [],
   onUpdateActiveProject,
@@ -132,11 +131,8 @@ export function ContentGrid({
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
   );
 
-  // The support slot is project-owned: ignore whatever happens to be in
-  // `slots[?].servant` for the support row and resolve from the active
-  // project's pinned id instead. Falls back to `null` (empty slot) when no
-  // project is active or the pin doesn't resolve to a known servant.
-  const supportPinned: Servant | null = (() => {
+  const pin = usePinnedSupport(pinSupportEnabled ? activeProject : null);
+  const configuredSupport: Servant | null = (() => {
     const id = activeProject?.supportServantId;
     if (id == null) return null;
     return (
@@ -146,8 +142,14 @@ export function ContentGrid({
     );
   })();
 
+  // Only the card and portrait settings use the borrowed servant. The
+  // formation, instructions and all ordinary picker inputs retain their IDs.
+  const target = pin?.target;
+  const displayedSupport = target
+    ? servants.find(s => s.id === target.servantId && s.variantKey === target.variantKey) ?? null
+    : pin && target === undefined ? null : configuredSupport;
   const displaySlots: SlotItem[] = slots.map((s) =>
-    s.type === "support" ? { ...s, servant: supportPinned } : s
+    s.type === "support" ? { ...s, servant: displayedSupport } : s
   );
 
   const portraitMap = usePortraits(
@@ -458,6 +460,7 @@ export function ContentGrid({
     return <SortableSlot
       key={slot.id}
       slot={slot}
+      pin={slot.type === "support" ? pin : null}
       slotIndex={displaySlots.findIndex(item => item.id === slot.id)}
       portraitSrc={slot.servant ? portraitMap[slot.servant.variantKey] : null}
       craftEssences={equipped}
@@ -523,6 +526,10 @@ export function ContentGrid({
 
   return (
     <>
+      {pin?.opener && (
+        <PinnedSupportPicker key={pin.projectId} projectId={pin.projectId} opener={pin.opener}
+          replacing={!!pin.target} onSelected={pin.selected} onClose={pin.close} />
+      )}
       {saveError && <Text as="p" size="2" color="red" role="alert">{saveError}</Text>}
       {ownedGrandError && ownedGrandError.projectId === activeProject?.id && (
         <Text as="p" size="2" color="red" role="alert">保存冠位设置失败：{ownedGrandError.message}</Text>
@@ -533,12 +540,19 @@ export function ContentGrid({
         onDragEnd={handleDragEnd}
       >
         <SortableContext items={slotIds} strategy={rectSwappingStrategy}>
-          <Box className="formation-grid-viewport"><Box className="content-unified-grid formation-grid">
-            <div className="formation-group-label frontline">前排 · FRONTLINE</div>
-            <div className="formation-group-label backline">后排 · BACKLINE</div>
-            {leftSlots.map(renderSlot)}
-            {rightSlots.map(renderSlot)}
-          </Box></Box>
+          <Box className="formation-grid-viewport">
+            {pin?.error && (
+              <Text as="p" role="alert" color="red" size="2">
+                {pin.error} <Button size="1" variant="soft" onClick={pin.retry}>重新读取</Button>
+              </Text>
+            )}
+            <Box className="content-unified-grid formation-grid">
+              <div className="formation-group-label frontline">前排 · FRONTLINE</div>
+              <div className="formation-group-label backline">后排 · BACKLINE</div>
+              {leftSlots.map(renderSlot)}
+              {rightSlots.map(renderSlot)}
+            </Box>
+          </Box>
         </SortableContext>
       </DndContext>
 
@@ -569,7 +583,7 @@ export function ContentGrid({
         servantId={activeCeTarget?.type === "ownedGrand" ? activeCeTarget.servantId : activeProject?.supportServantId ?? null}
         owner={activeCeTarget?.type === "ownedGrand"
           ? slots.find(slot => slot.id === activeCeTarget.slotId)?.servant
-          : supportPinned}
+          : configuredSupport}
         mlbRequired={activeCeTargetMlbRequired}
         onMlbRequiredChange={showCeMlbOption ? handleCeMlbRequiredChange : undefined}
         grandBondCeMode={supportGrandBondCeMode}
@@ -607,8 +621,8 @@ export function ContentGrid({
           open={supportSettingsOpen}
           project={activeProject}
           needsProjectFieldRetry={needsProjectFieldRetry}
-          servant={supportPinned}
-          portraitSrc={supportPinned ? portraitMap[supportPinned.variantKey] : null}
+          servant={configuredSupport}
+          portraitSrc={configuredSupport ? portraitMap[configuredSupport.variantKey] : null}
           slotNumber={displaySlots.findIndex(slot => slot.type === "support") + 1}
           craftEssenceGroups={[
             { count: supportCraftEssences.length, images: cardSources(supportCraftEssences) },

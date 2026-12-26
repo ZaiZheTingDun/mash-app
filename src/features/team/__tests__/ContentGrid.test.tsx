@@ -310,6 +310,28 @@ describe("ContentGrid", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("drags a fixed support onto the same owned servant by slot, leaving both identities intact", async () => {
+    const slots = buildSlots();
+    slots[4].servant = MASH;
+    const onFormationChange = vi.fn();
+    const target = {
+      masterName: "星星", servantName: "玛修", servantId: MASH.id, variantKey: MASH.variantKey,
+      avatarPng: "YXZhdGFy", warning: null,
+    };
+    await vi.mocked(invoke).withImplementation(async cmd => cmd === "get_pinned_support" ? target : null, async () => {
+      const { container } = renderWithTheme(<ContentGrid servants={SERVANTS} craftEssences={CES} slots={slots}
+        activeProject={PROJECT} pinSupportEnabled
+        onFormationChange={onFormationChange} onUpdateActiveProject={vi.fn()} />);
+      await screen.findByText("固定助战");
+      const portraits = container.querySelectorAll(".formation-portrait-select");
+      await dragGrid(portraits[2], portraits[4]);
+    });
+    expect(onFormationChange).toHaveBeenCalledExactlyOnceWith({
+      type: "reorder", slotIds: [0, 1, 4, 3, 2, 5].map(index => slots[index].id),
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   describe("equipment drag targets", () => {
     function renderEquipment(supportGrandMode = true) {
       const slots = buildSlots();

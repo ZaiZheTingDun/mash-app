@@ -15,6 +15,7 @@ mod types;
 pub use client::{SidecarClient, TemplateLoadSpec};
 pub use error::CvError;
 pub(crate) use input::{StreamControl, StreamTouchEvent};
+pub(crate) use operations::pinned_match;
 pub(crate) use operations::{GrandCeArtwork, GrandCeObservation, OwnedGrandCeFrame};
 pub use types::*;
 

@@ -251,3 +251,105 @@ fn rank_and_interlude_use_their_own_workflows_without_inheriting_repeats() {
         assert_eq!(run.ap_recovery_limits.gold, Some(1));
     }
 }
+
+#[test]
+fn pinned_desktop_and_mcp_use_the_launched_project_without_rewriting_combat_members() {
+    use crate::commands::projects::write_battle_scenes_to_root;
+    use crate::pinned_support::{test_target, PinnedSupports};
+    use crate::runner::build_party_members;
+    let dir = tempfile::tempdir().unwrap();
+    let profile = uuid::Uuid::new_v4();
+    let pins = PinnedSupports::default();
+    let other = new_project("同名队伍".into(), false, GrandClass::Saber);
+    for (configured, grand) in [(None, false), (Some(316), false), (Some(2), true)] {
+        let mut project = new_project(other.name.clone(), grand, GrandClass::Saber);
+        project.support_servant_id = configured;
+        project.slots[0].servant_id = Some(150);
+        project.slots[1].servant_id = configured;
+        let member = &project.slots[2].id;
+        if grand {
+            project.grand_servants.push(
+                serde_json::from_value(json!({
+                    "slotIndex":2,"memberId":member,"servantId":configured,"isSupport":true,"role":"main"
+                }))
+                .unwrap(),
+            );
+        }
+        write_projects_to_path(
+            &dir.path().join("projects.json"),
+            &[other.clone(), project.clone()],
+        )
+        .unwrap();
+        if !grand && configured.is_some() {
+            let scenes = serde_json::from_value::<Vec<crate::BattleScene>>(json!([
+                {"id":"scene","turns":[{"id":"turn","preparationActions":[{
+                    "id":"a","type":"servant","servant":"3","skill":"1",
+                    "servantMemberId":member,"servantId":316,"servantIsSupport":true
+                }]}]}
+            ]))
+            .unwrap();
+            write_battle_scenes_to_root(dir.path(), &project.id, &scenes).unwrap();
+        }
+        let target = test_target();
+        pins.replace(profile, project.id.clone(), target.clone());
+        let make_plan = |start, server| {
+            let (config, snapshot) =
+                prepare_battle_start(dir.path(), start, Default::default()).unwrap();
+            battle_plan(
+                config,
+                snapshot,
+                server,
+                #[cfg(dev)]
+                uuid::Uuid::new_v4(),
+                |id, server| pins.get(profile, id, server),
+            )
+        };
+        let mcp = |project_id: &str| BattleStart::Mcp {
+            project_id: project_id.into(),
+        };
+        assert!(make_plan(mcp(&other.id), Server::Cn)
+            .pinned_support
+            .is_none());
+        assert!(make_plan(mcp(&project.id), Server::Jp)
+            .pinned_support
+            .is_none());
+        for start in [
+            BattleStart::Desktop {
+                project_id: project.id.clone(),
+                overrides: Default::default(),
+                workflow: DesktopWorkflow::Battle,
+            },
+            mcp(&project.id),
+        ] {
+            let plan = make_plan(start, Server::Cn);
+            assert!(Arc::ptr_eq(plan.pinned_support.as_ref().unwrap(), &target));
+            assert_eq!(plan.config.support_servant_id, configured);
+            let party = build_party_members(&plan.config);
+            let owned = party[0].as_ref().unwrap();
+            assert_eq!(owned.servant_id, Some(150));
+            assert!(!owned.is_support);
+            let support = party[2].as_ref().unwrap();
+            assert_eq!(support.member_id.as_ref(), Some(member));
+            assert_eq!(support.servant_id, configured);
+            assert!(support.is_support);
+            if grand {
+                let role = &plan.config.grand_servants[0];
+                assert_eq!(role.servant_id, configured);
+                assert!(role.is_support);
+                assert_eq!(role.member_id.as_ref(), Some(member));
+                assert_eq!(role.role.as_deref(), Some("main"));
+            } else if configured.is_some() {
+                let action = &plan.scenes[0].turns[0].preparation_actions[0];
+                assert!(matches!(
+                    action,
+                    crate::Action::Servant {
+                        servant_member_id: Some(id),
+                        servant_id: Some(316),
+                        servant_is_support: true,
+                        ..
+                    } if id == member
+                ));
+            }
+        }
+    }
+}

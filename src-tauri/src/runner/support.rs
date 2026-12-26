@@ -14,10 +14,8 @@ pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(500);
 pub(crate) const ACTION_DELAY: Duration = Duration::from_millis(300);
 pub(crate) const SKILL_TAP_DELAY: Duration = Duration::from_millis(500);
 
-/// Hard cap on friend-list refreshes inside `handle_support_select`. After
-/// this many refreshes (each preceded by a full scroll cycle) without
-/// finding the pinned servant, the runner aborts with an error so the user
-/// isn't stuck looping forever on a servant that simply isn't available.
+/// Hard cap on refreshes for one selection, excluding the initial list.
+/// Ordinary searches fail at the limit. A pinned search pauses for the user.
 pub(crate) const SUPPORT_MAX_REFRESHES: u32 = 99;
 /// Settle time after tapping the "refresh friend list" button. The friend
 /// list refetch and re-render takes ~2.5s on slow devices; one extra second
@@ -81,14 +79,15 @@ pub(crate) const SUPPORT_SELECT_TAP_LEFT_OF_CONFIRM_BUTTON_X: f64 = 0.030;
 
 pub(crate) fn support_row_tap_point(row: &SupportRowMatch) -> Point {
     row.score_anchor
-        .as_ref()
-        .map(|anchor| {
-            Point::new(
-                anchor.x - SUPPORT_SELECT_TAP_LEFT_OF_CONFIRM_BUTTON_X,
-                anchor.y + anchor.h / 2.0,
-            )
-        })
+        .map(support_anchor_tap_point)
         .unwrap_or(row.tap)
+}
+
+fn support_anchor_tap_point(anchor: NormRect) -> Point {
+    Point::new(
+        anchor.x - SUPPORT_SELECT_TAP_LEFT_OF_CONFIRM_BUTTON_X,
+        anchor.y + anchor.h / 2.0,
+    )
 }
 
 // Keep the phase call sites close to the operations they measure. The
@@ -118,6 +117,11 @@ pub(crate) use craft_essence::*;
 mod craft_essence_runtime;
 
 mod navigation_runtime;
+mod pinned;
+mod pinned_pause;
+pub(crate) use pinned_pause::{
+    PinnedSupportDecision, PinnedSupportPause, PinnedSupportPauseControl,
+};
 
 mod requirements;
 pub(crate) use requirements::*;

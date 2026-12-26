@@ -7,6 +7,7 @@ import bronzeFruitImage from "../../../src-tauri/resources/images/item_fruit_bro
 import copperFruitImage from "../../../src-tauri/resources/images/item_fruit_bronze.png";
 import saintQuartzImage from "../../../src-tauri/resources/images/item_saint_quartz.png";
 import type { BattleApRecoveryItem } from "../../types/project";
+import type { usePinnedSupportPause } from "./usePinnedSupportPause";
 import {
   battleRunAverageMs,
   battleRunRemainingMs,
@@ -31,6 +32,7 @@ const RECOVERY_ITEMS: {
 ];
 
 interface BattleRunStatusPanelProps {
+  supportPause?: ReturnType<typeof usePinnedSupportPause>;
   status: BattleRunStatus | null;
   dailyStatistics: BattleDailyStatistics | null;
   onClose: () => void;
@@ -61,6 +63,7 @@ function RecoveryUsage({ usage }: { usage: BattleRunApRecoveryUsage }) {
 }
 
 export function BattleRunStatusPanel({
+  supportPause,
   status,
   dailyStatistics,
   onClose,
@@ -68,6 +71,7 @@ export function BattleRunStatusPanel({
 }: BattleRunStatusPanelProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const active = isBattleRunActive(status);
+  const report = supportPause?.report;
 
   useEffect(() => {
     if (!active) return;
@@ -110,9 +114,18 @@ export function BattleRunStatusPanel({
   return (
     <Box className="operation-log-panel battle-run-status-panel">
       <Flex align="center" justify="between" className="operation-log-header">
-        <Text size="1" weight="bold">{status?.phase === "paused" ? "运行状态 · 已暂停" : "运行状态"}</Text>
+        <Text size="1" weight="bold">{report || status?.phase === "paused" ? "运行状态 · 已暂停" : "运行状态"}</Text>
         <Flex gap="2" align="center">
-          {active && onStop && (
+          {report && supportPause ? (
+            <>
+              <Button size="1" disabled={supportPause.busy} onClick={() => void supportPause.resolve("retry")}>
+                重新查找
+              </Button>
+              <Button size="1" variant="soft" color="red" disabled={supportPause.busy} onClick={() => void supportPause.resolve("stop")}>
+                停止战斗
+              </Button>
+            </>
+          ) : active && onStop && (
             <Button size="1" variant="soft" color="red" onClick={onStop}>
               停止战斗
             </Button>
@@ -128,7 +141,27 @@ export function BattleRunStatusPanel({
         </Flex>
       </Flex>
       <Box className="operation-log-list">
-        {status == null && !hasDailyRecord ? (
+        {supportPause?.error && (
+          <Flex gap="2" align="center">
+            <Text size="2" color="red">{supportPause.error}</Text>
+            {!report && <Button size="1" variant="soft" onClick={supportPause.reload}>重试</Button>}
+          </Flex>
+        )}
+        {report && (
+          <>
+            <div className="operation-log-entry">
+              <span className="operation-log-time">暂停原因：</span>
+              <span className="operation-log-msg">{report.reason}</span>
+            </div>
+            <div className="operation-log-entry">
+              <span className="operation-log-time">固定助战：</span>
+              <span className="operation-log-msg">
+                御主 {report.masterName || "未识别"} · 从者 {report.servantName || "未识别"}（已刷新 {report.refreshCount} 次）
+              </span>
+            </div>
+          </>
+        )}
+        {status == null && !hasDailyRecord && !report && !supportPause?.error ? (
           <Text size="2" className="operation-log-placeholder">尚无运行记录</Text>
         ) : (
           <>
