@@ -44,15 +44,16 @@ impl Runner {
                     }
                     return Ok(());
                 }
-                Action::Swipe(direction) => {
-                    let (from, to, duration) = direction.swipe(search.previous.as_ref().unwrap());
-                    if !self.swipe_with_settle_at(
-                        "SupportSelect",
-                        from,
-                        to,
-                        duration,
-                        SUPPORT_SCROLL_SETTLE_MS,
-                    ) {
+                Action::Scroll => {
+                    let anchors: Vec<_> = search
+                        .previous
+                        .as_ref()
+                        .unwrap()
+                        .rows
+                        .iter()
+                        .map(|row| row.anchor)
+                        .collect();
+                    if !self.scroll_support_list(&anchors) {
                         return Ok(());
                     }
                     support_scroll_redraw_wait(self.touch.timing())

@@ -86,7 +86,7 @@ impl Replay {
         let top = page(1, Position::Top);
         let bottom = page(2, Position::Bottom);
         assert!(matches!(self.show(&top), Action::Wait));
-        assert!(matches!(self.show(&top), Action::Swipe(Direction::Bottom)));
+        assert!(matches!(self.show(&top), Action::Scroll));
         assert!(matches!(self.show(&bottom), Action::Wait));
         assert!(matches!(self.show(&bottom), Action::Notify));
         assert_eq!(self.search.refresh_count, 0);
@@ -113,9 +113,7 @@ fn pinned_search_owns_empty_ce_only_ordinary_and_grand_selections() {
         for f in [&top, &top, &bottom, &bottom] {
             r.show(f);
         }
-        assert!(
-            matches!(&r.operations[..], [Action::Swipe(Direction::Bottom), Action::Select(p)] if p.y > 0.55)
-        );
+        assert!(matches!(&r.operations[..], [Action::Scroll, Action::Select(p)] if p.y > 0.55));
         selection(config, pins.get(profile, &config.project_id, Server::Jp))
     };
     assert!(matches!(check(&config), Selection::First));
@@ -186,26 +184,52 @@ fn close_runner_up_and_conflicting_or_missing_scores_never_select() {
         let mut r = Replay::new();
         r.show(&f);
         r.show(&f);
-        assert!(matches!(&r.operations[..], [Action::Swipe(Direction::Top)]));
+        assert!(matches!(&r.operations[..], [Action::Scroll]));
     }
 }
 
 #[test]
-fn scroll_up_to_find_a_clipped_row_then_tap_its_new_position() {
+fn starting_in_the_middle_scans_towards_the_bottom_across_multiple_motion_frames() {
     let mut r = Replay::new();
-    let mut middle = hit(page(2, Position::Middle), 0);
-    middle.rows[0].name_score = None;
-    let top = hit(page(1, Position::Top), 1);
-    for f in [&middle, &middle, &top, &top] {
+    let middle = page(1, Position::Middle);
+    let mut moving = middle.clone();
+    moving.rows[1].anchor.y = 0.44;
+    let next = page(2, Position::Middle);
+    let bottom = hit(page(3, Position::Bottom), 1);
+    for f in [&middle, &middle, &moving, &next, &next, &bottom, &bottom] {
         r.show(f);
     }
-    assert!(
-        matches!(&r.operations[..], [Action::Swipe(Direction::Top),Action::Select(p)] if p.y > 0.55)
-    );
-    for (direction, sign) in [(Direction::Top, 1.0), (Direction::Bottom, -1.0)] {
-        let (start, end, _) = direction.swipe(&middle);
-        assert!((0.1..=0.301).contains(&((end.y - start.y) * sign)));
+    assert!(matches!(
+        &r.operations[..],
+        [Action::Scroll, Action::Scroll, Action::Select(p)] if p.y > 0.55
+    ));
+}
+
+#[test]
+fn starting_at_the_bottom_never_scrolls_back_to_the_top() {
+    let mut r = Replay::new();
+    let bottom = page(2, Position::Bottom);
+    for _ in 0..3 {
+        r.show(&bottom);
     }
+    assert!(matches!(
+        &r.operations[..],
+        [Action::Notify, Action::Refresh]
+    ));
+}
+
+#[test]
+fn a_new_view_after_each_downward_scroll_counts_as_progress_without_overlapping_rows() {
+    let mut r = Replay::new();
+    for first in [1, 3, 5, 7] {
+        let middle = page(first, Position::Middle);
+        assert!(matches!(r.show(&middle), Action::Wait));
+        assert!(matches!(r.show(&middle), Action::Scroll));
+        r.now += SUPPORT_REFRESH_AVAILABLE_TIMEOUT / 2;
+    }
+    let bottom = page(9, Position::Bottom);
+    assert!(matches!(r.show(&bottom), Action::Wait));
+    assert!(matches!(r.show(&bottom), Action::Notify));
 }
 
 #[test]
@@ -228,10 +252,7 @@ fn missing_thumb_and_stalled_scroll_do_not_exhaust_a_long_list() {
     ] {
         r.show(f);
     }
-    assert!(r
-        .operations
-        .iter()
-        .all(|op| matches!(op, Action::Swipe(Direction::Top))));
+    assert!(r.operations.iter().all(|op| matches!(op, Action::Scroll)));
     r.now += SUPPORT_REFRESH_AVAILABLE_TIMEOUT;
     assert!(matches!(
         r.show(&middle),
@@ -240,37 +261,13 @@ fn missing_thumb_and_stalled_scroll_do_not_exhaust_a_long_list() {
 }
 
 #[test]
-fn no_thumb_short_list_must_stay_stationary_after_both_swipes() {
+fn no_thumb_short_list_must_stay_stationary_after_one_downward_scroll() {
     let mut r = Replay::new();
     let short = page(1, Position::Missing);
-    for _ in 0..6 {
-        r.show(&short);
-    }
-    assert!(matches!(
-        &r.operations[..],
-        [
-            Action::Swipe(Direction::Top),
-            Action::Swipe(Direction::Bottom),
-            Action::Notify
-        ]
-    ));
-}
-
-#[test]
-fn reorder_with_no_shared_rows_loses_coverage_even_at_the_bottom() {
-    let mut r = Replay::new();
-    let top = page(1, Position::Top);
-    let bottom = page(4, Position::Bottom);
-    for f in [&top, &top, &bottom, &bottom] {
-        r.show(f);
-    }
-    assert!(matches!(
-        &r.operations[..],
-        [
-            Action::Swipe(Direction::Bottom),
-            Action::Swipe(Direction::Top)
-        ]
-    ));
+    assert!(matches!(r.show(&short), Action::Wait));
+    assert!(matches!(r.show(&short), Action::Scroll));
+    assert!(matches!(r.show(&short), Action::Wait));
+    assert!(matches!(r.show(&short), Action::Notify));
 }
 
 #[test]
@@ -305,7 +302,7 @@ fn exactly_99_refreshes_one_reminder_and_a_full_final_search() {
             assert!(matches!(r.show(&dialog), Action::Wait));
             assert_eq!(r.search.refresh_count, count);
             assert!(matches!(r.show(&top), Action::Wait));
-            assert!(matches!(r.show(&top), Action::Swipe(Direction::Bottom)));
+            assert!(matches!(r.show(&top), Action::Scroll));
             if count == 99 && found_on_final {
                 bottom = hit(bottom, 1);
             }

@@ -71,50 +71,6 @@ fn same_view(a: &Frame, b: &Frame) -> bool {
         })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Direction {
-    Top,
-    Bottom,
-}
-
-impl Direction {
-    fn observed_motion(self, from: &Frame, to: &Frame) -> bool {
-        // Moving towards the top moves a shared row down the viewport.
-        let sign = if self == Self::Top { 1.0 } else { -1.0 };
-        from.rows.iter().any(|a| {
-            to.rows.iter().any(|b| {
-                same_signature(a, b) && sign * (b.anchor.y - a.anchor.y) > POSITION_TOLERANCE
-            })
-        })
-    }
-
-    fn swipe(self, frame: &Frame) -> (Point, Point, u32) {
-        // Keep a full row in common so that a scroll is distinguishable from
-        // a natural list replacement. Mirror the anchor geometry on the way up.
-        let anchors: Vec<_> = frame
-            .rows
-            .iter()
-            .map(|row| {
-                let mut anchor = row.anchor;
-                if self == Self::Top {
-                    anchor.y = 1.0 - anchor.y;
-                }
-                anchor
-            })
-            .collect();
-        let delta = scroll_support_list_delta(&anchors).min(0.30);
-        let (start, end) = match self {
-            Self::Top => (0.36, 0.36 + delta),
-            Self::Bottom => (SUPPORT_SCROLL_FROM_Y, SUPPORT_SCROLL_FROM_Y - delta),
-        };
-        (
-            Point::new(0.5, start),
-            Point::new(0.5, end),
-            scroll_support_list_duration_ms(delta),
-        )
-    }
-}
-
 #[derive(PartialEq, Eq, Debug)]
 enum Position {
     Top,
@@ -141,7 +97,7 @@ fn position(bar: Scrollbar) -> Position {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
-    Scanning(Direction),
+    Scanning,
     Cooling,
     RefreshRequested,
     Confirming,
@@ -151,7 +107,7 @@ enum Phase {
 #[derive(Debug, Clone, Copy)]
 enum Action {
     Wait,
-    Swipe(Direction),
+    Scroll,
     Select(Point),
     Notify,
     Refresh,
@@ -173,7 +129,7 @@ struct Search {
 impl Search {
     fn new(now: Instant) -> Self {
         Self {
-            phase: Phase::Scanning(Direction::Top),
+            phase: Phase::Scanning,
             progress_at: now,
             previous: None,
             swiped: false,
@@ -197,13 +153,13 @@ impl Search {
             // A stream replacement can reject the previous cursor. Acquire
             // the next sample without a cursor, then require a fresh recheck.
             self.previous = None;
-            self.reset_coverage();
+            self.reset_scroll();
             return self.wait_or_pause(elapsed);
         };
         if let Some(last) = &self.previous {
             if last.stream_id != frame.stream_id {
                 self.previous = None;
-                self.reset_coverage();
+                self.reset_scroll();
             } else if frame.frame_id <= last.frame_id {
                 return self.wait_or_pause(elapsed);
             }
@@ -220,7 +176,7 @@ impl Search {
                 SUPPORT_REFRESH_DIALOG_DISMISS_TIMEOUT,
                 SearchIssue::Confirmation,
             ),
-            Phase::Scanning(_) => (SUPPORT_REFRESH_AVAILABLE_TIMEOUT, SearchIssue::Unreadable),
+            Phase::Scanning => (SUPPORT_REFRESH_AVAILABLE_TIMEOUT, SearchIssue::Unreadable),
         };
         if elapsed >= deadline {
             Action::Pause(issue)
@@ -229,11 +185,10 @@ impl Search {
         }
     }
 
-    fn reset_coverage(&mut self) {
-        // A reordering invalidates coverage, not the count or reminder. Keep
-        // the stall timer running if every frame is unstable.
-        if matches!(self.phase, Phase::Scanning(_) | Phase::Cooling) {
-            self.phase = Phase::Scanning(Direction::Top);
+    fn reset_scroll(&mut self) {
+        // Invalidate a pending refresh without resetting the search budget.
+        if self.phase == Phase::Cooling {
+            self.phase = Phase::Scanning;
         }
         self.swiped = false;
         self.stationary = false;
@@ -273,7 +228,7 @@ impl Search {
                 SUPPORT_REFRESH_DIALOG_APPEAR_TIMEOUT + SUPPORT_REFRESH_SETTLE
             };
             if elapsed >= wait {
-                self.change_phase(Phase::Scanning(Direction::Top), now);
+                self.change_phase(Phase::Scanning, now);
                 self.saw_scrollbar = false;
             }
             return Action::Wait;
@@ -283,13 +238,16 @@ impl Search {
             return self.wait_or_pause(elapsed);
         };
         if last.screen != "SupportSelect" || last.refresh_confirm || !same_view(last, frame) {
-            if let Phase::Scanning(direction) = self.phase {
-                if self.swiped && direction.observed_motion(last, frame) {
-                    self.change_phase(Phase::Scanning(direction), now);
-                    return Action::Wait;
-                }
+            // The ordinary support swipe may move past every visible row.
+            // Count progress once per swipe, then wait for a stable view even
+            // when the movement spans several frames.
+            if self.swiped {
+                self.change_phase(Phase::Scanning, now);
+                return Action::Wait;
             }
-            self.reset_coverage();
+            if self.phase == Phase::Cooling {
+                self.reset_scroll();
+            }
             return self.wait_or_pause(elapsed);
         }
 
@@ -317,7 +275,7 @@ impl Search {
         }
         if self.phase == Phase::Cooling {
             if !matches!(here, Position::Bottom | Position::Missing) {
-                self.reset_coverage();
+                self.reset_scroll();
                 return Action::Wait;
             }
             if frame.refresh_available && last.refresh_available {
@@ -330,19 +288,12 @@ impl Search {
         if elapsed >= SUPPORT_REFRESH_AVAILABLE_TIMEOUT {
             return Action::Pause(SearchIssue::Unreadable);
         }
-        // Reobserve a stationary view after a real swipe. A missing thumb
-        // alone cannot establish either endpoint.
+        // A short list without a thumb must stay still after scrolling.
         if self.swiped && !self.stationary {
             self.stationary = true;
             return Action::Wait;
         }
-        let no_scrollbar = self.swiped && self.stationary && here == Position::Missing;
-        if self.phase == Phase::Scanning(Direction::Top) && (here == Position::Top || no_scrollbar)
-        {
-            self.change_phase(Phase::Scanning(Direction::Bottom), now);
-        } else if self.phase == Phase::Scanning(Direction::Bottom)
-            && (here == Position::Bottom || no_scrollbar)
-        {
+        if here == Position::Bottom || (here == Position::Missing && self.stationary) {
             if self.refresh_count >= SUPPORT_MAX_REFRESHES {
                 return Action::Pause(SearchIssue::Exhausted);
             }
@@ -353,11 +304,8 @@ impl Search {
             }
             return Action::Wait;
         }
-        let Phase::Scanning(direction) = self.phase else {
-            unreachable!()
-        };
         self.stationary = false;
         self.swiped = true;
-        Action::Swipe(direction)
+        Action::Scroll
     }
 }
