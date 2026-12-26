@@ -35,18 +35,13 @@ pub(crate) const UNKNOWN_SCREEN_TIMEOUT_COUNT_MIN: u32 = 50;
 pub(crate) const UNKNOWN_SCREEN_TIMEOUT_COUNT_MAX: u32 = 1_000;
 pub(crate) const UNKNOWN_SCREEN_TIMEOUT_COUNT_UNLIMITED: u32 = 9_999;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NoblePhantasmDetectionMode {
     Card,
-    Gauge,
+    #[default]
+    #[serde(alias = "gauge")]
     GaugeBeforeAttack,
-}
-
-impl Default for NoblePhantasmDetectionMode {
-    fn default() -> Self {
-        Self::Card
-    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -57,16 +52,12 @@ pub enum CommandCodeMode {
     Prefer,
 }
 
-fn default_noble_phantasm_detection_mode() -> NoblePhantasmDetectionMode {
-    NoblePhantasmDetectionMode::Card
-}
-
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecognitionSettings {
     #[serde(default)]
     pub command_code_mode: CommandCodeMode,
-    #[serde(default = "default_noble_phantasm_detection_mode")]
+    #[serde(default)]
     pub noble_phantasm_detection_mode: NoblePhantasmDetectionMode,
     #[serde(default = "default_support_ce_threshold")]
     pub support_ce_threshold: f64,
@@ -102,7 +93,7 @@ impl Default for RecognitionSettings {
     fn default() -> Self {
         Self {
             command_code_mode: Default::default(),
-            noble_phantasm_detection_mode: NoblePhantasmDetectionMode::Card,
+            noble_phantasm_detection_mode: Default::default(),
             support_ce_threshold: SUPPORT_CE_THRESHOLD_DEFAULT,
             support_ce_full_gate_threshold: SUPPORT_CE_FULL_GATE_THRESHOLD_DEFAULT,
             support_mlb_icon_threshold: SUPPORT_ICON_THRESHOLD_DEFAULT,
@@ -186,7 +177,7 @@ fn update_recognition_settings(
     update: impl FnOnce(&mut RecognitionSettings),
 ) -> Result<RecognitionSettings, String> {
     update_persisted_state(state, update, |settings| {
-        save_recognition_settings(app, settings)
+        save_recognition_settings(app.data_root(), settings)
     })
 }
 
@@ -337,8 +328,8 @@ fn update_check_settings_path(app: &crate::ProfileApp) -> PathBuf {
     crate::paths::app_data_dir(app).join("update_check_settings.json")
 }
 
-fn recognition_settings_path(app: &crate::ProfileApp) -> PathBuf {
-    profile_data_dir(app).join("recognition_settings.json")
+fn recognition_settings_path(root: &Path) -> PathBuf {
+    root.join("recognition_settings.json")
 }
 
 pub(crate) fn load_server_setting_from_root(root: &Path, fallback: Server) -> Result<Server, String> {
@@ -357,7 +348,7 @@ pub(crate) fn load_server_setting_from_root(root: &Path, fallback: Server) -> Re
 pub(crate) fn load_recognition_settings(
     root: &Path,
 ) -> Result<RecognitionSettings, String> {
-    let path = root.join("recognition_settings.json");
+    let path = recognition_settings_path(root);
     let settings: RecognitionSettings = read_json_or_default(&path, "识别设置")?;
     Ok(RecognitionSettings {
         command_code_mode: settings.command_code_mode,
@@ -391,11 +382,11 @@ pub(crate) fn load_recognition_settings(
     })
 }
 
-fn save_recognition_settings(
-    app: &crate::ProfileApp,
+pub(super) fn save_recognition_settings(
+    root: &Path,
     settings: &RecognitionSettings,
 ) -> Result<(), String> {
-    let path = recognition_settings_path(app);
+    let path = recognition_settings_path(root);
     write_json_atomic(&path, settings, "识别设置")
 }
 

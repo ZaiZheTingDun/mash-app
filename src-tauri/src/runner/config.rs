@@ -278,9 +278,7 @@ pub struct RunConfig {
     pub support_bond_icon_threshold: f64,
     #[serde(default)]
     pub command_code_mode: crate::commands::settings::CommandCodeMode,
-    /// NP readiness detector selected from global recognition settings.
-    /// Defaults to the legacy upper NP-card detector so existing users keep
-    /// the same battle behavior unless they explicitly opt into the gauge path.
+    /// Account preference. Missing settings default to the pre-attack gauge.
     #[serde(default)]
     pub noble_phantasm_detection_mode: NoblePhantasmDetectionMode,
     /// Stop automation on any bond level-up result overlay.

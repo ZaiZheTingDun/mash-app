@@ -280,7 +280,7 @@ vi.mock("@tauri-apps/api/core", () => ({
         return "JP";
       case "get_recognition_settings":
         return {
-          noblePhantasmDetectionMode: "card",
+          noblePhantasmDetectionMode: "gaugeBeforeAttack",
           supportCeThreshold: 0.7,
           supportCeFullGateThreshold: 0.6,
           supportMlbIconThreshold: 0.7,
@@ -293,10 +293,7 @@ vi.mock("@tauri-apps/api/core", () => ({
         };
       case "set_noble_phantasm_detection_mode":
         return {
-          noblePhantasmDetectionMode:
-            args?.value === "gaugeBeforeAttack" || args?.value === "gauge"
-              ? args.value
-              : "card",
+          noblePhantasmDetectionMode: args?.value === "card" ? "card" : "gaugeBeforeAttack",
           supportCeThreshold: 0.7,
           supportCeFullGateThreshold: 0.6,
           supportMlbIconThreshold: 0.7,
@@ -317,7 +314,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       case "set_enable_extra_class_filter":
       case "set_support_full_list_ocr_fallback":
         return {
-          noblePhantasmDetectionMode: "card",
+          noblePhantasmDetectionMode: "gaugeBeforeAttack",
           supportCeThreshold: 0.7,
           supportCeFullGateThreshold: 0.6,
           supportMlbIconThreshold: 0.7,

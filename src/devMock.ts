@@ -1,5 +1,5 @@
 import { generalConnection, nativeConnection } from "./test/deviceConnection";
-import type { ThresholdKey } from "./features/settings/recognitionSettingsModel";
+import { DEFAULT_RECOGNITION_SETTINGS, type ThresholdKey } from "./features/settings/recognitionSettingsModel";
 import { commandEditorDevBridge } from "./commandEditorDevMock";
 import { createInitialProjectSlots } from "./features/team/projectSlots";
 import type { AdvancedBattleScene, BattleScene } from "./types/command";
@@ -123,7 +123,7 @@ let supportMlbIconThreshold = 0.7;
 let supportBondIconThreshold = 0.7;
 let touchControlMode: TouchControlMode = "scrcpy";
 let commandCodeMode: "strict" | "prefer" = "strict";
-let noblePhantasmDetectionMode: "card" | "gauge" | "gaugeBeforeAttack" = "card";
+let noblePhantasmDetectionMode = DEFAULT_RECOGNITION_SETTINGS.noblePhantasmDetectionMode;
 let stopOnBondLevelUp = false;
 let stopOnBondMaxLevel = false;
 let verifySkillActivation = false;
@@ -841,11 +841,7 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       commandCodeMode = args.value === "prefer" ? "prefer" : "strict";
       return recognitionSettings() as T;
     case "set_noble_phantasm_detection_mode":
-      if (
-        args.value === "card" ||
-        args.value === "gauge" ||
-        args.value === "gaugeBeforeAttack"
-      ) {
+      if (args.value === "card" || args.value === "gaugeBeforeAttack") {
         noblePhantasmDetectionMode = args.value;
       }
       return recognitionSettings() as T;
