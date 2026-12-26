@@ -106,6 +106,8 @@ vi.mock("@tauri-apps/api/core", () => ({
         return { id: "default", name: "默认配置", server: "JP" };
       case "list_profiles":
         return [{ id: "default", name: "默认配置", server: "JP" }];
+      case "get_pinned_support":
+      case "get_pinned_support_pause":
       case "get_team_verification":
         return null;
       case "get_servants":

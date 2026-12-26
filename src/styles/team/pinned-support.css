@@ -1,0 +1,150 @@
+.formation-grid .pinned-support-art {
+  object-fit: contain;
+  object-position: center;
+  cursor: grab;
+}
+
+.pinned-support-names {
+  padding: var(--mash-space-8) var(--mash-space-3) var(--mash-space-3);
+  flex: none;
+  font-size: var(--mash-text-label-size);
+  line-height: var(--mash-line-21);
+}
+
+.pinned-support-names > span {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.pinned-support-unknown,
+.pinned-support-warning,
+.support-capture-hint {
+  color: var(--mash-color-status-warning);
+}
+
+.pinned-support-names span small,
+.support-capture-names small {
+  color: var(--mash-color-text-muted);
+  font-size: var(--mash-text-caption-size);
+  margin-right: var(--mash-space-6);
+}
+
+.pinned-support-unknown {
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: var(--mash-text-label-size);
+  line-height: var(--mash-line-21);
+  cursor: help;
+}
+
+.pinned-support-hint .rt-TooltipText {
+  text-wrap: balance;
+}
+
+.pinned-support-warning {
+  position: absolute;
+  right: var(--mash-space-4);
+  bottom: var(--mash-space-4);
+  padding: var(--mash-space-4);
+  display: flex;
+  background: var(--mash-color-surface-default);
+  border-radius: var(--mash-radius-4);
+  cursor: help;
+}
+
+.pinned-support-unknown:focus-visible,
+.pinned-support-warning:focus-visible {
+  outline: 2px solid var(--mash-color-border-focus);
+  outline-offset: -2px;
+}
+
+.formation-grid .pinned-support-preview-button {
+  flex: none;
+  padding: 0;
+  margin: 0 0 0 auto;
+  width: 24px;
+  height: 24px;
+}
+
+.pinned-support-preview {
+  display: block;
+  width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+}
+
+.mash-dialog.support-capture-dialog {
+  display: flex;
+  flex-direction: column;
+}
+
+.support-capture-dialog > :not(.support-capture-rows) {
+  flex-shrink: 0;
+}
+
+.support-capture-rows {
+  margin-top: var(--mash-space-8);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--mash-space-3);
+}
+
+.support-capture-row {
+  display: block;
+  width: 100%;
+  border-radius: var(--mash-radius-4);
+  border: 1px solid var(--mash-color-border-default);
+  background: var(--mash-color-surface-subtle);
+  font: inherit;
+  font-size: var(--mash-text-body-size);
+  line-height: var(--mash-text-body-line);
+  text-align: left;
+  color: var(--mash-color-text-primary);
+  padding: var(--mash-space-6);
+  cursor: pointer;
+}
+
+.support-capture-row + .support-capture-row {
+  margin-top: var(--mash-space-8);
+}
+
+.support-capture-row:disabled {
+  cursor: default;
+  color: var(--mash-color-text-secondary);
+}
+
+.support-capture-row:enabled:hover {
+  background: var(--mash-color-surface-selected);
+  border-color: var(--mash-color-accent-muted);
+}
+
+.support-capture-row:focus-visible {
+  outline: 2px solid var(--mash-color-border-focus);
+  outline-offset: 1px;
+}
+
+.support-capture-row img {
+  display: block;
+  width: 100%;
+  max-height: 160px;
+  object-fit: contain;
+}
+
+.support-capture-names {
+  display: flex;
+  gap: var(--mash-space-4) var(--mash-space-16);
+  flex-wrap: wrap;
+  padding: var(--mash-space-6) var(--mash-space-4) 0;
+  overflow-wrap: anywhere;
+}
+
+.support-capture-hint {
+  display: block;
+  font-size: var(--mash-text-label-size);
+  padding: var(--mash-space-4);
+}

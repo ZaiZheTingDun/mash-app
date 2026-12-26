@@ -29,6 +29,53 @@ fn task_names_belong_to_the_starting_project() {
 }
 
 #[test]
+fn missing_pinned_support_notifies_during_search_even_if_delivery_fails() {
+    let run = running(Some(1));
+    let sent = RefCell::new(Vec::new());
+    let finish = BattleFinish {
+        run: run.clone(),
+        recorder: None,
+        notify: |body| {
+            sent.borrow_mut().push(body);
+            Ok(())
+        },
+    };
+    let warning = missing_pinned_support("测试御主☆", "梅林", |title, body| {
+        assert_eq!(title, "固定助战");
+        sent.borrow_mut().push(body);
+        Err(std::io::Error::other("notifications disabled").into())
+    });
+    assert_eq!(
+        warning,
+        "未找到固定助战（测试御主☆ · 梅林），等待刷新列表后继续查找"
+    );
+    assert_eq!(sent.borrow().as_slice(), [warning.as_str()]);
+    assert_eq!(*run.state.lock().unwrap(), RunnerState::Running);
+    assert!(!run.cancel.load(Ordering::Relaxed));
+    run.count_settled_round();
+    run.advance_after_settlement(false, |_| true);
+    drop(finish);
+    assert_eq!(sent.into_inner(), [warning, "战斗已完成".into()]);
+}
+
+#[test]
+fn missing_pinned_support_keeps_available_names_when_ocr_is_incomplete() {
+    for (master, servant, expected) in [
+        ("  ", "梅林", "未识别 · 梅林"),
+        ("测试御主", "", "测试御主 · 未识别"),
+        ("", "", "未识别 · 未识别"),
+    ] {
+        let mut sent = None;
+        let warning = missing_pinned_support(master, servant, |_, body| {
+            sent = Some(body);
+            Ok(())
+        });
+        assert!(warning.contains(expected));
+        assert_eq!(sent, Some(warning));
+    }
+}
+
+#[test]
 fn automatic_stops_do_not_claim_the_battle_goal_was_completed() {
     for (max, rounds, reason, expected) in [
         (

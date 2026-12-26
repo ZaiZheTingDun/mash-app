@@ -648,10 +648,12 @@ pub(crate) fn set_server(
         .require_idle()
         .map_err(|_| "自动化正在运行中，请先停止后再切换服务器".to_string())?;
 
-    let path = server_settings_path(&app);
-    let json = serde_json::json!({ "server": value.to_string() });
-    write_json_atomic(&path, &json, "服务器设置")?;
-    *state.lock().unwrap() = value;
+    save_server(
+        &server_settings_path(&app),
+        &state,
+        &app.state::<super::pinned_support::PendingCapture>(),
+        value,
+    )?;
     let _ = app.emit("packet-capture-context-changed", ());
     crate::profiles::windows::profile_changed(&app);
 
@@ -663,6 +665,41 @@ pub(crate) fn set_server(
     }
 
     Ok(())
+}
+
+fn save_server(
+    path: &Path,
+    state: &Mutex<Server>,
+    pending: &super::pinned_support::PendingCapture,
+    value: Server,
+) -> Result<(), String> {
+    let json = serde_json::json!({ "server": value.to_string() });
+    write_json_atomic(path, &json, "服务器设置")?;
+    let mut server = state.lock().unwrap();
+    *server = value;
+    if value != Server::Cn {
+        pending.clear();
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_server_switch_keeps_pinned_support_visible() {
+    use crate::pinned_support::{test_target, PinnedSupports};
+    let tmp = tempfile::tempdir().unwrap();
+    let state = Mutex::new(Server::Cn);
+    let pending = super::pinned_support::PendingCapture::default();
+    let pins = PinnedSupports::default();
+    let profile = uuid::Uuid::new_v4();
+    pins.replace(profile, "a".into(), test_target());
+    let visible = || pins.get(profile, "a", *state.lock().unwrap()).is_some();
+    // The destination is a directory so the atomic write cannot be committed.
+    assert!(save_server(tmp.path(), &state, &pending, Server::Jp).is_err());
+    assert!(visible());
+    for server in [Server::Jp, Server::Tw, Server::Cn] {
+        save_server(&tmp.path().join("server.json"), &state, &pending, server).unwrap();
+        assert_eq!(visible(), server == Server::Cn);
+    }
 }
 
 #[tauri::command]

@@ -45,7 +45,7 @@ fn is_face_template_path(path: &Path) -> bool {
         .is_some()
 }
 
-fn face_template_stage(path: &Path) -> u32 {
+pub(crate) fn face_template_stage(path: &Path) -> u32 {
     path.file_stem()
         .and_then(|name| name.to_str())
         .and_then(|name| name.strip_prefix("face_servant_"))

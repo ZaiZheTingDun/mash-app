@@ -103,5 +103,39 @@ pub(super) fn show(
         .show()
 }
 
+// The search owns the one-shot reminder. Sending it must never finish the
+// run or interfere with the separate completion notification in BattleFinish.
+pub(crate) fn notify_missing_pinned_support(
+    app: &tauri::AppHandle,
+    master: &str,
+    servant: &str,
+) -> String {
+    missing_pinned_support(master, servant, |title, body| show(app, title, body))
+}
+
+fn missing_pinned_support(
+    master: &str,
+    servant: &str,
+    notify: impl FnOnce(&str, String) -> tauri_plugin_notification::Result<()>,
+) -> String {
+    fn label(name: &str) -> &str {
+        if name.trim().is_empty() {
+            "未识别"
+        } else {
+            name.trim()
+        }
+    }
+
+    let message = format!(
+        "未找到固定助战（{} · {}），等待刷新列表后继续查找",
+        label(master),
+        label(servant)
+    );
+    if let Err(error) = notify("固定助战", message.clone()) {
+        eprintln!("[battle-notification] {error}");
+    }
+    message
+}
+
 #[cfg(test)]
 mod tests;

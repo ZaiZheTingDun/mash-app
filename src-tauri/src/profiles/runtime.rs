@@ -68,6 +68,7 @@ profile_values! {
     work: ProfileWork,
     debug_sidecar: debug::DebugSidecar,
     rank_up: rank_up_quest::RankUpQuestCaptureState,
+    support_capture: crate::commands::pinned_support::PendingCapture,
     interlude: interlude::InterludeCaptureState,
 }
 
@@ -133,6 +134,7 @@ impl ProfileRuntime {
             work,
             debug_sidecar: Arc::new(debug::DebugSidecar::new()),
             rank_up: Arc::default(),
+            support_capture: Arc::default(),
             interlude: Arc::default(),
         };
         Ok(Self {
