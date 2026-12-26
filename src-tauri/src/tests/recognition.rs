@@ -162,6 +162,7 @@ fn effective_recognition_settings_inherit_global_without_project_override() {
         enable_extra_class_filter: false,
         support_full_list_ocr_fallback: true,
         unknown_screen_timeout_count: 120,
+        network_retry_limit: std::num::NonZeroU32::new(7),
         ap_recovery_confirm_wait_ms: 1_500,
         auto_friend_request: false,
     };
@@ -179,6 +180,7 @@ fn effective_recognition_settings_inherit_global_without_project_override() {
     assert!(!effective.enable_extra_class_filter);
     assert!(effective.support_full_list_ocr_fallback);
     assert_eq!(effective.unknown_screen_timeout_count, 120);
+    assert_eq!(effective.network_retry_limit, std::num::NonZeroU32::new(7));
     assert_eq!(effective.ap_recovery_confirm_wait_ms, 1_500);
     assert_eq!(
         effective.noble_phantasm_detection_mode,
@@ -202,6 +204,7 @@ fn effective_recognition_settings_use_project_override() {
         enable_extra_class_filter: false,
         support_full_list_ocr_fallback: true,
         unknown_screen_timeout_count: 120,
+        network_retry_limit: None,
         ap_recovery_confirm_wait_ms: 1_500,
         auto_friend_request: false,
     };
@@ -228,6 +231,7 @@ fn effective_recognition_settings_use_project_override() {
     assert!(effective.enable_extra_class_filter);
     assert!(effective.support_full_list_ocr_fallback);
     assert_eq!(effective.unknown_screen_timeout_count, 120);
+    assert_eq!(effective.network_retry_limit, None);
     assert_eq!(effective.ap_recovery_confirm_wait_ms, 1_500);
     assert_eq!(
         effective.noble_phantasm_detection_mode,

@@ -17,6 +17,7 @@ export interface RecognitionSettings {
   enableExtraClassFilter: boolean;
   supportFullListOcrFallback: boolean;
   unknownScreenTimeoutCount: number;
+  networkRetryLimit: number | null;
   apRecoveryConfirmWaitMs: number;
 }
 

@@ -13,6 +13,7 @@ use crate::runner::bond_level_up_screenshot_dir;
 use crate::storage::{read_json_or_default, write_json_atomic};
 use crate::Server;
 use std::fs;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
@@ -92,6 +93,8 @@ pub struct RecognitionSettings {
     pub support_full_list_ocr_fallback: bool,
     #[serde(default = "default_unknown_screen_timeout_count")]
     pub unknown_screen_timeout_count: u32,
+    #[serde(default = "default_network_retry_limit")]
+    pub network_retry_limit: Option<NonZeroU32>,
     #[serde(default = "default_ap_recovery_confirm_wait_ms")]
     pub ap_recovery_confirm_wait_ms: u32,
     #[serde(default)]
@@ -114,6 +117,7 @@ impl Default for RecognitionSettings {
             enable_extra_class_filter: true,
             support_full_list_ocr_fallback: false,
             unknown_screen_timeout_count: UNKNOWN_SCREEN_TIMEOUT_COUNT_DEFAULT,
+            network_retry_limit: default_network_retry_limit(),
             ap_recovery_confirm_wait_ms: AP_RECOVERY_CONFIRM_WAIT_MS_DEFAULT,
             auto_friend_request: false,
         }
@@ -143,6 +147,10 @@ fn normalize_ap_recovery_confirm_wait_ms(value: u32) -> Result<u32, String> {
         ));
     }
     Ok(value)
+}
+
+pub(crate) fn default_network_retry_limit() -> Option<NonZeroU32> {
+    NonZeroU32::new(30)
 }
 
 fn default_unknown_screen_timeout_count() -> u32 {
@@ -384,6 +392,7 @@ pub(crate) fn load_recognition_settings(
             settings.unknown_screen_timeout_count,
             "识别超时次数",
         )?,
+        network_retry_limit: settings.network_retry_limit,
         ap_recovery_confirm_wait_ms: normalize_ap_recovery_confirm_wait_ms(
             settings.ap_recovery_confirm_wait_ms,
         )?,
@@ -598,6 +607,17 @@ pub(crate) fn set_ap_recovery_confirm_wait_ms(
     let value = normalize_ap_recovery_confirm_wait_ms(value)?;
     update_recognition_settings(&app, state.inner(), |settings| {
         settings.ap_recovery_confirm_wait_ms = value;
+    })
+}
+
+#[tauri::command]
+pub(crate) fn set_network_retry_limit(
+    app: crate::ProfileApp,
+    state: crate::ProfileState<Mutex<RecognitionSettings>>,
+    value: Option<NonZeroU32>,
+) -> Result<RecognitionSettings, String> {
+    update_recognition_settings(&app, state.inner(), |settings| {
+        settings.network_retry_limit = value;
     })
 }
 

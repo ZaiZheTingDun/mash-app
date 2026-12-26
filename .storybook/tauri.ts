@@ -65,6 +65,7 @@ export async function listen() {
 }
 
 const switches = new Map([
+  ["set_network_retry_limit", "networkRetryLimit"],
   ["set_enable_extra_class_filter", "enableExtraClassFilter"],
   ["set_auto_friend_request", "autoFriendRequest"],
   ["set_stop_on_bond_level_up", "stopOnBondLevelUp"],

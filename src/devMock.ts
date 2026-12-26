@@ -1,5 +1,5 @@
 import { generalConnection, nativeConnection } from "./test/deviceConnection";
-import type { ThresholdKey } from "./features/settings/recognitionSettingsModel";
+import { NETWORK_RETRY_LIMIT_DEFAULT, type ThresholdKey } from "./features/settings/recognitionSettingsModel";
 import { commandEditorDevBridge } from "./commandEditorDevMock";
 import { createInitialProjectSlots } from "./features/team/projectSlots";
 import type { AdvancedBattleScene, BattleScene } from "./types/command";
@@ -130,6 +130,7 @@ let verifySkillActivation = false;
 let enableExtraClassFilter = true;
 let supportFullListOcrFallback = false;
 let apRecoveryConfirmWaitMs = 1000;
+let networkRetryLimit: number | null = NETWORK_RETRY_LIMIT_DEFAULT;
 let imageRecognitionDebugMode: "enabled" | "shadow" | "disabled" = "disabled";
 let sequenceRecognitionDebugMode: "enabled" | "shadow" | "disabled" = "disabled";
 let autoCaptureBattleBeforeAttack = false;
@@ -281,6 +282,7 @@ function recognitionSettings() {
     verifySkillActivation,
     enableExtraClassFilter,
     supportFullListOcrFallback,
+    networkRetryLimit,
     apRecoveryConfirmWaitMs,
   };
 }
@@ -886,6 +888,9 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       return recognitionSettings() as T;
     case "set_enable_extra_class_filter":
       enableExtraClassFilter = Boolean(args.value);
+      return recognitionSettings() as T;
+    case "set_network_retry_limit":
+      networkRetryLimit = args.value === null ? null : Number(args.value);
       return recognitionSettings() as T;
     case "set_ap_recovery_confirm_wait_ms":
       if (typeof args.value !== "number" || !Number.isInteger(args.value) || args.value < 500 || args.value > 60000) {

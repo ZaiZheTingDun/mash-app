@@ -7,6 +7,7 @@ const SUPPORT_FULL_GATE_THRESHOLD_DEFAULT = 0.6;
 const SUPPORT_FULL_GATE_THRESHOLD_MIN = 0.4;
 const SUPPORT_FULL_GATE_THRESHOLD_MAX = 0.7;
 export const UNKNOWN_SCREEN_TIMEOUT_COUNT_DEFAULT = 100;
+export const NETWORK_RETRY_LIMIT_DEFAULT = 30;
 export const UNKNOWN_SCREEN_TIMEOUT_COUNT_MIN = 50;
 export const UNKNOWN_SCREEN_TIMEOUT_COUNT_MAX = 1_000;
 export const UNKNOWN_SCREEN_TIMEOUT_COUNT_UNLIMITED = 9_999;
@@ -95,6 +96,7 @@ export const DEFAULT_RECOGNITION_SETTINGS: RecognitionSettings = {
   enableExtraClassFilter: true,
   supportFullListOcrFallback: false,
   unknownScreenTimeoutCount: UNKNOWN_SCREEN_TIMEOUT_COUNT_DEFAULT,
+  networkRetryLimit: NETWORK_RETRY_LIMIT_DEFAULT,
   apRecoveryConfirmWaitMs: 1000,
 };
 
@@ -151,6 +153,8 @@ export function normalizeRecognitionSettings(
     enableExtraClassFilter: settings.enableExtraClassFilter !== false,
     supportFullListOcrFallback: settings.supportFullListOcrFallback === true,
     unknownScreenTimeoutCount: normalizeTimeoutCount(settings.unknownScreenTimeoutCount),
+    networkRetryLimit: settings.networkRetryLimit === undefined
+      ? NETWORK_RETRY_LIMIT_DEFAULT : settings.networkRetryLimit,
     apRecoveryConfirmWaitMs: settings.apRecoveryConfirmWaitMs ?? 1000,
   };
 }

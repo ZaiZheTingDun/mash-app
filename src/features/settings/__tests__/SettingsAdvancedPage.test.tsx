@@ -27,6 +27,7 @@ const SETTINGS: RecognitionSettings = {
   enableExtraClassFilter: true,
   supportFullListOcrFallback: false,
   unknownScreenTimeoutCount: 100,
+  networkRetryLimit: 30,
   apRecoveryConfirmWaitMs: 1000,
 };
 
@@ -39,6 +40,58 @@ function EscapeSettingsHarness() {
 }
 
 describe("SettingsAdvancedPage", () => {
+  it("saves a network retry limit and reloads unlimited retries as disabled", async () => {
+    let limit: number | null | undefined;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "get_device_connection") return nativeConnection;
+      if (command === "set_network_retry_limit") limit = (args as { value: number | null }).value;
+      return { ...SETTINGS, networkRetryLimit: limit };
+    });
+    const user = userEvent.setup();
+    const first = renderWithTheme(<SettingsAdvancedPage active />);
+    const input = screen.getByRole("spinbutton", { name: "网络重试次数" });
+    const toggle = screen.getByRole("switch", { name: "网络重试上限" });
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(input).toHaveValue(30);
+    await user.clear(input);
+    await user.type(input, "12");
+    await waitFor(() => expect(limit).toBe(12));
+    await user.click(toggle);
+    expect(input).toBeDisabled();
+    expect(limit).toBeNull();
+    await user.click(toggle);
+    expect(limit).toBe(12);
+    await user.click(toggle);
+    first.unmount();
+    renderWithTheme(<SettingsAdvancedPage active />);
+    const reloaded = screen.getByRole("switch", { name: "网络重试上限" });
+    await waitFor(() => expect(reloaded).toBeEnabled());
+    expect(reloaded).not.toBeChecked();
+    expect(screen.getByRole("spinbutton", { name: "网络重试次数" })).toBeDisabled();
+  });
+
+  it("rejects invalid retry counts and restores the last saved limit on failure", async () => {
+    const save = vi.fn(() => { throw new Error("网络重试上限保存失败"); });
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command === "get_device_connection") return nativeConnection;
+      if (command === "set_network_retry_limit") return save();
+      return { ...SETTINGS, networkRetryLimit: 7 };
+    });
+    renderWithTheme(<SettingsAdvancedPage active />);
+    const input = screen.getByRole("spinbutton", { name: "网络重试次数" });
+    await waitFor(() => expect(input).toHaveValue(7));
+    for (const value of ["", "0", "1.5", "4294967296"]) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.blur(input);
+      expect(input).toHaveValue(7);
+    }
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "1" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("网络重试上限保存失败");
+    expect(input).toHaveValue(7);
+    expect(screen.getByRole("switch", { name: "网络重试上限" })).toBeChecked();
+  });
+
   it("uses the saved MuMu capture preference and preserves it when a save fails", async () => {
     let connection = nativeConnection;
     let reject = false;
