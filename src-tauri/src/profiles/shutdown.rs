@@ -41,7 +41,7 @@ fn request_shutdown(app: &tauri::AppHandle, action: QuitAction) {
 
 fn finish_shutdown(app: &tauri::AppHandle, windows: &ProfileWindows) {
     match windows.drained_quit_action() {
-        Some(QuitAction::Restart) => app.request_restart(),
+        Some(QuitAction::Restart) => crate::platform::restart_after_update(app),
         Some(QuitAction::Exit) => app.exit(0),
         None => {}
     }
