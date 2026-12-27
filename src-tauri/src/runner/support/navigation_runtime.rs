@@ -191,7 +191,7 @@ impl Runner {
         tracing::instrument(target = "mash::support", name = "support.refresh_confirm", skip_all)
     )]
     pub(crate) fn confirm_support_refresh_dialog_if_needed(&mut self) -> AutomationResult<bool> {
-        let appear_deadline = std::time::Instant::now() + SUPPORT_REFRESH_DIALOG_APPEAR_TIMEOUT;
+        let appear_deadline = Instant::now() + SUPPORT_REFRESH_DIALOG_APPEAR_TIMEOUT;
         loop {
             if self.is_cancelled() {
                 return Ok(false);
@@ -221,7 +221,7 @@ impl Runner {
                     break;
                 }
             }
-            if std::time::Instant::now() >= appear_deadline {
+            if Instant::now() >= appear_deadline {
                 support_phase!(
                     "support.refresh_wait",
                     thread::sleep(SUPPORT_REFRESH_SETTLE)
@@ -247,7 +247,7 @@ impl Runner {
             return Ok(false);
         }
 
-        let dismiss_deadline = std::time::Instant::now() + SUPPORT_REFRESH_DIALOG_DISMISS_TIMEOUT;
+        let dismiss_deadline = Instant::now() + SUPPORT_REFRESH_DIALOG_DISMISS_TIMEOUT;
         loop {
             if self.is_cancelled() {
                 return Ok(false);
@@ -287,7 +287,7 @@ impl Runner {
                     return Ok(true);
                 }
             }
-            if std::time::Instant::now() >= dismiss_deadline {
+            if Instant::now() >= dismiss_deadline {
                 self.emit("SupportSelect", "等待助战刷新确认关闭超时");
                 return Ok(false);
             }

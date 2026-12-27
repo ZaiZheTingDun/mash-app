@@ -2,6 +2,7 @@ import { AlertDialog } from "../../components/common/MashDialog";
 import { PageHeader } from "../../components/common/PageHeader";
 import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
+import { PauseTaskButton } from "../../components/common/PauseTaskButton";
 import { StopAfterRoundButton } from "../../components/common/StopAfterRoundButton";
 import { useCallback, useState } from "react";
 import {
@@ -159,6 +160,15 @@ export function BattlePage({
       })
       .catch(console.error);
   }, [onLogEntry]);
+
+  const paused = battleRunStatus?.phase === "paused";
+  const handlePauseToggle = useCallback(() => {
+    invoke("set_automation_paused", { paused: !paused })
+      .then(() => {
+        if (!paused) onLogEntry?.("已请求暂停，当前操作完成后生效");
+      })
+      .catch((error) => onLogEntry?.(`${paused ? "继续" : "暂停"}失败: ${String(error)}`));
+  }, [onLogEntry, paused]);
 
   const handleStopAfterCurrent = useCallback(() => {
     if (activeRunStartedAt == null) return;
@@ -327,6 +337,8 @@ export function BattlePage({
         <Flex align="center" justify="end" className="battle-task-actions">
           {running && (
             <>
+              <PauseTaskButton paused={paused} onClick={handlePauseToggle} />
+              <span className="battle-task-action-divider" aria-hidden="true" />
               <StopAfterRoundButton selected={stopAfterCurrentRequested} onClick={handleStopAfterCurrent} />
               <span className="battle-task-action-divider" aria-hidden="true" />
             </>

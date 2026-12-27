@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Flex } from "@radix-ui/themes";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
+import { PauseTaskButton } from "../src/components/common/PauseTaskButton";
 import { StopAfterRoundButton } from "../src/components/common/StopAfterRoundButton";
 import { TaskActionButton } from "../src/components/common/TaskActionButton";
 
@@ -21,10 +22,13 @@ const meta = {
   render: function BattleActions({ disabled, onClick }) {
     const [running, setRunning] = useState(true);
     const [requested, setRequested] = useState(false);
+    const [paused, setPaused] = useState(false);
     return (
       <Flex align="center" justify="end" className="battle-task-actions">
         {running && (
           <>
+            <PauseTaskButton paused={paused} onClick={() => setPaused(!paused)} />
+            <span className="battle-task-action-divider" aria-hidden="true" />
             <StopAfterRoundButton disabled={disabled} selected={requested} onClick={() => {
               setRequested(true);
               onClick();

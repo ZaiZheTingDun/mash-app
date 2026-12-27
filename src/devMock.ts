@@ -1073,6 +1073,7 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       previewTasks.delete(cmd.slice("stop_".length));
       return null as T;
     case "stop_automation_after_current":
+    case "set_automation_paused":
     case "debug_shutdown":
     case "debug_reload_sidecar":
       return null as T;

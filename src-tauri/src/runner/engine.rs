@@ -111,6 +111,7 @@ impl Runner {
 
         loop {
             self.checkpoint_run_statistics_if_due();
+            self.hold_while_paused();
             if self.is_cancelled() {
                 self.transition_lifecycle(RunnerLifecycleEvent::StopRequested);
                 self.emit("", "自动化已停止");
