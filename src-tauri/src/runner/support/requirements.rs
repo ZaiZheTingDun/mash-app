@@ -66,11 +66,51 @@ impl SupportLevelPanelProgress {
         candidate.panel_toggle_taps
     }
 
-    pub(crate) fn discard_current_candidate(&mut self) {
-        if let Some(key) = self.candidate_key.take() {
-            self.candidates.remove(&key);
-        }
+    /// Stop treating the current row as the active row while retaining its
+    /// evidence and toggle budget. OCR may miss a visible row for a frame;
+    /// removing it here would let the same row restart at tap 1 when it
+    /// reappears before the list context changes.
+    pub(crate) fn deactivate_current_candidate(&mut self) {
+        self.candidate_key = None;
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SupportLevelCandidateObservation {
+    pub(crate) index: usize,
+    pub(crate) key: String,
+    pub(crate) filter: SupportLevelFilter,
+    pub(crate) toggle_taps: u32,
+    pub(crate) diagnostic: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SupportLevelScanAction {
+    Select(usize),
+    Toggle(SupportLevelCandidateObservation),
+    Continue,
+}
+
+/// Choose the next action only after every visible candidate has been
+/// evaluated. A later passing row must win over an earlier row that is still
+/// waiting for its other skill panel; otherwise the scan can skip a valid
+/// same-screen candidate.
+pub(crate) fn support_level_scan_action(
+    observations: &[SupportLevelCandidateObservation],
+) -> SupportLevelScanAction {
+    if let Some(observation) = observations
+        .iter()
+        .find(|observation| observation.filter == SupportLevelFilter::Pass)
+    {
+        return SupportLevelScanAction::Select(observation.index);
+    }
+    if let Some(observation) = observations.iter().find(|observation| {
+        observation.filter == SupportLevelFilter::WaitingForPanel
+            && observation.toggle_taps < SUPPORT_SKILL_PANEL_MAX_TOGGLE_TAPS
+    }) {
+        return SupportLevelScanAction::Toggle(observation.clone());
+    }
+    SupportLevelScanAction::Continue
 }
 
 #[cfg(test)]

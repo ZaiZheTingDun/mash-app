@@ -325,6 +325,120 @@ fn support_level_progress_keeps_toggle_budget_per_candidate() {
 }
 
 #[test]
+fn support_level_scan_checks_later_passing_row_before_toggling() {
+    let mut payload = minimal_run_config_json();
+    payload["supportSkillLevelMins"] = serde_json::json!([10, null, null]);
+    payload["supportAppendSkillLevelMins"] = serde_json::json!([null, 10, null, null, null]);
+    let cfg: RunConfig = serde_json::from_value(payload).unwrap();
+    let mut progress = SupportLevelPanelProgress::default();
+
+    // Row A is below the owned-skill requirement, while row B passes it.
+    let mut row_a_owned = support_row(Some("owned"), vec![Some(9), None, None], vec![]);
+    row_a_owned.row_region.y = 0.419;
+    assert_eq!(
+        support_row_matches_level_requirements_with_progress(
+            Server::Cn,
+            &cfg,
+            &row_a_owned,
+            &mut progress,
+        ),
+        SupportLevelFilter::Fail("持有技能 1 ≥ 10（实际 9）".into())
+    );
+    let mut row_b_owned = support_row(Some("owned"), vec![Some(10), None, None], vec![]);
+    row_b_owned.row_region.y = 0.694;
+    assert_eq!(
+        support_row_matches_level_requirements_with_progress(
+            Server::Cn,
+            &cfg,
+            &row_b_owned,
+            &mut progress,
+        ),
+        SupportLevelFilter::WaitingForPanel
+    );
+
+    // On the append panel, A still waits because its owned panel failed, but
+    // B now satisfies both panels and must be selected in the same scan.
+    let mut row_a_append = support_row(
+        Some("append"),
+        vec![],
+        vec![None, Some(10), None, None, None],
+    );
+    row_a_append.row_region.y = 0.419;
+    let a_filter = support_row_matches_level_requirements_with_progress(
+        Server::Cn,
+        &cfg,
+        &row_a_append,
+        &mut progress,
+    );
+    assert_eq!(a_filter, SupportLevelFilter::WaitingForPanel);
+    let a_key = support_level_candidate_key(&row_a_append);
+    let mut row_b_append = row_a_append.clone();
+    row_b_append.row_region.y = 0.694;
+    let b_filter = support_row_matches_level_requirements_with_progress(
+        Server::Cn,
+        &cfg,
+        &row_b_append,
+        &mut progress,
+    );
+    assert_eq!(b_filter, SupportLevelFilter::Pass);
+    let b_key = support_level_candidate_key(&row_b_append);
+
+    let observations = vec![
+        SupportLevelCandidateObservation {
+            index: 0,
+            key: a_key,
+            filter: a_filter,
+            toggle_taps: 0,
+            diagnostic: "first row still needs append panel".into(),
+        },
+        SupportLevelCandidateObservation {
+            index: 1,
+            key: b_key,
+            filter: b_filter,
+            toggle_taps: 0,
+            diagnostic: String::new(),
+        },
+    ];
+
+    // A waiting first row must not stop the scan from selecting a later row
+    // whose owned and append panels have already both passed.
+    assert_eq!(
+        support_level_scan_action(&observations),
+        SupportLevelScanAction::Select(1)
+    );
+}
+
+#[test]
+fn support_level_progress_keeps_exhausted_budget_when_row_reappears() {
+    let mut progress = SupportLevelPanelProgress::default();
+    progress.activate_candidate("row-a");
+    for _ in 0..SUPPORT_SKILL_PANEL_MAX_TOGGLE_TAPS {
+        progress.increment_current_toggle_taps();
+    }
+    progress.deactivate_current_candidate();
+
+    // Another visible row becomes active while OCR temporarily misses row A.
+    progress.activate_candidate("row-b");
+    progress.deactivate_current_candidate();
+
+    // Row A must remain exhausted when it is seen again, rather than
+    // restarting its budget at one tap.
+    progress.activate_candidate("row-a");
+    assert_eq!(
+        progress.current_toggle_taps(),
+        SUPPORT_SKILL_PANEL_MAX_TOGGLE_TAPS
+    );
+    let action = support_level_scan_action(&[SupportLevelCandidateObservation {
+        index: 0,
+        key: "row-a".into(),
+        filter: SupportLevelFilter::WaitingForPanel,
+        toggle_taps: progress.current_toggle_taps(),
+        diagnostic: "row A".into(),
+    }]);
+    assert_eq!(action, SupportLevelScanAction::Continue);
+}
+
+#[test]
 fn support_level_filter_accumulates_owned_and_append_panels() {
     let mut payload = minimal_run_config_json();
     payload["supportSkillLevelMins"] = serde_json::json!([10, null, 9]);
