@@ -15,6 +15,7 @@ mod models;
 mod operation_log;
 mod packet_capture;
 mod paths;
+mod pinned_support;
 mod platform;
 mod profiles;
 mod recognition_diagnostics;
@@ -70,6 +71,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(profiles::shared_resources::PendingRestart::default())
+        .manage(pinned_support::PinnedSupports::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -158,6 +160,9 @@ pub fn run() {
             commands::packet_capture::get_packet_capture_workspace,
             commands::packet_capture::list_team_autofill_sources,
             commands::projects::autofill::preview_team_autofill,
+            commands::projects::autofill::list_team_autofill_exclusions,
+            commands::projects::autofill::set_team_autofill_excluded,
+            commands::projects::autofill::set_team_autofill_bond_rank,
             commands::projects::autofill::apply_team_autofill,
             commands::packet_capture::select_packet_capture_record,
             commands::packet_capture::delete_packet_capture_record,
@@ -304,6 +309,14 @@ pub fn run() {
             commands::settings::mark_update_checked_today,
             commands::automation::start_automation,
             commands::rank_up_quest::capture_rank_up_quest_page,
+            commands::pinned_support::get_pinned_support,
+            commands::pinned_support::get_pinned_support_preview,
+            commands::pinned_support::capture_support_candidates,
+            commands::pinned_support::pin_support_candidate,
+            commands::pinned_support::discard_support_capture,
+            commands::pinned_support::unpin_support,
+            commands::automation::get_pinned_support_pause,
+            commands::automation::resolve_pinned_support_pause,
             commands::automation::start_rank_up_quest_automation,
             commands::interlude::capture_interlude_page,
             commands::automation::start_interlude_automation,

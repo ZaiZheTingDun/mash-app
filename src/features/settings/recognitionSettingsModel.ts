@@ -83,7 +83,7 @@ export const THRESHOLD_CONFIGS: ThresholdConfig[] = [
 export const DEFAULT_RECOGNITION_SETTINGS: RecognitionSettings = {
   autoFriendRequest: false,
   commandCodeMode: "strict",
-  noblePhantasmDetectionMode: "card",
+  noblePhantasmDetectionMode: "gaugeBeforeAttack",
   supportCeThreshold: SUPPORT_THRESHOLD_DEFAULT,
   supportCeFullGateThreshold: SUPPORT_FULL_GATE_THRESHOLD_DEFAULT,
   supportMlbIconThreshold: SUPPORT_THRESHOLD_DEFAULT,
@@ -123,11 +123,7 @@ export function normalizeRecognitionSettings(
     autoFriendRequest: settings.autoFriendRequest === true,
     commandCodeMode: settings.commandCodeMode ?? "strict",
     noblePhantasmDetectionMode:
-      settings.noblePhantasmDetectionMode === "gaugeBeforeAttack"
-        ? "gaugeBeforeAttack"
-        : settings.noblePhantasmDetectionMode === "gauge"
-          ? "gauge"
-          : "card",
+      settings.noblePhantasmDetectionMode ?? DEFAULT_RECOGNITION_SETTINGS.noblePhantasmDetectionMode,
     supportCeThreshold: clampThreshold(
       settings.supportCeThreshold ?? SUPPORT_THRESHOLD_DEFAULT,
       THRESHOLD_CONFIGS[0]

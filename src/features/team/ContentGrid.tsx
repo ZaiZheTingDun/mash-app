@@ -3,16 +3,17 @@ import { useState } from "react";
 import { Box, Button, Text } from "@radix-ui/themes";
 import {
   DndContext,
-  closestCenter,
+  pointerWithin,
   PointerSensor,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
 } from "@dnd-kit/core";
 import {
   SortableContext,
-  arrayMove,
-  rectSortingStrategy,
+  arraySwap,
+  rectSwappingStrategy,
 } from "@dnd-kit/sortable";
 import { ServantSelectDialog } from "./ServantSelectDialog";
 import { CraftEssenceSelectDialog } from "./CraftEssenceSelectDialog";
@@ -21,6 +22,8 @@ import { useCeCards, usePortraits } from "./contentGridAssets";
 import { SortableSlot } from "./ContentGridSlot";
 import { SupportSettingsDialog } from "./SupportSettingsDialog";
 import { PortraitSelectDialog } from "./PortraitSelectDialog";
+import { PinnedSupportPicker } from "./PinnedSupportPicker";
+import { usePinnedSupport } from "./usePinnedSupport";
 import {
   grandClassToServantClass,
   normalizeSupportAppendSkillLevels,
@@ -37,6 +40,7 @@ import type {
   Project,
   ProjectPatch,
   FormationChange,
+  CraftEssenceEndpoint,
   OwnedGrandSlotChange,
   SupportGrandBondCeMode,
   SupportGrandCraftEssenceIdLists,
@@ -59,17 +63,26 @@ type OwnedGrandCeTarget = {
 };
 type CeTarget = ManagedCeTarget | OwnedGrandCeTarget;
 
+// Whole cards, owned equipment and support groups overlap in the grid.
+// The pointer must be inside a compatible target, never just near one.
+const formationCollision: CollisionDetection = (args) => {
+  const group = args.active.data.current?.group;
+  const hits = pointerWithin({
+    ...args,
+    droppableContainers: args.droppableContainers.filter(item => item.data.current?.group === group),
+  });
+  // Keep the sortable card following the pointer in the gaps. A drop on
+  // its own ID is a no-op. Equipment is draggable even without a hit.
+  return !group && !hits.length ? [{ id: args.active.id }] : hits;
+};
+
 interface ContentGridProps {
   servants: Servant[];
   craftEssences: CraftEssence[];
   slots: SlotItem[];
   onFormationChange: (change: FormationChange | { type: "deleteServant"; slotId: string }) => Promise<void>;
-  /**
-   * Active project, the source of truth for the pinned support servant.
-   * When `null`, the support slot still renders but selecting a servant
-   * is a no-op until a project is created/selected.
-  */
   activeProject: Project | null;
+  pinSupportEnabled?: boolean;
   needsProjectFieldRetry?: (projectId: string, field: string) => boolean;
   grandClassDefinitions?: GrandClassDefinition[];
   onUpdateActiveProject: (patch: ProjectPatch) => Promise<void>;
@@ -86,6 +99,7 @@ export function ContentGrid({
   slots,
   onFormationChange,
   activeProject,
+  pinSupportEnabled = false,
   needsProjectFieldRetry,
   grandClassDefinitions = [],
   onUpdateActiveProject,
@@ -117,11 +131,8 @@ export function ContentGrid({
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
   );
 
-  // The support slot is project-owned: ignore whatever happens to be in
-  // `slots[?].servant` for the support row and resolve from the active
-  // project's pinned id instead. Falls back to `null` (empty slot) when no
-  // project is active or the pin doesn't resolve to a known servant.
-  const supportPinned: Servant | null = (() => {
+  const pin = usePinnedSupport(pinSupportEnabled ? activeProject : null);
+  const configuredSupport: Servant | null = (() => {
     const id = activeProject?.supportServantId;
     if (id == null) return null;
     return (
@@ -131,8 +142,14 @@ export function ContentGrid({
     );
   })();
 
+  // Only the card and portrait settings use the borrowed servant. The
+  // formation, instructions and all ordinary picker inputs retain their IDs.
+  const target = pin?.target;
+  const displayedSupport = target
+    ? servants.find(s => s.id === target.servantId && s.variantKey === target.variantKey) ?? null
+    : pin && target === undefined ? null : configuredSupport;
   const displaySlots: SlotItem[] = slots.map((s) =>
-    s.type === "support" ? { ...s, servant: supportPinned } : s
+    s.type === "support" ? { ...s, servant: displayedSupport } : s
   );
 
   const portraitMap = usePortraits(
@@ -175,10 +192,18 @@ export function ContentGrid({
     const { active, over } = event;
     if (!over || active.id === over.id) return;
 
-    const oldIndex = slots.findIndex((s) => s.id === active.id);
-    const newIndex = slots.findIndex((s) => s.id === over.id);
+    const from: CraftEssenceEndpoint | undefined = active.data.current?.endpoint;
+    const to: CraftEssenceEndpoint | undefined = over.data.current?.endpoint;
+    if (from && to) {
+      void save(onFormationChange({ type: "swapCraftEssences", from, to }));
+      return;
+    }
+
+    const oldIndex = slotIds.indexOf(String(active.id));
+    const newIndex = slotIds.indexOf(String(over.id));
+    if (oldIndex < 0 || newIndex < 0) return;
     void save(onFormationChange({
-      type: "reorder", slotIds: arrayMove(slotIds, oldIndex, newIndex),
+      type: "reorder", slotIds: arraySwap(slotIds, oldIndex, newIndex),
     }));
   };
 
@@ -235,28 +260,22 @@ export function ContentGrid({
       : slot?.ownedGrandCraftEssenceId;
   };
 
-  const slotCraftEssences = (slotId: string) => {
-    const slot = slots.find((item) => item.id === slotId);
-    return slot?.craftEssences?.length
-      ? slot.craftEssences
-      : slot?.craftEssence
-        ? [slot.craftEssence]
-        : [];
-  };
-
-  // Use one row per saved alternative, including unavailable CEs, for both
-  // overlays and management. The visible catalog alone cannot tell us capacity.
-  const supportSelection = (ids: number[]): EquippedCraftEssence[] => ids.map(id =>
+  // A missing catalog entry is still equipped and must not look like
+  // an empty drop target. Keep the saved order for support alternatives.
+  const savedSelection = (ids: number[]): EquippedCraftEssence[] => ids.map(id =>
     craftEssences.find(ce => ce.id === id) ?? { id, name: `未识别 #${id}`, unavailable: true }
   );
+  const slotCraftEssences = (slotId: string) => {
+    const saved = activeProject?.slots.find(item => item.id === slotId);
+    if (saved?.craftEssenceIds?.length) return savedSelection(saved.craftEssenceIds);
+    if (saved?.craftEssenceId != null) return savedSelection([saved.craftEssenceId]);
+    const slot = slots.find(item => item.id === slotId);
+    if (slot?.craftEssences?.length) return slot.craftEssences;
+    return slot?.craftEssence ? [slot.craftEssence] : [];
+  };
   const supportSlot = displaySlots.find(slot => slot.type === "support");
-  const savedSupport = activeProject?.slots.find(slot => slot.type === "support");
-  const supportCraftEssences = savedSupport?.craftEssenceIds?.length
-    ? supportSelection(savedSupport.craftEssenceIds)
-    : savedSupport?.craftEssenceId != null
-      ? supportSelection([savedSupport.craftEssenceId])
-      : supportSlot ? slotCraftEssences(supportSlot.id) : [];
-  const supportGrandCraftEssenceGroups = supportGrandCeIdLists.map(supportSelection);
+  const supportCraftEssences = supportSlot ? slotCraftEssences(supportSlot.id) : [];
+  const supportGrandCraftEssenceGroups = supportGrandCeIdLists.map(savedSelection);
   const cardSources = (group: EquippedCraftEssence[]) =>
     group.map(ce => ce.unavailable ? null : ceCardMap[ce.id]);
   const supportGrandCeCardSrcGroups = supportGrandCraftEssenceGroups.map(cardSources);
@@ -425,12 +444,12 @@ export function ContentGrid({
       savedSlot?.ownedGrandBondCraftEssenceId,
       savedSlot?.ownedGrandCraftEssenceId,
     ];
-    const ownedCeGroups = [
-      slot.craftEssence,
-      ...ownedExtraCeIds.map((id) => craftEssences.find((ce) => ce.id === id)),
-    ].map((ce) => ce ? [ce] : []);
     const ceTarget = { type: "slot", slotId: slot.id } as const;
     const equipped = selectedForTarget(ceTarget);
+    const ownedCeGroups = [
+      equipped,
+      ...ownedExtraCeIds.map(id => id == null ? [] : savedSelection([id])),
+    ];
     const targetForOwnedCe = (index: number, servantId: number): OwnedGrandCeTarget => ({
       type: "ownedGrand", slotId: slot.id, servantId,
       position: index === 1 ? "bondCraftEssence" : "grandCraftEssence",
@@ -441,6 +460,7 @@ export function ContentGrid({
     return <SortableSlot
       key={slot.id}
       slot={slot}
+      pin={slot.type === "support" ? pin : null}
       slotIndex={displaySlots.findIndex(item => item.id === slot.id)}
       portraitSrc={slot.servant ? portraitMap[slot.servant.variantKey] : null}
       craftEssences={equipped}
@@ -452,8 +472,7 @@ export function ContentGrid({
       supportGrandBondCeMode={supportGrandBondCeMode}
       ownedGrand={ownedGrandMode && ownedServant ? {
         craftEssenceGroups: ownedCeGroups,
-        cardSrcGroups: ownedCeGroups.map((group) => group.map((ce) => ceCardMap[ce.id])),
-        savedCraftEssenceIds: [null, ...ownedExtraCeIds],
+        cardSrcGroups: ownedCeGroups.map(cardSources),
         onSelect: (index) => openCePicker(
           index === 0 ? ceTarget : targetForOwnedCe(index, ownedServant.id), "single",
         ),
@@ -507,22 +526,33 @@ export function ContentGrid({
 
   return (
     <>
+      {pin?.opener && (
+        <PinnedSupportPicker key={pin.projectId} projectId={pin.projectId} opener={pin.opener}
+          replacing={!!pin.target} onSelected={pin.selected} onClose={pin.close} />
+      )}
       {saveError && <Text as="p" size="2" color="red" role="alert">{saveError}</Text>}
       {ownedGrandError && ownedGrandError.projectId === activeProject?.id && (
         <Text as="p" size="2" color="red" role="alert">保存冠位设置失败：{ownedGrandError.message}</Text>
       )}
       <DndContext
         sensors={sensors}
-        collisionDetection={closestCenter}
+        collisionDetection={formationCollision}
         onDragEnd={handleDragEnd}
       >
-        <SortableContext items={slotIds} strategy={rectSortingStrategy}>
-          <Box className="formation-grid-viewport"><Box className="content-unified-grid formation-grid">
-            <div className="formation-group-label frontline">前排 · FRONTLINE</div>
-            <div className="formation-group-label backline">后排 · BACKLINE</div>
-            {leftSlots.map(renderSlot)}
-            {rightSlots.map(renderSlot)}
-          </Box></Box>
+        <SortableContext items={slotIds} strategy={rectSwappingStrategy}>
+          <Box className="formation-grid-viewport">
+            {pin?.error && (
+              <Text as="p" role="alert" color="red" size="2">
+                {pin.error} <Button size="1" variant="soft" onClick={pin.retry}>重新读取</Button>
+              </Text>
+            )}
+            <Box className="content-unified-grid formation-grid">
+              <div className="formation-group-label frontline">前排 · FRONTLINE</div>
+              <div className="formation-group-label backline">后排 · BACKLINE</div>
+              {leftSlots.map(renderSlot)}
+              {rightSlots.map(renderSlot)}
+            </Box>
+          </Box>
         </SortableContext>
       </DndContext>
 
@@ -553,7 +583,7 @@ export function ContentGrid({
         servantId={activeCeTarget?.type === "ownedGrand" ? activeCeTarget.servantId : activeProject?.supportServantId ?? null}
         owner={activeCeTarget?.type === "ownedGrand"
           ? slots.find(slot => slot.id === activeCeTarget.slotId)?.servant
-          : supportPinned}
+          : configuredSupport}
         mlbRequired={activeCeTargetMlbRequired}
         onMlbRequiredChange={showCeMlbOption ? handleCeMlbRequiredChange : undefined}
         grandBondCeMode={supportGrandBondCeMode}
@@ -591,8 +621,8 @@ export function ContentGrid({
           open={supportSettingsOpen}
           project={activeProject}
           needsProjectFieldRetry={needsProjectFieldRetry}
-          servant={supportPinned}
-          portraitSrc={supportPinned ? portraitMap[supportPinned.variantKey] : null}
+          servant={configuredSupport}
+          portraitSrc={configuredSupport ? portraitMap[configuredSupport.variantKey] : null}
           slotNumber={displaySlots.findIndex(slot => slot.type === "support") + 1}
           craftEssenceGroups={[
             { count: supportCraftEssences.length, images: cardSources(supportCraftEssences) },

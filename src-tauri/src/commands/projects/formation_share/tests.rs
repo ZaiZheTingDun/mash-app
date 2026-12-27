@@ -805,3 +805,75 @@ fn grand_import_respects_lineup_only_and_does_not_override_native_shares() {
         }
     }
 }
+
+#[test]
+fn pinned_support_is_absent_from_storage_duplicate_share_and_zip() {
+    use crate::pinned_support::{test_target, PinnedSupports};
+    use uuid::Uuid;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut entry = fixture();
+    let source = &mut entry.project;
+    source.id = Uuid::new_v4().to_string();
+    source.support_noble_phantasm_level_min = Some(3);
+    let path = root.join("projects.json");
+    write_projects_to_path(&path, &[source.clone()]).unwrap();
+    write_battle_scenes_to_root(root, &source.id, &entry.battle_scenes).unwrap();
+    let before = snapshot_from_root(root, &source.id).unwrap();
+    let code = code_from_entry(&before).unwrap();
+
+    let profile = Uuid::new_v4();
+    let pins = PinnedSupports::default();
+    pins.replace(profile, source.id.clone(), test_target());
+    let saved = read_projects_from_path(&path).unwrap().remove(0);
+    let duplicate = Project {
+        id: Uuid::new_v4().to_string(),
+        ..saved.clone()
+    };
+    copy_project_dir(
+        &root.join("projects").join(&saved.id),
+        &root.join("projects").join(&duplicate.id),
+    )
+    .unwrap();
+    write_projects_to_path(&path, &[saved.clone(), duplicate.clone()]).unwrap();
+    assert!(pins.get(profile, &duplicate.id, Server::Cn).is_none());
+    assert_eq!(
+        code_from_entry(&snapshot_from_root(root, &duplicate.id).unwrap()).unwrap(),
+        code
+    );
+
+    let package = export_package_for_project_ids(root, &[source.id.clone()]).unwrap();
+    assert_eq!(
+        serde_json::to_value(&package.configs[0]).unwrap(),
+        serde_json::to_value(&before).unwrap()
+    );
+    assert_eq!(code_from_entry(&package.configs[0]).unwrap(), code);
+    let decoded = decode_entry(&code).unwrap();
+    assert_eq!(decoded.project.support_servant_id, Some(309));
+    assert_eq!(decoded.project.support_noble_phantasm_level_min, Some(3));
+    let zip = root.join("team.zip");
+    write_config_package_zip(&package, &zip).unwrap();
+    let imported = import_configurations_from_path(root, &zip, &["0".into()])
+        .unwrap()
+        .imported_projects
+        .remove(0);
+    assert_ne!(saved.id, imported.id);
+    assert!(pins.get(profile, &imported.id, Server::Cn).is_none());
+    assert_eq!(imported.support_servant_id, Some(309));
+    assert_eq!(imported.support_noble_phantasm_level_min, Some(3));
+    for content in [
+        fs::read_to_string(&path).unwrap(),
+        serde_json::to_string(&decoded).unwrap(),
+        String::from_utf8(read_config_package_bytes(&zip).unwrap()).unwrap(),
+    ] {
+        assert!(!content.contains("测试御主") && !content.contains("secret-pixels"));
+    }
+
+    let mut renamed = saved;
+    renamed.name = "换位后".into();
+    renamed.slots.swap(2, 4);
+    write_projects_to_path(&path, &[duplicate, renamed]).unwrap();
+    let reloaded = read_projects_from_path(&path).unwrap();
+    assert!(pins.get(profile, &reloaded[0].id, Server::Cn).is_none());
+    assert!(pins.get(profile, &reloaded[1].id, Server::Cn).is_some());
+}

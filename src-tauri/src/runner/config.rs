@@ -278,9 +278,7 @@ pub struct RunConfig {
     pub support_bond_icon_threshold: f64,
     #[serde(default)]
     pub command_code_mode: crate::commands::settings::CommandCodeMode,
-    /// NP readiness detector selected from global recognition settings.
-    /// Defaults to the legacy upper NP-card detector so existing users keep
-    /// the same battle behavior unless they explicitly opt into the gauge path.
+    /// Account preference. Missing settings default to the pre-attack gauge.
     #[serde(default)]
     pub noble_phantasm_detection_mode: NoblePhantasmDetectionMode,
     /// Stop automation on any bond level-up result overlay.
@@ -779,6 +777,7 @@ pub(crate) enum BattleStopReason {
 /// State and controls shared with a single battle worker.
 pub(crate) struct BattleRunHandle {
     pub(crate) team_verification: Mutex<TeamVerificationControl>,
+    pub(super) pinned_pause: Mutex<PinnedSupportPauseControl>,
     pub(crate) state: Mutex<RunnerState>,
     pub(crate) cancel: AtomicBool,
     pub(crate) stop_after_current: AtomicBool,
@@ -790,6 +789,7 @@ impl BattleRunHandle {
     pub(crate) fn new(run_id: uuid::Uuid, state: RunnerState, max_runs: Option<u32>) -> Self {
         Self {
             team_verification: Mutex::new(TeamVerificationControl::new(run_id)),
+            pinned_pause: Mutex::new(PinnedSupportPauseControl::new(run_id)),
             state: Mutex::new(state),
             cancel: AtomicBool::new(false),
             stop_after_current: AtomicBool::new(false),

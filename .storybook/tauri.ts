@@ -1,7 +1,11 @@
+import { createPinPreview } from "../src/pinnedSupportDevMock";
+import type { PinnedSupportPause } from "../src/types/pinnedSupport";
+import mashPortrait from "../sidecar/cv-code/tests/test_data/templates/team-confirm/narrow_servant_1_800190.png";
 import { generalConnection, nativeConnection } from "../src/test/deviceConnection";
 import type { Profile } from "../src/types/profile";
 import type { EmulatorMode, EmulatorOptions } from "../src/types/emulator";
 import { createServantPickerMock } from "../src/servantPickerDevMock";
+import { createAutofillMock, type AutofillArgs } from "./bondAutofill";
 import type { CraftEssence } from "../src/types/craftEssence";
 import { DEFAULT_RECOGNITION_SETTINGS } from "../src/features/settings/recognitionSettingsModel";
 import type { CommandCodeCatalog } from "../src/features/debug/debugTypes";
@@ -26,7 +30,7 @@ const pickerImages = import.meta.glob<string>("../src/assets/preview/pickers/*.w
   eager: true, import: "default",
 });
 const pickerImage = (key: string) => pickerImages["../src/assets/preview/pickers/" + key + ".webp"] ?? null;
-const pickerCatalog: CraftEssence[] = [
+export const pickerCatalog: CraftEssence[] = [
   {id: 910, name: "迦勒底午茶时光", rarity: 5, category: "manaExchange"},
   {id: 330, name: "迦勒底午餐时光", rarity: 5, category: "manaExchange"},
   {id: 988, name: "贝拉·丽莎", rarity: 5, category: "manaExchange"},
@@ -59,9 +63,12 @@ const bonuses = new Map([
   [1410, "牵绊 +5%"],
 ]);
 
-// Preview windows do not receive native events. Keep the unlisten contract.
-export async function listen() {
-  return () => undefined;
+// Simulate the account window receiving a new pause report or its dismissal.
+export async function listen(name: string, handler: (event: {payload: unknown}) => void) {
+  if (name !== "pinned-support-pause-updated") return () => {};
+  const receive = (event: Event) => handler({ payload: (event as CustomEvent).detail });
+  window.addEventListener(name, receive);
+  return () => window.removeEventListener(name, receive);
 }
 
 const switches = new Map([
@@ -73,6 +80,34 @@ const switches = new Map([
 ]);
 let recognition = DEFAULT_RECOGNITION_SETTINGS;
 let servantPicker = createServantPickerMock();
+let pinPreview = createPinPreview();
+let pinReadState: "loading" | "failed" | undefined;
+let pause: PinnedSupportPause | null = null;
+export function previewPinRead(state: "loading" | "failed") {
+  pinReadState = state;
+}
+export async function previewPinnedSupport(candidateId: string, warning?: string | null) {
+  return pinPreview.select("preview", candidateId, warning);
+}
+export async function previewPinnedSupportPause() {
+  const { masterName, servantName } = await previewPinnedSupport("0");
+  pause = {
+    masterName, servantName, runId: "run", projectId: "preview", checkId: 1, refreshCount: 99,
+    reason: "刷新 99 次后仍未找到可确认的固定助战",
+  };
+}
+export let autofill = createAutofillMock();
+export function previewGrandAutofill() {
+  autofill = createAutofillMock("CN", true);
+}
+export function previewJpAutofill() {
+  autofill = createAutofillMock("JP");
+}
+export function previewAutofillNoCapture() {
+  autofill = createAutofillMock();
+  autofill.sources.length = 0;
+  autofill.excluded.add(16);
+}
 const defaultEmulator: EmulatorOptions = {
   supported: true, mode: "other", selectedPath: null,
   installations: ["D:\\Games\\MuMuPlayer"], scanError: null, otherOverrideReady: false,
@@ -94,14 +129,19 @@ export function resetPreviewSettings() {
   emulator = defaultEmulator;
   recognition = DEFAULT_RECOGNITION_SETTINGS;
   servantPicker = createServantPickerMock();
+  pinPreview = createPinPreview();
+  pinReadState = undefined;
+  pause = null;
+  autofill = createAutofillMock();
 }
 
-interface PreviewArgs {
+interface PreviewArgs extends AutofillArgs {
   backend?: string;
   value?: unknown;
   action?: unknown;
   supportSlot?: number;
-  servantId?: number;
+  projectId?: string;
+  candidateId?: string;
   craftEssenceId?: number;
   grandBondOnly?: boolean;
   mode?: EmulatorMode;
@@ -116,23 +156,52 @@ export async function invoke(command: string, args?: PreviewArgs) {
   }
   switch (command) {
     case "list_team_autofill_sources":
-      return ["recent", "older"].map((id, i) => ({ id, server: "CN", capturedAt: 1700000000000 - i * 86400000 }));
+      return autofill.sources;
     case "preview_team_autofill":
-      return {
-        previewId: "preview", beforeCost: 28, afterCost: 40, cap: 112, before: 0, after: 1000000,
-        forms: [], tiers: [], rewardTiers: [], blockers: [], warnings: [],
-        slots: [2, 284, 215, 1, 150, 37].map((servantId, i) => ({
-          id: "slot-" + i, servantId, variant: servantId + ":1", support: i === 2, addedMember: i > 2,
-          ceId: i === 0 || i === 4 ? 330 : null, mlb: true, addedCe: i === 4, note: null,
-          addedGrand: i === 4 || i === 5, grandNotice: i === 3 ? "抓包中的戴冠资料不完整" : null,
-          reward: i === 4 ? { ceId: 910, mlb: true, added: true }
-            : i === 5 ? { ceId: null, mlb: null, added: false } : undefined,
-          bonuses: [],
-          before: 0, after: i === 0 ? 1000000 : 0,
-        })),
-      };
+      return autofill.preview(args ?? {});
+    case "list_team_autofill_exclusions":
+    case "set_team_autofill_excluded":
+      if (args?.server !== autofill.server) throw new Error("预览依据已变化，请重新计算");
+      if (command === "set_team_autofill_excluded") {
+        if (args.servantId == null) throw new Error("请指定从者");
+        if (args.excluded) autofill.excluded.add(args.servantId);
+        else autofill.excluded.delete(args.servantId);
+      }
+      return autofill.listExclusions();
+    case "set_team_autofill_bond_rank": {
+      const key = args?.captureId + ":" + args?.servantId;
+      if (args?.rank == null) autofill.edits.delete(key);
+      else autofill.edits.set(key, args.rank);
+      return;
+    }
+    case "apply_team_autofill":
+      return autofill.project;
+    case "get_pinned_support":
+      if (pinReadState === "loading") return new Promise<never>(() => {});
+      if (pinReadState === "failed") {
+        pinReadState = undefined;
+        throw new Error("暂时无法读取队伍");
+      }
+      return pinPreview.saved.get(args?.projectId ?? "")?.target ?? null;
+    case "get_pinned_support_preview":
+      return pinPreview.preview(args?.projectId ?? "");
+    case "capture_support_candidates":
+      return pinPreview.capture();
+    case "pin_support_candidate":
+      return pinPreview.select(args!.projectId!, args!.candidateId!);
+    case "discard_support_capture":
+      return;
+    case "unpin_support":
+      pinPreview.saved.delete(args!.projectId!);
+      return;
+    case "get_pinned_support_pause":
+      return pause;
+    case "resolve_pinned_support_pause":
+      pause = null;
+      window.dispatchEvent(new CustomEvent("pinned-support-pause-updated", { detail: null }));
+      return;
     case "get_servant_portrait_path":
-      return null;
+      return args?.servantId === 1 && pinPreview.saved.size > 0 ? mashPortrait : null;
     case "get_servant_face_path":
       return pickerImage("s" + args?.servantId);
     case "get_craft_essence_card_path":
@@ -180,7 +249,7 @@ export async function invoke(command: string, args?: PreviewArgs) {
     case "list_profiles":
       return [profile];
     case "get_server":
-      return profile.server;
+      return pause ? "CN" : profile.server;
     case "set_server":
       return null;
     case "get_automation_status":

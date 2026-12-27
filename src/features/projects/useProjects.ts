@@ -5,6 +5,24 @@ import { projectThresholdScope, waitForThresholdWrites } from "../settings/recog
 import type { ThresholdKey } from "../settings/recognitionSettingsModel";
 import { PendingProjectWrites, projectPatchFields } from "./pendingProjectWrites";
 
+type FormationEdit = FormationChange | { type: "deleteServant"; slotId: string };
+
+function formationWriteFields(change: FormationEdit, supportSlotId?: string) {
+  // A failed preset immediately shows the saved value. Queue it before reads,
+  // but don't leave a retry requirement after the user fills the empty slot.
+  if (change.type === "setEmptyGrandMode") return [];
+  if (change.type === "reorder") return "reorder";
+  if (change.type !== "swapCraftEssences") return `${change.type}:${change.slotId}`;
+  // A swap and the individual pickers write the same saved fields. Either
+  // path can retry a failed edit, even when the drag direction is reversed.
+  if (change.from.slotId === supportSlotId) {
+    return ["supportGrandCraftEssenceIds", "supportGrandCraftEssenceIdLists", "supportGrandCraftEssenceMlbRequired"];
+  }
+  return [change.from, change.to].map(({ slotId, position }) => position === "first"
+    ? `setCraftEssences:${slotId}`
+    : `owned-grand:${slotId}:grandCraftEssence`);
+}
+
 export function useProjects(startupReady: boolean) {
   const projectWrites = useRef(new PendingProjectWrites());
   const needsProjectFieldRetry = useCallback((id: string, field: string) =>
@@ -118,16 +136,11 @@ export function useProjects(startupReady: boolean) {
   ) => write(projectId, `owned-grand:${slotId}:${change.type}`, () =>
     invoke<Project>("update_owned_grand_slot", { projectId, slotId, servantId, change })), [write]);
 
-  const handleFormationChange = useCallback((
-    change: FormationChange | { type: "deleteServant"; slotId: string },
-  ) => {
+  const supportSlotId = activeProject?.slots.find((slot) => slot.type === "support")?.id;
+  const handleFormationChange = useCallback((change: FormationEdit) => {
     const projectId = activeProjectId;
     if (!projectId) return Promise.resolve();
-    // A failed preset immediately shows the saved value. Queue it before reads,
-    // but don't leave a retry requirement after the user fills the empty slot.
-    const operation = change.type === "setEmptyGrandMode" ? []
-      : change.type === "reorder" ? "reorder" : `${change.type}:${change.slotId}`;
-    return write(projectId, operation, async () => {
+    return write(projectId, formationWriteFields(change, supportSlotId), async () => {
       if (change.type === "deleteServant") {
         const { project } = await invoke<{ project: Project }>("delete_slot_servant", {
           projectId, slotId: change.slotId,
@@ -136,7 +149,7 @@ export function useProjects(startupReady: boolean) {
       }
       return invoke<Project>("mutate_formation", { projectId, change });
     });
-  }, [activeProjectId, write]);
+  }, [activeProjectId, supportSlotId, write]);
 
   const refreshProjectCatalog = useCallback(async () => {
     const catalog = await invoke<ProjectCatalog>("get_project_catalog");

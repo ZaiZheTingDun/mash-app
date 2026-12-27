@@ -1,0 +1,199 @@
+use super::*;
+use crate::pinned_support::{test_target, PinnedSupports};
+use PinnedSupportDecision::{Retry, Stop};
+
+fn running() -> BattleRunHandle {
+    BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, Some(3))
+}
+
+#[test]
+fn report_is_current_per_run_and_cannot_be_skipped_or_resolved_twice() {
+    let run = running();
+    let another = running();
+    let target = test_target();
+    let first = run
+        .pause_for_support("p1", &target, SearchIssue::Exhausted, 99)
+        .unwrap();
+    another
+        .pause_for_support("p1", &target, SearchIssue::Cooldown, 1)
+        .unwrap();
+    let id = first.run_id.as_str();
+    let report = serde_json::to_value(run.pinned_support_pause()).unwrap();
+    assert_eq!(report["runId"], id);
+    assert_eq!(report["checkId"], first.check_id);
+    assert_eq!(report["projectId"], "p1");
+    assert_eq!(report["masterName"], target.master_name);
+    assert_eq!(report["servantName"], target.servant_name);
+    assert!(report.get("avatarPng").is_none());
+    assert!(!report.to_string().contains(&target.preview_png));
+    assert_eq!(report["refreshCount"], 99);
+    assert!(report["reason"].as_str().unwrap().contains("99"));
+    assert!(!report.to_string().contains("secret-pixels"));
+    assert!(serde_json::from_str::<PinnedSupportDecision>(r#""skip""#).is_err());
+    assert!(run
+        .team_verification
+        .lock()
+        .unwrap()
+        .resolve(id, first.check_id, TeamVerificationDecision::Skip)
+        .is_err());
+    assert!(another
+        .resolve_pinned_support_pause(id, first.check_id, Stop)
+        .is_err());
+    assert!(!another.cancel.load(Ordering::Relaxed));
+    assert!(!run.finish_support_pause_if_ready());
+    assert_eq!(*run.state.lock().unwrap(), RunnerState::Paused);
+    run.resolve_pinned_support_pause(id, first.check_id, Retry)
+        .unwrap();
+    assert!(run
+        .resolve_pinned_support_pause(id, first.check_id, Stop)
+        .is_err());
+    assert!(run.finish_support_pause_if_ready());
+    assert!(run.pinned_support_pause().is_none());
+    assert_eq!(*run.state.lock().unwrap(), RunnerState::Running);
+    let next = run
+        .pause_for_support("p1", &target, SearchIssue::Unreadable, 0)
+        .unwrap();
+    assert_ne!(next.check_id, first.check_id);
+    assert_ne!(next.reason, first.reason);
+    assert!(!next.reason.contains("99"));
+    assert!(run
+        .resolve_pinned_support_pause(id, first.check_id, Retry)
+        .is_err());
+    run.resolve_pinned_support_pause(id, next.check_id, Stop)
+        .unwrap();
+    assert!(run
+        .resolve_pinned_support_pause(id, next.check_id, Retry)
+        .is_err());
+    assert!(run.cancel.load(Ordering::Relaxed));
+    assert!(run.finish_support_pause_if_ready());
+    assert!(run.pinned_support_pause().is_none());
+    assert_eq!(
+        run.transition_lifecycle(RunnerLifecycleEvent::StopRequested)
+            .next,
+        RunnerState::Idle
+    );
+    assert!(!another.finish_support_pause_if_ready());
+    another.request_stop();
+    assert!(another.finish_support_pause_if_ready());
+    assert!(another.pinned_support_pause().is_none());
+}
+
+#[test]
+fn retry_after_manual_selection_preserves_the_settled_round_and_recovery() {
+    let run = running();
+    let config: RunConfig =
+        serde_json::from_value(crate::runner::tests::minimal_run_config_json()).unwrap();
+    let mut settlement = Settlement::default();
+    assert_eq!(
+        settlement.observe(Screen::BattleResultContinue, &config, &run),
+        Some(1)
+    );
+    assert_eq!(settlement.observe(Screen::Battle, &config, &run), None);
+    assert_eq!(
+        settlement.observe(Screen::BattleResultLoot, &config, &run),
+        None
+    );
+    assert_eq!(
+        settlement.observe(Screen::SupportSelect, &config, &run),
+        Some(2)
+    );
+    assert!(run
+        .next_battle_after_settlement(Screen::SupportSelect, true, |_| panic!(
+            "already on support page"
+        ))
+        .is_some());
+    run.record_recovery(ApRecoveryItem::Gold);
+    let progress = run.progress_snapshot();
+    let pause = run
+        .pause_for_support(
+            &config.project_id,
+            &test_target(),
+            SearchIssue::Exhausted,
+            99,
+        )
+        .unwrap();
+    for _ in 0..100 {
+        assert!(!run.finish_support_pause_if_ready());
+        assert_eq!(run.progress_snapshot(), progress);
+    }
+    run.resolve_pinned_support_pause(&pause.run_id, pause.check_id, Retry)
+        .unwrap();
+    assert!(run.finish_support_pause_if_ready());
+    for screen in [
+        Screen::TeamConfirm,
+        Screen::SupportSelect,
+        Screen::TeamConfirm,
+    ] {
+        assert_eq!(settlement.observe(screen, &config, &run), None);
+    }
+    assert_eq!(run.progress_snapshot(), progress);
+    assert_eq!(progress.completed_runs, 2);
+    assert_eq!(progress.ap_recovery_usage.gold, 1);
+}
+
+#[test]
+fn stopping_finishing_or_failing_a_run_never_releases_the_next_runs_pin() {
+    let pins = PinnedSupports::default();
+    let profile = uuid::Uuid::new_v4();
+    let target = test_target();
+    pins.replace(profile, "p1".into(), target.clone());
+    let config: RunConfig =
+        serde_json::from_value(crate::runner::tests::minimal_run_config_json()).unwrap();
+    for end in [
+        "stop-paused",
+        "stop",
+        "after-round",
+        "finished",
+        "early",
+        "failed",
+    ] {
+        let run = running();
+        let pinned = pins.get(profile, &config.project_id, Server::Cn).unwrap();
+        match end {
+            "stop-paused" => {
+                let report = run
+                    .pause_for_support("p1", &pinned, SearchIssue::Exhausted, 99)
+                    .unwrap();
+                run.resolve_pinned_support_pause(&report.run_id, report.check_id, Stop)
+                    .unwrap();
+                assert!(run.finish_support_pause_if_ready());
+                run.transition_lifecycle(RunnerLifecycleEvent::StopRequested);
+            }
+            "stop" => {
+                run.request_stop();
+                run.transition_lifecycle(RunnerLifecycleEvent::StopRequested);
+            }
+            "after-round" | "finished" => {
+                let mut settlement = Settlement::default();
+                if end == "after-round" {
+                    run.stop_after_current.store(true, Ordering::Relaxed);
+                } else {
+                    run.count_settled_round();
+                    run.count_settled_round();
+                }
+                settlement.observe(Screen::BattleResultLoot, &config, &run);
+                assert!(settlement
+                    .observe(Screen::SupportSelect, &config, &run)
+                    .is_some());
+                assert!(run
+                    .next_battle_after_settlement(Screen::SupportSelect, true, |_| panic!(
+                        "no tap permitted"
+                    ))
+                    .is_none());
+                assert_eq!(*run.state.lock().unwrap(), RunnerState::Finished);
+            }
+            "early" => run.finish_with_reason(BattleStopReason::BondLevel),
+            _ => {
+                run.transition_lifecycle(RunnerLifecycleEvent::Failed {
+                    message: "中断".into(),
+                });
+            }
+        }
+        drop(run);
+        drop(pinned);
+        assert!(Arc::ptr_eq(
+            &target,
+            &pins.get(profile, "p1", Server::Cn).unwrap()
+        ));
+    }
+}

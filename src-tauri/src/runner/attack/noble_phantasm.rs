@@ -1,44 +1,24 @@
 use super::*;
 
-pub(crate) fn np_card_read_complete(nps: &[NoblePhantasmMatch]) -> bool {
-    nps.len() == 3 && nps.iter().all(|np| np.card_ready.is_some())
-}
-
-pub(crate) fn np_gauge_read_complete(nps: &[NoblePhantasmMatch]) -> bool {
-    nps.len() == 3 && nps.iter().all(|np| np.np_glow_score.is_some())
+/// Discard incomplete card reads even when the sidecar supplied a glow result.
+pub(crate) fn resolve_np_cards(
+    mut nps: Vec<NoblePhantasmMatch>,
+) -> Option<Vec<NoblePhantasmMatch>> {
+    if nps.len() != 3 {
+        return None;
+    }
+    for np in &mut nps {
+        np.ready = np.card_ready?;
+        np.ready_source = Some("card".into());
+    }
+    Some(nps)
 }
 
 pub(crate) fn np_gauge_digit_read_complete(nps: &[NoblePhantasmMatch]) -> bool {
     nps.len() == 3 && nps.iter().all(|np| np.gauge_hundreds_visible.is_some())
 }
 
-pub(crate) fn apply_np_detection_mode(
-    nps: &mut [NoblePhantasmMatch],
-    mode: NoblePhantasmDetectionMode,
-) {
-    match mode {
-        NoblePhantasmDetectionMode::Card => {
-            for np in nps {
-                if let Some(card_ready) = np.card_ready {
-                    np.ready = card_ready;
-                    np.ready_source = Some("card".into());
-                }
-            }
-        }
-        NoblePhantasmDetectionMode::Gauge => {}
-        NoblePhantasmDetectionMode::GaugeBeforeAttack => {}
-    }
-}
-
-pub(crate) fn reads_np_gauge_before_attack(mode: NoblePhantasmDetectionMode) -> bool {
-    matches!(mode, NoblePhantasmDetectionMode::GaugeBeforeAttack)
-}
-
-/// Aggregate one-second NP-gauge samples by slot.
-///
-/// The median rejects a single bright frame caused by a dialogue or visual
-/// effect. The representative record is updated with the median score so its
-/// readiness fields remain consistent with the value the runner uses.
+/// Median brightness per slot for the live debug overlay only.
 pub(crate) fn aggregate_np_gauge_samples(
     samples: &[Vec<NoblePhantasmMatch>],
 ) -> Vec<NoblePhantasmMatch> {

@@ -92,9 +92,7 @@ impl SidecarClient {
             .map_err(|error| format!("invalid command-card response: {error}").into())
     }
 
-    /// Report NP readiness from the bottom gauge percentages. ``np_regions``
-    /// still provides the upper NP-card tap regions — pass ``None`` to use
-    /// the defaults.
+    /// Read the upper NP cards on the Attack screen. The runner uses `card_ready`.
     pub fn find_noble_phantasms(
         &mut self,
         image_path: Option<&Path>,

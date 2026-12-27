@@ -160,6 +160,7 @@ pub(super) fn search(input: &SolveInput) -> SolveResult {
         layouts: Vec::new(),
         flexible_start,
         best: Merit {
+            priority: 0,
             score: 0,
             count: 0,
             cost: Reverse(before_cost),
@@ -184,6 +185,7 @@ pub(super) fn search(input: &SolveInput) -> SolveResult {
             ..Default::default()
         })
         .collect();
+    search.best.priority = search.priority_score(&before);
     search.best.score = before.iter().sum();
     if before_cost <= input.cap {
         // Members are already sorted by Cost and deduplicated. Reserve the
@@ -215,6 +217,21 @@ pub(super) fn search(input: &SolveInput) -> SolveResult {
 }
 
 impl<'a> Search<'a> {
+    fn is_priority(&self, i: usize) -> bool {
+        i != self.input.support
+            && self.input.slots[i].member.is_some()
+            && self.input.priority.contains(&i)
+    }
+
+    fn priority_score(&self, scores: &[u64]) -> u64 {
+        scores
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.is_priority(*i))
+            .map(|(_, score)| score)
+            .sum()
+    }
+
     fn modes(
         &mut self,
         slots: &[usize],
@@ -443,7 +460,7 @@ impl<'a> Search<'a> {
         free.sort_by_key(|c| copy_key(c));
         for i in 0..self.layouts.len() {
             self.fill_grand.clone_from(&self.layouts[i]);
-            if self.upper(0, &bound, &self.fill_grand) < self.best.score {
+            if self.cannot_match_best(0, &bound, &self.fill_grand) {
                 self.result.pruned += 1;
                 continue;
             }
@@ -484,7 +501,7 @@ impl<'a> Search<'a> {
         bound: &Ceiling,
     ) {
         self.result.visited += 1;
-        if self.upper(slot, bound, &self.fill_grand) < self.best.score {
+        if self.cannot_match_best(slot, bound, &self.fill_grand) {
             self.result.pruned += 1;
             return;
         }
@@ -540,6 +557,7 @@ impl<'a> Search<'a> {
     fn consider(&mut self, cost: u32) {
         let scores = self.scores();
         let merit = Merit {
+            priority: self.priority_score(&scores),
             score: scores.iter().sum(),
             count: self.seats.iter().flatten().count(),
             cost: Reverse(cost),

@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn retry_picks_replace_np_that_is_no_longer_ready() {
+fn retry_picks_follow_the_new_card_read_even_when_the_gauge_stays_bright() {
     let picks = vec![
         Pick::Np {
             slot: 2,
@@ -28,13 +28,18 @@ fn retry_picks_replace_np_that_is_no_longer_ready() {
     let cards = (0..5)
         .map(|slot| command_card(slot, Some(10 + slot), Some("a"), None))
         .collect::<Vec<_>>();
-    let nps = vec![np_slot(2, false)];
-
-    let refreshed = refresh_retry_picks_for_np_state(&picks, &cards, &nps, false);
-
-    assert_eq!(refreshed.len(), 3);
-    assert!(matches!(refreshed[0], Pick::Card { slot: 2, .. }));
-    assert_eq!(pick_labels(&refreshed), vec!["C2", "C0", "C1"]);
+    for (still_ready, first_pick) in [(true, "NP2"), (false, "C2")] {
+        let frame = (0..3)
+            .map(|slot| NoblePhantasmMatch {
+                card_ready: Some(slot == 2 && still_ready),
+                np_glow_ready: Some(slot == 2),
+                ..np_slot(slot, slot == 2)
+            })
+            .collect();
+        let nps = resolve_np_cards(frame).unwrap();
+        let refreshed = refresh_retry_picks_for_np_state(&picks, &cards, &nps, false);
+        assert_eq!(pick_labels(&refreshed), [first_pick, "C0", "C1"]);
+    }
 }
 
 #[test]

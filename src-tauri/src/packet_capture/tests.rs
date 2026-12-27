@@ -72,6 +72,7 @@ fn fake_install(
         certificate,
         outcome,
         "/data/user/0/com.reqable.android/files/certificate/reqable-root.crt",
+        "/system/xbin/bstk/su -c",
     )
 }
 
@@ -80,14 +81,26 @@ fn fake_install_at_path(
     certificate: &[u8],
     outcome: &str,
     source_path: &str,
+    root: &str,
 ) -> (Result<CertificateInstallation, String>, Vec<String>) {
     let mut commands = Vec::new();
-    let result = install_using(Some("device-1"), &mut |args| {
+    let result = install_using(Some("device-1"), &mut |args, input| {
+        assert!(args.iter().all(|arg| !arg.contains("MASH_CA_INSTALLED")));
         if args == ["devices", "-l"] {
             return Ok(b"List of devices attached\ndevice-1 device\n".to_vec());
         }
         assert_eq!(&args[..3], &["-s", "device-1", "shell"]);
-        let script = args[3];
+        let script = if let Some(bytes) = input {
+            assert_eq!(&args[3..], &["-T", &format!("{root} 'sh -s'")]);
+            let script = std::str::from_utf8(bytes).unwrap();
+            assert!(script.starts_with("#!/system/bin/sh\n"));
+            assert!(script.ends_with('\n'));
+            assert!(!script.contains('\r'));
+            script
+        } else {
+            assert_eq!(args.len(), 4);
+            args[3]
+        };
         commands.push(script.to_string());
         if script.contains("uiautomator dump") {
             return Ok(br#"<hierarchy><node package="com.reqable.android" content-desc="Reqable" /></hierarchy>"#.to_vec());
@@ -96,8 +109,8 @@ fn fake_install_at_path(
             Ok(b"package:/data/app/reqable/base.apk\n".to_vec())
         } else if script == "getprop ro.build.version.sdk" {
             Ok(sdk.as_bytes().to_vec())
-        } else if script.contains("id -u") && !script.contains("MASH_CA_INSTALLED") {
-            if script.starts_with("/system/xbin/bstk/su -c") {
+        } else if input.is_none() && script.contains("id -u") {
+            if script == format!("{root} 'id -u'") {
                 Ok(b"0\n".to_vec())
             } else {
                 Err("not root".into())
@@ -136,6 +149,7 @@ fn legacy_external_certificate_location_is_supported() {
         CA,
         "MASH_CA_INSTALLED",
         "/sdcard/Android/data/com.reqable.android/files/certificate/reqable-root.crt",
+        "su 0 sh -c",
     );
     assert!(!result.unwrap().already_installed);
 }
@@ -147,8 +161,63 @@ fn installs_reqable_ca_from_its_current_private_filename() {
         CA,
         "MASH_CA_INSTALLED",
         "/data/user/0/com.reqable.android/files/certificate/reqable-ca.crt",
+        "su -c",
     );
     assert!(!result.unwrap().already_installed);
+}
+
+#[test]
+fn ldplayer_receives_the_android_14_script_on_stdin_instead_of_a_long_su_argument() {
+    let (result, commands) = fake_install_at_path(
+        "34",
+        CA,
+        "MASH_CA_INSTALLED",
+        "/data/user/0/com.reqable.android/files/certificate/reqable-ca.crt",
+        "su -c",
+    );
+    assert!(!result.unwrap().already_installed);
+    let script = commands.last().unwrap();
+    assert!(script.contains("trust_dir=/apex/com.android.conscrypt/cacerts"));
+    assert!(script.contains("MASH_CA_INSTALLED"));
+}
+
+#[test]
+fn only_an_explicit_pty_requirement_allows_a_legacy_launch() {
+    let cancellation = OperationCancellation::default();
+    let mut calls = 0;
+    let result = run_certificate_script(
+        &mut |args, input| {
+            calls += 1;
+            if calls == 1 {
+                assert_eq!(args, ["-s", "chosen", "shell", "-T", "su -c 'sh -s'"]);
+                assert_eq!(input.unwrap(), b"echo ok\n");
+                return Err("error: device only supports allocating a pty".into());
+            }
+            assert_eq!(args, ["-s", "chosen", "shell", "su -c 'echo ok\n'"]);
+            assert!(input.is_none());
+            Ok(b"ok\n".to_vec())
+        },
+        "chosen",
+        "su -c",
+        "echo ok\n",
+        &cancellation,
+    )
+    .unwrap();
+    assert_eq!(result, b"ok\n");
+    assert_eq!(calls, 2);
+
+    let error = run_certificate_script(
+        &mut |_, input| {
+            assert!(input.is_some());
+            Err("mount: permission denied".into())
+        },
+        "chosen",
+        "su -c",
+        "echo ok\n",
+        &cancellation,
+    )
+    .unwrap_err();
+    assert!(error.into_message().contains("mount: permission denied"));
 }
 
 #[test]

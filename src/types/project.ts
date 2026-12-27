@@ -3,7 +3,7 @@ import type { ProjectRecognitionSettings } from "./recognition";
 /**
  * One cell of the team-builder grid. Mirrors the Rust `ProjectSlot` struct.
  * For `type: "support"` slots, `servantId` is ignored on render — the
- * pinned support servant lives on `Project.supportServantId` to keep a
+ * configured support servant lives on `Project.supportServantId` to keep a
  * single source of truth shared with the runner.
  */
 export interface ProjectSlot {
@@ -40,11 +40,17 @@ export const DUPLICATE_OWNED_SERVANT = "duplicateOwnedServant";
 
 export type EmptyGrandMode = "normal" | "grand" | "auto";
 
+export interface CraftEssenceEndpoint {
+  slotId: string;
+  position: "first" | "third";
+}
+
 export type FormationChange =
   | { type: "setEmptyGrandMode"; slotId: string; mode: EmptyGrandMode }
   | { type: "reorder"; slotIds: string[] }
   | { type: "setServant"; slotId: string; servantId: number; servantVariantKey: string | null }
   | { type: "setCraftEssences"; slotId: string; craftEssenceIds: number[] }
+  | { type: "swapCraftEssences"; from: CraftEssenceEndpoint; to: CraftEssenceEndpoint }
   | { type: "setMlbRequired"; slotId: string; required: boolean }
   | { type: "setBondLimitTarget"; slotId: string; servantId: number; target: number | null };
 
@@ -160,10 +166,8 @@ export interface Project {
   name: string;
   advancedMode?: boolean;
   /**
-   * Servant id pinned for the support-select screen. Mirrors the Rust
-   * `Project::support_servant_id` field. `null`/`undefined` means the user
-   * hasn't picked a support yet, in which case the runner falls back to
-   * tapping the topmost row.
+   * Servant used by the ordinary support filters and team instructions.
+   * A temporary pinned support is held separately by the running application.
    */
   supportServantId?: number | null;
   supportServantVariantKey?: string | null;

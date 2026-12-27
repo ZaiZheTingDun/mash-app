@@ -1,0 +1,33 @@
+[
+  {
+    "file": "support/cn_skill_levels_6_10_6.png",
+    "rows": [
+      {"master": "基月", "servant": "哈贝特洛特", "np": "为你纺织的时光之轮", "preview": [293, 563], "tapY": [320, 390]},
+      {"master": "基月", "servant": "太公望", "np": "打神鞭", "preview": [593, 863], "tapY": [620, 690]},
+      {"preview": [893, 1063]}
+    ]
+  },
+  {
+    "file": "screenshots/support/cn_grand_bond.png",
+    "rows": [
+      {"master": "Data Lost", "servant": "宫本伊织", "np": "秘剑", "preview": [444, 714], "tapY": [471, 537]},
+      {"master": "极恶凶龙童童桑", "servant": "红阎魔", "np": "十王判决", "preview": [744, 1014], "tapY": [771, 837]}
+    ]
+  },
+  {
+    "file": "screenshots/support/cn_score_40_62.png",
+    "rows": [
+      {"servant": "摩根", "np": "业已无法抵达的理想乡", "preview": [275, 545], "tapY": [302, 370]},
+      {"master": "拉拉あ", "servant": "娄希", "np": "极星天球壳循环", "preview": [575, 845], "tapY": [602, 670]},
+      {"preview": [875, 1063]}
+    ]
+  },
+  {
+    "file": "screenshots/support/cn_score_62_1.png",
+    "rows": [
+      {"master": "拉拉あ", "servant": "娄希", "np": "极星天球壳循环", "preview": [374, 644], "tapY": [401, 469]},
+      {"master": "希留耶", "servant": "娄希", "np": "极星天球壳循环", "preview": [674, 944], "tapY": [701, 769]},
+      {"preview": [974, 1063]}
+    ]
+  }
+]

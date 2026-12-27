@@ -94,3 +94,47 @@ impl SidecarClient {
             .map_err(|error| format!("invalid verify_support_ce response: {error}"))?)
     }
 }
+
+impl SidecarClient {
+    pub(crate) fn capture_support_candidates(
+        &mut self,
+        image_path: Option<&Path>,
+    ) -> Result<Vec<SupportCaptureRow>, CvError> {
+        let mut req = request(
+            SidecarCommand::CaptureSupportCandidates,
+            serde_json::json!({}),
+        )?;
+        Self::add_image_path(&mut req, image_path);
+        let mut response = self.send_recv_with_timeout(&req, RECOVERABLE_OCR_COMMAND_TIMEOUT)?;
+        if response["error"].is_string() {
+            return Err("无法读取助战画面，请检查设备连接并重新截图".into());
+        }
+        if response["screen"] != "SupportSelect" {
+            return Err("未识别到助战选择页面，请在游戏中打开助战列表后重新截图".into());
+        }
+        let rows: Vec<SupportCaptureRow> = serde_json::from_value(response["rows"].take())
+            .map_err(|_| CvError::from("助战截图数据不完整，请重新截图"))?;
+        if rows.is_empty() {
+            return Err("未识别到助战，请调整游戏列表后重新截图".into());
+        }
+        Ok(rows)
+    }
+
+    pub(crate) fn compare_pinned_support_assets(
+        &mut self,
+        row: &SupportCaptureRow,
+        faces: &[PathBuf],
+        classes: &[PathBuf],
+    ) -> Result<SupportAssetScores, CvError> {
+        let req = request(
+            SidecarCommand::ComparePinnedSupportAssets,
+            serde_json::json!({
+                "avatarPng": row.avatar_png.as_deref().unwrap_or_default(),
+                "classPng": row.class_png.as_deref().unwrap_or_default(),
+                "faces": faces, "classes": classes,
+            }),
+        )?;
+        let response = self.send_recv(&req)?;
+        serde_json::from_value(response).map_err(|_| "无法核对助战头像和职阶".into())
+    }
+}

@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
+import { previewAutofillNoCapture, previewGrandAutofill, previewJpAutofill } from "../.storybook/tauri";
 import { ProjectBarPreview } from "./ProjectBarPreview";
 
 const meta = {
@@ -62,15 +63,58 @@ export const Manage: Story = {
 };
 
 export const Settings: Story = { name: "队伍设置", play: openProjectDialog("队伍设置") };
+const openAutofill: NonNullable<Story["play"]> = async context => {
+  await openProjectDialog("自动补全")!(context);
+  const body = within(context.canvasElement.ownerDocument.body);
+  const grid = within(await body.findByRole("table", { name: "补全预览" }));
+  await expect(grid.getAllByRole("row")).toHaveLength(7);
+  await expect(grid.getByRole("button", { name: "梅林优先" })).toHaveAttribute("aria-pressed", "false");
+};
 export const Autofill: Story = {
-  name: "自动补全",
-  play: async (context) => {
-    await openProjectDialog("自动补全")!(context);
+  name: "自动补全", args: { autofillSample: true }, beforeEach: previewGrandAutofill,
+  play: async context => {
+    await openAutofill(context);
     const body = within(context.canvasElement.ownerDocument.body);
-    const grid = within(await body.findByRole("table", { name: "补全预览" }));
+    const grid = within(body.getByRole("table", { name: "补全预览" }));
     await expect(grid.getAllByText("冠位")).toHaveLength(2);
     await expect(grid.getByText("普通")).toBeVisible();
     await expect(grid.getByText("抓包中的戴冠资料不完整")).toBeVisible();
+  },
+};
+export const AutofillPriority: Story = {
+  name: "自动补全 · 多人优先", args: Autofill.args,
+  play: async context => {
+    await openAutofill(context);
+    const body = within(context.canvasElement.ownerDocument.body);
+    for (const name of ["阿尔托莉雅·潘德拉贡优先", "梅林优先"]) {
+      await userEvent.click(await body.findByRole("button", { name, pressed: false }));
+      await body.findByRole("button", { name, pressed: true });
+    }
+    await expect(body.getByRole("button", { name: "排除阿拉什" })).toBeVisible();
+    await expect(body.getByText(/优先收益.*2 人/)).toBeVisible();
+  },
+};
+export const AutofillJp: Story = {
+  name: "自动补全 · 日服与剧情上限", args: Autofill.args, beforeEach: previewJpAutofill,
+  play: async context => {
+    await openProjectDialog("自动补全")!(context);
+    const body = within(context.canvasElement.ownerDocument.body);
+    await body.findByRole("button", { name: "更改 Cost" });
+    await expect(body.getByText("諸葛孔明〔エルメロイⅡ世〕")).toBeVisible();
+    await expect(body.getByText("上限待定")).toBeVisible();
+  },
+};
+export const AutofillNoCapture: Story = {
+  name: "自动补全 · 无抓包管理排除名单", args: Autofill.args, beforeEach: previewAutofillNoCapture,
+  play: async context => {
+    await openProjectDialog("自动补全")!(context);
+    const body = within(context.canvasElement.ownerDocument.body);
+    await body.findByRole("button", { name: "前往数据抓包" });
+    await expect(body.queryByRole("table", { name: "补全预览" })).not.toBeInTheDocument();
+    await userEvent.click(await body.findByRole("button", { name: "排除名单 2" }));
+    const list = within(await body.findByRole("dialog", { name: "排除名单" }));
+    await expect(list.getAllByRole("button", { name: /^从排除名单移除/ })).toHaveLength(2);
+    await expect(list.queryByRole("searchbox")).not.toBeInTheDocument();
   },
 };
 

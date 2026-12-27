@@ -5,6 +5,70 @@ use crate::runner::ApRecoveryItem::{Bronze, Copper, Gold, Rainbow, Silver};
 use serde_json::json;
 
 #[test]
+fn np_detection_follows_the_active_account_and_migrates_only_on_save() {
+    use crate::commands::settings::{
+        load_recognition_settings, save_recognition_settings,
+        NoblePhantasmDetectionMode::{Card, GaugeBeforeAttack},
+    };
+
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let mut project = new_project("主队".into(), false, GrandClass::Saber);
+    project.recognition_settings = Some(ProjectRecognitionSettings {
+        support_ce_threshold: Some(0.66),
+        ..Default::default()
+    });
+    for root in [first.path(), second.path()] {
+        write_projects_to_path(&root.join("projects.json"), std::slice::from_ref(&project))
+            .unwrap();
+    }
+    let check_start = |root: &Path, mode| {
+        let account = load_recognition_settings(root).unwrap();
+        for start in [
+            BattleStart::Desktop {
+                project_id: project.id.clone(),
+                overrides: Default::default(),
+                workflow: DesktopWorkflow::Battle,
+            },
+            BattleStart::Mcp {
+                project_id: project.id.clone(),
+            },
+        ] {
+            let (run, _) = prepare_battle_start(root, start, account).unwrap();
+            assert_eq!(run.noble_phantasm_detection_mode, mode);
+            assert_eq!(run.support_ce_threshold, 0.66);
+        }
+        account
+    };
+    check_start(first.path(), GaugeBeforeAttack);
+
+    let first_path = first.path().join("recognition_settings.json");
+    let second_path = second.path().join("recognition_settings.json");
+    let card = r#"{"noblePhantasmDetectionMode":"card"}"#;
+    let legacy = r#"{"noblePhantasmDetectionMode":"gauge","supportCeThreshold":0.73}"#;
+    std::fs::write(&first_path, card).unwrap();
+    std::fs::write(&second_path, legacy).unwrap();
+    check_start(first.path(), Card);
+    let mut account = check_start(second.path(), GaugeBeforeAttack);
+    assert_eq!(std::fs::read_to_string(&second_path).unwrap(), legacy);
+
+    account.verify_skill_activation = true;
+    save_recognition_settings(second.path(), &account).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&second_path).unwrap()).unwrap();
+    assert_eq!(saved["noblePhantasmDetectionMode"], "gaugeBeforeAttack");
+    assert_eq!(saved["supportCeThreshold"], 0.73);
+    assert_eq!(saved["verifySkillActivation"], true);
+    check_start(second.path(), GaugeBeforeAttack);
+
+    account.noble_phantasm_detection_mode = Card;
+    save_recognition_settings(second.path(), &account).unwrap();
+    check_start(second.path(), Card);
+    check_start(first.path(), Card);
+    assert_eq!(std::fs::read_to_string(first_path).unwrap(), card);
+}
+
+#[test]
 fn desktop_uses_pending_fields_then_matches_the_saved_run_while_mcp_uses_only_saved_settings() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -185,5 +249,107 @@ fn rank_and_interlude_use_their_own_workflows_without_inheriting_repeats() {
         assert_eq!(run.max_mission_runs, None);
         assert_eq!(run.ap_recovery_items, [Gold]);
         assert_eq!(run.ap_recovery_limits.gold, Some(1));
+    }
+}
+
+#[test]
+fn pinned_desktop_and_mcp_use_the_launched_project_without_rewriting_combat_members() {
+    use crate::commands::projects::write_battle_scenes_to_root;
+    use crate::pinned_support::{test_target, PinnedSupports};
+    use crate::runner::build_party_members;
+    let dir = tempfile::tempdir().unwrap();
+    let profile = uuid::Uuid::new_v4();
+    let pins = PinnedSupports::default();
+    let other = new_project("同名队伍".into(), false, GrandClass::Saber);
+    for (configured, grand) in [(None, false), (Some(316), false), (Some(2), true)] {
+        let mut project = new_project(other.name.clone(), grand, GrandClass::Saber);
+        project.support_servant_id = configured;
+        project.slots[0].servant_id = Some(150);
+        project.slots[1].servant_id = configured;
+        let member = &project.slots[2].id;
+        if grand {
+            project.grand_servants.push(
+                serde_json::from_value(json!({
+                    "slotIndex":2,"memberId":member,"servantId":configured,"isSupport":true,"role":"main"
+                }))
+                .unwrap(),
+            );
+        }
+        write_projects_to_path(
+            &dir.path().join("projects.json"),
+            &[other.clone(), project.clone()],
+        )
+        .unwrap();
+        if !grand && configured.is_some() {
+            let scenes = serde_json::from_value::<Vec<crate::BattleScene>>(json!([
+                {"id":"scene","turns":[{"id":"turn","preparationActions":[{
+                    "id":"a","type":"servant","servant":"3","skill":"1",
+                    "servantMemberId":member,"servantId":316,"servantIsSupport":true
+                }]}]}
+            ]))
+            .unwrap();
+            write_battle_scenes_to_root(dir.path(), &project.id, &scenes).unwrap();
+        }
+        let target = test_target();
+        pins.replace(profile, project.id.clone(), target.clone());
+        let make_plan = |start, server| {
+            let (config, snapshot) =
+                prepare_battle_start(dir.path(), start, Default::default()).unwrap();
+            battle_plan(
+                config,
+                snapshot,
+                server,
+                #[cfg(dev)]
+                uuid::Uuid::new_v4(),
+                |id, server| pins.get(profile, id, server),
+            )
+        };
+        let mcp = |project_id: &str| BattleStart::Mcp {
+            project_id: project_id.into(),
+        };
+        assert!(make_plan(mcp(&other.id), Server::Cn)
+            .pinned_support
+            .is_none());
+        assert!(make_plan(mcp(&project.id), Server::Jp)
+            .pinned_support
+            .is_none());
+        for start in [
+            BattleStart::Desktop {
+                project_id: project.id.clone(),
+                overrides: Default::default(),
+                workflow: DesktopWorkflow::Battle,
+            },
+            mcp(&project.id),
+        ] {
+            let plan = make_plan(start, Server::Cn);
+            assert!(Arc::ptr_eq(plan.pinned_support.as_ref().unwrap(), &target));
+            assert_eq!(plan.config.support_servant_id, configured);
+            let party = build_party_members(&plan.config);
+            let owned = party[0].as_ref().unwrap();
+            assert_eq!(owned.servant_id, Some(150));
+            assert!(!owned.is_support);
+            let support = party[2].as_ref().unwrap();
+            assert_eq!(support.member_id.as_ref(), Some(member));
+            assert_eq!(support.servant_id, configured);
+            assert!(support.is_support);
+            if grand {
+                let role = &plan.config.grand_servants[0];
+                assert_eq!(role.servant_id, configured);
+                assert!(role.is_support);
+                assert_eq!(role.member_id.as_ref(), Some(member));
+                assert_eq!(role.role.as_deref(), Some("main"));
+            } else if configured.is_some() {
+                let action = &plan.scenes[0].turns[0].preparation_actions[0];
+                assert!(matches!(
+                    action,
+                    crate::Action::Servant {
+                        servant_member_id: Some(id),
+                        servant_id: Some(316),
+                        servant_is_support: true,
+                        ..
+                    } if id == member
+                ));
+            }
+        }
     }
 }

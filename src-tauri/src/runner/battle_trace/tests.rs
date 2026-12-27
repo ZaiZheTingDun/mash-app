@@ -158,7 +158,11 @@ fn one_battle_links_support_load_retries_and_two_turns_to_the_observed_result() 
             .in_scope(|| telemetry::sidecar_span(&detect).in_scope(|| {}));
 
         trace.begin_retry();
-        step(&mut trace, &mut battle, BattleFlowEvent::BattleActionable);
+        step(
+            &mut trace,
+            &mut battle,
+            BattleFlowEvent::AttackReturnTapped { at },
+        );
         step(
             &mut trace,
             &mut battle,

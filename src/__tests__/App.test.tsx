@@ -203,8 +203,9 @@ describe("App active project restore", () => {
     await screen.findByLabelText("礼装：迦勒底之人");
     await user.click(await screen.findByRole("button", { name: "国服" }));
     await user.click(await screen.findByRole("menuitemradio", { name: "繁体字服" }));
-    await waitFor(() => expect(screen.queryByLabelText("礼装：迦勒底之人")).toBeNull());
-    await user.click(screen.getByLabelText("清除礼装"));
+    expect(await screen.findByLabelText("礼装：未识别 #2509")).toBeVisible();
+    const second = await screen.findByLabelText("礼装：万华镜");
+    await user.click(within(second).getByLabelText("清除礼装"));
     await waitFor(() => expect(saved.slots[1].craftEssenceId).toBeNull());
     expect(saved.slots[0].craftEssenceIds).toEqual([2509]);
     await user.click(screen.getByRole("button", { name: "繁体字服" }));
@@ -214,6 +215,40 @@ describe("App active project restore", () => {
     expect(await screen.findByLabelText("礼装：迦勒底之人")).toBeVisible();
     expect(screen.queryByLabelText("礼装：万华镜")).toBeNull();
     expect(invoke).not.toHaveBeenCalledWith("save_battle_scenes", expect.anything());
+  });
+
+  it("keeps the original support filters hidden until the returning team's pin is read", async () => {
+    const user = userEvent.setup();
+    const team = { ...projects[0], supportServantLevelMin: 90 };
+    const pin = {
+      masterName: "星星", servantName: "梅林", servantId: 150, variantKey: "150:1", avatarPng: "YXZhdGFy", warning: null,
+    };
+    let finish!: () => void;
+    const returning = new Promise<typeof pin>(resolve => { finish = () => resolve(pin); });
+    const read = vi.fn().mockResolvedValueOnce(pin).mockReturnValue(returning);
+    installAppMock(team.id, { projectList: [team, projects[1]] });
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    mockInvoke(async (command, args) => {
+      if (command === "get_server") return "CN";
+      if (command === "get_pinned_support" && args.projectId === team.id) return read();
+      return base(command, args);
+    });
+    renderWithTheme(<App theme="dark" themePreference="dark" onThemeChange={vi.fn()} />);
+    await screen.findByText("固定助战");
+    await user.click(screen.getByRole("button", { name: "第一套" }));
+    await user.click(await screen.findByRole("button", { name: /第二套/ }));
+    await screen.findByRole("button", { name: "助战筛选设置" });
+    await user.click(screen.getByRole("button", { name: "第二套" }));
+    await user.click(await screen.findByRole("button", { name: /第一套/ }));
+    expect(screen.getByText("正在读取助战…")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "编辑助战筛选设置" })).toBeNull();
+    await act(async () => finish());
+    const restored = await screen.findByText("固定助战");
+    expect(screen.queryByRole("button", { name: "编辑助战筛选设置" })).toBeNull();
+    await user.pointer({ keys: "[MouseRight]", target: restored });
+    await user.click(await screen.findByRole("menuitem", { name: "解除固定" }));
+    expect(await screen.findByLabelText("从者至少 90 级")).toBeVisible();
+    expect(invoke).not.toHaveBeenCalledWith("patch_project", expect.anything());
   });
 
   it("reports a failed formation save and shares only after a successful retry", async () => {

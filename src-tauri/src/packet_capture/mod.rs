@@ -46,6 +46,7 @@ const CERT_PATHS: [&str; 3] = [
 const INSTALL_SCRIPT: &str = include_str!("install_certificate.sh");
 const APEX_INSTALL_SCRIPT: &str = include_str!("install_certificate_apex.sh");
 type AdbCommand<'a> = dyn FnMut(&[&str]) -> Result<Vec<u8>, String> + 'a;
+type SetupCommand<'a> = dyn FnMut(&[&str], Option<&[u8]>) -> Result<Vec<u8>, String> + 'a;
 
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,7 +68,7 @@ pub(crate) fn install(
         server,
         package,
         selected,
-        &mut |args| run_adb(adb_path, args),
+        &mut |args, input| run_adb_with_input(adb_path, args, input),
         &mut |_, _| {},
         cancellation,
     )
@@ -87,7 +88,7 @@ pub(crate) fn setup(
         server,
         package,
         selected,
-        &mut |args| run_adb(adb_path, args),
+        &mut |args, input| run_adb_with_input(adb_path, args, input),
         log,
         cancellation,
     )
@@ -97,7 +98,7 @@ fn setup_controlled_using(
     server: Server,
     package: &str,
     selected: Option<&str>,
-    run: &mut AdbCommand<'_>,
+    run: &mut SetupCommand<'_>,
     log: &mut dyn FnMut(LogLevel, &str),
     cancellation: &OperationCancellation,
 ) -> Result<CaptureConfiguration, String> {
@@ -118,7 +119,7 @@ fn setup_controlled_using(
             server,
             package,
             Some(&installed.serial),
-            run,
+            &mut |args| run(args, None),
             cancellation,
         )
         .map_err(|error| error.with_context("证书已安装，环境配置未完成"))?;
@@ -148,10 +149,21 @@ fn setup_controlled_using(
 }
 
 fn run_adb(adb_path: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = platform::output_with_timeout(
-        crate::adb::adb_command(adb_path).args(args),
-        Duration::from_secs(20),
-    )
+    run_adb_with_input(adb_path, args, None)
+}
+
+fn run_adb_with_input(
+    adb_path: &Path,
+    args: &[&str],
+    input: Option<&[u8]>,
+) -> Result<Vec<u8>, String> {
+    let mut command = crate::adb::adb_command(adb_path);
+    command.args(args);
+    let timeout = Duration::from_secs(20);
+    let output = match input {
+        Some(bytes) => platform::output_with_stdin_timeout(&mut command, bytes, timeout),
+        None => platform::output_with_timeout(&mut command, timeout),
+    }
     .map_err(|error| format!("ADB 命令执行失败：{error}"))?;
     if !output.status.success() {
         return Err(format!(
@@ -255,6 +267,32 @@ fn root_shell(prefix: &str, script: &str) -> String {
     }
 }
 
+fn run_certificate_script(
+    run: &mut SetupCommand<'_>,
+    serial: &str,
+    root: &str,
+    script: &str,
+    cancellation: &OperationCancellation,
+) -> Result<Vec<u8>, SetupError> {
+    cancellation.check()?;
+    // LDPlayer's su rejects long arguments. Only pass the shell launcher in
+    // argv and send the script through stdin without a pseudo-terminal.
+    let result = run(
+        &["-s", serial, "shell", "-T", &root_shell(root, "sh -s")],
+        Some(script.as_bytes()),
+    );
+    match result {
+        // ADB rejects -T before starting a shell on devices without shell_v2.
+        // Never retry an error that could have come from the installer.
+        Err(error) if error == "error: device only supports allocating a pty" => {
+            cancellation.check()?;
+            run(&["-s", serial, "shell", &root_shell(root, script)], None)
+        }
+        other => other,
+    }
+    .map_err(SetupError::certificate_script)
+}
+
 /// Preserve file bytes even when an emulator's shell translates LF to CRLF.
 /// Callers bound the source read before encoding it. Keep command failures via
 /// pipefail instead of treating an unreadable file as empty successful output.
@@ -275,7 +313,7 @@ fn read_shell_bytes(
 #[cfg(test)]
 fn install_using(
     selected: Option<&str>,
-    run: &mut AdbCommand<'_>,
+    run: &mut SetupCommand<'_>,
 ) -> Result<CertificateInstallation, String> {
     install_with_log_using(
         Server::Cn,
@@ -292,7 +330,7 @@ fn install_with_log_using(
     server: Server,
     package: &str,
     selected: Option<&str>,
-    run: &mut AdbCommand<'_>,
+    run: &mut SetupCommand<'_>,
     log: &mut dyn FnMut(LogLevel, &str),
     cancellation: &OperationCancellation,
 ) -> Result<CertificateInstallation, SetupError> {
@@ -300,13 +338,13 @@ fn install_with_log_using(
         return Err("客户端包名与服务器不匹配".into());
     }
     cancellation.check()?;
-    let devices = run(&["devices", "-l"])?;
+    let devices = run(&["devices", "-l"], None)?;
     let serial = select_serial(&String::from_utf8_lossy(&devices), selected)?;
     cancellation.bind_device(&serial)?;
     let sdk: u32 = {
         let mut shell = |script: &str| {
             cancellation.check()?;
-            run(&["-s", &serial, "shell", script])
+            run(&["-s", &serial, "shell", script], None)
         };
         let package = shell("pm path com.reqable.android")?;
         if !String::from_utf8_lossy(&package).contains("package:") {
@@ -321,11 +359,11 @@ fn install_with_log_using(
     if sdk < 21 {
         return Err("当前证书安装需要 Android 5 或以上版本".into());
     }
-    let root = prepare_root_using(&serial, run, log, cancellation)?;
+    let root = prepare_root_using(&serial, &mut |args| run(args, None), log, cancellation)?;
     log(LogLevel::Info, "正在安装并验证系统证书…");
     let mut shell = |script: &str| {
         cancellation.check()?;
-        run(&["-s", &serial, "shell", script])
+        run(&["-s", &serial, "shell", script], None)
     };
     shell("am start -W -n com.reqable.android/.MainActivity")
         .map_err(|error| format!("无法打开 Reqable：{error}"))?;
@@ -344,7 +382,7 @@ fn install_with_log_using(
     .replace("__SOURCE_SHA256__", &cert.source_sha256)
     .replace("__SUBJECT_HASH__", &cert.subject_hash)
     .replace("__SESSION_ID__", &uuid::Uuid::new_v4().simple().to_string());
-    let result = shell(&root_shell(root, &script)).map_err(SetupError::certificate_script)?;
+    let result = run_certificate_script(run, &serial, root, &script, cancellation)?;
     let result = String::from_utf8_lossy(&result);
     let already_installed = match result.trim() {
         "MASH_CA_ALREADY_INSTALLED" => true,

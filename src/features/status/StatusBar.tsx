@@ -10,6 +10,7 @@ import {
   SunIcon,
   Cross1Icon,
   ClockIcon,
+  PauseIcon,
   ReaderIcon,
 } from "@radix-ui/react-icons";
 import { invoke } from "../../tauri";
@@ -25,6 +26,7 @@ import type {
   BattleRunStatus,
 } from "../../types/battleRunStatus";
 import { BattleRunStatusPanel } from "./BattleRunStatusPanel";
+import { usePinnedSupportPause } from "./usePinnedSupportPause";
 import { SupportAuthorDialog } from "./SupportAuthorDialog";
 import { ProfileMenu } from "../profiles/ProfileMenu";
 
@@ -92,6 +94,7 @@ export function StatusBar({
   const [serverError, setServerError] = useState("");
   const serverRevision = useRef(0);
   const { busy: runnerRunning } = useTaskStatus();
+  const supportPause = usePinnedSupportPause(server === "CN");
 
   useEffect(() => {
     const revision = serverRevision.current;
@@ -129,7 +132,7 @@ export function StatusBar({
   const runs = battleRunStatus && (battleRunStatus.maxRuns == null
     ? String(battleRunStatus.completedRuns)
     : `${battleRunStatus.completedRuns}/${battleRunStatus.maxRuns}`);
-  const runLabel = runs ? `运行状态（${runs} 次）` : "运行状态";
+  const runLabel = supportPause?.report ? "运行状态 · 已暂停" : runs ? `运行状态（${runs} 次）` : "运行状态";
   const themeLabel = themePreference === "system" ? "跟随系统" : theme === "dark" ? "深色" : "浅色";
   const themeAction = `切换主题模式，当前${themeLabel}`;
 
@@ -151,6 +154,7 @@ export function StatusBar({
       )}
       {battleRunStatusOpen && (
         <BattleRunStatusPanel
+          supportPause={supportPause}
           status={battleRunStatus}
           dailyStatistics={battleDailyStatistics}
           onStop={onStopBattle}
@@ -194,7 +198,7 @@ export function StatusBar({
             aria-pressed={battleRunStatusOpen}
             onClick={() => onBattleRunStatusOpenChange?.(!battleRunStatusOpen)}
           >
-            <ClockIcon width={14} height={14} />
+            {supportPause?.report ? <PauseIcon width={14} height={14} /> : <ClockIcon width={14} height={14} />}
             <Text size="1" className="status-run-label">{runLabel}</Text>
             {runs && <Text size="1" className="status-run-count">{runs}</Text>}
           </Button>

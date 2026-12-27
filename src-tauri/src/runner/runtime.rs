@@ -198,7 +198,14 @@ impl Runner {
     }
 
     pub(crate) fn tap_attack_button(&mut self) -> AutomationResult<bool> {
-        if !self.prepare_noble_phantasm_gauge_before_attack()? {
+        self.tap_attack_button_for_plan(None)
+    }
+
+    pub(super) fn tap_attack_button_for_plan(
+        &mut self,
+        retry: Option<&AttackRetryPlan>,
+    ) -> AutomationResult<bool> {
+        if !self.prepare_noble_phantasm_gauge_before_attack(retry)? {
             return Ok(false);
         }
         self.capture_before_attack_if_enabled()?;

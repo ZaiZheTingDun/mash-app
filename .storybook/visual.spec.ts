@@ -384,6 +384,101 @@ for (const view of [desktop, narrow, compact]) {
   });
 }
 
+async function centerOf(locator: Locator) {
+  const { x, y, width, height } = (await locator.boundingBox())!;
+  return { x: x + width / 2, y: y + height / 2 };
+}
+
+// Measure before either end moves. Keep the pointer down to check the preview.
+async function dragOver(page: Page, source: Locator, target: Locator) {
+  await source.hover();
+  const start = await centerOf(source);
+  const end = await centerOf(target);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 8 });
+  return { start, end };
+}
+
+for (const view of [desktop, narrow]) {
+  test(`formation swap nonadjacent servants ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--swaps", view);
+    const portraits = page.locator(".formation-portrait-select");
+    const middle = await centerOf(portraits.nth(1));
+    const { start } = await dragOver(page, portraits.first(), portraits.nth(2));
+    await expect.poll(async () => (await centerOf(portraits.nth(2))).x).toBeCloseTo(start.x, 0);
+    expect(await centerOf(portraits.nth(1))).toEqual(middle);
+    await page.mouse.up();
+    await expect(page.locator(".formation-servant-name")).toHaveText([
+      "斯卡哈·斯卡蒂", "诸葛孔明〔埃尔梅罗Ⅱ世〕", "阿尔托莉雅·潘德拉贡",
+    ]);
+    await expect(page.getByRole("combobox", { name: /位补全模式/ })).toHaveCount(3);
+    const cards = page.locator(".slot-drag-wrapper");
+    await expect(cards.first().getByLabel("冠位礼装 1：迦勒底午茶时光等 2 张")).toBeVisible();
+    await expect(cards.nth(2).getByLabel("羁绊礼装：星之王冠")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test(`formation swap support groups across the bond slot ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--swaps", view);
+    const groups = page.locator(".is-support .grand-ce-slot");
+    const bond = await centerOf(groups.nth(1));
+    const { start } = await dragOver(page, groups.first(), groups.last());
+    await expect.poll(async () => (await centerOf(groups.last())).y).toBeCloseTo(start.y, 0);
+    expect(await centerOf(groups.nth(1))).toEqual(bond);
+    await page.mouse.up();
+    await expect(groups.first()).toHaveAccessibleName("冠位礼装 1：蒙娜丽莎");
+    await expect(groups.first().getByAltText("满破")).toHaveCount(0);
+    await expect(groups.last()).toHaveAccessibleName("冠位礼装 3：迦勒底午茶时光等 2 张");
+    await expect(groups.last().getByAltText("满破")).toBeVisible();
+    await expect(groups.last().locator(".grand-ce-slot-stack b")).toHaveText("2");
+
+    // Dropping on the middle slot must not snap to the nearest eligible group.
+    await dragOver(page, groups.last(), groups.nth(1));
+    await page.mouse.up();
+    await expect(groups.first()).toHaveAccessibleName("冠位礼装 1：蒙娜丽莎");
+    await expect(groups.nth(1)).toHaveAccessibleName("冠位礼装 2：诸神遗留之爱");
+    await expect(groups.last().getByAltText("满破")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test(`formation swap owned essence into empty slot ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--swaps", view);
+    const members = page.locator(".formation-portrait-select");
+    const origin = await centerOf(members.first());
+    const destination = await centerOf(members.nth(1));
+    const source = page.getByLabel("冠位礼装：迦勒底午茶时光", { exact: true });
+    const { end } = await dragOver(page, source, page.getByLabel("选择礼装", { exact: true }));
+    await expect.poll(async () => Math.abs((await centerOf(source)).x - end.x)).toBeLessThan(5);
+    expect(await centerOf(members.first())).toEqual(origin);
+    expect(await centerOf(members.nth(1))).toEqual(destination);
+    await page.mouse.up();
+    const cards = page.locator(".slot-drag-wrapper");
+    await expect(cards.first().getByLabel("选择冠位礼装", { exact: true })).toBeVisible();
+    await expect(cards.first().getByLabel("普通礼装：迦勒底午餐时光")).toBeVisible();
+    await expect(cards.nth(1).getByLabel("礼装：迦勒底午茶时光")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+}
+
+test("formation swap cancellation preserves selection and context menu", async ({ page }) => {
+  await renderStory(page, "formation-cards--swaps", desktop);
+  const portraits = page.locator(".formation-portrait-select");
+  for (const action of ["cancel", "return", "outside"]) {
+    const { start } = await dragOver(page, portraits.first(), portraits.nth(2));
+    if (action === "cancel") await page.keyboard.press("Escape");
+    if (action === "return") await page.mouse.move(start.x, start.y);
+    if (action === "outside") await page.mouse.move(1, 1);
+    await page.mouse.up();
+    await expect(portraits.first()).toContainText("阿尔托莉雅·潘德拉贡");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+  await portraits.first().click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "立绘设置" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await portraits.first().click();
+  await expect(page.getByRole("dialog", { name: "选择从者" })).toBeVisible();
+});
+
 for (const view of [large, compact, narrow]) {
   test(`support summary ${view.width}`, async ({ page }) => {
     await renderStory(page, "formation-cards--support", view);
@@ -508,6 +603,98 @@ for (const view of [desktop, medium, compact, narrow]) {
   }
 }
 
+for (const view of [desktop, narrow]) {
+  test(`pinned-support selection, keyboard and card at ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--pinned-support-picker", view);
+    const dialog = page.getByRole("dialog");
+    const card = page.locator(".slot-card.is-support");
+    const opener = card.locator(".formation-portrait-select");
+    const first = dialog.getByRole("button", { name: /星空下的迦勒底御主/ });
+    await expect(first).toBeInViewport({ ratio: 0.99 });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(opener).toBeFocused();
+    await opener.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "固定助战" }).click();
+    const firstImage = await first.locator("img").getAttribute("src");
+    await first.focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(card).toHaveCSS("width", "144px");
+    await expect(card).toHaveCSS("height", "438px");
+    await expect(card.getByTitle("星空下的迦勒底御主")).toHaveCSS("text-overflow", "ellipsis");
+    const art = card.getByRole("img");
+    await expect(art).toHaveCSS("object-fit", "contain");
+    await expect.poll(() => art.evaluate((image: HTMLImageElement) => image.naturalHeight > image.naturalWidth)).toBe(true);
+    await expectTextFits(card.locator(".formation-servant-name"));
+    const viewOriginal = card.getByRole("button", { name: "查看原始截图", exact: true });
+    await viewOriginal.press("Enter");
+    const savedImage = dialog.getByAltText("固定时选中的助战行");
+    await expect(savedImage).toHaveAttribute("src", firstImage!);
+    await expect(savedImage).toBeInViewport({ ratio: 1 });
+    await savedImage.hover();
+    await expect(dialog.getByRole("button", { name: "关闭" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(viewOriginal).toBeFocused();
+    await card.getByTitle("玛修·基列莱特").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "重新选择助战" }).click();
+    const second = dialog.getByRole("button", { name: /未识别.*阿尔托莉雅/ });
+    const secondImage = await second.locator("img").getAttribute("src");
+    await second.click();
+    const unknown = card.locator(".servant-portrait").getByText("从者身份未确认");
+    await expect(unknown).toBeVisible();
+    await expect(art).toHaveCount(0);
+    await expectTextFits(unknown, false);
+    const center = await centerOf(card.locator(".servant-portrait"));
+    expect(await centerOf(unknown)).toEqual(center);
+    await expect(card).toHaveCSS("height", "438px");
+    await unknown.hover();
+    await expect(page.getByRole("tooltip")).toHaveText("无法确认是否与配置一致，请检查技能和出卡");
+    await viewOriginal.click();
+    await expect(savedImage).toHaveAttribute("src", secondImage!);
+    await expect(dialog.getByRole("button", { name: "关闭" })).toBeInViewport({ ratio: 1 });
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await expect(viewOriginal).toBeFocused();
+    await card.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "解除固定" }).click();
+    await expect(card.getByRole("button", { name: "助战筛选设置" })).toBeVisible();
+  });
+
+  test(`pinned-support identity hints stay inside the card at ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--pinned-support-mismatch", view);
+    const support = page.locator(".slot-card.is-support");
+    const top = await support.boundingBox();
+    await expect(support.getByRole("img")).toBeVisible();
+    await support.getByLabel("固定助战配置提醒").hover();
+    await expect(page.getByRole("tooltip")).toContainText("战斗仍按斯卡哈·斯卡蒂的指令执行");
+    await renderStory(page, "formation-cards--pinned-support-fallback", view);
+    expect(await support.boundingBox()).toEqual(top);
+    await support.getByRole("button", { name: "查看原始截图", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    await expect(support.getByText("从者身份未确认")).toBeFocused();
+    await expect(page.getByRole("tooltip")).toHaveText("无法确认是否与配置一致，请检查技能和出卡");
+  });
+
+  test(`pinned-support pause actions at ${view.width}`, async ({ page }) => {
+    await renderStory(page, "status-bar--pinned-support-paused", view);
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    const panel = page.locator(".battle-run-status-panel");
+    const retry = panel.getByRole("button", { name: "重新查找" });
+    const stop = panel.getByRole("button", { name: "停止战斗" });
+    await expect(panel.getByText(/刷新 99 次后仍未找到/)).toBeInViewport();
+    await expect(retry).toBeInViewport({ ratio: 1 });
+    await expect(stop).toBeInViewport({ ratio: 1 });
+    await expectTextFits(panel.getByRole("button"));
+    await retry.focus();
+    await page.keyboard.press("Tab");
+    await expect(stop).toBeFocused();
+    if (view === desktop) await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    await expect(retry).toBeHidden();
+    await expect(panel).toBeVisible();
+  });
+}
+
 test("Escape returns focus one level at a time through the support drawer", async ({ page }) => {
   await renderStory(page, "formation-cards--manage-support", compact);
   await expect(page.getByRole("textbox")).toBeFocused();
@@ -566,6 +753,135 @@ test("resizing a picker keeps its active grid result visible", async ({ page }) 
   await expect(selected).toBeInViewport({ ratio: 0.98 });
   await search.press("Enter");
   await expect(picker).toBeHidden();
+});
+
+for (const view of [desktop, compact, narrow]) {
+  test(`autofill priority, editing and exclusions at ${view.width}`, async ({ page }) => {
+    await renderStory(page, "project-bar--autofill-priority", view);
+    const table = page.getByRole("table", { name: "补全预览" });
+    const header = page.locator(".bond-header");
+    const roster = header.getByRole("button", { name: /排除名单/ });
+    const source = header.locator(".bond-field");
+    const [listBox, sourceBox] = await Promise.all([roster.boundingBox(), source.boundingBox()]);
+    expect(listBox!.x + listBox!.width).toBeLessThanOrEqual(sourceBox!.x);
+    expect(Math.abs(listBox!.y - sourceBox!.y)).toBeLessThanOrEqual(2);
+    async function expectAlignedActions() {
+      await expectTextFits(table.locator(".bond-member-actions button"), false);
+      await expectTextFits(table.locator(".bond-member-actions > button:first-child, .bond-rank-value"));
+      const positions = await table.locator(".bond-member-actions").evaluateAll(rows => rows.map(row => {
+        const action = row.querySelector(":scope > button:first-child")!.getBoundingClientRect();
+        const rank = row.querySelector(".bond-rank-value")!.getClientRects()[0];
+        const pencil = row.querySelector(":scope > button + button svg")!.getBoundingClientRect();
+        const offsetY = (pencil.top + pencil.bottom - rank.top - rank.bottom) / 2;
+        return { action: action.left, rank: rank.left, pencil: pencil.left, offsetY };
+      }));
+      expect(positions).toHaveLength(5);
+      for (const column of ["action", "rank", "pencil"] as const) {
+        const left = positions.map(row => row[column]);
+        expect(Math.max(...left) - Math.min(...left)).toBeLessThanOrEqual(1);
+      }
+      for (const row of positions) expect(Math.abs(row.offsetY)).toBeLessThanOrEqual(2);
+      if (view.width >= compact.width) expect(positions[0].rank - positions[0].action).toBeGreaterThan(40);
+    }
+    const apply = page.getByRole("button", { name: "应用补全" });
+    await expect(table.getByRole("columnheader")).toHaveText(["从者", "普通礼装", "报酬提升礼装", "牵绊加成"]);
+    await expect(table.locator(".bond-member .bond-art")).toHaveCount(6);
+    await expect(table.locator("tr[data-priority]")).toHaveCount(2);
+    await expect(table.getByRole("row").nth(1)).toContainText("迦勒底晚餐时光");
+    await expect(page.getByText("3.224 → 3.968")).toBeVisible();
+    expect(await page.locator(".bond-body").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expectAlignedActions();
+    await expect(apply).toBeInViewport({ ratio: 1 });
+    await page.getByRole("button", { name: /梅林的牵绊加成/ }).click();
+    await expect(page.getByText("阿拉什 · 梦火的引导")).toBeVisible();
+    await page.getByRole("button", { name: "关闭", exact: true }).click();
+
+    const edit = page.getByRole("button", { name: /修改梅林的牵绊等级/ });
+    await edit.click();
+    const editor = page.getByRole("dialog", { name: "修改牵绊等级" });
+    const rank = editor.getByRole("spinbutton", { name: "当前牵绊等级" });
+    await expect(rank).toBeFocused();
+    await editor.getByRole("button", { name: "增加一级" }).click();
+    await expect(rank).toHaveValue("11");
+    await editor.getByRole("button", { name: "保存并重算" }).click();
+    await expect(edit).toHaveText("牵绊 11/11");
+    await expect(edit).toHaveAttribute("data-accent-color", "amber");
+    await expect(table.getByRole("row").nth(2)).toContainText("已满");
+    await expectAlignedActions();
+    await edit.click();
+    await expect(editor.getByRole("button", { name: "恢复抓包值" })).toBeInViewport({ ratio: 1 });
+    await editor.getByRole("button", { name: "恢复抓包值" }).click();
+    await expect(edit).toHaveText("牵绊 10/11");
+    await expect(edit).toHaveAttribute("data-accent-color", "gray");
+
+    const exclude = page.getByRole("button", { name: "排除阿拉什" });
+    await exclude.click();
+    await expect(exclude).toBeHidden();
+    await expect(roster).toHaveAccessibleName("排除名单 2");
+    await page.getByRole("button", { name: "撤销" }).click();
+    await expect(exclude).toBeVisible();
+    await roster.click();
+    const list = page.getByRole("dialog", { name: "排除名单" });
+    const remove = list.getByRole("button", { name: "从排除名单移除奥伯龙" });
+    const done = list.getByRole("button", { name: "完成" });
+    await expect(remove).toBeVisible();
+    await expect(list.locator("input")).toHaveCount(0);
+    await expect(list.getByText(/搜索|没有匹配|可排除|阿拉什|诸葛孔明/)).toHaveCount(0);
+    await expect(list.getByRole("button", { name: /^排除/ })).toHaveCount(0);
+    await remove.click();
+    await expect(list.getByText("暂无已排除的从者")).toBeVisible();
+    await expect(done).toBeFocused();
+    await expect(done).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(roster).toBeFocused();
+    await expect(roster).toHaveAccessibleName("排除名单 0");
+    await expect(apply).toBeInViewport({ ratio: 1 });
+    await apply.click();
+    await expect(table).toBeHidden();
+  });
+}
+
+for (const view of [desktop, narrow]) {
+  test(`autofill exclusions without captures at ${view.width}`, async ({ page }) => {
+    await renderStory(page, "project-bar--autofill-no-capture", view);
+    const list = page.getByRole("dialog", { name: "排除名单" });
+    const remove = list.getByRole("button", { name: "从排除名单移除阿拉什" });
+    const remaining = list.getByRole("button", { name: "从排除名单移除奥伯龙" });
+    await expect(list.getByText(/Cost 3$/)).toBeVisible();
+    await expect(list.getByText(/Cost 16$/)).toBeVisible();
+    await expect(remove).toBeInViewport({ ratio: 1 });
+    await remove.click();
+    await expect(remove).toHaveCount(0);
+    await expect(remaining).toBeEnabled();
+    await expect(list.locator("button:focus")).toHaveAccessibleName(/^(从排除名单移除奥伯龙|完成)$/);
+    await list.getByRole("button", { name: "完成" }).click();
+    const roster = page.getByRole("button", { name: "排除名单 1" });
+    await expect(roster).toBeFocused();
+    await expect(page.getByRole("button", { name: "前往数据抓包" })).toBeEnabled();
+    await expect(page.getByRole("combobox", { name: "游戏数据" })).toHaveCount(0);
+    await roster.click();
+    await expect(remaining).toBeVisible();
+    await expect(remove).toHaveCount(0);
+  });
+}
+
+test("autofill JP long names and Mash at 150%", async ({ page }) => {
+  await renderStory(page, "project-bar--autofill-jp", narrow);
+  const cost = page.getByRole("button", { name: "更改 Cost" });
+  await cost.click();
+  await page.getByRole("button", { name: "更改并重新计算" }).click();
+  await expect(page.getByText("圣骑士 · 16 Cost")).toBeVisible();
+  const edit = page.getByRole("button", { name: /修改諸葛孔明/ });
+  await edit.click();
+  await page.getByRole("button", { name: "增加一级" }).click();
+  await page.getByRole("button", { name: "保存并重算" }).click();
+  await expect(edit).toHaveText("牵绊 15/15");
+  await expect(edit).toHaveAttribute("data-accent-color", "amber");
+  await expect(page.getByText("圣骑士 · 16 Cost")).toBeVisible();
+  await expect(page.getByRole("button", { name: "应用补全" })).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "排除マシュ・キリエライト" }).click();
+  await page.getByRole("button", { name: "排除名单 2" }).click();
+  await expect(page.getByRole("dialog", { name: "排除名单" }).getByText(/Cost 0$/)).toBeVisible();
 });
 
 test("large text keeps team settings and autofill actions reachable", async ({ page }) => {

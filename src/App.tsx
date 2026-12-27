@@ -746,13 +746,14 @@ function App({
                         servants={servants}
                         craftEssences={craftEssences}
                         slots={slots}
-                        key={activeProjectId}
+                        key={`${activeProjectId}/${server}`}
                         onFormationChange={handleFormationChange}
                         activeProject={activeProject}
                         needsProjectFieldRetry={needsProjectFieldRetry}
                         grandClassDefinitions={grandClassDefinitions}
                         onUpdateActiveProject={(patch) => activeProject ? handleUpdateProject(activeProject.id, patch) : Promise.resolve()}
                         bondLimitReleaseSupported={server === "CN"}
+                        pinSupportEnabled={server === "CN"}
                         onUpdateOwnedGrandSlot={handleUpdateOwnedGrandSlot}
                       />
                     </Box>

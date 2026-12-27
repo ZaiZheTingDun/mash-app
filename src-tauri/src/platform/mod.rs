@@ -28,7 +28,7 @@ pub(crate) use mumu::{
     resolve_mumu_display, supports_emulator_selection, validate_mumu_installation, InstanceQuery,
     MuMuLookupState,
 };
-pub(crate) use process::{external_command, output_with_timeout};
+pub(crate) use process::{external_command, output_with_stdin_timeout, output_with_timeout};
 pub(crate) use updater::application_updater;
 
 pub(crate) fn app_update_needs_closed_windows() -> bool {

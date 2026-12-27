@@ -36,6 +36,7 @@ fn empty() -> SolveInput {
             })
             .collect(),
         support: 2,
+        priority: Default::default(),
         borrowed: vec![],
         members: vec![],
         crowned: Default::default(),
@@ -92,10 +93,10 @@ fn oracle(input: &SolveInput) -> (Merit, TeamKey) {
                     reward: s.reward.as_ref().map(|c| &c.equipment),
                 })
                 .collect();
+            let scores = breakdown(&seats, input.support, &input.borrowed);
             let merit = Merit {
-                score: breakdown(&seats, input.support, &input.borrowed)
-                    .iter()
-                    .sum(),
+                priority: priority_total(input, &scores),
+                score: scores.iter().sum(),
                 cost: Reverse(cost),
                 count: seats.iter().filter(|s| s.member.is_some()).count(),
             };
@@ -169,6 +170,17 @@ fn oracle(input: &SolveInput) -> (Merit, TeamKey) {
     visit(0, input, &mut input.slots.clone(), &mut best);
     best.unwrap()
 }
+
+fn priority_total(input: &SolveInput, scores: &[u64]) -> u64 {
+    input
+        .priority
+        .iter()
+        .copied()
+        .filter(|&i| i != input.support && input.slots[i].member.is_some())
+        .map(|i| scores[i])
+        .sum()
+}
+
 fn slot_keys(slots: &[Slot]) -> TeamKey {
     let key = |ce: Option<&Copy>| {
         ce.map_or((u32::MAX, u32::MAX, false, u64::MAX), |c| {
@@ -221,10 +233,9 @@ fn check(input: &SolveInput) -> SolveResult {
         }
     }
     let (merit, key) = oracle(input);
-    assert_eq!(
-        merit.score,
-        result.changes.iter().map(|s| s.after).sum::<u64>()
-    );
+    let scores: Vec<_> = result.changes.iter().map(|s| s.after).collect();
+    assert_eq!(merit.priority, priority_total(input, &scores));
+    assert_eq!(merit.score, scores.iter().sum::<u64>());
     assert_eq!(merit.cost, Reverse(result.after_cost));
     assert_eq!(
         merit.count,
@@ -255,6 +266,172 @@ fn combined_search_matches_exhaustive_with_partial_teams_and_stable_ties() {
     assert_eq!(a.after_cost, b.after_cost);
     assert_eq!(a.changes[0].before, b.changes[0].before);
 }
+
+#[test]
+fn priority_can_trade_team_score_for_guidance_from_the_last_seat() {
+    let mut input = empty();
+    input.slots[0].member = Some(member(1, 0));
+    input.slots[1].member = Some(member(2, 0));
+    // The borrowed copy has the same identity as the first owned member.
+    input.slots[2].member = Some(member(1, 0));
+    for i in [3, 4] {
+        input.slots[i].member = Some(Member {
+            earning: BondState::Capped,
+            ..member(i as u32, 0)
+        });
+    }
+    input.members = vec![
+        member(5, 1),
+        Member {
+            earning: BondState::Capped,
+            guidance: true,
+            ..member(6, 1)
+        },
+    ];
+    input.priority.insert(0);
+    let guided = check(&input);
+    assert_eq!(guided.changes[5].member.as_ref().unwrap().id, 6);
+    assert_eq!(guided.changes[0].before, 1_240_000);
+    assert_eq!(guided.changes[0].after, 1_550_000);
+    assert_eq!(guided.changes[2].after, 0);
+    assert_eq!(
+        guided.changes.iter().map(|s| s.after).sum::<u64>(),
+        3_100_000
+    );
+
+    input.priority.clear();
+    let ordinary = check(&input);
+    assert_eq!(ordinary.changes[5].member.as_ref().unwrap().id, 5);
+    assert_eq!(ordinary.changes[0].after, 1_240_000);
+    assert_eq!(
+        ordinary.changes.iter().map(|s| s.after).sum::<u64>(),
+        3_520_000
+    );
+}
+
+#[test]
+fn priority_sum_beats_a_higher_individual_and_team_score_in_either_equipment_slot() {
+    let mut input = empty();
+    for (i, id) in [(0, 1), (1, 2), (3, 3)] {
+        input.slots[i].member = Some(member(id, 0));
+    }
+    input.cap = 1;
+    let mut first_and_back = gear(101, 1500, 1);
+    first_and_back.equipment.effects[0].target_any = vec![1, 0];
+    let mut both_front = gear(102, 1000, 1);
+    both_front.equipment.effects[0].target_any = vec![1, 2];
+    input.copies = vec![first_and_back, both_front];
+    for reward in [false, true] {
+        if reward {
+            input.cap = 0;
+            input.slots[0].reward_open = true;
+            for copy in &mut input.copies {
+                copy.equipment.reward_eligible = true;
+            }
+        }
+        input.priority = [0].into();
+        let single = check(&input);
+        assert_eq!(single.changes[0].after, 1_426_000);
+        assert_eq!(single.changes[1].after, 1_240_000);
+        assert_eq!(single.changes[3].after, 1_196_000);
+        for order in [[0, 1], [1, 0]] {
+            input.priority = order.into();
+            input.copies.reverse();
+            let both = check(&input);
+            assert_eq!(both.changes[0].after, 1_364_000);
+            assert_eq!(both.changes[1].after, 1_364_000);
+            assert_eq!(both.changes[3].after, 1_040_000);
+            assert_eq!(both.changes[0].reward.is_some(), reward);
+            assert_eq!(both.changes[0].equipment.is_some(), !reward);
+        }
+    }
+}
+
+#[test]
+fn equal_priority_earnings_favor_larger_team_benefits() {
+    let mut input = empty();
+    for (i, id) in [(0, 1), (1, 2), (3, 3)] {
+        input.slots[i].member = Some(member(id, 0));
+        if i != 0 {
+            input.slots[i].equipment = Some(gear(80 + id, 0, 0));
+        }
+    }
+    let mut personal = gear(101, 1000, 1);
+    personal.equipment.effects[0].self_only = true;
+    input.copies = vec![personal, gear(102, 500, 1)];
+    input.priority = [0, 1].into();
+    let wide = check(&input);
+    assert_eq!(wide.changes[0].equipment.as_ref().unwrap().instance, 102);
+    input.priority.remove(&1);
+    let narrow = check(&input);
+    assert_eq!(narrow.changes[0].equipment.as_ref().unwrap().instance, 101);
+    for plan in [wide, narrow] {
+        assert_eq!(plan.changes[0].after + plan.changes[1].after, 2_604_000);
+    }
+}
+
+#[test]
+fn non_earning_priorities_preserve_team_count_cost_and_stable_ties() {
+    let mut input = empty();
+    for (i, earning) in [(0, BondState::Capped), (1, BondState::Unknown)] {
+        input.slots[i].member = Some(Member {
+            earning,
+            ..member(i as u32 + 1, 0)
+        });
+    }
+    input.priority = [0, 1].into();
+    input.members = vec![member(3, 1), member(4, 1)];
+    for (id, cost) in [(7, 2), (6, 1), (5, 1)] {
+        input.members.push(Member {
+            earning: BondState::Capped,
+            ..member(id, cost)
+        });
+    }
+    input.copies.push(gear(101, 1000, 1));
+    for _ in 0..2 {
+        let plan = check(&input);
+        assert_eq!(plan.changes[0].after + plan.changes[1].after, 0);
+        assert_eq!(plan.after_cost, 4);
+        assert_eq!(plan.changes[3].after + plan.changes[4].after, 2_288_000);
+        assert_eq!(plan.changes[5].member.as_ref().unwrap().id, 5);
+        input.members.reverse();
+    }
+}
+
+#[test]
+fn prioritized_joint_search_matches_exhaustive_with_conditional_wearers_and_guides() {
+    let mut input = empty();
+    input.slots[0].member = Some(member(1, 0));
+    input.slots[0].reward_open = true;
+    input.slots[3].member = Some(member(2, 0));
+    input.slots[2].member = Some(member(3, 0));
+    input.members = vec![
+        member(3, 3),
+        member(4, 1),
+        Member {
+            earning: BondState::Capped,
+            guidance: true,
+            ..member(5, 2)
+        },
+    ];
+    let mut conditional = gear(101, 1000, 2);
+    conditional.equipment.effects[0].wearer_any = vec![0];
+    conditional.equipment.effects[0].target_any = vec![1];
+    let mut wide = gear(102, 500, 1);
+    wide.equipment.reward_eligible = true;
+    input.copies = vec![conditional, wide];
+    for priorities in [vec![], vec![0], vec![3], vec![0, 3]] {
+        input.priority = priorities.into_iter().collect();
+        for cap in [1, 3, 5, 7, 8] {
+            input.cap = cap;
+            check(&input);
+            input.members.reverse();
+            input.copies.reverse();
+            check(&input);
+        }
+    }
+}
+
 #[test]
 fn owned_grand_formations_match_exhaustive_search() {
     let mut input = empty();
@@ -447,13 +624,14 @@ fn benchmark_regional_inventory() {
                 let Some(cost) = f.cost else { continue };
                 let bond = inv.bonds.get(&s.id);
                 let rank = bond.and_then(|b| b.rank);
+                let cap = rules::bond_cap(s.collection_no == 1, rank, bond.and_then(|b| b.exceed));
                 input.members.push(Member {
                     id: s.collection_no,
                     variant: None,
                     cost,
                     class: s.class_name.clone(),
                     traits: f.traits,
-                    earning: rules::bond_state(false, rank, bond.and_then(|b| b.exceed)),
+                    earning: rules::bond_state(rank, cap),
                     guidance: rank.is_some_and(|r| r >= 15),
                 });
             } else if let Some(ce) = catalog.ces.get(&card.master_id) {
@@ -582,6 +760,42 @@ fn empty_modes_match_independent_enumeration() {
             }
         }
     }
+}
+
+#[test]
+fn auto_slot_keeps_the_lower_team_score_when_a_guide_benefits_the_priority_member() {
+    let mut input = empty();
+    input.slots.truncate(3);
+    input.slots[0].member = Some(member(1, 0));
+    input.slots[1].empty_mode = EmptyGrandMode::Auto;
+    input.cap = 3;
+    input.members = vec![
+        member(2, 3),
+        Member {
+            earning: BondState::Capped,
+            guidance: true,
+            ..member(3, 3)
+        },
+    ];
+    input.crowned.insert(2);
+    let mut reward = gear(10, 1000, 12);
+    reward.equipment.reward_eligible = true;
+    input.copies.push(reward);
+
+    // The crowned layout is searched first and earns more for the whole team.
+    let team = check(&input);
+    assert!(team.changes[1].added_grand);
+    assert_eq!(team.changes[1].reward.as_ref().unwrap().instance, 10);
+    assert_eq!(team.changes[0].after, 1_364_000);
+    input.priority.insert(0);
+    let guided = check(&input);
+    assert_eq!(guided.changes[1].member.as_ref().unwrap().id, 3);
+    assert!(!guided.changes[1].added_grand);
+    assert!(guided.changes[1].reward.is_none());
+    assert_eq!(guided.changes[0].after, 1_550_000);
+
+    input.slots[1].empty_mode = EmptyGrandMode::Grand;
+    assert!(check(&input).changes[1].added_grand);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Host child-process policy, shared by ADB callers.
 
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -14,13 +14,30 @@ pub(crate) fn external_command(path: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
+pub(crate) fn output_with_timeout(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+    capture_output(command, Stdio::null(), timeout)
+}
+
+pub(crate) fn output_with_stdin_timeout(
+    command: &mut Command,
+    input: &[u8],
+    timeout: Duration,
+) -> io::Result<Output> {
+    // A child that never reads stdin must not block the caller on a full pipe
+    // before the timeout starts. The file also provides EOF after the last byte.
+    let mut stdin = tempfile::tempfile()?;
+    stdin.write_all(input)?;
+    stdin.rewind()?;
+    capture_output(command, stdin.into(), timeout)
+}
+
 // Capture into temporary files instead of pipes: a daemon inheriting stdout
 // must not keep the caller waiting for EOF after the direct child exits.
-pub(crate) fn output_with_timeout(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+fn capture_output(command: &mut Command, stdin: Stdio, timeout: Duration) -> io::Result<Output> {
     let mut stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?)
         .spawn()?;
@@ -88,6 +105,41 @@ mod tests {
             command.arg("30");
             command
         }
+    }
+
+    #[test]
+    fn stdin_preserves_large_binary_input_through_eof() {
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = external_command("powershell.exe");
+            command.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[Console]::OpenStandardInput().CopyTo([Console]::OpenStandardOutput())",
+            ]);
+            command
+        };
+        #[cfg(not(windows))]
+        let mut command = external_command("cat");
+        let input: Vec<u8> = (0..=255).cycle().take(256 * 1024).collect();
+        let output =
+            output_with_stdin_timeout(&mut command, &input, Duration::from_secs(10)).unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, input);
+    }
+
+    #[test]
+    fn timeout_applies_even_when_the_child_ignores_stdin() {
+        let started = Instant::now();
+        let error = output_with_stdin_timeout(
+            &mut sleeping_command(),
+            &vec![0; 256 * 1024],
+            Duration::from_millis(100),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

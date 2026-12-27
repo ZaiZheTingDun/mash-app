@@ -1,11 +1,15 @@
 /* ── Slot Card ── */
 
 .slot-drag-wrapper {
-  cursor: grab;
   width: var(--slot-card-width);
 }
 
-.slot-drag-wrapper:active {
+.formation-portrait-select {
+  cursor: grab;
+  user-select: none;
+}
+
+.formation-portrait-select:active {
   cursor: grabbing;
 }
 

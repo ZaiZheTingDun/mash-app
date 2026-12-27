@@ -11,6 +11,7 @@ import type { AssetBundleImportResult, AssetBundleStatus, AssetDownloadProgress 
 import type { SelfCheckStatus } from "../../../types/selfCheck";
 import type { Project } from "../../../types/project";
 import type { ExportableConfigs } from "../../../types/dataManagement";
+import type { NoblePhantasmDetectionMode } from "../../../types/recognition";
 
 const selfCheckStatus: SelfCheckStatus = {
   appVersion: "0.5.4",
@@ -134,15 +135,20 @@ describe("SettingsPage", () => {
   });
 
   beforeEach(() => {
+    let noblePhantasmDetectionMode: NoblePhantasmDetectionMode = "gaugeBeforeAttack";
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === "get_device_connection") return generalConnection;
       if (cmd === "get_self_check_status") return selfCheckStatus;
       if (cmd === "get_runtime_status") return { installed: true };
       if (cmd === "get_asset_bundle_status") return { installed: true };
       if (cmd === "get_battle_start_panel") return "operationLog";
-      if (cmd === "get_recognition_settings") {
+      if (cmd === "get_recognition_settings" || cmd === "set_noble_phantasm_detection_mode") {
+        if (cmd === "set_noble_phantasm_detection_mode") {
+          const value = argValue(args);
+          if (value === "card" || value === "gaugeBeforeAttack") noblePhantasmDetectionMode = value;
+        }
         return {
-          noblePhantasmDetectionMode: "card",
+          noblePhantasmDetectionMode,
           supportCeThreshold: 0.7,
           supportCeFullGateThreshold: 0.6,
           supportMlbIconThreshold: 0.7,
@@ -165,22 +171,9 @@ describe("SettingsPage", () => {
           simulateStuckAttackSelection: false,
         };
       }
-      if (cmd === "set_noble_phantasm_detection_mode") {
-        return {
-          noblePhantasmDetectionMode:
-            argValue(args) === "gaugeBeforeAttack" ? "gaugeBeforeAttack" : "gauge",
-          supportCeThreshold: 0.7,
-          supportCeFullGateThreshold: 0.6,
-          supportMlbIconThreshold: 0.7,
-          supportBondIconThreshold: 0.7,
-          stopOnBondLevelUp: false,
-          stopOnBondMaxLevel: false,
-          verifySkillActivation: false,
-        };
-      }
       if (cmd === "set_support_ce_threshold") {
         return {
-          noblePhantasmDetectionMode: "card",
+          noblePhantasmDetectionMode,
           supportCeThreshold: 0.65,
           supportCeFullGateThreshold: 0.6,
           supportMlbIconThreshold: 0.7,
@@ -192,7 +185,7 @@ describe("SettingsPage", () => {
       }
       if (cmd === "set_support_ce_full_gate_threshold") {
         return {
-          noblePhantasmDetectionMode: "card",
+          noblePhantasmDetectionMode,
           supportCeThreshold: 0.7,
           supportCeFullGateThreshold: 0.55,
           supportMlbIconThreshold: 0.7,
@@ -204,7 +197,7 @@ describe("SettingsPage", () => {
       }
       if (cmd === "set_support_mlb_icon_threshold") {
         return {
-          noblePhantasmDetectionMode: "card",
+          noblePhantasmDetectionMode,
           supportCeThreshold: 0.7,
           supportCeFullGateThreshold: 0.6,
           supportMlbIconThreshold: 0.76,
@@ -216,7 +209,7 @@ describe("SettingsPage", () => {
       }
       if (cmd === "set_support_bond_icon_threshold") {
         return {
-          noblePhantasmDetectionMode: "card",
+          noblePhantasmDetectionMode,
           supportCeThreshold: 0.7,
           supportCeFullGateThreshold: 0.6,
           supportMlbIconThreshold: 0.7,
@@ -228,7 +221,7 @@ describe("SettingsPage", () => {
       }
       if (cmd === "set_stop_on_bond_level_up") {
         return {
-          noblePhantasmDetectionMode: "card",
+          noblePhantasmDetectionMode,
           supportCeThreshold: 0.7,
           supportCeFullGateThreshold: 0.6,
           supportMlbIconThreshold: 0.7,
@@ -240,7 +233,7 @@ describe("SettingsPage", () => {
       }
       if (cmd === "set_stop_on_bond_max_level") {
         return {
-          noblePhantasmDetectionMode: "card",
+          noblePhantasmDetectionMode,
           supportCeThreshold: 0.7,
           supportCeFullGateThreshold: 0.6,
           supportMlbIconThreshold: 0.7,
@@ -257,7 +250,7 @@ describe("SettingsPage", () => {
       }
       if (cmd === "set_verify_skill_activation") {
         return {
-          noblePhantasmDetectionMode: "card",
+          noblePhantasmDetectionMode,
           supportCeThreshold: 0.7,
           supportCeFullGateThreshold: 0.6,
           supportMlbIconThreshold: 0.7,
@@ -859,39 +852,49 @@ describe("SettingsPage", () => {
     expect(await screen.findByText("已保存")).toBeInTheDocument();
   });
 
-  it("keeps NP-card detection as the default and can opt into gauge detection", async () => {
+  it("shows the recommended NP gauge by default with an inline warning only", async () => {
     const user = userEvent.setup();
     renderWithTheme(<SettingsHarness initialSection="advanced" />);
 
     const modeSelect = await screen.findByRole("combobox", { name: "宝具识别" });
-    expect(modeSelect).toHaveTextContent("指令卡识别");
+    await waitFor(() => expect(modeSelect).toHaveTextContent("宝具条识别（推荐）"));
+    expect(screen.getByText(/当前模式宝具条可能被从者台词遮挡/)).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "关闭战斗中宝具语音字幕的设置示例" })).not.toBeInTheDocument();
+    expect(invoke).not.toHaveBeenCalledWith("set_noble_phantasm_detection_mode", expect.anything());
     expect(screen.getByText("控制 Mash 使用的宝具状态识别方式"))
       .toBeInTheDocument();
 
     await user.click(modeSelect);
     const options = await screen.findAllByRole("option");
     expect(options.map((option) => option.textContent?.trim())).toEqual([
+      "宝具条识别（推荐）",
       "指令卡识别",
-      "宝具条识别（选卡前）",
-      "宝具条识别（选卡时）",
     ]);
-
-    await user.click(screen.getByText("宝具条识别（选卡时）"));
-
-    await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith("set_noble_phantasm_detection_mode", {
-        value: "gauge",
-      });
-    });
   });
 
-  it("offers gauge detection before attack with a dialogue warning", async () => {
+  it("reloads a saved NP-card preference and shows the subtitle example only after switching back", async () => {
     const user = userEvent.setup();
-    renderWithTheme(<SettingsHarness initialSection="advanced" />);
+    const first = renderWithTheme(<SettingsHarness initialSection="advanced" />);
+    const modeSelect = () => screen.getByRole("combobox", { name: "宝具识别" });
+    await waitFor(() => expect(modeSelect()).toHaveTextContent("宝具条识别（推荐）"));
+    await user.click(modeSelect());
+    await user.click(await screen.findByRole("option", { name: "指令卡识别" }));
 
-    const modeSelect = await screen.findByRole("combobox", { name: "宝具识别" });
-    await user.click(modeSelect);
-    await user.click(await screen.findByText("宝具条识别（选卡前）"));
+    expect(invoke).toHaveBeenCalledWith("set_noble_phantasm_detection_mode", { value: "card" });
+    await waitFor(() => expect(modeSelect()).toHaveTextContent("指令卡识别"));
+    expect(screen.queryByText(/当前模式宝具条可能被从者台词遮挡/)).not.toBeInTheDocument();
+    first.unmount();
+
+    renderWithTheme(<SettingsHarness initialSection="advanced" />);
+    await waitFor(() => expect(modeSelect()).toHaveTextContent("指令卡识别"));
+    await user.click(modeSelect());
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("保存识别方式失败"));
+    await user.click(await screen.findByRole("option", { name: "宝具条识别（推荐）" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("保存识别方式失败");
+    expect(modeSelect()).toHaveTextContent("指令卡识别");
+    expect(screen.queryByRole("img", { name: "关闭战斗中宝具语音字幕的设置示例" })).not.toBeInTheDocument();
+    await user.click(modeSelect());
+    await user.click(await screen.findByRole("option", { name: "宝具条识别（推荐）" }));
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("set_noble_phantasm_detection_mode", {

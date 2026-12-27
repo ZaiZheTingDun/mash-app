@@ -62,6 +62,35 @@ describe("invokeDevMock manual ADB connections", () => {
 });
 
 describe("invokeDevMock project catalog", () => {
+  it("only swaps active CE positions and preserves hidden equipment after a rejected drop", async () => {
+    const { id: projectId, slots } = await invokeDevMock<Project>("create_project", { name: "冠位礼装交换" });
+    const slotId = slots[0].id;
+    const mutate = (change: unknown) => invokeDevMock<Project>("mutate_formation", { projectId, change });
+    const grand = (change: unknown) => invokeDevMock<Project>("update_owned_grand_slot", { projectId, slotId, servantId: 2, change });
+    const from = { slotId, position: "first" };
+    const swap = (to: typeof from) => mutate({ type: "swapCraftEssences", from, to });
+    try {
+      await mutate({ type: "setServant", slotId, servantId: 2, servantVariantKey: "2:1" });
+      await mutate({ type: "setCraftEssences", slotId, craftEssenceIds: [34] });
+      await grand({ type: "mode", enabled: true });
+      await grand({ type: "bondCraftEssence", craftEssenceId: 191 });
+      await grand({ type: "grandCraftEssence", craftEssenceId: 2509 });
+      await expect(swap({ slotId: slots[2].id, position: "first" })).rejects.toThrow("礼装位置");
+      await expect(swap({ slotId, position: "second" })).rejects.toThrow("礼装位置");
+      const swapped = await swap({ slotId, position: "third" });
+      expect(swapped.slots[0]).toMatchObject({
+        craftEssenceId: 2509, craftEssenceIds: [2509], craftEssenceMultiSelect: false,
+        ownedGrandBondCraftEssenceId: 191, ownedGrandCraftEssenceId: 34,
+      });
+      await grand({ type: "mode", enabled: false });
+      await expect(swap({ slotId, position: "third" })).rejects.toThrow("礼装位置");
+      const restored = await grand({ type: "mode", enabled: true });
+      expect(restored.slots).toEqual(swapped.slots);
+    } finally {
+      await invokeDevMock("delete_project", { id: projectId });
+    }
+  });
+
   it("saves equipment by slot through reorders and project patches", async () => {
     const project = await invokeDevMock<Project>("create_project", { name: "换位测试" });
     const projectId = project.id;

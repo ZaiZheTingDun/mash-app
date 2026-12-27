@@ -139,6 +139,8 @@ const COMMAND_CARD_COUNT: usize = 5;
 
 pub(crate) struct BattlePlan {
     pub(crate) config: RunConfig,
+    /// Selection only. Party resolution always consumes the original config.
+    pub(crate) pinned_support: Option<Arc<crate::pinned_support::PinnedSupport>>,
     pub(crate) scenes: Vec<BattleScene>,
     pub(crate) advanced_mode: bool,
     pub(crate) advanced_scenes: Vec<AdvancedBattleScene>,
@@ -191,7 +193,8 @@ pub struct Runner {
     // Pre-battle progress tracking
     team_changed: bool,
     search: SupportSearch,
-    /// Cached `(name, np_names, class_name)` for the pinned support
+    pinned_support: Option<Arc<crate::pinned_support::PinnedSupport>>,
+    /// Cached `(name, np_names, class_name)` for the ordinary configured support
     /// servant. Loaded lazily on the first `handle_support_select` poll so
     /// we don't do disk I/O at 500ms cadence (and cleared between runs
     /// because each run owns its own `Runner`).
@@ -241,6 +244,7 @@ impl Runner {
         } = session;
         let BattlePlan {
             config,
+            pinned_support,
             scenes,
             advanced_mode,
             advanced_scenes,
@@ -273,6 +277,7 @@ impl Runner {
             command_code_catalog: Default::default(),
             team_changed: false,
             search: SupportSearch::default(),
+            pinned_support,
             support_meta: None,
             support_ce_templates: None,
             support_grand_ce_templates: None,

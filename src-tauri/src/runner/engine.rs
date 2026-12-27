@@ -283,21 +283,17 @@ impl Runner {
                     last_detected_screen = screen;
                     self.handle_servant_select()?;
                 }
-                Screen::Battle => {
+                Screen::Battle | Screen::Attack => {
                     unknown_count = 0;
                     last_detected_screen = screen;
                     #[cfg(dev)]
                     self.battle_trace
                         .begin(self.run.completed_runs().saturating_add(1), "resumed");
-                    self.handle_battle()?;
-                }
-                Screen::Attack => {
-                    unknown_count = 0;
-                    last_detected_screen = screen;
-                    #[cfg(dev)]
-                    self.battle_trace
-                        .begin(self.run.completed_runs().saturating_add(1), "resumed");
-                    if self.battle.awaiting_attack_resolution() {
+                    if let Some(action) = self.attack_reentry_action(screen) {
+                        self.handle_attack_reentry(action)?;
+                    } else if screen == Screen::Battle {
+                        self.handle_battle()?;
+                    } else if self.battle.awaiting_attack_resolution() {
                         match attack_submission_wait_gate(
                             self.battle.attack_submission_started_at(),
                             Instant::now(),

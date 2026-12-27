@@ -256,6 +256,74 @@ fn normal_attack_replays_the_previous_np_before_matching_the_replacements_comman
 }
 
 #[test]
+fn retry_samples_only_nps_that_survived_the_initial_priority_walk() {
+    use selection_runtime::should_sample_np_gauge;
+
+    let scenes: Vec<BattleScene> = serde_json::from_value(json!([{
+        "id":"wave", "turns":[{"id":"turn", "attackPriority":[
+            {"id":"np","card":"servant_1_np"}
+        ]}]
+    }]))
+    .unwrap();
+    let config: RunConfig = serde_json::from_value(minimal_run_config_json()).unwrap();
+    let mode = config.noble_phantasm_detection_mode;
+    let decision = decision::AttackDecision::resolve(&config, &BattleState::new(), &scenes, None);
+    assert!(should_sample_np_gauge(mode, None, || decision.requires_np()));
+
+    for (percent, expected, retry_needs_np) in [
+        (90, ["C0", "C1", "C2"], false),
+        (100, ["NP0", "C0", "C1"], true),
+    ] {
+        let cards = (0..5)
+            .map(|slot| command_card(slot, Some(42), Some("a"), None))
+            .collect::<Vec<_>>();
+        let party_ids = [Some(42), None, None];
+        let nps = [
+            np_slot(0, percent >= 100),
+            np_slot(1, false),
+            np_slot(2, false),
+        ];
+        let mut replay = Replay::default();
+        NormalAttackHand {
+            cards: &cards,
+            nps: &nps,
+            party_ids: &party_ids,
+            party_supports: &[false; 3],
+            preferences: decision.preferences,
+        }
+        .play(&mut replay, Some(&scenes[0].turns[0].attack_priority))
+        .unwrap();
+        let plan = AttackRetryPlan {
+            picks: replay.submitted,
+            cards,
+            party_ids,
+        };
+        assert_eq!(pick_labels(&plan.picks), expected);
+        let sample = should_sample_np_gauge(mode, Some(&plan), || decision.requires_np());
+        assert_eq!(sample, retry_needs_np);
+        assert!(!should_sample_np_gauge(
+            NoblePhantasmDetectionMode::Card,
+            Some(&plan),
+            || decision.requires_np()
+        ));
+        let refreshed = plan
+            .retry_nps(|| {
+                assert!(sample, "a command-only retry must not read the gauge cache");
+                Ok(Some((0..3).map(|slot| np_slot(slot, false)).collect()))
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(!refreshed.is_empty(), retry_needs_np);
+        let picks = refresh_retry_picks_for_np_state(&plan.picks, &plan.cards, &refreshed, false);
+        if retry_needs_np {
+            assert_eq!(pick_labels(&picks), ["C2", "C0", "C1"]);
+        } else {
+            assert_eq!(pick_labels(&picks), expected);
+        }
+    }
+}
+
+#[test]
 fn normal_attack_without_priority_exhausts_actionable_cards_before_stunned_cards() {
     let mut cards = [
         command_card(0, Some(42), Some("b"), None),

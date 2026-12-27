@@ -23,7 +23,7 @@ const TIMEOUT_COMMAND = "set_unknown_screen_timeout_count";
 export function SettingsAdvancedPage({ active }: { active: boolean }) {
   const { connection, receive } = useDeviceConnection();
   const [codeMode, setCodeMode] = useState<RecognitionSettings["commandCodeMode"]>("strict");
-  const [mode, setMode] = useState<NoblePhantasmDetectionMode>("card");
+  const [mode, setMode] = useState<NoblePhantasmDetectionMode | null>(null);
   const [preAttackModeDialogOpen, setPreAttackModeDialogOpen] = useState(false);
   const [verifySkillActivation, setVerifySkillActivation] = useState(false);
   const [supportFullListOcrFallback, setSupportFullListOcrFallback] = useState(false);
@@ -307,10 +307,10 @@ export function SettingsAdvancedPage({ active }: { active: boolean }) {
         </SettingsRow>
         <SettingsRow label="宝具识别" description="控制 Mash 使用的宝具状态识别方式"
           help={mode === "gaugeBeforeAttack" && <Text size="1" color="orange">当前模式宝具条可能被从者台词遮挡，请在设置中关闭台词</Text>}>
-          <MashSelect label="宝具识别" value={mode} onValueChange={(value) => void saveMode(value as NoblePhantasmDetectionMode)} disabled={saving}>
+          <MashSelect label="宝具识别" placeholder="选择识别方式" value={mode ?? ""}
+            onValueChange={(value) => void saveMode(value as NoblePhantasmDetectionMode)} disabled={saving}>
+            <MashSelect.Item value="gaugeBeforeAttack">宝具条识别（推荐）</MashSelect.Item>
             <MashSelect.Item value="card">指令卡识别</MashSelect.Item>
-            <MashSelect.Item value="gaugeBeforeAttack">宝具条识别（选卡前）</MashSelect.Item>
-            <MashSelect.Item value="gauge">宝具条识别（选卡时）</MashSelect.Item>
           </MashSelect>
         </SettingsRow>
         <SettingsRow label="技能使用确认" description={VERIFY_SKILL_ACTIVATION_DESCRIPTION}>
