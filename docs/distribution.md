@@ -19,6 +19,10 @@ CV 识别代码随 App 内置；只有 Python 解释器、原生依赖和 OCR �
 3. 两个平台分别校验内置 CV code 与清单指定的 runtime。任一平台校验或构建失败，后续发布 job 不会执行，更新通道保持不变。
 4. 发布成功后合并 `codex/app-release-<version>` 版本同步 PR；发生冲突时手动同步发布提交。发布已完成的产物不会因同步失败而撤回。
 
+要为正式版的某条更新署名，在 `CHANGELOG.md` 对应条目末尾用隐藏注释标出本仓库的 PR 编号，例如 `- 国服刷本时支持自动喂梦火。 <!-- pr:273 -->`。同一条涉及多个 PR 时用逗号分隔，如 `<!-- pr:273,279 -->`。子项无需重复标注。
+
+创建 GitHub Release 草稿时，脚本查询已合并 PR 的作者，在该条末尾追加 ` - @用户名`，同一条内去重，跳过 ZaiZheTingDun 和机器人。未标注或查询失败的条目保留原文，发布照常继续。应用内的当前和历史更新说明均不显示标记或署名。重试发布时保留已有草稿的正文。
+
 流水线每次从固定源码构建一个内部 code 验证 ZIP，版本名跟随目标 App；它只用于两个平台的兼容性验证和候选留存，不上传 R2，不创建独立 GitHub Release。Windows x64 和 macOS Apple Silicon 使用同一份 code 候选与各自固定的 runtime，运行源码测试、冻结 runtime 协议/OCR 检查、Rust 安装测试和 App 构建。
 
 构建时将 code 打入 App。只有两个平台都通过后，才验证 updater 签名、条件上传 App 产物、通过 R2 API 回读校验 SHA-256、创建 App tag/GitHub Release，最后更新 `stable`、`windows-stable` 以及直接下载入口。两个通道包含本批次的平台条目。macOS Intel 暂不参与该发布矩阵。

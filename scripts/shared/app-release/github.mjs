@@ -3,7 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { digest } from "../release-artifacts.mjs";
 import { runCommand, gitCommand, resolveTagCommit, hashBytes, releaseTag } from "./common.mjs";
-import { releaseNotes } from "../release-notes.mjs";
+import { formatPullRequestCredits, releaseNotes } from "../release-notes.mjs";
+
+const maintainerId = 27152144; // @ZaiZheTingDun
 
 export function publishTags(receipt) {
   const tags = [{ name: releaseTag(receipt.plan), commit: receipt.releaseSha }];
@@ -54,6 +56,28 @@ function findGithubRelease(tag, gh) {
   }
 }
 
+function githubReleaseNotes(notes, gh) {
+  const authors = new Map();
+  return formatPullRequestCredits(notes, (number) => {
+    if (authors.has(number)) return authors.get(number);
+    let login;
+    try {
+      const response = gh(
+        ["api", `repos/{owner}/{repo}/pulls/${number}`, "--jq", "{merged, user}"],
+        { timeout: 10_000 },
+      );
+      const { merged, user } = JSON.parse(response);
+      if (merged && user?.type === "User" && user.id !== maintainerId) {
+        login = user.login;
+      }
+    } catch (error) {
+      console.warn(`Could not look up the author of PR #${number}: ${error.message}`);
+    }
+    authors.set(number, login);
+    return login;
+  });
+}
+
 function ensureGithubRelease(release, workDirectory, gh) {
   const existing = findGithubRelease(release.tag, gh);
   if (existing) {
@@ -63,7 +87,7 @@ function ensureGithubRelease(release, workDirectory, gh) {
     throw new Error("Missing release notes");
   }
   const notesFile = path.join(workDirectory, "notes.md");
-  fs.writeFileSync(notesFile, release.notes);
+  fs.writeFileSync(notesFile, release.beta ? release.notes : githubReleaseNotes(release.notes, gh));
   gh([
     "release",
     "create",
@@ -97,7 +121,7 @@ function verifyGithubAsset(release, existing, file, workDirectory, gh) {
   }
 }
 
-export function publishGithub(receipt, directory, gh = (args) => runCommand("gh", args)) {
+export function publishGithub(receipt, directory, gh = runCommand.bind(null, "gh")) {
   const releases = githubReleases(receipt, directory);
   const workDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "mash-github-release-"));
   try {

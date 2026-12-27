@@ -23,6 +23,7 @@ import {
   validatePlan,
 } from "../shared/app-release.mjs";
 import { digest, platforms } from "../shared/release-artifacts.mjs";
+import { updaterReleaseNotes } from "../shared/updater-manifest.mjs";
 import { pruneBetaR2Releases } from "../shared/app-release/post-publish/retention.ts";
 
 
@@ -886,12 +887,7 @@ test("a racing publisher fails conditional promotion without overwriting its cha
   assert.equal(installers.objects.get(latest).bytes.toString(), "racing installer");
 });
 
-test("GitHub draft verification reuses matching assets and never clobbers conflicts", (t) => {
-  const release = createReleaseFixture(t);
-  release.write("sidecar/cv-code/mash_cv/cv.py", "# joint release\n");
-  release.commit();
-  const prepared = release.prepare(release.plan());
-  const receipt = assemble(prepared, release.build(prepared), release.candidate, () => {});
+function fakeGithub() {
   const releases = new Map();
   const calls = [];
   const gh = (args) => {
@@ -907,9 +903,11 @@ test("GitHub draft verification reuses matching assets and never clobbers confli
           isDraft: release.isDraft,
           assets: [...release.assets.keys()].map((name) => ({ name })),
         });
-      case "create":
-        releases.set(tag, { isDraft: true, assets: new Map() });
+      case "create": {
+        const notes = fs.readFileSync(args[args.indexOf("--notes-file") + 1], "utf8");
+        releases.set(tag, { isDraft: true, assets: new Map(), notes });
         break;
+      }
       case "upload": {
         const name = path.basename(args[3]).replaceAll(" ", ".");
         assert.ok(!release.assets.has(name), `GitHub already has ${name}`);
@@ -931,6 +929,88 @@ test("GitHub draft verification reuses matching assets and never clobbers confli
     }
     return "";
   };
+  return { releases, calls, gh };
+}
+
+test("only new stable GitHub releases credit PR authors on the matching changelog items", (t) => {
+  const release = createReleaseFixture(t);
+  release.write("CHANGELOG.md", `## 未发布
+
+### 新增
+
+- Feature <!-- pr:273 -->
+  - Detail
+- Shared <!-- pr:273,279,280 -->
+- Maintainer <!-- pr:281 -->
+- Bot <!-- pr:282 -->
+- Missing <!-- pr:283 -->
+- Unmerged <!-- pr:284 -->
+- Unmarked
+
+## v1.0.0 - 2026-10-15
+
+- Previous release <!-- pr:100 -->
+`);
+  release.commit();
+  const receipt = release.assembled();
+  const github = fakeGithub();
+  const alice = { login: "alice", type: "User", id: 123 };
+  const authors = {
+    273: alice,
+    279: { login: "bob", type: "User", id: 456 },
+    280: alice,
+    281: { login: "ZaiZheTingDun", type: "User", id: 27152144 },
+    282: { login: "automation", type: "Bot", id: 789 },
+    284: alice,
+  };
+  const queries = [];
+  const gh = (args) => {
+    if (args[0] !== "api") return github.gh(args);
+    queries.push(args[1]);
+    const number = args[1].split("/").at(-1);
+    const user = authors[number];
+    if (!user) throw new Error("HTTP 503");
+    return JSON.stringify({ merged: number !== "284", user });
+  };
+  const warn = t.mock.method(console, "warn", () => {});
+  publishGithub(receipt, release.candidate, gh);
+  assert.match(warn.mock.calls[0].arguments[0], /#283.*HTTP 503/);
+  const published = github.releases.get("v1.1.0");
+  assert.equal(published.isDraft, false);
+  assert.equal(published.notes, `### 新增
+
+- Feature - @alice
+  - Detail
+- Shared - @alice、@bob
+- Maintainer
+- Bot
+- Missing
+- Unmerged
+- Unmarked`);
+  assert.deepEqual(updaterReleaseNotes("1.1.0"), {
+    notes: "### 新增\n\n- Feature\n  - Detail\n- Shared\n- Maintainer\n- Bot\n- Missing\n- Unmerged\n- Unmarked",
+    releaseHistory: { "1.0.0": "- Previous release" },
+  });
+  assert.deepEqual(
+    queries.sort(),
+    [273, 279, 280, 281, 282, 283, 284].map((number) => `repos/{owner}/{repo}/pulls/${number}`),
+  );
+  queries.length = 0;
+  publishGithub(receipt, release.candidate, gh);
+  release.git("checkout", "--detach", receipt.plan.sourceSha);
+  const beta = release.assembled(release.plan({ betaBuildNumber: "7" }));
+  publishGithub(beta, release.candidate, gh);
+  assert.equal(github.releases.get("beta/v1.0.0-beta.7").notes, `Built from main commit \`${beta.plan.sourceSha}\`.`);
+  assert.deepEqual(queries, []);
+});
+
+test("GitHub draft verification reuses matching assets and never clobbers conflicts", (t) => {
+  const release = createReleaseFixture(t);
+  release.write("sidecar/cv-code/mash_cv/cv.py", "# joint release\n");
+  release.commit();
+  const prepared = release.prepare(release.plan());
+  const receipt = assemble(prepared, release.build(prepared), release.candidate, () => {});
+  const { releases, calls, gh } = fakeGithub();
   publishGithub(receipt, release.candidate, gh);
   assert.equal(releases.size, 1);
   assert.ok(

@@ -1,5 +1,19 @@
 import fs from "node:fs";
 
+// Keep PR references in the Markdown source only. The updater has no author lookup.
+export function formatPullRequestCredits(notes, authorForPullRequest) {
+  return notes.replace(/[ \t]*<!--[ \t]*pr:([^<>\r\n]*)-->[ \t]*$/gim, (_, references) => {
+    if (!authorForPullRequest) return "";
+    const authors = new Set();
+    for (const number of references.trim().split(/\s*,\s*/)) {
+      if (!/^[1-9]\d*$/.test(number)) continue;
+      const login = authorForPullRequest(number);
+      if (login) authors.add(`@${login}`);
+    }
+    return authors.size ? ` - ${[...authors].join("、")}` : "";
+  });
+}
+
 export function changelogSections(changelog) {
   return changelog.split(/^## /m).slice(1).map((section) => {
     const [heading, ...lines] = section.split(/\r?\n/);
