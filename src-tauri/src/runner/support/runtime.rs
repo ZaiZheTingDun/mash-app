@@ -173,7 +173,6 @@ impl Runner {
         // rows before we tap.
         let grand_page = SupportGrandPageProbe::from_diagnostics(&result.diagnostics);
         let ce_filter_enabled = self.config.support_ce_filter_enabled();
-        let mut waiting_for_skill_panel = false;
         let mut ce_filter_reasons: Vec<String> = Vec::new();
         let mut ce_filter_debug_summaries: Vec<String> = Vec::new();
         // Distinct mismatch reasons across the visible candidates, in
@@ -181,8 +180,7 @@ impl Runner {
         // means the same gap (e.g. "持有技能 2 ≥ 10（实际 8）"); dedup
         // keeps the log readable.
         let mut level_filter_reasons: Vec<String> = Vec::new();
-        let mut skill_wait_diagnostic: Option<String> = None;
-        let mut chosen_index: Option<usize> = None;
+        let mut level_observations: Vec<SupportLevelCandidateObservation> = Vec::new();
         let mut had_eligible_candidate = false;
         for (index, row) in result.supports.iter().enumerate() {
             if !grand_page.allows_candidate(self.config.support_grand_mode, row) {
@@ -208,38 +206,84 @@ impl Runner {
                 row,
                 &mut self.search.levels,
             ) {
-                SupportLevelFilter::Pass => {
-                    chosen_index = Some(index);
-                    break;
-                }
-                SupportLevelFilter::WaitingForPanel => {
-                    let diagnostic = support_level_wait_diagnostic(
-                        row,
-                        previous_candidate_key.as_deref(),
-                        &current_candidate_key,
-                    );
-                    if self.search.levels.panel_toggle_taps
-                        < SUPPORT_SKILL_PANEL_MAX_TOGGLE_TAPS
-                    {
-                        waiting_for_skill_panel = true;
-                        skill_wait_diagnostic = Some(diagnostic);
-                        break;
+                filter => {
+                    let diagnostic = if filter == SupportLevelFilter::WaitingForPanel {
+                        support_level_wait_diagnostic(
+                            row,
+                            previous_candidate_key.as_deref(),
+                            &current_candidate_key,
+                        )
+                    } else {
+                        String::new()
+                    };
+                    let toggle_taps = self.search.levels.current_toggle_taps();
+                    if let SupportLevelFilter::Fail(reason) = &filter {
+                        if !level_filter_reasons.contains(reason) {
+                            level_filter_reasons.push(reason.clone());
+                        }
                     }
-                    self.emit(
-                        "SupportSelect",
-                        &format!(
-                            "切换面板已达上限，跳过当前助战，继续检查同屏候选…；识别 {diagnostic}"
-                        ),
-                    );
-                    self.search.levels = SupportLevelPanelProgress::default();
-                }
-                SupportLevelFilter::Fail(reason) => {
-                    if !level_filter_reasons.contains(&reason) {
-                        level_filter_reasons.push(reason);
-                    }
+                    level_observations.push(SupportLevelCandidateObservation {
+                        index,
+                        key: current_candidate_key,
+                        filter,
+                        toggle_taps,
+                        diagnostic,
+                    });
                 }
             }
         }
+
+        for observation in &level_observations {
+            if observation.filter == SupportLevelFilter::WaitingForPanel
+                && observation.toggle_taps >= SUPPORT_SKILL_PANEL_MAX_TOGGLE_TAPS
+            {
+                self.emit(
+                    "SupportSelect",
+                    &format!(
+                        "切换面板已达上限，跳过当前助战，继续检查同屏候选…；识别 {}",
+                        observation.diagnostic
+                    ),
+                );
+                self.search.levels.activate_candidate(&observation.key);
+                self.search.levels.deactivate_current_candidate();
+            }
+        }
+
+        let action = support_level_scan_action(&level_observations);
+        let chosen_index = match &action {
+            SupportLevelScanAction::Select(index) => Some(*index),
+            SupportLevelScanAction::Toggle(observation) => {
+                self.search.levels.activate_candidate(&observation.key);
+                None
+            }
+            SupportLevelScanAction::Continue => None,
+        };
+
+        if let SupportLevelScanAction::Toggle(observation) = action {
+            let panel_toggle_taps = self.search.levels.increment_current_toggle_taps();
+            self.emit(
+                "SupportSelect",
+                &format!(
+                    "找到从者，主动点击技能显示切换 ({}/{}){}",
+                    panel_toggle_taps,
+                    SUPPORT_SKILL_PANEL_MAX_TOGGLE_TAPS,
+                    if observation.diagnostic.is_empty() {
+                        String::new()
+                    } else {
+                        format!("；识别 {}", observation.diagnostic)
+                    },
+                ),
+            );
+            if !self.tap_at("SupportSelect", SUPPORT_SKILL_PANEL_TOGGLE_BUTTON) {
+                return Ok(());
+            }
+            support_phase!(
+                "support.skill_panel_wait",
+                thread::sleep(SUPPORT_SKILL_PANEL_TOGGLE_SETTLE)
+            );
+            return Ok(());
+        }
+
         let chosen = chosen_index.and_then(|index| result.supports.get(index));
 
         if let Some(row) = chosen {
@@ -271,37 +315,6 @@ impl Runner {
             for summary in ce_filter_debug_summaries {
                 self.emit_debug("SupportSelect", &summary);
             }
-        }
-        if waiting_for_skill_panel {
-            // The candidate's name + NP match but we still need the
-            // *other* skill panel to confirm its level requirements.
-            // We can't rely on the game auto-flipping panels (the user
-            // may have the toggle locked on 固定持有 or 固定追加), so
-            // actively tap "技能显示切换" until both panels have been
-            // observed. The per-row cap is enforced inside the scan loop
-            // so an exhausted top candidate can fall through to another
-            // visible candidate before we scroll/refresh.
-            self.search.levels.panel_toggle_taps += 1;
-            self.emit(
-                "SupportSelect",
-                &format!(
-                    "找到从者，主动点击技能显示切换 ({}/{}){}",
-                    self.search.levels.panel_toggle_taps,
-                    SUPPORT_SKILL_PANEL_MAX_TOGGLE_TAPS,
-                    skill_wait_diagnostic
-                        .as_deref()
-                        .map(|diag| format!("；识别 {diag}"))
-                        .unwrap_or_default(),
-                ),
-            );
-            if !self.tap_at("SupportSelect", SUPPORT_SKILL_PANEL_TOGGLE_BUTTON) {
-                return Ok(());
-            }
-            support_phase!(
-                "support.skill_panel_wait",
-                thread::sleep(SUPPORT_SKILL_PANEL_TOGGLE_SETTLE)
-            );
-            return Ok(());
         }
         if !level_filter_reasons.is_empty() {
             self.emit(

@@ -231,45 +231,211 @@ fn support_score_filter_handles_ordinary_and_grand_thresholds() {
 }
 
 #[test]
-fn support_level_progress_resets_panel_toggle_taps_on_new_candidate() {
-    // The runner increments `panel_toggle_taps` outside the matcher,
-    // but the matcher owns the lifecycle: whenever it sees a new
-    // `candidate_key` it must also reset the tap counter so the
-    // budget only applies to the current row. Across calls that
-    // keep the same key the counter must be left untouched.
+fn support_level_progress_keeps_separate_state_when_rows_alternate() {
+    // OCR can return two same-named rows at different y positions after a
+    // panel toggle. Each physical row must retain its own panel evidence and
+    // toggle budget; otherwise the runner can keep resetting the budget and
+    // clicking forever without ever selecting or skipping a row.
     let mut payload = minimal_run_config_json();
     payload["supportSkillLevelMins"] = serde_json::json!([10, null, null]);
     payload["supportAppendSkillLevelMins"] = serde_json::json!([null, 10, null, null, null]);
     let cfg: RunConfig = serde_json::from_value(payload).unwrap();
     let mut progress = SupportLevelPanelProgress::default();
 
-    // First call: row A on the owned panel — owned passes, still
-    // need append → WaitingForPanel; tap counter untouched.
-    support_row_matches_level_requirements_with_progress(
-        Server::Cn,
-        &cfg,
-        &support_row(Some("owned"), vec![Some(10), None, None], vec![]),
-        &mut progress,
+    let mut row_a = support_row(Some("owned"), vec![Some(10), None, None], vec![]);
+    row_a.row_region.y = 0.419;
+    assert_eq!(
+        support_row_matches_level_requirements_with_progress(
+            Server::Cn,
+            &cfg,
+            &row_a,
+            &mut progress,
+        ),
+        SupportLevelFilter::WaitingForPanel
     );
-    assert!(progress.owned_met);
-    progress.panel_toggle_taps = 2;
+    assert!(progress.current_candidate().unwrap().owned_met);
+    assert_eq!(progress.current_toggle_taps(), 0);
+    progress.increment_current_toggle_taps();
 
-    // Second call: row A again, same panel — matcher must not
-    // clobber the counter the runner just incremented.
-    support_row_matches_level_requirements_with_progress(
-        Server::Cn,
-        &cfg,
-        &support_row(Some("owned"), vec![Some(10), None, None], vec![]),
-        &mut progress,
+    // The next OCR result is a different row on the append panel. It gets a
+    // fresh state, while row A's owned evidence and tap count remain stored.
+    let mut row_b = support_row(
+        Some("append"),
+        vec![],
+        vec![None, Some(10), None, None, None],
     );
-    assert_eq!(progress.panel_toggle_taps, 2);
+    row_b.row_region.y = 0.694;
+    assert_eq!(
+        support_row_matches_level_requirements_with_progress(
+            Server::Cn,
+            &cfg,
+            &row_b,
+            &mut progress,
+        ),
+        SupportLevelFilter::WaitingForPanel
+    );
+    assert!(!progress.current_candidate().unwrap().owned_met);
+    assert!(progress.current_candidate().unwrap().append_met);
+    assert_eq!(progress.current_toggle_taps(), 0);
+    progress.increment_current_toggle_taps();
 
-    // Third call: row B (different y → different candidate_key) —
-    // matcher resets the whole accumulator, including tap counter.
-    let mut row_b = support_row(Some("owned"), vec![Some(10), None, None], vec![]);
-    row_b.row_region.y = 0.62;
+    // When row A reappears on the append panel, its owned evidence is reused
+    // and the row passes instead of starting from an empty accumulator.
+    row_a.skill_panel = Some("append".into());
+    row_a.skill_levels.clear();
+    row_a.append_skill_levels = vec![None, Some(10), None, None, None];
+    assert_eq!(
+        support_row_matches_level_requirements_with_progress(
+            Server::Cn,
+            &cfg,
+            &row_a,
+            &mut progress,
+        ),
+        SupportLevelFilter::Pass
+    );
+    assert_eq!(progress.current_toggle_taps(), 1);
+}
+
+#[test]
+fn support_level_progress_keeps_toggle_budget_per_candidate() {
+    let mut payload = minimal_run_config_json();
+    payload["supportSkillLevelMins"] = serde_json::json!([10, null, null]);
+    payload["supportAppendSkillLevelMins"] = serde_json::json!([null, 10, null, null, null]);
+    let cfg: RunConfig = serde_json::from_value(payload).unwrap();
+    let mut progress = SupportLevelPanelProgress::default();
+
+    let mut row_a = support_row(Some("owned"), vec![Some(10), None, None], vec![]);
+    row_a.row_region.y = 0.419;
+    support_row_matches_level_requirements_with_progress(Server::Cn, &cfg, &row_a, &mut progress);
+    progress.increment_current_toggle_taps();
+
+    let mut row_b = support_row(
+        Some("append"),
+        vec![],
+        vec![None, Some(10), None, None, None],
+    );
+    row_b.row_region.y = 0.694;
     support_row_matches_level_requirements_with_progress(Server::Cn, &cfg, &row_b, &mut progress);
-    assert_eq!(progress.panel_toggle_taps, 0);
+    progress.increment_current_toggle_taps();
+
+    // Returning to row A must restore its previous count instead of taking
+    // row B's count or resetting to zero.
+    support_row_matches_level_requirements_with_progress(Server::Cn, &cfg, &row_a, &mut progress);
+    assert_eq!(progress.current_toggle_taps(), 1);
+}
+
+#[test]
+fn support_level_scan_checks_later_passing_row_before_toggling() {
+    let mut payload = minimal_run_config_json();
+    payload["supportSkillLevelMins"] = serde_json::json!([10, null, null]);
+    payload["supportAppendSkillLevelMins"] = serde_json::json!([null, 10, null, null, null]);
+    let cfg: RunConfig = serde_json::from_value(payload).unwrap();
+    let mut progress = SupportLevelPanelProgress::default();
+
+    // Row A is below the owned-skill requirement, while row B passes it.
+    let mut row_a_owned = support_row(Some("owned"), vec![Some(9), None, None], vec![]);
+    row_a_owned.row_region.y = 0.419;
+    assert_eq!(
+        support_row_matches_level_requirements_with_progress(
+            Server::Cn,
+            &cfg,
+            &row_a_owned,
+            &mut progress,
+        ),
+        SupportLevelFilter::Fail("持有技能 1 ≥ 10（实际 9）".into())
+    );
+    let mut row_b_owned = support_row(Some("owned"), vec![Some(10), None, None], vec![]);
+    row_b_owned.row_region.y = 0.694;
+    assert_eq!(
+        support_row_matches_level_requirements_with_progress(
+            Server::Cn,
+            &cfg,
+            &row_b_owned,
+            &mut progress,
+        ),
+        SupportLevelFilter::WaitingForPanel
+    );
+
+    // On the append panel, A still waits because its owned panel failed, but
+    // B now satisfies both panels and must be selected in the same scan.
+    let mut row_a_append = support_row(
+        Some("append"),
+        vec![],
+        vec![None, Some(10), None, None, None],
+    );
+    row_a_append.row_region.y = 0.419;
+    let a_filter = support_row_matches_level_requirements_with_progress(
+        Server::Cn,
+        &cfg,
+        &row_a_append,
+        &mut progress,
+    );
+    assert_eq!(a_filter, SupportLevelFilter::WaitingForPanel);
+    let a_key = support_level_candidate_key(&row_a_append);
+    let mut row_b_append = row_a_append.clone();
+    row_b_append.row_region.y = 0.694;
+    let b_filter = support_row_matches_level_requirements_with_progress(
+        Server::Cn,
+        &cfg,
+        &row_b_append,
+        &mut progress,
+    );
+    assert_eq!(b_filter, SupportLevelFilter::Pass);
+    let b_key = support_level_candidate_key(&row_b_append);
+
+    let observations = vec![
+        SupportLevelCandidateObservation {
+            index: 0,
+            key: a_key,
+            filter: a_filter,
+            toggle_taps: 0,
+            diagnostic: "first row still needs append panel".into(),
+        },
+        SupportLevelCandidateObservation {
+            index: 1,
+            key: b_key,
+            filter: b_filter,
+            toggle_taps: 0,
+            diagnostic: String::new(),
+        },
+    ];
+
+    // A waiting first row must not stop the scan from selecting a later row
+    // whose owned and append panels have already both passed.
+    assert_eq!(
+        support_level_scan_action(&observations),
+        SupportLevelScanAction::Select(1)
+    );
+}
+
+#[test]
+fn support_level_progress_keeps_exhausted_budget_when_row_reappears() {
+    let mut progress = SupportLevelPanelProgress::default();
+    progress.activate_candidate("row-a");
+    for _ in 0..SUPPORT_SKILL_PANEL_MAX_TOGGLE_TAPS {
+        progress.increment_current_toggle_taps();
+    }
+    progress.deactivate_current_candidate();
+
+    // Another visible row becomes active while OCR temporarily misses row A.
+    progress.activate_candidate("row-b");
+    progress.deactivate_current_candidate();
+
+    // Row A must remain exhausted when it is seen again, rather than
+    // restarting its budget at one tap.
+    progress.activate_candidate("row-a");
+    assert_eq!(
+        progress.current_toggle_taps(),
+        SUPPORT_SKILL_PANEL_MAX_TOGGLE_TAPS
+    );
+    let action = support_level_scan_action(&[SupportLevelCandidateObservation {
+        index: 0,
+        key: "row-a".into(),
+        filter: SupportLevelFilter::WaitingForPanel,
+        toggle_taps: progress.current_toggle_taps(),
+        diagnostic: "row A".into(),
+    }]);
+    assert_eq!(action, SupportLevelScanAction::Continue);
 }
 
 #[test]
@@ -289,8 +455,8 @@ fn support_level_filter_accumulates_owned_and_append_panels() {
         ),
         SupportLevelFilter::WaitingForPanel
     );
-    assert!(progress.owned_met);
-    assert!(!progress.append_met);
+    assert!(progress.current_candidate().unwrap().owned_met);
+    assert!(!progress.current_candidate().unwrap().append_met);
 
     assert_eq!(
         support_row_matches_level_requirements_with_progress(
@@ -324,7 +490,7 @@ fn support_level_filter_fails_visible_panel_before_waiting_for_other_panel() {
         ),
         SupportLevelFilter::Fail("持有技能 1 ≥ 10（实际 9）".into())
     );
-    assert!(!progress.owned_met);
+    assert!(!progress.current_candidate().unwrap().owned_met);
 }
 
 #[test]
