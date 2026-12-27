@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { changelogSections, readChangelog, releaseNotes } from "./release-notes.mjs";
+import { changelogSections, formatPullRequestCredits, readChangelog, releaseNotes } from "./release-notes.mjs";
 
 function parts(version) {
   const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(version);
@@ -31,7 +31,7 @@ export function compareVersions(left, right) {
 }
 
 export function updaterReleaseNotes(version) {
-  const changelog = readChangelog();
+  const changelog = formatPullRequestCredits(readChangelog());
   const releaseHistory = {};
   for (const { heading, notes } of changelogSections(changelog)) {
     const match = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?) - /.exec(heading);
