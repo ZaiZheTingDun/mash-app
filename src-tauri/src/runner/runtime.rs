@@ -20,7 +20,7 @@ impl BattleRunHandle {
             // Formation checks and pinned supports also show as Paused. They
             // have their own way to continue.
             if *state == RunnerState::Paused {
-                return Err("请先处理编队检查或固定助战的提示".into());
+                return Err("请先处理编队检查弹窗或「运行状态」中的固定助战提示".into());
             }
             if paused
                 && (self.cancel.load(Ordering::Relaxed)
@@ -53,6 +53,11 @@ impl BattleRunHandle {
         };
         let transition = runner_lifecycle_transition(state.clone(), event);
         if transition.accepted {
+            // A check that wins the race with a manual request owns the pause.
+            // Clear the request under the same lock used by set_paused.
+            if transition.event == RunnerLifecycleEvent::VerificationBlocked {
+                self.pause.store(false, Ordering::Relaxed);
+            }
             *state = transition.next.clone();
         }
         transition

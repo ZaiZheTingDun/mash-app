@@ -7,6 +7,26 @@ fn running() -> BattleRunHandle {
 }
 
 #[test]
+fn pinned_pause_supersedes_a_pending_manual_pause() {
+    let run = running();
+    run.set_paused(true).unwrap();
+    let report = run
+        .pause_for_support("p1", &test_target(), SearchIssue::Exhausted, 99)
+        .unwrap();
+
+    let message = run.set_paused(false).unwrap_err();
+    assert!(message.contains("运行状态") && message.contains("固定助战"));
+    assert!(!run.finish_support_pause_if_ready());
+    assert_eq!(*run.state.lock().unwrap(), RunnerState::Paused);
+
+    run.resolve_pinned_support_pause(&report.run_id, report.check_id, Retry)
+        .unwrap();
+    assert!(run.finish_support_pause_if_ready());
+    assert_eq!(*run.state.lock().unwrap(), RunnerState::Running);
+    assert!(!run.pause.load(Ordering::Relaxed));
+}
+
+#[test]
 fn report_is_current_per_run_and_cannot_be_skipped_or_resolved_twice() {
     let run = running();
     let another = running();

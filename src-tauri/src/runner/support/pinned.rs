@@ -115,10 +115,40 @@ enum Action {
     Pause(SearchIssue),
 }
 
+// Unlike the sidecar cursor, the resume baseline survives a missed frame.
+enum ConfirmationRecheck {
+    Ready,
+    AwaitingFrame,
+    After { stream_id: String, frame_id: u64 },
+}
+
+impl ConfirmationRecheck {
+    fn observe(&mut self, frame: &Frame) {
+        match self {
+            Self::Ready => {}
+            Self::After {
+                stream_id,
+                frame_id,
+            } if *stream_id == frame.stream_id => {
+                if frame.frame_id > *frame_id {
+                    *self = Self::Ready;
+                }
+            }
+            _ => {
+                *self = Self::After {
+                    stream_id: frame.stream_id.clone(),
+                    frame_id: frame.frame_id,
+                };
+            }
+        }
+    }
+}
+
 struct Search {
     phase: Phase,
     progress_at: Instant,
     previous: Option<Frame>,
+    confirmation_recheck: ConfirmationRecheck,
     swiped: bool,
     stationary: bool,
     saw_scrollbar: bool,
@@ -132,6 +162,7 @@ impl Search {
             phase: Phase::Scanning,
             progress_at: now,
             previous: None,
+            confirmation_recheck: ConfirmationRecheck::Ready,
             swiped: false,
             stationary: false,
             saw_scrollbar: false,
@@ -147,11 +178,22 @@ impl Search {
         self.stationary = false;
     }
 
+    fn resume_after_manual_pause(&mut self) {
+        if matches!(self.phase, Phase::Scanning | Phase::Cooling) {
+            self.previous = None;
+            self.swiped = false;
+            self.stationary = false;
+        } else if matches!(self.phase, Phase::RefreshRequested | Phase::Confirming) {
+            // The first snapshot may be the one discarded during the pause.
+            self.previous = None;
+            self.confirmation_recheck = ConfirmationRecheck::AwaitingFrame;
+        }
+    }
+
     fn observe(&mut self, frame: Option<Frame>, now: Instant) -> Action {
         let elapsed = now.duration_since(self.progress_at);
         let Some(frame) = frame.filter(|f| !f.stream_id.is_empty()) else {
-            // A stream replacement can reject the previous cursor. Acquire
-            // the next sample without a cursor, then require a fresh recheck.
+            // Retry without a cursor in case the stream was replaced.
             self.previous = None;
             self.reset_scroll();
             return self.wait_or_pause(elapsed);
@@ -196,16 +238,23 @@ impl Search {
     }
 
     fn observe_fresh(&mut self, frame: &Frame, now: Instant, elapsed: Duration) -> Action {
-        if frame.refresh_confirm || frame.screen == "SupportRefreshConfirm" {
-            match self.phase {
-                Phase::RefreshRequested => self.change_phase(Phase::Confirming, now),
-                Phase::Confirming if elapsed >= SUPPORT_REFRESH_DIALOG_CONFIRM_SETTLE => {
-                    self.change_phase(Phase::Confirmed, now);
-                    return Action::Confirm;
-                }
-                _ => return self.wait_or_pause(elapsed),
-            }
+        self.confirmation_recheck.observe(frame);
+        let dialog = frame.refresh_confirm || frame.screen == "SupportRefreshConfirm";
+        // A cached dialog can start the settle timer, but only a newer frame
+        // can authorize a tap or a return to scanning.
+        if dialog && self.phase == Phase::RefreshRequested {
+            self.change_phase(Phase::Confirming, now);
             return Action::Wait;
+        }
+        if !matches!(self.confirmation_recheck, ConfirmationRecheck::Ready) {
+            return self.wait_or_pause(elapsed);
+        }
+        if dialog {
+            if self.phase == Phase::Confirming && elapsed >= SUPPORT_REFRESH_DIALOG_CONFIRM_SETTLE {
+                self.change_phase(Phase::Confirmed, now);
+                return Action::Confirm;
+            }
+            return self.wait_or_pause(elapsed);
         }
         if frame.screen != "SupportSelect"
             || !frame.rows.iter().any(|r| {
