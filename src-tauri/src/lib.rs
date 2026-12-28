@@ -1,8 +1,10 @@
 mod adb;
+mod automation_control;
 mod automation_error;
 mod battle_statistics;
 mod bond_team_autofill;
 mod commands;
+mod control_signal;
 mod craft_essence_enhancement_runner;
 mod device;
 mod device_operation;
