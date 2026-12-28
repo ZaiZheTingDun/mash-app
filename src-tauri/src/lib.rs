@@ -322,6 +322,7 @@ pub fn run() {
             commands::automation::start_interlude_automation,
             commands::automation::stop_automation,
             commands::automation::stop_automation_after_current,
+            commands::automation::set_automation_paused,
             commands::automation::get_automation_status,
             commands::automation::get_team_verification,
             commands::automation::resolve_team_verification,

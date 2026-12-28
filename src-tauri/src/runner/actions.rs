@@ -43,6 +43,10 @@ impl Runner {
         let _span = battle_span!(self, "battle.skills").entered();
         self.ensure_observed_party();
         for action in turn_preparation_actions(turn) {
+            self.hold_while_paused();
+            if self.is_cancelled() {
+                return Ok(false);
+            }
             match action {
                 Action::Servant {
                     servant,

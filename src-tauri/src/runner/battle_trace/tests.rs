@@ -1,4 +1,5 @@
-use std::time::{Duration, Instant};
+use crate::runner::Instant;
+use std::time::Duration;
 
 use opentelemetry::trace::{SpanId, Status};
 use opentelemetry_sdk::trace::{SdkTracerProvider, SpanData};

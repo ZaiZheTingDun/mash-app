@@ -14,6 +14,25 @@ impl BattleRunHandle {
         self.cancel.store(true, Ordering::Relaxed);
     }
 
+    pub(crate) fn set_paused(&self, paused: bool) -> Result<(), String> {
+        let state = self.state.lock().unwrap();
+        if !self.pause.load(Ordering::Relaxed) {
+            // Formation checks and pinned supports also show as Paused. They
+            // have their own way to continue.
+            if *state == RunnerState::Paused {
+                return Err("请先处理编队检查或固定助战的提示".into());
+            }
+            if paused
+                && (self.cancel.load(Ordering::Relaxed)
+                    || !matches!(*state, RunnerState::Starting | RunnerState::Running))
+            {
+                return Err("当前没有可以暂停的任务".into());
+            }
+        }
+        self.pause.store(paused, Ordering::Relaxed);
+        Ok(())
+    }
+
     pub(crate) fn worker_started(&self) -> bool {
         let started = self.transition_lifecycle(RunnerLifecycleEvent::WorkerStarted);
         started.accepted && started.next == RunnerState::Running
@@ -154,6 +173,31 @@ impl Runner {
         self.run.cancel.load(Ordering::Relaxed)
     }
 
+    /// Hold here while the user has paused the run. Call only between complete
+    /// actions: the screen is read again afterwards, and progress is kept.
+    pub(crate) fn hold_while_paused(&mut self) {
+        if !self.run.pause.load(Ordering::Relaxed)
+            || self.is_cancelled()
+            || !self
+                .transition_lifecycle(RunnerLifecycleEvent::PauseEntered)
+                .accepted
+        {
+            return;
+        }
+        self.emit("", "已暂停，进度已保留");
+        clock::hold(|| {
+            while self.run.pause.load(Ordering::Relaxed) && !self.is_cancelled() {
+                self.checkpoint_run_statistics_if_due();
+                thread::sleep(Duration::from_millis(100));
+            }
+        });
+        if self.is_cancelled() {
+            return;
+        }
+        self.transition_lifecycle(RunnerLifecycleEvent::PauseEnded);
+        self.emit("", "继续运行");
+    }
+
     pub(crate) fn should_stop_after_current(&self) -> bool {
         self.run.stop_after_current.load(Ordering::Relaxed)
     }
@@ -291,7 +335,7 @@ impl Runner {
     ) -> AutomationResult<bool> {
         #[cfg(dev)]
         let _span = battle_span!(self, "battle.element_wait").entered();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let mut taps: u32 = 0;
         loop {
             if self.is_cancelled() {
@@ -337,7 +381,7 @@ impl Runner {
         interval: Duration,
         timeout: Duration,
     ) -> AutomationResult<bool> {
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let mut taps: u32 = 0;
         loop {
             if self.is_cancelled() {
@@ -412,7 +456,7 @@ impl Runner {
         status_text: &str,
         timeout_text: &str,
     ) -> AutomationResult<bool> {
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let mut tick: u32 = 0;
         loop {
             if self.is_cancelled() {

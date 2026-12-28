@@ -120,7 +120,7 @@ function renderBattlePage(
     onLogEntry: vi.fn(),
   };
 
-  let finishRun: (phase?: "stopped" | "finished" | "error") => void;
+  let finishRun: (phase?: "paused" | "stopped" | "finished" | "error") => void;
   let refreshProjects: (projects: Project[]) => void;
   function Harness() {
     const [runStatus, setRunStatus] = useState(battleRunStatus);
@@ -128,7 +128,7 @@ function renderBattlePage(
     useEffect(() => {
       refreshProjects = setProjects;
       finishRun = (phase = "stopped") => {
-        setRunStatus((status) => status && { ...status, phase, endedAtMs: Date.now() });
+        setRunStatus((status) => status && { ...status, phase, endedAtMs: phase === "paused" ? null : Date.now() });
       };
     }, []);
     const [activeProjectId, setActiveProjectId] = useState<string | null>(initialProject.id);
@@ -188,7 +188,7 @@ function renderBattlePage(
   renderWithTheme(appearance === "dark" ? <Theme appearance="dark"><Harness /></Theme> : <Harness />);
   return {
     ...callbacks,
-    finishRun: (phase?: "stopped" | "finished" | "error") => finishRun(phase),
+    finishRun: (phase?: "paused" | "stopped" | "finished" | "error") => finishRun(phase),
     refreshProjects: (projects: Project[]) => refreshProjects(projects),
   };
 }
@@ -849,6 +849,23 @@ describe("BattlePage", () => {
 
     await user.click(screen.getByRole("button", { name: "开始任务" }));
     expect(screen.getByRole("button", { name: "运行完当前轮次后停止" })).toBeEnabled();
+  });
+
+  it("pauses a running task and continues it once the backend reports the pause", async () => {
+    mockProjectCommands();
+    const user = userEvent.setup();
+    const { finishRun, onLogEntry } = renderBattlePage(PROJECT);
+    expect(screen.queryByRole("button", { name: "暂停任务" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+
+    await user.click(screen.getByRole("button", { name: "暂停任务" }));
+    expect(invoke).toHaveBeenCalledWith("set_automation_paused", { paused: true });
+    await waitFor(() => expect(onLogEntry).toHaveBeenCalledWith("已请求暂停，当前操作完成后生效"));
+
+    act(() => finishRun("paused"));
+    expect(screen.getByRole("button", { name: "停止任务" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "继续任务" }));
+    expect(invoke).toHaveBeenCalledWith("set_automation_paused", { paused: false });
   });
 
   it("hides the selected stop-after-current action when the task completes", async () => {

@@ -8,6 +8,7 @@ mod attack;
 #[cfg(dev)]
 mod battle_trace;
 mod bond_limit;
+mod clock;
 mod config;
 mod coords;
 mod diagnostics;
@@ -71,7 +72,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+pub(crate) use clock::Instant;
 
 #[cfg(dev)]
 macro_rules! battle_span {
@@ -309,6 +312,8 @@ impl Drop for Runner {
     }
 }
 
+#[cfg(test)]
+mod pause_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

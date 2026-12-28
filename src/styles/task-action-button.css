@@ -108,6 +108,10 @@
   color: var(--gray-10);
 }
 
+.pause-task-button.rt-Button {
+  min-width: 0;
+}
+
 .stop-after-round-diamond {
   width: 19.5px;
   height: 19.5px;
@@ -172,6 +176,10 @@
   .stop-after-round-button.rt-Button {
     min-width: var(--mash-size-task-stop-after-round-width-compact);
     gap: var(--mash-space-10);
+  }
+
+  .pause-task-button.rt-Button {
+    min-width: 0;
   }
 
   .stop-after-round-copy > span {

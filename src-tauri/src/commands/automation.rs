@@ -544,6 +544,15 @@ pub(crate) fn stop_automation(
     Ok(())
 }
 
+#[tauri::command]
+pub(crate) fn set_automation_paused(
+    paused: bool,
+    handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
+) -> Result<(), String> {
+    let run = handle_state.lock().unwrap().current.clone();
+    run.set_paused(paused)
+}
+
 pub(crate) fn stop_all_for_profile(app: &crate::ProfileApp) {
     let _ = stop_automation(app.command_state());
     let _ = stop_enhancement_automation(app.command_state());

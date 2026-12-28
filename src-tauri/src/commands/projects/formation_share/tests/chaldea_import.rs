@@ -416,8 +416,8 @@ fn assert_drake_after_execution(entry: &ConfigExportEntry) {
         for event in [
             BattleFlowEvent::BattleActionable,
             BattleFlowEvent::AttackScreenDetected,
-            BattleFlowEvent::AttackCardsSubmitted { at: Instant::now() },
-            BattleFlowEvent::PostAttackHudWaitStarted { at: Instant::now() },
+            BattleFlowEvent::AttackCardsSubmitted { at: crate::runner::Instant::now() },
+            BattleFlowEvent::PostAttackHudWaitStarted { at: crate::runner::Instant::now() },
             BattleFlowEvent::PostAttackHudResolved,
         ] {
             assert!(battle.transition(event).accepted);
