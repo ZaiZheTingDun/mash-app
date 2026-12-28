@@ -3,7 +3,7 @@
 use super::{debug, screen, take_or_spawn_sidecar, Server};
 use crate::commands::stream::validate_stream_resolution;
 pub(crate) use crate::device::AutomationSession;
-use crate::device_operation::DeviceOperationLease;
+use crate::device_operation::{DeviceOperationLease, OperationCancellation};
 use crate::operation_log::{self, DebugSource};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -61,6 +61,18 @@ fn check_cancelled(cancel: &AtomicBool) -> Result<(), StartupError> {
     }
 }
 
+fn reserve_device(
+    lease: &DeviceOperationLease,
+    reserve: impl FnOnce(&OperationCancellation) -> Result<(), String>,
+) -> Result<(), StartupError> {
+    let operation = lease.cancellation();
+    // Profile shutdown cancels the device operation before it signals the runner.
+    match reserve(&operation) {
+        Err(_) if operation.is_cancelled() => Err(StartupError::Cancelled),
+        result => result.map_err(StartupError::from),
+    }
+}
+
 pub(super) fn prepare_automation_session(
     app: &crate::ProfileApp,
     server: Server,
@@ -75,7 +87,7 @@ pub(super) fn prepare_automation_session(
     let prepared = (|| -> Result<AutomationSession, StartupError> {
         (feedback.progress)(device_target.connection_message());
         let device = device_target.connect(app, crate::device::ConnectionPurpose::Automation)?;
-        device.reserve(&lease.cancellation())?;
+        reserve_device(lease, |operation| device.reserve(operation))?;
         check_cancelled(cancel)?;
         let source = device.frame_source(app)?;
         (feedback.progress)("正在启动视频流…");
@@ -132,16 +144,87 @@ fn finish_startup<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device_operation::{AutomationKind, DeviceOperation, DeviceOperationCoordinator};
     use std::cell::RefCell;
+    use uuid::Uuid;
+
+    #[test]
+    fn closing_during_device_reservation_stops_battle_before_runner_stop_arrives() {
+        use super::super::{battle_notification::BattleFinish, fail_automation_start};
+        use crate::battle_statistics::BattleRunRecorder;
+        use crate::runner::{BattleRunHandle, RunnerLifecycleEvent, RunnerState};
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("battle.sqlite3");
+        let coordinator = DeviceOperationCoordinator::default();
+        let lease = coordinator
+            .reserve(DeviceOperation::Automation(AutomationKind::Battle))
+            .unwrap();
+        let id = Uuid::new_v4();
+        let run = Arc::new(BattleRunHandle::new(id, RunnerState::Starting, None));
+        let notifications = RefCell::new(Vec::new());
+        let finish = BattleFinish {
+            run: run.clone(),
+            recorder: Some(BattleRunRecorder::start_at(path.clone(), None, id, || {}).unwrap()),
+            notify: |body| {
+                notifications.borrow_mut().push(body);
+                Ok(())
+            },
+        };
+
+        let result = reserve_device(&lease, |operation| {
+            assert!(coordinator.begin_close());
+            operation.bind_device("device-a")
+        });
+        assert!(!run.cancel.load(Ordering::Relaxed));
+        let session = finish_startup(
+            result,
+            &run.cancel,
+            StartupFeedback {
+                scope: "runner",
+                progress: &|_| {},
+                failed: &|message| fail_automation_start(&run, message, |_| {}),
+                cancelled: &|| {
+                    run.transition_lifecycle(RunnerLifecycleEvent::StopRequested);
+                },
+            },
+            |_| {},
+        );
+        drop(finish);
+        assert!(session.is_none());
+        assert_eq!(*run.state.lock().unwrap(), RunnerState::Idle);
+        assert!(notifications.borrow().is_empty());
+        let status: String = rusqlite::Connection::open(path)
+            .unwrap()
+            .query_row(
+                "SELECT status FROM battle_runs WHERE run_id = ?1",
+                [id.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "stopped");
+    }
+
+    #[test]
+    fn device_reservation_preserves_the_original_conflict_without_cancellation() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = || DeviceOperationCoordinator::for_profile(dir.path(), Uuid::new_v4());
+        let battle = DeviceOperation::Automation(AutomationKind::Battle);
+        let owner = profile().reserve(battle).unwrap();
+        let other = profile().reserve(battle).unwrap();
+        reserve_device(&owner, |operation| operation.bind_device("device-a")).unwrap();
+        let conflict = other.bind_device("device-a").unwrap_err();
+        assert_eq!(
+            reserve_device(&other, |operation| operation.bind_device("device-a")),
+            Err(StartupError::from(conflict))
+        );
+    }
 
     #[test]
     fn cn_cv_startup_failure_releases_device_and_allows_retry() {
         use super::super::fail_automation_start;
-        use crate::device_operation::{
-            AutomationKind, DeviceOperation, DeviceOperationCoordinator,
-        };
         use crate::runner::{BattleRunHandle, RunnerState};
-        use uuid::Uuid;
 
         let dir = tempfile::tempdir().unwrap();
         let profiles = crate::profiles::Profiles::load(dir.path(), "主号", Server::Cn).unwrap();

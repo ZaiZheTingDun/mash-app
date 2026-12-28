@@ -1,47 +1,57 @@
 use super::shared::{SharedDeviceLease, SharedDevices};
-use std::sync::{Arc, Condvar, Mutex};
+use crate::control_signal::{ControlSignal, SignalGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-#[derive(Debug, Default)]
-struct State {
-    cancelled: bool,
-    device: Option<String>,
-    device_leases: Vec<SharedDeviceLease>,
+#[derive(Debug)]
+struct Binding {
+    device: String,
+    _leases: Vec<SharedDeviceLease>,
 }
 
 #[derive(Debug, Default)]
-struct Signal {
-    state: Mutex<State>,
-    changed: Condvar,
+struct Operation {
+    signal: ControlSignal,
+    binding: Mutex<Option<Binding>>,
     devices: Option<SharedDevices>,
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct OperationCancellation(Arc<Signal>);
+pub(crate) struct OperationCancellation {
+    inner: Arc<Operation>,
+}
 
 impl OperationCancellation {
     pub(super) fn with_devices(devices: Option<SharedDevices>) -> Self {
-        Self(Arc::new(Signal {
-            devices,
-            ..Signal::default()
-        }))
+        Self {
+            inner: Arc::new(Operation {
+                devices,
+                ..Operation::default()
+            }),
+        }
+    }
+
+    /// A clone of this signal does not retain the binding or the lease.
+    pub(crate) fn signal(&self) -> &ControlSignal {
+        &self.inner.signal
+    }
+
+    fn active(&self) -> Result<SignalGuard<'_>, String> {
+        self.signal()
+            .lock_if_active()
+            .ok_or_else(|| "操作已停止".into())
     }
 
     pub(crate) fn cancel(&self) {
-        self.0.state.lock().unwrap().cancelled = true;
-        self.0.changed.notify_all();
+        self.signal().cancel();
     }
 
     pub(crate) fn is_cancelled(&self) -> bool {
-        self.0.state.lock().unwrap().cancelled
+        self.signal().is_cancelled()
     }
 
     pub(crate) fn check(&self) -> Result<(), String> {
-        if self.is_cancelled() {
-            Err("操作已停止".into())
-        } else {
-            Ok(())
-        }
+        self.active().map(drop)
     }
 
     pub(crate) fn bind_device(&self, serial: &str) -> Result<(), String> {
@@ -57,41 +67,45 @@ impl OperationCancellation {
         serial: &str,
         reserve: impl FnOnce(&SharedDevices) -> Result<Vec<SharedDeviceLease>, String>,
     ) -> Result<(), String> {
-        let mut state = self.0.state.lock().unwrap();
-        if state.cancelled {
-            return Err("操作已停止".into());
+        let mut binding = self.inner.binding.lock().unwrap();
+        self.check()?;
+        if let Some(previous) = binding.as_ref() {
+            return if previous.device == serial {
+                Ok(())
+            } else {
+                Err("操作设备发生变化，已取消后续操作".into())
+            };
         }
-        if state
-            .device
-            .as_deref()
-            .is_some_and(|previous| previous != serial)
-        {
-            return Err("操作设备发生变化，已取消后续操作".into());
-        }
-        if state.device.is_none() {
-            if let Some(devices) = &self.0.devices {
-                state.device_leases = reserve(devices)?;
-            }
-            state.device = Some(serial.into());
-        }
+
+        // Serialize binders, but let cancellation proceed during file I/O. Only
+        // publishing the binding needs to be atomic with respect to stopping.
+        let leases = self.inner.devices.as_ref().map(reserve).transpose();
+        let _active = self.active()?;
+        *binding = Some(Binding {
+            device: serial.into(),
+            _leases: leases?.unwrap_or_default(),
+        });
         Ok(())
     }
 
     pub(crate) fn device(&self) -> Option<String> {
-        self.0.state.lock().unwrap().device.clone()
+        self.inner
+            .binding
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|b| b.device.clone())
     }
 
     /// Interrupt polling waits immediately, but leave atomic device commands to finish safely.
     pub(crate) fn wait(&self, duration: Duration) {
-        let state = self.0.state.lock().unwrap();
-        let _ = self
-            .0
-            .changed
-            .wait_timeout_while(state, duration, |state| !state.cancelled)
-            .unwrap();
+        self.signal().wait(duration);
     }
 
     pub(super) fn same_operation(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.inner, &other.inner)
     }
 }
+
+#[cfg(test)]
+mod tests;
