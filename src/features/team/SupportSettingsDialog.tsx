@@ -4,6 +4,8 @@ import {
   Avatar,
   Button,
   DropdownMenu,
+  Flex,
+  Grid,
   IconButton,
   Text,
   TextField,
@@ -176,7 +178,7 @@ export function SupportRequirementSummary({
 }
 
 type SupportSettingsPatch = Pick<ProjectPatch,
-  | "supportGrandMode" | "supportServantLevelMin" | "supportStarMapScoreMin"
+  | "recognitionSettings" | "supportGrandMode" | "supportServantLevelMin" | "supportStarMapScoreMin"
   | "supportGrandStarMapScoreMin" | "supportNoblePhantasmLevelMin"
   | "supportSkillLevelMins" | "supportAppendSkillLevelMins"
 >;
@@ -210,6 +212,7 @@ export function SupportSettingsDialog({
   // while it is open, so untouched fields still follow the confirmed project.
   const [edits, setEdits] = useState<SupportSettingsPatch>({});
   const fields = {
+    recognitionSettings: { maxSupportScrolls: project?.recognitionSettings?.maxSupportScrolls ?? null },
     supportGrandMode: project?.supportGrandMode ?? false,
     supportServantLevelMin: project?.supportServantLevelMin ?? null,
     supportStarMapScoreMin: project?.supportStarMapScoreMin ?? null,
@@ -266,6 +269,7 @@ export function SupportSettingsDialog({
   // A reset explicitly clears every filter, even if the last confirmed value
   // is already null. Grand mode and craft essences are independent settings.
   const reset = () => edit({
+    recognitionSettings: { maxSupportScrolls: null },
     supportServantLevelMin: null, supportStarMapScoreMin: null,
     supportGrandStarMapScoreMin: null, supportNoblePhantasmLevelMin: null,
     supportSkillLevelMins: EMPTY_SUPPORT_SKILL_LEVELS,
@@ -275,8 +279,10 @@ export function SupportSettingsDialog({
   const apply = () => {
     // Applying the displayed values also confirms a previous failed edit in
     // this form. Leave other project failures and in-flight writes alone.
-    const patch = Object.fromEntries(Object.entries(fields).filter(([field]) =>
-      field in edits || (project && needsProjectFieldRetry?.(project.id, field))));
+    const patch = Object.fromEntries(Object.entries(fields).filter(([field]) => {
+      const key = field === "recognitionSettings" ? "recognitionSettings.maxSupportScrolls" : field;
+      return field in edits || (project && needsProjectFieldRetry?.(project.id, key));
+    }));
     onConfirm(patch);
     onOpenChange(false);
   };
@@ -345,7 +351,26 @@ export function SupportSettingsDialog({
                   <div className="support-settings-limit">最高 16</div>
                 </div>}
               </div>
-              <Text as="p" className="support-settings-hint">未设置时不限制；已设置的等级为最低要求。</Text>
+              <Grid columns="minmax(159px, max-content) 174px" align="center" justify="between" mt="2">
+                <label className="support-settings-field">
+                  <Text wrap="nowrap" mr="2">最多下滑次数</Text>
+                  <TextField.Root
+                    size="1" type="number" min={0} max={4_294_967_295} step={1} inputMode="numeric"
+                    value={fields.recognitionSettings.maxSupportScrolls ?? ""} placeholder="自动"
+                    aria-label="最多下滑次数"
+                    onChange={({ currentTarget }) => {
+                      if (!currentTarget.validity.valid) return;
+                      const maxSupportScrolls = currentTarget.value === "" ? null : currentTarget.valueAsNumber;
+                      edit({ recognitionSettings: { maxSupportScrolls } });
+                    }}
+                  />
+                </label>
+                <Flex direction="column">
+                  <Text color="gray">按职阶计数，0 只查首屏</Text>
+                  {grandMode && <Text color="gray">填正数可越过普通助战</Text>}
+                </Flex>
+              </Grid>
+              <Text as="p" className="support-settings-hint">等级和分值为最低要求，留空表示任意。</Text>
             </section>
 
             <section className="support-settings-owned">

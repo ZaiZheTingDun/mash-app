@@ -201,9 +201,7 @@ impl SupportGrandPageProbe {
         Self { rows }
     }
 
-    pub(crate) fn exhausted(&self) -> bool {
-        // Grand rows precede ordinary rows. A mixed page already contains
-        // the boundary, so scan its Grand candidates and never scroll again.
+    pub(crate) fn has_ordinary_row(&self) -> bool {
         self.rows
             .iter()
             .any(|row| row.kind == SupportGrandRowKind::Ordinary)
@@ -300,17 +298,28 @@ impl SupportScrollEndProgress {
     }
 }
 
-/// Evaluate both independent end conditions. The scrollbar probe also emits
-/// the scan diagnostics, so Grand exhaustion must not short-circuit it.
-pub(crate) fn support_list_exhausted(
-    grand_section_exhausted: bool,
+/// Called only after all eligible rows on the current page have been checked.
+/// A configured limit replaces the Grand boundary heuristic, not the bottom probe.
+pub(crate) fn support_search_stop_reason(
+    ordinary_in_grand_mode: bool,
+    scroll_count: u32,
+    max_scrolls: Option<u32>,
     scrollbar_probe: impl FnOnce() -> AutomationResult<bool>,
-) -> AutomationResult<bool> {
-    let scrollbar_exhausted = scrollbar_probe()?;
-    Ok(grand_section_exhausted || scrollbar_exhausted)
+) -> AutomationResult<Option<String>> {
+    // Always collect scrollbar diagnostics, even when another condition applies.
+    let at_bottom = scrollbar_probe()?;
+    Ok(match max_scrolls {
+        Some(limit) if scroll_count >= limit => Some(format!("已达到下滑次数上限（{limit} 次）")),
+        None if ordinary_in_grand_mode => Some("当前页已出现普通助战，冠位区域已扫完".into()),
+        _ if at_bottom => Some("已到底部".into()),
+        _ => None,
+    })
 }
 
-pub(crate) fn support_grand_section_probe_message(probe: &SupportGrandPageProbe) -> String {
+pub(crate) fn support_grand_section_probe_message(
+    probe: &SupportGrandPageProbe,
+    max_scrolls: Option<u32>,
+) -> String {
     let count = |kind| probe.rows.iter().filter(|row| row.kind == kind).count();
     let rows = probe
         .rows
@@ -326,7 +335,9 @@ pub(crate) fn support_grand_section_probe_message(probe: &SupportGrandPageProbe)
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let decision = if probe.exhausted() {
+    let decision = if max_scrolls.is_some() {
+        "按下滑次数上限和列表底部判断"
+    } else if probe.has_ordinary_row() {
         "已出现普通助战，冠位区域扫描结束"
     } else {
         "尚未确认普通助战，继续查找"

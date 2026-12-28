@@ -24,6 +24,7 @@ export type SupportClassFilterMode = "correspondingClass" | "allClasses" | "both
 
 export interface ProjectRecognitionSettings {
   supportClassFilterMode?: SupportClassFilterMode;
+  maxSupportScrolls?: number | null;
   supportCeThreshold?: number;
   supportCeFullGateThreshold?: number;
   supportMlbIconThreshold?: number;
