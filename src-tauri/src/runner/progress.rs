@@ -111,7 +111,8 @@ pub(super) struct RunStatistics {
     pub(super) pending_ap_recovery_item: Option<ApRecoveryItem>,
     pub(super) five_star_ce_drop_count: u32,
     pub(super) recorder: Option<BattleRunRecorder>,
-    last_checkpoint: Instant,
+    // History includes time on hold, unlike the runner's action timeouts.
+    last_checkpoint: std::time::Instant,
 }
 
 impl RunStatistics {
@@ -120,7 +121,7 @@ impl RunStatistics {
             pending_ap_recovery_item: None,
             five_star_ce_drop_count: 0,
             recorder,
-            last_checkpoint: Instant::now(),
+            last_checkpoint: std::time::Instant::now(),
         }
     }
 
@@ -133,7 +134,7 @@ impl RunStatistics {
     pub(super) fn checkpoint_if_due(&mut self, run: &BattleRunHandle) {
         if self.last_checkpoint.elapsed() >= Duration::from_secs(30) {
             self.checkpoint(&run.progress_snapshot());
-            self.last_checkpoint = Instant::now();
+            self.last_checkpoint = std::time::Instant::now();
         }
     }
 }
@@ -198,6 +199,36 @@ mod tests {
         assert!(search.levels.candidate_key.is_none() && search.levels.candidates.is_empty());
         assert_eq!(search.refresh_count, 0);
         assert!(!SupportSearch::default().extra_configured);
+    }
+
+    #[test]
+    fn a_checkpoint_on_hold_does_not_delay_the_next_one_after_resume() {
+        let id = uuid::Uuid::new_v4();
+        let db = tempfile::tempdir().unwrap();
+        let (updated, updates) = std::sync::mpsc::channel();
+        let recorder =
+            BattleRunRecorder::start_at(db.path().join("battle.sqlite3"), None, id, move || {
+                updated.send(()).unwrap();
+            })
+            .unwrap();
+        recorder.mark_running();
+        updates.try_iter().for_each(drop); // Ignore creation and startup.
+        let mut statistics = RunStatistics::new(Some(recorder));
+        let run = BattleRunHandle::new(id, RunnerState::Running, None);
+
+        // Backdate the last write to exercise both deadlines without a minute-long test.
+        statistics.last_checkpoint -= Duration::from_secs(30);
+        clock::hold(|| {
+            thread::sleep(Duration::from_millis(20));
+            statistics.checkpoint_if_due(&run);
+        });
+        assert_eq!(updates.try_iter().count(), 1);
+
+        statistics.checkpoint_if_due(&run);
+        assert!(updates.try_recv().is_err());
+        statistics.last_checkpoint -= Duration::from_secs(30);
+        statistics.checkpoint_if_due(&run);
+        assert_eq!(updates.try_iter().count(), 1);
     }
 
     #[test]

@@ -8,6 +8,11 @@ impl Runner {
         let mut search = Search::new(Instant::now());
         while !self.is_cancelled() {
             self.checkpoint_run_statistics_if_due();
+            if self.run.pause.load(Ordering::Relaxed) {
+                self.hold_while_paused();
+                search.resume_after_manual_pause();
+                continue;
+            }
             let after = search
                 .previous
                 .as_ref()
@@ -19,19 +24,25 @@ impl Runner {
             )
             .recoverable()?
             .ok();
+            // Drop observations taken across a pause before they can trigger
+            // another probe, advance the search or schedule a tap.
+            if self.run.pinned_search_interrupted() {
+                continue;
+            }
             // The focused probe labels non-list pages Unknown. Only leave on a
             // positively identified new page. This preserves the refresh budget
             // through loading frames and avoids consuming global Unknown polls.
             if frame.as_ref().is_some_and(|f| {
                 !f.refresh_confirm
                     && !matches!(f.screen.as_str(), "SupportSelect" | "SupportRefreshConfirm")
-            }) && matches!(self.sidecar().detect(None).recoverable()?, Ok(screen)
-                    if !matches!(screen, Screen::Unknown | Screen::SupportSelect))
-            {
-                return Ok(());
-            }
-            if self.is_cancelled() {
-                return Ok(());
+            }) {
+                let detected = self.sidecar().detect(None).recoverable()?;
+                if self.run.pinned_search_interrupted() {
+                    continue;
+                }
+                if detected.is_ok_and(|s| !matches!(s, Screen::Unknown | Screen::SupportSelect)) {
+                    return Ok(());
+                }
             }
             let wait = match search.observe(frame, Instant::now()) {
                 Action::Wait if search.phase == Phase::Cooling => SUPPORT_REFRESH_AVAILABLE_POLL,
@@ -99,9 +110,13 @@ impl Runner {
 }
 
 impl BattleRunHandle {
+    fn pinned_search_interrupted(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed) || self.pause.load(Ordering::Relaxed)
+    }
+
     pub(super) fn wait_during_pinned_search(&self, duration: Duration) {
         let deadline = Instant::now() + duration;
-        while !self.cancel.load(Ordering::Relaxed) {
+        while !self.pinned_search_interrupted() {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return;

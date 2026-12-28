@@ -25,11 +25,13 @@ MuMu 原生连接使用 SDK 采集和触控。在高级设置中开启[窗口截
 | --- | --- | --- |
 | `Idle` / 终态 | 接受启动请求 | `Starting` |
 | `Starting` | worker 启动 | `Running` |
-| `Starting` / `Running` | 用户停止 | `Idle` |
+| `Running` | 战斗任务手动暂停、编队检查未通过或固定助战查找需要处理 | `Paused` |
+| `Paused` | 继续手动暂停的战斗任务，或按对应提示恢复 | `Running` |
+| `Starting` / `Running` / `Paused` | 用户停止 | `Idle` |
 | `Running` | 完成任务 | `Finished` |
 | 任意状态 | 失败 | `Error` |
 
-启动命令在创建 worker 前设置 `Starting`；无效转换保持原状态。前端使用事件的 `status`（`idle`、`starting`、`running`、`finished`、`error`）判断生命周期，`state` 字符串仅供诊断。
+启动命令在创建 worker 前设置 `Starting`，无效转换保持原状态。前端使用事件的 `status`（`idle`、`starting`、`running`、`paused`、`finished`、`error`）判断生命周期，`state` 字符串仅供诊断。战斗任务的暂停和恢复方式见[手动暂停](battle-automation.md#手动暂停)。
 
 视频流首次启动遇到可恢复的故障时，后端会在同一设备和显示屏上重试一次。正在启动时停止任务，当前视频流尝试会完成收尾，已取消的任务不会发起下一次尝试。启动结果返回时如果任务已取消，按停止处理并释放视频流和设备租约。
 
