@@ -1,7 +1,7 @@
 //! Timed short taps for the manually opened lottery screen.
 
 use super::LotteryDrawPosition;
-use crate::device_operation::OperationCancellation;
+use crate::automation_control::{AutomationControl, ControlError};
 use crate::touch::TouchBackend;
 use std::time::Duration;
 
@@ -30,29 +30,70 @@ pub(super) fn run(
     touch: &mut dyn TouchBackend,
     screen_size: (u32, u32),
     point: Option<LotteryDrawPosition>,
-    cancellation: &OperationCancellation,
+    control: &AutomationControl,
 ) -> Result<(), String> {
     let (x, y) = tap_point(screen_size, point);
-    repeat_taps(cancellation, || touch.tap(x, y), next_delay)
+    repeat_taps(control, || touch.tap(x, y), next_delay)
 }
 
-fn repeat_taps(
-    cancellation: &OperationCancellation,
-    mut tap: impl FnMut() -> Result<(), String>,
+pub(super) fn repeat_taps(
+    control: &AutomationControl,
+    tap: impl FnMut() -> Result<(), String>,
     delay: impl Fn() -> Duration,
 ) -> Result<(), String> {
-    while !cancellation.is_cancelled() {
+    repeat_taps_with_wait(control, tap, || control.wait(delay()))
+}
+
+fn repeat_taps_with_wait(
+    control: &AutomationControl,
+    mut tap: impl FnMut() -> Result<(), String>,
+    mut wait: impl FnMut() -> Result<(), ControlError>,
+) -> Result<(), String> {
+    while control.checkpoint().is_ok() {
         tap()?;
-        cancellation.wait(delay());
+        if wait().is_err() {
+            break;
+        }
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::OPERATION;
     use super::*;
+    use crate::automation_control::run::AutomationRun;
+    use crate::automation_control::ControlPhase;
+    use crate::control_signal::Waiting;
     use crate::device::android::landscape_size;
+    use crate::device_operation::DeviceOperationCoordinator;
     use std::sync::mpsc;
+    use std::time::Instant;
+
+    const INTERVAL: Duration = Duration::from_millis(500);
+    const TIMEOUT: Duration = Duration::from_secs(5);
+
+    fn test_run() -> AutomationRun {
+        let lease = DeviceOperationCoordinator::default()
+            .reserve(OPERATION)
+            .unwrap();
+        let run = AutomationRun::new(lease);
+        run.control().set_test_time(Duration::ZERO);
+        run
+    }
+
+    fn expect_wait(waits: &mpsc::Receiver<Waiting>, remaining_ms: Option<u64>) {
+        let expected = Waiting::Change(remaining_ms.map(Duration::from_millis));
+        let deadline = Instant::now() + TIMEOUT;
+        // The worker can wake more than once at the same simulated instant.
+        while waits
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap()
+            != expected
+        {
+            assert!(Instant::now() < deadline, "expected {expected:?}");
+        }
+    }
 
     #[test]
     fn scales_the_reference_point_using_landscape_dimensions() {
@@ -80,58 +121,90 @@ mod tests {
     }
 
     #[test]
-    fn waits_after_each_completed_tap_and_stops_before_the_next_one() {
-        let cancellation = OperationCancellation::default();
-        let calls = std::cell::RefCell::new(Vec::new());
-        repeat_taps(
-            &cancellation,
-            || {
-                calls.borrow_mut().push("tap completed");
-                Ok(())
-            },
-            || {
-                let mut calls = calls.borrow_mut();
-                calls.push("wait");
-                if calls.len() == 4 {
-                    cancellation.cancel();
-                }
-                Duration::ZERO
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            *calls.borrow(),
-            ["tap completed", "wait", "tap completed", "wait"]
-        );
-    }
-
-    #[test]
-    fn cancellation_interrupts_the_delay_without_a_second_tap() {
-        let cancellation = OperationCancellation::default();
-        let (waiting, started_waiting) = mpsc::channel();
-        let (finished, worker_done) = mpsc::channel();
-        let worker_cancel = cancellation.clone();
+    fn pause_preserves_the_sampled_interval_and_stop_interrupts_the_next_one() {
+        let run = test_run();
+        let control = run.control();
+        let waits = run.lease().cancellation().signal().observe_waits();
+        let (send, calls) = mpsc::channel();
         let worker = std::thread::spawn(move || {
-            let mut taps = 0;
             repeat_taps(
-                &worker_cancel,
+                &run.control(),
                 || {
-                    taps += 1;
+                    send.send("tap").unwrap();
                     Ok(())
                 },
                 || {
-                    waiting.send(()).unwrap();
-                    Duration::from_secs(30)
+                    send.send("sample").unwrap();
+                    INTERVAL
                 },
             )
             .unwrap();
-            finished.send(taps).unwrap();
+            send.send("stopped").unwrap();
         });
-        started_waiting
-            .recv_timeout(Duration::from_secs(2))
-            .unwrap();
-        cancellation.cancel();
-        assert_eq!(worker_done.recv_timeout(Duration::from_secs(2)).unwrap(), 1);
+
+        expect_wait(&waits, Some(500));
+        assert_eq!(calls.try_iter().collect::<Vec<_>>(), ["tap", "sample"]);
+        control.set_test_time(Duration::from_millis(200));
+        control.request_pause().unwrap();
+        expect_wait(&waits, None);
+        control.set_test_time(Duration::from_millis(20_200));
+        control.request_resume().unwrap();
+        expect_wait(&waits, Some(300));
+        control.set_test_time(Duration::from_millis(20_499));
+        expect_wait(&waits, Some(1));
+        assert_eq!(calls.try_recv(), Err(mpsc::TryRecvError::Empty));
+
+        control.set_test_time(Duration::from_millis(20_500));
+        expect_wait(&waits, Some(500));
+        assert_eq!(calls.try_iter().collect::<Vec<_>>(), ["tap", "sample"]);
+        control.request_stop();
+        assert_eq!(calls.recv_timeout(TIMEOUT).unwrap(), "stopped");
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn pause_after_an_expired_interval_holds_the_next_tap_without_resampling() {
+        let run = test_run();
+        let control = run.control();
+        let waits = run.lease().cancellation().signal().observe_waits();
+        let (send, calls) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let control = run.control();
+            let mut taps = 0;
+            let result = repeat_taps_with_wait(
+                &control,
+                || {
+                    taps += 1;
+                    send.send("tap").unwrap();
+                    match taps {
+                        1 => Ok(()),
+                        2 => {
+                            assert_eq!(control.snapshot().phase, ControlPhase::Ready);
+                            Err("touch failed".into())
+                        }
+                        _ => panic!("retried a failed tap"),
+                    }
+                },
+                || {
+                    send.send("sample").unwrap();
+                    control.wait(INTERVAL)?;
+                    // Pause after the first interval returns, before the next checkpoint.
+                    control.request_pause()
+                },
+            );
+            assert_eq!(result, Err("touch failed".into()));
+            send.send("failed").unwrap();
+        });
+
+        expect_wait(&waits, Some(500));
+        assert_eq!(calls.try_iter().collect::<Vec<_>>(), ["tap", "sample"]);
+        control.set_test_time(INTERVAL);
+        expect_wait(&waits, None);
+        assert_eq!(calls.try_recv(), Err(mpsc::TryRecvError::Empty));
+        // No further clock advance is needed to dispatch the second tap.
+        control.request_resume().unwrap();
+        assert_eq!(calls.recv_timeout(TIMEOUT).unwrap(), "tap");
+        assert_eq!(calls.recv_timeout(TIMEOUT).unwrap(), "failed");
         worker.join().unwrap();
     }
 }

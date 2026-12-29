@@ -1,7 +1,7 @@
+use crate::automation_control::{run::AutomationRun, AutomationControl};
 use crate::device::{ConnectionPurpose, DeviceTarget};
 use crate::device_operation::{
     AutomationKind, DeviceOperation, DeviceOperationCoordinator, DeviceOperationLease,
-    OperationCancellation,
 };
 use crate::{ProfileApp, ProfileState};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -32,7 +32,7 @@ pub(crate) enum LotteryDrawStatus {
 #[derive(Default)]
 pub(crate) struct LotteryDrawHandle {
     status: LotteryDrawStatus,
-    cancellation: Option<OperationCancellation>,
+    control: Option<AutomationControl>,
 }
 
 impl LotteryDrawHandle {
@@ -41,13 +41,39 @@ impl LotteryDrawHandle {
         notify(self.status.clone());
     }
 
+    fn start(
+        &mut self,
+        coordinator: &DeviceOperationCoordinator,
+        target: impl FnOnce() -> Result<DeviceTarget, String>,
+        notify: impl Fn(LotteryDrawStatus),
+        spawn: impl FnOnce(AutomationRun, DeviceTarget) -> std::io::Result<()>,
+    ) -> Result<(), String> {
+        let run = AutomationRun::new(coordinator.reserve(OPERATION)?);
+        let target = target()?;
+        self.control = Some(run.control());
+        self.update(LotteryDrawStatus::Starting, &notify);
+
+        if let Err(error) = spawn(run, target) {
+            let message = format!("无法启动奖池抽取任务：{error}");
+            self.control = None;
+            self.update(
+                LotteryDrawStatus::Error {
+                    message: message.clone(),
+                },
+                &notify,
+            );
+            return Err(message);
+        }
+        Ok(())
+    }
+
     fn stop(&mut self, notify: &impl Fn(LotteryDrawStatus)) {
         if matches!(
             self.status,
             LotteryDrawStatus::Starting | LotteryDrawStatus::Running
         ) {
-            if let Some(cancellation) = &self.cancellation {
-                cancellation.cancel();
+            if let Some(control) = &self.control {
+                control.request_stop();
                 self.update(LotteryDrawStatus::Stopping, notify);
             }
         }
@@ -81,80 +107,72 @@ pub(crate) fn start_lottery_draw(
         eprintln!("[lottery-draw] {error}");
         None
     });
-    let mut current = handle.lock().unwrap();
-    let lease = coordinator.reserve(OPERATION)?;
-    let target = DeviceTarget::current(&app)?;
-    current.cancellation = Some(lease.cancellation());
-    current.update(LotteryDrawStatus::Starting, &|status| {
-        emit_status(&app, status)
-    });
+    handle.lock().unwrap().start(
+        &coordinator,
+        || DeviceTarget::current(&app),
+        |status| emit_status(&app, status),
+        |run, target| spawn_worker(app.clone(), target, point, run),
+    )
+}
 
-    let worker_handle = app.command_state::<Mutex<LotteryDrawHandle>>();
-    let worker_app = app.clone();
-    let worker = std::thread::Builder::new()
+fn spawn_worker(
+    app: ProfileApp,
+    target: DeviceTarget,
+    point: Option<LotteryDrawPosition>,
+    run: AutomationRun,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
         .name("lottery-draw".into())
         .spawn(move || {
+            let handle = app.command_state::<Mutex<LotteryDrawHandle>>();
             execute(
-                &worker_handle,
-                lease,
-                |status| emit_status(&worker_app, status),
-                |cancellation| {
-                    let device = target.connect(&worker_app, ConnectionPurpose::Automation)?;
-                    device.reserve(cancellation)?;
-                    let mut input = device.tap_session(&worker_app)?;
-                    Ok(move |cancellation: &OperationCancellation| {
-                        let _stream = input._stream;
-                        let size = input.size;
-                        let touch = &mut input.touch;
-                        runner::run(touch.as_mut(), size, point, cancellation)
-                    })
+                &handle,
+                run,
+                |status| emit_status(&app, status),
+                |lease| {
+                    let device = target.connect(&app, ConnectionPurpose::Automation)?;
+                    device.reserve(&lease.cancellation())?;
+                    device.tap_session(&app)
+                },
+                |mut session, control| {
+                    runner::run(session.touch.as_mut(), session.size, point, control)
                 },
             );
-        });
-    if let Err(error) = worker {
-        let message = format!("无法启动奖池抽取任务：{error}");
-        current.cancellation = None;
-        current.update(
-            LotteryDrawStatus::Error {
-                message: message.clone(),
-            },
-            &|status| {
-                emit_status(&app, status);
-            },
-        );
-        return Err(message);
-    }
+        })?;
     Ok(())
 }
 
-fn execute<R>(
+fn execute<T>(
     handle: &Mutex<LotteryDrawHandle>,
-    lease: DeviceOperationLease,
+    run: AutomationRun,
     notify: impl Fn(LotteryDrawStatus),
-    prepare: impl FnOnce(&OperationCancellation) -> Result<R, String>,
-) where
-    R: FnOnce(&OperationCancellation) -> Result<(), String>,
-{
-    let cancellation = lease.cancellation();
+    prepare: impl FnOnce(&DeviceOperationLease) -> Result<T, String>,
+    draw: impl FnOnce(T, &AutomationControl) -> Result<(), String>,
+) {
+    let control = run.control();
     let result = (|| {
-        cancellation.check()?;
-        let run = prepare(&cancellation)?;
+        if control.is_cancelled() {
+            return Ok(());
+        }
+        let session = prepare(run.lease())?;
         {
             let mut handle = handle.lock().unwrap();
-            cancellation.check()?;
+            if control.is_cancelled() {
+                return Ok(());
+            }
             handle.update(LotteryDrawStatus::Running, &notify);
         }
-        run(&cancellation)
+        draw(session, &control)
     })();
 
     let mut handle = handle.lock().unwrap();
     let status = match result {
-        Err(message) if !cancellation.is_cancelled() => LotteryDrawStatus::Error { message },
+        Err(message) if !control.is_cancelled() => LotteryDrawStatus::Error { message },
         _ => LotteryDrawStatus::Stopped,
     };
-    handle.cancellation = None;
-    drop(cancellation);
-    drop(lease);
+    // Release the device before publishing the terminal event, still serialized with start.
+    handle.control = None;
+    drop(run);
     handle.update(status, &notify);
 }
 
@@ -182,92 +200,4 @@ pub(crate) fn get_lottery_draw_status(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-
-    fn start(
-        coordinator: &DeviceOperationCoordinator,
-    ) -> (Mutex<LotteryDrawHandle>, DeviceOperationLease) {
-        let lease = coordinator.reserve(OPERATION).unwrap();
-        let handle = LotteryDrawHandle {
-            status: LotteryDrawStatus::Starting,
-            cancellation: Some(lease.cancellation()),
-        };
-        (Mutex::new(handle), lease)
-    }
-
-    #[test]
-    fn stopping_during_startup_does_not_run_the_click_loop() {
-        let coordinator = DeviceOperationCoordinator::default();
-        let (handle, lease) = start(&coordinator);
-        let statuses = RefCell::new(Vec::new());
-        let notify = |status| statuses.borrow_mut().push(status);
-        execute(&handle, lease, notify, |_| {
-            handle.lock().unwrap().stop(&notify);
-            Ok(|_: &OperationCancellation| panic!("cancelled startup sent a click"))
-        });
-        assert_eq!(
-            *statuses.borrow(),
-            [LotteryDrawStatus::Stopping, LotteryDrawStatus::Stopped]
-        );
-        assert!(coordinator.reserve(OPERATION).is_ok());
-    }
-
-    #[test]
-    fn stop_preserves_device_ownership_until_an_in_flight_click_returns() {
-        let root = tempfile::tempdir().unwrap();
-        let coordinator =
-            DeviceOperationCoordinator::for_profile(root.path(), uuid::Uuid::new_v4());
-        let other_profile =
-            DeviceOperationCoordinator::for_profile(root.path(), uuid::Uuid::new_v4());
-        let (handle, lease) = start(&coordinator);
-        let statuses = RefCell::new(Vec::new());
-        let notify = |status| statuses.borrow_mut().push(status);
-        execute(&handle, lease, notify, |cancellation| {
-            cancellation.bind_device("device")?;
-            Ok(|cancellation: &OperationCancellation| {
-                handle.lock().unwrap().stop(&notify);
-                assert!(cancellation.is_cancelled());
-                assert!(other_profile
-                    .reserve(OPERATION)?
-                    .bind_device("device")
-                    .is_err());
-                Ok(())
-            })
-        });
-        assert_eq!(
-            *statuses.borrow(),
-            [
-                LotteryDrawStatus::Running,
-                LotteryDrawStatus::Stopping,
-                LotteryDrawStatus::Stopped,
-            ]
-        );
-        assert!(other_profile
-            .reserve(OPERATION)
-            .unwrap()
-            .bind_device("device")
-            .is_ok());
-    }
-
-    #[test]
-    fn a_device_error_releases_ownership_before_reporting_failure() {
-        let coordinator = DeviceOperationCoordinator::default();
-        let (handle, lease) = start(&coordinator);
-        let notify = |status| {
-            if matches!(status, LotteryDrawStatus::Error { .. }) {
-                assert!(coordinator.reserve(OPERATION).is_ok());
-            }
-        };
-        execute(&handle, lease, notify, |_| {
-            Ok(|_: &OperationCancellation| Err("device offline".into()))
-        });
-        assert_eq!(
-            handle.lock().unwrap().status,
-            LotteryDrawStatus::Error {
-                message: "device offline".into()
-            }
-        );
-    }
-}
+mod tests;
