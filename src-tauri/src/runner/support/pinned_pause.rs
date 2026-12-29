@@ -74,7 +74,7 @@ impl BattleRunHandle {
         refresh_count: u32,
     ) -> Option<PinnedSupportPause> {
         let mut control = self.pinned_pause.lock().unwrap();
-        if self.cancel.load(Ordering::Relaxed)
+        if self.control.is_cancelled()
             || !self
                 .transition_lifecycle(RunnerLifecycleEvent::VerificationBlocked)
                 .accepted
@@ -103,8 +103,8 @@ impl BattleRunHandle {
         decision: PinnedSupportDecision,
     ) -> Result<(), String> {
         let mut control = self.pinned_pause.lock().unwrap();
-        if self.cancel.load(Ordering::Relaxed)
-            || *self.state.lock().unwrap() != RunnerState::Paused
+        if self.control.is_cancelled()
+            || !self.state.lock().unwrap().awaiting_decision()
             || control.retry_requested
             || !control
                 .report
@@ -122,7 +122,7 @@ impl BattleRunHandle {
 
     fn finish_support_pause_if_ready(&self) -> bool {
         let mut control = self.pinned_pause.lock().unwrap();
-        if !self.cancel.load(Ordering::Relaxed) {
+        if !self.control.is_cancelled() {
             if !control.retry_requested {
                 return false;
             }
@@ -140,27 +140,26 @@ impl Runner {
         target: &PinnedSupport,
         issue: SearchIssue,
         refresh_count: u32,
-    ) {
+    ) -> AutomationResult<()> {
         let Some(report) =
             self.run
                 .pause_for_support(&self.config.project_id, target, issue, refresh_count)
         else {
-            return;
+            return self.check_stop();
         };
         self.emit_warn("SupportSelect", &format!("{}，已暂停", report.reason));
         let _ = self.app_handle.emit(EVENT, Some(report));
         while !self.run.finish_support_pause_if_ready() {
-            self.checkpoint_run_statistics_if_due();
-            thread::sleep(Duration::from_millis(100));
+            self.wait_for_decision_poll();
         }
         let _ = self
             .app_handle
             .emit(EVENT, Option::<PinnedSupportPause>::None);
-        if !self.is_cancelled() {
-            self.emit("SupportSelect", "重新查找固定助战");
-        }
+        self.check_stop()?;
+        self.emit("SupportSelect", "重新查找固定助战");
         // Return to the regular detector. The player may already be on the
         // team screen, where a saved row position must never be replayed.
+        Ok(())
     }
 }
 

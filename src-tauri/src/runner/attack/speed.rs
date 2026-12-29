@@ -89,7 +89,7 @@ impl Runner {
     pub(super) fn poll_battle_speed(&mut self) -> AutomationResult<bool> {
         let speed = self.read_battle_speed()?;
         let mut wait = self.battle.speed_wait;
-        let action = wait.poll(Instant::now(), speed, || {
+        let action = wait.poll(self.now(), speed, || {
             match self.sidecar().detect(None).recoverable()? {
                 Ok(Screen::Attack) => self.read_battle_speed().map(Some),
                 _ => Ok(None),
@@ -104,7 +104,7 @@ impl Runner {
             SpeedAction::Switch => {
                 self.emit("Attack", "检测到战斗速度为一级，现在切换为二级。");
                 if self.tap_at("Attack", ATTACK_SCREEN_SPEED_BUTTON) {
-                    self.battle.speed_wait.tapped(Instant::now());
+                    self.battle.speed_wait.tapped(self.now());
                 }
                 Ok(false)
             }
@@ -126,7 +126,7 @@ mod tests {
     fn swallowed_taps_are_spaced_and_bounded_until_submission() {
         let mut battle = BattleState::new();
         battle.transition(BattleFlowEvent::AttackScreenDetected);
-        let mut now = Instant::now();
+        let mut now = Instant::ZERO;
         for _ in 0..4 {
             let wait = &mut battle.speed_wait;
             assert_eq!(
@@ -165,7 +165,7 @@ mod tests {
     #[test]
     fn switch_requires_two_normal_readings_on_attack() {
         let mut wait = BattleSpeedWait::default();
-        let now = Instant::now();
+        let now = Instant::ZERO;
         assert_eq!(wait.poll(now, Speed::Double, || panic!()).unwrap(), Ready);
         assert_eq!(wait.poll(now, Speed::Normal, || Ok(None)).unwrap(), Wait);
         assert_eq!(
@@ -185,7 +185,7 @@ mod tests {
     #[test]
     fn unreadable_speed_times_out_only_on_confirmed_attack_page() {
         let mut wait = BattleSpeedWait::default();
-        let now = Instant::now();
+        let now = Instant::ZERO;
         assert_eq!(
             wait.poll(now, Speed::Unreadable, || panic!()).unwrap(),
             Wait

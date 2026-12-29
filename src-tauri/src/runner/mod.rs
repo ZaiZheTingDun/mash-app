@@ -1,7 +1,7 @@
 //! Battle automation engine and runtime helpers.
 //! Public runner DTOs live in submodules; this module keeps the high-level loop.
 
-use crate::automation_error::{AutomationResult, AutomationResultExt};
+use crate::automation_error::{AutomationError, AutomationResult, AutomationResultExt};
 mod actions;
 mod ap_recovery;
 mod attack;

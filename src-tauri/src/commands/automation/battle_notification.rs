@@ -3,7 +3,7 @@ use crate::runner::{
     BattleRunHandle, BattleRunProgressEvent, BattleStopReason, InterludeWorkflowConfig,
     RankUpQuestWorkflowConfig, RunnerState,
 };
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::Arc;
 use tauri_plugin_notification::NotificationExt;
 
 pub(super) fn task_name(
@@ -70,11 +70,10 @@ pub(super) struct BattleFinish<N: Fn(String) -> tauri_plugin_notification::Resul
 impl<N: Fn(String) -> tauri_plugin_notification::Result<()>> Drop for BattleFinish<N> {
     fn drop(&mut self) {
         let state = self.run.state.lock().unwrap().clone();
-        let cancelled = self.run.cancel.load(Ordering::Relaxed);
         if let Some(recorder) = &self.recorder {
             recorder.finish(&state);
         }
-        if cancelled {
+        if self.run.control.is_cancelled() {
             return;
         }
         let body = match state {

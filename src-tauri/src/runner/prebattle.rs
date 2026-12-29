@@ -105,7 +105,7 @@ impl Runner {
                 }
             }
             let mut result = self.check_team(&image_path);
-            if artwork_wait.observe(!result.issues.is_empty(), Instant::now())
+            if artwork_wait.observe(!result.issues.is_empty(), self.now())
                 == TeamArtworkLoadGate::Waiting
             {
                 if !loading_message_emitted {
@@ -145,7 +145,7 @@ impl Runner {
             }
             self.transition_battle_flow(BattleFlowEvent::QuestStartTapped {
                 source: BattleLoadSource::TeamConfirm,
-                at: Instant::now(),
+                at: self.now(),
             });
             self.emit("TeamConfirm", "已点击开始任务，等待进入战斗页面");
             battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
@@ -158,9 +158,13 @@ impl Runner {
             return false;
         };
         let image_path = snapshot.path().join("team-confirm.png");
-        matches!(self.sidecar().detect(Some(&image_path)), Ok(Screen::TeamConfirm))
-            && !self.sidecar().recognize_owned_grand_ce(&image_path, None)
-                .is_ok_and(|frame| frame.popup_present)
+        matches!(
+            self.sidecar().detect(Some(&image_path)),
+            Ok(Screen::TeamConfirm)
+        ) && !self
+            .sidecar()
+            .recognize_owned_grand_ce(&image_path, None)
+            .is_ok_and(|frame| frame.popup_present)
     }
 
     fn capture_team_confirm_frame(&mut self) -> AutomationResult<tempfile::TempDir> {

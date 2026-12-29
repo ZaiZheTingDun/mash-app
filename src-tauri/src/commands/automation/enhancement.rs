@@ -110,7 +110,7 @@ pub(crate) fn start_enhancement_automation(
             device_target,
             &automation_lease,
             &debug::DebugSidecar(debug_sidecar.clone()),
-            &cancel,
+            &|| cancel.load(Ordering::Relaxed),
             StartupFeedback {
                 scope: "enhancement",
                 progress: &|message| emit_enhancement_status(&app, &state, "", message),

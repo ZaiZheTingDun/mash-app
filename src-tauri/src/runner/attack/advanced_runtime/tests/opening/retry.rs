@@ -23,7 +23,7 @@ fn selection(io: &mut Opening, scene: &AdvancedBattleScene) -> AttackRetryPlan {
 }
 
 fn submit(battle: &mut BattleState, picks: &[Pick]) {
-    let at = Instant::now();
+    let at = Instant::ZERO;
     let entry = if battle.awaiting_attack_resolution() {
         BattleFlowEvent::AttackReturnTapped { at }
     } else {

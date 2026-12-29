@@ -17,7 +17,7 @@ use rmcp::{ErrorData, RoleServer, ServerHandler};
 use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::sync::{atomic::Ordering, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 pub(super) struct McpTools {
@@ -303,7 +303,12 @@ impl McpTools {
 fn run_snapshot(handle: &RunnerHandle, run_id: &str, stop: bool) -> Result<Value, String> {
     let not_found = || "未找到此 MCP 战斗任务".to_string();
     let run = handle.latest_mcp.as_ref().ok_or_else(not_found)?;
-    if stop && !Arc::ptr_eq(run, &handle.current) {
+    if stop
+        && !handle
+            .current
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(run, current))
+    {
         return Err(not_found());
     }
     let verification = run
@@ -317,12 +322,10 @@ fn run_snapshot(handle: &RunnerHandle, run_id: &str, stop: bool) -> Result<Value
     drop(verification);
     let state = run.state.lock().map_err(|error| error.to_string())?;
     let progress = run.progress.lock().map_err(|error| error.to_string())?;
-    let active = matches!(
-        *state,
-        RunnerState::Starting | RunnerState::Running | RunnerState::Paused
-    );
+    let active = state.is_active();
     if stop && active {
-        run.cancel.store(true, Ordering::Relaxed);
+        // The snapshot already holds the state lock used by worker_started.
+        run.control.request_stop();
     }
     let status = if *state == RunnerState::Idle {
         "stopped"
@@ -335,8 +338,8 @@ fn run_snapshot(handle: &RunnerHandle, run_id: &str, stop: bool) -> Result<Value
     };
     Ok(json!({
         "runId": run_id, "status": status, "progress": *progress, "error": error,
-        "stopRequested": active && run.cancel.load(Ordering::Relaxed),
-        "teamVerification": if *state == RunnerState::Paused { check } else { None },
+        "stopRequested": active && run.control.is_cancelled(),
+        "teamVerification": if state.awaiting_decision() { check } else { None },
     }))
 }
 
@@ -453,7 +456,7 @@ mod tests {
     #[test]
     fn mcp_stop_during_startup_prevents_the_worker_from_entering_running() {
         let id = uuid::Uuid::new_v4();
-        let run = Arc::new(BattleRunHandle::new(id, RunnerState::Starting, None));
+        let run = Arc::new(BattleRunHandle::for_test(id, RunnerState::Starting, None));
         let mut handle = RunnerHandle::new_idle();
         handle.replace_current(run.clone(), true);
 
@@ -477,17 +480,58 @@ mod tests {
     }
 
     #[test]
+    fn mcp_can_stop_its_desktop_paused_run_without_resuming_it() {
+        use crate::automation_control::{ControlError, WaitEvent};
+        use crate::runner::RunnerLifecycleEvent;
+
+        let id = uuid::Uuid::new_v4();
+        let run = Arc::new(BattleRunHandle::for_test(id, RunnerState::Running, None));
+        let mut handle = RunnerHandle::new_idle();
+        handle.replace_current(run.clone(), true);
+        run.set_paused(true).unwrap();
+        let id = id.to_string();
+        let result = run
+            .control
+            .wait_observed(std::time::Duration::ZERO, |event| {
+                assert_eq!(event, WaitEvent::Paused);
+                assert!(
+                    run.transition_lifecycle(RunnerLifecycleEvent::PauseEntered)
+                        .accepted
+                );
+                let snapshot = run_snapshot(&handle, &id, true).unwrap();
+                assert_eq!(snapshot["status"], "paused");
+                assert_eq!(snapshot["stopRequested"], true);
+                assert!(snapshot["teamVerification"].is_null());
+                None
+            });
+        assert_eq!(result, Err(ControlError::Cancelled));
+        assert!(
+            run.transition_lifecycle(RunnerLifecycleEvent::StopRequested)
+                .accepted
+        );
+        let stopped = run_snapshot(&handle, &id, false).unwrap();
+        assert_eq!(stopped["status"], "stopped");
+        assert_eq!(stopped["stopRequested"], false);
+    }
+
+    #[test]
     fn stale_or_desktop_runs_cannot_be_cancelled_from_mcp() {
         let mut runner = RunnerHandle::new_idle();
+        assert!(run_snapshot(&runner, "no-task", false).is_err());
+        assert!(run_snapshot(&runner, "no-task", true).is_err());
         let run_id = uuid::Uuid::new_v4();
-        let run = Arc::new(BattleRunHandle::new(run_id, RunnerState::Running, None));
+        let run = Arc::new(BattleRunHandle::for_test(
+            run_id,
+            RunnerState::Running,
+            None,
+        ));
         let run_id = run_id.to_string();
         runner.replace_current(run.clone(), false);
         assert!(run_snapshot(&runner, &run_id, true).is_err());
 
         runner.replace_current(run.clone(), true);
         assert!(run_snapshot(&runner, "another-run", true).is_err());
-        assert!(!run.cancel.load(Ordering::Relaxed));
+        assert!(!run.control.is_cancelled());
 
         let stopping = run_snapshot(&runner, &run_id, true).unwrap();
         assert_eq!(stopping["status"], "running");
@@ -502,7 +546,11 @@ mod tests {
     fn desktop_runs_preserve_the_latest_mcp_result_until_another_mcp_start() {
         let mut runner = RunnerHandle::new_idle();
         let mcp_id = uuid::Uuid::new_v4();
-        let mcp_run = Arc::new(BattleRunHandle::new(mcp_id, RunnerState::Starting, Some(3)));
+        let mcp_run = Arc::new(BattleRunHandle::for_test(
+            mcp_id,
+            RunnerState::Starting,
+            Some(3),
+        ));
         runner.replace_current(mcp_run.clone(), true);
 
         *mcp_run.state.lock().unwrap() = RunnerState::Error {
@@ -516,7 +564,11 @@ mod tests {
         assert_eq!(expected["progress"]["maxRuns"], 3);
 
         let desktop_id = uuid::Uuid::new_v4();
-        let desktop = Arc::new(BattleRunHandle::new(desktop_id, RunnerState::Running, None));
+        let desktop = Arc::new(BattleRunHandle::for_test(
+            desktop_id,
+            RunnerState::Running,
+            None,
+        ));
         runner.replace_current(desktop.clone(), false);
         assert_eq!(
             run_snapshot(&runner, &mcp_id.to_string(), false).unwrap(),
@@ -525,11 +577,15 @@ mod tests {
         assert!(run_snapshot(&runner, &mcp_id.to_string(), true).is_err());
         assert!(run_snapshot(&runner, &desktop_id.to_string(), false).is_err());
         assert!(run_snapshot(&runner, &desktop_id.to_string(), true).is_err());
-        assert!(!desktop.cancel.load(Ordering::Relaxed));
+        assert!(!desktop.control.is_cancelled());
 
         let next_id = uuid::Uuid::new_v4();
         runner.replace_current(
-            Arc::new(BattleRunHandle::new(next_id, RunnerState::Starting, None)),
+            Arc::new(BattleRunHandle::for_test(
+                next_id,
+                RunnerState::Starting,
+                None,
+            )),
             true,
         );
         assert!(run_snapshot(&runner, &mcp_id.to_string(), false).is_err());

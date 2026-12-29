@@ -383,11 +383,11 @@ impl BondLimitRuntime {
         }
     }
 
-    pub(crate) fn begin_quest_return(&mut self) {
+    pub(crate) fn begin_quest_return(&mut self, now: Instant) {
         self.returning = Some(QuestReturn {
-            deadline: Instant::now() + RETURN_TIMEOUT,
+            deadline: now + RETURN_TIMEOUT,
             badge: None,
-            last_tap: Some(Instant::now()),
+            last_tap: Some(now),
         });
     }
 }
@@ -493,7 +493,7 @@ impl Runner {
 
     /// Waits for the overlay once the artwork of a level-up covers `page`.
     fn bond_page_left(&mut self, page: &str) -> AutomationResult<bool> {
-        let deadline = Instant::now() + OVERLAY_OPEN_TIMEOUT;
+        let deadline = self.now() + OVERLAY_OPEN_TIMEOUT;
         loop {
             let label = self
                 .sidecar()
@@ -502,7 +502,7 @@ impl Runner {
                 .map(|(label, _)| label)
                 .unwrap_or_else(|_| page.to_string());
             let covered = label == Screen::Unknown.to_string();
-            if !covered || self.is_cancelled() || Instant::now() >= deadline {
+            if !covered || self.is_cancelled() || self.now() >= deadline {
                 return Ok(label != page);
             }
             thread::sleep(PAGE_POLL);
@@ -645,8 +645,8 @@ impl Runner {
             if self.is_cancelled() || !self.tap_at(SCREEN, DETAIL_CLOSE) {
                 return Ok(false);
             }
-            let deadline = Instant::now() + DETAIL_CLOSE_TIMEOUT;
-            while Instant::now() < deadline && !self.is_cancelled() {
+            let deadline = self.now() + DETAIL_CLOSE_TIMEOUT;
+            while self.now() < deadline && !self.is_cancelled() {
                 thread::sleep(PAGE_POLL);
                 if matches!(
                     self.sidecar().detect(None).recoverable()?,
@@ -669,18 +669,16 @@ impl Runner {
         timeout: Duration,
         accept: impl Fn(&BondLimitPage) -> bool,
     ) -> AutomationResult<Option<BondLimitPage>> {
-        let deadline = Instant::now() + timeout;
+        let deadline = self.now() + timeout;
         let mut previous: Option<BondLimitPage> = None;
-        while Instant::now() < deadline {
-            if self.is_cancelled() {
-                return Ok(None);
-            }
-            thread::sleep(PAGE_POLL);
-            match self
+        while self.now() < deadline {
+            self.run.control.wait_for_stop(PAGE_POLL)?;
+            let reading = self
                 .sidecar()
                 .read_bond_limit_page(None, servant_id)
-                .recoverable()?
-            {
+                .recoverable()?;
+            self.check_stop()?;
+            match reading {
                 Ok(page) if accept(&page) => {
                     if previous
                         .as_ref()
@@ -697,6 +695,8 @@ impl Runner {
                 }
             }
         }
+        // A cancelled read must never fall back to an earlier incomplete page.
+        self.check_stop()?;
         Ok(None)
     }
 
@@ -874,7 +874,7 @@ impl Runner {
         let Some(mut state) = self.bond_limit.returning.take() else {
             return Ok(false);
         };
-        let now = Instant::now();
+        let now = self.now();
         match screen {
             Screen::Unknown => {}
             Screen::BattleResultContinue => {
@@ -932,7 +932,7 @@ impl Runner {
                 badge.y + LAST_PLAYED_CARD_OFFSET.1,
             );
             self.tap_at(LIST_SCREEN, card);
-            state.last_tap = Some(Instant::now());
+            state.last_tap = Some(self.now());
             state.badge = None;
         }
         self.bond_limit.returning = Some(state);

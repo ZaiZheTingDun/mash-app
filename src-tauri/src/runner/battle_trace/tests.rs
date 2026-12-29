@@ -106,7 +106,7 @@ fn card_recognition_trace_records_options_from_each_rust_request() {
 #[test]
 fn one_battle_links_support_load_retries_and_two_turns_to_the_observed_result() {
     let run_id = uuid::Uuid::new_v4();
-    let at = Instant::now();
+    let at = Instant::ZERO;
     let spans = capture(|| {
         let detect = serde_json::json!({ "cmd": "detect" });
         assert!(telemetry::sidecar_span(&detect).is_disabled());
@@ -292,7 +292,7 @@ fn battle_closes_on_load_timeout_cancel_failure_or_known_departure() {
     let spans = capture(|| {
         let mut trace = BattleTrace::new(uuid::Uuid::new_v4());
         let mut battle = BattleState::new();
-        let at = Instant::now();
+        let at = Instant::ZERO;
         trace.on_transition(battle.transition(quest_start(at)), 1);
         trace.on_transition(battle.transition(loading(Screen::Unknown, at, 1)), 1);
         trace.begin(2, "resumed");

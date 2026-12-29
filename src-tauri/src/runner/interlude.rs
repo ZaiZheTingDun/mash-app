@@ -37,6 +37,13 @@ enum MapReturnAction {
     ContinueQuest,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum InterludeWait {
+    Pending,
+    TimedOut,
+    Stopped,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UnlockSample {
     Candidate,
@@ -234,6 +241,10 @@ impl InterludeRuntime {
         true
     }
 
+    pub(super) fn is_battle_takeover(&self) -> bool {
+        matches!(self.phase, InterludePhase::CurrentBattle { .. })
+    }
+
     fn observe_battle_takeover(&mut self, screen: Screen) -> Option<BattleTakeoverAction> {
         let InterludePhase::CurrentBattle {
             battle_seen,
@@ -293,6 +304,21 @@ impl InterludeRuntime {
             InterludeWorkflowConfig::Single(identity) => Some(identity),
             InterludeWorkflowConfig::All => None,
         })
+    }
+
+    fn poll_wait(&mut self, run: &BattleRunHandle, limit: u32) -> InterludeWait {
+        // A refused tap can mean stop or an already reported touch failure.
+        // Leave either outcome to the main loop, without counting or retrying.
+        let failed = matches!(*run.state.lock().unwrap(), RunnerState::Error { .. });
+        if failed || run.control.is_cancelled() {
+            return InterludeWait::Stopped;
+        }
+        self.waited += 1;
+        if self.waited >= limit {
+            InterludeWait::TimedOut
+        } else {
+            InterludeWait::Pending
+        }
     }
 
     fn wait_for_map_rows(&self, view: &InterludeRows) -> bool {
@@ -490,7 +516,7 @@ impl Runner {
         if self
             .interlude
             .as_ref()
-            .is_some_and(|runtime| matches!(runtime.phase, InterludePhase::CurrentBattle { .. }))
+            .is_some_and(InterludeRuntime::is_battle_takeover)
         {
             self.finish_current_interlude_battle(Screen::BattleResultContinue);
         }
@@ -659,7 +685,7 @@ impl Runner {
         let (Some(attempt), Some(identity)) = (runtime.attempt.as_mut(), runtime.active) else {
             return Ok(());
         };
-        if !attempt.entry_retry_due(screen, Instant::now()) {
+        if !attempt.entry_retry_due(screen, self.now()) {
             return Ok(());
         }
         let label = screen.to_string();
@@ -675,7 +701,7 @@ impl Runner {
             }
             Err(error) => self.emit_debug(&label, &format!("暂时无法确认幕间关卡位置: {error}")),
         }
-        attempt.schedule_entry_retry(screen, Instant::now());
+        attempt.schedule_entry_retry(screen, self.now());
         Ok(())
     }
 
@@ -828,7 +854,7 @@ impl Runner {
         }
         if self.tap_interlude_row(&label, row) {
             let mut attempt = Attempt::new(progress);
-            attempt.schedule_entry_retry(screen, Instant::now());
+            attempt.schedule_entry_retry(screen, self.now());
             runtime.active = Some(row.identity);
             runtime.attempt = Some(attempt);
             runtime.unlock_samples = UnlockSamples::default();
@@ -1153,13 +1179,16 @@ impl Runner {
         screen: &str,
         message: &str,
     ) -> bool {
-        runtime.waited += 1;
-        if runtime.waited >= self.config.unknown_screen_timeout_count {
-            self.fail_action(screen, message, "等待画面切换超时".into());
-            false
-        } else {
-            self.emit(screen, message);
-            true
+        match runtime.poll_wait(&self.run, self.config.unknown_screen_timeout_count) {
+            InterludeWait::Stopped => false,
+            InterludeWait::TimedOut => {
+                self.fail_action(screen, message, "等待画面切换超时".into());
+                false
+            }
+            InterludeWait::Pending => {
+                self.emit(screen, message);
+                true
+            }
         }
     }
 

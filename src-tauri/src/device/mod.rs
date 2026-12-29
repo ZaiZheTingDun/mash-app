@@ -172,11 +172,11 @@ impl FrameSource<'_> {
         &self,
         app: &crate::ProfileApp,
         client: &mut SidecarClient,
-        cancel: Option<&std::sync::atomic::AtomicBool>,
+        is_cancelled: Option<&dyn Fn() -> bool>,
     ) -> Result<(u32, u32), CvError> {
         match self {
             Self::Mumu(binding) => client.start_mumu(binding),
-            Self::Scrcpy { adb, jar } => client.start_stream(app, adb, jar, cancel),
+            Self::Scrcpy { adb, jar } => client.start_stream(app, adb, jar, is_cancelled),
         }
     }
 

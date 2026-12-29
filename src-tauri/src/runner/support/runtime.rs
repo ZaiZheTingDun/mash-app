@@ -34,7 +34,7 @@ impl Runner {
         }
         self.transition_battle_flow(BattleFlowEvent::QuestStartTapped {
             source: BattleLoadSource::SupportSelect,
-            at: Instant::now(),
+            at: self.now(),
         });
         true
     }
@@ -352,7 +352,9 @@ impl Runner {
                     "support.scroll_redraw_wait",
                     thread::sleep(support_scroll_redraw_wait(self.touch.timing()))
                 );
-            } else if self.search.class
+            } else if self
+                .search
+                .class
                 .advance_to_all_classes(self.config.support_class_filter_mode)
             {
                 self.emit(

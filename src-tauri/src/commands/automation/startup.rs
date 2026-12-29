@@ -5,7 +5,6 @@ use crate::commands::stream::validate_stream_resolution;
 pub(crate) use crate::device::AutomationSession;
 use crate::device_operation::{DeviceOperationLease, OperationCancellation};
 use crate::operation_log::{self, DebugSource};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) struct StartupFeedback<'a> {
     pub scope: &'a str,
@@ -53,8 +52,8 @@ impl StartupError {
     }
 }
 
-fn check_cancelled(cancel: &AtomicBool) -> Result<(), StartupError> {
-    if cancel.load(Ordering::Relaxed) {
+fn check_cancelled(is_cancelled: &dyn Fn() -> bool) -> Result<(), StartupError> {
+    if is_cancelled() {
         Err(StartupError::Cancelled)
     } else {
         Ok(())
@@ -66,11 +65,27 @@ fn reserve_device(
     reserve: impl FnOnce(&OperationCancellation) -> Result<(), String>,
 ) -> Result<(), StartupError> {
     let operation = lease.cancellation();
-    // Profile shutdown cancels the device operation before it signals the runner.
+    // Other modes still receive their own stop request after profile shutdown.
     match reserve(&operation) {
         Err(_) if operation.is_cancelled() => Err(StartupError::Cancelled),
         result => result.map_err(StartupError::from),
     }
+}
+
+fn stream_size(
+    source: &crate::device::FrameSource<'_>,
+    result: Result<(u32, u32), screen::CvError>,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<(u32, u32), StartupError> {
+    // Both backends finish their in-flight request. MuMu has no retry gate.
+    check_cancelled(is_cancelled)?;
+    result.map_err(|error| {
+        let (message, debug_message) = source.startup_failure(error);
+        StartupError::Failed {
+            message,
+            debug_message,
+        }
+    })
 }
 
 pub(super) fn prepare_automation_session(
@@ -79,16 +94,17 @@ pub(super) fn prepare_automation_session(
     device_target: crate::device::DeviceTarget,
     lease: &DeviceOperationLease,
     shared_sidecar: &debug::DebugSidecar,
-    cancel: &AtomicBool,
+    is_cancelled: &dyn Fn() -> bool,
     feedback: StartupFeedback<'_>,
     configure: impl FnOnce(&mut screen::SidecarClient) -> Result<(), String>,
 ) -> Option<AutomationSession> {
     crate::recognition_diagnostics::logs::begin(app);
     let prepared = (|| -> Result<AutomationSession, StartupError> {
+        check_cancelled(is_cancelled)?;
         (feedback.progress)(device_target.connection_message());
         let device = device_target.connect(app, crate::device::ConnectionPurpose::Automation)?;
         reserve_device(lease, |operation| device.reserve(operation))?;
-        check_cancelled(cancel)?;
+        check_cancelled(is_cancelled)?;
         let source = device.frame_source(app)?;
         (feedback.progress)("正在启动视频流…");
         let mut sidecar = take_or_spawn_sidecar(shared_sidecar, server, |server| {
@@ -96,33 +112,26 @@ pub(super) fn prepare_automation_session(
         })
         .map_err(StartupError::runtime)?;
         configure(&mut sidecar)?;
-        check_cancelled(cancel)?;
+        check_cancelled(is_cancelled)?;
 
-        let stream_result = source.start(app, &mut sidecar, Some(cancel));
-        check_cancelled(cancel)?;
-        let frame_size = stream_result.map_err(|error| {
-            let (message, debug_message) = source.startup_failure(error);
-            StartupError::Failed {
-                message,
-                debug_message,
-            }
-        })?;
+        let stream_result = source.start(app, &mut sidecar, Some(is_cancelled));
+        let frame_size = stream_size(&source, stream_result, is_cancelled)?;
         validate_stream_resolution(app, &mut sidecar, &device, frame_size)?;
         Ok(device.into_automation(app, feedback.scope, sidecar, frame_size)?)
     })();
 
-    finish_startup(prepared, cancel, feedback, |message| {
+    finish_startup(prepared, is_cancelled, feedback, |message| {
         operation_log::emit_debug(app, DebugSource::App, message)
     })
 }
 
 fn finish_startup<T>(
     result: Result<T, StartupError>,
-    cancel: &AtomicBool,
+    is_cancelled: &dyn Fn() -> bool,
     feedback: StartupFeedback<'_>,
     emit_debug: impl FnOnce(String),
 ) -> Option<T> {
-    match check_cancelled(cancel).and(result) {
+    match check_cancelled(is_cancelled).and(result) {
         Ok(session) => Some(session),
         Err(StartupError::Cancelled) => {
             (feedback.cancelled)();
@@ -144,12 +153,13 @@ fn finish_startup<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::automation_control::run::AutomationRun;
     use crate::device_operation::{AutomationKind, DeviceOperation, DeviceOperationCoordinator};
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use uuid::Uuid;
 
     #[test]
-    fn closing_during_device_reservation_stops_battle_before_runner_stop_arrives() {
+    fn closing_during_device_reservation_stops_battle_without_a_second_request() {
         use super::super::{battle_notification::BattleFinish, fail_automation_start};
         use crate::battle_statistics::BattleRunRecorder;
         use crate::runner::{BattleRunHandle, RunnerLifecycleEvent, RunnerState};
@@ -161,8 +171,14 @@ mod tests {
         let lease = coordinator
             .reserve(DeviceOperation::Automation(AutomationKind::Battle))
             .unwrap();
+        let owner = AutomationRun::new(lease);
         let id = Uuid::new_v4();
-        let run = Arc::new(BattleRunHandle::new(id, RunnerState::Starting, None));
+        let run = Arc::new(BattleRunHandle::new(
+            id,
+            RunnerState::Starting,
+            None,
+            owner.control(),
+        ));
         let notifications = RefCell::new(Vec::new());
         let finish = BattleFinish {
             run: run.clone(),
@@ -173,14 +189,14 @@ mod tests {
             },
         };
 
-        let result = reserve_device(&lease, |operation| {
+        let result = reserve_device(owner.lease(), |operation| {
             assert!(coordinator.begin_close());
             operation.bind_device("device-a")
         });
-        assert!(!run.cancel.load(Ordering::Relaxed));
+        assert!(run.control.is_cancelled());
         let session = finish_startup(
             result,
-            &run.cancel,
+            &|| run.control.is_cancelled(),
             StartupFeedback {
                 scope: "runner",
                 progress: &|_| {},
@@ -192,6 +208,9 @@ mod tests {
             |_| {},
         );
         drop(finish);
+        assert!(!coordinator.is_drained());
+        drop(owner);
+        assert!(coordinator.is_drained());
         assert!(session.is_none());
         assert_eq!(*run.state.lock().unwrap(), RunnerState::Idle);
         assert!(notifications.borrow().is_empty());
@@ -204,6 +223,52 @@ mod tests {
             )
             .unwrap();
         assert_eq!(status, "stopped");
+    }
+
+    #[test]
+    fn mumu_checks_cancellation_before_using_the_returned_stream() {
+        use crate::device::{mumu, FrameSource};
+        use serde_json::json;
+
+        let devices = DeviceOperationCoordinator::default();
+        let owner = AutomationRun::new(
+            devices
+                .reserve(DeviceOperation::Automation(AutomationKind::Battle))
+                .unwrap(),
+        );
+        let control = owner.control();
+        let binding = mumu::game_binding();
+        let source = FrameSource::Mumu(&binding);
+        let mut client = screen::SidecarClient::scripted([json!({
+            "ok": true, "width": 1920, "height": 1080, "displayId": 7,
+            "control": {"version": 1, "streamId": "native", "source": "mumu"}
+        })]);
+        let size = client.start_mumu(&binding);
+        assert_eq!(size, Ok((1920, 1080)));
+        assert!(devices.begin_close());
+        assert_eq!(
+            stream_size(&source, size, &|| control.is_cancelled()),
+            Err(StartupError::Cancelled),
+        );
+        assert_eq!(client.scripted_requests().len(), 1);
+        assert!(client.scripted_requests()[0].get("confirmRetry").is_none());
+    }
+
+    #[test]
+    fn legacy_runners_also_treat_cancelled_reservations_as_stops() {
+        for kind in [
+            AutomationKind::ServantEnhancement,
+            AutomationKind::CraftEssenceEnhancement,
+            AutomationKind::FriendPointSummon,
+        ] {
+            let devices = DeviceOperationCoordinator::default();
+            let lease = devices.reserve(DeviceOperation::Automation(kind)).unwrap();
+            let result = reserve_device(&lease, |operation| {
+                assert!(devices.begin_close());
+                operation.bind_device("device-a")
+            });
+            assert_eq!(result, Err(StartupError::Cancelled));
+        }
     }
 
     #[test]
@@ -234,11 +299,12 @@ mod tests {
         let other_devices = DeviceOperationCoordinator::for_profile(dir.path(), other.id);
         let operation = DeviceOperation::Automation(AutomationKind::Battle);
         let shared = debug::DebugSidecar::new();
-        let run = BattleRunHandle::new(Uuid::new_v4(), RunnerState::Starting, None);
+        let owner = AutomationRun::new(devices.reserve(operation).unwrap());
+        let run =
+            BattleRunHandle::new(Uuid::new_v4(), RunnerState::Starting, None, owner.control());
         let messages = RefCell::new(Vec::new());
         {
-            let lease = devices.reserve(operation).unwrap();
-            lease.bind_device("device-a").unwrap();
+            owner.lease().bind_device("device-a").unwrap();
             let result = take_or_spawn_sidecar(&shared, primary.server, |server| {
                 assert_eq!(server, Server::Cn);
                 screen::SidecarClient::spawn_on_old_macos(server)
@@ -246,7 +312,7 @@ mod tests {
             .map_err(StartupError::runtime);
             let session = finish_startup(
                 result,
-                &run.cancel,
+                &|| run.control.is_cancelled(),
                 StartupFeedback {
                     scope: "runner",
                     progress: &|_| {},
@@ -267,6 +333,7 @@ mod tests {
             *run.state.lock().unwrap(),
             RunnerState::Error { .. }
         ));
+        drop(owner);
         let retry = devices.reserve(operation).unwrap();
         retry.bind_device("device-a").unwrap();
         *shared.0.lock().unwrap() = Some(screen::SidecarClient::scripted([]));
@@ -289,10 +356,14 @@ mod tests {
         };
         let debug = |message| events.borrow_mut().push(format!("debug:{message}"));
 
-        let cancel = AtomicBool::new(false);
-        assert_eq!(finish_startup(Ok(42), &cancel, feedback(), debug), Some(42));
+        let cancel = Cell::new(false);
+        let is_cancelled = || cancel.get();
+        assert_eq!(
+            finish_startup(Ok(42), &is_cancelled, feedback(), debug),
+            Some(42)
+        );
         assert!(events.borrow().is_empty());
-        cancel.store(true, Ordering::Relaxed);
+        cancel.set(true);
         for result in [
             Ok(()),
             Err(StartupError::stream("device offline".into())),
@@ -300,16 +371,19 @@ mod tests {
                 .map(|_| ())
                 .map_err(StartupError::runtime),
         ] {
-            assert_eq!(finish_startup(result, &cancel, feedback(), debug), None);
+            assert_eq!(
+                finish_startup(result, &is_cancelled, feedback(), debug),
+                None
+            );
             assert_eq!(*events.borrow(), ["cancelled"]);
             events.borrow_mut().clear();
         }
-        cancel.store(false, Ordering::Relaxed);
+        cancel.set(false);
 
         assert_eq!(
             finish_startup::<()>(
                 Err(StartupError::stream("device offline".into())),
-                &cancel,
+                &is_cancelled,
                 feedback(),
                 debug
             ),
@@ -333,7 +407,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let id = uuid::Uuid::new_v4();
-        let run = Arc::new(BattleRunHandle::new(id, RunnerState::Starting, None));
+        let run = Arc::new(BattleRunHandle::for_test(id, RunnerState::Starting, None));
         // A directory in place of the database exercises a real recorder open error.
         let recorder = BattleRunRecorder::start_at(dir.path().to_owned(), None, id, || {});
         assert!(recorder.is_err());
@@ -348,7 +422,7 @@ mod tests {
         };
         let session = finish_startup::<()>(
             Err(StartupError::from("ADB 尚未连接".to_owned())),
-            &run.cancel,
+            &|| run.control.is_cancelled(),
             StartupFeedback {
                 scope: "runner",
                 progress: &|_| {},
@@ -387,6 +461,6 @@ mod tests {
                 debug_message: None,
             }
         );
-        assert_eq!(check_cancelled(&AtomicBool::new(false)), Ok(()));
+        assert_eq!(check_cancelled(&|| false), Ok(()));
     }
 }

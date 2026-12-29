@@ -270,20 +270,22 @@ impl super::ConnectedDevice for Binding {
 }
 
 #[cfg(test)]
+pub(crate) fn game_binding() -> Binding {
+    Binding {
+        root: "MuMu".into(),
+        vm_index: 2,
+        package_name: Some("game".into()),
+        version: None,
+        local_port: None,
+        window: None,
+        window_fallback: false,
+        display_id: OnceLock::new(),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    fn game_binding() -> Binding {
-        Binding {
-            root: "MuMu".into(),
-            vm_index: 2,
-            package_name: Some("game".into()),
-            version: None,
-            local_port: None,
-            window: None,
-            window_fallback: false,
-            display_id: OnceLock::new(),
-        }
-    }
 
     #[test]
     fn native_window_is_optional_and_scoped_to_the_selected_instance() {

@@ -58,7 +58,7 @@ struct Replay {
 
 impl Replay {
     fn new() -> Self {
-        let now = Instant::now();
+        let now = Instant::ZERO;
         Self {
             search: Search::new(now),
             now,
@@ -493,20 +493,63 @@ fn resumed_confirmation_keeps_its_deadline_across_stream_changes_and_pauses() {
 }
 
 #[test]
-fn manual_pause_interrupts_cooldown_wait() {
-    let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, None);
-    run.set_paused(true).unwrap();
-    let start = Instant::now();
-    run.wait_during_pinned_search(SUPPORT_REFRESH_AVAILABLE_POLL);
-    assert!(start.elapsed() < SUPPORT_REFRESH_AVAILABLE_POLL);
-    assert!(run.pause.load(Ordering::Relaxed));
+fn resuming_cooldown_discards_cached_rows_but_keeps_progress_and_budget() {
+    let mut r = Replay::new();
+    r.scan_initial_list();
+    r.search.refresh_count = 3;
+    let progress_at = r.search.progress_at;
+    let bottom = page(2, Position::Bottom);
+    r.search.resume_after_manual_pause();
+    assert!(r.search.previous.is_none());
+    assert_eq!(r.search.progress_at, progress_at);
+    assert!(r.search.reminded);
+    assert!(matches!(r.show(&bottom), Action::Wait));
+    assert!(matches!(r.show(&bottom), Action::Refresh));
+    assert_eq!(r.search.refresh_count, 4);
 }
 
 #[test]
-fn immediate_stop_interrupts_cooldown_wait() {
-    let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, None);
-    run.request_stop();
-    let start = Instant::now();
-    run.wait_during_pinned_search(SUPPORT_REFRESH_AVAILABLE_TIMEOUT);
-    assert!(start.elapsed() < Duration::from_secs(1));
+fn cooldown_resumes_with_the_remaining_interval_or_stops_without_another_probe() {
+    use std::sync::mpsc;
+
+    let limit = Duration::from_secs(5);
+    for stop in [false, true] {
+        let run = Arc::new(BattleRunHandle::for_test(
+            uuid::Uuid::new_v4(),
+            RunnerState::Running,
+            None,
+        ));
+        run.control.set_test_time(Duration::ZERO);
+        run.set_paused(true).unwrap();
+        let worker = run.clone();
+        let (send, states) = mpsc::channel();
+        let (finish, result) = mpsc::channel();
+        thread::spawn(move || {
+            let waited = worker.wait_at_boundary(
+                SUPPORT_REFRESH_AVAILABLE_POLL,
+                &mut RunStatistics::new(None),
+                |_| send.send(worker.state.lock().unwrap().status()).unwrap(),
+            );
+            finish.send(waited).unwrap();
+        });
+
+        assert_eq!(states.recv_timeout(limit).unwrap(), "paused");
+        let held = Duration::from_secs(20);
+        run.control.set_test_time(held);
+        if stop {
+            run.request_stop();
+            assert!(matches!(
+                result.recv_timeout(limit).unwrap(),
+                Err(AutomationError::Cancelled)
+            ));
+        } else {
+            run.set_paused(false).unwrap();
+            assert_eq!(states.recv_timeout(limit).unwrap(), "running");
+            assert!(matches!(result.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            run.control
+                .set_test_time(held + SUPPORT_REFRESH_AVAILABLE_POLL);
+            assert!(matches!(result.recv_timeout(limit).unwrap(), Ok(true)));
+        }
+        assert!(states.try_recv().is_err());
+    }
 }

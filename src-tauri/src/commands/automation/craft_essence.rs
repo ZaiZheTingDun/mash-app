@@ -91,7 +91,7 @@ pub(crate) fn start_craft_essence_enhancement_automation(
             device_target,
             &automation_lease,
             &debug::DebugSidecar(debug_sidecar.clone()),
-            &handle.cancel,
+            &|| handle.cancel.load(Ordering::Relaxed),
             StartupFeedback {
                 scope: "ce-enhancement",
                 progress: &|message| emit_ce_enhancement_status(&app, &handle, "", message),

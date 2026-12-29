@@ -180,7 +180,10 @@ fn cn_owned_grand_preserves_the_positions_of_configured_ces() {
         panic!("expected one owned grand slot");
     };
     assert_eq!(member.servant.slot_index, 3);
-    assert_eq!(member.servant.expected_name, plan.formation[0].expected_name);
+    assert_eq!(
+        member.servant.expected_name,
+        plan.formation[0].expected_name
+    );
     assert_eq!(
         member.servant.template_paths,
         plan.formation[0].template_paths
@@ -224,9 +227,10 @@ fn accepts_all_ascensions_and_costumes_and_resolves_configured_ce() {
     let mut project = project();
     project.slots[0].servant_id = Some(1);
     project.slots[0].craft_essence_id = Some(1);
-    let targets = build_team_check_targets(&project, Some(dir.path()), Some(dir.path()), Server::Jp)
-        .unwrap()
-        .formation;
+    let targets =
+        build_team_check_targets(&project, Some(dir.path()), Some(dir.path()), Server::Jp)
+            .unwrap()
+            .formation;
     assert_eq!(targets[0].template_paths.len(), 3);
     assert_eq!(
         targets[1].template_paths,
@@ -287,12 +291,61 @@ fn decisions_are_scoped_to_run_and_check_and_consumed_once() {
 }
 
 #[test]
+fn team_decision_supersedes_a_pending_pause_and_is_never_replayed_after_stop() {
+    for decision in [
+        TeamVerificationDecision::Retry,
+        TeamVerificationDecision::Skip,
+    ] {
+        for stop in [false, true] {
+            let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, None);
+            run.set_paused(true).unwrap();
+            let report = run.block_for_team_check(vec![issue()]).unwrap();
+            assert!(!run.control.snapshot().manual_pause);
+            assert!(run.set_paused(false).is_err());
+            assert!(run.set_paused(true).is_err());
+            {
+                let mut check = run.team_verification.lock().unwrap();
+                assert!(check.resolve("old", report.check_id, decision).is_err());
+                check
+                    .resolve(&report.run_id, report.check_id, decision)
+                    .unwrap();
+                assert!(check
+                    .resolve(&report.run_id, report.check_id, decision)
+                    .is_err());
+            }
+            if stop {
+                run.request_stop();
+                assert!(run.take_team_decision().is_none());
+                run.team_verification.lock().unwrap().clear();
+                assert!(run.finish_cancelled());
+                assert!(run.block_for_team_check(vec![issue()]).is_none());
+            } else {
+                assert_eq!(run.take_team_decision(), Some(decision));
+                assert_eq!(*run.state.lock().unwrap(), RunnerState::Running);
+                assert!(!run
+                    .wait_at_boundary(Duration::ZERO, &mut RunStatistics::new(None), |_| panic!())
+                    .unwrap());
+            }
+            let mut check = run.team_verification.lock().unwrap();
+            assert!(check.report.is_none());
+            assert_eq!(
+                check.skipped,
+                !stop && decision == TeamVerificationDecision::Skip
+            );
+            assert!(check
+                .resolve(&report.run_id, report.check_id, decision)
+                .is_err());
+        }
+    }
+}
+
+#[test]
 fn pause_retains_live_state_until_retry_skip_or_stop() {
     let paused = runner_lifecycle_transition(
         RunnerState::Running,
         RunnerLifecycleEvent::VerificationBlocked,
     );
-    assert_eq!(paused.next, RunnerState::Paused);
+    assert!(paused.next.awaiting_decision());
     assert_eq!(paused.next.status(), "paused");
     assert_eq!(
         runner_lifecycle_transition(
@@ -310,7 +363,7 @@ fn pause_retains_live_state_until_retry_skip_or_stop() {
 
 #[test]
 fn resume_resets_load_wait_without_resetting_start_attempts() {
-    let start = Instant::now();
+    let start = Instant::ZERO;
     let mut battle = BattleState::new();
     battle.transition(BattleFlowEvent::QuestStartTapped {
         source: BattleLoadSource::TeamConfirm,
@@ -387,7 +440,7 @@ fn failure_evidence_keeps_exact_checked_frame_and_overwrites_previous_record() {
 
 #[test]
 fn unloaded_artwork_gets_fresh_attempts_and_continues_as_soon_as_ready() {
-    let start = Instant::now();
+    let start = Instant::ZERO;
     let mut wait = TeamArtworkLoadWait::default();
     assert_eq!(wait.observe(true, start), TeamArtworkLoadGate::Waiting);
     assert_eq!(
@@ -407,7 +460,7 @@ fn unloaded_artwork_gets_fresh_attempts_and_continues_as_soon_as_ready() {
 
 #[test]
 fn persistent_mismatch_pauses_after_a_bounded_wait_without_lowering_thresholds() {
-    let start = Instant::now();
+    let start = Instant::ZERO;
     let mut wait = TeamArtworkLoadWait::default();
     assert_eq!(wait.observe(true, start), TeamArtworkLoadGate::Waiting);
     assert_eq!(

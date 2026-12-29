@@ -277,6 +277,86 @@ mod tests {
     use super::*;
 
     #[test]
+    fn initial_battle_commands_have_no_active_run_or_pending_decisions() {
+        use crate::commands::automation::*;
+        use crate::runner::{PinnedSupportDecision, RunnerState, TeamVerificationDecision};
+
+        let battle = Arc::new(Mutex::new(RunnerHandle::new_idle()));
+        let state = || ProfileState {
+            value: battle.clone(),
+        };
+        assert_eq!(get_automation_status(state()), RunnerState::Idle);
+        assert!(get_team_verification(state()).unwrap().is_none());
+        assert!(get_pinned_support_pause(state()).is_none());
+        assert!(resolve_team_verification(
+            "old".into(),
+            1,
+            TeamVerificationDecision::Retry,
+            state()
+        )
+        .is_err());
+        assert!(resolve_pinned_support_pause(
+            "old".into(),
+            1,
+            PinnedSupportDecision::Stop,
+            state()
+        )
+        .is_err());
+        assert_eq!(
+            set_automation_paused(true, state()).unwrap_err(),
+            "当前没有可以暂停的任务"
+        );
+        set_automation_paused(false, state()).unwrap();
+        stop_automation_after_current(state()).unwrap();
+        stop_automation(state()).unwrap();
+        assert_eq!(get_automation_status(state()), RunnerState::Idle);
+    }
+
+    #[test]
+    fn pending_team_report_rejects_plain_resume_and_only_accepts_current_decision_once() {
+        use crate::commands::automation::*;
+        use crate::runner::{
+            BattleRunHandle, RunnerLifecycleEvent, RunnerState, TeamVerificationDecision,
+            TeamVerificationReport,
+        };
+
+        let battle = Arc::new(Mutex::new(RunnerHandle::new_idle()));
+        let state = || ProfileState {
+            value: battle.clone(),
+        };
+        let id = Uuid::new_v4();
+        let run = Arc::new(BattleRunHandle::for_test(id, RunnerState::Running, None));
+        battle.lock().unwrap().replace_current(run.clone(), false);
+        set_automation_paused(true, state()).unwrap();
+        assert!(
+            run.transition_lifecycle(RunnerLifecycleEvent::VerificationBlocked)
+                .accepted
+        );
+        run.team_verification.lock().unwrap().report = Some(TeamVerificationReport {
+            run_id: id.to_string(),
+            check_id: 1,
+            issues: Vec::new(),
+        });
+        assert!(!run.control.snapshot().manual_pause);
+        assert!(set_automation_paused(false, state()).is_err());
+        assert!(get_automation_status(state()).awaiting_decision());
+        let retry = |check_id| {
+            resolve_team_verification(
+                id.to_string(),
+                check_id,
+                TeamVerificationDecision::Retry,
+                state(),
+            )
+        };
+        assert!(retry(2).is_err());
+        retry(1).unwrap();
+        assert!(retry(1).is_err());
+        stop_automation(state()).unwrap();
+        assert!(run.control.is_cancelled());
+        assert!(retry(1).is_err());
+    }
+
+    #[test]
     fn two_runtime_instances_keep_region_device_and_shutdown_separate() {
         let temp = tempfile::tempdir().unwrap();
         let profiles = super::super::Profiles::load(temp.path(), "国服主号", Server::Cn).unwrap();

@@ -120,7 +120,7 @@ impl Runner {
         )
     )]
     pub(crate) fn wait_for_support_refresh_available(&mut self) -> AutomationResult<bool> {
-        let deadline = Instant::now() + SUPPORT_REFRESH_AVAILABLE_TIMEOUT;
+        let deadline = self.now() + SUPPORT_REFRESH_AVAILABLE_TIMEOUT;
         let mut emitted_wait = false;
         loop {
             if self.is_cancelled() {
@@ -166,7 +166,7 @@ impl Runner {
                     }
                 }
             }
-            if Instant::now() >= deadline {
+            if self.now() >= deadline {
                 self.fail_action("SupportSelect", "等待助战刷新", "刷新按钮仍不可用".into());
                 return Ok(false);
             }
@@ -191,7 +191,7 @@ impl Runner {
         tracing::instrument(target = "mash::support", name = "support.refresh_confirm", skip_all)
     )]
     pub(crate) fn confirm_support_refresh_dialog_if_needed(&mut self) -> AutomationResult<bool> {
-        let appear_deadline = Instant::now() + SUPPORT_REFRESH_DIALOG_APPEAR_TIMEOUT;
+        let appear_deadline = self.now() + SUPPORT_REFRESH_DIALOG_APPEAR_TIMEOUT;
         loop {
             if self.is_cancelled() {
                 return Ok(false);
@@ -221,7 +221,7 @@ impl Runner {
                     break;
                 }
             }
-            if Instant::now() >= appear_deadline {
+            if self.now() >= appear_deadline {
                 support_phase!(
                     "support.refresh_wait",
                     thread::sleep(SUPPORT_REFRESH_SETTLE)
@@ -247,7 +247,7 @@ impl Runner {
             return Ok(false);
         }
 
-        let dismiss_deadline = Instant::now() + SUPPORT_REFRESH_DIALOG_DISMISS_TIMEOUT;
+        let dismiss_deadline = self.now() + SUPPORT_REFRESH_DIALOG_DISMISS_TIMEOUT;
         loop {
             if self.is_cancelled() {
                 return Ok(false);
@@ -287,7 +287,7 @@ impl Runner {
                     return Ok(true);
                 }
             }
-            if Instant::now() >= dismiss_deadline {
+            if self.now() >= dismiss_deadline {
                 self.emit("SupportSelect", "等待助战刷新确认关闭超时");
                 return Ok(false);
             }
