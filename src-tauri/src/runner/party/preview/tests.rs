@@ -30,6 +30,73 @@ fn swap(front: usize, back: usize) -> Value {
     }})
 }
 
+fn previews_after_swapping_in_arash(
+    caster: u32,
+    skill: Value,
+    later_turns: &[Value],
+) -> [ScenePartyPreview; 2] {
+    let config = config([caster, 65, 132, 16, 2, 3]);
+    let actions = json!([skill, swap(0, 3)]);
+    let mut turns = vec![json!({
+        "id":"one","actions":actions,"preparationActions":actions,"attackMode":"normal",
+        "attackPriority":[{"id":"arash","card":"servant_1_np","memberId":"slot-3"}]
+    })];
+    turns.extend_from_slice(later_turns);
+    let scene = serde_json::from_value(json!({"id":"scene","turns":turns})).unwrap();
+    [
+        normal_party_preview(&config, &[scene]).remove(0),
+        grand(&config, Value::Array(turns)),
+    ]
+}
+
+#[test]
+fn both_editors_defer_end_of_turn_exits_until_the_caster_returns() {
+    for (id, skill) in [(458, "skill_3"), (388, "skill_2"), (315, "skill_3")] {
+        // Target Drake, so Habetrot and Chloe do not give themselves Guts.
+        let action = json!({"id":"skill","type":"servant","servant":"servant_1",
+            "servantMemberId":"slot-0","skill":skill,"target":"servant_2","targetMemberId":"slot-1"});
+        let later = [
+            json!({"id":"two","attackMode":"normal","attackPriority":[
+                {"id":"drake","card":"servant_2_np","memberId":"slot-1"}]}),
+            json!({"id":"three","attackMode":"normal"}),
+        ];
+        let tail = (id == 388).then_some(0);
+        for preview in previews_after_swapping_in_arash(id, action, &later) {
+            let turns = preview.turns;
+            assert_eq!(turns[0].attack[0], Some(3), "{id}");
+            assert_eq!(
+                turns[1].start,
+                [Some(0), Some(1), Some(2), Some(4), Some(5), None],
+                "{id}"
+            );
+            assert_eq!(
+                turns[2].start,
+                [Some(4), Some(1), Some(2), Some(5), tail, None],
+                "{id}"
+            );
+        }
+    }
+}
+
+#[test]
+fn both_editors_keep_lilith_armed_through_turn_four_after_reentry() {
+    let later = [
+        json!({"id":"two","attackMode":"normal"}),
+        json!({"id":"three","attackMode":"normal"}),
+        json!({"id":"four","attackMode":"normal","attackPriority":[
+            {"id":"lilith","card":"servant_1_np","memberId":"slot-0"}]}),
+        json!({"id":"five","attackMode":"normal"}),
+    ];
+    for preview in previews_after_swapping_in_arash(478, lilith(1), &later) {
+        assert_eq!(preview.turns[1].start[0], Some(0));
+        assert_eq!(preview.turns[3].attack[0], Some(0));
+        assert_eq!(
+            preview.turns[4].start,
+            [Some(4), Some(1), Some(2), Some(5), None, None]
+        );
+    }
+}
+
 #[test]
 fn both_editors_resolve_conditional_retreat_for_the_selected_member_only() {
     let config = config([478, 315, 478, 65, 16, 1]);

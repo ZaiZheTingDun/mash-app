@@ -77,20 +77,13 @@ impl ConditionalRetreatState {
             .map(|pending| &pending.rule.effect)
     }
 
-    pub(crate) fn end_turn(&mut self, members: &[Option<PartyMemberRuntime>; 6]) {
+    pub(super) fn end_turn(&mut self, changes: &LineupChanges<'_, PartyMemberRuntime>) {
         self.pending.retain_mut(|pending| {
-            if members[..3]
-                .iter()
-                .flatten()
-                .any(|member| *member == pending.member)
-            {
-                pending.remaining_turns = pending.remaining_turns.saturating_sub(1);
+            if changes.front_index(&pending.member).is_none() {
+                return changes.is_reserve(&pending.member);
             }
+            pending.remaining_turns = pending.remaining_turns.saturating_sub(1);
             pending.remaining_turns > 0
-                && members
-                    .iter()
-                    .flatten()
-                    .any(|member| *member == pending.member)
         });
     }
 }

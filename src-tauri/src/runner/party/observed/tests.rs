@@ -1,14 +1,33 @@
 use super::*;
 
 fn party() -> ObservedPartyState {
+    party_with_frontline([1, 9, 478])
+}
+
+fn party_with_frontline([first, second, third]: [u32; 3]) -> ObservedPartyState {
+    let ids = [first, second, third, 5, 15, 14];
     ObservedPartyState::new(std::array::from_fn(|index| {
         Some(PartyMemberRuntime {
             member_id: Some(format!("slot-{index}")),
             slot_index: index,
-            servant_id: Some([1, 9, 478, 5, 15, 14][index]),
+            servant_id: Some(ids[index]),
             is_support: index == 2,
         })
     }))
+}
+
+fn use_targeted_skill(party: &mut ObservedPartyState, caster: usize, skill: &str, target: usize) {
+    let source = party.members[caster].as_ref().unwrap();
+    let ally = party.members[target].as_ref().unwrap();
+    let action = serde_json::from_value(serde_json::json!({
+        "type": "servant", "id": format!("{caster}-{skill}"), "skill": skill,
+        "servant": format!("servant_{}", caster + 1), "servantMemberId": source.member_id,
+        "servantId": source.servant_id, "servantIsSupport": source.is_support,
+        "target": format!("servant_{}", target + 1), "targetMemberId": ally.member_id,
+        "targetServantId": ally.servant_id, "targetIsSupport": ally.is_support
+    }))
+    .unwrap();
+    party.apply_action(&action);
 }
 
 fn skill() -> Action {
@@ -175,16 +194,9 @@ fn grand_turn_two_resolves_the_substitute_even_with_an_identical_support() {
 
 #[test]
 fn matsunaga_np_and_elisabeth_skill_fill_the_leftmost_vacancy_first() {
-    let mut party = party();
-    party.members[0].as_mut().unwrap().servant_id = Some(458);
-    party.members[1].as_mut().unwrap().servant_id = Some(486);
+    let mut party = party_with_frontline([458, 486, 478]);
     let original = party.members.clone();
-    party.apply_action(
-        &serde_json::from_value(serde_json::json!({
-            "type":"servant", "id":"elisabeth", "servant":"servant_1", "skill":"skill_3"
-        }))
-        .unwrap(),
-    );
+    use_targeted_skill(&mut party, 0, "skill_3", 1);
     party.submit_picks(&[np(1)]);
     let mut battle = submitted_battle(party);
     assert_eq!(battle.observed_party.as_ref().unwrap().members, original);
@@ -228,23 +240,101 @@ fn a_single_reserve_fills_the_leftmost_of_two_np_vacancies() {
 }
 
 #[test]
-fn chloe_stays_in_place_when_the_np_uses_the_last_reserve() {
-    let mut party = party();
-    party.members[0].as_mut().unwrap().servant_id = Some(388);
-    party.members[1].as_mut().unwrap().servant_id = Some(486);
+fn chloe_reenters_after_the_only_reserve_fills_her_slot() {
+    let mut party = party_with_frontline([388, 486, 478]);
     party.members[4] = None;
     party.members[5] = None;
-    party.apply_action(
-        &serde_json::from_value(serde_json::json!({
-            "type":"servant", "id":"chloe", "servant":"servant_1", "skill":"skill_2"
-        }))
-        .unwrap(),
-    );
+    use_targeted_skill(&mut party, 0, "skill_2", 0);
     party.submit_picks(&[np(1)]);
     party.resolve_attack();
     assert_eq!(
         party_member_ids(&party.members),
-        [Some(388), Some(5), Some(478), None, None, None]
+        [Some(5), Some(388), Some(478), None, None, None]
+    );
+}
+
+#[test]
+fn chloe_stays_when_nobukatsu_and_arash_leave_her_alone() {
+    let mut party = party_with_frontline([388, 294, 16]);
+    use_targeted_skill(&mut party, 0, "skill_2", 0);
+    party.submit_picks(&[np(1), np(2)]);
+    party.resolve_attack();
+    assert_eq!(
+        party_member_ids(&party.members),
+        [Some(388), Some(5), Some(15), Some(14), None, None]
+    );
+}
+
+#[test]
+fn crane_stays_when_nobukatsu_and_arash_leave_her_alone() {
+    let mut party = party_with_frontline([307, 294, 16]);
+    // At selection time Crane had at least 20 stars and all three NPs were available.
+    party.submit_picks(&[np(1), np(2), np(0)]);
+    party.resolve_attack();
+    assert_eq!(
+        party_member_ids(&party.members),
+        [Some(307), Some(5), Some(15), Some(14), None, None]
+    );
+}
+
+#[test]
+fn crane_keeps_her_slot_when_the_previous_np_claims_the_only_reserve() {
+    let mut party = party_with_frontline([307, 486, 478]);
+    party.members[4..].fill(None);
+    // Both NPs were selected, but Matsunaga may have already cleared the wave.
+    party.submit_picks(&[np(1), np(0)]);
+    party.resolve_attack();
+    assert_eq!(
+        party_member_ids(&party.members),
+        [Some(307), Some(5), Some(478), None, None, None]
+    );
+}
+
+#[test]
+fn only_the_leftmost_chloe_withdraws_even_when_the_support_cast_first() {
+    let mut party = party_with_frontline([388, 486, 388]);
+    let original = party.members.clone();
+    use_targeted_skill(&mut party, 2, "skill_2", 2);
+    use_targeted_skill(&mut party, 0, "skill_2", 0);
+    party.submit_picks(&[np(1)]);
+    party.resolve_attack();
+    assert_eq!(
+        party.members,
+        [
+            original[3].clone(),
+            original[4].clone(),
+            original[2].clone(),
+            original[5].clone(),
+            original[0].clone(),
+            None,
+        ]
+    );
+}
+
+#[test]
+fn two_chloes_join_the_reserve_tail_in_field_order() {
+    let mut party = party_with_frontline([388, 486, 388]);
+    let original = party.members.clone();
+    use_targeted_skill(&mut party, 2, "skill_2", 2);
+    use_targeted_skill(&mut party, 0, "skill_2", 0);
+    party.submit_picks(&[]);
+    party.resolve_attack();
+    assert_eq!(
+        party.members,
+        [3, 1, 4, 5, 0, 2].map(|index| original[index].clone())
+    );
+}
+
+#[test]
+fn chloe_can_withdraw_before_elisabeth_leaves_at_turn_end() {
+    let mut party = party_with_frontline([458, 388, 486]);
+    use_targeted_skill(&mut party, 0, "skill_3", 2);
+    use_targeted_skill(&mut party, 1, "skill_2", 1);
+    party.submit_picks(&[np(2)]);
+    party.resolve_attack();
+    assert_eq!(
+        party_member_ids(&party.members),
+        [Some(5), Some(15), Some(14), Some(388), None, None]
     );
 }
 

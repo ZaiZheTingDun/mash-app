@@ -79,20 +79,36 @@ impl<'a, T: PartialEq> LineupChanges<'a, T> {
             .position(|m| m.as_ref() == Some(source))
     }
 
-    fn can_withdraw(&self) -> bool {
-        // Earlier departures already need replacements, even though no one has entered yet.
-        let vacancies = self.vacated.iter().filter(|&&vacant| vacant).count();
-        let reserves = self.members[3..].iter().flatten().count() + self.withdrawn.len();
-        reserves > vacancies && self.members[..3].iter().flatten().count() + vacancies > 1
+    pub(super) fn is_reserve(&self, member: &T) -> bool {
+        self.members[3..].iter().flatten().any(|m| m == member) || self.withdrawn.contains(member)
     }
 
-    pub(super) fn apply(&mut self, source: usize, effect: &ChangeOrderEffect) {
+    fn can_withdraw(&self, timing: ChangeOrderTiming) -> bool {
+        if self.members[..3].iter().flatten().count() <= 1 {
+            return false;
+        }
+        if timing == ChangeOrderTiming::EndOfTurn {
+            return true;
+        }
+        // Keep the conservative NP prediction until we can tell whether a
+        // previous card cleared the wave before Crane's NP could fire.
+        let vacancies = self.vacated.iter().filter(|&&vacant| vacant).count();
+        let reserves = self.members[3..].iter().flatten().count() + self.withdrawn.len();
+        reserves > vacancies
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        source: usize,
+        effect: &ChangeOrderEffect,
+        timing: ChangeOrderTiming,
+    ) {
         // A previous effect may have removed the caster of a follow-up effect.
         if source >= 3 || self.members[source].is_none() {
             return;
         }
         let target = match effect {
-            ChangeOrderEffect::WithdrawSelfToBack if !self.can_withdraw() => return,
+            ChangeOrderEffect::WithdrawSelfToBack if !self.can_withdraw(timing) => return,
             ChangeOrderEffect::RemoveSelf | ChangeOrderEffect::WithdrawSelfToBack => source,
             ChangeOrderEffect::RemoveFirstAlly => {
                 let Some(ally) = (0..3).find(|&i| i != source && self.members[i].is_some()) else {
@@ -135,9 +151,10 @@ fn apply_change_order_effect<T: PartialEq>(
     members: &mut [Option<T>; 6],
     source_index: usize,
     effect: &ChangeOrderEffect,
+    timing: ChangeOrderTiming,
 ) {
     let mut changes = LineupChanges::new(members);
-    changes.apply(source_index, effect);
+    changes.apply(source_index, effect, timing);
     changes.refill();
 }
 
@@ -206,7 +223,7 @@ pub(crate) fn apply_party_lineup_change_at(
         } = &rule.trigger
         {
             if trigger_skill == skill {
-                apply_change_order_effect(ids, source_index, &rule.effect);
+                apply_change_order_effect(ids, source_index, &rule.effect, timing);
                 return;
             }
         }
@@ -255,7 +272,7 @@ pub(crate) fn apply_party_member_lineup_change_at(
     }
 
     if let Some((index, effect)) = servant_skill_lineup_effect(members, action, timing) {
-        apply_change_order_effect(members, index, effect);
+        apply_change_order_effect(members, index, effect, timing);
     }
 }
 
@@ -319,7 +336,7 @@ pub(crate) fn apply_attack_card_lineup_change(
                 .map(|count| count == next_count)
                 .unwrap_or(true);
             if trigger_card == "np" && count_matches {
-                apply_change_order_effect(ids, source_index, &rule.effect);
+                apply_change_order_effect(ids, source_index, &rule.effect, rule.timing);
                 return;
             }
         }
@@ -345,7 +362,7 @@ pub(crate) fn apply_attack_card_member_lineup_change(
         .as_ref()
         .and_then(|member| record_np_use(member, np_use_counts))
     {
-        apply_change_order_effect(members, source_index, effect);
+        apply_change_order_effect(members, source_index, effect, ChangeOrderTiming::Immediate);
     }
 }
 
