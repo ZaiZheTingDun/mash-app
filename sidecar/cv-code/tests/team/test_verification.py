@@ -14,7 +14,7 @@ import pytest
 
 from mash_cv.team.verification import _slot_x, verify_team_slots
 
-from ..paths import CODE_DIR, DATA_DIR, SCREENSHOTS
+from ..paths import CODE_DIR, DATA_DIR, SCREENSHOTS, SUPPORT_FIXTURES
 
 FIXTURE = SCREENSHOTS / "team/confirm.png"
 
@@ -120,22 +120,34 @@ def test_reported_cn_olga_frame_matches_installed_portrait(size):
     assert len(verify_team_slots(img, [target(0, path)])["issues"]) == 1
 
 
-def test_reported_cn_olga_frame_via_repl():
-    command = {
-        "cmd": "verify_team_slots", "id": 444,
-        "imagePath": str(SCREENSHOTS / "team/cn_confirm_olga.png"),
-        "targets": [target(1, DATA_DIR / "templates" / "team-confirm" / "narrow_servant_444_1.png")],
-    }
+def test_reported_cn_olga_frame_via_repl(tmp_path):
+    original = SCREENSHOTS / "team/cn_confirm_olga.png"
+    servant = target(1, DATA_DIR / "templates/team-confirm/narrow_servant_444_1.png")
+    installed = DATA_DIR / "templates/ces/2401/card_ce.png"
+    ce = target(1, installed, "craftEssence")
+    requests = [
+        {"cmd": "verify_team_slots", "id": 444, "imagePath": str(original), "targets": [servant, ce]},
+    ]
+    frame = cv2.imread(str(original))
+    for artwork in (installed, SUPPORT_FIXTURES / "cn_ce_2401_male.png"):
+        frame[653:781, 359:641] = cv2.resize(cv2.imread(str(artwork)), (282, 128))
+        path = tmp_path / artwork.name
+        assert cv2.imwrite(str(path), frame)
+        requests.append({"cmd": "verify_team_slots", "imagePath": str(path), "targets": [ce]})
+    requests.append({"cmd": "quit"})
     env = dict(os.environ, PYTHONPATH=str(CODE_DIR))
     process = subprocess.run(
         [sys.executable, "-m", "mash_cv"],
-        input=json.dumps(command) + '\n{"cmd":"quit"}\n',
+        input="".join(json.dumps(command) + "\n" for command in requests),
         text=True, capture_output=True, timeout=30, env=env,
     )
     assert process.returncode == 0, process.stderr
-    response = next(json.loads(line) for line in process.stdout.splitlines() if line.startswith("{") and json.loads(line).get("id") == 444)
-    assert response["issues"] == []
-    assert response["checks"][0]["score"] > .90
+    other, female, male = [json.loads(line) for line in process.stdout.splitlines()]
+    assert other["id"] == 444 and other["checks"][0]["score"] > .90
+    assert [issue["kind"] for issue in other["issues"]] == ["craftEssence"]
+    assert female["issues"] == male["issues"] == []
+    assert female["checks"][0]["bestTemplate"] == "card_ce.png"
+    assert male["checks"][0]["bestTemplate"] == "card_ce_male.png"
 
 
 @pytest.mark.parametrize("width, expected", [

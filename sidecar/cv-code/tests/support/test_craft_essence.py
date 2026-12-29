@@ -1,4 +1,5 @@
 import os
+from functools import lru_cache
 
 import cv2
 import mash_cv.support.craft_essence as cv_craft_essence
@@ -7,7 +8,36 @@ import pytest
 from mash_cv.core.templates import TemplateLoadError
 
 from ..cv_helpers import _build_template_png, _ce_target_pixel_size, _make_bgr_image
-from ..paths import CN_TEMPLATES, REPO_ROOT, SCREENSHOTS, SERVERS, SUPPORT_FIXTURES
+from ..paths import CN_TEMPLATES, DATA_DIR, REPO_ROOT, SCREENSHOTS, SERVERS, SUPPORT_FIXTURES
+
+
+@lru_cache(maxsize=2)
+def _support_background(name):
+    return cv2.imread(str(SCREENSHOTS / "support" / name))
+
+
+def _overlay_icon(slot, name, x, y):
+    icon = cv2.imread(str(SERVERS / "shared/templates" / f"icon_{name}.png"), cv2.IMREAD_UNCHANGED)
+    h, w = icon.shape[:2]
+    alpha = icon[:, :, 3:] / 255.0
+    area = slot[y : y + h, x : x + w]
+    area[:] = np.rint(icon[:, :, :3] * alpha + area * (1 - alpha))
+
+
+def _ordinary_slot(artwork, size, *, border="gold", star=None, bonus=False):
+    # Both rows show the same CE. Replace the whole 315×90 interior (including
+    # the original star), preserving the frame and UI in the larger search box.
+    button_y = {"blue": 426, "gold": 826}[border]
+    img = _support_background("jp_select.png").copy()
+    top = button_y + 227
+    slot = img[top : top + 90, 102:417]
+    slot[:] = cv2.resize(cv2.imread(str(artwork)), (316, 143))[27:117, :315]
+    if star is not None:
+        _overlay_icon(slot, "mlb_mark", *star)
+    if bonus:
+        cv2.putText(slot, "+100%", (4, 84), cv2.FONT_HERSHEY_DUPLEX, 1.1, (0, 60, 220), 3, cv2.LINE_AA)
+    region = dict(x=.030, y=button_y / 1440 + .160, w=.145, h=.080)
+    return cv2.resize(img, size, interpolation=cv2.INTER_AREA), region
 
 
 class TestVerifySupportCE:
@@ -39,7 +69,51 @@ class TestVerifySupportCE:
         assert result["fullGateThreshold"] == 0.60
         assert result["passed"] is True, result
 
-    def test_jp_mlb_threshold_changes_verdict_only(self, cv_session):
+    def test_mlb_offsets_reject_bright_unmarked_artwork_at_low_threshold(self, cv_session):
+        store = cv_session.store
+        store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")
+        path = SUPPORT_FIXTURES / "ce_1394_card.png"
+        img, region = _ordinary_slot(path, (1280, 720))
+        result = cv_craft_essence._verify_support_ce(
+            store, img, region, str(path), .70, mlb_required=True, mlb_icon_threshold=.60,
+        )
+        assert result["score"] >= .70 and result["fullGatePassed"], result
+        assert not result["iconChecks"][0]["passed"] and not result["passed"], result
+
+    @pytest.mark.parametrize("border", ["blue", "gold"])
+    @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
+    def test_right_edge_decoration_is_not_an_mlb_star(self, cv_session, border, size):
+        store = cv_session.store
+        store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")
+        path = SUPPORT_FIXTURES / "ce_1695_card.png"
+        for star in (None, (261, 45)):
+            img, region = _ordinary_slot(path, size, border=border, star=star)
+            result = cv_craft_essence._verify_support_ce(store, img, region, str(path), .70, mlb_required=True)
+            assert result["score"] >= .70 and result["fullGatePassed"], result
+            assert result["iconChecks"][0]["passed"] == result["passed"] == (star is not None), result
+
+    @pytest.mark.parametrize("number", [2404, 1564])
+    @pytest.mark.parametrize("border", ["blue", "gold"])
+    @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
+    def test_ordinary_row_matches_fine_lines_inside_the_frame(self, cv_session, number, border, size):
+        store = cv_session.store
+        store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")
+        path = SUPPORT_FIXTURES / f"ce_{number}_card.png"
+        img, region = _ordinary_slot(path, size, border=border, star=(261, 45))
+        result = cv_craft_essence._verify_support_ce(store, img, region, str(path), .70, mlb_required=True)
+        assert result["iconChecks"][0]["passed"], result
+        assert result["threshold"] == .70 and result["fullGateThreshold"] == .60
+        assert result["passed"] and result["fullGatePassed"], result
+
+    @pytest.mark.parametrize("offset", [-3, 3])
+    def test_ordinary_row_tolerates_a_shifted_button_anchor(self, cv_session, offset):
+        path = SUPPORT_FIXTURES / "ce_2404_card.png"
+        img, region = _ordinary_slot(path, (1920, 1080))
+        region["y"] += offset / 1080
+        result = cv_craft_essence._verify_support_ce(cv_session.store, img, region, str(path), .70)
+        assert result["passed"], result
+
+    def test_jp_mlb_star_clears_strict_threshold_after_downscaling(self, cv_session):
         store = cv_session.store
         store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")
         img = _make_bgr_image(1920, 1080)
@@ -53,7 +127,7 @@ class TestVerifySupportCE:
         assert icon["score"] == pytest.approx(strict_icon["score"])
         assert icon["threshold"] == 0.70 and strict_icon["threshold"] == 0.85
         assert icon["passed"] and normal["passed"]
-        assert not strict_icon["passed"] and not strict["passed"]
+        assert strict_icon["passed"] and strict["passed"]
 
     @pytest.mark.parametrize("size", [(2560, 1440), (1920, 1080)])
     @pytest.mark.parametrize("wrong_ce", [48, 910])
@@ -369,6 +443,7 @@ class TestGrandBondDecorationIcons:
     support-select capture (``support/cn_grand_bond.png``)."""
 
     FIXTURE = os.path.join(SCREENSHOTS, "support/cn_grand_bond.png")
+    OLGA_CE = DATA_DIR / "templates/ces/2401/card_ce.png"
 
     # Mirror the runner constants. Kept inline so a calibration drift
     # surfaces here instead of silently in the runner.
@@ -415,6 +490,151 @@ class TestGrandBondDecorationIcons:
         yield
         cv_session.store.templates.clear()
         cv_session.store.template_masks.clear()
+
+    def _bond_slot(self, artwork, badge, size, *, star=(261, 45)):
+        # Keep Iori's surrounding slots and separators. The 317×92 search
+        # window starts above and to the left of the visible 315×90 strip.
+        img = _support_background("cn_grand_bond.png").copy()
+        slot = img[750:840, 442:757]
+        slot[:] = cv2.resize(cv2.imread(str(artwork)), (316, 142))[26:116, :315]
+        badge_xy = {"grand_bond_ce": (3, 2), "grand_bond_ce_np": (5, 4)}
+        _overlay_icon(slot, badge, *badge_xy[badge])
+        if star is not None:
+            _overlay_icon(slot, "mlb_mark", *star)
+        region = self._slot_region(button_y_norm=626 / 1440, slot=1)
+        return cv2.resize(img, size, interpolation=cv2.INTER_AREA), region
+
+    @pytest.mark.parametrize("star", [(260, 44), (261, 44), (260, 45), (261, 45), None])
+    def test_mlb_star_on_bright_artwork_at_each_half_pixel_offset(self, cv_session, star):
+        # A one-pixel shift on either axis at 1440p becomes half a pixel at 720p.
+        path = SUPPORT_FIXTURES / "ce_220_card.png"
+        img, region = self._bond_slot(path, "grand_bond_ce", (1280, 720), star=star)
+        store = cv_session.store
+        key = cv_craft_essence.CE_MLB_ICON_TEMPLATE
+        original_mask = store.template_masks[key].copy()
+        result = cv_craft_essence._verify_support_ce(
+            store, img, region, str(path), .70, mlb_required=True, grand_bond_ce_mode="bond",
+        )
+        mlb, bond = result["iconChecks"]
+        assert bond["passed"] and result["fullGatePassed"], result
+        assert mlb["passed"] == result["passed"] == (star is not None), result
+        if star is not None:
+            assert mlb["score"] > .85
+        np.testing.assert_array_equal(store.template_masks[key], original_mask)
+
+    def test_jp_mlb_threshold_changes_verdict_only(self, cv_session):
+        # The lower row's star is partly covered by the footer. Its score
+        # should clear the default threshold but not the stricter override.
+        frame = cv2.imread(str(SCREENSHOTS / "support/jp_score_grand_14_16_62_16.png"))
+        img = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
+        region = self._slot_region(613 / 720, slot=1)
+        args = (cv_session.store, img, region, str(SUPPORT_FIXTURES / "ce_2035_card.png"), .70)
+
+        def verify(threshold):
+            return cv_craft_essence._verify_support_ce(
+                *args, mlb_required=True, grand_bond_ce_mode="bond", mlb_icon_threshold=threshold,
+            )
+
+        normal, strict = verify(.70), verify(.85)
+        icon, strict_icon = normal["iconChecks"][0], strict["iconChecks"][0]
+        assert icon["score"] == pytest.approx(strict_icon["score"])
+        assert icon["threshold"] == .70 and strict_icon["threshold"] == .85
+        assert icon["passed"] and normal["passed"], normal
+        assert not strict_icon["passed"] and not strict["passed"], strict
+
+    def test_jp_mlb_star_does_not_carry_over_to_the_same_card_in_another_row(self, cv_session):
+        frame = cv2.imread(str(SCREENSHOTS / "support/jp_score_grand_14_16_62_16.png"))
+        img = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
+        # Both rows have the same CE. Only the first has a star in slot 0,
+        # and the last row has a star immediately below it in slot 1.
+        for button_y, expected in [(213, True), (613, False)]:
+            region = self._slot_region(button_y / 720, slot=0)
+            result = cv_craft_essence._verify_support_ce(
+                cv_session.store, img, region, str(SUPPORT_FIXTURES / "ce_48_card.png"),
+                .70, mlb_required=True, mlb_icon_threshold=.60,
+            )
+            assert result["score"] >= .70 and result["fullGatePassed"], result
+            assert result["iconChecks"][0]["passed"] == result["passed"] == expected, result
+
+    @pytest.mark.parametrize("size", [(2560, 1440), (1920, 1080), (1280, 720)])
+    @pytest.mark.parametrize("artwork", [OLGA_CE, SUPPORT_FIXTURES / "cn_ce_2401_male.png"])
+    @pytest.mark.parametrize("mode,badge", [("bond", "grand_bond_ce"), ("bondNp", "grand_bond_ce_np")])
+    def test_olga_bond_ce_matches_both_portraits_and_requires_the_right_icon(
+        self, cv_session, size, artwork, mode, badge,
+    ):
+        img, region = self._bond_slot(artwork, badge, size)
+        args = (cv_session.store, img, region, str(self.OLGA_CE), .70)
+        result = cv_craft_essence._verify_support_ce(*args, mlb_required=True, grand_bond_ce_mode=mode)
+        assert result["passed"] and result["fullGatePassed"], result
+        assert result["fullGateScore"] > .88
+        assert all(check["passed"] for check in result["iconChecks"])
+
+        wrong_mode = "bondNp" if mode == "bond" else "bond"
+        wrong = cv_craft_essence._verify_support_ce(*args, grand_bond_ce_mode=wrong_mode)
+        assert not wrong["passed"] and not wrong["iconChecks"][0]["passed"]
+        any_badge = cv_craft_essence._verify_support_ce(*args, mlb_required=True, grand_bond_ce_mode="any")
+        assert any_badge["passed"] and any_badge["threshold"] == .70
+        assert [icon["kind"] for icon in any_badge["iconChecks"]] == ["mlb"]
+
+    def test_olga_default_still_matches_before_and_during_portrait_update(self, cv_session, tmp_path):
+        primary = tmp_path / "ces/2401/card_ce.png"
+        primary.parent.mkdir(parents=True)
+        primary.write_bytes(self.OLGA_CE.read_bytes())
+        alternate = primary.with_name("card_ce_male.png")
+        img, region = self._bond_slot(self.OLGA_CE, "grand_bond_ce", (1920, 1080))
+        args = (cv_session.store, img, region, str(primary), .70)
+        assert cv_craft_essence._verify_support_ce(*args, grand_bond_ce_mode="bond")["passed"]
+        alternate.write_bytes(b"incomplete")
+        assert cv_craft_essence._verify_support_ce(*args, grand_bond_ce_mode="bond")["passed"]
+
+        alternate.write_bytes(self.OLGA_CE.with_name(alternate.name).read_bytes())
+        img, region = self._bond_slot(SUPPORT_FIXTURES / "cn_ce_2401_male.png", "grand_bond_ce", (1920, 1080))
+        updated = cv_craft_essence._verify_support_ce(
+            cv_session.store, img, region, str(primary), .70, grand_bond_ce_mode="bond",
+        )
+        assert updated["passed"] and updated["fullGateScore"] > .88
+
+    @pytest.mark.parametrize("other", [224, 410, 649])
+    @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
+    def test_olga_bond_ce_rejects_a_similar_gradient_with_both_icons(self, cv_session, other, size):
+        img, region = self._bond_slot(SUPPORT_FIXTURES / f"ce_{other}_card.png", "grand_bond_ce_np", size)
+        result = cv_craft_essence._verify_support_ce(
+            cv_session.store, img, region, str(self.OLGA_CE), .70, mlb_required=True, grand_bond_ce_mode="bondNp",
+        )
+        assert all(check["passed"] for check in result["iconChecks"])
+        assert result["score"] >= result["threshold"]
+        assert not result["fullGatePassed"] and not result["passed"]
+
+    def test_olga_ordinary_row_keeps_the_lower_left_overlay_mask(self, cv_session):
+        img, region = _ordinary_slot(SUPPORT_FIXTURES / "cn_ce_2401_male.png", (1920, 1080), bonus=True)
+        result = cv_craft_essence._verify_support_ce(cv_session.store, img, region, str(self.OLGA_CE), .70)
+        assert result["passed"] and result["fullGatePassed"], result
+
+    @pytest.mark.parametrize("other", [410, 649])
+    @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
+    def test_ordinary_row_rejects_similar_gradients_despite_a_matching_patch(self, cv_session, other, size):
+        img, region = _ordinary_slot(SUPPORT_FIXTURES / f"ce_{other}_card.png", size)
+        result = cv_craft_essence._verify_support_ce(cv_session.store, img, region, str(self.OLGA_CE), .70)
+        assert result["score"] >= result["threshold"]
+        assert not result["fullGatePassed"] and not result["passed"], result
+
+    @pytest.mark.parametrize("other,border,star", [(410, "blue", (261, 45)), (188, "gold", None)])
+    @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
+    def test_ordinary_row_does_not_confuse_framed_artwork_with_olga(self, cv_session, other, border, star, size):
+        path = SUPPORT_FIXTURES / f"ce_{other}_card.png"
+        img, region = _ordinary_slot(path, size, border=border, star=star)
+
+        args = (cv_session.store, img, region)
+        actual = cv_craft_essence._verify_support_ce(
+            *args, str(path), .78, mlb_required=star is not None, full_gate_threshold=.65,
+        )
+        wrong = cv_craft_essence._verify_support_ce(
+            *args, str(self.OLGA_CE), .70, mlb_required=star is not None,
+        )
+        assert actual["threshold"] == .78 and actual["fullGateThreshold"] == .65
+        assert actual["passed"], actual
+        assert actual["iconChecks"] == wrong["iconChecks"]
+        assert not wrong["passed"], wrong
 
     def test_bond_orb_matches_in_top_row_slot1(self, cv_session):
         """Top (partial) row of the fixture has its CE-1 slot decorated
@@ -754,7 +974,7 @@ class TestGrandBondDecorationIcons:
         # width changed in some other server) is caught loudly.
         assert 0.15 <= BOND_CE_ARTWORK_INSET_FRAC <= 0.20
 
-    @pytest.mark.parametrize("frame_size", [(1920, 1080), (2560, 1440)])
+    @pytest.mark.parametrize("frame_size", [(1280, 720), (1920, 1080), (2560, 1440)])
     def test_inset_matches_full_width_bond_artwork_at_rendered_scale(self, cv_session, frame_size):
         from mash_cv.support.craft_essence import _verify_support_ce
 
@@ -788,20 +1008,17 @@ class TestGrandBondDecorationIcons:
             if check["regionKind"] == "full" and check["variant"] == "full"
         )
         assert result["fullGateScore"] == full["score"]
-        strict = _verify_support_ce(
-            cv_session.store,
-            img,
-            region,
-            os.path.join(SUPPORT_FIXTURES, "ce_1893_card.png"),
-            0.70,
-            mlb_required=True,
-            grand_bond_ce_mode="bondNp",
-            full_gate_threshold=(full["score"] + result["score"]) / 2,
-        )
+        # The masked full card can now pass on its own. In "any" mode set
+        # a threshold only the inset clears, then deny that partial match.
+        cutoff = (full["score"] + result["score"]) / 2
+        args = (cv_session.store, img, region, str(SUPPORT_FIXTURES / "ce_1893_card.png"), cutoff)
+        unrestricted = _verify_support_ce(*args, grand_bond_ce_mode="any")
+        assert unrestricted["passed"] and unrestricted["threshold"] == cutoff
+        strict = _verify_support_ce(*args, grand_bond_ce_mode="any", full_gate_threshold=cutoff)
         selected = next(check for check in strict["artworkChecks"] if check["selected"])
         assert selected["regionKind"] == "full", strict
         assert strict["fullGateScore"] == full["score"]
-        assert not strict["fullGatePassed"] and not strict["passed"], strict
+        assert not strict["passed"], strict
 
         wrong_bond = _verify_support_ce(
             cv_session.store,
@@ -884,7 +1101,9 @@ class TestGrandBondDecorationIcons:
         )
 
         assert plain["score"] >= 0.70, plain
-        assert bond["score"] == pytest.approx(plain["score"], abs=1e-6), bond
+        selected = next(check for check in bond["artworkChecks"] if check["selected"])
+        assert selected["regionKind"] == "full", bond
+        assert bond["score"] >= 0.70, bond
         assert bond["passed"] is True, bond
         assert bond["iconChecks"][0]["kind"] == "grandBondNp"
         assert bond["iconChecks"][0]["passed"] is True
@@ -998,47 +1217,28 @@ class TestGrandBondDecorationIcons:
         )
         assert strict["threshold"] == 0.30, strict
 
-    @pytest.mark.skipif(
-        not os.path.isfile(os.path.join(REPO_ROOT, "src-tauri/assets/ces/1972/card_ce.png")),
-        reason="Iori's bond CE asset (1972) is gitignored locally; skip when absent",
-    )
-    def test_iori_bond_ce_matches_real_asset_on_grand_row(self, cv_session):
-        """Regression for the user-reported failure: ``Iori's bond
-        slot`` on ``support/cn_grand_bond.png`` scored 0.059 when
-        verified against ``src-tauri/assets/ces/1972/card_ce.png``,
-        even though the slot thumbnail and the asset come from the
-        same source artwork (a dark sky with a crescent moon). After
-        the bond-aware narrow-region fix the same call should pass
-        the row, and a wrong CE asset on the same slot must still
-        fail."""
-        from mash_cv.support.craft_essence import _verify_support_ce
+    @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
+    @pytest.mark.parametrize("mode", ["any", "bondNp"])
+    def test_iori_bond_ce_matches_real_asset_on_grand_row(self, cv_session, size, mode):
+        """The moonlit scene is easily obscured by the top-left badge at 720p."""
+        img = cv2.resize(cv2.imread(self.FIXTURE), size, interpolation=cv2.INTER_AREA)
+        region = self._slot_region(button_y_norm=.435, slot=1)
 
-        img = cv2.imread(self.FIXTURE, cv2.IMREAD_COLOR)
-        assert img is not None
-        ce1 = self._slot_region(button_y_norm=0.435, slot=1)
-
-        right_asset = os.path.join(REPO_ROOT, "src-tauri/assets/ces/1972/card_ce.png")
-        result = _verify_support_ce(
-            cv_session.store, img, ce1, right_asset, 0.7, mlb_required=False, grand_bond_ce_mode="bondNp"
-        )
-        assert result["score"] >= 0.70, (
-            "Iori's bond CE (1972) should match slot 1 with the bond-aware "
-            "narrow-region search. Got: " + repr(result)
-        )
-
-        # Discrimination: a CE that isn't on screen must stay below
-        # the threshold even with the same narrow search.
-        candidates = [
-            "src-tauri/assets/ces/910/card_ce.png",
-            "src-tauri/assets/ces/48/card_ce.png",
-        ]
-        for rel in candidates:
-            wrong = os.path.join(REPO_ROOT, rel)
-            if not os.path.isfile(wrong):
-                continue
-            wrong_result = _verify_support_ce(
-                cv_session.store, img, ce1, wrong, 0.7, mlb_required=False, grand_bond_ce_mode="bondNp"
+        def verify(number):
+            return cv_craft_essence._verify_support_ce(
+                cv_session.store, img, region, str(SUPPORT_FIXTURES / f"ce_{number}_card.png"),
+                .70, mlb_required=True, grand_bond_ce_mode=mode,
             )
-            assert wrong_result["score"] < 0.70, f"wrong asset {rel} unexpectedly passed slot 1: " + repr(
-                wrong_result
-            )
+
+        result = verify(1972)
+        assert result["passed"] and result["fullGatePassed"], result
+        assert result["score"] >= .70
+        expected = ["mlb"] if mode == "any" else ["mlb", "grandBondNp"]
+        assert [check["kind"] for check in result["iconChecks"]] == expected
+        for other in (910, 48, 410):
+            wrong = verify(other)
+            assert wrong["score"] < .70 and not wrong["passed"], wrong
+
+        # A patch of a different dark sky can score higher than the threshold.
+        similar = verify(201)
+        assert not similar["fullGatePassed"] and not similar["passed"], similar

@@ -13,6 +13,7 @@ from ..cv_helpers import (
     _make_bgr_image,
     _save_image,
 )
+from ..paths import SCREENSHOTS, SUPPORT_FIXTURES
 
 
 class TestREPL:
@@ -384,6 +385,26 @@ class TestREPL:
         assert responses[0]["scale"] == 1.5
         assert 0.19 <= responses[0]["region"]["x"] <= 0.21
         assert 0.39 <= responses[0]["region"]["y"] <= 0.41
+
+    def test_any_bond_slot_uses_badge_mask_without_requiring_icon_templates(self, tmp_path):
+        frame = cv2.imread(str(SCREENSHOTS / "support/cn_grand_bond.png"))
+        path = tmp_path / "grand.png"
+        _save_image(cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA), str(path))
+        request = {
+            "cmd": "verify_support_ce",
+            "imagePath": str(path),
+            "templatePath": str(SUPPORT_FIXTURES / "ce_1972_card.png"),
+            "region": {"x": .172, "y": .519, "w": .124, "h": .064},
+            "threshold": .80,
+        }
+        ordinary, bond = self._run([
+            {**request, "grandBondCeMode": None},
+            {**request, "grandBondCeMode": "any"},
+            {"cmd": "quit"},
+        ])
+        assert not ordinary["fullGatePassed"] and not ordinary["passed"]
+        assert bond["passed"] and bond["threshold"] == .80
+        assert bond["iconChecks"] == []
 
     def test_verify_support_ce_command(self, tmp_path):
         # Build a synthetic 2560x1440 screenshot with the CE icon stamped

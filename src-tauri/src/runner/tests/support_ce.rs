@@ -473,6 +473,21 @@ fn support_ce_modes_are_scoped_to_the_middle_grand_slot_and_current_account() {
         None,
         Some("any".into()),
     );
+    let default_debug =
+        SupportCePolicy::for_debug(&RecognitionSettings::default(), None, None, None);
+    let config: RunConfig = serde_json::from_value(minimal_run_config_json()).unwrap();
+    let default_live = SupportCePolicy::for_run(&config);
+    for policy in [&other, &default_debug, &default_live] {
+        for (slot, mode) in [
+            (SupportCeSlot::Ordinary, None),
+            (SupportCeSlot::Grand(0), None),
+            (SupportCeSlot::Grand(1), Some("any")),
+            (SupportCeSlot::Grand(2), None),
+        ] {
+            let check = policy.check(&row, slot).unwrap();
+            assert_eq!(check.options.grand_bond_ce_mode.as_deref(), mode);
+        }
+    }
     for index in 0..3 {
         let slot = SupportCeSlot::Grand(index);
         for policy in [&debug, &live] {
@@ -486,7 +501,6 @@ fn support_ce_modes_are_scoped_to_the_middle_grand_slot_and_current_account() {
         }
         let other_check = other.check(&row, slot).unwrap();
         assert!(other_check.options.mlb_required);
-        assert!(other_check.options.grand_bond_ce_mode.is_none());
         assert_eq!(other_check.threshold, 0.82);
     }
 }
