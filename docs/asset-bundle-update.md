@@ -36,6 +36,8 @@ catalogs/
 
 从 v19 起，六份汇总数据统一位于 `catalogs/`：`servants.json`、`servants_variants.json`、`servants_variants_cn.json`、`craft_essences.json`、`events.json` 和 `event_items.json`。App 只读取已安装的汇总数据，不内置旧包兼容副本；文件缺失或无法解析时会报错，需重新下载资源包。安装或更新资源后，后端目录及派生索引缓存自动失效。单个从者、礼装的详细 JSON 仍按需从原目录读取。
 
+概念礼装以 `ces/{collectionNo}/card_ce.png` 为默认卡面。若同目录有 `card_ce_male.png`，识别时两张图共用同一个礼装 ID。例如 #2401「已成过去的观星之证」的[默认卡面](https://static.atlasacademy.io/JP/EquipFaces/f_93104400.png)和[男性御主卡面](https://static.atlasacademy.io/JP/EquipFaces/f_93104500.png)均放在 `ces/2401/`。旧资源包只有默认图时仍可使用。
+
 ## 在线安装和重新下载
 
 在线目标取 App 的 `assetsVersion` 与远端 `latest` 中较低的版本。每个分包和补丁都按远端清单核对字节大小与 SHA-256。需要基础包时，若基础版本高于目标或清单中没有提供任何基础分包，Mash 会说明原因并保留原安装。已有完整素材且能直接增量更新时，无需下载基础包。同一起点有多个候选补丁时，按清单顺序选择第一条能连续到达目标的路径。
@@ -73,7 +75,7 @@ catalogs/
 
 手动导入的全部校验配置位于 `src-tauri/resources/assets-manifest.json`：
 
-- `manualImport.bases`：手动完整包的 `version`、`sha256`。目前仅登记 v18、v19 两个手动包，其他完整包不可手动导入。
+- `manualImport.bases` 记录离线完整包的 `version` 和 `sha256`。目前可手动导入 v18、v19、v26 完整包。
 - `manualImport.patches`：升级包的 `from`、`to`、`sha256`、`size`；`file` 保留发布路径用于追溯，不限制本地文件名。
 
 校验清单随 App 提供，手动导入无需联网。未登记、SHA-256 不符、大小不符或包内版本信息与配置不符时拒绝整批导入。重新压缩即使资源内容相同也可能改变 ZIP 的 SHA-256，新的手动包或升级包必须先更新此配置。缺少 `manualImport` 时手动导入不接受任何文件；在线安装继续按远端 manifest 校验，不受这个清单限制。

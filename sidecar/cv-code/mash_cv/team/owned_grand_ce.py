@@ -3,6 +3,7 @@
 import cv2
 import numpy as np
 
+from mash_cv.core.templates import ce_artwork_paths
 from mash_cv.host.io import read_image
 
 
@@ -117,7 +118,10 @@ def recognize_owned_grand_ce(image, expectations, title, cancel, empty_templates
     for item in expectations:
         ce_id = item["id"]
         if ce_id is not None and (path := item.get("templatePath")) and ce_id not in templates:
-            templates[ce_id] = read_image(path, cv2.IMREAD_GRAYSCALE)
+            templates[ce_id] = [
+                artwork for candidate in ce_artwork_paths(path)
+                if (artwork := read_image(candidate, cv2.IMREAD_GRAYSCALE)) is not None
+            ]
 
     slots = []
     empty_templates = empty_templates if empty_templates is not None else (None, None, None)
@@ -125,7 +129,7 @@ def recognize_owned_grand_ce(image, expectations, title, cancel, empty_templates
         expectations, CE_RECTANGLES, empty_templates, strict=True
     ):
         ce_id = expectation["id"]
-        evidence = {"templateAvailable": ce_id is None or templates.get(ce_id) is not None,
+        evidence = {"templateAvailable": ce_id is None or bool(templates.get(ce_id)),
                     "observed": "unknown", "matchedId": None}
         slots.append(evidence)
         if ce_id is None:
@@ -134,8 +138,9 @@ def recognize_owned_grand_ce(image, expectations, title, cancel, empty_templates
         top, bottom = round(y0 * sy) + dy, round(y1 * sy) + dy
         if 0 <= left < right <= width and 0 <= top < bottom <= height:
             card = frame[top:bottom, left:right]
-            scores = {key: _card_score(card, template) for key, template in templates.items()
-                      if template is not None}
+            # Two matching portraits of one CE must not look like two different CEs.
+            scores = {key: max(_card_score(card, art) for art in artworks)
+                      for key, artworks in templates.items() if artworks}
             strong_matches = [key for key, score in scores.items() if score >= ARTWORK_MATCH]
             if len(strong_matches) == 1:
                 evidence.update(observed="matchedArtwork", matchedId=strong_matches[0])

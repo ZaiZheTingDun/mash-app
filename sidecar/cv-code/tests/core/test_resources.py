@@ -6,9 +6,22 @@ import mash_cv.core.matching as cv_matching
 import mash_cv.core.text as cv_text
 import numpy as np
 import pytest
-from mash_cv.core.templates import TemplateLoadError
+from mash_cv.core.templates import TemplateLoadError, ce_artwork_paths
 
 from ..cv_helpers import _make_bgr_image
+
+
+def test_ce_artwork_uses_only_the_installed_variants_for_the_same_card(tmp_path):
+    card = tmp_path / "ces/2401/card_ce.png"
+    card.parent.mkdir(parents=True)
+    card.touch()
+    assert ce_artwork_paths(str(card)) == (str(card),)
+
+    male = card.with_name("card_ce_male.png")
+    male.touch()
+    assert ce_artwork_paths(str(card)) == (str(card), str(male))
+    for other in (tmp_path / "ces/12401/card_ce.png", card.with_name("custom.png")):
+        assert ce_artwork_paths(str(other)) == (str(other),)
 
 
 class TestLoadTemplates:

@@ -7,7 +7,7 @@ import pytest
 from mash_cv.core.templates import TemplateLoadError
 
 from ..cv_helpers import _build_template_png, _ce_target_pixel_size, _make_bgr_image
-from ..paths import CN_TEMPLATES, REPO_ROOT, SCREENSHOTS, SERVERS, SUPPORT_FIXTURES
+from ..paths import CN_TEMPLATES, DATA_DIR, REPO_ROOT, SCREENSHOTS, SERVERS, SUPPORT_FIXTURES
 
 
 class TestVerifySupportCE:
@@ -369,6 +369,7 @@ class TestGrandBondDecorationIcons:
     support-select capture (``support/cn_grand_bond.png``)."""
 
     FIXTURE = os.path.join(SCREENSHOTS, "support/cn_grand_bond.png")
+    OLGA_CE = DATA_DIR / "templates/ces/2401/card_ce.png"
 
     # Mirror the runner constants. Kept inline so a calibration drift
     # surfaces here instead of silently in the runner.
@@ -415,6 +416,79 @@ class TestGrandBondDecorationIcons:
         yield
         cv_session.store.templates.clear()
         cv_session.store.template_masks.clear()
+
+    def _olga_slot(self, artwork, badge, size):
+        # Render the full-width strip and alpha-blend the game's actual icons
+        # before scaling the frame, so the orange background shows through.
+        img = np.zeros((1440, 2560, 3), np.uint8)
+        region = self._slot_region(button_y_norm=.416, slot=1)
+        slot = img[720:812, 440:757]
+        slot[:] = cv2.resize(cv2.imread(str(artwork)), (317, 144))[26:118]
+        for name, x, y in [(badge, 5, 5), ("mlb_mark", 263, 45)]:
+            path = SERVERS / "shared/templates" / f"icon_{name}.png"
+            icon = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+            h, w = icon.shape[:2]
+            alpha = icon[:, :, 3:] / 255.0
+            area = slot[y:y+h, x:x+w]
+            area[:] = np.rint(icon[:, :, :3] * alpha + area * (1 - alpha))
+        return cv2.resize(img, size, interpolation=cv2.INTER_AREA), region
+
+    @pytest.mark.parametrize("size", [(2560, 1440), (1920, 1080), (1280, 720)])
+    @pytest.mark.parametrize("artwork", [OLGA_CE, SUPPORT_FIXTURES / "cn_ce_2401_male.png"])
+    @pytest.mark.parametrize("mode,badge", [("bond", "grand_bond_ce"), ("bondNp", "grand_bond_ce_np")])
+    def test_olga_bond_ce_matches_both_portraits_and_requires_the_right_icon(
+        self, cv_session, size, artwork, mode, badge,
+    ):
+        img, region = self._olga_slot(artwork, badge, size)
+        args = (cv_session.store, img, region, str(self.OLGA_CE), .70)
+        result = cv_craft_essence._verify_support_ce(*args, mlb_required=True, grand_bond_ce_mode=mode)
+        assert result["passed"] and result["fullGatePassed"], result
+        # With just the female template the male strip scores .82–.85.
+        assert result["fullGateScore"] > .88
+        assert all(check["passed"] for check in result["iconChecks"])
+
+        wrong_mode = "bondNp" if mode == "bond" else "bond"
+        wrong = cv_craft_essence._verify_support_ce(*args, grand_bond_ce_mode=wrong_mode)
+        assert not wrong["passed"] and not wrong["iconChecks"][0]["passed"]
+        assert cv_craft_essence._verify_support_ce(*args, mlb_required=True)["passed"]
+
+    def test_olga_default_still_matches_before_and_during_portrait_update(self, cv_session, tmp_path):
+        primary = tmp_path / "ces/2401/card_ce.png"
+        primary.parent.mkdir(parents=True)
+        primary.write_bytes(self.OLGA_CE.read_bytes())
+        alternate = primary.with_name("card_ce_male.png")
+        img, region = self._olga_slot(self.OLGA_CE, "grand_bond_ce", (1920, 1080))
+        args = (cv_session.store, img, region, str(primary), .70)
+        assert cv_craft_essence._verify_support_ce(*args, grand_bond_ce_mode="bond")["passed"]
+        alternate.write_bytes(b"incomplete")
+        assert cv_craft_essence._verify_support_ce(*args, grand_bond_ce_mode="bond")["passed"]
+
+        alternate.write_bytes(self.OLGA_CE.with_name(alternate.name).read_bytes())
+        img, region = self._olga_slot(SUPPORT_FIXTURES / "cn_ce_2401_male.png", "grand_bond_ce", (1920, 1080))
+        updated = cv_craft_essence._verify_support_ce(
+            cv_session.store, img, region, str(primary), .70, grand_bond_ce_mode="bond",
+        )
+        assert updated["passed"] and updated["fullGateScore"] > .88
+
+    def test_olga_bond_ce_rejects_a_similar_gradient_with_both_icons(self, cv_session):
+        img, region = self._olga_slot(SUPPORT_FIXTURES / "ce_410_card.png", "grand_bond_ce_np", (1920, 1080))
+        result = cv_craft_essence._verify_support_ce(
+            cv_session.store, img, region, str(self.OLGA_CE), .70, mlb_required=True, grand_bond_ce_mode="bondNp",
+        )
+        assert all(check["passed"] for check in result["iconChecks"])
+        assert not result["passed"]
+
+    def test_olga_ordinary_row_keeps_the_lower_left_overlay_mask(self, cv_session):
+        img = np.zeros((1440, 2560, 3), np.uint8)
+        card = cv2.imread(str(SUPPORT_FIXTURES / "cn_ce_2401_male.png"))
+        strip = img[780:868, 100:412]
+        strip[:] = cv2.resize(card, (312, 141))[26:114]
+        cv2.putText(strip, "+100%", (4, 84), cv2.FONT_HERSHEY_DUPLEX, 1.1, (0, 60, 220), 3, cv2.LINE_AA)
+        result = cv_craft_essence._verify_support_ce(
+            cv_session.store, cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA),
+            dict(x=.030, y=.532, w=.145, h=.080), str(self.OLGA_CE), .70,
+        )
+        assert result["passed"] and result["fullGatePassed"], result
 
     def test_bond_orb_matches_in_top_row_slot1(self, cv_session):
         """Top (partial) row of the fixture has its CE-1 slot decorated

@@ -129,7 +129,7 @@ fn v22_can_import_regional_command_code_assets_as_an_intermediate_update() {
 
 #[test]
 fn trusted_base_can_be_renamed_and_hash_matching_is_case_insensitive() {
-    for version in [18, 19] {
+    for version in [18, 19, 26] {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("renamed-by-user.zip");
         let root = temp.path().join("installed");
