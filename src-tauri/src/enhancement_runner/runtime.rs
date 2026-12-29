@@ -1,28 +1,61 @@
-//! Device-facing servant enhancement orchestration.
-//!
-//! Screen classification and OCR parsing remain in the parent module; this
-//! module owns runner lifecycle, device input, routing, and sidecar reuse.
+//! Servant enhancement steps return one outcome to the owner of the run.
+//! Only the owner publishes lifecycle events, after it has cleaned up the session.
 
 use super::*;
+use crate::automation_control::ControlError;
+
+#[cfg(test)]
+mod animation_tests;
+#[cfg(test)]
+mod material_tests;
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug)]
+struct StepError {
+    screen: &'static str,
+    source: AutomationError,
+}
+
+type StepResult<T = ()> = Result<T, StepError>;
+
+impl StepError {
+    fn new(screen: &'static str, source: impl Into<AutomationError>) -> Self {
+        Self {
+            screen,
+            source: source.into(),
+        }
+    }
+}
+
+impl From<AutomationError> for StepError {
+    fn from(error: AutomationError) -> Self {
+        Self::new("CV", error)
+    }
+}
+
+impl From<ControlError> for StepError {
+    fn from(error: ControlError) -> Self {
+        AutomationError::from(error).into()
+    }
+}
 
 impl EnhancementRunner {
-    pub fn new(
+    pub(crate) fn new(
         touch: Box<dyn TouchBackend>,
         sidecar: SidecarClient,
-        app_handle: crate::ProfileApp,
-        state: Arc<Mutex<EnhancementRunnerState>>,
-        cancel: Arc<AtomicBool>,
+        control: AutomationControl,
         screen_size: (u32, u32),
         target: EnhancementTarget,
         sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
+        emit: impl Fn(&str, &str) + Send + 'static,
     ) -> Self {
         Self {
             touch,
             sidecar: Some(sidecar),
             sidecar_cache,
-            app_handle,
-            state,
-            cancel,
+            control,
+            progress: Box::new(emit),
             screen_w: screen_size.0,
             screen_h: screen_size.1,
             target,
@@ -32,93 +65,56 @@ impl EnhancementRunner {
         }
     }
 
-    pub fn run(mut self) {
-        if let Err(message) = self.run_loop() {
-            self.fail("CV", message.to_string());
+    pub(crate) fn run(mut self) -> EnhancementOutcome {
+        match self.run_loop() {
+            Ok(message) => EnhancementOutcome::Finished { message },
+            Err(err) if err.source.is_cancelled() => EnhancementOutcome::Stopped,
+            Err(err) => EnhancementOutcome::Failed {
+                screen: err.screen,
+                message: err.source.to_string(),
+            },
         }
     }
 
-    fn run_loop(&mut self) -> AutomationResult<()> {
-        self.transition_lifecycle(EnhancementLifecycleEvent::WorkerStarted);
-        self.emit(
-            "",
-            &format!(
-                "强化自动化已启动，目标: {} / {} / {}星 / {}",
-                self.target.name_jp,
-                self.target.class_name,
-                self.target.rarity,
-                self.target.variant_key
-            ),
-        );
-
+    fn run_loop(&mut self) -> StepResult<String> {
         let mut unknown_count = 0_u32;
         loop {
-            if self.is_cancelled() {
-                self.transition_lifecycle(EnhancementLifecycleEvent::StopRequested);
-                self.emit("", "强化自动化已停止");
-                return Ok(());
-            }
-
-            let (screen, ocr) = match self.detect_screen().recoverable()? {
-                Ok(result) => result,
-                Err(err) => {
-                    self.fail("", format!("画面识别失败: {err}"));
-                    return Ok(());
-                }
-            };
+            let (screen, ocr) = self
+                .reader()
+                .detect_screen()
+                .recoverable()?
+                .map_err(|err| StepError::new("", err.context("画面识别失败")))?;
 
             if screen != EnhancementScreen::ServantSelect {
                 self.servant_select_density_checked = false;
             }
+            if screen != EnhancementScreen::Unknown {
+                unknown_count = 0;
+            }
 
             match screen {
-                EnhancementScreen::HomeMenuClosed => {
-                    unknown_count = 0;
-                    self.handle_home_menu_closed()?;
-                }
-                EnhancementScreen::HomeMenuOpen => {
-                    unknown_count = 0;
-                    self.handle_home_menu_open()?;
-                }
-                EnhancementScreen::EnhanceMenu => {
-                    unknown_count = 0;
-                    self.handle_enhance_menu();
-                }
+                EnhancementScreen::HomeMenuClosed => self.handle_home_menu_closed()?,
+                EnhancementScreen::HomeMenuOpen => self.handle_home_menu_open()?,
+                EnhancementScreen::EnhanceMenu => self.handle_enhance_menu()?,
                 EnhancementScreen::ServantEnhance => {
-                    unknown_count = 0;
-                    self.handle_servant_enhance(&ocr)?;
+                    if let Some(message) = self.handle_servant_enhance(&ocr)? {
+                        return Ok(message);
+                    }
                 }
-                EnhancementScreen::ServantSelect => {
-                    unknown_count = 0;
-                    self.handle_servant_select(&ocr)?;
-                }
-                EnhancementScreen::FilterDialog => {
-                    unknown_count = 0;
-                    self.handle_filter_dialog(&ocr)?;
-                }
-                EnhancementScreen::MaterialSelect => {
-                    unknown_count = 0;
-                    self.handle_material_select(&ocr)?;
-                }
-                EnhancementScreen::ConfirmDialog => {
-                    unknown_count = 0;
-                    self.handle_confirm_dialog(&ocr)?;
-                }
-                EnhancementScreen::Ascension => {
-                    unknown_count = 0;
-                    self.handle_ascension();
-                }
+                EnhancementScreen::ServantSelect => self.handle_servant_select(&ocr)?,
+                EnhancementScreen::FilterDialog => self.handle_filter_dialog(&ocr)?,
+                EnhancementScreen::MaterialSelect => self.handle_material_select(&ocr)?,
+                EnhancementScreen::ConfirmDialog => self.handle_confirm_dialog(&ocr)?,
+                EnhancementScreen::Ascension => self.handle_ascension()?,
                 EnhancementScreen::AscensionNotReady => {
-                    unknown_count = 0;
-                    self.handle_ascension_not_ready();
+                    return Err(StepError::new(
+                        "Ascension",
+                        "检测到灵基再临 not_ready 状态，停止以避免无效点击；请确认材料或补充可执行状态模板",
+                    ));
                 }
-                EnhancementScreen::AscensionResult => {
-                    unknown_count = 0;
-                    self.handle_ascension_result()?;
-                }
+                EnhancementScreen::AscensionResult => self.handle_ascension_result()?,
                 EnhancementScreen::ProfileUpdateDialog => {
-                    unknown_count = 0;
-                    self.handle_profile_update_dialog(&ocr);
+                    self.handle_profile_update_dialog(&ocr)?
                 }
                 EnhancementScreen::Unknown => {
                     unknown_count += 1;
@@ -130,109 +126,74 @@ impl EnhancementRunner {
                         ),
                     );
                     if unknown_count >= 6 {
-                        self.fail(
+                        return Err(StepError::new(
                             "Unknown",
                             format!(
                                 "连续多次无法识别当前页面，请提供当前截图。最后一次 OCR={}",
                                 summarize_ocr(&ocr)
                             ),
-                        );
-                        return Ok(());
+                        ));
                     }
-                    thread::sleep(Duration::from_millis(800));
+                    self.wait(800)?;
                 }
             }
         }
     }
 
-    fn transition_lifecycle(
-        &self,
-        event: EnhancementLifecycleEvent,
-    ) -> EnhancementLifecycleTransition {
-        let mut state = self.state.lock().unwrap();
-        let transition = enhancement_lifecycle_transition(state.clone(), event);
-        if transition.accepted {
-            *state = transition.next.clone();
-        }
-        transition
-    }
-
     fn emit(&self, screen: &str, message: &str) {
-        self.emit_with_level(screen, message, LogLevel::Info);
+        (self.progress)(screen, message);
     }
 
-    /// Debug-level counterpart to [`emit`]; see `Runner::emit_debug` for
-    /// the full rationale. Use sparingly for technical diagnostics that
-    /// don't belong in the user-facing operation log.
-    #[allow(dead_code)]
-    fn emit_debug(&self, screen: &str, message: &str) {
-        self.emit_with_level(screen, message, LogLevel::Debug);
+    fn wait(&self, ms: u64) -> StepResult {
+        self.control.wait(Duration::from_millis(ms))?;
+        Ok(())
     }
 
-    fn emit_with_level(&self, screen: &str, message: &str, level: LogLevel) {
-        let (state_str, status) = {
-            let s = self.state.lock().unwrap();
-            (format!("{:?}", *s), s.status())
-        };
-        let _ = self.app_handle.emit(
-            ENHANCEMENT_EVENT_NAME,
-            EnhancementAutomationEvent {
-                state: state_str,
-                status,
-                current_screen: screen.to_string(),
-                message: message.to_string(),
-                level,
-            },
-        );
-    }
-
-    fn is_cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
-    }
-
-    fn sidecar(&mut self) -> &mut SidecarClient {
-        self.sidecar.as_mut().expect("enhancement sidecar missing")
-    }
-
-    fn fail(&self, screen: &str, message: String) {
-        self.transition_lifecycle(EnhancementLifecycleEvent::Failed {
-            message: message.clone(),
-        });
-        self.emit(screen, &message);
-    }
-
-    fn tap_at(&mut self, screen: &str, point: Point) -> bool {
-        let (px, py) = point.to_physical(self.screen_w, self.screen_h);
-        match self.touch.tap(px, py) {
-            Ok(()) => true,
-            Err(err) => {
-                self.fail(screen, format!("点击失败: {err}"));
-                false
-            }
+    fn reader(&mut self) -> ScreenReader<'_> {
+        ScreenReader {
+            control: &self.control,
+            client: self.sidecar.as_mut().expect("enhancement sidecar missing"),
+            paused: false,
         }
     }
 
-    fn swipe_at(&mut self, screen: &str, from: Point, to: Point, duration_ms: u32) -> bool {
+    fn tap_at(&mut self, screen: &'static str, point: Point) -> StepResult {
+        self.control.checkpoint()?;
+        self.send_tap(screen, point)
+    }
+
+    // The caller has admitted this complete gesture at a control boundary.
+    fn send_tap(&mut self, screen: &'static str, point: Point) -> StepResult {
+        let (px, py) = point.to_physical(self.screen_w, self.screen_h);
+        self.touch
+            .tap(px, py)
+            .map_err(|err| StepError::new(screen, format!("点击失败: {err}")))
+    }
+
+    fn swipe_at(
+        &mut self,
+        screen: &'static str,
+        from: Point,
+        to: Point,
+        duration_ms: u32,
+    ) -> StepResult {
+        self.control.checkpoint()?;
         let from_px = from.to_physical(self.screen_w, self.screen_h);
         let to_px = to.to_physical(self.screen_w, self.screen_h);
-        match self.touch.swipe(from_px, to_px, duration_ms) {
-            Ok(()) => true,
-            Err(err) => {
-                self.fail(screen, format!("滑动失败: {err}"));
-                false
-            }
-        }
+        self.touch
+            .swipe(from_px, to_px, duration_ms)
+            .map_err(|err| StepError::new(screen, format!("滑动失败: {err}")))
     }
 
     fn tap_template_or_point(
         &mut self,
-        screen: &str,
+        screen: &'static str,
         probe: TemplateProbe,
         fallback: Point,
-    ) -> AutomationResult<bool> {
-        let result = self.probe_template(probe)?;
+    ) -> StepResult {
+        let result = self.reader().probe_template(probe)?;
         if let Some(center) = result.center {
-            return Ok(self.tap_at(screen, center));
+            return self.tap_at(screen, center);
         }
         self.emit(
             screen,
@@ -242,17 +203,32 @@ impl EnhancementRunner {
                 result.summary()
             ),
         );
-        Ok(self.tap_at(screen, fallback))
+        self.tap_at(screen, fallback)
+    }
+}
+
+// One observation can span several sidecar requests. A pause between them
+// matters only to animation polling, where the game can advance on its own.
+struct ScreenReader<'a> {
+    client: &'a mut SidecarClient,
+    control: &'a AutomationControl,
+    paused: bool,
+}
+
+impl ScreenReader<'_> {
+    fn sidecar(&mut self) -> AutomationResult<&mut SidecarClient> {
+        self.paused |= self.control.wait_observed(Duration::ZERO, |_| None)?;
+        Ok(self.client)
     }
 
     fn ocr_region(&mut self, region: NormRect) -> AutomationResult<OcrRegionResult> {
-        Ok(self.sidecar().ocr_region(None, region)?)
+        Ok(self.sidecar()?.ocr_region(None, region)?)
     }
 
     fn probe_template(&mut self, probe: TemplateProbe) -> AutomationResult<TemplateProbeResult> {
         Ok(
             match self
-                .sidecar()
+                .sidecar()?
                 .find_element_by_name(None, probe.screen, probe.element)
                 .recoverable()?
             {
@@ -271,6 +247,8 @@ impl EnhancementRunner {
 
     fn detect_screen(&mut self) -> AutomationResult<(EnhancementScreen, OcrRegionResult)> {
         let dialog = self.ocr_region(DIALOG_CLASSIFIER_REGION)?;
+        // A pause before the first request leaves no pre-pause results to discard.
+        self.paused = false;
         let dialog_text = normalize_text(&dialog.full_text);
         if dialog_text.contains("プロフィール") && dialog_text.contains("閉じる") {
             return Ok((EnhancementScreen::ProfileUpdateDialog, dialog));
@@ -387,48 +365,34 @@ impl EnhancementRunner {
             },
         ])
     }
+}
 
-    fn handle_home_menu_closed(&mut self) -> AutomationResult<()> {
+impl EnhancementRunner {
+    fn handle_home_menu_closed(&mut self) -> StepResult {
         self.emit("Home", "主页 MENU 未展开，点击 MENU");
-        Ok(
-            if self.tap_template_or_point("Home", PROBE_BUTTON_MENU, HOME_MENU_BUTTON)? {
-                thread::sleep(Duration::from_millis(700));
-            },
-        )
+        self.tap_template_or_point("Home", PROBE_BUTTON_MENU, HOME_MENU_BUTTON)?;
+        self.wait(700)
     }
 
-    fn handle_home_menu_open(&mut self) -> AutomationResult<()> {
+    fn handle_home_menu_open(&mut self) -> StepResult {
         self.emit("HomeMenu", "进入强化菜单");
-        Ok(
-            if self.tap_template_or_point(
-                "HomeMenu",
-                PROBE_BUTTON_ENHANCEMENT,
-                HOME_STRENGTHEN_BUTTON,
-            )? {
-                thread::sleep(Duration::from_millis(900));
-            },
-        )
+        self.tap_template_or_point("HomeMenu", PROBE_BUTTON_ENHANCEMENT, HOME_STRENGTHEN_BUTTON)?;
+        self.wait(900)
     }
 
-    fn handle_enhance_menu(&mut self) {
+    fn handle_enhance_menu(&mut self) -> StepResult {
         self.emit("EnhanceMenu", "进入从者强化");
-        if self.tap_at("EnhanceMenu", ENHANCE_SERVANT_ENTRY_BUTTON) {
-            thread::sleep(Duration::from_millis(900));
-        }
+        self.tap_at("EnhanceMenu", ENHANCE_SERVANT_ENTRY_BUTTON)?;
+        self.wait(900)
     }
 
-    fn handle_servant_enhance(&mut self, ocr: &OcrRegionResult) -> AutomationResult<()> {
-        let level = match self
-            .sidecar()
+    fn handle_servant_enhance(&mut self, ocr: &OcrRegionResult) -> StepResult<Option<String>> {
+        let level = self
+            .reader()
+            .sidecar()?
             .read_level_digits(None, LEVEL_DIGIT_REGION)
             .recoverable()?
-        {
-            Ok(v) => v,
-            Err(err) => {
-                self.fail("ServantEnhance", format!("模板读取等级失败: {err}"));
-                return Ok(());
-            }
-        };
+            .map_err(|err| StepError::new("ServantEnhance", err.context("模板读取等级失败")))?;
         if let (true, Some(current), Some(max)) = (level.found, level.current, level.max_level) {
             self.emit("ServantEnhance", &format!("level digits: {}", level.text));
             if current < max {
@@ -439,58 +403,41 @@ impl EnhancementRunner {
                     );
                     self.pending_confirm = Some(PendingConfirm::Enhancement);
                     self.exp_materials_verified = false;
-                    if self.tap_at("ServantEnhance", ENHANCE_CONFIRM_BUTTON) {
-                        thread::sleep(Duration::from_millis(900));
-                    }
+                    self.tap_at("ServantEnhance", ENHANCE_CONFIRM_BUTTON)?;
                 } else {
                     self.emit(
                         "ServantEnhance",
                         &format!("当前等级 {current}/{max}，进入素材页"),
                     );
-                    if self.tap_at("ServantEnhance", MATERIAL_SELECT_BUTTON) {
-                        thread::sleep(Duration::from_millis(900));
-                    }
+                    self.tap_at("ServantEnhance", MATERIAL_SELECT_BUTTON)?;
                 }
-                return Ok(());
-            }
-
-            if contains_keyword(&ocr.fragments, "霊基再臨") {
+            } else if contains_keyword(&ocr.fragments, "霊基再臨") {
                 self.exp_materials_verified = false;
                 self.emit(
                     "ServantEnhance",
                     &format!("已满级 {current}/{max}，进入灵基再临"),
                 );
-                if self.tap_at("ServantEnhance", ASCENSION_ENTRY_BUTTON) {
-                    thread::sleep(Duration::from_millis(900));
-                }
-                return Ok(());
+                self.tap_at("ServantEnhance", ASCENSION_ENTRY_BUTTON)?;
+            } else {
+                return Ok(Some(format!("强化完成，当前等级 {current}/{max}")));
             }
-
-            self.transition_lifecycle(EnhancementLifecycleEvent::Finished);
+        } else {
             self.emit(
                 "ServantEnhance",
-                &format!("强化完成，当前等级 {current}/{max}"),
+                &format!(
+                    "等级数字模板未命中({})，判定当前未选中目标从者，进入从者选择",
+                    level.fail_reason.as_deref().unwrap_or("unknown")
+                ),
             );
-            return Ok(());
+            self.tap_at("ServantEnhance", SERVANT_SELECT_BUTTON)?;
         }
-
-        self.emit(
-            "ServantEnhance",
-            &format!(
-                "等级数字模板未命中({})，判定当前未选中目标从者，进入从者选择",
-                level.fail_reason.as_deref().unwrap_or("unknown")
-            ),
-        );
-        Ok(if self.tap_at("ServantEnhance", SERVANT_SELECT_BUTTON) {
-            thread::sleep(Duration::from_millis(900));
-        })
+        self.wait(900)?;
+        Ok(None)
     }
 
-    fn handle_servant_select(&mut self, ocr: &OcrRegionResult) -> AutomationResult<()> {
+    fn handle_servant_select(&mut self, ocr: &OcrRegionResult) -> StepResult {
         if !self.servant_select_density_checked {
-            if !self.ensure_servant_select_max_density()? {
-                return Ok(());
-            }
+            self.ensure_scale_level_3("ServantSelect")?;
             self.servant_select_density_checked = true;
         }
 
@@ -499,8 +446,9 @@ impl EnhancementRunner {
             &format!("查找从者头像 {}", self.target.name_jp),
         );
         let face_template_paths = self.target.face_template_paths.clone();
-        match self
-            .sidecar()
+        let result = self
+            .reader()
+            .sidecar()?
             .find_enhancement_servant_grid(
                 None,
                 &face_template_paths,
@@ -511,259 +459,177 @@ impl EnhancementRunner {
                 1.2,
             )
             .recoverable()?
-        {
-            Ok(result) => {
-                self.emit(
-                    "ServantSelect",
-                    &format!(
-                        "网格 anchors={} cells={} best={:.3}",
-                        result.anchors.len(),
-                        result.grid_cells.len(),
-                        result.score
-                    ),
-                );
-                if result.found {
-                    if self.tap_at("ServantSelect", Point::new(result.x, result.y)) {
-                        thread::sleep(Duration::from_millis(900));
-                    }
-                    return Ok(());
-                }
-            }
-            Err(err) => {
-                self.fail("ServantSelect", format!("头像网格匹配失败: {err}"));
-                return Ok(());
-            }
+            .map_err(|err| StepError::new("ServantSelect", err.context("头像网格匹配失败")))?;
+        self.emit(
+            "ServantSelect",
+            &format!(
+                "网格 anchors={} cells={} best={:.3}",
+                result.anchors.len(),
+                result.grid_cells.len(),
+                result.score
+            ),
+        );
+        if result.found {
+            self.tap_at("ServantSelect", Point::new(result.x, result.y))?;
+            return self.wait(900);
         }
 
-        let _ = self.tap_fragment_if_present("ServantSelect", &ocr.fragments, "Lv.順");
-        thread::sleep(Duration::from_millis(250));
-        let _ = self.tap_fragment_if_present("ServantSelect", &ocr.fragments, "降順");
-        thread::sleep(Duration::from_millis(250));
-
-        Ok(
-            if self.swipe_at(
-                "ServantSelect",
-                SERVANT_LIST_SCROLL_FROM,
-                SERVANT_LIST_SCROLL_TO,
-                450,
-            ) {
-                thread::sleep(Duration::from_millis(800));
-            },
-        )
+        for label in ["Lv.順", "降順"] {
+            if let Some(center) = find_best_fragment_center(&ocr.fragments, label) {
+                self.tap_at("ServantSelect", center)?;
+            }
+            self.wait(250)?;
+        }
+        self.swipe_at(
+            "ServantSelect",
+            SERVANT_LIST_SCROLL_FROM,
+            SERVANT_LIST_SCROLL_TO,
+            450,
+        )?;
+        self.wait(800)
     }
 
-    fn ensure_servant_select_max_density(&mut self) -> AutomationResult<bool> {
-        Ok(self.ensure_scale_level_3("ServantSelect")?)
-    }
-
-    fn handle_filter_dialog(&mut self, ocr: &OcrRegionResult) -> AutomationResult<()> {
+    fn handle_filter_dialog(&mut self, ocr: &OcrRegionResult) -> StepResult {
         self.emit("FilterDialog", "设置仅经验值素材筛选");
-        let type_probe = self.probe_template(PROBE_TEXT_FILTER_SETTING_TYPE)?;
+        let type_probe = self
+            .reader()
+            .probe_template(PROBE_TEXT_FILTER_SETTING_TYPE)?;
         if !type_probe.found {
-            self.fail(
+            return Err(StepError::new(
                 "FilterDialog",
                 format!(
                     "筛选弹窗中未能确认素材种类区域，停止以避免误消耗素材。{}",
                     type_probe.summary()
                 ),
-            );
-            return Ok(());
+            ));
         }
+        let mut center = find_exp_material_filter_center(&ocr.fragments);
         for _ in 0..5 {
-            if let Some(center) = find_exp_material_filter_center(&ocr.fragments) {
-                if self.tap_at("FilterDialog", center) {
-                    thread::sleep(Duration::from_millis(400));
-                }
-                let _ = self.tap_at("FilterDialog", FILTER_CONFIRM_BUTTON);
-                thread::sleep(Duration::from_millis(900));
-                return Ok(());
+            if center.is_some() {
+                break;
             }
-            if !self.swipe_at("FilterDialog", FILTER_SCROLL_FROM, FILTER_SCROLL_TO, 500) {
-                return Ok(());
-            }
-            thread::sleep(Duration::from_millis(700));
-            let refreshed = match self.ocr_region(FILTER_DIALOG_REGION).recoverable()? {
-                Ok(v) => v,
-                Err(err) => {
-                    self.fail("FilterDialog", format!("刷新筛选 OCR 失败: {err}"));
-                    return Ok(());
-                }
-            };
-            if let Some(center) = find_exp_material_filter_center(&refreshed.fragments) {
-                if self.tap_at("FilterDialog", center) {
-                    thread::sleep(Duration::from_millis(400));
-                }
-                let _ = self.tap_at("FilterDialog", FILTER_CONFIRM_BUTTON);
-                thread::sleep(Duration::from_millis(900));
-                return Ok(());
-            }
+            self.swipe_at("FilterDialog", FILTER_SCROLL_FROM, FILTER_SCROLL_TO, 500)?;
+            self.wait(700)?;
+            let refreshed = self
+                .reader()
+                .ocr_region(FILTER_DIALOG_REGION)
+                .recoverable()?
+                .map_err(|err| StepError::new("FilterDialog", err.context("刷新筛选 OCR 失败")))?;
+            center = find_exp_material_filter_center(&refreshed.fragments);
         }
-
-        self.fail(
-            "FilterDialog",
-            "未找到「サーヴァント(経験値)」筛选项，请确认素材筛选页面".to_string(),
-        );
-        Ok(())
+        let center = center.ok_or_else(|| {
+            StepError::new(
+                "FilterDialog",
+                "未找到「サーヴァント(経験値)」筛选项，请确认素材筛选页面",
+            )
+        })?;
+        self.tap_at("FilterDialog", center)?;
+        self.wait(400)?;
+        self.tap_at("FilterDialog", FILTER_CONFIRM_BUTTON)?;
+        self.wait(900)
     }
 
-    fn handle_material_select(&mut self, ocr: &OcrRegionResult) -> AutomationResult<()> {
+    fn handle_material_select(&mut self, ocr: &OcrRegionResult) -> StepResult {
         if !self.exp_materials_look_safe(ocr) {
             self.emit("MaterialSelect", "当前素材页未确认是纯经验素材，打开筛选");
-            if self.tap_at("MaterialSelect", FILTER_BUTTON) {
-                thread::sleep(Duration::from_millis(900));
-            }
-            return Ok(());
+            self.tap_at("MaterialSelect", FILTER_BUTTON)?;
+            return self.wait(900);
         }
 
         self.exp_materials_verified = true;
-        if !self.ensure_max_density()? {
-            return Ok(());
-        }
-
+        self.ensure_scale_level_3("MaterialSelect")?;
         self.emit("MaterialSelect", "尝试拖选 20 个经验素材");
-        let _ = self.swipe_at("MaterialSelect", MATERIAL_DRAG_FROM, MATERIAL_DRAG_TO, 1100);
-        thread::sleep(Duration::from_millis(1000));
+        self.swipe_at("MaterialSelect", MATERIAL_DRAG_FROM, MATERIAL_DRAG_TO, 1100)?;
+        self.wait(1000)?;
 
-        let selected_after_drag = match self.read_selected_count().recoverable()? {
-            Ok(v) => v,
-            Err(err) => {
-                self.fail("MaterialSelect", format!("读取已选数量失败: {err}"));
-                return Ok(());
-            }
-        };
-
+        let selected_after_drag = self
+            .read_selected_count()
+            .recoverable()?
+            .map_err(|err| StepError::new("MaterialSelect", err.context("读取已选数量失败")))?;
         if selected_after_drag < 20 {
             self.emit("MaterialSelect", "拖选未凑满 20，改用逐个点击回退");
             for point in MATERIAL_GRID_POINTS {
-                if self.is_cancelled() {
-                    return Ok(());
-                }
-                if !self.tap_at("MaterialSelect", point) {
-                    return Ok(());
-                }
-                thread::sleep(Duration::from_millis(140));
-                if let Ok(count) = self.read_selected_count().recoverable()? {
-                    if count >= 20 {
-                        break;
-                    }
+                self.tap_at("MaterialSelect", point)?;
+                self.wait(140)?;
+                if let Ok(20..) = self.read_selected_count().recoverable()? {
+                    break;
                 }
             }
         }
 
-        let final_count = match self.read_selected_count().recoverable()? {
-            Ok(v) => v,
-            Err(err) => {
-                self.fail("MaterialSelect", format!("读取最终已选数量失败: {err}"));
-                return Ok(());
-            }
-        };
+        let final_count = self
+            .read_selected_count()
+            .recoverable()?
+            .map_err(|err| StepError::new("MaterialSelect", err.context("读取最终已选数量失败")))?;
         if final_count < 20 {
-            self.fail(
+            return Err(StepError::new(
                 "MaterialSelect",
                 format!("经验素材选择不足，当前仅选择了 {final_count}/20"),
-            );
-            return Ok(());
+            ));
         }
 
         self.emit("MaterialSelect", "已选择 20 个经验素材，返回强化页");
-        Ok(if self.tap_at("MaterialSelect", MATERIAL_CONFIRM_BUTTON) {
-            thread::sleep(Duration::from_millis(900));
-        })
+        self.tap_at("MaterialSelect", MATERIAL_CONFIRM_BUTTON)?;
+        self.wait(900)
     }
 
-    fn handle_confirm_dialog(&mut self, ocr: &OcrRegionResult) -> AutomationResult<()> {
+    fn handle_confirm_dialog(&mut self, ocr: &OcrRegionResult) -> StepResult {
         if normalize_text(&ocr.full_text).contains("★4以上") && !self.exp_materials_verified {
-            self.fail(
+            return Err(StepError::new(
                 "ConfirmDialog",
-                "出现高星素材警告，但当前未能确认素材仅为经验值".to_string(),
-            );
-            return Ok(());
+                "出现高星素材警告，但当前未能确认素材仅为经验值",
+            ));
         }
 
         self.emit("ConfirmDialog", "确认执行强化");
-        if !self.tap_at("ConfirmDialog", DIALOG_CONFIRM_BUTTON) {
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(900));
+        self.tap_at("ConfirmDialog", DIALOG_CONFIRM_BUTTON)?;
+        self.wait(900)?;
 
-        Ok(match self.pending_confirm.take() {
-            Some(PendingConfirm::Enhancement) => {
-                let _ = self
-                    .skip_until(
-                        "EnhancementAnimation",
-                        &[EnhancementScreen::ServantEnhance],
-                        Duration::from_secs(30),
-                    )
-                    .recoverable()?;
-            }
-            Some(PendingConfirm::Ascension) => {
-                let _ = self
-                    .skip_until(
-                        "AscensionAnimation",
-                        &[
-                            EnhancementScreen::AscensionResult,
-                            EnhancementScreen::Ascension,
-                            EnhancementScreen::AscensionNotReady,
-                        ],
-                        Duration::from_secs(90),
-                    )
-                    .recoverable()?;
-            }
-            None => {}
-        })
+        match self.pending_confirm.take() {
+            Some(PendingConfirm::Enhancement) => self.skip_until(
+                "EnhancementAnimation",
+                &[EnhancementScreen::ServantEnhance],
+                Duration::from_secs(30),
+            ),
+            Some(PendingConfirm::Ascension) => self.skip_until(
+                "AscensionAnimation",
+                &[
+                    EnhancementScreen::AscensionResult,
+                    EnhancementScreen::Ascension,
+                    EnhancementScreen::AscensionNotReady,
+                ],
+                Duration::from_secs(90),
+            ),
+            None => Ok(()),
+        }
     }
 
-    fn handle_ascension(&mut self) {
+    fn handle_ascension(&mut self) -> StepResult {
         self.emit("Ascension", "执行灵基再临");
         self.pending_confirm = Some(PendingConfirm::Ascension);
-        if self.tap_at("Ascension", ENHANCE_CONFIRM_BUTTON) {
-            thread::sleep(Duration::from_millis(900));
-        }
+        self.tap_at("Ascension", ENHANCE_CONFIRM_BUTTON)?;
+        self.wait(900)
     }
 
-    fn handle_ascension_not_ready(&self) {
-        self.fail(
-            "Ascension",
-            "检测到灵基再临 not_ready 状态，停止以避免无效点击；请确认材料或补充可执行状态模板"
-                .to_string(),
-        );
-    }
-
-    fn handle_ascension_result(&mut self) -> AutomationResult<()> {
+    fn handle_ascension_result(&mut self) -> StepResult {
         self.emit("AscensionResult", "灵基再临完成，返回从者强化页");
-        Ok(
-            if self.tap_template_or_point(
-                "AscensionResult",
-                PROBE_BUTTON_ASCENSION_TO_SERVANT,
-                ASCENSION_RESULT_RETURN_BUTTON,
-            )? {
-                thread::sleep(Duration::from_millis(900));
-            },
-        )
+        self.tap_template_or_point(
+            "AscensionResult",
+            PROBE_BUTTON_ASCENSION_TO_SERVANT,
+            ASCENSION_RESULT_RETURN_BUTTON,
+        )?;
+        self.wait(900)
     }
 
-    fn handle_profile_update_dialog(&mut self, ocr: &OcrRegionResult) {
+    fn handle_profile_update_dialog(&mut self, ocr: &OcrRegionResult) -> StepResult {
+        let point = self.profile_update_point(ocr);
+        self.tap_at("ProfileDialog", point)?;
+        self.wait(700)
+    }
+
+    fn profile_update_point(&self, ocr: &OcrRegionResult) -> Point {
         self.emit("ProfileDialog", "关闭资料更新弹窗");
-        if let Some(center) = find_best_fragment_center(&ocr.fragments, "閉じる") {
-            if self.tap_at("ProfileDialog", center) {
-                thread::sleep(Duration::from_millis(700));
-            }
-        } else if self.tap_at("ProfileDialog", PAGE_CENTER_TAP) {
-            thread::sleep(Duration::from_millis(700));
-        }
-    }
-
-    fn tap_fragment_if_present(
-        &mut self,
-        screen: &str,
-        fragments: &[OcrFragment],
-        needle: &str,
-    ) -> bool {
-        if let Some(center) = find_best_fragment_center(fragments, needle) {
-            self.tap_at(screen, center)
-        } else {
-            false
-        }
+        find_best_fragment_center(&ocr.fragments, "閉じる").unwrap_or(PAGE_CENTER_TAP)
     }
 
     fn exp_materials_look_safe(&self, ocr: &OcrRegionResult) -> bool {
@@ -776,75 +642,88 @@ impl EnhancementRunner {
         exp_count >= 8 && !banned
     }
 
-    fn ensure_max_density(&mut self) -> AutomationResult<bool> {
-        Ok(self.ensure_scale_level_3("MaterialSelect")?)
-    }
-
-    fn ensure_scale_level_3(&mut self, screen: &str) -> AutomationResult<bool> {
+    fn ensure_scale_level_3(&mut self, screen: &'static str) -> StepResult {
         self.emit(screen, "确认一屏最多显示模式");
-        let mut last = self.probe_template(PROBE_BUTTON_SCALE_LEVEL_3)?;
-        for attempt in 0..=3 {
+        let mut attempt = 0;
+        loop {
+            let last = self.reader().probe_template(PROBE_BUTTON_SCALE_LEVEL_3)?;
             match scale_level_3_decision(attempt, last.found) {
-                ScaleLevel3Decision::Done => return Ok(true),
+                ScaleLevel3Decision::Done => return Ok(()),
                 ScaleLevel3Decision::Fail => {
-                    self.fail(
+                    return Err(StepError::new(
                         screen,
                         format!(
                             "无法切换到一屏最多显示模式，button_scale_level_3 未命中。{}",
                             last.summary()
                         ),
-                    );
-                    return Ok(false);
+                    ));
                 }
                 ScaleLevel3Decision::TapAndRetry => {
-                    if !self.tap_at(screen, GRID_DENSITY_BUTTON) {
-                        return Ok(false);
-                    }
-                    thread::sleep(Duration::from_millis(500));
-                    last = self.probe_template(PROBE_BUTTON_SCALE_LEVEL_3)?;
+                    self.tap_at(screen, GRID_DENSITY_BUTTON)?;
+                    self.wait(500)?;
+                    attempt += 1;
                 }
             }
         }
-        Ok(false)
     }
 
     fn read_selected_count(&mut self) -> AutomationResult<u32> {
-        let ocr = self.ocr_region(MATERIAL_COUNTER_REGION)?;
+        let ocr = self.reader().ocr_region(MATERIAL_COUNTER_REGION)?;
         Ok(parse_selected_count(&ocr.full_text).unwrap_or(0))
     }
 
     fn skip_until(
         &mut self,
-        label: &str,
+        label: &'static str,
         targets: &[EnhancementScreen],
         timeout: Duration,
-    ) -> AutomationResult<()> {
-        let start = Instant::now();
-        let mut last_tap = Instant::now() - Duration::from_secs(3);
+    ) -> StepResult {
+        let clock = self.control.clock();
+        let start = clock.elapsed();
+        let mut last_tap = None;
         loop {
-            if self.is_cancelled() {
+            let mut reader = self.reader();
+            // Timeouts and ordinary detection errors hand control back to the
+            // main loop. Cancellation, broken templates and input errors escape.
+            let Ok((screen, ocr)) = reader.detect_screen().recoverable()? else {
                 return Ok(());
+            };
+            if reader.paused {
+                continue;
             }
-            let (screen, ocr) = self.detect_screen()?;
             if targets.contains(&screen) {
                 return Ok(());
             }
             if screen == EnhancementScreen::ProfileUpdateDialog {
-                self.handle_profile_update_dialog(&ocr);
+                let point = self.profile_update_point(&ocr);
+                if self.tap_if_current("ProfileDialog", point)? {
+                    self.wait(700)?;
+                }
                 continue;
             }
-            if start.elapsed() >= timeout {
-                return Err(format!("{label} 超时").into());
+            let now = clock.elapsed();
+            if now - start >= timeout {
+                return Ok(());
             }
-            if last_tap.elapsed() >= Duration::from_millis(1200) {
+            if last_tap.is_none_or(|last| now - last >= Duration::from_millis(1200)) {
                 self.emit(label, "点击屏幕跳过动画…");
-                if !self.tap_at(label, PAGE_CENTER_TAP) {
-                    return Err("点击跳过动画失败".into());
+                if !self.tap_if_current(label, PAGE_CENTER_TAP)? {
+                    continue;
                 }
-                last_tap = Instant::now();
+                last_tap = Some(clock.elapsed());
             }
-            thread::sleep(Duration::from_millis(400));
+            self.wait(400)?;
         }
+    }
+
+    // The animation may finish while paused. Re-enter its normal observation
+    // loop instead of clicking a point chosen before the pause.
+    fn tap_if_current(&mut self, screen: &'static str, point: Point) -> StepResult<bool> {
+        if self.control.wait_observed(Duration::ZERO, |_| None)? {
+            return Ok(false);
+        }
+        self.send_tap(screen, point)?;
+        Ok(true)
     }
 }
 

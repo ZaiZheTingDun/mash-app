@@ -1,68 +1,119 @@
 //! Servant enhancement automation commands and startup lifecycle handling.
 
 use super::*;
+use crate::automation_control::AutomationControl;
+use crate::device::DeviceTarget;
+use crate::device_operation::DeviceOperationLease;
+use crate::enhancement_runner::{EnhancementOutcome, EnhancementTarget};
+use std::cell::Cell;
 
-fn apply_enhancement_lifecycle_event(
-    state: &Arc<Mutex<EnhancementRunnerState>>,
-    event: EnhancementLifecycleEvent,
-) {
-    let mut guard = state.lock().unwrap();
-    let transition = enhancement_lifecycle_transition(guard.clone(), event);
-    if transition.accepted {
-        *guard = transition.next;
+const OPERATION: DeviceOperation = DeviceOperation::Automation(AutomationKind::ServantEnhancement);
+
+fn event(
+    state: &EnhancementRunnerState,
+    screen: &str,
+    message: &str,
+) -> EnhancementAutomationEvent {
+    EnhancementAutomationEvent {
+        state: format!("{state:?}"),
+        status: state.status(),
+        current_screen: screen.into(),
+        message: message.into(),
+        level: LogLevel::Info,
     }
 }
 
-fn emit_enhancement_status(
-    app: &crate::ProfileApp,
-    state: &Arc<Mutex<EnhancementRunnerState>>,
-    screen: &str,
-    message: &str,
-) {
-    emit_enhancement_status_with_level(app, state, screen, message, LogLevel::Info);
+fn emit(app: &crate::ProfileApp, event: EnhancementAutomationEvent) {
+    let _ = app.emit("enhancement-automation-status", event);
 }
 
-fn emit_enhancement_status_with_level(
-    app: &crate::ProfileApp,
-    state: &Arc<Mutex<EnhancementRunnerState>>,
-    screen: &str,
-    message: &str,
-    level: LogLevel,
-) {
-    let (state_str, status) = {
-        let state = state.lock().unwrap();
-        (format!("{:?}", *state), state.status())
-    };
-    crate::recognition_diagnostics::logs::record(app, screen, message);
-    let _ = app.emit(
-        "enhancement-automation-status",
-        EnhancementAutomationEvent {
-            state: state_str,
-            status,
-            current_screen: screen.into(),
-            message: message.into(),
-            level,
-        },
-    );
+impl EnhancementRunnerHandle {
+    fn status(&self) -> EnhancementRunnerState {
+        self.state.lock().unwrap().clone()
+    }
+
+    fn stop(&self) {
+        if let Some(control) = &self.control {
+            control.request_stop();
+        }
+    }
+
+    fn transition(&self, action: EnhancementLifecycleEvent) -> EnhancementRunnerState {
+        let mut state = self.state.lock().unwrap();
+        *state = enhancement_lifecycle_transition(state.clone(), action).next;
+        state.clone()
+    }
+
+    fn finish(
+        &mut self,
+        run: AutomationRun,
+        outcome: EnhancementOutcome,
+        record_startup: impl FnOnce(&str),
+    ) -> EnhancementAutomationEvent {
+        let starting = self.status() == EnhancementRunnerState::Starting;
+        let (action, screen, message) = match outcome {
+            EnhancementOutcome::Stopped => (
+                EnhancementLifecycleEvent::StopRequested,
+                "",
+                "强化自动化已停止".to_owned(),
+            ),
+            EnhancementOutcome::Finished { message } => (
+                EnhancementLifecycleEvent::Finished,
+                "ServantEnhance",
+                message,
+            ),
+            EnhancementOutcome::Failed { screen, message } => {
+                let text = if starting {
+                    format!("启动失败: {message}")
+                } else {
+                    message.clone()
+                };
+                (EnhancementLifecycleEvent::Failed { message }, screen, text)
+            }
+        };
+        // A different mode can start a new diagnostic buffer as soon as the lease ends.
+        if starting {
+            record_startup(&message);
+        }
+        self.control = None;
+        drop(run);
+        event(&self.transition(action), screen, &message)
+    }
 }
 
-fn fail_enhancement_start(
-    app: &crate::ProfileApp,
-    state: &Arc<Mutex<EnhancementRunnerState>>,
-    message: String,
-) {
-    apply_enhancement_lifecycle_event(
-        state,
-        EnhancementLifecycleEvent::Failed {
+fn start(
+    handle: &Mutex<EnhancementRunnerHandle>,
+    coordinator: &DeviceOperationCoordinator,
+    config: EnhancementConfig,
+    device: impl FnOnce() -> Result<(DeviceTarget, Server), String>,
+    load: impl FnOnce(&str) -> Result<EnhancementTarget, String>,
+    spawn: impl FnOnce(AutomationRun, DeviceTarget, Server, EnhancementTarget) -> std::io::Result<()>,
+    notify: impl FnOnce(EnhancementAutomationEvent),
+) -> Result<(), String> {
+    let run = AutomationRun::new(coordinator.reserve(OPERATION)?);
+    let (device, server) = device()?;
+    if !enhancement_server_supported(server) {
+        return Err("当前仅支持日服强化自动化".into());
+    }
+    let target = load(&config.target_servant_variant_key)?;
+    if target.id != config.target_servant_id {
+        return Err("目标从者 id 与 variantKey 不匹配".into());
+    }
+
+    let mut handle = handle.lock().unwrap();
+    handle.state = Arc::new(Mutex::new(EnhancementRunnerState::Starting));
+    handle.control = Some(run.control());
+    if let Err(error) = spawn(run, device, server, target) {
+        let message = format!("无法启动从者强化任务：{error}");
+        handle.control = None;
+        // No worker ran, so no diagnostic buffer belongs to this attempt.
+        let state = handle.transition(EnhancementLifecycleEvent::Failed {
             message: message.clone(),
-        },
-    );
-    emit_enhancement_status(app, state, "", &format!("启动失败: {message}"));
-}
-
-fn stop_enhancement_start(app: &crate::ProfileApp, state: &Arc<Mutex<EnhancementRunnerState>>) {
-    apply_enhancement_lifecycle_event(state, EnhancementLifecycleEvent::StopRequested);
-    emit_enhancement_status(app, state, "", "强化自动化已停止");
+        });
+        notify(event(&state, "", &format!("启动失败: {message}")));
+        return Err(message);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -73,77 +124,135 @@ pub(crate) fn start_enhancement_automation(
     coordinator: crate::ProfileState<DeviceOperationCoordinator>,
     debug_state: crate::ProfileState<debug::DebugSidecar>,
 ) -> Result<(), String> {
-    let automation_lease = coordinator.reserve(DeviceOperation::Automation(
-        AutomationKind::ServantEnhancement,
-    ))?;
+    start(
+        &handle_state,
+        &coordinator,
+        config,
+        || {
+            Ok((
+                DeviceTarget::current(&app)?,
+                *app.state::<Mutex<Server>>().lock().unwrap(),
+            ))
+        },
+        |variant| load_enhancement_target(&app, variant),
+        |run, device, server, target| {
+            let app = app.clone();
+            std::thread::Builder::new()
+                .name("servant-enhancement".into())
+                .spawn(move || worker(app, debug_state, run, device, server, target))?;
+            Ok(())
+        },
+        |event| emit(&app, event),
+    )
+}
 
-    let device_target = crate::device::DeviceTarget::current(&app)?;
-    let server = *app.state::<Mutex<Server>>().lock().unwrap();
-    if !enhancement_server_supported(server) {
-        return Err("当前仅支持日服强化自动化".into());
-    }
+fn worker(
+    app: crate::ProfileApp,
+    debug_state: crate::ProfileState<debug::DebugSidecar>,
+    run: AutomationRun,
+    device: DeviceTarget,
+    server: Server,
+    target: EnhancementTarget,
+) {
+    let handle = app.command_state::<Mutex<EnhancementRunnerHandle>>();
+    execute(
+        &handle,
+        run,
+        target,
+        |lease, cancelled, feedback| {
+            prepare_automation_session(
+                &app,
+                server,
+                device,
+                lease,
+                &debug_state,
+                cancelled,
+                feedback,
+                |_| Ok(()),
+            )
+        },
+        |session, control, target| {
+            let app = app.clone();
+            EnhancementRunner::new(
+                session.touch,
+                session.sidecar,
+                control,
+                session.input_size,
+                target,
+                Some(debug_state.0.clone()),
+                move |screen, message| {
+                    emit(
+                        &app,
+                        event(&EnhancementRunnerState::Running, screen, message),
+                    )
+                },
+            )
+            .run()
+        },
+        |message| crate::recognition_diagnostics::logs::record(&app, "", message),
+        |event| emit(&app, event),
+    );
+}
 
-    let target = load_enhancement_target(&app, &config.target_servant_variant_key)?;
-    if target.id != config.target_servant_id {
-        return Err("目标从者 id 与 variantKey 不匹配".into());
-    }
-
-    let state = Arc::new(Mutex::new(EnhancementRunnerState::Starting));
-    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    {
-        let mut handle = handle_state.lock().unwrap();
-        handle.state = state.clone();
-        handle.cancel = cancel.clone();
-    }
-
-    let debug_sidecar = debug_state.0.clone();
-    std::thread::spawn(move || {
-        let automation_lease = automation_lease;
-        let Some(AutomationSession {
-            touch,
-            sidecar,
-            input_size,
-            ..
-        }) = prepare_automation_session(
-            &app,
-            server,
-            device_target,
-            &automation_lease,
-            &debug::DebugSidecar(debug_sidecar.clone()),
-            &|| cancel.load(Ordering::Relaxed),
+fn execute<T>(
+    handle: &Mutex<EnhancementRunnerHandle>,
+    run: AutomationRun,
+    target: EnhancementTarget,
+    prepare: impl FnOnce(&DeviceOperationLease, &dyn Fn() -> bool, StartupFeedback<'_>) -> Option<T>,
+    enhance: impl FnOnce(T, AutomationControl, EnhancementTarget) -> EnhancementOutcome,
+    record_startup: impl Fn(&str),
+    notify: impl Fn(EnhancementAutomationEvent),
+) {
+    let control = run.control();
+    // Shared startup decides cancellation versus failure. Delay only the terminal event.
+    let outcome = (|| {
+        let failure = Cell::new(None);
+        let Some(session) = prepare(
+            run.lease(),
+            &|| control.is_cancelled(),
             StartupFeedback {
                 scope: "enhancement",
-                progress: &|message| emit_enhancement_status(&app, &state, "", message),
-                failed: &|message| fail_enhancement_start(&app, &state, message),
-                cancelled: &|| stop_enhancement_start(&app, &state),
+                progress: &|message| {
+                    record_startup(message);
+                    notify(event(&EnhancementRunnerState::Starting, "", message))
+                },
+                failed: &|message| failure.set(Some(message)),
+                cancelled: &|| {},
             },
-            |_| Ok(()),
-        )
-        else {
-            return;
+        ) else {
+            return match failure.into_inner() {
+                Some(message) => EnhancementOutcome::Failed {
+                    screen: "",
+                    message,
+                },
+                None => EnhancementOutcome::Stopped,
+            };
         };
+        {
+            let handle = handle.lock().unwrap();
+            if control.is_cancelled() {
+                return EnhancementOutcome::Stopped;
+            }
+            let state = handle.transition(EnhancementLifecycleEvent::WorkerStarted);
+            let message = format!(
+                "强化自动化已启动，目标: {} / {} / {}星 / {}",
+                target.name_jp, target.class_name, target.rarity, target.variant_key
+            );
+            notify(event(&state, "", &message));
+        }
+        enhance(session, control, target)
+    })();
 
-        let runner = EnhancementRunner::new(
-            touch,
-            sidecar,
-            app,
-            state,
-            cancel,
-            input_size,
-            target,
-            Some(debug_sidecar),
-        );
-        runner.run();
-    });
-    Ok(())
+    // Session and runner cleanup have returned. Serialize publication with the next start.
+    let mut handle = handle.lock().unwrap();
+    notify(handle.finish(run, outcome, record_startup));
 }
 
 #[tauri::command]
 pub(crate) fn stop_enhancement_automation(
     handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
 ) -> Result<(), String> {
-    let handle = handle_state.lock().unwrap();
-    handle.cancel.store(true, Ordering::Relaxed);
+    handle_state.lock().unwrap().stop();
     Ok(())
 }
 
@@ -151,7 +260,8 @@ pub(crate) fn stop_enhancement_automation(
 pub(crate) fn get_enhancement_automation_status(
     handle_state: crate::ProfileState<Mutex<EnhancementRunnerHandle>>,
 ) -> EnhancementRunnerState {
-    let handle = handle_state.lock().unwrap();
-    let state = handle.state.lock().unwrap().clone();
-    state
+    handle_state.lock().unwrap().status()
 }
+
+#[cfg(test)]
+mod tests;
