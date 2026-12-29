@@ -1,4 +1,5 @@
 import os
+from functools import lru_cache
 
 import cv2
 import mash_cv.support.craft_essence as cv_craft_essence
@@ -8,6 +9,35 @@ from mash_cv.core.templates import TemplateLoadError
 
 from ..cv_helpers import _build_template_png, _ce_target_pixel_size, _make_bgr_image
 from ..paths import CN_TEMPLATES, DATA_DIR, REPO_ROOT, SCREENSHOTS, SERVERS, SUPPORT_FIXTURES
+
+
+@lru_cache(maxsize=2)
+def _support_background(name):
+    return cv2.imread(str(SCREENSHOTS / "support" / name))
+
+
+def _overlay_icon(slot, name, x, y):
+    icon = cv2.imread(str(SERVERS / "shared/templates" / f"icon_{name}.png"), cv2.IMREAD_UNCHANGED)
+    h, w = icon.shape[:2]
+    alpha = icon[:, :, 3:] / 255.0
+    area = slot[y : y + h, x : x + w]
+    area[:] = np.rint(icon[:, :, :3] * alpha + area * (1 - alpha))
+
+
+def _ordinary_slot(artwork, size, *, border="gold", star=None, bonus=False):
+    # Both rows show the same CE. Replace the whole 315×90 interior (including
+    # the original star), preserving the frame and UI in the larger search box.
+    button_y = {"blue": 426, "gold": 826}[border]
+    img = _support_background("jp_select.png").copy()
+    top = button_y + 227
+    slot = img[top : top + 90, 102:417]
+    slot[:] = cv2.resize(cv2.imread(str(artwork)), (316, 143))[27:117, :315]
+    if star is not None:
+        _overlay_icon(slot, "mlb_mark", *star)
+    if bonus:
+        cv2.putText(slot, "+100%", (4, 84), cv2.FONT_HERSHEY_DUPLEX, 1.1, (0, 60, 220), 3, cv2.LINE_AA)
+    region = dict(x=.030, y=button_y / 1440 + .160, w=.145, h=.080)
+    return cv2.resize(img, size, interpolation=cv2.INTER_AREA), region
 
 
 class TestVerifySupportCE:
@@ -43,15 +73,45 @@ class TestVerifySupportCE:
         store = cv_session.store
         store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")
         path = SUPPORT_FIXTURES / "ce_1394_card.png"
-        img = _make_bgr_image(1280, 720, (0, 0, 0))
-        strip = cv2.resize(cv2.imread(str(path)), (312, 141))[26:114]
-        img[390:434, 50:206] = cv2.resize(strip, (156, 44), interpolation=cv2.INTER_AREA)
-        region = dict(x=.030, y=.532, w=.145, h=.08)
+        img, region = _ordinary_slot(path, (1280, 720))
         result = cv_craft_essence._verify_support_ce(
             store, img, region, str(path), .70, mlb_required=True, mlb_icon_threshold=.60,
         )
         assert result["score"] >= .70 and result["fullGatePassed"], result
         assert not result["iconChecks"][0]["passed"] and not result["passed"], result
+
+    @pytest.mark.parametrize("border", ["blue", "gold"])
+    @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
+    def test_right_edge_decoration_is_not_an_mlb_star(self, cv_session, border, size):
+        store = cv_session.store
+        store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")
+        path = SUPPORT_FIXTURES / "ce_1695_card.png"
+        for star in (None, (261, 45)):
+            img, region = _ordinary_slot(path, size, border=border, star=star)
+            result = cv_craft_essence._verify_support_ce(store, img, region, str(path), .70, mlb_required=True)
+            assert result["score"] >= .70 and result["fullGatePassed"], result
+            assert result["iconChecks"][0]["passed"] == result["passed"] == (star is not None), result
+
+    @pytest.mark.parametrize("number", [2404, 1564])
+    @pytest.mark.parametrize("border", ["blue", "gold"])
+    @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
+    def test_ordinary_row_matches_fine_lines_inside_the_frame(self, cv_session, number, border, size):
+        store = cv_session.store
+        store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")
+        path = SUPPORT_FIXTURES / f"ce_{number}_card.png"
+        img, region = _ordinary_slot(path, size, border=border, star=(261, 45))
+        result = cv_craft_essence._verify_support_ce(store, img, region, str(path), .70, mlb_required=True)
+        assert result["iconChecks"][0]["passed"], result
+        assert result["threshold"] == .70 and result["fullGateThreshold"] == .60
+        assert result["passed"] and result["fullGatePassed"], result
+
+    @pytest.mark.parametrize("offset", [-3, 3])
+    def test_ordinary_row_tolerates_a_shifted_button_anchor(self, cv_session, offset):
+        path = SUPPORT_FIXTURES / "ce_2404_card.png"
+        img, region = _ordinary_slot(path, (1920, 1080))
+        region["y"] += offset / 1080
+        result = cv_craft_essence._verify_support_ce(cv_session.store, img, region, str(path), .70)
+        assert result["passed"], result
 
     def test_jp_mlb_star_clears_strict_threshold_after_downscaling(self, cv_session):
         store = cv_session.store
@@ -431,26 +491,20 @@ class TestGrandBondDecorationIcons:
         cv_session.store.templates.clear()
         cv_session.store.template_masks.clear()
 
-    def _bond_slot(self, artwork, badge, size, *, star=(263, 45)):
-        # Render the full-width strip and alpha-blend the game's actual icons
-        # before scaling the frame, so the card shows through their edges.
-        img = np.zeros((1440, 2560, 3), np.uint8)
-        region = self._slot_region(button_y_norm=.416, slot=1)
-        slot = img[720:812, 440:757]
-        slot[:] = cv2.resize(cv2.imread(str(artwork)), (317, 144))[26:118]
-        icons = [(badge, 5, 5)]
+    def _bond_slot(self, artwork, badge, size, *, star=(261, 45)):
+        # Keep Iori's surrounding slots and separators. The 317×92 search
+        # window starts above and to the left of the visible 315×90 strip.
+        img = _support_background("cn_grand_bond.png").copy()
+        slot = img[750:840, 442:757]
+        slot[:] = cv2.resize(cv2.imread(str(artwork)), (316, 142))[26:116, :315]
+        badge_xy = {"grand_bond_ce": (3, 2), "grand_bond_ce_np": (5, 4)}
+        _overlay_icon(slot, badge, *badge_xy[badge])
         if star is not None:
-            icons.append(("mlb_mark", *star))
-        for name, x, y in icons:
-            path = SERVERS / "shared/templates" / f"icon_{name}.png"
-            icon = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
-            h, w = icon.shape[:2]
-            alpha = icon[:, :, 3:] / 255.0
-            area = slot[y:y+h, x:x+w]
-            area[:] = np.rint(icon[:, :, :3] * alpha + area * (1 - alpha))
+            _overlay_icon(slot, "mlb_mark", *star)
+        region = self._slot_region(button_y_norm=626 / 1440, slot=1)
         return cv2.resize(img, size, interpolation=cv2.INTER_AREA), region
 
-    @pytest.mark.parametrize("star", [(262, 44), (263, 44), (262, 45), (263, 45), None])
+    @pytest.mark.parametrize("star", [(260, 44), (261, 44), (260, 45), (261, 45), None])
     def test_mlb_star_on_bright_artwork_at_each_half_pixel_offset(self, cv_session, star):
         # A one-pixel shift on either axis at 1440p becomes half a pixel at 720p.
         path = SUPPORT_FIXTURES / "ce_220_card.png"
@@ -552,29 +606,35 @@ class TestGrandBondDecorationIcons:
         assert not result["fullGatePassed"] and not result["passed"]
 
     def test_olga_ordinary_row_keeps_the_lower_left_overlay_mask(self, cv_session):
-        img = np.zeros((1440, 2560, 3), np.uint8)
-        card = cv2.imread(str(SUPPORT_FIXTURES / "cn_ce_2401_male.png"))
-        strip = img[780:868, 100:412]
-        strip[:] = cv2.resize(card, (312, 141))[26:114]
-        cv2.putText(strip, "+100%", (4, 84), cv2.FONT_HERSHEY_DUPLEX, 1.1, (0, 60, 220), 3, cv2.LINE_AA)
-        result = cv_craft_essence._verify_support_ce(
-            cv_session.store, cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA),
-            dict(x=.030, y=.532, w=.145, h=.080), str(self.OLGA_CE), .70,
-        )
+        img, region = _ordinary_slot(SUPPORT_FIXTURES / "cn_ce_2401_male.png", (1920, 1080), bonus=True)
+        result = cv_craft_essence._verify_support_ce(cv_session.store, img, region, str(self.OLGA_CE), .70)
         assert result["passed"] and result["fullGatePassed"], result
 
     @pytest.mark.parametrize("other", [410, 649])
     @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
     def test_ordinary_row_rejects_similar_gradients_despite_a_matching_patch(self, cv_session, other, size):
-        img = np.zeros((1440, 2560, 3), np.uint8)
-        card = cv2.imread(str(SUPPORT_FIXTURES / f"ce_{other}_card.png"))
-        img[780:868, 100:412] = cv2.resize(card, (312, 141))[26:114]
-        result = cv_craft_essence._verify_support_ce(
-            cv_session.store, cv2.resize(img, size, interpolation=cv2.INTER_AREA),
-            dict(x=.030, y=.532, w=.145, h=.080), str(self.OLGA_CE), .70,
-        )
+        img, region = _ordinary_slot(SUPPORT_FIXTURES / f"ce_{other}_card.png", size)
+        result = cv_craft_essence._verify_support_ce(cv_session.store, img, region, str(self.OLGA_CE), .70)
         assert result["score"] >= result["threshold"]
         assert not result["fullGatePassed"] and not result["passed"], result
+
+    @pytest.mark.parametrize("other,border,star", [(410, "blue", (261, 45)), (188, "gold", None)])
+    @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
+    def test_ordinary_row_does_not_confuse_framed_artwork_with_olga(self, cv_session, other, border, star, size):
+        path = SUPPORT_FIXTURES / f"ce_{other}_card.png"
+        img, region = _ordinary_slot(path, size, border=border, star=star)
+
+        args = (cv_session.store, img, region)
+        actual = cv_craft_essence._verify_support_ce(
+            *args, str(path), .78, mlb_required=star is not None, full_gate_threshold=.65,
+        )
+        wrong = cv_craft_essence._verify_support_ce(
+            *args, str(self.OLGA_CE), .70, mlb_required=star is not None,
+        )
+        assert actual["threshold"] == .78 and actual["fullGateThreshold"] == .65
+        assert actual["passed"], actual
+        assert actual["iconChecks"] == wrong["iconChecks"]
+        assert not wrong["passed"], wrong
 
     def test_bond_orb_matches_in_top_row_slot1(self, cv_session):
         """Top (partial) row of the fixture has its CE-1 slot decorated

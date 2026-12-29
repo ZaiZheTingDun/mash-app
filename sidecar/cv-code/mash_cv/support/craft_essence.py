@@ -207,6 +207,28 @@ def _ce_artwork_match_templates(tmpl: np.ndarray) -> list[tuple[str, np.ndarray]
     return variants
 
 
+def _ordinary_artwork_region(region: dict, w: int, h: int) -> dict | None:
+    # Match the runner's ce_search_region only. Grand slots 1/3 and custom
+    # search windows also omit the bond mode, but have different geometry.
+    if (
+        round(float(region["x"]) * w) != round(0.030 * w)
+        or round(float(region["w"]) * w) != round(0.145 * w)
+        or round(float(region["h"]) * h) != round(0.080 * h)
+    ):
+        return None
+
+    # At 2560×1440 the visible strip is 315×90 at x=102, starting 3 px
+    # above the icon search window. Allow for anchor rounding on each side
+    # without letting a full template slide onto the surrounding frame.
+    pad = 4
+    return {
+        "x": (102 - pad) / 2560,
+        "y": float(region["y"]) - (3 + pad) / 1440,
+        "w": (315 + 2 * pad) / 2560,
+        "h": (90 + 2 * pad) / 1440,
+    }
+
+
 def _score_ce_artwork(
     img: np.ndarray,
     region: dict,
@@ -217,6 +239,8 @@ def _score_ce_artwork(
 ) -> dict:
     """Keep the partial crops and their full-artwork gate on the same portrait."""
     h, w = img.shape[:2]
+    ordinary = None if bond_slot else _ordinary_artwork_region(region, w, h)
+    use_full_detail = bond_slot or ordinary is not None
     # Bond CE thumbnails in some Grand Saber rows render the artwork at its
     # native ~2.2:1 aspect ratio centered within the wider 3.45:1 slot
     # rect; the side margins carry decorative overlays (the orb / throne
@@ -242,7 +266,7 @@ def _score_ce_artwork(
             ("inset", inset_artwork_region),
         ]
     else:
-        artwork_regions = [("full", region)]
+        artwork_regions = [("full", ordinary or region)]
 
     artwork_checks: list[dict] = []
     last_error = "empty crop"
@@ -312,7 +336,7 @@ def _score_ce_artwork(
                 continue
 
             search = crop_gray
-            if bond_slot and variant == "full":
+            if use_full_detail and variant == "full":
                 search = _artwork_channels(crop_gray, sigma)
                 attempt_tmpl = _artwork_channels(attempt_tmpl, sigma)
             if variant == "full" and region_kind == "full":
@@ -322,9 +346,9 @@ def _score_ce_artwork(
                 score_candidate = cv2.minMaxLoc(res)[1]
             if variant == "full":
                 complete_artwork_scores[region_kind] = score_candidate
-                # Ordinary slots keep their raw full match. Only a partial
-                # fallback needs extra protection against similar gradients.
-                if not bond_slot and effective_full_gate_threshold <= score_candidate < threshold:
+                # Grand outer slots and custom windows retain the grayscale
+                # full match and use detail only for a partial fallback.
+                if not use_full_detail and effective_full_gate_threshold <= score_candidate < threshold:
                     detail_score = _masked_artwork_score(
                         _artwork_channels(crop_gray, sigma), _artwork_channels(attempt_tmpl, sigma), occlusions,
                     )
