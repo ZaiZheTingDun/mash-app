@@ -177,7 +177,7 @@ impl BattleState {
         let Some(last_at) = self.attack_animation_skip_at else {
             return false;
         };
-        if at.saturating_duration_since(last_at) < ANIMATION_SKIP_INTERVAL {
+        if at.duration_since(last_at) < ANIMATION_SKIP_INTERVAL {
             return false;
         }
         self.attack_animation_skip_at = Some(at);
@@ -518,7 +518,7 @@ fn observe_battle_load_wait(
 
     wait.polls = wait.polls.saturating_add(1);
     wait.team_confirm_polls = if screen == Screen::TeamConfirm
-        && at.saturating_duration_since(wait.last_start_at) >= QUEST_START_RETRY_DELAY
+        && at.duration_since(wait.last_start_at) >= QUEST_START_RETRY_DELAY
     {
         wait.team_confirm_polls.saturating_add(1)
     } else {
@@ -535,7 +535,7 @@ fn observe_battle_load_wait(
             }
         }
     } else if screen == Screen::Unknown
-        && at.saturating_duration_since(wait.last_skip_at) >= ANIMATION_SKIP_INTERVAL
+        && at.duration_since(wait.last_skip_at) >= ANIMATION_SKIP_INTERVAL
     {
         wait.last_skip_at = at;
         BattleLoadGate::SkipAnimation
@@ -560,7 +560,7 @@ pub(crate) fn attack_submission_wait_gate(
     let Some(started_at) = started_at else {
         return AttackSubmissionWaitGate::NotWaiting;
     };
-    if now.saturating_duration_since(started_at) >= timeout {
+    if now.duration_since(started_at) >= timeout {
         AttackSubmissionWaitGate::TimedOut
     } else {
         AttackSubmissionWaitGate::Waiting

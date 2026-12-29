@@ -12,7 +12,7 @@ struct Clock<F> {
 fn clock(scene: impl Fn(u64) -> Option<Frame>) -> Clock<impl Fn(u64) -> Option<Frame>> {
     Clock {
         scene,
-        start: Instant::now(),
+        start: Instant::ZERO,
         ms: 0,
         latency: 0,
         cancel_at: u64::MAX,

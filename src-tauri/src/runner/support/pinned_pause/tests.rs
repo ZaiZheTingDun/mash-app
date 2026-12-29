@@ -3,7 +3,7 @@ use crate::pinned_support::{test_target, PinnedSupports};
 use PinnedSupportDecision::{Retry, Stop};
 
 fn running() -> BattleRunHandle {
-    BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, Some(3))
+    BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, Some(3))
 }
 
 #[test]
@@ -17,13 +17,47 @@ fn pinned_pause_supersedes_a_pending_manual_pause() {
     let message = run.set_paused(false).unwrap_err();
     assert!(message.contains("运行状态") && message.contains("固定助战"));
     assert!(!run.finish_support_pause_if_ready());
-    assert_eq!(*run.state.lock().unwrap(), RunnerState::Paused);
+    assert!(run.state.lock().unwrap().awaiting_decision());
 
     run.resolve_pinned_support_pause(&report.run_id, report.check_id, Retry)
         .unwrap();
     assert!(run.finish_support_pause_if_ready());
     assert_eq!(*run.state.lock().unwrap(), RunnerState::Running);
-    assert!(!run.pause.load(Ordering::Relaxed));
+    assert!(!run.control.snapshot().manual_pause);
+}
+
+#[test]
+fn account_shutdown_wins_over_a_pending_retry_and_clears_the_report() {
+    use crate::automation_control::run::AutomationRun;
+    use crate::device_operation::{AutomationKind, DeviceOperation, DeviceOperationCoordinator};
+    let devices = DeviceOperationCoordinator::default();
+    let owner = AutomationRun::new(
+        devices
+            .reserve(DeviceOperation::Automation(AutomationKind::Battle))
+            .unwrap(),
+    );
+    let run = BattleRunHandle::new(
+        uuid::Uuid::new_v4(),
+        RunnerState::Running,
+        None,
+        owner.control(),
+    );
+    let report = run
+        .pause_for_support("p1", &test_target(), SearchIssue::Exhausted, 99)
+        .unwrap();
+    run.resolve_pinned_support_pause(&report.run_id, report.check_id, Retry)
+        .unwrap();
+    assert!(devices.begin_close());
+    assert!(run.finish_support_pause_if_ready());
+    assert!(run.pinned_support_pause().is_none());
+    assert!(run.state.lock().unwrap().awaiting_decision());
+    assert!(run.finish_cancelled());
+    assert!(run
+        .resolve_pinned_support_pause(&report.run_id, report.check_id, Retry)
+        .is_err());
+    assert!(run
+        .pause_for_support("p1", &test_target(), SearchIssue::Exhausted, 99)
+        .is_none());
 }
 
 #[test]
@@ -59,9 +93,9 @@ fn report_is_current_per_run_and_cannot_be_skipped_or_resolved_twice() {
     assert!(another
         .resolve_pinned_support_pause(id, first.check_id, Stop)
         .is_err());
-    assert!(!another.cancel.load(Ordering::Relaxed));
+    assert!(!another.control.is_cancelled());
     assert!(!run.finish_support_pause_if_ready());
-    assert_eq!(*run.state.lock().unwrap(), RunnerState::Paused);
+    assert!(run.state.lock().unwrap().awaiting_decision());
     run.resolve_pinned_support_pause(id, first.check_id, Retry)
         .unwrap();
     assert!(run
@@ -84,7 +118,7 @@ fn report_is_current_per_run_and_cannot_be_skipped_or_resolved_twice() {
     assert!(run
         .resolve_pinned_support_pause(id, next.check_id, Retry)
         .is_err());
-    assert!(run.cancel.load(Ordering::Relaxed));
+    assert!(run.control.is_cancelled());
     assert!(run.finish_support_pause_if_ready());
     assert!(run.pinned_support_pause().is_none());
     assert_eq!(

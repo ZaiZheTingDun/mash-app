@@ -131,10 +131,33 @@ impl RunStatistics {
         }
     }
 
+    pub(super) fn publish_progress(
+        &self,
+        run: &BattleRunHandle,
+        emit: impl FnOnce(BattleRunProgressEvent),
+    ) {
+        let progress = run.progress_snapshot();
+        self.checkpoint(&progress);
+        emit(progress);
+    }
+
+    pub(super) fn next_checkpoint(&self) -> Option<std::time::Instant> {
+        self.recorder
+            .as_ref()
+            .map(|_| self.last_checkpoint + Duration::from_secs(30))
+    }
+
     pub(super) fn checkpoint_if_due(&mut self, run: &BattleRunHandle) {
-        if self.last_checkpoint.elapsed() >= Duration::from_secs(30) {
+        self.checkpoint_at(run, std::time::Instant::now());
+    }
+
+    fn checkpoint_at(&mut self, run: &BattleRunHandle, now: std::time::Instant) {
+        if self
+            .next_checkpoint()
+            .is_some_and(|deadline| now >= deadline)
+        {
             self.checkpoint(&run.progress_snapshot());
-            self.last_checkpoint = std::time::Instant::now();
+            self.last_checkpoint = now;
         }
     }
 }
@@ -151,9 +174,133 @@ mod tests {
     }
 
     #[test]
+    fn stop_during_detection_keeps_only_newly_confirmed_rounds() {
+        use Screen::{BattleResultContinue, BattleResultLoot, SupportSelect, TeamConfirm};
+        let config = two_round_config();
+        let loading = battle_flow_transition(
+            BattleFlowState::PreBattle,
+            BattleFlowEvent::QuestStartTapped {
+                source: BattleLoadSource::TeamConfirm,
+                at: Instant::ZERO,
+            },
+        )
+        .next;
+        let ready = BattleFlowState::PreBattle;
+        for (flow, prior, screen, expected, changed) in [
+            (ready, None, BattleResultContinue, 1, true),
+            (ready, Some(BattleResultLoot), SupportSelect, 1, true),
+            (ready, Some(BattleResultLoot), TeamConfirm, 1, true),
+            (
+                ready,
+                Some(BattleResultContinue),
+                BattleResultContinue,
+                1,
+                false,
+            ),
+            (ready, None, TeamConfirm, 0, false),
+            (loading, None, BattleResultContinue, 0, false),
+        ] {
+            let run =
+                BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, Some(2));
+            let mut statistics = RunStatistics::new(None);
+            let mut settlement = Settlement::default();
+            if let Some(prior) = prior {
+                settlement.observe(prior, &config, &run);
+            }
+            run.request_stop();
+            let mut published = None;
+            let error = engine::check_stop_after_detection(
+                &run,
+                screen,
+                &config,
+                flow,
+                &mut settlement,
+                &mut statistics,
+                |progress| published = Some(progress.completed_runs),
+            )
+            .unwrap_err();
+            assert!(error.is_cancelled());
+            assert_eq!(published, changed.then_some(expected));
+            assert!(run.finish_cancelled());
+            assert_eq!(*run.state.lock().unwrap(), RunnerState::Idle);
+            assert_eq!(run.completed_runs(), expected);
+        }
+    }
+
+    #[test]
+    fn stopping_on_a_repeat_frame_saves_the_round_before_finishing_history() {
+        let id = uuid::Uuid::new_v4();
+        let db = tempfile::tempdir().unwrap();
+        let path = db.path().join("battle.sqlite3");
+        let recorder = BattleRunRecorder::start_at(path.clone(), Some(2), id, || {}).unwrap();
+        recorder.mark_running();
+        let run = BattleRunHandle::for_test(id, RunnerState::Running, Some(2));
+        run.request_stop();
+        let error = engine::check_stop_after_detection(
+            &run,
+            Screen::BattleResultContinue,
+            &two_round_config(),
+            BattleFlowState::PreBattle,
+            &mut Settlement::default(),
+            &mut RunStatistics::new(Some(recorder.clone())),
+            |progress| assert_eq!(progress.completed_runs, 1),
+        )
+        .unwrap_err();
+        assert!(error.is_cancelled());
+        assert!(run.finish_cancelled());
+        let state = run.state.lock().unwrap().clone();
+        recorder.finish(&state);
+        let saved = rusqlite::Connection::open(path)
+            .unwrap()
+            .query_row(
+                "SELECT status, completed_runs FROM battle_runs WHERE run_id = ?1",
+                [id.to_string()],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?)),
+            )
+            .unwrap();
+        assert_eq!(saved, ("stopped".into(), 1));
+    }
+
+    #[test]
+    fn stop_during_detection_records_pending_ap_only_after_a_known_exit() {
+        let config = two_round_config();
+        for (screen, expected) in [
+            (Screen::Unknown, 0),
+            (Screen::APRecovery, 0),
+            (Screen::TeamConfirm, 1),
+        ] {
+            let run =
+                BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, Some(2));
+            let mut statistics = RunStatistics::new(None);
+            let mut settlement = Settlement::default();
+            statistics.pending_ap_recovery_item = Some(ApRecoveryItem::Gold);
+            let mut published = None;
+            let mut after_detection = || {
+                engine::check_stop_after_detection(
+                    &run,
+                    screen,
+                    &config,
+                    BattleFlowState::PreBattle,
+                    &mut settlement,
+                    &mut statistics,
+                    |progress| published = Some(progress.ap_recovery_usage.gold),
+                )
+            };
+            // While running, the normal router still owns the observation.
+            after_detection().unwrap();
+            assert_eq!(run.progress_snapshot().ap_recovery_usage.gold, 0);
+            run.request_stop();
+            assert!(after_detection().unwrap_err().is_cancelled());
+            assert_eq!(published, (expected > 0).then_some(expected));
+            assert_eq!(run.progress_snapshot().ap_recovery_usage.gold, expected);
+            assert_eq!(run.completed_runs(), 0);
+        }
+    }
+
+    #[test]
     fn repeat_page_reentry_allows_another_tap_but_counts_only_once() {
         let config = two_round_config();
-        let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, Some(2));
+        let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, Some(2));
         let mut settlement = Settlement::default();
         let repeat = Screen::BattleResultContinue;
 
@@ -214,21 +361,23 @@ mod tests {
         recorder.mark_running();
         updates.try_iter().for_each(drop); // Ignore creation and startup.
         let mut statistics = RunStatistics::new(Some(recorder));
-        let run = BattleRunHandle::new(id, RunnerState::Running, None);
+        let run = BattleRunHandle::for_test(id, RunnerState::Running, None);
 
-        // Backdate the last write to exercise both deadlines without a minute-long test.
-        statistics.last_checkpoint -= Duration::from_secs(30);
-        clock::hold(|| {
-            thread::sleep(Duration::from_millis(20));
-            statistics.checkpoint_if_due(&run);
-        });
-        assert_eq!(updates.try_iter().count(), 1);
-
-        statistics.checkpoint_if_due(&run);
-        assert!(updates.try_recv().is_err());
-        statistics.last_checkpoint -= Duration::from_secs(30);
-        statistics.checkpoint_if_due(&run);
-        assert_eq!(updates.try_iter().count(), 1);
+        // Pause at +20s, resume at +65s. Neither boundary resets the 30s period.
+        let start = statistics.last_checkpoint;
+        let at = |s| start + Duration::from_secs(s);
+        for (elapsed, writes, next) in [
+            (20, 0, 30),
+            (30, 1, 60),
+            (60, 1, 90),
+            (65, 0, 90),
+            (90, 1, 120),
+        ] {
+            statistics.checkpoint_at(&run, at(elapsed));
+            assert_eq!(updates.try_iter().count(), writes);
+            assert_eq!(statistics.next_checkpoint(), Some(at(next)));
+        }
+        assert!(RunStatistics::new(None).next_checkpoint().is_none());
     }
 
     #[test]
@@ -240,7 +389,7 @@ mod tests {
         recorder.mark_running();
         let statistics = RunStatistics::new(Some(recorder));
         let config = two_round_config();
-        let run = BattleRunHandle::new(id, RunnerState::Running, config.max_mission_runs);
+        let run = BattleRunHandle::for_test(id, RunnerState::Running, config.max_mission_runs);
         let mut settlement = Settlement::default();
         run.record_recovery(ApRecoveryItem::Gold);
         let observe =

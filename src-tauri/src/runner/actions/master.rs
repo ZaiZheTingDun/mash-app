@@ -15,7 +15,7 @@ pub(super) trait PanelIo {
 
 impl PanelIo for Runner {
     fn now(&self) -> Instant {
-        Instant::now()
+        Runner::now(self)
     }
     fn cancelled(&self) -> bool {
         self.is_cancelled()
@@ -39,6 +39,9 @@ impl PanelIo for Runner {
 
 impl Runner {
     pub(super) fn tap_master_control(&mut self, point: Point, label: &str) {
+        if self.is_cancelled() {
+            return;
+        }
         self.emit_skill_tap_debug(label, point);
         if let Err(err) = self.try_tap_at(point) {
             self.emit_warn("Battle", &format!("{label}回执异常，等待画面确认（{err}）"));
@@ -193,7 +196,7 @@ pub(super) fn prepare(
                 if check.is_none()
                     && may_repeat_toggle
                     && repeated
-                    && sampled.saturating_duration_since(sent) >= OPEN_RECHECK
+                    && sampled.duration_since(sent) >= OPEN_RECHECK
                 {
                     return Ok(Panel::MissedToggle(f));
                 }
@@ -202,7 +205,7 @@ pub(super) fn prepare(
                 last = Some(f);
             }
         }
-        io.wait(ACTION_DELAY.min(deadline.saturating_duration_since(io.now())));
+        io.wait(ACTION_DELAY.min(deadline.duration_since(io.now())));
     }
     Ok(Panel::Unavailable(last_error))
 }

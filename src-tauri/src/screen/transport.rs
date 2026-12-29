@@ -1,7 +1,6 @@
 //! Serialized JSON-line transport shared by recognition and input clients.
 
 use super::CvError;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -26,7 +25,7 @@ impl SidecarTransport {
         &mut self,
         request: &serde_json::Value,
         timeout: Duration,
-        cancel: Option<&AtomicBool>,
+        is_cancelled: Option<&dyn Fn() -> bool>,
     ) -> Result<serde_json::Value, CvError> {
         #[cfg(dev)]
         let span = crate::telemetry::sidecar_span(request);
@@ -52,14 +51,37 @@ impl SidecarTransport {
             .write(line.as_bytes())
             .map_err(|e| format!("failed to write to sidecar: {e}"))?;
 
-        let deadline = Instant::now() + timeout;
-        let mut retry_gate = cancel;
+        let response = Self::receive_response(
+            &self.line_rx,
+            id,
+            Instant::now() + timeout,
+            is_cancelled,
+            |decision| {
+                child
+                    .write(format!("{decision}\n").as_bytes())
+                    .map_err(|error| format!("failed to answer scrcpy retry request: {error}"))
+            },
+        )?;
+        #[cfg(dev)]
+        if let Some(ok) = response["ok"].as_bool() {
+            span.record("response_ok", ok);
+        }
+        Ok(response)
+    }
+
+    // Retry confirmation is part of the original request, with the same id and deadline.
+    fn receive_response(
+        line_rx: &mpsc::Receiver<String>,
+        id: u64,
+        deadline: Instant,
+        mut retry_gate: Option<&dyn Fn() -> bool>,
+        mut answer: impl FnMut(serde_json::Value) -> Result<(), String>,
+    ) -> Result<serde_json::Value, CvError> {
         loop {
             let remaining = deadline
                 .checked_duration_since(Instant::now())
                 .ok_or_else(|| format!("sidecar response timeout (waiting for id={id})"))?;
-            let response = self
-                .line_rx
+            let response = line_rx
                 .recv_timeout(remaining)
                 .map_err(|e| format!("sidecar response timeout: {e}"))?;
             let parsed: serde_json::Value = serde_json::from_str(&response)
@@ -67,21 +89,13 @@ impl SidecarTransport {
             match parsed.get("id").and_then(|v| v.as_u64()) {
                 Some(rid) if rid == id => {
                     if parsed["retryReady"].as_bool() == Some(true) {
-                        let cancel = retry_gate.take().ok_or("unexpected scrcpy retry request")?;
-                        let decision = serde_json::json!({
+                        let is_cancelled =
+                            retry_gate.take().ok_or("unexpected scrcpy retry request")?;
+                        answer(serde_json::json!({
                             "id": id,
-                            "retry": !cancel.load(Ordering::Relaxed),
-                        });
-                        child
-                            .write(format!("{decision}\n").as_bytes())
-                            .map_err(|error| {
-                                format!("failed to answer scrcpy retry request: {error}")
-                            })?;
+                            "retry": !is_cancelled(),
+                        }))?;
                         continue;
-                    }
-                    #[cfg(dev)]
-                    if let Some(ok) = parsed["ok"].as_bool() {
-                        span.record("response_ok", ok);
                     }
                     return Ok(parsed);
                 }
@@ -99,6 +113,95 @@ impl SidecarTransport {
                     );
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn retry_reads_live_cancellation_and_drains_the_original_request() {
+        use crate::automation_control::run::AutomationRun;
+        use crate::device_operation::{
+            AutomationKind, DeviceOperation, DeviceOperationCoordinator,
+        };
+
+        for close in [false, true] {
+            let devices = DeviceOperationCoordinator::default();
+            let run = AutomationRun::new(
+                devices
+                    .reserve(DeviceOperation::Automation(AutomationKind::Battle))
+                    .unwrap(),
+            );
+            let control = run.control();
+            let check = || control.is_cancelled();
+            let (tx, rx) = mpsc::channel();
+            tx.send(json!({"id": 4, "retryReady": true}).to_string())
+                .unwrap();
+            tx.send(json!({"id": 5, "retryReady": true}).to_string())
+                .unwrap();
+            if close {
+                devices.begin_close();
+            }
+            let result = SidecarTransport::receive_response(
+                &rx,
+                5,
+                Instant::now() + Duration::from_secs(2),
+                Some(&check),
+                |decision| {
+                    assert_eq!(decision, json!({"id": 5, "retry": !close}));
+                    tx.send(json!({"id": 5, "ok": !close}).to_string()).unwrap();
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(result, json!({"id": 5, "ok": !close}));
+        }
+    }
+
+    #[test]
+    fn expired_request_cannot_authorize_a_retry_or_consume_a_late_result() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(json!({"id": 5, "retryReady": true}).to_string())
+            .unwrap();
+        let result = SidecarTransport::receive_response(
+            &rx,
+            5,
+            Instant::now() - Duration::from_secs(1),
+            Some(&|| false),
+            |_| panic!("unexpected retry after deadline"),
+        );
+        assert!(result.unwrap_err().to_string().contains("timeout"));
+        assert!(rx.try_recv().is_ok());
+    }
+
+    #[test]
+    fn preview_never_confirms_and_automation_confirms_only_once() {
+        for preview in [true, false] {
+            let (tx, rx) = mpsc::channel();
+            for _ in 0..2 {
+                tx.send(json!({"id": 1, "retryReady": true}).to_string())
+                    .unwrap();
+            }
+            let mut replies = 0;
+            let result = SidecarTransport::receive_response(
+                &rx,
+                1,
+                Instant::now() + Duration::from_secs(2),
+                if preview { None } else { Some(&|| false) },
+                |_| {
+                    replies += 1;
+                    Ok(())
+                },
+            );
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "unexpected scrcpy retry request"
+            );
+            assert_eq!(replies, if preview { 0 } else { 1 });
         }
     }
 }

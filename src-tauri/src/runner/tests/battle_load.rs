@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn battle_load_ignores_setup_frames_during_start_grace_period() {
     let mut battle = BattleState::new();
-    let at = Instant::now();
+    let at = Instant::ZERO;
     battle.transition(BattleFlowEvent::QuestStartTapped {
         source: BattleLoadSource::TeamConfirm,
         at,
@@ -32,7 +32,7 @@ fn battle_load_ignores_setup_frames_during_start_grace_period() {
 #[test]
 fn battle_load_retries_only_after_delay_and_consecutive_team_confirm_polls() {
     let mut battle = BattleState::new();
-    let at = Instant::now();
+    let at = Instant::ZERO;
     battle.transition(BattleFlowEvent::QuestStartTapped {
         source: BattleLoadSource::TeamConfirm,
         at,
@@ -81,7 +81,7 @@ fn battle_load_unknown_and_other_screens_break_retry_confirmation() {
         Screen::ServantSelect,
     ] {
         let mut battle = BattleState::new();
-        let at = Instant::now();
+        let at = Instant::ZERO;
         battle.transition(BattleFlowEvent::QuestStartTapped {
             source: BattleLoadSource::TeamConfirm,
             at,
@@ -112,7 +112,7 @@ fn battle_load_unknown_and_other_screens_break_retry_confirmation() {
 #[test]
 fn battle_load_changed_retry_snapshot_requires_fresh_stability() {
     let mut battle = BattleState::new();
-    let at = Instant::now();
+    let at = Instant::ZERO;
     battle.transition(BattleFlowEvent::QuestStartTapped {
         source: BattleLoadSource::TeamConfirm,
         at,
@@ -140,7 +140,7 @@ fn battle_load_changed_retry_snapshot_requires_fresh_stability() {
 #[test]
 fn battle_load_limits_successful_taps_to_initial_plus_two_retries() {
     let mut battle = BattleState::new();
-    let at = Instant::now();
+    let at = Instant::ZERO;
     battle.transition(BattleFlowEvent::QuestStartTapped {
         source: BattleLoadSource::TeamConfirm,
         at,
@@ -177,7 +177,7 @@ fn battle_load_limits_successful_taps_to_initial_plus_two_retries() {
 #[test]
 fn battle_load_timeout_counts_mixed_frames_and_survives_a_retry() {
     let mut battle = BattleState::new();
-    let at = Instant::now();
+    let at = Instant::ZERO;
     battle.transition(BattleFlowEvent::QuestStartTapped {
         source: BattleLoadSource::TeamConfirm,
         at,
@@ -215,7 +215,7 @@ fn battle_load_waits_through_unknown_until_battle_or_attack_arrives() {
         (Screen::Attack, BattleFlowState::AttackScreen),
     ] {
         let mut battle = BattleState::new();
-        let at = Instant::now();
+        let at = Instant::ZERO;
         battle.transition(BattleFlowEvent::QuestStartTapped {
             source: BattleLoadSource::TeamConfirm,
             at,
@@ -242,7 +242,7 @@ fn battle_load_waits_through_unknown_until_battle_or_attack_arrives() {
 #[test]
 fn battle_load_ap_recovery_releases_guard_and_allows_a_fresh_start() {
     let mut battle = BattleState::new();
-    let at = Instant::now();
+    let at = Instant::ZERO;
     battle.transition(BattleFlowEvent::QuestStartTapped {
         source: BattleLoadSource::TeamConfirm,
         at,
@@ -277,7 +277,7 @@ fn battle_load_ap_recovery_releases_guard_and_allows_a_fresh_start() {
 #[test]
 fn battle_load_without_intro_never_taps_skip() {
     let mut battle = BattleState::new();
-    let at = Instant::now();
+    let at = Instant::ZERO;
     assert_eq!(
         battle.observe_battle_load(Screen::Unknown, at, 100),
         BattleLoadGate::NotWaiting
@@ -297,7 +297,7 @@ fn battle_load_without_intro_never_taps_skip() {
 #[test]
 fn battle_load_skips_only_unknown_frames_once_per_second_until_timeout() {
     let mut battle = BattleState::new();
-    let at = Instant::now();
+    let at = Instant::ZERO;
     battle.transition(BattleFlowEvent::QuestStartTapped {
         source: BattleLoadSource::TeamConfirm,
         at,
@@ -321,7 +321,7 @@ fn battle_load_skips_only_unknown_frames_once_per_second_until_timeout() {
 fn battle_load_guard_is_not_active_without_a_successful_start_tap() {
     let mut battle = BattleState::new();
     assert_eq!(
-        battle.observe_battle_load(Screen::TeamConfirm, Instant::now(), 100),
+        battle.observe_battle_load(Screen::TeamConfirm, Instant::ZERO, 100),
         BattleLoadGate::NotWaiting
     );
     assert_eq!(battle.flow, BattleFlowState::PreBattle);
@@ -330,20 +330,20 @@ fn battle_load_guard_is_not_active_without_a_successful_start_tap() {
         !battle
             .transition(BattleFlowEvent::QuestStartTapped {
                 source: BattleLoadSource::TeamConfirm,
-                at: Instant::now()
+                at: Instant::ZERO
             })
             .accepted
     );
     // Settlement replaces BattleState, so the next quest starts unverified.
     battle = BattleState::new();
     assert_eq!(
-        battle.observe_battle_load(Screen::TeamConfirm, Instant::now(), 100),
+        battle.observe_battle_load(Screen::TeamConfirm, Instant::ZERO, 100),
         BattleLoadGate::NotWaiting
     );
 }
 
 fn repeated_battle() -> BattleState {
-    let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, Some(2));
+    let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, Some(2));
     run.count_settled_round();
     run.next_battle_after_settlement(Screen::BattleResultContinue, false, |repeat| {
         assert!(repeat);
@@ -361,7 +361,7 @@ fn support_tapped(at: Instant) -> BattleFlowEvent {
 
 #[test]
 fn repeat_skips_intro_every_second_only_after_support_selection() {
-    let at = Instant::now();
+    let at = Instant::ZERO;
     for destination in [Screen::Battle, Screen::Attack] {
         let mut battle = repeated_battle();
         for screen in [Screen::APRecovery, Screen::SupportSelect, Screen::Unknown] {
@@ -393,7 +393,7 @@ fn repeat_skips_intro_every_second_only_after_support_selection() {
 
 #[test]
 fn support_selection_releases_setup_screens_without_spending_start_retries() {
-    let at = Instant::now();
+    let at = Instant::ZERO;
     for screen in [
         Screen::SupportSelect,
         Screen::APRecovery,
@@ -439,8 +439,8 @@ fn support_selection_releases_setup_screens_without_spending_start_retries() {
 
 #[test]
 fn first_run_and_manual_return_skip_intros_after_support_selection() {
-    let at = Instant::now();
-    let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, None);
+    let at = Instant::ZERO;
+    let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, None);
     run.count_settled_round();
     let manual = run
         .next_battle_after_settlement(Screen::SupportSelect, true, |_| unreachable!())

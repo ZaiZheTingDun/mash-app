@@ -88,7 +88,7 @@ impl Runner {
         &mut self,
         expected_visible: bool,
     ) -> AutomationResult<SupportExtraFilterDialogWait> {
-        let deadline = Instant::now() + SUPPORT_EXTRA_FILTER_DIALOG_TIMEOUT;
+        let deadline = self.now() + SUPPORT_EXTRA_FILTER_DIALOG_TIMEOUT;
         loop {
             if self.is_cancelled() {
                 return Ok(SupportExtraFilterDialogWait::Aborted);
@@ -111,7 +111,7 @@ impl Runner {
                     return Ok(SupportExtraFilterDialogWait::Aborted);
                 }
             }
-            if Instant::now() >= deadline {
+            if self.now() >= deadline {
                 return Ok(SupportExtraFilterDialogWait::TimedOut);
             }
             support_phase!(

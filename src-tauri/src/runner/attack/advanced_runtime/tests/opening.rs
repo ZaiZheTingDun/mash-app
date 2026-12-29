@@ -216,6 +216,72 @@ fn waiting_for_a_matching_hand_does_not_consume_a_normal_turn_or_allow_nps() {
 }
 
 #[test]
+fn pausing_after_a_swap_keeps_the_new_frontline_and_next_action() {
+    let actions: Vec<Action> = serde_json::from_value(json!([
+        {"type":"equipment","id":"swap","skill":"skill_3",
+         "orderChange":{"front":"servant_1","back":"servant_4"}},
+        {"type":"servant","id":"next","servant":"servant_3","servantMemberId":"ally","servantId":30,"skill":"skill_1"}
+    ])).unwrap();
+    let mut scene = opening_scene();
+    scene.turns[0].actions = actions.clone();
+    let normal: BattleTurn = serde_json::from_value(json!({
+        "id":"normal","preparationActions":actions
+    }))
+    .unwrap();
+    let advanced = grand_preparation_turn("advanced".into(), scene.turns[0].actions.clone());
+    let grand = GrandStartup::prepare(
+        &scene,
+        0,
+        &Opening::new().members,
+        Opening::new().members,
+        StartupRoute::BeforeAttack,
+        |_, _, _| {},
+    )
+    .turn;
+    for turn in [normal, advanced, grand] {
+        let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, None);
+        let mut io = Opening::new();
+        let mut events = Vec::new();
+        let mut statistics = RunStatistics::new(None);
+        assert!(execute_preparation_actions(
+            &run,
+            &turn,
+            &mut io,
+            |io, duration| {
+                run.wait_at_boundary(duration, &mut statistics, |message| {
+                    assert_eq!(io.frontline().0[0], Some(99));
+                    events.push(message.to_owned());
+                    run.set_paused(false).unwrap();
+                })
+            },
+            |io, action| {
+                if matches!(
+                    action,
+                    Action::Equipment {
+                        order_change: Some(_),
+                        ..
+                    }
+                ) {
+                    run.set_paused(true).unwrap();
+                    assert_eq!(*run.state.lock().unwrap(), RunnerState::Running);
+                }
+                io.perform_actions(&grand_preparation_turn("step".into(), vec![action.clone()]))
+            },
+        )
+        .unwrap());
+        assert_eq!(
+            events,
+            ["已暂停，进度已保留", "继续运行"],
+            "{}: {:?}",
+            turn.id,
+            io.actions
+        );
+        assert!(io.actions.ends_with(&["swap".into(), "next".into()]));
+        assert_eq!(io.frontline().0[0], Some(99));
+    }
+}
+
+#[test]
 fn normal_turn_rebinds_after_automatic_order_change() {
     let mut io = Opening::new();
     io.members[0] = frontline_member("own", 0, 15, false);

@@ -26,7 +26,7 @@ fn submitted_battle(party: ObservedPartyState) -> BattleState {
     battle.transition(BattleFlowEvent::AttackScreenDetected);
     assert!(
         battle
-            .transition(BattleFlowEvent::AttackCardsSubmitted { at: Instant::now() })
+            .transition(BattleFlowEvent::AttackCardsSubmitted { at: Instant::ZERO })
             .accepted
     );
     battle
@@ -40,7 +40,7 @@ fn runtime_resolution_commits_the_support_retreat_once_after_hud_returns() {
     party.submit_attack([2].into_iter());
     assert_eq!(party.members, before);
     let mut battle = submitted_battle(party);
-    battle.transition(BattleFlowEvent::PostAttackHudWaitStarted { at: Instant::now() });
+    battle.transition(BattleFlowEvent::PostAttackHudWaitStarted { at: Instant::ZERO });
     assert_eq!(battle.observed_party.as_ref().unwrap().members, before);
     assert!(
         battle
@@ -206,7 +206,7 @@ fn retry_replaces_the_np_before_post_attack_resolution() {
     for event in [
         BattleFlowEvent::BattleActionable,
         BattleFlowEvent::AttackScreenDetected,
-        BattleFlowEvent::AttackCardsSubmitted { at: Instant::now() },
+        BattleFlowEvent::AttackCardsSubmitted { at: Instant::ZERO },
     ] {
         assert!(battle.transition(event).accepted);
     }

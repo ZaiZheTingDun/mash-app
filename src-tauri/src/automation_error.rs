@@ -5,6 +5,7 @@ use std::{fmt, io};
 
 #[derive(Debug)]
 pub(crate) enum AutomationError {
+    Cancelled,
     Cv(CvError),
     Io(io::Error),
     Decode(base64::DecodeError),
@@ -23,6 +24,14 @@ impl AutomationError {
         }
     }
 
+    pub(crate) fn is_cancelled(&self) -> bool {
+        match self {
+            Self::Cancelled => true,
+            Self::Context { source, .. } => source.is_cancelled(),
+            _ => false,
+        }
+    }
+
     fn is_template_load_failure(&self) -> bool {
         match self {
             Self::Cv(CvError::TemplateLoad { .. }) => true,
@@ -35,6 +44,7 @@ impl AutomationError {
 impl fmt::Display for AutomationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Cancelled => f.write_str("自动化已停止"),
             Self::Cv(error) => error.fmt(f),
             Self::Io(error) => error.fmt(f),
             Self::Decode(error) => error.fmt(f),
@@ -53,7 +63,7 @@ impl std::error::Error for AutomationError {
             Self::Decode(error) => Some(error),
             Self::Clock(error) => Some(error),
             Self::Context { source, .. } => Some(source.as_ref()),
-            Self::Message(_) => None,
+            Self::Cancelled | Self::Message(_) => None,
         }
     }
 }
@@ -94,7 +104,7 @@ impl From<&str> for AutomationError {
     }
 }
 
-/// Preserve existing retries for ordinary errors; required-template failures
+/// Preserve existing retries for ordinary errors. Cancellation and required-template failures
 /// escape the enclosing step through `?` before any fallback can consume them.
 pub(crate) trait AutomationResultExt<T> {
     fn recoverable(self) -> AutomationResult<Result<T, AutomationError>>;
@@ -104,7 +114,7 @@ pub(crate) trait AutomationResultExt<T> {
 impl<T, E: Into<AutomationError>> AutomationResultExt<T> for Result<T, E> {
     fn recoverable(self) -> AutomationResult<Result<T, AutomationError>> {
         match self.map_err(Into::into) {
-            Err(error) if error.is_template_load_failure() => Err(error),
+            Err(error) if error.is_cancelled() || error.is_template_load_failure() => Err(error),
             result => Ok(result),
         }
     }
@@ -118,6 +128,19 @@ impl<T, E: Into<AutomationError>> AutomationResultExt<T> for Result<T, E> {
 mod tests {
     use super::*;
     use std::error::Error;
+
+    #[test]
+    fn cancellation_survives_nested_context_and_cannot_trigger_retry() {
+        let cancelled: AutomationResult<()> = Err(AutomationError::Cancelled);
+        let error = cancelled
+            .context("等待")
+            .context("技能")
+            .recoverable()
+            .unwrap_err();
+        assert!(error.is_cancelled());
+        let failure: AutomationResult<()> = Err("自动化已停止".into());
+        assert!(!failure.recoverable().unwrap().unwrap_err().is_cancelled());
+    }
 
     #[test]
     fn nested_steps_preserve_template_details_and_stop_before_actions() {

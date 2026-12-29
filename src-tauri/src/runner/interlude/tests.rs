@@ -1,4 +1,53 @@
 use super::*;
+use crate::commands::settings::UNKNOWN_SCREEN_TIMEOUT_COUNT_DEFAULT;
+
+#[test]
+fn stopping_on_the_last_interlude_poll_skips_timeout_and_retry() {
+    let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, None);
+    let mut runtime = InterludeRuntime::new(InterludeWorkflowConfig::All);
+    let limit = UNKNOWN_SCREEN_TIMEOUT_COUNT_DEFAULT;
+    for _ in 1..limit {
+        assert_eq!(runtime.poll_wait(&run, limit), InterludeWait::Pending);
+    }
+
+    // The start or skip button was found, but stop arrived before tap_at.
+    run.request_stop();
+    assert_eq!(runtime.poll_wait(&run, limit), InterludeWait::Stopped);
+    assert_eq!(runtime.waited, limit - 1);
+    let error = run
+        .wait_at_boundary(POLL_INTERVAL, &mut RunStatistics::new(None), |_| {
+            panic!("unexpected pause")
+        })
+        .unwrap_err();
+    assert!(error.is_cancelled());
+    assert!(run.finish_cancelled());
+    assert_eq!(*run.state.lock().unwrap(), RunnerState::Idle);
+}
+
+#[test]
+fn interlude_poll_still_times_out_at_the_configured_limit() {
+    let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, None);
+    let mut runtime = InterludeRuntime::new(InterludeWorkflowConfig::All);
+    let limit = UNKNOWN_SCREEN_TIMEOUT_COUNT_DEFAULT;
+    runtime.waited = limit - 1;
+    assert_eq!(runtime.poll_wait(&run, limit), InterludeWait::TimedOut);
+}
+
+#[test]
+fn last_interlude_poll_preserves_an_already_reported_touch_failure() {
+    let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, None);
+    let mut runtime = InterludeRuntime::new(InterludeWorkflowConfig::All);
+    let limit = UNKNOWN_SCREEN_TIMEOUT_COUNT_DEFAULT;
+    runtime.waited = limit - 1;
+    let message = "点击失败: 设备断开".to_owned();
+    run.transition_lifecycle(RunnerLifecycleEvent::Failed {
+        message: message.clone(),
+    });
+    assert_eq!(runtime.poll_wait(&run, limit), InterludeWait::Stopped);
+    run.request_stop();
+    assert!(!run.finish_cancelled());
+    assert_eq!(*run.state.lock().unwrap(), RunnerState::Error { message });
+}
 
 #[test]
 fn one_matching_unlock_label_is_enough_to_keep_a_candidate_frame() {
@@ -65,7 +114,7 @@ fn map_row(identity: InterludeIdentity) -> InterludeRow {
 
 #[test]
 fn quest_entry_retries_at_intervals_on_the_original_page_until_entry_is_seen() {
-    let clicked_at = Instant::now();
+    let clicked_at = Instant::ZERO;
     for (source, other_page) in [
         (Screen::InterludeList, Screen::InterludeMap),
         (Screen::InterludeMap, Screen::InterludeList),
@@ -243,6 +292,7 @@ fn ordered_mode_takes_over_only_the_current_battle_from_battle_screens() {
     ] {
         let mut runtime = InterludeRuntime::new(InterludeWorkflowConfig::All);
         assert!(runtime.start_at(screen), "{screen:?}");
+        assert!(runtime.is_battle_takeover());
         assert_eq!(
             runtime.observe_battle_takeover(screen),
             Some(BattleTakeoverAction::Continue),
@@ -268,6 +318,7 @@ fn ordered_mode_starts_batch_selection_only_at_the_interlude_list() {
     }
 
     assert!(runtime.start_at(Screen::InterludeList));
+    assert!(!runtime.is_battle_takeover());
     assert!(runtime.seek_top);
     assert_eq!(runtime.observe_battle_takeover(Screen::InterludeList), None);
 }

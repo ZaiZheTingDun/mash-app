@@ -6,6 +6,7 @@
 //! keeps that orchestration out of the Tauri builder module while preserving the
 //! existing command names and event payloads.
 
+use crate::automation_control::run::AutomationRun;
 use crate::battle_statistics::BattleRunRecorder;
 use crate::commands::catalog::load_enhancement_target;
 use crate::commands::debug;
@@ -104,7 +105,7 @@ fn emit_automation_status_with_level(
 ) {
     let (state_str, status) = {
         let s = state.lock().unwrap();
-        (format!("{:?}", *s), s.status())
+        (s.event_state(), s.status())
     };
     crate::recognition_diagnostics::logs::record(app, screen, message);
     let _ = app.emit(
@@ -334,9 +335,10 @@ fn battle_plan(
 }
 
 pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Result<String, String> {
-    let automation_lease = app
-        .state::<DeviceOperationCoordinator>()
-        .reserve(DeviceOperation::Automation(AutomationKind::Battle))?;
+    let automation = AutomationRun::new(
+        app.state::<DeviceOperationCoordinator>()
+            .reserve(DeviceOperation::Automation(AutomationKind::Battle))?,
+    );
 
     let asset_reader = crate::storage_management::retain_assets_for_battle(app)?;
     let started_by_mcp = matches!(start, BattleStart::Mcp { .. });
@@ -390,6 +392,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         run_id,
         RunnerState::Starting,
         config.max_mission_runs,
+        automation.control(),
     ));
     let app = app.clone();
     let run_recorder = match BattleRunRecorder::start(&app, config.max_mission_runs, run_id) {
@@ -419,7 +422,8 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     let debug_sidecar = app.state::<debug::DebugSidecar>().0.clone();
     std::thread::spawn(move || {
         let _asset_reader = asset_reader;
-        let automation_lease = automation_lease;
+        // Keep the lease through BattleFinish, including every early return.
+        let automation = automation;
         let notification_app = app.global().clone();
         let _finish = battle_notification::BattleFinish {
             run: run.clone(),
@@ -431,9 +435,9 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             &app,
             server,
             device_target,
-            &automation_lease,
+            automation.lease(),
             &debug::DebugSidecar(debug_sidecar.clone()),
-            &run.cancel,
+            &|| run.control.is_cancelled(),
             StartupFeedback {
                 scope: "runner",
                 progress: &emit,
@@ -488,7 +492,12 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
 pub(crate) fn get_pinned_support_pause(
     handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
 ) -> Option<PinnedSupportPause> {
-    handle_state.lock().unwrap().current.pinned_support_pause()
+    handle_state
+        .lock()
+        .unwrap()
+        .current
+        .as_ref()
+        .and_then(|run| run.pinned_support_pause())
 }
 
 #[tauri::command]
@@ -502,6 +511,8 @@ pub(crate) fn resolve_pinned_support_pause(
         .lock()
         .unwrap()
         .current
+        .as_ref()
+        .ok_or("固定助战查找已更新或处理，请等待当前结果")?
         .resolve_pinned_support_pause(&run_id, check_id, decision)
 }
 
@@ -510,9 +521,10 @@ pub(crate) fn get_team_verification(
     handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
 ) -> Result<Option<TeamVerificationReport>, String> {
     let handle = handle_state.lock().unwrap();
-    let run = &handle.current;
-    let report = run.team_verification.lock().unwrap().report.clone();
-    Ok(report)
+    Ok(handle
+        .current
+        .as_ref()
+        .and_then(|run| run.team_verification.lock().unwrap().report.clone()))
 }
 
 #[tauri::command]
@@ -523,10 +535,11 @@ pub(crate) fn resolve_team_verification(
     handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
 ) -> Result<(), String> {
     let handle = handle_state.lock().unwrap();
-    let run = &handle.current;
-    if run.cancel.load(Ordering::Relaxed) || *run.state.lock().unwrap() != RunnerState::Paused {
-        return Err("当前没有待处理的编队检查".into());
-    }
+    let run = handle
+        .current
+        .as_ref()
+        .filter(|run| !run.control.is_cancelled() && run.state.lock().unwrap().awaiting_decision())
+        .ok_or("当前没有待处理的编队检查")?;
     let result = run
         .team_verification
         .lock()
@@ -540,7 +553,9 @@ pub(crate) fn stop_automation(
     handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
 ) -> Result<(), String> {
     let handle = handle_state.lock().unwrap();
-    handle.current.request_stop();
+    if let Some(run) = &handle.current {
+        run.request_stop();
+    }
     Ok(())
 }
 
@@ -550,7 +565,11 @@ pub(crate) fn set_automation_paused(
     handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
 ) -> Result<(), String> {
     let run = handle_state.lock().unwrap().current.clone();
-    run.set_paused(paused)
+    match run {
+        Some(run) => run.set_paused(paused),
+        None if paused => Err("当前没有可以暂停的任务".into()),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn stop_all_for_profile(app: &crate::ProfileApp) {
@@ -566,8 +585,9 @@ pub(crate) fn stop_automation_after_current(
     handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
 ) -> Result<(), String> {
     let handle = handle_state.lock().unwrap();
-    let run = &handle.current;
-    run.stop_after_current.store(true, Ordering::Relaxed);
+    if let Some(run) = &handle.current {
+        run.stop_after_current.store(true, Ordering::Relaxed);
+    }
     Ok(())
 }
 
@@ -576,9 +596,10 @@ pub(crate) fn get_automation_status(
     handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
 ) -> RunnerState {
     let handle = handle_state.lock().unwrap();
-    let run = &handle.current;
-    let state = run.state.lock().unwrap().clone();
-    state
+    handle
+        .current
+        .as_ref()
+        .map_or(RunnerState::Idle, |run| run.state.lock().unwrap().clone())
 }
 
 mod battle_notification;

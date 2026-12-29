@@ -102,7 +102,7 @@ pub(crate) fn start_friend_point_summon_automation(
             device_target,
             &automation_lease,
             &debug::DebugSidecar(debug_sidecar.clone()),
-            &cancel,
+            &|| cancel.load(Ordering::Relaxed),
             StartupFeedback {
                 scope: "friend-point-summon",
                 progress: &|message| emit_friend_point_summon_status(&app, &state, "", message),

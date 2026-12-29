@@ -1,18 +1,27 @@
 use super::*;
 
 impl Runner {
+    /// Return true when a probe from before this boundary must be discarded.
+    fn pinned_search_boundary(
+        &mut self,
+        search: &mut Search,
+        duration: Duration,
+    ) -> AutomationResult<bool> {
+        let paused = self.wait_at_boundary(duration)?;
+        if paused {
+            search.resume_after_manual_pause();
+        }
+        Ok(paused)
+    }
+
     pub(in crate::runner::support) fn handle_pinned_support(
         &mut self,
         target: &PinnedSupport,
     ) -> AutomationResult<()> {
-        let mut search = Search::new(Instant::now());
-        while !self.is_cancelled() {
+        let mut search = Search::new(self.now());
+        loop {
             self.checkpoint_run_statistics_if_due();
-            if self.run.pause.load(Ordering::Relaxed) {
-                self.hold_while_paused();
-                search.resume_after_manual_pause();
-                continue;
-            }
+            self.pinned_search_boundary(&mut search, Duration::ZERO)?;
             let after = search
                 .previous
                 .as_ref()
@@ -26,7 +35,7 @@ impl Runner {
             .ok();
             // Drop observations taken across a pause before they can trigger
             // another probe, advance the search or schedule a tap.
-            if self.run.pinned_search_interrupted() {
+            if self.pinned_search_boundary(&mut search, Duration::ZERO)? {
                 continue;
             }
             // The focused probe labels non-list pages Unknown. Only leave on a
@@ -37,21 +46,21 @@ impl Runner {
                     && !matches!(f.screen.as_str(), "SupportSelect" | "SupportRefreshConfirm")
             }) {
                 let detected = self.sidecar().detect(None).recoverable()?;
-                if self.run.pinned_search_interrupted() {
+                if self.pinned_search_boundary(&mut search, Duration::ZERO)? {
                     continue;
                 }
                 if detected.is_ok_and(|s| !matches!(s, Screen::Unknown | Screen::SupportSelect)) {
                     return Ok(());
                 }
             }
-            let wait = match search.observe(frame, Instant::now()) {
+            let wait = match search.observe(frame, self.now()) {
                 Action::Wait if search.phase == Phase::Cooling => SUPPORT_REFRESH_AVAILABLE_POLL,
                 Action::Wait => OBSERVE_INTERVAL,
                 Action::Select(point) => {
                     if self.tap_support_row(point) {
                         self.search.select();
                         self.emit("SupportSelect", "已选择固定助战");
-                        self.run.wait_during_pinned_search(ACTION_DELAY);
+                        self.wait_at_boundary(ACTION_DELAY)?;
                     }
                     return Ok(());
                 }
@@ -99,29 +108,12 @@ impl Runner {
                     SUPPORT_REFRESH_DIALOG_POLL
                 }
                 Action::Pause(issue) => {
-                    self.wait_for_pinned_support(target, issue, search.refresh_count);
-                    return Ok(());
+                    // Retry returns to the regular detector. A new search gets
+                    // a fresh budget only if the list is still on screen.
+                    return self.wait_for_pinned_support(target, issue, search.refresh_count);
                 }
             };
-            self.run.wait_during_pinned_search(wait);
-        }
-        Ok(())
-    }
-}
-
-impl BattleRunHandle {
-    fn pinned_search_interrupted(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed) || self.pause.load(Ordering::Relaxed)
-    }
-
-    pub(super) fn wait_during_pinned_search(&self, duration: Duration) {
-        let deadline = Instant::now() + duration;
-        while !self.pinned_search_interrupted() {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return;
-            }
-            thread::sleep(remaining.min(OBSERVE_INTERVAL));
+            self.pinned_search_boundary(&mut search, wait)?;
         }
     }
 }
