@@ -920,6 +920,7 @@ mod tests {
     pub(super) struct SidecarScript {
         replies: std::collections::VecDeque<serde_json::Value>,
         requests: Vec<serde_json::Value>,
+        before_reply: Option<Box<dyn FnOnce() + Send + Sync>>,
     }
 
     impl SidecarScript {
@@ -928,6 +929,9 @@ mod tests {
             request: &serde_json::Value,
         ) -> Result<serde_json::Value, CvError> {
             self.requests.push(request.clone());
+            if let Some(callback) = self.before_reply.take() {
+                callback();
+            }
             self.replies
                 .pop_front()
                 .ok_or_else(|| format!("unexpected sidecar request: {request}").into())
@@ -940,8 +944,16 @@ mod tests {
             client.script = Some(SidecarScript {
                 replies: replies.into_iter().collect(),
                 requests: Vec::new(),
+                before_reply: None,
             });
             client
+        }
+
+        pub(crate) fn before_next_reply(
+            &mut self,
+            callback: impl FnOnce() + Send + Sync + 'static,
+        ) {
+            self.script.as_mut().unwrap().before_reply = Some(Box::new(callback));
         }
 
         pub(crate) fn scripted_requests(&self) -> &[serde_json::Value] {

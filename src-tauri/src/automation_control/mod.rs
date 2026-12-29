@@ -266,7 +266,15 @@ impl AutomationControl {
 
     #[cfg(test)]
     pub(crate) fn set_test_time(&self, elapsed: Duration) {
+        self.set_test_time_with(elapsed, || {});
+    }
+
+    // Test observers can drain the previous instant's notifications while the
+    // worker is unable to report another wait. Do not re-enter the control here.
+    #[cfg(test)]
+    pub(crate) fn set_test_time_with(&self, elapsed: Duration, before_advance: impl FnOnce()) {
         let signal = self.signal.lock();
+        before_advance();
         self.state.lock().unwrap().clock.set_time(elapsed);
         signal.notify_all();
     }

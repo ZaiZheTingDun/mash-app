@@ -255,9 +255,48 @@ mod tests {
     }
 
     #[test]
+    fn servant_enhancement_preparation_uses_the_same_stop_as_the_lease() {
+        let operation = DeviceOperation::Automation(AutomationKind::ServantEnhancement);
+        for close_profile in [false, true] {
+            let devices = DeviceOperationCoordinator::default();
+            let run = AutomationRun::new(devices.reserve(operation).unwrap());
+            let control = run.control();
+            let cancelled = || control.is_cancelled();
+            let result = reserve_device(run.lease(), |binding| {
+                if close_profile {
+                    assert!(devices.begin_close());
+                } else {
+                    run.control().request_stop();
+                }
+                binding.bind_device("device-a")
+            });
+            assert_eq!(result, Err(StartupError::Cancelled));
+            for result in [
+                result,
+                Ok(()),
+                Err(StartupError::stream("device offline".into())),
+            ] {
+                let stopped = Cell::new(false);
+                let session = finish_startup(
+                    result,
+                    &cancelled,
+                    StartupFeedback {
+                        scope: "enhancement",
+                        progress: &|_| {},
+                        cancelled: &|| stopped.set(true),
+                        failed: &|_| panic!("cancelled startup must not fail"),
+                    },
+                    |_| panic!("cancelled startup must not report a stream error"),
+                );
+                assert!(stopped.get());
+                assert!(session.is_none());
+            }
+        }
+    }
+
+    #[test]
     fn legacy_runners_also_treat_cancelled_reservations_as_stops() {
         for kind in [
-            AutomationKind::ServantEnhancement,
             AutomationKind::CraftEssenceEnhancement,
             AutomationKind::FriendPointSummon,
         ] {
