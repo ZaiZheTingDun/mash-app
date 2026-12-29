@@ -479,6 +479,28 @@ def _verify_support_ce(
     return artwork
 
 
+def _mlb_edge_score(img: np.ndarray, region: dict, star: np.ndarray, alpha: np.ndarray) -> float:
+    """Measure the star's internal edges separately from its overall brightness pattern."""
+    h, w = img.shape[:2]
+    x, y = round(region["x"] * w), round(region["y"] * h)
+    tw, th = round(region["w"] * w), round(region["h"] * h)
+    patch = cv2.cvtColor(img[y : y + th, x : x + tw], cv2.COLOR_BGR2GRAY)
+    template = cv2.resize(star, (tw, th), interpolation=cv2.INTER_AREA)
+    core = cv2.resize(alpha, (tw, th), interpolation=cv2.INTER_AREA) == 255
+
+    def edges(gray):
+        # A translucent endpoint would measure the card underneath as well.
+        values = gray.astype(np.float32)
+        horizontal = np.diff(values, axis=1)[core[:, 1:] & core[:, :-1]]
+        vertical = np.diff(values, axis=0)[core[1:] & core[:-1]]
+        return np.concatenate((horizontal, vertical))
+
+    actual, expected = edges(patch), edges(template)
+    # Normalize by total energy so faint gradients cannot score like sharp edges.
+    energy = actual @ actual + expected @ expected
+    return float(2 * (actual @ expected) / energy) if energy else 0.0
+
+
 def _verify_ce_decoration_icon(
     store: TemplateStore,
     img: np.ndarray,
@@ -511,7 +533,27 @@ def _verify_ce_decoration_icon(
         min_alpha=CE_MLB_MIN_ALPHA if is_mlb else None,
     )
     is_bond_badge = template_key in (CE_GRAND_BOND_TEMPLATE, CE_GRAND_BOND_NP_TEMPLATE)
-    if is_bond_badge and template_key in store.template_masks:
+    if is_mlb and template_key in store.template_masks and 0 < img.shape[1] < STATIC_TEMPLATE_REFERENCE_WIDTH:
+        # Integer template search already covers whole pixels. Shift the star
+        # and its alpha together before resizing to sample the other three
+        # half-pixel alignments, keeping the same search box and alpha cutoff.
+        half = 0.5 * STATIC_TEMPLATE_REFERENCE_WIDTH / img.shape[1]
+        star = cv2.merge((tmpl, store.template_masks[template_key]))
+        for dx, dy in ((half, 0), (0, half), (half, half)):
+            shift = np.float32([[1, 0, dx], [0, 1, dy]])
+            shifted, alpha = cv2.split(cv2.warpAffine(star, shift, tmpl.shape[::-1]))
+            candidate = store.score_template_region(
+                img, shifted, abs_region, threshold, template_key,
+                min_alpha=CE_MLB_MIN_ALPHA, mask_override=alpha,
+            )
+            if not candidate["region"] or candidate["score"] <= match["score"]:
+                continue
+            # Additional alignments can also raise scores on smooth card art.
+            # Only give a shifted match as much credit as its edges support.
+            score = min(candidate["score"], _mlb_edge_score(img, candidate["region"], shifted, alpha))
+            if score > match["score"]:
+                match = {**candidate, "score": score, "found": score >= threshold}
+    elif is_bond_badge and template_key in store.template_masks:
         candidates = [tmpl]
         if img.shape[1] < STATIC_TEMPLATE_REFERENCE_WIDTH:
             # A downscaled badge can straddle pixel boundaries. A 2x2 average

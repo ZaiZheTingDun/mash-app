@@ -170,7 +170,10 @@ class TemplateStore:
         template_reference_width: Optional[float] = None,
         *,
         min_alpha: Optional[int] = None,
+        mask_override: Optional[np.ndarray] = None,
     ) -> dict:
+        # A transformed template can supply its matching alpha mask without
+        # replacing the original mask in this session's cache.
         return matching._score_template_region(
             img,
             tmpl,
@@ -180,7 +183,7 @@ class TemplateStore:
             template_scale,
             template_reference_width,
             static_template_keys=self.static_template_keys,
-            template_masks=self.template_masks,
+            template_masks=self.template_masks if mask_override is None else {template_key: mask_override},
             min_alpha=min_alpha,
         )
 
