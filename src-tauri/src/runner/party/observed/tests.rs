@@ -174,6 +174,94 @@ fn grand_turn_two_resolves_the_substitute_even_with_an_identical_support() {
 }
 
 #[test]
+fn matsunaga_np_and_elisabeth_skill_fill_the_leftmost_vacancy_first() {
+    let mut party = party();
+    party.members[0].as_mut().unwrap().servant_id = Some(458);
+    party.members[1].as_mut().unwrap().servant_id = Some(486);
+    let original = party.members.clone();
+    party.apply_action(
+        &serde_json::from_value(serde_json::json!({
+            "type":"servant", "id":"elisabeth", "servant":"servant_1", "skill":"skill_3"
+        }))
+        .unwrap(),
+    );
+    party.submit_picks(&[np(1)]);
+    let mut battle = submitted_battle(party);
+    assert_eq!(battle.observed_party.as_ref().unwrap().members, original);
+    battle.transition(BattleFlowEvent::PostAttackHudResolved);
+    let members = battle.observed_party.unwrap().members;
+    assert_eq!(
+        members,
+        [
+            original[3].clone(),
+            original[4].clone(),
+            original[2].clone(),
+            original[5].clone(),
+            None,
+            None,
+        ]
+    );
+    let skill = serde_json::from_value(serde_json::json!({
+        "type":"servant", "id":"first-reserve", "servant":"servant_1",
+        "servantMemberId":"slot-3", "skill":"skill_1"
+    }))
+    .unwrap();
+    assert!(matches!(
+        resolve_available_member_action(&members, &original, &skill),
+        Some(Action::Servant { servant, .. }) if servant.as_deref() == Some("servant_1")
+    ));
+}
+
+#[test]
+fn a_single_reserve_fills_the_leftmost_of_two_np_vacancies() {
+    let mut party = party();
+    party.members[1].as_mut().unwrap().servant_id = Some(16);
+    party.members[3] = None;
+    party.members[5] = None;
+    party.apply_action(&skill());
+    party.submit_picks(&[np(2), np(1)]);
+    party.resolve_attack();
+    assert_eq!(
+        party_member_ids(&party.members),
+        [Some(1), Some(15), None, None, None, None]
+    );
+}
+
+#[test]
+fn chloe_stays_in_place_when_the_np_uses_the_last_reserve() {
+    let mut party = party();
+    party.members[0].as_mut().unwrap().servant_id = Some(388);
+    party.members[1].as_mut().unwrap().servant_id = Some(486);
+    party.members[4] = None;
+    party.members[5] = None;
+    party.apply_action(
+        &serde_json::from_value(serde_json::json!({
+            "type":"servant", "id":"chloe", "servant":"servant_1", "skill":"skill_2"
+        }))
+        .unwrap(),
+    );
+    party.submit_picks(&[np(1)]);
+    party.resolve_attack();
+    assert_eq!(
+        party_member_ids(&party.members),
+        [Some(388), Some(5), Some(478), None, None, None]
+    );
+}
+
+#[test]
+fn a_later_sacrifice_targets_a_surviving_ally_before_reserves_enter() {
+    let mut party = party();
+    party.members[0].as_mut().unwrap().servant_id = Some(16);
+    party.members[1].as_mut().unwrap().servant_id = Some(258);
+    party.submit_picks(&[np(0), np(1)]);
+    party.resolve_attack();
+    assert_eq!(
+        party_member_ids(&party.members),
+        [Some(5), Some(258), Some(15), Some(14), None, None]
+    );
+}
+
+#[test]
 fn grand_end_of_turn_skill_retires_its_caster_after_np_retreat() {
     let mut party = party();
     party.members[0].as_mut().unwrap().servant_id = Some(16);

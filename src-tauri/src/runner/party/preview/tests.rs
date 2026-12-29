@@ -97,6 +97,42 @@ fn normal_and_grand_previews_keep_the_support_copy_and_move_withdrawals_to_the_t
 }
 
 #[test]
+fn both_editors_fill_np_and_end_of_turn_vacancies_in_frontline_order() {
+    let config = config([458, 486, 1, 65, 2, 3]);
+    let actions = json!([{"id":"s3","type":"servant","servant":"servant_1","skill":"skill_3"}]);
+    let turns = json!([
+        {"id":"one","attackMode":"normal","actions":actions,"preparationActions":actions,
+            "attackPriority":[{"id":"np","card":"servant_2_np","memberId":"slot-1"}]},
+        {"id":"two"}
+    ]);
+    let normal = serde_json::from_value(json!({"id":"scene","turns":turns})).unwrap();
+    let expected = [Some(3), Some(4), Some(2), Some(5), None, None];
+    assert_eq!(
+        normal_party_preview(&config, &[normal])[0].turns[1].start,
+        expected
+    );
+    assert_eq!(grand(&config, turns).turns[1].start, expected);
+}
+
+#[test]
+fn mixed_departures_use_the_reserve_order_after_a_swap_and_keep_crane_at_the_tail() {
+    let config = config([16, 1, 307, 65, 2, 3]);
+    let preview = grand(
+        &config,
+        json!([
+            {"id":"one","attackMode":"normal","actions":[swap(1, 4)],"attackPriority":[
+                {"id":"crane","card":"servant_3_np","memberId":"slot-2","isSupport":true},
+                {"id":"arash","card":"servant_1_np","memberId":"slot-0"}]},
+            {"id":"two"}
+        ]),
+    );
+    assert_eq!(
+        preview.turns[1].start,
+        [Some(3), Some(4), Some(1), Some(5), Some(2), None]
+    );
+}
+
+#[test]
 fn inactive_priorities_do_not_consume_a_buff_or_hide_an_end_of_turn_exit() {
     let config = config([478, 315, 478, 65, 16, 1]);
     let actions =

@@ -57,129 +57,88 @@ pub(crate) fn change_order_rules() -> &'static [ChangeOrderRule] {
         .as_slice()
 }
 
-#[cfg(test)]
-pub(crate) fn compact_backline(ids: &mut [Option<u32>; 6]) {
-    let backline: Vec<Option<u32>> = ids[3..]
-        .iter()
-        .copied()
-        .filter(|slot| slot.is_some())
-        .collect();
-    for slot in 3..6 {
-        ids[slot] = backline.get(slot - 3).copied().flatten();
+/// Resolve departures in effect order, then fill only the slots vacated in this batch.
+pub(super) struct LineupChanges<'a, T> {
+    members: &'a mut [Option<T>; 6],
+    vacated: [bool; 3],
+    withdrawn: Vec<T>,
+}
+
+impl<'a, T: PartialEq> LineupChanges<'a, T> {
+    pub(super) fn new(members: &'a mut [Option<T>; 6]) -> Self {
+        Self {
+            members,
+            vacated: [false; 3],
+            withdrawn: Vec::new(),
+        }
+    }
+
+    pub(super) fn front_index(&self, source: &T) -> Option<usize> {
+        self.members[..3]
+            .iter()
+            .position(|m| m.as_ref() == Some(source))
+    }
+
+    fn can_withdraw(&self) -> bool {
+        // Earlier departures already need replacements, even though no one has entered yet.
+        let vacancies = self.vacated.iter().filter(|&&vacant| vacant).count();
+        let reserves = self.members[3..].iter().flatten().count() + self.withdrawn.len();
+        reserves > vacancies && self.members[..3].iter().flatten().count() + vacancies > 1
+    }
+
+    pub(super) fn apply(&mut self, source: usize, effect: &ChangeOrderEffect) {
+        // A previous effect may have removed the caster of a follow-up effect.
+        if source >= 3 || self.members[source].is_none() {
+            return;
+        }
+        let target = match effect {
+            ChangeOrderEffect::WithdrawSelfToBack if !self.can_withdraw() => return,
+            ChangeOrderEffect::RemoveSelf | ChangeOrderEffect::WithdrawSelfToBack => source,
+            ChangeOrderEffect::RemoveFirstAlly => {
+                let Some(ally) = (0..3).find(|&i| i != source && self.members[i].is_some()) else {
+                    return;
+                };
+                ally
+            }
+        };
+        if let Some(member) = self.members[target].take() {
+            self.vacated[target] = true;
+            if matches!(effect, ChangeOrderEffect::WithdrawSelfToBack) {
+                self.withdrawn.push(member);
+            }
+        }
+    }
+
+    pub(super) fn refill(self) {
+        if !self.vacated.contains(&true) {
+            return;
+        }
+        let (front, back) = self.members.split_at_mut(3);
+        let mut reserves = back
+            .iter_mut()
+            .filter_map(Option::take)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .chain(self.withdrawn);
+        for (slot, vacated) in front.iter_mut().zip(self.vacated) {
+            if vacated {
+                *slot = reserves.next();
+            }
+        }
+        for slot in back {
+            *slot = reserves.next();
+        }
     }
 }
 
-#[cfg(test)]
-pub(crate) fn remove_party_slot(ids: &mut [Option<u32>; 6], index: usize) {
-    if index >= 3 || ids[index].is_none() {
-        return;
-    }
-    let replacement = (3..6).find(|slot| ids[*slot].is_some());
-    ids[index] = replacement.and_then(|slot| ids[slot]);
-    if let Some(slot) = replacement {
-        ids[slot] = None;
-    }
-    compact_backline(ids);
-}
-
-#[cfg(test)]
-pub(crate) fn withdraw_party_slot_to_back(ids: &mut [Option<u32>; 6], index: usize) {
-    withdraw_to_back(ids, index);
-}
-
-fn withdraw_to_back<T>(members: &mut [Option<T>; 6], index: usize) {
-    if index >= 3
-        || members[index].is_none()
-        || members[..3].iter().flatten().count() < 2
-        || members[3..].iter().all(Option::is_none)
-    {
-        return;
-    }
-    // Move the first reserve into the vacant front slot and append the source
-    // member after all remaining reserves, retaining member-instance identity.
-    let source = members[index].take().unwrap();
-    let mut backline = members[3..]
-        .iter_mut()
-        .filter_map(Option::take)
-        .collect::<Vec<_>>()
-        .into_iter();
-    members[index] = backline.next();
-    let mut backline = backline.chain(std::iter::once(source));
-    for slot in &mut members[3..] {
-        *slot = backline.next();
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn apply_change_order_effect(
-    ids: &mut [Option<u32>; 6],
+fn apply_change_order_effect<T: PartialEq>(
+    members: &mut [Option<T>; 6],
     source_index: usize,
     effect: &ChangeOrderEffect,
 ) {
-    match effect {
-        ChangeOrderEffect::RemoveSelf => remove_party_slot(ids, source_index),
-        ChangeOrderEffect::RemoveFirstAlly => {
-            if let Some(target) =
-                (0..3).find(|index| *index != source_index && ids[*index].is_some())
-            {
-                remove_party_slot(ids, target);
-            }
-        }
-        ChangeOrderEffect::WithdrawSelfToBack => withdraw_party_slot_to_back(ids, source_index),
-    }
-}
-
-pub(crate) fn compact_member_backline(members: &mut [Option<PartyMemberRuntime>; 6]) {
-    let backline: Vec<Option<PartyMemberRuntime>> = members[3..]
-        .iter()
-        .cloned()
-        .filter(|slot| slot.is_some())
-        .collect();
-    for slot in 3..6 {
-        members[slot] = backline.get(slot - 3).cloned().flatten();
-    }
-}
-
-pub(crate) fn remove_party_member_slot(
-    members: &mut [Option<PartyMemberRuntime>; 6],
-    index: usize,
-) {
-    if index >= 3 || members[index].is_none() {
-        return;
-    }
-    let replacement = (3..6).find(|slot| members[*slot].is_some());
-    members[index] = replacement.and_then(|slot| members[slot].clone());
-    if let Some(slot) = replacement {
-        members[slot] = None;
-    }
-    compact_member_backline(members);
-}
-
-pub(crate) fn withdraw_party_member_slot_to_back(
-    members: &mut [Option<PartyMemberRuntime>; 6],
-    index: usize,
-) {
-    withdraw_to_back(members, index);
-}
-
-pub(crate) fn apply_member_change_order_effect(
-    members: &mut [Option<PartyMemberRuntime>; 6],
-    source_index: usize,
-    effect: &ChangeOrderEffect,
-) {
-    match effect {
-        ChangeOrderEffect::RemoveSelf => remove_party_member_slot(members, source_index),
-        ChangeOrderEffect::RemoveFirstAlly => {
-            if let Some(target) =
-                (0..3).find(|index| *index != source_index && members[*index].is_some())
-            {
-                remove_party_member_slot(members, target);
-            }
-        }
-        ChangeOrderEffect::WithdrawSelfToBack => {
-            withdraw_party_member_slot_to_back(members, source_index)
-        }
-    }
+    let mut changes = LineupChanges::new(members);
+    changes.apply(source_index, effect);
+    changes.refill();
 }
 
 #[cfg(test)]
@@ -296,7 +255,7 @@ pub(crate) fn apply_party_member_lineup_change_at(
     }
 
     if let Some((index, effect)) = servant_skill_lineup_effect(members, action, timing) {
-        apply_member_change_order_effect(members, index, effect);
+        apply_change_order_effect(members, index, effect);
     }
 }
 
@@ -382,19 +341,20 @@ pub(crate) fn apply_attack_card_member_lineup_change(
     else {
         return;
     };
-    apply_np_member_lineup_change(members, source_index, np_use_counts);
+    if let Some(effect) = members[source_index]
+        .as_ref()
+        .and_then(|member| record_np_use(member, np_use_counts))
+    {
+        apply_change_order_effect(members, source_index, effect);
+    }
 }
 
-pub(crate) fn apply_np_member_lineup_change(
-    members: &mut [Option<PartyMemberRuntime>; 6],
-    source_index: usize,
+pub(super) fn record_np_use(
+    member: &PartyMemberRuntime,
     np_use_counts: &mut HashMap<PartyMemberRuntime, u32>,
-) {
-    let Some(member) = members[source_index].clone() else {
-        return;
-    };
-    let next_count = np_use_counts.get(&member).copied().unwrap_or(0) + 1;
-    np_use_counts.insert(member.clone(), next_count);
+) -> Option<&'static ChangeOrderEffect> {
+    let next_count = np_use_counts.entry(member.clone()).or_default();
+    *next_count += 1;
 
     for rule in change_order_rules() {
         if Some(rule.servant_id) != member.servant_id {
@@ -409,12 +369,12 @@ pub(crate) fn apply_np_member_lineup_change(
         } = &rule.trigger
         {
             let count_matches = activation_use_count
-                .map(|count| count == next_count)
+                .map(|count| count == *next_count)
                 .unwrap_or(true);
             if trigger_card == "np" && count_matches {
-                apply_member_change_order_effect(members, source_index, &rule.effect);
-                return;
+                return Some(&rule.effect);
             }
         }
     }
+    None
 }

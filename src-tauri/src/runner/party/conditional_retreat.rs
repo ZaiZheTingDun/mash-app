@@ -68,34 +68,13 @@ impl ConditionalRetreatState {
         armed
     }
 
-    pub(crate) fn apply_np(
-        &mut self,
-        members: &mut [Option<PartyMemberRuntime>; 6],
-        index: usize,
-        np_use_counts: &mut HashMap<PartyMemberRuntime, u32>,
-    ) {
-        let Some(source) = members[index].clone() else {
-            return;
-        };
-        apply_np_member_lineup_change(members, index, np_use_counts);
-        let mut effects = Vec::new();
-        self.pending.retain(|pending| {
-            if pending.member == source {
-                effects.push(pending.rule.effect.clone());
-                false
-            } else {
-                true
-            }
-        });
-        for effect in effects {
-            // Never apply an effect to a replacement which entered the same slot.
-            if let Some(index) = members[..3]
-                .iter()
-                .position(|member| member.as_ref() == Some(&source))
-            {
-                apply_member_change_order_effect(members, index, &effect);
-            }
-        }
+    pub(super) fn take_np_effects<'a>(
+        &'a mut self,
+        source: &'a PartyMemberRuntime,
+    ) -> impl Iterator<Item = &'static ChangeOrderEffect> + 'a {
+        self.pending
+            .extract_if(.., move |pending| &pending.member == source)
+            .map(|pending| &pending.rule.effect)
     }
 
     pub(crate) fn end_turn(&mut self, members: &[Option<PartyMemberRuntime>; 6]) {

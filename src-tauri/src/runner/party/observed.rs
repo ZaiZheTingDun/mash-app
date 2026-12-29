@@ -55,25 +55,24 @@ impl ObservedPartyState {
         let Some(nps) = self.submitted_nps.take() else {
             return;
         };
+        let mut changes = LineupChanges::new(&mut self.members);
         for source in nps {
-            let Some(index) = self.members[..3]
-                .iter()
-                .position(|member| member.as_ref() == Some(&source))
-            else {
+            let Some(index) = changes.front_index(&source) else {
                 continue;
             };
-            self.conditional
-                .apply_np(&mut self.members, index, &mut self.np_counts);
+            let effects = record_np_use(&source, &mut self.np_counts)
+                .into_iter()
+                .chain(self.conditional.take_np_effects(&source));
+            for effect in effects {
+                changes.apply(index, effect);
+            }
         }
         for (source, effect) in self.end_of_turn_skills.drain(..) {
-            let Some(index) = self.members[..3]
-                .iter()
-                .position(|member| member.as_ref() == Some(&source))
-            else {
-                continue;
-            };
-            apply_member_change_order_effect(&mut self.members, index, effect);
+            if let Some(index) = changes.front_index(&source) {
+                changes.apply(index, effect);
+            }
         }
+        changes.refill();
         self.conditional.end_turn(&self.members);
     }
 }
