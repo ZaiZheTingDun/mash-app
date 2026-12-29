@@ -2,12 +2,12 @@ import cv2
 import numpy as np
 
 from mash_cv.core.geometry import _clamp_norm_rect
+from mash_cv.core.matching import STATIC_TEMPLATE_REFERENCE_WIDTH
 from mash_cv.core.templates import (
     TemplateLoadError,
     TemplateStore,
     _read_template_image,
     ce_artwork_paths,
-    is_olga_bond_ce,
 )
 
 # The bundled card_ce.png assets (under ``assets/ces/{id}/``) are a uniform
@@ -42,8 +42,7 @@ CE_GRAND_BOND_TEMPLATE = "shared/icon_grand_bond_ce"
 
 
 CE_GRAND_BOND_NP_TEMPLATE = "shared/icon_grand_bond_ce_np"
-# Only the near-opaque core (90% alpha) stays stable against #2401's
-# orange background after the support row is scaled down to 720p.
+# Near-opaque pixels are less affected by the artwork behind a bond badge.
 CE_BOND_CORE_MIN_ALPHA = 230
 
 
@@ -69,7 +68,7 @@ CE_FULL_ARTWORK_OCCLUSIONS = (
     {"x": 0.82, "y": 0.50, "w": 0.18, "h": 0.50},
 )
 
-# The bond badge is at the top left. Keep the ID photo below it visible.
+# The bond badge covers the upper left instead of the ordinary bonus text.
 CE_BOND_ARTWORK_OCCLUSIONS = (
     {"x": 0.0, "y": 0.0, "w": 0.18, "h": 0.60},
     {"x": 0.81, "y": 0.43, "w": 0.19, "h": 0.57},
@@ -90,15 +89,9 @@ CE_BOND_ARTWORK_OCCLUSIONS = (
 BOND_CE_ARTWORK_INSET_FRAC = 0.18
 
 
-# Even after the inset, the bond CE artwork match runs over a narrower
-# search area with the dim, low-feature dark-sky backgrounds typical of
-# bond CEs. Empirically the *correct* asset on Iori's row scores ~0.71
-# while the next-best competitor sits around ~0.69, so the standard 0.70
-# threshold can flip with sub-pixel rendering jitter even when the right
-# CE is on screen. Relax the artwork threshold to 0.65 only for bond
-# slots; the decoration-icon check (≥0.97 on a hit) still carries the
-# main confidence signal, and 0.65 leaves a comfortable headroom above
-# the typical right-asset score.
+# Narrow, low-contrast bond artwork is sensitive to subpixel alignment.
+# Allow a lower threshold only when a specific badge must also match.
+# "any" uses the configured artwork threshold.
 BOND_CE_ARTWORK_THRESHOLD = 0.65
 
 
@@ -168,6 +161,14 @@ def _masked_artwork_score(crop: np.ndarray, tmpl: np.ndarray, occlusions: tuple[
     return cv2.minMaxLoc(np.where(np.isfinite(scores), scores, -1.0))[1]
 
 
+def _artwork_channels(gray: np.ndarray, sigma: float) -> np.ndarray:
+    # Similar gradients can dominate correlation on a narrow strip.
+    # Keep the original grayscale channel alongside the sharpened one so
+    # matchTemplate compares both at the same location and scale.
+    detail = cv2.addWeighted(gray, 3.0, cv2.GaussianBlur(gray, (0, 0), sigma), -2.0, 0)
+    return cv2.merge((gray, detail))
+
+
 def _ce_artwork_match_templates(tmpl: np.ndarray) -> list[tuple[str, np.ndarray]]:
     """Return full and occlusion-safe CE artwork templates.
 
@@ -206,20 +207,13 @@ def _ce_artwork_match_templates(tmpl: np.ndarray) -> list[tuple[str, np.ndarray]
     return variants
 
 
-def _enhance_id_card_details(gray: np.ndarray) -> np.ndarray:
-    # The broad gradient on CE #2401 also matches unrelated cards such as #410.
-    # Emphasize the ID photo and lettering on both sides of the comparison.
-    return cv2.addWeighted(gray, 2.5, cv2.GaussianBlur(gray, (0, 0), 3), -1.5, 0)
-
-
 def _score_ce_artwork(
     img: np.ndarray,
     region: dict,
     tmpl: np.ndarray,
     threshold: float,
-    bond_mode_active: bool,
+    bond_slot: bool,
     full_gate_threshold: float,
-    is_id_card: bool,
 ) -> dict:
     """Keep the partial crops and their full-artwork gate on the same portrait."""
     h, w = img.shape[:2]
@@ -235,7 +229,7 @@ def _score_ce_artwork(
     # bond rows we also search an inset artwork box that excludes these
     # margins. Some Grand-link rows render artwork across the whole slot,
     # so the inset must also be checked at the full-slot template scale.
-    if bond_mode_active:
+    if bond_slot:
         inset_artwork_region = {
             "x": float(region["x"]) + float(region["w"]) * BOND_CE_ARTWORK_INSET_FRAC,
             "y": float(region["y"]),
@@ -250,24 +244,15 @@ def _score_ce_artwork(
     else:
         artwork_regions = [("full", region)]
 
-    # Relax the base artwork threshold for bond slots only; see the
-    # ``BOND_CE_ARTWORK_THRESHOLD`` comment for the rationale. Take the
-    # ``min`` so callers passing an *already* lower threshold (tests,
-    # tuning runs) keep their tighter constraint.
-    effective_base_threshold = (
-        min(float(threshold), BOND_CE_ARTWORK_THRESHOLD) if bond_mode_active else float(threshold)
-    )
-
     artwork_checks: list[dict] = []
     last_error = "empty crop"
     complete_artwork_scores: dict[str, float] = {}
     effective_full_gate_threshold = float(full_gate_threshold)
-    # "any" is used for both ordinary rows and Grand rows without a required badge.
-    full_masks = [] if bond_mode_active else [CE_FULL_ARTWORK_OCCLUSIONS]
-    if is_id_card:
-        tmpl = _enhance_id_card_details(tmpl)
-        full_masks.append(CE_BOND_ARTWORK_OCCLUSIONS)
+    occlusions = CE_BOND_ARTWORK_OCCLUSIONS if bond_slot else CE_FULL_ARTWORK_OCCLUSIONS
     artwork_templates = _ce_artwork_match_templates(tmpl)
+    # Use the same detail scale in the template and screenshot, proportional
+    # to the rendered slot height even when the artwork is inset.
+    sigma = tmpl.shape[0] / 10
     for region_kind, artwork_region in artwork_regions:
         rx = max(0, int(round(float(artwork_region["x"]) * w)))
         ry = max(0, int(round(float(artwork_region["y"]) * h)))
@@ -278,8 +263,6 @@ def _score_ce_artwork(
             continue
 
         crop_gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
-        if is_id_card:
-            crop_gray = _enhance_id_card_details(crop_gray)
 
         region_templates = artwork_templates
         if region_kind == "inset":
@@ -297,7 +280,6 @@ def _score_ce_artwork(
 
         for variant, base_tmpl in region_templates:
             attempt_tmpl = base_tmpl
-            attempt_threshold = effective_base_threshold
 
             # If the search window is too small for the icon (caller misconfigured
             # SUPPORT_CE_OFFSET_IN_ROW), shrink the template proportionally so
@@ -321,7 +303,7 @@ def _score_ce_artwork(
                         "variant": variant,
                         "regionKind": region_kind,
                         "score": 0.0,
-                        "threshold": attempt_threshold,
+                        "threshold": threshold,
                         "passed": False,
                         "selected": False,
                         "error": last_error,
@@ -329,22 +311,31 @@ def _score_ce_artwork(
                 )
                 continue
 
-            if variant == "full" and region_kind == "full" and full_masks:
-                score_candidate = max(
-                    _masked_artwork_score(crop_gray, attempt_tmpl, occlusions) for occlusions in full_masks
-                )
+            search = crop_gray
+            if bond_slot and variant == "full":
+                search = _artwork_channels(crop_gray, sigma)
+                attempt_tmpl = _artwork_channels(attempt_tmpl, sigma)
+            if variant == "full" and region_kind == "full":
+                score_candidate = _masked_artwork_score(search, attempt_tmpl, occlusions)
             else:
-                res = cv2.matchTemplate(crop_gray, attempt_tmpl, cv2.TM_CCOEFF_NORMED)
+                res = cv2.matchTemplate(search, attempt_tmpl, cv2.TM_CCOEFF_NORMED)
                 score_candidate = cv2.minMaxLoc(res)[1]
             if variant == "full":
                 complete_artwork_scores[region_kind] = score_candidate
+                # Ordinary slots keep their raw full match. Only a partial
+                # fallback needs extra protection against similar gradients.
+                if not bond_slot and effective_full_gate_threshold <= score_candidate < threshold:
+                    detail_score = _masked_artwork_score(
+                        _artwork_channels(crop_gray, sigma), _artwork_channels(attempt_tmpl, sigma), occlusions,
+                    )
+                    complete_artwork_scores[region_kind] = (score_candidate + detail_score) / 2
             artwork_checks.append(
                 {
                     "variant": variant,
                     "regionKind": region_kind,
                     "score": score_candidate,
-                    "threshold": attempt_threshold,
-                    "passed": score_candidate >= attempt_threshold,
+                    "threshold": threshold,
+                    "passed": score_candidate >= threshold,
                     "selected": False,
                 }
             )
@@ -403,9 +394,8 @@ def _verify_support_ce(
     """Score a row's CE icon against ``template_path``.
 
     ``region`` is the absolute search window projected from a row anchor.
-    Match grayscale artwork at the frame's icon scale, masking ordinary
-    full-template corners occupied by UI decorations. Bond slots retain
-    their separate inset/full artwork geometry.
+    Match artwork at the frame's icon scale, masking the UI decorations
+    for the requested slot. Bond slots also search the narrower inset.
 
     Returns ``{"score": float, "passed": bool}``. An empty crop yields
     ``score=0.0, passed=False``. An unreadable template raises
@@ -415,8 +405,12 @@ def _verify_support_ce(
     if h == 0 or w == 0:
         return {"score": 0.0, "passed": False, "error": "empty image", "iconChecks": []}
 
-    mode = (grand_bond_ce_mode or "any").strip()
-    bond_mode_active = mode in ("bond", "bondNp")
+    # Only the middle Grand slot supplies a mode. "any" uses its geometry
+    # without requiring an icon or relaxing the configured artwork threshold.
+    mode = (grand_bond_ce_mode or "").strip()
+    bond_slot = mode in ("any", "bond", "bondNp")
+    if mode in ("bond", "bondNp"):
+        threshold = min(threshold, BOND_CE_ARTWORK_THRESHOLD)
 
     # Resize the template to match the on-screen icon's pixel size in the
     # **full** screenshot (not the crop), since the crop is sliced at
@@ -424,11 +418,10 @@ def _verify_support_ce(
     # ratio mismatch between the cropped template and the rendered icon.
     target_w = max(8, int(round(CE_ICON_W_FRAC * w)))
     target_h = max(8, int(round(CE_ICON_H_FRAC * h)))
-    is_id_card = is_olga_bond_ce(template_path)
 
     def score(path: str) -> dict:
         tmpl = _load_ce_template(store, path, target_w, target_h)
-        return _score_ce_artwork(img, region, tmpl, threshold, bond_mode_active, full_gate_threshold, is_id_card)
+        return _score_ce_artwork(img, region, tmpl, threshold, bond_slot, full_gate_threshold)
 
     primary, *alternates = ce_artwork_paths(template_path)
     artwork = score(primary)
@@ -466,7 +459,6 @@ def _verify_support_ce(
                 "grandBond",
                 {"x": -0.05, "y": -0.35, "w": 0.58, "h": 1.05},
                 float(bond_icon_threshold),
-                check_opaque_core=is_id_card,
             )
         )
     elif mode == "bondNp":
@@ -479,7 +471,6 @@ def _verify_support_ce(
                 "grandBondNp",
                 {"x": -0.08, "y": -0.45, "w": 0.66, "h": 1.20},
                 float(bond_icon_threshold),
-                check_opaque_core=is_id_card,
             )
         )
 
@@ -496,8 +487,6 @@ def _verify_ce_decoration_icon(
     kind: str,
     rel_region: dict,
     threshold: float = CE_DECORATION_ICON_THRESHOLD,
-    *,
-    check_opaque_core: bool = False,
 ) -> dict:
     """Match an optional CE decoration icon inside a CE-relative search box."""
     abs_region = {
@@ -521,12 +510,19 @@ def _verify_ce_decoration_icon(
         template_key,
         min_alpha=CE_MLB_MIN_ALPHA if is_mlb else None,
     )
-    if check_opaque_core:
-        solid = store.score_template_region(
-            img, tmpl, abs_region, threshold, template_key, min_alpha=CE_BOND_CORE_MIN_ALPHA,
-        )
-        if solid["score"] > match["score"]:
-            match = solid
+    is_bond_badge = template_key in (CE_GRAND_BOND_TEMPLATE, CE_GRAND_BOND_NP_TEMPLATE)
+    if is_bond_badge and template_key in store.template_masks:
+        candidates = [tmpl]
+        if img.shape[1] < STATIC_TEMPLATE_REFERENCE_WIDTH:
+            # A downscaled badge can straddle pixel boundaries. A 2x2 average
+            # samples half a source pixel to either side of each axis.
+            candidates.extend(cv2.blur(tmpl, (2, 2), anchor=(x, y)) for x in (0, 1) for y in (0, 1))
+        for candidate in candidates:
+            solid = store.score_template_region(
+                img, candidate, abs_region, threshold, template_key, min_alpha=CE_BOND_CORE_MIN_ALPHA,
+            )
+            if solid["score"] > match["score"]:
+                match = solid
     return {
         "kind": kind,
         "templateKey": template_key,

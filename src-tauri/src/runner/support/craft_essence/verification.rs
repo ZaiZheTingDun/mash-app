@@ -11,7 +11,7 @@ pub(crate) struct SupportCePolicy {
     bond_icon_threshold: f64,
     mlb_required: bool,
     grand_mlb_required: [bool; 3],
-    grand_bond_mode: Option<String>,
+    grand_bond_mode: String,
 }
 
 impl SupportCePolicy {
@@ -28,7 +28,7 @@ impl SupportCePolicy {
             bond_icon_threshold: settings.support_bond_icon_threshold,
             mlb_required: mlb_required.unwrap_or(true),
             grand_mlb_required: grand_mlb_required.unwrap_or([true; 3]),
-            grand_bond_mode: grand_bond_mode.filter(|mode| mode != "any"),
+            grand_bond_mode: grand_bond_mode.unwrap_or_else(|| "any".into()),
         }
     }
 
@@ -41,9 +41,9 @@ impl SupportCePolicy {
             mlb_required: config.support_craft_essence_mlb_required,
             grand_mlb_required: config.support_grand_craft_essence_mlb_required,
             grand_bond_mode: match config.support_grand_bond_ce_mode {
-                SupportGrandBondCeMode::Any => None,
-                SupportGrandBondCeMode::Bond => Some("bond".into()),
-                SupportGrandBondCeMode::BondNp => Some("bondNp".into()),
+                SupportGrandBondCeMode::Any => "any".into(),
+                SupportGrandBondCeMode::Bond => "bond".into(),
+                SupportGrandBondCeMode::BondNp => "bondNp".into(),
             },
         }
     }
@@ -65,11 +65,9 @@ impl SupportCePolicy {
             threshold: self.threshold,
             options: SupportCeVerificationOptions {
                 mlb_required,
-                grand_bond_ce_mode: if slot == SupportCeSlot::Grand(1) {
-                    self.grand_bond_mode.clone()
-                } else {
-                    None
-                },
+                // "any" still identifies the bond slot even without a required badge.
+                grand_bond_ce_mode: (slot == SupportCeSlot::Grand(1))
+                    .then(|| self.grand_bond_mode.clone()),
                 full_gate_threshold: self.full_gate_threshold,
                 mlb_icon_threshold: self.mlb_icon_threshold,
                 bond_icon_threshold: self.bond_icon_threshold,

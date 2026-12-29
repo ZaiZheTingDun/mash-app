@@ -9,11 +9,6 @@ from mash_cv.core import matching
 from mash_cv.host.io import read_image
 
 
-def is_olga_bond_ce(path: str) -> bool:
-    # Rust resolves CE artwork as ces/{collectionNo}/card_ce.png.
-    return Path(path).parts[-2:] == ("2401", "card_ce.png")
-
-
 def ce_artwork_paths(path: str) -> tuple[str, ...]:
     """Keep the original CE path first, including on packs with no alternate artwork."""
     card = Path(path)
