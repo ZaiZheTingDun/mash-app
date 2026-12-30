@@ -103,8 +103,13 @@ pub(super) fn confirm_result_tap(
 
 impl BattleRunHandle {
     pub(crate) fn count_settled_round(&self) -> u32 {
+        self.count_settled_round_at(crate::battle_statistics::unix_timestamp_ms())
+    }
+
+    pub(super) fn count_settled_round_at(&self, completed_at_ms: i64) -> u32 {
         let mut progress = self.progress.lock().unwrap();
         progress.completed_runs += 1;
+        self.progress_changed(Some(completed_at_ms));
         progress.completed_runs
     }
 

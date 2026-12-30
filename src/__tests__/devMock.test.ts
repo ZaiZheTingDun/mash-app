@@ -263,6 +263,13 @@ describe("invokeDevMock project catalog", () => {
     expect(await read()).toEqual({ limit: 0, projectIds: [] });
     await invokeDevMock("set_recent_battle_project_limit", { limit: 5 });
     expect(await read()).toEqual({ limit: 5, projectIds: [id] });
+    await invokeDevMock("set_automation_paused", { paused: true });
+    const paused = await invokeDevMock("get_automation_status");
+    await expect(invokeDevMock("start_interlude_automation", { projectId: copy.id, workflow: { mode: "all" } }))
+      .rejects.toThrow("战斗自动化正在运行中");
+    expect(await invokeDevMock("get_automation_status")).toEqual(paused);
+    expect(await read()).toEqual({ limit: 5, projectIds: [id] });
+    await invokeDevMock("stop_automation");
     await invokeDevMock("delete_project", { id });
     await invokeDevMock("delete_project", { id: copy.id });
     expect(await read()).toEqual({ limit: 5, projectIds: [] });

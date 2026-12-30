@@ -68,6 +68,8 @@ export type ActionLogMeta =
     };
 
 export interface OperationLogEntry {
+  runId?: string;
+  battleRevision?: number;
   time: string;
   message: string;
   level: LogLevel;
@@ -86,30 +88,77 @@ function operationLogCoalesceKey(message: string): string | null {
   return null;
 }
 
-export function appendCoalescedOperationLog(
-  logs: OperationLogEntry[],
-  entry: OperationLogEntry,
-): OperationLogEntry[] {
-  const previous = logs[logs.length - 1];
-  if (previous && operationLogEntriesEqual(previous, entry)) return logs;
+// A late message can split progress that was already merged for display.
+// Retain the recent inputs and compact older messages to preserve the row cap
+// even when hundreds of updates only change a single visible row.
+interface OperationLog {
+  older: OperationLogEntry[];
+  olderRevision: number;
+  recent: OperationLogEntry[];
+  entries: OperationLogEntry[];
+}
 
-  const coalesceKey = operationLogCoalesceKey(entry.message);
-  if (!coalesceKey) return trimOperationLogs([...logs, entry]);
+export const EMPTY_OPERATION_LOG: OperationLog = {
+  older: [], olderRevision: 0, recent: [], entries: [],
+};
 
-  let matchingIndex = -1;
-  for (let index = logs.length - 1; index >= 0; index -= 1) {
-    const log = logs[index];
-    if (log.level !== entry.level) continue;
-    if (operationLogCoalesceKey(log.message) === coalesceKey) {
-      matchingIndex = index;
+export function startBattleLog(log: OperationLog, runId: string): OperationLog {
+  // The matching desktop response can arrive after this run's first logs.
+  const belongsToRun = (entry: OperationLogEntry) => entry.runId === runId;
+  const older = log.older.filter(belongsToRun);
+  const recent = log.recent.filter(belongsToRun);
+  return { older, olderRevision: log.olderRevision, recent, entries: coalesce(older, recent) };
+}
+
+export function appendOperationLogEntry(log: OperationLog, entry: OperationLogEntry): OperationLog {
+  let { older, olderRevision } = log;
+  let before = log.recent.length;
+  const revision = entry.battleRevision;
+  if (revision !== undefined) {
+    if (revision <= olderRevision) return log;
+    for (let i = before - 1; i >= 0; i--) {
+      const current = log.recent[i].battleRevision;
+      if (current === undefined) continue;
+      if (current === revision) return log;
+      if (current < revision) break;
+      before = i;
     }
-    break;
   }
-  if (matchingIndex === -1) return trimOperationLogs([...logs, entry]);
 
-  return trimOperationLogs(
-    logs.map((log, index) => (index === matchingIndex ? entry : log))
-  );
+  const recent = log.recent.slice();
+  recent.splice(before, 0, entry);
+  if (recent.length > MAX_OPERATION_LOG_ENTRIES) {
+    const oldest = recent.shift()!;
+    older = coalesce(older, [oldest]);
+    olderRevision = oldest.battleRevision ?? olderRevision;
+  }
+  const entries = before === log.recent.length
+    ? coalesce(log.entries, [entry])
+    : coalesce(older, recent);
+  return { older, olderRevision, recent, entries };
+}
+
+function coalesce(base: OperationLogEntry[], updates: OperationLogEntry[]): OperationLogEntry[] {
+  const rows = base.slice();
+  const last: Partial<Record<LogLevel, number>> = {};
+  rows.forEach(({ level }, index) => { last[level] = index; });
+  for (const entry of updates) {
+    const previous = rows[rows.length - 1];
+    if (previous && operationLogEntriesEqual(previous, entry)) continue;
+
+    const index = last[entry.level];
+    const key = operationLogCoalesceKey(entry.message);
+    if (
+      key && index !== undefined && index >= rows.length - MAX_OPERATION_LOG_ENTRIES &&
+      rows[index].runId === entry.runId && operationLogCoalesceKey(rows[index].message) === key
+    ) {
+      rows[index] = entry;
+    } else {
+      last[entry.level] = rows.length;
+      rows.push(entry);
+    }
+  }
+  return trimOperationLogs(rows);
 }
 
 function operationLogEntriesEqual(
@@ -117,6 +166,7 @@ function operationLogEntriesEqual(
   right: OperationLogEntry,
 ): boolean {
   return (
+    left.runId === right.runId &&
     left.time === right.time &&
     left.message === right.message &&
     left.level === right.level &&

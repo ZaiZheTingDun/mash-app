@@ -8,7 +8,7 @@ import { SectionHeading } from "../../components/common/SectionHeading";
 import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
 import { convertFileSrc, invoke } from "../../tauri";
-import { useTaskStatus } from "../status/useWindowTasks";
+import { usePageTask } from "../status/useWindowTasks";
 import { ProjectBar } from "../projects/ProjectBar";
 import type { Server } from "../../types/server";
 import type {
@@ -23,9 +23,6 @@ interface RankUpQuestPageProps extends Omit<ComponentProps<typeof ProjectBar>, "
   server: Server | null;
   interlude?: boolean;
   onBack: () => void;
-  onAutomationStart?: () => void;
-  onAutomationStartFailed?: () => void;
-  onLogEntry?: (message: string) => void;
 }
 
 function rowStyle({ region }: { region: NormalizedRect }) {
@@ -48,9 +45,6 @@ function RankUpQuestServerPage({
   projects,
   activeProjectId,
   onBack,
-  onAutomationStart,
-  onAutomationStartFailed,
-  onLogEntry,
   mode: draftMode,
   setMode,
   ...projectBarProps
@@ -58,12 +52,12 @@ function RankUpQuestServerPage({
   const [capture, setCapture] = useState<RankUpQuestCaptureResult | InterludeCaptureResult | null>(null);
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const { snapshot, starting, busy, start, initiator, refresh } = useTaskStatus().battle;
+  const [captureError, setCaptureError] = useState<string | null>(null);
+  const { snapshot, busy, pending, start, startFailure, clearStartFailure, refresh, readError, retry } = usePageTask("battle");
+  const source = interlude ? "interlude" : "rankUpQuest";
   const startCommand = interlude ? "start_interlude_automation" : "start_rank_up_quest_automation";
-  const running = initiator?.command === startCommand && (starting || busy);
-  const mode = running ? initiator.mode : draftMode;
-  const currentScreen = !starting && snapshot?.currentScreen;
+  const running = busy && snapshot?.source === source;
+  const mode = running ? snapshot.mode : draftMode;
   const captureRequest = useRef(0);
   const title = interlude ? "幕间物语" : "强化任务";
   const selectableLabel = interlude ? "选择幕间物语" : "选择可强化任务";
@@ -79,7 +73,8 @@ function RankUpQuestServerPage({
   const capturePage = useCallback(() => {
     const request = ++captureRequest.current;
     setCapturing(true);
-    setError(null);
+    setCaptureError(null);
+    clearStartFailure(source);
     setSelectedCandidateId(null);
     invoke<RankUpQuestCaptureResult | InterludeCaptureResult>(
       interlude ? "capture_interlude_page" : "capture_rank_up_quest_page",
@@ -90,12 +85,12 @@ function RankUpQuestServerPage({
       .catch((value) => {
         if (request !== captureRequest.current) return;
         setCapture(null);
-        setError(String(value));
+        setCaptureError(String(value));
       })
       .finally(() => {
         if (request === captureRequest.current) setCapturing(false);
       });
-  }, [interlude]);
+  }, [clearStartFailure, interlude, source]);
 
   const [pendingStart, setPendingStart] = useState<{
     command: typeof startCommand;
@@ -108,14 +103,8 @@ function RankUpQuestServerPage({
 
   function startQuest({ command, request }: NonNullable<typeof pendingStart>) {
     setPendingStart(null);
-    setError(null);
-    onAutomationStart?.();
-    void start(() => invoke(command, request), { command, mode: request.workflow.mode }).catch((value) => {
-      const message = `启动失败: ${String(value)}`;
-      setError(message);
-      onLogEntry?.(message);
-      onAutomationStartFailed?.();
-    });
+    setCaptureError(null);
+    void start(source, () => invoke<string>(command, request));
   }
 
   function handleStart() {
@@ -142,17 +131,18 @@ function RankUpQuestServerPage({
   }
 
   const canStart =
-    !running &&
+    !running && pending !== source &&
     !capturing &&
     canUseServer &&
     selectedProject != null &&
     (mode !== "single" || (capture != null && selectedCandidateId != null));
 
-  const statusError = error;
+  const startError = startFailure?.source === source ? startFailure.message : null;
+  const statusError = [captureError, startError, readError].filter(Boolean).join("。");
   const statusMessage = statusError
     || (server == null ? "正在读取服务器…"
       : capturing ? "正在截取游戏画面…"
-      : running ? `当前页面：${currentScreen || "正在启动"}`
+      : running ? `当前页面：${snapshot.currentScreen || "正在启动"}`
       : !selectedProject ? projects.length === 0 ? "请先创建战斗队伍" : "请选择战斗队伍"
       : mode === "all" ? (interlude ? "可开始，接手当前战斗时会在结算后停止" : "就绪，将按列表顺序执行")
       : selectedCandidateId ? `已选择${title}，可以开始`
@@ -251,6 +241,7 @@ function RankUpQuestServerPage({
         <FooterNote className="task-status" role={statusError ? "alert" : "status"}>
           {statusMessage}
         </FooterNote>
+        {readError && <Button variant="soft" onClick={retry}>重新读取</Button>}
         <TaskActionButton label={running ? "停止" : `开始${title}`} running={running} disabled={!running && !canStart}
           onClick={running ? () => void invoke("stop_automation").then(refresh) : handleStart} />
       </Flex>

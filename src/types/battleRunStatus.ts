@@ -1,4 +1,6 @@
 import type { BattleApRecoveryItem } from "./project";
+import type { RankUpQuestMode } from "./rankUpQuest";
+import type { ActionLogMeta, AttackLogMeta, OperationLogEvent } from "../operationLog";
 
 export type BattleRunPhase =
   | "starting"
@@ -10,18 +12,41 @@ export type BattleRunPhase =
 
 export type BattleRunApRecoveryUsage = Record<BattleApRecoveryItem, number>;
 
-export interface BattleRunProgressEvent {
+interface BattleRunProgress {
   completedRuns: number;
   maxRuns: number | null;
   apRecoveryUsage: BattleRunApRecoveryUsage;
 }
 
-export interface BattleRunStatus extends BattleRunProgressEvent {
+export interface BattleRunStatus extends BattleRunProgress {
   phase: BattleRunPhase;
   startedAtMs: number;
   endedAtMs: number | null;
   lastCompletedAtMs: number | null;
+  errorMessage?: string | null;
 }
+
+// Only quest workflows have a selectable mode. A stopped run still has its ID.
+export type BattleRunSnapshot = Omit<BattleRunStatus, "phase"> & {
+  runId: string;
+  battleRevision: number;
+  status: Exclude<BattleRunPhase, "stopped"> | "idle";
+  currentScreen: string;
+  errorMessage: string | null;
+} & (
+  | { source: "battle" | "mcp"; mode?: never }
+  | { source: "rankUpQuest" | "interlude"; mode: RankUpQuestMode }
+);
+
+export type BattleRunQuery =
+  | { runId: null; battleRevision: 0; status: "idle" }
+  | (BattleRunSnapshot & { message?: string });
+
+export type BattleStatusEvent = BattleRunSnapshot & OperationLogEvent & {
+  state: string;
+  attack?: AttackLogMeta;
+  action?: ActionLogMeta;
+};
 
 export interface BattleDailyStatistics {
   dayStartMs: number;

@@ -1,15 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import type { Dispatch, SetStateAction } from "react";
 import { invoke, listen } from "../../tauri";
 import type { ActionLogMeta, AttackLogMeta, LogLevel, OperationLogEvent } from "../../operationLog";
 import {
   isAutomationRunning, type AutomationStatus, type CraftEssenceEnhancementMode,
   type CraftEssenceEnhancementStatus,
 } from "../../types/automation";
-import type { BattleRunProgressEvent, BattleRunStatus } from "../../types/battleRunStatus";
+import { useBattleRun, type BattleRunCallbacks } from "./useBattleRun";
 import type { FriendPointSummonOptions } from "../../types/friendPointSummon";
 import type { LotteryDrawStatus } from "../../types/lotteryDraw";
-import type { RankUpQuestMode } from "../../types/rankUpQuest";
 
 interface AutomationSnapshot {
   status: AutomationStatus;
@@ -24,12 +22,6 @@ interface AutomationSnapshot {
 interface SummonSnapshot extends AutomationSnapshot {
   completedBatches?: number;
   summonedCount?: number;
-}
-
-// Battle status reports the phase, but not which quest workflow is running.
-interface QuestInitiator {
-  command: "start_interlude_automation" | "start_rank_up_quest_automation";
-  mode: RankUpQuestMode;
 }
 
 type TaskSnapshot = AutomationSnapshot | LotteryDrawStatus;
@@ -129,31 +121,12 @@ type AppendLog = (
 // One owner per account window. listen() already targets the current Tauri webview.
 export function useWindowTasks(
   appendLog?: AppendLog,
-  setBattle?: Dispatch<SetStateAction<BattleRunStatus | null>>,
+  battleCallbacks?: BattleRunCallbacks,
 ) {
   const log = useCallback(({ message, level, attack, action }: AutomationSnapshot) => {
     if (message) appendLog?.(message, level ?? "info", attack, action);
   }, [appendLog]);
-  const handleBattle = useCallback((payload: AutomationSnapshot) => {
-    log(payload);
-    const { status } = payload;
-    const received = Date.now();
-    setBattle?.(current => {
-      if (!current) return current;
-      if (status === "starting" || status === "running" || status === "paused") {
-        return { ...current, phase: status, endedAtMs: null };
-      }
-      if (current.endedAtMs != null) return current;
-      return {
-        ...current,
-        phase: status === "finished" || status === "error" ? status : "stopped",
-        endedAtMs: received,
-      };
-    });
-  }, [log, setBattle]);
-  const battle = useTaskChannel<AutomationSnapshot, QuestInitiator>(
-    "automation-status", "get_automation_status", handleBattle,
-  );
+  const battle = useBattleRun(battleCallbacks);
   const enhancement = useTaskChannel("enhancement-automation-status", "get_enhancement_automation_status", log);
   const craftEssence = useTaskChannel<AutomationSnapshot & CraftEssenceEnhancementStatus, CraftEssenceEnhancementMode>(
     "craft-essence-enhancement-automation-status", "get_craft_essence_enhancement_automation_status", log,
@@ -165,16 +138,6 @@ export function useWindowTasks(
 
   useEffect(() => {
     let active = true;
-    const progress = listen<BattleRunProgressEvent>("battle-run-progress", ({ payload }) => {
-      if (!active) return;
-      const received = Date.now();
-      setBattle?.(current => current && {
-        ...current,
-        ...payload,
-        lastCompletedAtMs: payload.completedRuns > current.completedRuns
-          ? received : current.lastCompletedAtMs,
-      });
-    });
     const operation = listen<OperationLogEvent>("operation-log", ({ payload }) => {
       if (active) appendLog?.(payload.message, payload.level);
     });
@@ -183,9 +146,9 @@ export function useWindowTasks(
     });
     return () => {
       active = false;
-      for (const unlisten of [progress, operation, diagnostic]) void unlisten.then(dispose => dispose());
+      for (const unlisten of [operation, diagnostic]) void unlisten.then(dispose => dispose());
     };
-  }, [appendLog, setBattle]);
+  }, [appendLog]);
 
   const busy = battle.busy || enhancement.busy || craftEssence.busy || summon.busy || lottery.busy;
   return { battle, craftEssence, summon, lottery, busy };
@@ -200,7 +163,7 @@ export function useTaskStatus() {
 }
 
 // Reconcile when returning from another page, without replacing the window listener.
-export function usePageTask<K extends "craftEssence" | "summon" | "lottery">(name: K) {
+export function usePageTask<K extends "battle" | "craftEssence" | "summon" | "lottery">(name: K) {
   const task = useTaskStatus()[name];
   const { refresh } = task;
   useEffect(refresh, [refresh]);

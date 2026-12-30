@@ -4,6 +4,8 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type Event } from "@tauri-apps/api/event";
+import { battleSnapshot } from "../../../test/battleRun";
+import type { BattleRunSnapshot } from "../../../types/battleRunStatus";
 import { renderTaskWindow } from "../../../test/renderTaskWindow";
 import type { Project } from "../../../types/project";
 import { RankUpQuestPage } from "../RankUpQuestPage";
@@ -26,7 +28,16 @@ const PROJECT: Project = {
 };
 
 function mockCommands() {
-  vi.mocked(invoke).mockImplementation(async (command: string) => {
+  let run: BattleRunSnapshot | undefined;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "get_automation_status") return run ?? { status: "idle", runId: null, battleRevision: 0 };
+    if (command === "start_rank_up_quest_automation" || command === "start_interlude_automation") {
+      run = battleSnapshot({
+        source: command === "start_rank_up_quest_automation" ? "rankUpQuest" : "interlude",
+        mode: (args as { workflow: { mode: "all" | "single" } }).workflow.mode,
+      });
+      return run.runId;
+    }
     if (command === "get_server") return "CN";
     if (command === "capture_rank_up_quest_page") {
       return {
@@ -87,9 +98,6 @@ function renderPage(overrides: Partial<ComponentProps<typeof RankUpQuestPage>> =
     onReorderProjectsInGroup: vi.fn(async () => {}),
     onOpenProjectSettings: vi.fn(),
     onBack: vi.fn(),
-    onAutomationStart: vi.fn(),
-    onAutomationStartFailed: vi.fn(),
-    onLogEntry: vi.fn(),
   };
   const page = (props: Partial<ComponentProps<typeof RankUpQuestPage>> = {}) => (
     <RankUpQuestPage
@@ -110,7 +118,8 @@ function renderPage(overrides: Partial<ComponentProps<typeof RankUpQuestPage>> =
   };
 }
 
-function captureStatusEvents() {
+function captureStatusEvents(source: BattleRunSnapshot["source"] = "rankUpQuest") {
+  let revision = 1;
   type Payload = { status: "running" | "idle"; currentScreen: string; message: string };
   let handler: ((event: Event<Payload>) => void) | undefined;
   vi.mocked(listen).mockImplementation(async (event, callback) => {
@@ -118,7 +127,7 @@ function captureStatusEvents() {
     return () => {};
   });
   return (status: Payload["status"], currentScreen = "RankUpQuest") => act(() => handler?.({
-    event: "automation-status", id: 1, payload: { status, currentScreen, message: "" },
+    event: "automation-status", id: 1, payload: { ...battleSnapshot({source, status, currentScreen, battleRevision: ++revision}), status, message: "" },
   }));
 }
 
@@ -365,7 +374,7 @@ describe("RankUpQuestPage", () => {
 
   it("does not claim an unrelated running battle when opening the quest page", async () => {
     vi.mocked(invoke).mockImplementation(async command =>
-      command === "get_automation_status" ? { status: "running" } : null);
+      command === "get_automation_status" ? battleSnapshot({ status: "running" }) : null);
     renderPage();
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_automation_status"));
     expect(screen.getByRole("button", { name: "返回" })).toBeEnabled();
@@ -374,7 +383,7 @@ describe("RankUpQuestPage", () => {
 
   it.each([false, true])("restores only the active ordered workflow after returning to the page, interlude=%s", async interlude => {
     mockCommands();
-    const emit = captureStatusEvents();
+    const emit = captureStatusEvents(interlude ? "interlude" : "rankUpQuest");
     const user = userEvent.setup();
     const page = renderPage({ interlude });
     const title = interlude ? "幕间物语" : "强化任务";
@@ -407,7 +416,7 @@ describe("RankUpQuestPage", () => {
       if (command === "start_rank_up_quest_automation") throw new Error("设备未连接");
       return null;
     });
-    const emit = captureStatusEvents();
+    const emit = captureStatusEvents("battle");
     const user = userEvent.setup();
     const page = renderPage();
     await user.click(screen.getByRole("radio", { name: "按顺序完成所有强化任务" }));

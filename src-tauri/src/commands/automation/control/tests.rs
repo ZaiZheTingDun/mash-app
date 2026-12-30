@@ -7,7 +7,7 @@ use crate::commands::automation::{
 use crate::craft_essence_enhancement_runner::CraftEssenceEnhancementMode;
 use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator};
 use crate::profiles::Profiles;
-use crate::runner::{BattleRunHandle, RunnerLifecycleEvent, RunnerState};
+use crate::runner::{BattleRunHandle, BattleSource, RunnerLifecycleEvent, RunnerState};
 use crate::Server;
 use std::sync::{atomic::Ordering, Arc};
 use std::time::Duration;
@@ -82,7 +82,7 @@ async fn all_modes_share_the_query_response_and_event_contract() {
                     owner.control(),
                 ));
                 let mut handle = account.value::<Mutex<RunnerHandle>>().lock().unwrap();
-                handle.replace_current(run.clone(), true);
+                handle.replace_current(run.clone(), BattleSource::Mcp);
                 _registration = account.controls.register(kind, run.run_id, &run.control);
             }
             LotteryDraw => {
@@ -203,7 +203,7 @@ fn delayed_command_and_cleanup_cannot_touch_a_new_generation_or_a_parallel_accou
             .value::<Mutex<RunnerHandle>>()
             .lock()
             .unwrap()
-            .replace_current(run.clone(), false);
+            .replace_current(run.clone(), BattleSource::Battle);
         let _registration =
             account
                 .controls
@@ -232,13 +232,15 @@ fn battle_history_is_readable_but_not_controllable_after_finish_or_startup_failu
             owner.control(),
         ));
         let handle = account.value::<Mutex<RunnerHandle>>();
-        handle.lock().unwrap().replace_current(run.clone(), true);
-        let startup = BattleStartup {
-            run: run.clone(),
-            recorder: None,
-            automation: owner,
-            _registration: account.controls.register(kind, id, &run.control),
-        };
+        let (startup, started) = BattleStartup::register(
+            handle,
+            &account.controls,
+            BattleSource::Mcp,
+            run.clone(),
+            owner,
+            None,
+        );
+        assert_eq!(started.run_id, id.to_string());
         // Keep only the worker's ownership after a successful spawn.
         let mut worker = None;
         startup
@@ -290,6 +292,10 @@ fn battle_history_is_readable_but_not_controllable_after_finish_or_startup_failu
             handle.lock().unwrap().latest_mcp.as_ref().unwrap(),
             &run
         ));
+        let result = serde_json::to_value(handle.lock().unwrap().battle_status()).unwrap();
+        assert_eq!(result["runId"], id.to_string());
+        assert_eq!(result["status"], if failed { "error" } else { "finished" });
+        assert!(result["endedAtMs"].is_number());
         assert!(!run.state.lock().unwrap().is_active());
     }
 }
@@ -321,17 +327,16 @@ fn rejected_battle_thread_keeps_its_identity_and_lease_through_failure_and_stati
     .unwrap();
     // The initial statistics row precedes installation of the run.
     assert!(history.try_recv().unwrap().0.active.is_none());
-    account
-        .value::<Mutex<RunnerHandle>>()
-        .lock()
-        .unwrap()
-        .replace_current(run.clone(), true);
-    let startup = BattleStartup {
-        run: run.clone(),
-        recorder: Some(recorder),
+    let handles = account.value::<Mutex<RunnerHandle>>();
+    let (startup, started) = BattleStartup::register(
+        handles,
+        &account.controls,
+        BattleSource::Mcp,
+        run.clone(),
         automation,
-        _registration: account.controls.register(kind, id, &run.control),
-    };
+        Some(recorder),
+    );
+    assert_eq!(started.run_id, id.to_string());
     let coordinator = account.value::<DeviceOperationCoordinator>();
     let set = |paused| account.set_run_paused(kind, &id.to_string(), paused);
     let mut finishing = None;
@@ -366,6 +371,11 @@ fn rejected_battle_thread_keeps_its_identity_and_lease_through_failure_and_stati
     assert!(idle.revision > finishing.revision);
     assert_eq!(set(true), Err(ErrorCode::NoActiveRun));
     assert!(coordinator.is_drained());
+    let saved = serde_json::to_value(handles.lock().unwrap().battle_status()).unwrap();
+    assert_eq!(saved["runId"], id.to_string());
+    assert_eq!(saved["errorMessage"], error);
+    assert_eq!(saved["message"], error);
+    assert!(saved["endedAtMs"].is_number());
     assert_eq!(
         *run.state.lock().unwrap(),
         RunnerState::Error { message: error }

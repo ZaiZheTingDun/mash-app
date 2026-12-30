@@ -104,11 +104,9 @@ impl BattleRunHandle {
     }
 
     pub(super) fn record_recovery(&self, item: ApRecoveryItem) {
-        self.progress
-            .lock()
-            .unwrap()
-            .ap_recovery_usage
-            .increment(item);
+        let mut progress = self.progress.lock().unwrap();
+        progress.ap_recovery_usage.increment(item);
+        self.progress_changed(None);
     }
 }
 
@@ -239,7 +237,9 @@ mod tests {
         let path = db.path().join("battle.sqlite3");
         let recorder = BattleRunRecorder::start_at(path.clone(), Some(2), id, || {}).unwrap();
         recorder.mark_running();
-        let run = BattleRunHandle::for_test(id, RunnerState::Running, Some(2));
+        let run = Arc::new(BattleRunHandle::for_test(id, RunnerState::Running, Some(2)));
+        let mut profile = RunnerHandle::new_idle();
+        profile.replace_current(run.clone(), BattleSource::Battle);
         run.request_stop();
         let error = engine::check_stop_after_detection(
             &run,
@@ -253,6 +253,12 @@ mod tests {
         .unwrap_err();
         assert!(error.is_cancelled());
         assert!(run.finish_cancelled());
+        let stopped = serde_json::to_value(profile.battle_status()).unwrap();
+        assert_eq!(stopped["runId"], id.to_string());
+        assert_eq!(stopped["status"], "idle");
+        assert_eq!(stopped["completedRuns"], 1);
+        assert!(stopped["lastCompletedAtMs"].is_number());
+        assert!(stopped["endedAtMs"].is_number());
         let state = run.state.lock().unwrap().clone();
         recorder.finish(&state);
         let saved = rusqlite::Connection::open(path)

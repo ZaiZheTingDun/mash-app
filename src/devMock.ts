@@ -1,4 +1,5 @@
 import { createPinPreview } from "./pinnedSupportDevMock";
+import { createBattleRunPreview } from "./battleRunDevMock";
 import { generalConnection, nativeConnection } from "./test/deviceConnection";
 import { DEFAULT_RECOGNITION_SETTINGS, type ThresholdKey } from "./features/settings/recognitionSettingsModel";
 import { commandEditorDevBridge } from "./commandEditorDevMock";
@@ -123,6 +124,7 @@ function deviceResolutionStatus(): DeviceResolutionStatus {
 let server: Server = "JP";
 const pinPreview = createPinPreview();
 const previewTasks = new Set<string>();
+const battlePreview = createBattleRunPreview();
 let previewEnhancementMode: CraftEssenceEnhancementMode = "qpEfficient";
 const profiles: Profile[] = [{ id: "preview-profile", name: "默认配置", server }];
 let mysticCodeGender: "female" | "male" = "female";
@@ -1049,19 +1051,26 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
     case "start_automation":
     case "start_rank_up_quest_automation":
     case "start_interlude_automation": {
-      previewTasks.add("automation");
-      const id = args.projectId as string;
-      if (id && projects.some((project) => project.id === id)) {
-        recentBattleProjectIds = [id, ...recentBattleProjectIds.filter((entry) => entry !== id)];
+      const project = projects.find(item => item.id === args.projectId);
+      const runId = battlePreview.start(cmd, args, project);
+      if (project) {
+        recentBattleProjectIds = [project.id, ...recentBattleProjectIds.filter(entry => entry !== project.id)];
       }
-      return null as T;
+      return runId as T;
     }
+    case "get_automation_status":
+      return battlePreview.read() as T;
+    case "set_automation_paused":
+      battlePreview.pause(Boolean(args.paused));
+      return null as T;
+    case "stop_automation":
+      battlePreview.stop();
+      return null as T;
     case "get_craft_essence_enhancement_automation_status":
       return {
         status: previewTasks.has("craft_essence_enhancement_automation") ? "running" : "idle",
         mode: previewEnhancementMode,
       } as T;
-    case "get_automation_status":
     case "get_enhancement_automation_status":
     case "get_friend_point_summon_automation_status":
     case "get_lottery_draw_status":
@@ -1075,7 +1084,6 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
     case "start_lottery_draw":
       previewTasks.add(cmd.slice("start_".length));
       return null as T;
-    case "stop_automation":
     case "stop_enhancement_automation":
     case "stop_craft_essence_enhancement_automation":
     case "stop_friend_point_summon_automation":
@@ -1083,7 +1091,6 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       previewTasks.delete(cmd.slice("stop_".length));
       return null as T;
     case "stop_automation_after_current":
-    case "set_automation_paused":
     case "debug_shutdown":
     case "debug_reload_sidecar":
       return null as T;

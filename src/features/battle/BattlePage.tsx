@@ -33,7 +33,7 @@ import {
   grandClassDefinition,
   validateGrandServants as grandServantsAreValid,
 } from "../advanced/grandClassModel";
-import { isBattleRunActive, type BattleRunStatus } from "../../types/battleRunStatus";
+import { usePageTask } from "../status/useWindowTasks";
 import { ApRecoveryPanel } from "./ApRecoveryPanel";
 import type { RunSettingsSaveError } from "./usePendingRunSettings";
 
@@ -71,10 +71,7 @@ interface BattlePageProps {
   runSettingsSaveError: RunSettingsSaveError | null;
   onBack: () => void;
   onOpenHome?: () => void;
-  onAutomationStart?: (maxRuns: number | null) => void;
-  onAutomationStartFailed?: () => void;
   onLogEntry?: (message: string) => void;
-  battleRunStatus?: BattleRunStatus | null;
 }
 
 export function BattlePage({
@@ -100,16 +97,13 @@ export function BattlePage({
   runSettingsSaveError,
   onBack,
   onOpenHome,
-  onAutomationStart,
-  onAutomationStartFailed,
   onLogEntry,
-  battleRunStatus = null,
 }: BattlePageProps) {
-  const running = isBattleRunActive(battleRunStatus);
+  const { snapshot, busy: running, start, pending, startFailure, readError, retry, refresh, isCurrentRun } = usePageTask("battle");
   const [pendingStart, setPendingStart] = useState<BattleStartRequest | null>(null);
-  const [stopAfterCurrentRun, setStopAfterCurrentRun] = useState<number | null>(null);
-  const activeRunStartedAt = battleRunStatus?.startedAtMs;
-  const stopAfterCurrentRequested = running && stopAfterCurrentRun === activeRunStartedAt;
+  const [stopAfterCurrentRun, setStopAfterCurrentRun] = useState<string>();
+  const activeRunId = running ? snapshot?.runId : undefined;
+  const stopAfterCurrentRequested = running && stopAfterCurrentRun === activeRunId;
   const [startError, setStartError] = useState<string | null>(null);
   const selectedProject = projects.find((project) => project.id === activeProjectId) ?? null;
   const repeatMode = selectedProject?.repeatMode ?? "single";
@@ -133,11 +127,8 @@ export function BattlePage({
   };
 
   const startAutomation = (request: BattleStartRequest) => {
-    const { repeatMode, repeatCount } = request.overrides;
-    onAutomationStart?.(repeatMode === "count" ? repeatCount : null);
-    invoke("start_automation", request).catch((err) => {
-      onLogEntry?.(`启动失败: ${String(err)}`);
-      onAutomationStartFailed?.();
+    void start("battle", () => invoke<string>("start_automation", request), {
+      fromConfirmation: pendingStart != null,
     });
   };
 
@@ -156,29 +147,33 @@ export function BattlePage({
   const handleStop = useCallback(() => {
     invoke("stop_automation")
       .then(() => {
-        onLogEntry?.("已请求停止自动化");
+        if (isCurrentRun()) onLogEntry?.("已请求停止自动化");
       })
-      .catch(console.error);
-  }, [onLogEntry]);
+      .catch(console.error)
+      .finally(refresh);
+  }, [isCurrentRun, onLogEntry, refresh]);
 
-  const paused = battleRunStatus?.phase === "paused";
+  const paused = snapshot?.status === "paused";
   const handlePauseToggle = useCallback(() => {
     invoke("set_automation_paused", { paused: !paused })
       .then(() => {
-        if (!paused) onLogEntry?.("已请求暂停，当前操作完成后生效");
+        if (!paused && isCurrentRun()) onLogEntry?.("已请求暂停，当前操作完成后生效");
       })
-      .catch((error) => onLogEntry?.(`${paused ? "继续" : "暂停"}失败: ${String(error)}`));
-  }, [onLogEntry, paused]);
+      .catch((error) => {
+        if (isCurrentRun()) onLogEntry?.(`${paused ? "继续" : "暂停"}失败: ${String(error)}`);
+      });
+  }, [isCurrentRun, onLogEntry, paused]);
 
   const handleStopAfterCurrent = useCallback(() => {
-    if (activeRunStartedAt == null) return;
+    if (activeRunId == null) return;
     invoke("stop_automation_after_current")
       .then(() => {
-        setStopAfterCurrentRun(activeRunStartedAt);
+        if (!isCurrentRun()) return;
+        setStopAfterCurrentRun(activeRunId);
         onLogEntry?.("已设置：运行完当前轮次后停止");
       })
       .catch(console.error);
-  }, [activeRunStartedAt, onLogEntry]);
+  }, [activeRunId, isCurrentRun, onLogEntry]);
 
   const handleRepeatModeChange = (nextMode: BattleRepeatMode) => {
     updateSelectedProject({
@@ -203,10 +198,9 @@ export function BattlePage({
   };
 
   const displayedRepeatCount = repeatCount ?? 1;
-  const runProgressText =
-    running && repeatMode === "count"
-      ? `${battleRunStatus?.completedRuns ?? 0}/${battleRunStatus?.maxRuns ?? displayedRepeatCount}`
-      : null;
+  const runProgressText = running && snapshot?.maxRuns != null
+    ? `${snapshot.completedRuns}/${snapshot.maxRuns}`
+    : null;
 
   const saveErrorNotice = runSettingsSaveError && (
     <Flex align="center" gap="2" minWidth="0" mr="auto">
@@ -334,6 +328,13 @@ export function BattlePage({
 
       <Flex justify="end" align="center" className="battle-footer" gap="3">
         {!pendingStart && saveErrorNotice}
+        {startFailure?.source === "battle" && <FooterNote role="alert">{startFailure.message}</FooterNote>}
+        {readError && (
+          <Flex align="center" gap="2">
+            <FooterNote role="alert">{readError}</FooterNote>
+            <Button size="1" variant="soft" onClick={retry}>重新读取</Button>
+          </Flex>
+        )}
         <Flex align="center" justify="end" className="battle-task-actions">
           {running && (
             <>
@@ -343,7 +344,7 @@ export function BattlePage({
               <span className="battle-task-action-divider" aria-hidden="true" />
             </>
           )}
-          <TaskActionButton running={running} disabled={!running && !selectedProject} onClick={running ? handleStop : handleStart} />
+          <TaskActionButton running={running} disabled={!running && (!selectedProject || pending === "battle")} onClick={running ? handleStop : handleStart} />
         </Flex>
       </Flex>
 

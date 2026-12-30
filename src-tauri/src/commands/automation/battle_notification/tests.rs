@@ -1,7 +1,7 @@
 use super::*;
 use crate::automation_control::run::AutomationRun;
 use crate::device_operation::{AutomationKind, DeviceOperation, DeviceOperationCoordinator};
-use crate::runner::{RunnerHandle, RunnerLifecycleEvent};
+use crate::runner::{BattleSource, RunnerHandle, RunnerLifecycleEvent};
 use std::cell::RefCell;
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
@@ -319,7 +319,7 @@ fn delivery_failure_preserves_history_and_the_next_run_can_notify() {
             Some(1),
             owner.control(),
         ));
-        handle.replace_current(run.clone(), false);
+        handle.replace_current(run.clone(), BattleSource::Battle);
         let recorder = BattleRunRecorder::start_at(path.clone(), Some(1), id, || {}).unwrap();
         let finish = BattleFinish {
             run: run.clone(),

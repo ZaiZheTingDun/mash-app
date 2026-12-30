@@ -11,7 +11,10 @@ import { BattlePage } from "../BattlePage";
 import type { Project, RunSettingsPatch } from "../../../types/project";
 import { usePendingRunSettings } from "../usePendingRunSettings";
 import type { GrandClassDefinition } from "../../../types/project";
-import { EMPTY_AP_RECOVERY_USAGE, type BattleRunStatus } from "../../../types/battleRunStatus";
+import { listen, type Event } from "@tauri-apps/api/event";
+import { useWindowTasks, WindowTasks } from "../../status/useWindowTasks";
+import { battleSnapshot } from "../../../test/battleRun";
+import type { BattleRunSnapshot } from "../../../types/battleRunStatus";
 
 const GRAND_CLASS_DEFINITIONS: GrandClassDefinition[] = [
   {
@@ -99,7 +102,7 @@ function holdSaves() {
 function renderBattlePage(
   initialProject: Project,
   servants: Servant[] = [SABER, BERSERKER, CASTER],
-  battleRunStatus: BattleRunStatus | null = null,
+  initialRun: BattleRunSnapshot | null = null,
   appearance: "light" | "dark" = "light",
   otherTeams: Project[] = [],
 ) {
@@ -120,16 +123,41 @@ function renderBattlePage(
     onLogEntry: vi.fn(),
   };
 
-  let finishRun: (phase?: "paused" | "stopped" | "finished" | "error") => void;
+  let run = initialRun;
+  let revision = initialRun?.battleRevision ?? 0;
+  let publish: (event: Event<BattleRunSnapshot>) => void;
+  vi.mocked(listen).mockImplementation(async (name, callback) => {
+    if (name === "automation-status") publish = callback as typeof publish;
+    return () => {};
+  });
+  const commands = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "get_automation_status") return run ?? { runId: null, status: "idle", battleRevision: 0 };
+    const result = await commands(command, args);
+    if (command !== "start_automation") return result;
+    const { overrides } = args as { overrides: RunSettingsPatch };
+    run = battleSnapshot({
+      runId: typeof result === "string" ? result : `test-${revision}`,
+      battleRevision: ++revision,
+      maxRuns: overrides.repeatMode === "count" ? overrides.repeatCount : null,
+    });
+    publish({ event: "automation-status", id: 1, payload: run });
+    return run.runId;
+  });
+  const finishRun = (phase: "paused" | "stopped" | "finished" | "error" = "stopped") => {
+    if (!run) throw new Error("Missing registered battle");
+    run = {
+      ...run, battleRevision: ++revision, status: phase === "stopped" ? "idle" : phase,
+      endedAtMs: phase === "paused" ? null : Date.now(),
+    };
+    publish({ event: "automation-status", id: 1, payload: run });
+  };
   let refreshProjects: (projects: Project[]) => void;
   function Harness() {
-    const [runStatus, setRunStatus] = useState(battleRunStatus);
+    const tasks = useWindowTasks(undefined, { onStart: callbacks.onAutomationStart });
     const [projects, setProjects] = useState<Project[]>([initialProject, ...otherTeams]);
     useEffect(() => {
       refreshProjects = setProjects;
-      finishRun = (phase = "stopped") => {
-        setRunStatus((status) => status && { ...status, phase, endedAtMs: phase === "paused" ? null : Date.now() });
-      };
     }, []);
     const [activeProjectId, setActiveProjectId] = useState<string | null>(initialProject.id);
     const handleUpdateProject = async (projectId: string, patch: RunSettingsPatch) => {
@@ -142,53 +170,42 @@ function renderBattlePage(
       usePendingRunSettings(projects, handleUpdateProject, activeProjectId);
 
     return (
-      <BattlePage
-        projects={runProjects}
-        projectCatalog={{
-          schemaVersion: 1,
-          groups: [],
-          ungroupedProjectIds: projects.map((project) => project.id),
-        }}
-        grandClassDefinitions={GRAND_CLASS_DEFINITIONS}
-        servants={servants}
-        activeProjectId={activeProjectId}
-        onProjectSelect={setActiveProjectId}
-        onCreateProject={callbacks.onCreateProject}
-        onRenameProject={callbacks.onRenameProject}
-        onDuplicateProject={callbacks.onDuplicateProject}
-        onDeleteProject={callbacks.onDeleteProject}
-        onCreateProjectGroup={callbacks.onCreateProjectGroup}
-        onRenameProjectGroup={callbacks.onRenameProjectGroup}
-        onDeleteProjectGroup={callbacks.onDeleteProjectGroup}
-        onMoveProjectToGroup={callbacks.onMoveProjectToGroup}
-        onReorderProjectGroups={callbacks.onReorderProjectGroups}
-        onReorderProjectsInGroup={callbacks.onReorderProjectsInGroup}
-        onOpenProjectSettings={callbacks.onOpenProjectSettings}
-        onUpdateProject={updateRunSettings}
-        runSettingsSaveError={runSettingsSaveError}
-        onBack={callbacks.onBack}
-        onAutomationStart={(maxRuns) => {
-          callbacks.onAutomationStart(maxRuns);
-          setRunStatus({
-            phase: "starting",
-            startedAtMs: Date.now(),
-            endedAtMs: null,
-            lastCompletedAtMs: null,
-            completedRuns: 0,
-            maxRuns,
-            apRecoveryUsage: EMPTY_AP_RECOVERY_USAGE,
-          });
-        }}
-        onLogEntry={callbacks.onLogEntry}
-        battleRunStatus={runStatus}
-      />
+      <WindowTasks.Provider value={tasks}>
+        <BattlePage
+          projects={runProjects}
+          projectCatalog={{
+            schemaVersion: 1,
+            groups: [],
+            ungroupedProjectIds: projects.map((project) => project.id),
+          }}
+          grandClassDefinitions={GRAND_CLASS_DEFINITIONS}
+          servants={servants}
+          activeProjectId={activeProjectId}
+          onProjectSelect={setActiveProjectId}
+          onCreateProject={callbacks.onCreateProject}
+          onRenameProject={callbacks.onRenameProject}
+          onDuplicateProject={callbacks.onDuplicateProject}
+          onDeleteProject={callbacks.onDeleteProject}
+          onCreateProjectGroup={callbacks.onCreateProjectGroup}
+          onRenameProjectGroup={callbacks.onRenameProjectGroup}
+          onDeleteProjectGroup={callbacks.onDeleteProjectGroup}
+          onMoveProjectToGroup={callbacks.onMoveProjectToGroup}
+          onReorderProjectGroups={callbacks.onReorderProjectGroups}
+          onReorderProjectsInGroup={callbacks.onReorderProjectsInGroup}
+          onOpenProjectSettings={callbacks.onOpenProjectSettings}
+          onUpdateProject={updateRunSettings}
+          runSettingsSaveError={runSettingsSaveError}
+          onBack={callbacks.onBack}
+          onLogEntry={callbacks.onLogEntry}
+        />
+      </WindowTasks.Provider>
     );
   }
 
   renderWithTheme(appearance === "dark" ? <Theme appearance="dark"><Harness /></Theme> : <Harness />);
   return {
     ...callbacks,
-    finishRun: (phase?: "paused" | "stopped" | "finished" | "error") => finishRun(phase),
+    finishRun,
     refreshProjects: (projects: Project[]) => refreshProjects(projects),
   };
 }
@@ -339,7 +356,10 @@ describe("BattlePage", () => {
         expect(screen.queryByText("最近使用")).toBeNull();
         await user.keyboard("{Escape}");
         await user.click(screen.getByRole("button", { name: "开始任务" }));
-        await act(async () => page.finishRun("finished"));
+        await act(async () => {
+          await invokeDevMock("stop_automation");
+          page.finishRun("finished");
+        });
         await open();
         const recent = await screen.findByRole("group", { name: "最近使用" });
         await user.click(within(recent).getByText(project.name));
@@ -567,7 +587,7 @@ describe("BattlePage", () => {
     });
   });
 
-  it("shows run progress in the count control and footer while running", () => {
+  it("shows run progress in the count control and footer while running", async () => {
     mockProjectCommands();
     renderBattlePage(
       {
@@ -577,19 +597,19 @@ describe("BattlePage", () => {
         repeatCount: 10,
       },
       [SABER, BERSERKER, CASTER],
-      {
-        phase: "running",
+      battleSnapshot({
+        status: "running",
         startedAtMs: 0,
         endedAtMs: null,
         lastCompletedAtMs: 1_000,
         completedRuns: 1,
         maxRuns: 10,
         apRecoveryUsage: { gold: 0, silver: 0, bronze: 0, copper: 0, rainbow: 0 },
-      },
+      }),
     );
 
+    expect(await screen.findByText("1/10")).toBeInTheDocument();
     expect(screen.queryByRole("spinbutton", { name: "重复次数" })).not.toBeInTheDocument();
-    expect(screen.getByText("1/10")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /圣晶石/ })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "开始任务" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "停止任务" })).toBeEnabled();
@@ -681,7 +701,7 @@ describe("BattlePage", () => {
     await user.click(screen.getByRole("button", { name: "开始任务" }));
     act(() => page.refreshProjects([{ ...project, repeatCount: 10, apRecoveryLimits: { rainbow: null } }]));
     await user.click(screen.getByRole("button", { name: "确认开始" }));
-    expect(page.onAutomationStart).toHaveBeenCalledWith(3);
+    expect(await screen.findByText("0/3")).toBeInTheDocument();
     expect(invoke).toHaveBeenCalledWith("start_automation", {
       projectId: project.id,
       overrides: {
