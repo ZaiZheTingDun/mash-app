@@ -1,0 +1,17 @@
+[
+  {"collectionNo":1,"id":800100,"type":"heroine","nameCN":"玛修·基列莱特","nameTW":"瑪修．基利艾拉特","nameJP":"マシュ・キリエライト"},
+  {"collectionNo":2,"type":"normal","nameCN":"阿尔托莉雅·潘德拉贡","nameJP":"アルトリア・ペンドラゴン"},
+  {"collectionNo":16,"type":"normal","nameCN":"阿拉什","nameJP":"アーラシュ"},
+  {"collectionNo":27,"type":"normal","nameCN":"牛若丸","nameJP":"牛若丸"},
+  {"collectionNo":29,"type":"normal","nameCN":"玛丽·安托瓦内特","nameJP":"マリー・アントワネット"},
+  {"collectionNo":150,"type":"normal","nameCN":"梅林","nameJP":"マーリン","nameEN":"Merlin","nameOther":"花之魔术师"},
+  {"collectionNo":215,"type":"normal","nameCN":"斯卡哈·斯卡蒂","nameTW":"斯卡薩哈=斯卡蒂","nameJP":"スカサハ＝スカディ"},
+  {"collectionNo":244,"type":"normal","nameCN":"吉娜可·加里吉利","overWriteServantNames":[{"nameCN":"伟大的石像神","nameJP":"大いなる石像神","ids":[1]}]},
+  {"collectionNo":284,"type":"normal","nameCN":"阿尔托莉雅·卡斯特","nameTW":"阿爾托莉亞．Caster","nameJP":"アルトリア・キャスター"},
+  {"collectionNo":314,"type":"normal","nameCN":"光之高扬斯卡娅","nameJP":"光のコヤンスカヤ"},
+  {"collectionNo":316,"type":"normal","nameCN":"奥伯龙","nameTW":"奧伯隆","nameJP":"オベロン"},
+  {"collectionNo":334,"type":"normal","nameCN":"暗之高扬斯卡娅","nameJP":"闇のコヤンスカヤ"},
+  {"collectionNo":386,"type":"normal","nameCN":"阿尔托莉雅·卡斯特","nameJP":"アルトリア・キャスター"},
+  {"collectionNo":397,"type":"normal","nameCN":"武田晴信","nameJP":"武田晴信","overWriteServantNames":[{"nameCN":"武田信玄","nameJP":"武田信玄","ids":[3,4]}]},
+  {"collectionNo":999,"type":"enemy","nameCN":"不可选择"}
+]

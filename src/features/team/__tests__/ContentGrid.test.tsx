@@ -4,6 +4,7 @@ import { Theme } from "@radix-ui/themes";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { renderWithTheme } from "../../../test/renderWithTheme";
+import { mockServantSearch } from "../../../test/mockServantSearch";
 import { invokeDevMock } from "../../../devMock";
 import { editPreviewProject } from "../../../projectDevMock";
 import { ProjectBar } from "../../projects/ProjectBar";
@@ -833,8 +834,36 @@ describe("ContentGrid", () => {
     expect(onUpdateActiveProject).not.toHaveBeenCalled();
   });
 
+  it("hides every owned variant on another owned slot but can borrow the same servant", async () => {
+    const user = userEvent.setup();
+    const slots = buildSlots();
+    slots[0].servant = MASH;
+    const change = vi.fn();
+    mockServantSearch(() => [MASH_VARIANT.variantKey, MASH.variantKey]);
+    renderWithTheme(
+      <ContentGrid
+        servants={[...SERVANTS, MASH_VARIANT]} craftEssences={CES} slots={slots}
+        onFormationChange={change} activeProject={PROJECT} onUpdateActiveProject={vi.fn()}
+      />
+    );
+    await user.click(screen.getAllByText("选择从者")[0]);
+    await user.type(screen.getByRole("textbox", { name: "搜索从者" }), "学妹");
+    expect(await screen.findByText("未找到匹配的从者")).toBeVisible();
+    await user.keyboard("{Enter}{Escape}");
+    expect(change).not.toHaveBeenCalled();
+
+    await user.click(screen.getByText("助战"));
+    await user.type(screen.getByRole("textbox", { name: "搜索从者" }), "学妹");
+    expect(await screen.findByText("2 位")).toBeVisible();
+    await user.keyboard("{Enter}");
+    expect(change).toHaveBeenCalledExactlyOnceWith({
+      type: "setServant", slotId: slots[2].id, servantId: MASH.id, servantVariantKey: MASH_VARIANT.variantKey,
+    });
+  });
+
   it("defaults servant selection filter to Saber in default grand battle projects", async () => {
     const user = userEvent.setup();
+    mockServantSearch(() => [ALTRIA_CASTER.variantKey, ALTRIA_SABER.variantKey]);
     renderWithTheme(
       <ContentGrid
         servants={GRAND_SERVANTS}
@@ -857,7 +886,12 @@ describe("ContentGrid", () => {
     expect(within(dialog).queryByText("赫拉克勒斯")).not.toBeInTheDocument();
     expect(within(dialog).queryByText("阿尔托莉雅·卡斯特")).not.toBeInTheDocument();
 
+    const search = within(dialog).getByRole("textbox", { name: "搜索从者" });
+    await user.type(search, "aetly");
+    expect(within(dialog).getByRole("option")).toHaveTextContent("阿尔托莉雅");
     await user.click(within(dialog).getByRole("button", { name: "全部职阶" }));
+    expect(within(dialog).getByRole("option", { selected: true })).toHaveTextContent("阿尔托莉雅·卡斯特");
+    await user.clear(search);
 
     expect(within(dialog).getByText("阿尔托莉雅")).toBeInTheDocument();
     expect(within(dialog).getByText("赫拉克勒斯")).toBeInTheDocument();

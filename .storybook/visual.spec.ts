@@ -400,6 +400,82 @@ async function dragOver(page: Page, source: Locator, target: Locator) {
 }
 
 for (const view of [desktop, narrow]) {
+  test(`formation swap searches and selects from its own catalog ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--swaps", view);
+    await page.getByText("选择从者", { exact: true }).first().click();
+    const dialog = page.getByRole("dialog", { name: "选择从者" });
+    const search = dialog.getByRole("textbox", { name: "搜索从者" });
+    const selected = dialog.getByRole("option", { selected: true });
+    await search.fill("梅林");
+    await expect(selected).toContainText("梅林");
+    await search.fill("大雄");
+    await expect(selected).toContainText("阿拉什");
+    await search.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(page.locator(".formation-servant-name").filter({ hasText: "阿拉什" })).toBeVisible();
+  });
+
+  for (const layout of ["list", "grid"]) {
+    test(`servant wheel selects the visible ${layout} result with Enter ${view.width}`, async ({ page }) => {
+      await renderStory(page, "formation-cards--swaps", view);
+      await page.getByText("选择从者", { exact: true }).first().click();
+      const dialog = page.getByRole("dialog", { name: "选择从者" });
+      const search = dialog.getByRole("textbox", { name: "搜索从者" });
+      if (layout === "grid") {
+        await dialog.getByRole("button", { name: "切换为网格布局" }).click();
+        await dialog.getByRole("button", { name: "调整头像大小（当前：中）" }).click();
+        await search.focus();
+      } else {
+        await search.fill("之");
+      }
+
+      const original = dialog.getByRole("option", { name: /奥伯龙/ });
+      await original.hover();
+      await expect(original).toHaveAttribute("aria-selected", "true");
+      await page.mouse.wheel(0, 1000);
+      await expect(original).not.toBeInViewport();
+      const hovered = dialog.locator('[role="option"]:hover');
+      await expect(hovered).toHaveAttribute("aria-selected", "true");
+      const name = layout === "grid"
+        ? await hovered.getAttribute("aria-label")
+        : await hovered.locator(".servant-option-name").innerText();
+      await expect(search).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(dialog).toBeHidden();
+      await expect(page.locator(".formation-servant-name").last()).toHaveText(name!);
+    });
+  }
+
+  test(`servant wheel over a grid gap drops a fully clipped selection ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--swaps", view);
+    await page.getByText("选择从者", { exact: true }).first().click();
+    const dialog = page.getByRole("dialog");
+    const search = dialog.getByRole("textbox");
+    await dialog.getByRole("button", { name: "切换为网格布局" }).click();
+    await dialog.getByRole("button", { name: "调整头像大小（当前：中）" }).click();
+    await search.focus();
+
+    const original = dialog.getByRole("option", { name: "奥伯龙" });
+    await original.hover();
+    const box = (await original.boundingBox())!;
+    await page.mouse.move(box.x + box.width + 2, box.y + box.height / 2);
+    const scroll = dialog.locator(".servant-list-scroll");
+    // The first row ends after 10px of padding and an 88px button.
+    await page.mouse.wheel(0, 97);
+    await expect(scroll).toHaveJSProperty("scrollTop", 97);
+    await expect(original).toHaveAttribute("aria-selected", "true");
+    await page.mouse.wheel(0, 1);
+    await expect(scroll).toHaveJSProperty("scrollTop", 98);
+    await expect(dialog.locator('[role="option"]:hover')).toHaveCount(0);
+    const selected = dialog.getByRole("option", { selected: true });
+    await expect(selected).toBeInViewport({ ratio: 1 });
+    const name = await selected.getAttribute("aria-label");
+    await expect(search).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(page.locator(".formation-servant-name").last()).toHaveText(name!);
+  });
+
   test(`formation swap nonadjacent servants ${view.width}`, async ({ page }) => {
     await renderStory(page, "formation-cards--swaps", view);
     const portraits = page.locator(".formation-portrait-select");
@@ -702,6 +778,78 @@ test("Escape returns focus one level at a time through the support drawer", asyn
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name, exact: true })).toBeFocused();
   }
+});
+
+for (const view of [desktop, narrow]) {
+  test(`servant search keeps the matched variant in both layouts ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--servant-search", view);
+    const dialog = page.getByRole("dialog");
+    const search = dialog.getByRole("textbox", { name: "搜索从者" });
+    const selected = dialog.getByRole("option", { selected: true });
+    for (const [query, name] of [
+      ["284", "环抱着你的希望之星"],
+      ["大雄", "阿拉什"],
+      ["ml", "梅林"],
+      ["oberon", "奥伯龙"],
+    ]) {
+      await search.fill(query);
+      await expect(selected).toContainText(name);
+      await expect(dialog.getByRole("option")).toHaveCount(1);
+    }
+    await dialog.getByRole("button", { name: "切换为网格布局" }).click();
+    await expect(selected).toHaveAccessibleName("奥伯龙");
+    await expect(search).toHaveValue("oberon");
+    await search.press("Enter");
+    await expect(dialog).toBeHidden();
+  });
+}
+
+test("servant wheel over a grid gap keeps a visible selection", async ({ page }) => {
+  await renderStory(page, "formation-cards--servant-grid", desktop);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "调整头像大小（当前：中）" }).click();
+  await dialog.getByRole("textbox").focus();
+  const original = dialog.getByRole("option").nth(1);
+  await original.hover();
+  // Large portraits have 88px buttons on 96px rows. Stop in consecutive gaps.
+  await page.mouse.wheel(0, 46);
+  const hovered = dialog.locator('[role="option"]:hover');
+  await expect(hovered).toHaveCount(0);
+  await expect(original).toHaveAttribute("aria-selected", "true");
+  await page.mouse.wheel(0, 96);
+  await expect(original).not.toBeInViewport();
+  await expect(hovered).toHaveCount(0);
+  await expect(dialog.getByRole("option", { selected: true })).toBeInViewport();
+});
+
+test("servant wheel at a boundary leaves keyboard navigation and a new search in control", async ({ page }) => {
+  await renderStory(page, "formation-cards--servant-picker", desktop);
+  const dialog = page.getByRole("dialog");
+  const search = dialog.getByRole("textbox");
+  const selected = dialog.getByRole("option", { selected: true });
+  await search.focus();
+  await dialog.getByRole("option").nth(1).hover();
+  await expect(selected).toHaveAttribute("aria-posinset", "2");
+  await page.mouse.wheel(0, -100);
+  for (let i = 0; i < 8; i++) await page.keyboard.press("ArrowDown");
+  await expect(selected).toHaveAttribute("aria-posinset", "10");
+  await expect(selected).toBeInViewport();
+
+  await page.mouse.wheel(0, 3000);
+  await expect(dialog.getByRole("option").last()).toBeInViewport();
+  await page.mouse.wheel(0, 100);
+  await search.fill("阿尔托");
+  await expect(selected).toHaveAttribute("aria-posinset", "1");
+  await expect(selected).toContainText("阿尔托莉雅·潘德拉贡");
+  await expect(search).toBeFocused();
+
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByText("选择从者", { exact: true }).first().click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("");
+  await expect(selected).toHaveAttribute("aria-posinset", "1");
 });
 
 test("keyboard focus follows servant results across virtualized rows", async ({ page }) => {

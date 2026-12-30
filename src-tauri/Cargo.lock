@@ -2560,6 +2560,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
+ "pinyin",
  "png 0.17.16",
  "quick-xml 0.38.4",
  "reqwest",
@@ -2570,6 +2571,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "strsim",
  "subtle",
  "tauri",
  "tauri-build",
@@ -2586,6 +2588,7 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "uuid",
+ "wana_kana",
  "x509-parser",
  "zip",
 ]
@@ -3365,6 +3368,12 @@ name = "pin-project-lite"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+
+[[package]]
+name = "pinyin"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e225f595052d9c46045755be4b8d7950b6d9f3c33e0c0b74ba58f11bbfa8c64b"
 
 [[package]]
 name = "piper"
@@ -5830,6 +5839,16 @@ checksum = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "wana_kana"
+version = "5.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "665e3efdfda4b46b7901023b2f2c4b778792822db5083221698e0678a2d6531b"
+dependencies = [
+ "fnv",
+ "lazy_static",
 ]
 
 [[package]]

@@ -17,6 +17,10 @@ offline Rust tests and Python bond-level OCR tests.
 - `events.json`: schedules for the five events referenced by those entries.
 - `event_items.json`: an empty catalog. Item-name and icon scenarios create their
   own small catalogs in the individual tests.
+- `servant-search/{legacy,with-ruby}.json` contain just the fields needed by
+  the search index. The former omits Japanese readings. The latter covers a
+  kana reading, whitespace and invalid values. Neither needs individual detail
+  files. These focused inputs also exercise optional legacy English and other names.
 
 Add a focused example when a test needs a new case. Do not refresh these files by
 copying the full production catalogs or assert production catalog sizes. Rust reads

@@ -1,6 +1,8 @@
 import { usePickerScroll, usePickerViewport } from "./usePickerViewport";
+import { useServantSearch } from "./useServantSearch";
 import { Dialog, PickerHeader } from "../../components/common/MashDialog";
-import { useState, useMemo, useRef, useCallback, useEffect } from "react";
+import { useState, useMemo, useRef, useCallback, useContext, useEffect, useLayoutEffect } from "react";
+import { CatalogRevision } from "../catalogRevision";
 import {
   Flex,
   Button,
@@ -47,12 +49,28 @@ function displayCnName(servant: Servant): string {
   return servant.name_cn_server?.trim() || servant.name_cn;
 }
 
-function aliasMatchesSearch(servant: Servant, q: string): boolean {
-  return (servant.overWriteServantNames ?? []).some((alias) => {
-    const jp = alias.nameJp ?? "";
-    const cn = alias.nameCn ?? "";
-    return jp.toLowerCase().includes(q) || cn.toLowerCase().includes(q);
-  });
+function wheelOption(list: HTMLElement, x: number, y: number) {
+  const target = document.elementFromPoint(x, y);
+  if (!target || !list.contains(target)) return;
+  const hovered = target.closest('[role="option"]');
+  if (hovered) return hovered;
+
+  // In grid gaps keep a visible selection, or choose the closest visible face.
+  const visibleTop = list.getBoundingClientRect().top + list.clientTop;
+  const visibleBottom = visibleTop + list.clientHeight;
+  let nearest: Element | undefined;
+  let distance = Infinity;
+  for (const option of list.querySelectorAll('[role="option"]')) {
+    const box = option.getBoundingClientRect();
+    if (box.bottom <= visibleTop || box.top >= visibleBottom) continue;
+    if (option.getAttribute("aria-selected") === "true") return;
+    const d = Math.hypot(box.x + box.width / 2 - x, box.y + box.height / 2 - y);
+    if (d < distance) {
+      nearest = option;
+      distance = d;
+    }
+  }
+  return nearest;
 }
 
 export function ServantSelectDialog({
@@ -66,6 +84,7 @@ export function ServantSelectDialog({
   onPortraitSaved,
 }: ServantSelectDialogProps) {
   const [search, setSearch] = useState("");
+  const revision = useContext(CatalogRevision);
   const [pickerSettings, setPickerSettings] = useState<ServantPickerSettings | null>(null);
   const [savingPickerSettings, setSavingPickerSettings] = useState(false);
   const [pickerSettingsError, setPickerSettingsError] = useState<string | null>(null);
@@ -80,7 +99,9 @@ export function ServantSelectDialog({
   const [portraitTarget, setPortraitTarget] = useState<Servant | null>(null);
   const [localPortraitRefreshKey, setLocalPortraitRefreshKey] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
+  const composing = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const wheelPointer = useRef<{ x: number; y: number } | null>(null);
   const lastFaceRefreshToken = useRef<string | null>(null);
 
   const classOptions = useMemo(
@@ -95,39 +116,16 @@ export function ServantSelectDialog({
   // Hide already-picked servants entirely. Filtering (vs disabling) keeps
   // keyboard navigation simple — every visible item is selectable, so we
   // never have to skip-over disabled rows on ArrowUp/Down.
-  const filtered = useMemo(() => {
+  const candidates = useMemo(() => {
     const blocked = new Set(disabledIds ?? []);
-    const pool = blocked.size
-      ? servants.filter((s) => !blocked.has(s.id))
-      : servants;
-    const filteredPool = pool.filter((s) => {
-      const selectedClass = CLASS_FILTER_OPTIONS.find(
-        (option) => option.value === classFilter
-      );
-      if (
-        selectedClass &&
-        selectedClass.value &&
-        !selectedClass.servantClasses.includes(s.class)
-      ) {
-        return false;
-      }
-      if (rarityFilter !== null && s.rarity !== rarityFilter) return false;
-      return true;
-    });
-    if (!search.trim()) return filteredPool;
-    const q = search.toLowerCase().trim();
-    return filteredPool.filter(
-      (s) =>
-        displayCnName(s).toLowerCase().includes(q) ||
-        s.name_cn.toLowerCase().includes(q) ||
-        (s.name_cn_server ?? "").toLowerCase().includes(q) ||
-        s.name_en.toLowerCase().includes(q) ||
-        s.name_jp.includes(q) ||
-        (s.name_other ?? "").toLowerCase().includes(q) ||
-        (s.noblePhantasmName ?? "").toLowerCase().includes(q) ||
-        aliasMatchesSearch(s, q)
+    const selectedClass = CLASS_FILTER_OPTIONS.find(option => option.value === classFilter);
+    return servants.filter(s =>
+      !blocked.has(s.id)
+      && (!selectedClass?.value || selectedClass.servantClasses.includes(s.class))
+      && (rarityFilter === null || s.rarity === rarityFilter)
     );
-  }, [servants, search, classFilter, rarityFilter, disabledIds]);
+  }, [servants, classFilter, rarityFilter, disabledIds]);
+  const { results: filtered, loading, failed } = useServantSearch(open, search, candidates, revision);
 
   useEffect(() => {
     if (!classFilter) return;
@@ -174,9 +172,8 @@ export function ServantSelectDialog({
   );
 
   useEffect(() => {
-    const refreshToken = `${portraitRefreshKey ?? 0}:${localPortraitRefreshKey}`;
+    const refreshToken = `${revision}:${portraitRefreshKey ?? 0}:${localPortraitRefreshKey}`;
     const forceRefresh = lastFaceRefreshToken.current !== refreshToken;
-    lastFaceRefreshToken.current = refreshToken;
     const missing = forceRefresh
       ? faceEntries
       : faceEntries.filter((entry) => !(entry.variantKey in faceSrcByKey));
@@ -194,6 +191,7 @@ export function ServantSelectDialog({
       )
     ).then((results) => {
       if (cancelled) return;
+      lastFaceRefreshToken.current = refreshToken;
       setFaceSrcByKey((prev) => {
         const next = forceRefresh ? {} : { ...prev };
         for (const [variantKey, src] of results) {
@@ -208,9 +206,10 @@ export function ServantSelectDialog({
     // `faceSrcByKey` is intentionally excluded; this effect should fetch
     // only when the visible id set or a portrait refresh key changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [faceEntries, portraitRefreshKey, localPortraitRefreshKey]);
+  }, [faceEntries, portraitRefreshKey, localPortraitRefreshKey, revision]);
 
   const resetScroll = useCallback(() => {
+    wheelPointer.current = null;
     setScrollTop(0);
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
@@ -219,6 +218,7 @@ export function ServantSelectDialog({
 
   useEffect(() => {
     if (!open) return;
+    composing.current = false;
     let cancelled = false;
     setPickerSettings(null);
     setPickerSettingsError(null);
@@ -254,9 +254,13 @@ export function ServantSelectDialog({
   useEffect(() => {
     if (!open) return;
     setClassFilter(normalizeClassFilter(defaultClassFilter));
+  }, [open, defaultClassFilter]);
+
+  useEffect(() => {
+    if (!open) return;
     setActiveIndex(0);
     resetScroll();
-  }, [open, defaultClassFilter, resetScroll]);
+  }, [open, defaultClassFilter, revision, resetScroll]);
 
   const handleSelect = useCallback(
     (servant: Servant) => {
@@ -291,10 +295,24 @@ export function ServantSelectDialog({
 
   const ensureVisible = usePickerScroll(scrollRef, safeActiveIndex, viewport.height, rowHeight, columns);
 
+  // Hit-test only after a wheel scroll has mounted the new virtual rows.
+  // A stationary pointer must not override a search reset or keyboard navigation.
+  useLayoutEffect(() => {
+    const pointer = wheelPointer.current;
+    wheelPointer.current = null;
+    const list = scrollRef.current;
+    if (!pointer || !list || list.contains(document.activeElement)) return;
+    const option = wheelOption(list, pointer.x, pointer.y);
+    if (option) setActiveIndex(Number(option.getAttribute("aria-posinset")) - 1);
+  }, [scrollTop]);
+
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent, index = safeActiveIndex) => {
+      wheelPointer.current = null;
       if (!filtered.length) return;
       const fromSearch = e.currentTarget instanceof HTMLInputElement;
+      // WebKit can end composition before dispatching the confirming keydown.
+      if (fromSearch && (composing.current || e.nativeEvent.isComposing || e.keyCode === 229)) return;
       if (e.key === "Enter") {
         e.preventDefault();
         handleSelect(filtered[index]);
@@ -330,7 +348,7 @@ export function ServantSelectDialog({
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <Dialog.Content maxWidth="620px" className="servant-dialog" aria-describedby={undefined}
         onOpenAutoFocus={event => { event.preventDefault(); searchRef.current?.focus(); }}>
-        <PickerHeader title="选择从者" count={filtered.length + " 位"} />
+        <PickerHeader title="选择从者" count={loading ? undefined : filtered.length + " 位"} />
 
         <Flex align="center" gap="2" className="servant-search-row">
           <TextField.Root
@@ -339,6 +357,8 @@ export function ServantSelectDialog({
             placeholder="搜索从者名称、别名或宝具"
             size="2"
             value={search}
+            onCompositionStart={() => { composing.current = true; }}
+            onCompositionEnd={() => { composing.current = false; }}
             onChange={(e) => {
               setSearch(e.target.value);
               setActiveIndex(0);
@@ -390,6 +410,7 @@ export function ServantSelectDialog({
         </Flex>
 
         {pickerSettingsError && <Text size="1" color="red" role="alert">{pickerSettingsError}</Text>}
+        {failed && <Text size="1" color="amber" role="status">增强搜索暂不可用，已改用原文搜索。修改搜索词可重试。</Text>}
 
         <Flex gap="2" className="servant-filter-row">
           <div
@@ -460,13 +481,17 @@ export function ServantSelectDialog({
           className="servant-list-scroll"
           data-grid-size={isGrid ? pickerSettings?.gridSize : undefined}
           ref={scrollRef}
+          onWheel={e => {
+            if (e.deltaY) wheelPointer.current = { x: e.clientX, y: e.clientY };
+          }}
+          onMouseLeave={() => { wheelPointer.current = null; }}
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
         >
           <div className="picker-probe" aria-hidden ref={measure} />
           {filtered.length === 0 ? (
             <Flex align="center" justify="center" py="6">
-              <Text size="2" color="gray">
-                未找到匹配的从者
+              <Text size="2" color="gray" role="status">
+                {loading ? "正在搜索从者…" : "未找到匹配的从者"}
               </Text>
             </Flex>
           ) : (
@@ -506,8 +531,12 @@ export function ServantSelectDialog({
                       event.stopPropagation();
                       setPortraitTarget(servant);
                     }}
-                    onMouseEnter={() => {
-                      if (!scrollRef.current?.contains(document.activeElement)) setActiveIndex(index);
+                    onMouseMove={() => {
+                      // Remounting results under a stationary mouse also fires mouseenter.
+                      wheelPointer.current = null;
+                      if (index !== safeActiveIndex && !scrollRef.current?.contains(document.activeElement)) {
+                        setActiveIndex(index);
+                      }
                     }}
                   >
                     <div className="servant-option-content">

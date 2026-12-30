@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type Event } from "@tauri-apps/api/event";
 import { renderWithTheme } from "../../../test/renderWithTheme";
+import { mockServantSearch } from "../../../test/mockServantSearch";
 import { EnhancementPage } from "../EnhancementPage";
 import type { Servant } from "../../../types/servant";
 
@@ -73,6 +74,7 @@ describe("EnhancementPage", () => {
 
   it("uses the shared servant dialog for target selection", async () => {
     const user = userEvent.setup();
+    mockServantSearch(() => ["200200:1"]);
     const otherServant: Servant = {
       id: 200200,
       variantKey: "200200:1",
@@ -89,6 +91,8 @@ describe("EnhancementPage", () => {
     );
 
     await user.click(screen.getByRole("button", { name: /阿尔托莉雅·Caster/ }));
+    await user.type(screen.getByRole("textbox", { name: "搜索从者" }), "ml");
+    expect(screen.getByRole("option")).toHaveTextContent("梅林");
     await user.click(await screen.findByText("梅林"));
     await user.click(screen.getByRole("button", { name: "开始" }));
 

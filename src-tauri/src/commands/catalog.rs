@@ -9,6 +9,9 @@ use std::sync::Mutex;
 mod servants;
 pub(crate) use servants::*;
 
+mod servant_search;
+pub(crate) use servant_search::*;
+
 mod portraits;
 pub(crate) use portraits::*;
 
