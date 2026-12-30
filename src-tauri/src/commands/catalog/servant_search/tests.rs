@@ -30,22 +30,108 @@ fn nickname_source_has_reviewable_ids_and_unique_nonempty_aliases() {
             row["name"].as_str().is_some_and(|s| !s.trim().is_empty()),
             "{id}"
         );
-        let names = row["aliases"].as_array().unwrap_or_else(|| panic!("{id}"));
-        assert!(!names.is_empty(), "{id}");
         let mut seen = HashSet::new();
-        for name in names {
-            let word = name.as_str().unwrap_or_else(|| panic!("{id}"));
-            let normalized: String = word
-                .nfkc()
-                .filter(|c| !c.is_whitespace())
-                .flat_map(char::to_lowercase)
-                .collect();
-            assert!(
-                !normalized.is_empty() && seen.insert(normalized),
-                "{id} {word}"
-            );
+        for field in ["aliases", "exactAliases"] {
+            if field == "exactAliases" && row.get(field).is_none() {
+                continue;
+            }
+            let names = row[field]
+                .as_array()
+                .unwrap_or_else(|| panic!("{id} {field}"));
+            assert!(!names.is_empty(), "{id} {field}");
+            for name in names {
+                let word = name.as_str().unwrap_or_else(|| panic!("{id}"));
+                let normalized: String = word
+                    .nfkc()
+                    .filter(|c| !c.is_whitespace())
+                    .flat_map(char::to_lowercase)
+                    .collect();
+                assert!(
+                    !normalized.is_empty() && seen.insert(normalized),
+                    "{id} {word}"
+                );
+            }
         }
     }
+}
+
+#[test]
+fn regional_renames_do_not_depend_on_the_catalog_including_both_names() {
+    // Test both directions without relying on a JP or TW name to supply the other spelling.
+    let index = sample(
+        r#"[
+        {"id":229,"type":"normal","nameCN":"祖政"},
+        {"id":170,"type":"normal","nameCN":"武则天"},
+        {"id":358,"type":"normal","nameCN":"周照"},
+        {"id":365,"type":"normal","nameCN":"吾绰"},
+        {"id":447,"type":"normal","nameCN":"呼延灼"},
+        {"id":241,"type":"normal","nameCN":"莱妮丝"},
+        {"id":42,"type":"normal","nameCN":"荆轲"},
+        {"id":1,"type":"heroine","nameCN":"玛修"}
+    ]"#,
+    );
+    let forms = [229, 170, 358, 365, 447, 241, 42, 1].map(|id| form(id, &id.to_string()));
+    let find = |q| rank(&index, &Query::new(q), &forms);
+    for q in [
+        "始皇帝",
+        "祖政",
+        "嬴政",
+        "秦始皇",
+        "shihuangdi",
+        "zuzheng",
+        "shd",
+        "始皇地",
+        "裁定者２２９",
+    ] {
+        assert_eq!(find(q), ["229"], "{q}");
+    }
+    for q in ["武则天", "周照", "wuzetian"] {
+        assert_eq!(find(q), ["170", "358"], "{q}");
+    }
+    for q in ["吾绰", "呼延灼"] {
+        assert_eq!(find(q), ["365", "447"], "{q}");
+    }
+    assert_eq!(find("司马懿〔莱妮丝〕"), ["241"]);
+    assert_eq!(find("暗匿者170"), ["170"]);
+    assert_eq!(find("暗匿者 042"), ["42"]);
+    assert_eq!(find("匕见"), ["42"]);
+    assert_eq!(find("1"), ["1"]);
+    assert!(find("裁定者22").is_empty());
+}
+
+#[test]
+fn community_aliases_preserve_class_distinctions_and_shared_names() {
+    let index = sample(LEGACY);
+    let forms = [215, 284, 386].map(|id| form(id, &id.to_string()));
+    let find = |q| rank(&index, &Query::new(q), &forms);
+    assert_eq!(find("cba")[0], "215");
+    assert_eq!(find("C呆"), ["284"]);
+    assert_eq!(find("水ｃ呆"), ["386"]);
+    assert_eq!(find("汇呆"), ["386"]);
+    let index = sample(
+        r#"[
+        {"id":65,"type":"normal","nameCN":"弗朗西斯·德雷克"},
+        {"id":296,"type":"normal","nameCN":"尼莫"}
+    ]"#,
+    );
+    let forms = [form(296, "296"), form(65, "65")];
+    assert_eq!(rank(&index, &Query::new("船长"), &forms), ["296", "65"]);
+}
+
+#[test]
+fn summer_duo_nickname_does_not_select_either_solo_servant() {
+    let index = sample(
+        r#"[
+        {"id":292,"type":"normal","nameCN":"卑弥呼"},
+        {"id":364,"type":"normal","nameCN":"壹与"},
+        {"id":484,"type":"normal","nameCN":"卑弥呼＆壱与"}
+    ]"#,
+    );
+    let forms = [292, 364, 484].map(|id| form(id, &id.to_string()));
+    for q in ["水一杯", "shuiyibei", "syb", "水一背"] {
+        assert_eq!(rank(&index, &Query::new(q), &forms), ["484"], "{q}");
+    }
+    assert!(rank(&index, &Query::new("水一杯"), &forms[..2]).is_empty());
 }
 
 #[test]
@@ -56,8 +142,9 @@ fn nicknames_are_optional_and_broken_rows_do_not_hide_names_or_other_aliases() {
     add_nicknames(
         &mut index,
         r#"{
-        "27":{"aliases":null}, "999":{"aliases":["敌人"]}, "missing":{},
-        "1":{"name":"只供复核","aliases":[" 共用称呼 ","共用称呼"," ",false]},
+        "27":{"aliases":null,"exactAliases":[false," ", " 旧称027 "]},
+        "999":{"aliases":["敌人"]}, "missing":{},
+        "1":{"name":"只供复核","aliases":[" 共用称呼 ","共用称呼"," ",false],"exactAliases":{}},
         "16":{"aliases":["共用称呼"]}, "777":{"aliases":["目录外"]}
     }"#,
     );
@@ -73,6 +160,8 @@ fn nicknames_are_optional_and_broken_rows_do_not_hide_names_or_other_aliases() {
     let find = |q| rank(&index, &Query::new(q), &forms);
     assert_eq!(find("共用称呼"), ["1:2", "16", "1:1"]);
     assert!(find("只供复核").is_empty());
+    assert_eq!(find("旧称027"), ["27"]);
+    assert!(find("旧称").is_empty());
     assert_eq!(find("牛若丸"), ["27"]);
 }
 

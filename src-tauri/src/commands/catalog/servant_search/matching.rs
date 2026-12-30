@@ -216,6 +216,7 @@ impl Readings {
 #[derive(Default)]
 pub(super) struct Terms {
     chinese: Vec<String>,
+    exact_aliases: Vec<String>,
     primary: Readings,
     other: Readings,
     literals: Vec<String>,
@@ -223,6 +224,11 @@ pub(super) struct Terms {
 }
 
 impl Terms {
+    // Historical codes like 裁定者229 must not turn a search for 2 into a hit.
+    pub(super) fn add_exact_alias(&mut self, text: &str) {
+        self.exact_aliases.push(normalize(text));
+    }
+
     pub(super) fn add_chinese(&mut self, text: &str) {
         let name = normalize(text);
         if self.chinese.contains(&name) {
@@ -308,6 +314,9 @@ impl Terms {
     }
 
     pub(super) fn score(&self, query: &Query) -> Option<Score> {
+        if self.exact_aliases.contains(&query.text) {
+            return Some(Score::Exact);
+        }
         let direct = self
             .chinese
             .iter()

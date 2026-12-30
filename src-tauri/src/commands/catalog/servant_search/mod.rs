@@ -74,16 +74,21 @@ fn add_nicknames(index: &mut Index, json: &str) {
         let Some(terms) = key.parse::<u32>().ok().and_then(|id| index.get_mut(&id)) else {
             continue;
         };
-        let Some(aliases) = entry.get("aliases").and_then(Value::as_array) else {
-            continue;
+        let names = |field: &str| {
+            entry
+                .get(field)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
         };
-        for alias in aliases
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+        for alias in names("aliases") {
             terms.add_chinese(alias);
+        }
+        for alias in names("exactAliases") {
+            terms.add_exact_alias(alias);
         }
     }
 }
