@@ -27,4 +27,4 @@
 
 - 资源生成端在仓库外的 `mash-data` 为 `catalogs/servants.json` 增加可选字段 `ruby`。新旧汇总数据均可使用，不要求用户为使用搜索单独升级资源。
 - Rust 在 `src-tauri/src/commands/catalog/` 建立共享索引，使用离线转写和字符串匹配库、内置花名表及只读 Tauri 搜索命令。无需网络服务、数据库、用户存档迁移或 Python 协议变更。
-- 前端在 `ServantSelectDialog` 按返回的形态顺序展示，更新开发预览、Storybook、Vitest 和 Playwright 用例。沿用[选择器交互约定](../unify-mash-dialogs/specs/servant-and-craft-essence-pickers/spec.md)，不依赖该变更先行归档。
+- 前端在 `ServantSelectDialog` 按返回的形态顺序展示，更新开发预览、Storybook、Vitest 和 Playwright 用例。沿用[选择器交互约定](../../unify-mash-dialogs/specs/servant-and-craft-essence-pickers/spec.md)，不依赖该变更先行归档。
