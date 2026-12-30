@@ -11,7 +11,8 @@ impl SidecarClient {
     ) -> Result<serde_json::Value, CvError> {
         let mut options = match servant {
             Some(meta) => serde_json::json!({
-                "expectedName": meta.name,
+                // The display label may be translated from a different region.
+                "expectedName": meta.names.first().map(String::as_str).unwrap_or_default(),
                 "expectedNames": meta.names,
                 "excludedNames": meta.excluded_names,
                 "expectedNpNames": meta.np_names,
@@ -200,6 +201,31 @@ mod tests {
                 "npNames": ["王之书库"], "className": "archer",
             })
         );
+    }
+
+    #[test]
+    fn missing_ocr_labels_do_not_turn_a_target_into_an_unfiltered_search() {
+        let meta = ServantMetadata {
+            id: 444,
+            name: "奥尔加玛丽·阿尼姆斯菲亚".into(),
+            names: vec![],
+            excluded_names: vec![],
+            np_names: vec![],
+            require_np_match: false,
+            class_name: "unbeast".into(),
+            support_faces: SupportFaces {
+                variant: Some(SupportVariant::default()),
+                ..Default::default()
+            },
+        };
+        for image in [None, Some(Path::new("debug.png"))] {
+            let req = SidecarClient::find_supports_request(image, Some(&meta), false, true).unwrap();
+            assert_eq!(req["expectedName"], "");
+            assert_eq!(req["expectedNames"], json!([]));
+            assert_eq!(req["expectedNpNames"], json!([]));
+            assert!(req["supportFaces"]["variant"].is_object());
+            assert!(req.get("matchAnyServant").is_none());
+        }
     }
 
     #[test]

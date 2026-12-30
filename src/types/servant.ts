@@ -11,6 +11,7 @@ export interface Servant {
   faceId?: number | null;
   name_cn: string;
   name_cn_server?: string;
+  searchNames?: string[];
   name_jp: string;
   nameTW?: string;
   name_en: string;

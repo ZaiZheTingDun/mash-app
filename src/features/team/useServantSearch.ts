@@ -7,6 +7,7 @@ function matchesText(servant: Servant, text: string) {
   const names = [
     servant.name_cn, servant.name_cn_server, servant.nameTW, servant.name_jp,
     servant.name_en, servant.name_other, servant.noblePhantasmName,
+    ...(servant.searchNames ?? []),
   ];
   return names.some(name => name?.toLowerCase().includes(text))
     || servant.overWriteServantNames?.some(alias =>

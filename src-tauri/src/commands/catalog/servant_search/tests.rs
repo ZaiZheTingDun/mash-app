@@ -498,3 +498,13 @@ fn failed_or_continuously_changing_catalogs_return_an_error_for_text_fallback() 
     assert!(unstable.is_err());
     assert_eq!(n.get(), 2);
 }
+
+#[test]
+fn missing_tw_translation_preserves_both_forms_and_local_np_search() {
+    let tw = |q| search_for_server(Server::Tw, q).unwrap();
+    assert_eq!(tw("444"), ["444:1", "444:2"]);
+    assert_eq!(tw("奥尔加玛丽"), ["444:1", "444:2"]);
+    assert_eq!(tw("既已过去的人理之终"), ["444:1"]);
+    assert_eq!(tw("構築希望的人理之盾"), ["1:3"]);
+    assert_eq!(tw(""), search_for_server(Server::Cn, "").unwrap());
+}

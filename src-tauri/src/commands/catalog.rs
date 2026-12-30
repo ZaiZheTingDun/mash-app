@@ -6,6 +6,7 @@ use crate::commands::runtime::resolve_templates_dir;
 use crate::server::Server;
 use std::sync::Mutex;
 
+mod variants;
 mod servants;
 pub(crate) use servants::*;
 

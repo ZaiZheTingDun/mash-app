@@ -1,9 +1,9 @@
 //! Localized servant metadata used by OCR and battle automation.
 //!
-//! This module owns JP/CN name indexes, variant-aware recognition names,
+//! This module owns regional name indexes, variant-aware recognition names,
 //! Noble Phantasm localization, and the cached metadata command.
 
-use super::data::{catalog_json, CatalogCache};
+use super::data::{catalog_json, servant_detail_file, CatalogCache, ServerCatalogCache};
 use super::portraits::{face_template_stage, pick_faces_desc_in, portrait_id_is_allowed};
 use super::servants::{
     preferred_cn_name, push_unique_nonempty, servants_data, servants_data_for_server, string_field,
@@ -175,41 +175,13 @@ pub(crate) fn servant_id_to_cn_index() -> Result<Arc<HashMap<u32, String>>, Stri
 pub(crate) fn servant_id_to_names_index(
     server: Server,
 ) -> Result<Arc<HashMap<u32, Vec<String>>>, String> {
-    static JP_INDEX: CatalogCache<HashMap<u32, Vec<String>>> = CatalogCache::new();
-    static CN_INDEX: CatalogCache<HashMap<u32, Vec<String>>> = CatalogCache::new();
-    static TW_INDEX: CatalogCache<HashMap<u32, Vec<String>>> = CatalogCache::new();
-    let index = match server {
-        Server::Jp => &JP_INDEX,
-        Server::Cn => &CN_INDEX,
-        Server::Tw => &TW_INDEX,
-    };
-    index.get_or_try_init(|| {
+    static INDEX: ServerCatalogCache<HashMap<u32, Vec<String>>> = ServerCatalogCache::new();
+    INDEX.for_server(server).get_or_try_init(|| {
         let mut map: HashMap<u32, Vec<String>> = HashMap::new();
-        for s in servants_data_for_server(server)?.iter() {
-            let names = map.entry(s.id).or_default();
-            match server {
-                Server::Jp => {
-                    push_unique_nonempty(names, &s.name_jp);
-                    for alias in &s.over_write_servant_names {
-                        if let Some(name) = &alias.name_jp {
-                            push_unique_nonempty(names, name);
-                        }
-                    }
-                }
-                Server::Cn => {
-                    let cn = s.name_cn_server.as_deref().unwrap_or(&s.name_cn);
-                    push_unique_nonempty(names, cn);
-                    for alias in &s.over_write_servant_names {
-                        if let Some(name) = &alias.name_cn {
-                            push_unique_nonempty(names, name);
-                        }
-                    }
-                }
-                Server::Tw => {
-                    for name in &s.recognition_names_tw {
-                        push_unique_nonempty(names, name);
-                    }
-                }
+        for entry in servants_data_for_server(server)?.iter() {
+            let names = map.entry(entry.id).or_default();
+            for label in localized_variant_names(entry, server) {
+                push_unique_nonempty(names, label);
             }
         }
         Ok(map)
@@ -275,10 +247,7 @@ fn support_competitors(
             competing_ids.push(sibling.id);
         }
         meta.require_np_match |= !meta.np_names.is_empty();
-        if !sibling
-            .class
-            .replace(' ', "")
-            .eq_ignore_ascii_case(&meta.class_name)
+        if !sibling.class_name.eq_ignore_ascii_case(&meta.class_name)
             || !localized_variant_np_names(sibling, server)
                 .iter()
                 .any(|np| nps.contains(&normalize_support_key(np)))
@@ -315,16 +284,7 @@ fn support_face_paths(
 }
 
 pub(crate) fn localized_variant_name(servant: &ServantInfo, server: Server) -> String {
-    match server {
-        Server::Jp => servant.name_jp.trim().to_string(),
-        Server::Cn => servant
-            .name_cn_server
-            .as_deref()
-            .unwrap_or(&servant.name_cn)
-            .trim()
-            .to_string(),
-        Server::Tw => servant.name_tw.clone().unwrap_or_default(),
-    }
+    servant.display_name(server).trim().to_owned()
 }
 
 fn localized_variant_names(servant: &ServantInfo, server: Server) -> &[String] {
@@ -381,23 +341,19 @@ pub(crate) fn servant_variant_name_candidates(
         .find(|servant| servant.id == id && servant.variant_key == variant_key)
         .ok_or_else(|| format!("从者 #{id} 不包含立绘集合 {variant_key}"))?;
     let target_name = localized_variant_name(target, server);
-    if target_name.is_empty() {
-        return Err(format!(
-            "从者 #{id} 的立绘集合 {variant_key} 缺少本地化名称"
-        ));
-    }
-    let mut target_names = localized_variant_names(target, server).to_vec();
-    push_unique_nonempty(&mut target_names, &target_name);
-
+    // Display translations are not evidence of text on this game client.
+    let target_names = localized_variant_names(target, server).to_vec();
     let np_names = localized_variant_np_names(target, server);
     let mut sibling_names = Vec::new();
     let mut sibling_nps = Vec::new();
     let mut has_sibling = false;
+    let mut sibling_names_complete = true;
     for sibling in servants
         .iter()
         .filter(|s| s.id == id && s.variant_key != variant_key)
     {
         has_sibling = true;
+        sibling_names_complete &= !localized_variant_names(sibling, server).is_empty();
         sibling_names.extend_from_slice(localized_variant_names(sibling, server));
         sibling_nps.extend_from_slice(localized_variant_np_names(sibling, server));
     }
@@ -405,7 +361,11 @@ pub(crate) fn servant_variant_name_candidates(
     let shares_name_with_sibling = target_names.iter().any(|name| sibling_names.contains(name));
     let variant = has_sibling.then(|| {
         let mut rule = SupportVariant {
-            names: exclusive_labels(&target_names, &sibling_names),
+            names: if sibling_names_complete {
+                exclusive_labels(&target_names, &sibling_names)
+            } else {
+                Vec::new()
+            },
             excluded_names: excluded_names.clone(),
             ..Default::default()
         };
@@ -468,7 +428,9 @@ pub(crate) fn apply_servant_variant_candidates(
     candidates: ServantVariantCandidates,
 ) {
     meta.name = candidates.target_name;
-    meta.names = candidates.target_names;
+    if candidates.variant.is_some() || !candidates.target_names.is_empty() {
+        meta.names = candidates.target_names;
+    }
     meta.excluded_names = candidates.excluded_names;
     meta.support_faces.variant = candidates.variant;
     if !candidates.np_names.is_empty() {
@@ -516,111 +478,86 @@ pub(crate) fn localize_np_names(jp_names: &[String]) -> Vec<String> {
     out
 }
 
-/// Parse and cache the (id, name, np_names) triple for one servant.
-///
-/// Reads `<servant_assets_dir>/{id}/servant.json` for JP and
-/// `<servant_assets_dir>/{id}/servant-cn.json` for CN when available,
-/// pulling the top-level `name` field plus every distinct
-/// `noblePhantasms[].name`. Older asset packs without `servant-cn.json`
-/// fall back to JP metadata translated through `catalogs/servants.json`
-/// (`nameJP/name_jp -> nameCN/name_cn`). Unmapped NPs are dropped — when
-/// the resulting `np_names` list is empty the sidecar transparently
-/// falls back to name-only matching, so support detection still proceeds
-/// at lower precision.
-///
-/// Cached in a process-wide `OnceLock<Mutex<HashMap<(u32, Server), _>>>`
-/// so repeat lookups (e.g. the debug page calling `find_supports`
-/// repeatedly) are free, and so JP and CN entries for the same servant
-/// id never clobber each other.
+/// A regional detail can add OCR labels. Absence of the file never
+/// changes catalog membership or authorizes another region's detail.
+fn metadata_from_assets(
+    root: Option<&Path>,
+    id: u32,
+    server: Server,
+) -> Result<ServantMetadata, String> {
+    let catalog = servants_data_for_server(server)?;
+    let forms = catalog.iter().filter(|s| s.id == id);
+    let first = forms
+        .clone()
+        .next()
+        .ok_or_else(|| format!("目录中没有从者 #{id}"))?;
+    let path = root.map(|root| root.join(id.to_string()).join(servant_detail_file(server)));
+    let detail = match path.as_deref().map(fs::read) {
+        Some(Ok(bytes)) => Some(
+            serde_json::from_slice::<serde_json::Value>(&bytes)
+                .map_err(|error| format!("从者 #{id} 元数据解析失败: {error}"))?,
+        ),
+        Some(Err(error)) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("无法读取从者 #{id} 元数据: {error}"))
+        }
+        _ => None,
+    };
+    let primary = detail.as_ref().and_then(|row| string_field(row, &["name"]));
+    let names = localized_servant_names_by_id(id, server, primary.as_deref().unwrap_or_default());
+    let name = primary.unwrap_or_else(|| match server {
+        Server::Cn => localize_servant_name_by_id(id, &first.name_jp),
+        _ => localized_variant_name(first, server),
+    });
+    let mut np_names = Vec::new();
+    if let Some(entries) = detail
+        .as_ref()
+        .and_then(|row| row["noblePhantasms"].as_array())
+    {
+        for entry in entries {
+            if let Some(label) = entry["name"].as_str() {
+                push_unique_nonempty(&mut np_names, label);
+            }
+        }
+    }
+    if np_names.is_empty() {
+        for form in forms {
+            for label in localized_variant_np_names(form, server) {
+                push_unique_nonempty(&mut np_names, label);
+            }
+            if server == Server::Cn && form.recognition_np_names_cn.is_empty() {
+                for label in localize_np_names(&form.recognition_np_names_jp) {
+                    push_unique_nonempty(&mut np_names, label);
+                }
+            }
+        }
+    }
+    Ok(ServantMetadata {
+        id,
+        name,
+        names,
+        np_names,
+        class_name: first.class_name.clone(),
+        excluded_names: Vec::new(),
+        support_faces: SupportFaces::default(),
+        require_np_match: false,
+    })
+}
+
 pub(crate) fn load_servant_metadata(
     app: &crate::ProfileApp,
     id: u32,
     server: Server,
 ) -> Result<ServantMetadata, String> {
-    servants_data_for_server(server)?;
-    if server == Server::Cn {
-        np_jp_to_cn_index()?;
+    static CACHE: ServerCatalogCache<Mutex<HashMap<u32, ServantMetadata>>> =
+        ServerCatalogCache::new();
+    let cache = CACHE
+        .for_server(server)
+        .get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(meta) = cache.lock().unwrap().get(&id) {
+        return Ok(meta.clone());
     }
-    static CACHE: CatalogCache<Mutex<HashMap<(u32, Server), ServantMetadata>>> =
-        CatalogCache::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    {
-        let map = cache.lock().unwrap();
-        if let Some(meta) = map.get(&(id, server)) {
-            return Ok(meta.clone());
-        }
-    }
-
-    let assets_dir = resolve_servant_assets_dir(app)
-        .ok_or_else(|| "未找到 servant 资源目录 (src-tauri/assets/servants/)".to_string())?;
-    let servant_dir = assets_dir.join(id.to_string());
-    let cn_path = servant_dir.join("servant-cn.json");
-    let jp_path = servant_dir.join("servant.json");
-    let path = match server {
-        Server::Tw => servant_dir.join("servant-tw.json"),
-        Server::Cn if cn_path.is_file() => cn_path,
-        Server::Jp | Server::Cn => jp_path,
-    };
-    let raw = fs::read_to_string(&path)
-        .map_err(|e| format!("无法读取 servant 元数据 ({}): {e}", path.display()))?;
-    let json: serde_json::Value = serde_json::from_str(&raw)
-        .map_err(|e| format!("servant 元数据解析失败 ({}): {e}", path.display()))?;
-    let raw_name = json
-        .get("name")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| format!("servant 元数据缺少 'name' 字段: {}", path.display()))?
-        .to_string();
-    // Atlas dump uses camelCase like "alterEgo" / "moonCancer"; lowercase
-    // here so the runner's class-tab map can use simple lowercase keys.
-    let class_name = json
-        .get("className")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_lowercase())
-        .unwrap_or_default();
-
-    // Deduplicate while preserving discovery order: a few servants list the
-    // same NP under multiple `num` overcharge tiers and we only want the
-    // distinct names for fuzzy matching.
-    let mut raw_np_names: Vec<String> = Vec::new();
-    if let Some(arr) = json.get("noblePhantasms").and_then(|v| v.as_array()) {
-        for entry in arr {
-            if let Some(n) = entry.get("name").and_then(|v| v.as_str()) {
-                let trimmed = n.trim();
-                if !trimmed.is_empty() && !raw_np_names.iter().any(|x| x == trimmed) {
-                    raw_np_names.push(trimmed.to_string());
-                }
-            }
-        }
-    }
-
-    let (name, np_names) = match server {
-        Server::Jp | Server::Tw => (raw_name, raw_np_names),
-        Server::Cn if path.ends_with("servant-cn.json") => (raw_name, raw_np_names),
-        Server::Cn => {
-            let cn_name = localize_servant_name_by_id(id, &raw_name);
-            let cn_nps = localize_np_names(&raw_np_names);
-            let dropped = raw_np_names.len().saturating_sub(cn_nps.len());
-            if dropped > 0 {
-                eprintln!(
-                    "[load_servant_metadata] servant {id}: dropped {dropped} unmapped NP name(s) for CN (will fall back to name-only matching if all dropped)"
-                );
-            }
-            (cn_name, cn_nps)
-        }
-    };
-
-    let names = localized_servant_names_by_id(id, server, &name);
-    let meta = ServantMetadata {
-        id,
-        name,
-        names,
-        excluded_names: Vec::new(),
-        support_faces: SupportFaces::default(),
-        np_names,
-        require_np_match: false,
-        class_name,
-    };
-    cache.lock().unwrap().insert((id, server), meta.clone());
+    let meta = metadata_from_assets(resolve_servant_assets_dir(app).as_deref(), id, server)?;
+    cache.lock().unwrap().insert(id, meta.clone());
     Ok(meta)
 }
 
@@ -633,4 +570,61 @@ pub(crate) fn get_servant_metadata(
 ) -> Result<ServantMetadata, String> {
     let server = *state.lock().unwrap();
     load_servant_metadata_for_variant(&app, id, server, variant_key.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_detail_uses_summary_and_shared_costumes_without_borrowing_another_detail() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("1");
+        fs::create_dir(&dir).unwrap();
+        for file in ["servant.json", "servant-cn.json"] {
+            fs::write(
+                dir.join(file),
+                r#"{"name":"外服","className":"caster","noblePhantasms":[{"name":"外服宝具"}]}"#,
+            )
+            .unwrap();
+        }
+        for stage in [1, 800210] {
+            fs::write(dir.join(format!("face_servant_{stage}.png")), []).unwrap();
+        }
+        let assets = Some(root.path());
+        let meta = metadata_from_assets(assets, 1, Server::Tw).unwrap();
+        assert_eq!(meta.class_name, "shielder");
+        assert_eq!(meta.name, "瑪修．基利艾拉特");
+        assert_eq!(meta.names, ["瑪修．基利艾拉特"]);
+        assert!(meta.np_names.iter().any(|np| np == "構築希望的人理之盾"));
+        assert!(!meta.np_names.iter().any(|np| np == "外服宝具"));
+        let legacy = support_servant_metadata(meta.clone(), Server::Tw, None, assets).unwrap();
+        assert_eq!(legacy.support_faces.expected.len(), 2);
+        let selected = support_servant_metadata(meta, Server::Tw, Some("1:3"), assets).unwrap();
+        assert_eq!(
+            selected.support_faces.expected,
+            [dir.join("face_servant_800210.png")]
+        );
+        assert_eq!(
+            selected.support_faces.variant.unwrap().np_names,
+            ["構築希望的人理之盾"]
+        );
+
+        let cn = metadata_from_assets(None, 1, Server::Cn).unwrap();
+        assert_eq!(cn.name, "玛修·基列莱特");
+        assert!(cn.np_names.iter().any(|np| np == "构筑希望的人理之盾"));
+    }
+
+    #[test]
+    fn missing_text_keeps_selected_form_checks_without_using_translated_labels() {
+        let meta = metadata_from_assets(None, 444, Server::Tw).unwrap();
+        let selected = support_servant_metadata(meta, Server::Tw, Some("444:2"), None).unwrap();
+        assert_eq!(selected.name, "奥尔加玛丽·阿尼姆斯菲亚");
+        assert!(selected.names.is_empty());
+        assert!(selected.np_names.is_empty());
+        assert_eq!(
+            selected.support_faces.variant,
+            Some(SupportVariant::default())
+        );
+    }
 }

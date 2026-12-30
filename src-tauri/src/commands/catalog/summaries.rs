@@ -1,6 +1,6 @@
 //! Catalog summaries from the installed resource pack only.
 //! Individual asset JSON is only for details absent from these compact records.
-use super::data::{catalog_json, CatalogCache};
+use super::data::{catalog_json, display_order, CatalogCache};
 use crate::server::Server;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -39,7 +39,12 @@ impl CraftEssenceSummary {
     }
 
     pub(super) fn display_name(&self, server: Server) -> &str {
-        ce_display_name(server, &self.name, self.name_cn.as_deref(), self.name_tw.as_deref())
+        ce_display_name(
+            server,
+            &self.name,
+            self.name_cn.as_deref(),
+            self.name_tw.as_deref(),
+        )
     }
 }
 
@@ -49,11 +54,16 @@ pub(super) fn ce_display_name<'a>(
     cn: Option<&'a str>,
     tw: Option<&'a str>,
 ) -> &'a str {
-    let localized = match server {
-        Server::Tw => tw,
-        Server::Jp | Server::Cn => cn,
-    };
-    localized.map(str::trim).filter(|name| !name.is_empty()).unwrap_or(original)
+    display_order(server)
+        .iter()
+        .filter_map(|region| match region {
+            Server::Tw => tw,
+            Server::Cn => cn,
+            Server::Jp => Some(original),
+        })
+        .map(str::trim)
+        .find(|name| !name.is_empty())
+        .unwrap_or(original)
 }
 
 #[derive(Clone, Deserialize)]

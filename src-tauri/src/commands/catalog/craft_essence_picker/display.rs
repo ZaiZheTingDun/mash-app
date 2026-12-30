@@ -1,5 +1,6 @@
 //! Compact CE bonus presentation. Numbers come from structured values; labels
 //! are a small manually maintained ID map, never parsed from prose at runtime.
+use super::super::data::display_order;
 use super::super::summaries::ItemCatalog;
 use super::{Bonus, RewardBonusValue};
 use crate::server::Server;
@@ -259,23 +260,24 @@ impl ItemIcons {
             root: root.map(Path::to_path_buf),
             ..Default::default()
         };
-        // Shared icon files prefer a translated name, even if the JP-only row
-        // appears first. Empty translations fall back to the JP name.
-        for translated in [true, false] {
+        // A filename can occur on multiple rows. Exhaust the preferred
+        // language before accepting a fallback from another row.
+        for region in display_order(server) {
             for item in &catalog.items {
-                let (name, icon) = match server {
-                    Server::Tw => (item.name_tw.as_deref(), item.icon_tw.as_deref()),
-                    Server::Jp | Server::Cn => (item.name_cn.as_deref(), item.icon.as_deref()),
+                let name = match region {
+                    Server::Tw => item.name_tw.as_deref(),
+                    Server::Cn => item.name_cn.as_deref(),
+                    Server::Jp => Some(item.name.as_str()),
                 };
-                let name = name.map(str::trim).filter(|s| !s.is_empty());
-                if name.is_some() != translated {
+                let Some(name) = name.map(str::trim).filter(|s| !s.is_empty()) else {
                     continue;
-                }
-                if let Some(file) = icon.and_then(item_filename) {
-                    result
-                        .by_file
-                        .entry(file.to_string())
-                        .or_insert_with(|| name.unwrap_or(&item.name).to_string());
+                };
+                let regional = match server {
+                    Server::Tw => item.icon_tw.as_deref().and_then(item_filename),
+                    _ => None,
+                };
+                if let Some(file) = regional.or_else(|| item.icon.as_deref().and_then(item_filename)) {
+                    result.by_file.entry(file.to_string()).or_insert_with(|| name.to_string());
                 }
             }
         }

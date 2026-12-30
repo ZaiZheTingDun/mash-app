@@ -3,7 +3,8 @@
 //! This module owns skill-form resolution, targeting metadata, selection
 //! options, and the associated asset lookups.
 
-use super::data::{catalog_json, ServerCatalogCache};
+use super::data::{servant_detail_file, ServerCatalogCache};
+use super::variants::variants_raw_data;
 use crate::commands::runtime::resolve_servant_assets_dir;
 use crate::paths::app_assets_dir;
 use crate::server::Server;
@@ -17,27 +18,6 @@ use selection::skill_selection_entry;
 pub(crate) use selection::SkillSelectionEntry;
 #[cfg(test)]
 pub(crate) use selection::SkillSelectionOption;
-
-fn variants_raw_data(server: Server) -> Result<Arc<HashMap<u32, Vec<serde_json::Value>>>, String> {
-    static VARIANTS: ServerCatalogCache<HashMap<u32, Vec<serde_json::Value>>> =
-        ServerCatalogCache::new();
-    VARIANTS.for_server(server).get_or_try_init(|| {
-        let name = match server {
-            Server::Jp => "servants_variants.json",
-            Server::Cn => "servants_variants_cn.json",
-            Server::Tw => "servants_variants_tw.json",
-        };
-        let raw: Vec<serde_json::Value> = catalog_json(name)?;
-        Ok(raw
-            .into_iter()
-            .filter_map(|entry| {
-                let id = entry.get("id")?.as_u64()? as u32;
-                let variants = entry.get("variants")?.as_array()?.clone();
-                Some((id, variants))
-            })
-            .collect())
-    })
-}
 
 #[derive(serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -231,7 +211,10 @@ fn servant_variant<'a>(
         .map(|value| value.saturating_sub(1))
         .unwrap_or(0);
 
-    variants_by_id.get(&servant_id)?.get(variant_index)
+    variants_by_id
+        .get(&servant_id)?
+        .get(variant_index)
+        .filter(|row| !row.is_null())
 }
 
 fn variant_skill_ids(
@@ -262,27 +245,29 @@ fn variant_skill_form_ids(
     servant_id: u32,
     variant_key: &str,
 ) -> Option<[Vec<u32>; 3]> {
-    servant_variant(variants_by_id, servant_id, variant_key).map(|variant| {
-        ["1", "2", "3"].map(|slot| {
-            variant
-                .get("skills")
-                .and_then(|skills| skills.get(slot))
-                .and_then(|entries| entries.as_array())
-                .map(|entries| {
-                    entries
-                        .iter()
-                        .filter_map(|entry| entry.get("id").and_then(|id| id.as_u64()))
-                        .map(|id| id as u32)
-                        .fold(Vec::new(), |mut ids, id| {
-                            if !ids.contains(&id) {
-                                ids.push(id);
-                            }
-                            ids
-                        })
-                })
-                .unwrap_or_default()
-        })
-    })
+    let variant = servant_variant(variants_by_id, servant_id, variant_key)?;
+    let slots = ["1", "2", "3"].map(|slot| {
+        variant
+            .get("skills")
+            .and_then(|skills| skills.get(slot))
+            .and_then(|entries| entries.as_array())
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(|entry| entry.get("id").and_then(|id| id.as_u64()))
+                    .map(|id| id as u32)
+                    .fold(Vec::new(), |mut ids, id| {
+                        if !ids.contains(&id) {
+                            ids.push(id);
+                        }
+                        ids
+                    })
+            })
+            .unwrap_or_default()
+    });
+    // A successful empty targeting response means "no target" to the UI.
+    // No regional IDs at all must follow the missing-data (unknown) path.
+    slots.iter().any(|ids| !ids.is_empty()).then_some(slots)
 }
 
 fn skill_targeting_from_asset(
@@ -376,11 +361,8 @@ fn servant_skill_maps(
 fn load_skill_maps(dir: &Path, server: Server) -> Option<ServantSkillMaps> {
     // JP uses the Chinese UI translation when present. IDs, icons and targets
     // always come from the selected server's detail file.
-    let (detail, translation) = match server {
-        Server::Jp => ("servant.json", Some("servant-cn.json")),
-        Server::Cn => ("servant-cn.json", None),
-        Server::Tw => ("servant-tw.json", None),
-    };
+    let detail = servant_detail_file(server);
+    let translation = (server == Server::Jp).then(|| servant_detail_file(Server::Cn));
     let read = |file: &str| serde_json::from_slice(&fs::read(dir.join(file)).ok()?).ok();
     Some(parse_servant_skill_maps(
         &read(detail)?,

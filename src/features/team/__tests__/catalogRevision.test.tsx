@@ -28,6 +28,12 @@ function CatalogProbe() {
 it("refreshes skill and CE data for the same variant on server switches and asset updates", async () => {
   let revision = "JP/1";
   vi.mocked(invoke).mockImplementation(async (command) => {
+    if (revision === "TW/1") {
+      if (command === "get_skill_icon_paths") return Array(3).fill({ name: "", path: null });
+      if (command === "get_servant_skill_targeting" || command === "get_servant_skill_selection") {
+        throw new Error("未找到从者技能配置");
+      }
+    }
     switch (command) {
       case "get_skill_icon_paths":
         return Array(3).fill({ name: revision, path: null });
@@ -46,6 +52,7 @@ it("refreshes skill and CE data for the same variant on server switches and asse
   expect(await screen.findByText("JP/1/noTarget/JP/1/JP/1")).toBeVisible();
   for (revision of ["CN/1", "TW/1", "TW/2"]) {
     view.rerender(probe());
-    expect(await screen.findByText(`${revision}/needsTarget/${revision}/${revision}`)).toBeVisible();
+    const expected = revision === "TW/1" ? "/unknown//TW/1" : `${revision}/needsTarget/${revision}/${revision}`;
+    expect(await screen.findByText(expected)).toBeVisible();
   }
 });
