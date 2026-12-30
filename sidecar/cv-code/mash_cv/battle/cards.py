@@ -19,21 +19,14 @@ from mash_cv.core.geometry import (
     _slot_to_pixels,
 )
 from mash_cv.core.matching import COMMAND_CARD_STATUS_TEMPLATE_SCALES
-from mash_cv.core.templates import (
-    TemplateLoadError,
-    TemplateStore,
-    _read_template_image,
-)
+from mash_cv.core.templates import TemplateStore
 
 # ---------------------------------------------------------------------------
 # Command-card layout
 # ---------------------------------------------------------------------------
 # The five attack-screen card slots live at fixed positions on the device
 # (calibrated against 2560x1440 BlueStacks captures via the `region` tool).
-# Detection is therefore a per-slot lookup rather than an icon NMS sweep:
-# for every slot we (a) pick the suit whose icon template scores highest
-# inside the slot, and (b) match candidate servant faces inside the slot's
-# upper portion.
+# Sample the suit ribbon and match candidate faces separately in each slot.
 #
 # Override at runtime by passing ``cardRegions`` in the ``find_command_cards``
 # command if a future device reports different coordinates.
@@ -44,11 +37,6 @@ DEFAULT_COMMAND_CARD_SLOTS: tuple[dict, ...] = (
     {"x": 0.6, "y": 0.46, "w": 0.2, "h": 0.4},
     {"x": 0.8, "y": 0.46, "w": 0.2, "h": 0.4},
 )
-
-
-# Suits we consider for each slot. Ordering only matters as a deterministic
-# tie-breaker if two suits score identically (extremely unlikely).
-COMMAND_CARD_SUITS = ("a", "b", "q")
 
 
 COMMAND_CARD_SUBREGION_X_OFFSETS: tuple[float, ...] = (0.0, 0.0, 0.0, 0.001, 0.005)
@@ -99,57 +87,6 @@ COMMAND_CARD_STUN_REGION = {
 COMMAND_CARD_SUIT_REGION = {"x": 0.211, "y": 0.59, "w": 0.578, "h": 0.306}
 
 
-def _ensure_icon_color_sigs(store: TemplateStore, templates_dir_hint: Optional[str] = None) -> None:
-    """Populate :data:`_icon_color_sig` from the RGBA suit-icon templates.
-
-    ``TemplateStore.load_templates`` stores grayscale images and separate masks,
-    both of which are needed here. We re-read the original PNGs with
-    ``IMREAD_UNCHANGED`` once and remember the mean BGR of every opaque
-    pixel for each suit.
-    """
-    if all(suit in store.icon_color_sig for suit in COMMAND_CARD_SUITS):
-        return
-
-    candidate_dirs: list[str] = []
-    if templates_dir_hint and os.path.isdir(templates_dir_hint):
-        candidate_dirs.append(templates_dir_hint)
-    candidate_dirs.extend(
-        directory
-        for directory in reversed(store.template_dirs)
-        if directory not in candidate_dirs and os.path.isdir(directory)
-    )
-    candidate_dirs.extend(
-        os.path.join(directory, "battle")
-        for directory in list(candidate_dirs)
-        if os.path.isdir(os.path.join(directory, "battle"))
-    )
-
-    for suit in COMMAND_CARD_SUITS:
-        if suit in store.icon_color_sig:
-            continue
-        path = None
-        for d in candidate_dirs:
-            cand = os.path.join(d, f"command_icon_{suit}.png")
-            if os.path.isfile(cand):
-                path = cand
-                break
-        if path is None:
-            raise TemplateLoadError(f"shared/battle/command_icon_{suit}")
-        raw = _read_template_image(path, cv2.IMREAD_UNCHANGED)
-        if raw.ndim == 3 and raw.shape[2] == 4:
-            bgr = raw[:, :, :3]
-            opaque = raw[:, :, 3] > 128
-        elif raw.ndim == 3:
-            bgr = raw
-            opaque = np.ones(raw.shape[:2], dtype=bool)
-        else:
-            # Single-channel template — degenerate, skip color sig.
-            continue
-        if not opaque.any():
-            continue
-        store.icon_color_sig[suit] = bgr[opaque].mean(axis=0).astype(np.float32)
-
-
 def _suit_sample_bbox(
     slot_px: tuple[int, int, int, int],
     img_w: int,
@@ -168,27 +105,11 @@ def _suit_sample_bbox(
 
 
 def _classify_suit_in_slot(
-    store: TemplateStore,
     bgr_img: np.ndarray,
     slot_px: tuple[int, int, int, int],
     offset_x_screen: float = 0.0,
 ) -> Optional[tuple[str, float, tuple[int, int, int, int]]]:
-    """Identify the suit by color signature.
-
-    The three icon templates share the same X-shape — masked grayscale
-    template matching scores them nearly identically and finds the X at
-    noisy positions. Instead we compute a saturation-weighted mean BGR
-    over the lower portion of the slot (where the colored suit ribbon +
-    icon dominate, away from the muted face circle) and return the suit
-    whose pre-computed template-color signature has the highest cosine
-    similarity to that mean.
-
-    Returns ``(suit, score, sample_bbox)`` or ``None`` if no signatures
-    were loaded or the sample area is empty / colorless.
-    """
-    if not store.icon_color_sig:
-        return None
-
+    """Return the winning suit, its share of valid hue votes and the sample box."""
     sample_bbox = _suit_sample_bbox(
         slot_px,
         bgr_img.shape[1],
@@ -200,34 +121,22 @@ def _classify_suit_in_slot(
     if roi.size == 0:
         return None
 
-    # Saturation-weighted mean BGR: saturated pixels (the icon + ribbon)
-    # dominate the average, while the muted face circle is down-weighted.
-    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-    sat = hsv[:, :, 1].astype(np.float32)
-    total = float(sat.sum())
-    if total <= 0.0:
+    # Ignore pale text and dark outlines. OpenCV hue runs from 0 to 179,
+    # with red wrapping around zero. Leave gold costume details out of the
+    # vote so they cannot shift a green Quick ribbon towards Buster.
+    hue, saturation, value = cv2.split(cv2.cvtColor(roi, cv2.COLOR_BGR2HSV))
+    valid = (saturation >= 80) & (value >= 70)
+    votes = {
+        "a": np.count_nonzero(valid & (hue >= 90) & (hue <= 130)),
+        "b": np.count_nonzero(valid & ((hue <= 10) | (hue >= 170))),
+        "q": np.count_nonzero(valid & (hue >= 40) & (hue <= 85)),
+    }
+    total = sum(votes.values())
+    if not total:
         return None
 
-    weights = (sat / total).reshape(-1)
-    bgr_flat = roi.astype(np.float32).reshape(-1, 3)
-    weighted_mean = (bgr_flat * weights[:, None]).sum(axis=0)
-    norm_w = float(np.linalg.norm(weighted_mean))
-    if norm_w < 1e-6:
-        return None
-
-    best: Optional[tuple[str, float]] = None
-    for suit in COMMAND_CARD_SUITS:
-        sig = store.icon_color_sig.get(suit)
-        if sig is None:
-            continue
-        denom = norm_w * float(np.linalg.norm(sig)) + 1e-9
-        score = float(np.dot(weighted_mean, sig) / denom)
-        if best is None or score > best[1]:
-            best = (suit, score)
-
-    if best is None:
-        return None
-    return best[0], best[1], sample_bbox
+    suit = max(votes, key=votes.get)
+    return suit, votes[suit] / total, sample_bbox
 
 
 def _command_card_support_icon_region_bbox(
@@ -315,9 +224,7 @@ def _find_command_cards(
 
     For every slot in ``card_regions`` we:
 
-    1. Sample the lower portion of the slot in BGR and pick the suit
-       whose template-color signature has the highest cosine similarity
-       to the saturation-weighted slot color.
+    1. Count hue votes in the lower portion of the slot to identify its suit.
     2. Crop the upper portion of the slot and template-match every
        candidate face PNG (``card_servant_*.png``) under
        ``{assets_dir}/{servant_id}/`` to identify the servant.
@@ -330,8 +237,6 @@ def _find_command_cards(
     if h == 0 or w == 0 or not card_regions:
         return {"cards": []}
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-
-    _ensure_icon_color_sigs(store, store.templates_dir)
 
     can_identify = bool(servant_ids) and bool(assets_dir) and os.path.isdir(assets_dir)
 
@@ -364,14 +269,11 @@ def _find_command_cards(
         )
         record["isStunned"] = _command_card_is_stunned(store, img, stun_region)
 
-        suit_match = _classify_suit_in_slot(store, img, slot_px, subregion_x_offset)
+        suit_match = _classify_suit_in_slot(img, slot_px, subregion_x_offset)
         if suit_match is not None:
             suit, sscore, sample_bbox = suit_match
             bx, by, bw, bh = sample_bbox
             record["suit"] = suit
-            # Field name kept for backwards compatibility with the Rust
-            # struct + frontend overlay; semantically this is now a color
-            # cosine similarity in [-1, 1] (always positive in practice).
             record["iconScore"] = sscore
             record["iconRegion"] = {
                 "x": bx / w,

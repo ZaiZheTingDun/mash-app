@@ -21,13 +21,11 @@ def _clear_cv_template_state(cv_session):
     cv_session.settings.config = {"screens": {}}
     cv_session.store.static_template_keys.clear()
     cv_session.store.template_dirs.clear()
-    cv_session.store.templates_dir = None
     yield
     cv_session.store.templates.clear()
     cv_session.settings.config = {"screens": {}}
     cv_session.store.static_template_keys.clear()
     cv_session.store.template_dirs.clear()
-    cv_session.store.templates_dir = None
 
 
 def _load_cn_resources(cv_session):

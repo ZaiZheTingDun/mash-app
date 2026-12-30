@@ -26,7 +26,6 @@ def setup_classifier(cv_session, monkeypatch):
     monkeypatch.setattr(cv_session.store, "static_template_keys", set())
     monkeypatch.setattr(cv_session.store, "template_dirs", [])
     monkeypatch.setattr(cv_session.store, "template_source_paths", {})
-    monkeypatch.setattr(cv_session.store, "templates_dir", None)
     region = {"x": 0, "y": 0, "w": 1, "h": 1}
     monkeypatch.setattr(
         cv_session.settings,

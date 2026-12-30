@@ -20,7 +20,6 @@ SHARED_TEMPLATES = SERVERS / "shared/templates"
 @pytest.fixture(autouse=True)
 def card_templates(cv_session, monkeypatch):
     monkeypatch.setattr(cv_session.store, "template_dirs", [])
-    monkeypatch.setattr(cv_session.store, "templates_dir", None)
     monkeypatch.setattr(cv_session.store, "static_template_keys", set())
     cv_session.store.load_templates(str(SHARED_TEMPLATES / "battle"), key_prefix="shared/battle")
     cv_session.store.load_templates(

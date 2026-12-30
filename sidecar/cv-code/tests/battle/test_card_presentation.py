@@ -102,7 +102,6 @@ def test_reports_faces_in_slot_order_with_or_without_critical_chance(cv_session,
 
     monkeypatch.setattr(cv_cards, "_read_crit_digits", read_critical)
     monkeypatch.setattr(cv_cards, "_identify_servant_in_slot", identify)
-    monkeypatch.setattr(cv_cards, "_ensure_icon_color_sigs", lambda _store, _: None)
     monkeypatch.setattr(cv_cards, "_command_card_is_stunned", lambda *args: False)
     monkeypatch.setattr(cv_cards, "_classify_suit_in_slot", lambda *args: None)
     monkeypatch.setattr(cv_session.store, "get_template", lambda _: None)
