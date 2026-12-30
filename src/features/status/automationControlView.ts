@@ -52,5 +52,5 @@ export function automationControlView(active: ActiveAutomationControl, decision:
   }
   const detail = manualPause && deviceHint ? `${state} · 手动暂停` : state;
 
-  return { action, state, detail, deviceHint, holding, waiting, ending };
+  return { action, state, detail, deviceHint, holding, pausing: !waiting && phase === "pausing", waiting, ending };
 }

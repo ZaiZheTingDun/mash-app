@@ -1,5 +1,5 @@
 import { useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { Button, Text } from "@radix-ui/themes";
+import { Button, Spinner, Text } from "@radix-ui/themes";
 import { PauseTaskButton } from "../../components/common/PauseTaskButton";
 import type { AutomationKind } from "../../types/automationControl";
 import { ownsBattlePage, taskNames, type BattlePageSource } from "./automationControlView";
@@ -12,28 +12,45 @@ type TaskControlProps =
       | { kind: Exclude<AutomationKind, "battle"> }
     );
 
-function TaskActions({ stop, toggle, paused }: { stop: ReactNode; toggle: ReactNode; paused: boolean }) {
+function PausingStatus({ compact, label }: { compact: boolean; label: string }) {
+  if (compact) return <Text role="status" size="2" className="task-pausing">{label}</Text>;
+  return (
+    <span role="status" className="task-action-button task-pausing">
+      <span className="task-action-copy">
+        <small aria-hidden="true">PAUSING</small>
+        <strong>{label}</strong>
+      </span>
+      <span className="task-action-icon" aria-hidden="true"><Spinner /></span>
+    </span>
+  );
+}
+
+function TaskActions({ stop, toggle, primary }: {
+  stop: ReactNode;
+  toggle: ReactNode;
+  primary: "stop" | "pausing" | "resume";
+}) {
   // A pause click must not leave the new stop action under the pointer.
-  const [hovered, setHovered] = useState<"stop" | "resume">();
-  const primary = paused ? "resume" : "stop";
+  const [hovered, setHovered] = useState<"stop" | "pause">();
+  const popup = primary === "stop" ? "pause" : "stop";
   const clickedResume = useRef(false);
   function handlePrimaryClick(event: MouseEvent) {
     // The WebView can deliver the rest of a double-click to the replacement button.
-    if (!paused && clickedResume.current && event.detail > 1) {
+    if (primary === "stop" && clickedResume.current && event.detail > 1) {
       event.stopPropagation();
       return;
     }
-    clickedResume.current = paused && event.detail > 0;
+    clickedResume.current = primary === "resume" && event.detail > 0;
   }
 
   return (
-    <div className="task-control task-actions" data-open={hovered === primary} onMouseLeave={() => setHovered(undefined)}>
-      <div key={primary} className="task-actions-main" onMouseEnter={() => setHovered(primary)} onClickCapture={handlePrimaryClick}>
-        {paused ? toggle : stop}
+    <div className="task-control task-actions" data-open={hovered === popup} onMouseLeave={() => setHovered(undefined)}>
+      <div key={primary} className="task-actions-main" onMouseEnter={() => setHovered(popup)} onClickCapture={handlePrimaryClick}>
+        {primary === "stop" ? stop : toggle}
       </div>
       {toggle && (
-        <div key={paused ? "stop" : "pause"} className="task-actions-popup">
-          {paused ? stop : toggle}
+        <div key={popup} className="task-actions-popup">
+          {popup === "stop" ? stop : toggle}
         </div>
       )}
     </div>
@@ -59,7 +76,11 @@ export function TaskControl(props: TaskControlProps) {
   );
   if (!props.panel) {
     if (props.running && props.children) {
-      return <TaskActions stop={props.children} toggle={toggle} paused={action?.paused === false} />;
+      if (view?.pausing) {
+        return <TaskActions stop={props.children} primary="pausing"
+          toggle={<PausingStatus compact={props.kind === "servantEnhancement"} label={view.state} />} />;
+      }
+      return <TaskActions stop={props.children} toggle={toggle} primary={action?.paused === false ? "resume" : "stop"} />;
     }
     // The control snapshot can arrive before the page knows it has a stop button.
     return <>{toggle}{props.children}</>;

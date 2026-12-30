@@ -83,7 +83,7 @@ describe("LotteryDrawPage position selection", () => {
     renderTaskWindow(<LotteryDrawPage onBack={vi.fn()} />);
     await user.click(await screen.findByRole("button", { name: "暂停任务" }));
     expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { ...target, paused: true });
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("正在暂停");
     expect(screen.queryByRole("button", { name: /暂停任务|撤回暂停|继续任务/ })).toBeNull();
     expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
     control = { revision: 3, active: { ...active, phase: "paused", manualPause: true } };

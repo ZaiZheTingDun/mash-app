@@ -67,10 +67,20 @@ export const Running: Story = {
     await canvas.findByRole("button", { name: "暂停任务" });
     previewAutomationControl(pausing);
     await waitFor(() => expect(canvas.queryByRole("button", { name: /暂停|继续/ })).toBeNull());
-    await expect(canvas.queryByText("正在暂停")).toBeNull();
+    await expect(canvas.getByRole("status")).toHaveTextContent("正在暂停");
     previewAutomationControl({ ...pausing, phase: "paused" });
     await userEvent.click(await canvas.findByRole("button", { name: "继续任务" }));
     await expect(await canvas.findByRole("button", { name: "暂停任务" })).toBeEnabled();
+  },
+};
+
+export const PausePopup: Story = {
+  name: "悬停显示暂停任务",
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByRole("button", { name: "暂停任务" });
+    await userEvent.hover(canvas.getByRole("button", { name: "停止任务" }));
+    await expect(canvas.getByRole("button", { name: "暂停任务" })).toBeEnabled();
   },
 };
 
@@ -80,7 +90,7 @@ export const Pausing: Story = {
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement);
     await expect(await canvas.findByRole("button", { name: "停止任务" })).toBeEnabled();
-    await expect(canvas.queryByText("正在暂停")).toBeNull();
+    await expect(await canvas.findByText("正在暂停")).toBeVisible();
     await expect(canvas.queryByRole("button", { name: /暂停|继续/ })).toBeNull();
     const afterRound = canvas.getByRole("button", { name: "运行完当前轮次后停止" });
     if (args.disabled) await expect(afterRound).toBeDisabled();
