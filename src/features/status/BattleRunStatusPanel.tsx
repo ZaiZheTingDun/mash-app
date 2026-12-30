@@ -8,7 +8,8 @@ import copperFruitImage from "../../../src-tauri/resources/images/item_fruit_bro
 import saintQuartzImage from "../../../src-tauri/resources/images/item_saint_quartz.png";
 import type { BattleApRecoveryItem } from "../../types/project";
 import type { usePinnedSupportPause } from "./usePinnedSupportPause";
-import { usePageTask } from "./useWindowTasks";
+import { usePageTask, useTaskStatus } from "./useWindowTasks";
+import { TaskControl } from "./TaskControl";
 import {
   battleRunAverageMs,
   battleRunRemainingMs,
@@ -74,6 +75,11 @@ export function BattleRunStatusPanel({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const active = isBattleRunActive(status);
   const report = supportPause?.report;
+  const { control } = useTaskStatus();
+  const current = control.active;
+  const matched = control.matches && active ? control.view : undefined;
+  const historical = current && !matched;
+  const paused = report || (matched ? matched.waiting || current?.phase === "paused" : !current && status?.phase === "paused");
 
   useEffect(() => {
     if (!active) return;
@@ -91,10 +97,15 @@ export function BattleRunStatusPanel({
   if (status?.maxRuns != null) {
     if (status.completedRuns >= status.maxRuns) {
       estimateText = "已完成";
-    } else if (status.phase === "paused") {
+    } else if (active && paused && !historical) {
       estimateText = "已暂停";
+    } else if (matched && (matched.holding || matched.ending)) {
+      estimateText = matched.state;
     } else if (active) {
-      const remainingMs = battleRunRemainingMs(status, displayNowMs);
+      // The business "paused" event can arrive after a confirmed resume.
+      const remainingMs = battleRunRemainingMs(
+        matched && status.phase === "paused" ? { ...status, phase: "running" } : status, displayNowMs,
+      );
       estimateText =
         remainingMs == null
           ? "计算中..."
@@ -116,7 +127,7 @@ export function BattleRunStatusPanel({
   return (
     <Box className="operation-log-panel battle-run-status-panel">
       <Flex align="center" justify="between" className="operation-log-header">
-        <Text size="1" weight="bold">{report || status?.phase === "paused" ? "运行状态 · 已暂停" : "运行状态"}</Text>
+        <Text size="1" weight="bold">{paused ? "运行状态 · 已暂停" : "运行状态"}</Text>
         <Flex gap="2" align="center">
           {report && supportPause ? (
             <>
@@ -127,7 +138,7 @@ export function BattleRunStatusPanel({
                 停止战斗
               </Button>
             </>
-          ) : active && onStop && (
+          ) : active && !historical && !matched?.ending && onStop && (
             <Button size="1" variant="soft" color="red" onClick={onStop}>
               停止战斗
             </Button>
@@ -143,14 +154,12 @@ export function BattleRunStatusPanel({
         </Flex>
       </Flex>
       <Box className="operation-log-list">
+        <TaskControl panel />
         {readError && (
           <Flex gap="2" align="center">
             <Text size="2" color="red" role="alert">{readError}</Text>
             <Button size="1" variant="soft" onClick={retry}>重新读取</Button>
           </Flex>
-        )}
-        {status?.errorMessage && (
-          <Text size="2" color="red" role="alert">{status.errorMessage}</Text>
         )}
         {supportPause?.error && (
           <Flex gap="2" align="center">
@@ -172,12 +181,16 @@ export function BattleRunStatusPanel({
             </div>
           </>
         )}
-        {status == null && !hasDailyRecord && !report && !supportPause?.error && !readError ? (
+        {current === null && !control.error && status == null && !hasDailyRecord && !report && !supportPause?.error && !readError ? (
           <Text size="2" className="operation-log-placeholder">尚无运行记录</Text>
         ) : (
           <>
             {status != null && (
               <>
+                {historical && <Text as="div" size="1" weight="bold">战斗记录</Text>}
+                {status.errorMessage && (
+                  <Text size="2" color="red" role="alert">{status.errorMessage}</Text>
+                )}
                 <div className="operation-log-entry">
                   <span className="operation-log-time">运行轮次：</span>
                   <span className="operation-log-msg">

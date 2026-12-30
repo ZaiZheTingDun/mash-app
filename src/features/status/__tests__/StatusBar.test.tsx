@@ -199,6 +199,7 @@ describe("StatusBar", () => {
   });
 
   it("shows an empty run-status panel and closes it", async () => {
+    vi.mocked(invoke).mockImplementation(async cmd => cmd === "get_automation_control" ? { revision: 0, active: null } : null);
     const onOpenChange = vi.fn();
     const user = userEvent.setup();
     renderTaskWindow(
@@ -208,7 +209,7 @@ describe("StatusBar", () => {
       />
     );
 
-    expect(screen.getByText("尚无运行记录")).toBeInTheDocument();
+    expect(await screen.findByText("尚无运行记录")).toBeInTheDocument();
     expect(screen.queryByText("单轮时间：")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "关闭运行状态" }));
     expect(onOpenChange).toHaveBeenCalledWith(false);

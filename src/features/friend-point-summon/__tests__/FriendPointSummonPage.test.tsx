@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type Event } from "@tauri-apps/api/event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderTaskWindow } from "../../../test/renderTaskWindow";
+import { CraftEssenceEnhancementPage } from "../../craft-essence-enhancement/CraftEssenceEnhancementPage";
 import { FriendPointSummonPage } from "../FriendPointSummonPage";
 
 describe("FriendPointSummonPage", () => {
@@ -255,5 +256,107 @@ describe("FriendPointSummonPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "停止召唤" }));
     expect(invoke).toHaveBeenCalledWith("stop_friend_point_summon_automation");
     expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([false, true])("controls the same summon throughout linked crafting (cleanup only: %s)", async cleanupOnly => {
+    const target = { kind: "friendPointSummon", runId: "summon-1" };
+    const stop = cleanupOnly ? "停止清理" : "停止召唤";
+    let revision = 0;
+    let paused = false;
+    let progress!: (currentScreen: string) => void;
+    vi.mocked(listen).mockImplementation(async (event, handler) => {
+      if (event === "friend-point-summon-automation-status") {
+        progress = currentScreen => handler({
+          event, id: 1, payload: {
+            status: "running", currentScreen,
+            completedBatches: cleanupOnly ? 0 : 2, summonedCount: cleanupOnly ? 0 : 200,
+          },
+        });
+      }
+      return () => {};
+    });
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "start_friend_point_summon_automation") revision++;
+      if (command === "get_friend_point_summon_automation_status") return { status: revision ? "running" : "idle" };
+      if (command === "set_automation_run_paused") {
+        paused = !!args && "paused" in args && args.paused === true;
+        revision++;
+      }
+      if (command === "get_automation_control" || command === "set_automation_run_paused") {
+        return { revision, active: revision ? {
+          ...target, phase: paused ? "paused" : "running", manualPause: paused, device: "available",
+        } : null };
+      }
+      return null;
+    });
+    const page = <FriendPointSummonPage onBack={vi.fn()} />;
+    const view = renderTaskWindow(page);
+    if (cleanupOnly) click("单独清理");
+    click(cleanupOnly ? "概念礼装强化" : "礼装仓满时");
+    fireEvent.click(screen.getByRole("radio", { name: "制作丸子 · 节省 QP" }));
+    click("确定");
+    click(cleanupOnly ? "开始清理" : "开始召唤");
+    await screen.findByRole("button", { name: "暂停任务" });
+    if (!cleanupOnly) {
+      expect(screen.getAllByRole("definition").map(item => item.textContent)).toEqual(["— / 3批", "—次"]);
+    }
+
+    const screens = cleanupOnly ? ["Crafting"] : ["Inventory", "Crafting", "FriendPointSummonMain"];
+    for (const currentScreen of screens) {
+      act(() => progress(currentScreen));
+      click("暂停任务");
+      await screen.findByRole("button", { name: "继续任务" });
+      if (currentScreen === "Crafting") {
+        view.rerender(<CraftEssenceEnhancementPage onBack={vi.fn()} />);
+        expect(screen.queryByRole("button", { name: "继续任务" })).toBeNull();
+        view.rerender(page);
+        expect(await screen.findByText("当前页面：搓丸子")).toBeVisible();
+      }
+      expect(screen.getByText("制作丸子 · 节省 QP")).toBeVisible();
+      expect(screen.getByRole("button", { name: stop })).toBeEnabled();
+      if (!cleanupOnly) {
+        expect(screen.getAllByRole("definition").map(item => item.textContent)).toEqual(["2 / 3批", "200次"]);
+      }
+      click("继续任务");
+      await screen.findByRole("button", { name: "暂停任务" });
+    }
+    const writes = vi.mocked(invoke).mock.calls.filter(([name]) => name === "set_automation_run_paused");
+    expect(writes.map(([, request]) => request)).toEqual(
+      screens.flatMap(() => [{ ...target, paused: true }, { ...target, paused: false }]),
+    );
+    click(stop);
+    expect(invoke).toHaveBeenCalledWith("stop_friend_point_summon_automation");
+  });
+
+  it("refreshes controls on completion but not on progress when control subscription failed", async () => {
+    const active = { kind: "friendPointSummon", runId: "summon-1", phase: "running", manualPause: false, device: "available" };
+    let status: "running" | "finished" = "running";
+    let publish!: (completedBatches: number) => void;
+    const readControl = vi.fn(() => status === "finished" ? { revision: 2, active: null } : { revision: 1, active });
+    vi.mocked(listen).mockImplementation(async (event, handler) => {
+      if (event === "automation-control-changed") throw new Error("监听失败");
+      if (event === "friend-point-summon-automation-status") {
+        publish = completedBatches => handler({
+          event, id: 1, payload: { status, completedBatches, summonedCount: completedBatches * 100 },
+        });
+      }
+      return () => {};
+    });
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command === "get_automation_control") return readControl();
+      if (command === "get_friend_point_summon_automation_status") return { status };
+      return null;
+    });
+    renderTaskWindow(<FriendPointSummonPage onBack={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "暂停任务" })).toBeEnabled();
+    readControl.mockClear();
+    await act(async () => publish(1));
+    await act(async () => publish(2));
+    expect(readControl).not.toHaveBeenCalled();
+    status = "finished";
+    await act(async () => publish(3));
+    expect(screen.getByRole("button", { name: "开始召唤" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /暂停任务|继续任务/ })).toBeNull();
+    expect(readControl).toHaveBeenCalledOnce();
   });
 });

@@ -69,9 +69,6 @@ export function listen<T>(
   handler: (event: Event<T>) => void,
 ): Promise<UnlistenFn> {
   if (shouldUseDevMock()) {
-    if (!["device-connection-changed", "battle-run-started", "battle-run-progress", "automation-status"].includes(event)) {
-      return Promise.resolve(() => {});
-    }
     const receive = (message: CustomEvent<T>) => handler({ event, id: 0, payload: message.detail });
     window.addEventListener(event, receive as EventListener);
     return Promise.resolve(() => window.removeEventListener(event, receive as EventListener));

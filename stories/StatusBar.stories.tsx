@@ -7,7 +7,10 @@ import { UpdateRestartDialog } from "../src/features/settings/UpdateRestartDialo
 import { useWindowTasks, WindowTasks } from "../src/features/status/useWindowTasks";
 import { EMPTY_AP_RECOVERY_USAGE } from "../src/types/battleRunStatus";
 import { battleSnapshot } from "../src/test/battleRun";
-import { invoke, previewBattleRun, previewPinnedSupportPause } from "../.storybook/tauri";
+import {
+  invoke, previewAutomationControl, previewBattleRun, previewControlReadFailure, previewPinnedSupportPause,
+} from "../.storybook/tauri";
+import type { ActiveAutomationControl } from "../src/types/automationControl";
 
 const availableUpdate = { currentVersion: "0.5.4", version: "0.5.5", body: "状态栏更新示例" };
 
@@ -95,14 +98,49 @@ export const Default: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "关闭运行状态" }));
   },
 };
+
+const draw: ActiveAutomationControl = {
+  kind: "lotteryDraw", runId: "draw", phase: "paused", manualPause: true, device: "unavailable",
+};
+
+export const DeviceWait: Story = {
+  name: "设备恢复后等待继续",
+  beforeEach: () => previewAutomationControl(draw),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "运行状态 · 已暂停" }));
+    await expect(await canvas.findByText(/设备不可用/)).toBeVisible();
+    await expect(canvas.getByText(/手动暂停/)).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "继续任务" })).toBeNull();
+    previewAutomationControl({ ...draw, device: "awaitingResume" });
+    await expect(await canvas.findByText(/设备已恢复，等待继续/)).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "继续任务" })).toBeEnabled();
+  },
+};
+
+export const ControlRetry: Story = {
+  name: "重新读取当前任务",
+  beforeEach: () => {
+    previewAutomationControl({ ...draw, device: "available" });
+    previewControlReadFailure(true);
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "运行状态" }));
+    await expect(await canvas.findByText(/读取控制状态失败/)).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "重新读取" })).toBeEnabled();
+    previewControlReadFailure(false);
+  },
+};
+
 export const PinnedSupportPaused: Story = {
   name: "运行状态中的固定助战",
   beforeEach: async () => {
-    await previewPinnedSupportPause();
     previewBattleRun(battleSnapshot({
       runId: "run", status: "paused", completedRuns: 2, maxRuns: 10, apRecoveryUsage: { ...EMPTY_AP_RECOVERY_USAGE, gold: 1 },
       startedAtMs: Date.now() - 150_000, lastCompletedAtMs: Date.now() - 10_000,
     }));
+    await previewPinnedSupportPause();
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);

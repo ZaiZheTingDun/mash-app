@@ -8,6 +8,7 @@ import { SectionHeading } from "../../components/common/SectionHeading";
 import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
 import { convertFileSrc, invoke } from "../../tauri";
+import { TaskControl } from "../status/TaskControl";
 import { usePageTask } from "../status/useWindowTasks";
 import { ProjectBar } from "../projects/ProjectBar";
 import type { Server } from "../../types/server";
@@ -242,6 +243,7 @@ function RankUpQuestServerPage({
           {statusMessage}
         </FooterNote>
         {readError && <Button variant="soft" onClick={retry}>重新读取</Button>}
+        {running && <TaskControl kind="battle" source={source} running={running} />}
         <TaskActionButton label={running ? "停止" : `开始${title}`} running={running} disabled={!running && !canStart}
           onClick={running ? () => void invoke("stop_automation").then(refresh) : handleStart} />
       </Flex>

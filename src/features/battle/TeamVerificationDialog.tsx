@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Text } from "@radix-ui/themes";
 import { invoke, listen } from "../../tauri";
 import type { TeamVerificationReport } from "../../types/teamVerification";
+import { useBattleDecision } from "../status/useWindowTasks";
 
 const KIND_LABELS = {
   servant: "从者",
@@ -18,6 +19,7 @@ const GRAND_CE_SLOT_LABELS = {
 
 export function TeamVerificationDialog() {
   const [report, setReport] = useState<TeamVerificationReport | null>(null);
+  const current = useBattleDecision("team", report?.runId);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,7 +57,7 @@ export function TeamVerificationDialog() {
   }, []);
 
   const submit = async (decision: "retry" | "skip" | "stop") => {
-    if (report == null || submitting.current) return;
+    if (!current || report == null || submitting.current) return;
     submitting.current = true;
     setBusy(true);
     setError(null);
@@ -78,7 +80,7 @@ export function TeamVerificationDialog() {
   };
 
   return (
-    <AlertDialog.Root open={report != null}>
+    <AlertDialog.Root open={current && report != null}>
       <AlertDialog.Content maxWidth="560px" onEscapeKeyDown={(event) => event.preventDefault()}>
         <AlertDialog.Title>编队检查未通过</AlertDialog.Title>
         <AlertDialog.Description size="2">

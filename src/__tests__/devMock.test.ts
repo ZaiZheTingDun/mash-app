@@ -259,14 +259,14 @@ describe("invokeDevMock project catalog", () => {
     const read = () => invokeDevMock("get_recent_battle_projects", { availableProjectIds: [id, copy.id] });
     expect(await read()).toEqual({ limit: 5, projectIds: [] });
     await invokeDevMock("set_recent_battle_project_limit", { limit: 0 });
-    await invokeDevMock("start_automation", { projectId: id, overrides: {} });
+    const runId = await invokeDevMock<string>("start_automation", { projectId: id, overrides: {} });
     expect(await read()).toEqual({ limit: 0, projectIds: [] });
     await invokeDevMock("set_recent_battle_project_limit", { limit: 5 });
     expect(await read()).toEqual({ limit: 5, projectIds: [id] });
-    await invokeDevMock("set_automation_paused", { paused: true });
+    await invokeDevMock("set_automation_run_paused", { kind: "battle", runId, paused: true });
     const paused = await invokeDevMock("get_automation_status");
     await expect(invokeDevMock("start_interlude_automation", { projectId: copy.id, workflow: { mode: "all" } }))
-      .rejects.toThrow("战斗自动化正在运行中");
+      .rejects.toBe("战斗自动化正在运行中，请先停止");
     expect(await invokeDevMock("get_automation_status")).toEqual(paused);
     expect(await read()).toEqual({ limit: 5, projectIds: [id] });
     await invokeDevMock("stop_automation");

@@ -1,5 +1,8 @@
 import { createPinPreview } from "../src/pinnedSupportDevMock";
-import { createBattleRunPreview, type BattlePreviewArgs } from "../src/battleRunDevMock";
+import { createAutomationPreview } from "../src/automationControlDevMock";
+import type { BattlePreviewArgs } from "../src/battleRunDevMock";
+import type { CraftEssenceEnhancementMode } from "../src/types/automation";
+import type { ActiveAutomationControl, SetAutomationRunPausedRequest } from "../src/types/automationControl";
 import type { BattleRunSnapshot } from "../src/types/battleRunStatus";
 import type { PinnedSupportPause } from "../src/types/pinnedSupport";
 import mashPortrait from "../sidecar/cv-code/tests/test_data/templates/team-confirm/narrow_servant_1_800190.png";
@@ -66,11 +69,7 @@ const bonuses = new Map([
   [1410, "牵绊 +5%"],
 ]);
 
-// Simulate the account window receiving a battle update or pause report.
 export async function listen(name: string, handler: (event: {payload: unknown}) => void) {
-  if (!["pinned-support-pause-updated", "battle-run-started", "battle-run-progress", "automation-status"].includes(name)) {
-    return () => {};
-  }
   const receive = (event: Event) => handler({ payload: (event as CustomEvent).detail });
   window.addEventListener(name, receive);
   return () => window.removeEventListener(name, receive);
@@ -92,9 +91,16 @@ export function previewServantCatalog(servants: Servant[]) {
 let pinPreview = createPinPreview();
 let pinReadState: "loading" | "failed" | undefined;
 let pause: PinnedSupportPause | null = null;
-let battle = createBattleRunPreview();
+let automation = createAutomationPreview();
+let controlReadFailed = false;
+export function previewControlReadFailure(failed: boolean) {
+  controlReadFailed = failed;
+}
+export function previewAutomationControl(active: ActiveAutomationControl | null) {
+  automation.publish(active);
+}
 export function previewBattleRun(snapshot: BattleRunSnapshot) {
-  battle = createBattleRunPreview(snapshot);
+  automation = createAutomationPreview(snapshot);
 }
 export function previewPinRead(state: "loading" | "failed") {
   pinReadState = state;
@@ -104,10 +110,13 @@ export async function previewPinnedSupport(candidateId: string, warning?: string
 }
 export async function previewPinnedSupportPause() {
   const { masterName, servantName } = await previewPinnedSupport("0");
+  const active = automation.active;
+  if (active?.kind !== "battle") throw new Error("请先设置战斗预览");
   pause = {
-    masterName, servantName, runId: "run", projectId: "preview", checkId: 1, refreshCount: 99,
+    masterName, servantName, runId: active.runId, projectId: "preview", checkId: 1, refreshCount: 99,
     reason: "刷新 99 次后仍未找到可确认的固定助战",
   };
+  previewAutomationControl({ ...active, phase: "awaitingDecision", manualPause: false });
 }
 export let autofill = createAutofillMock();
 export function previewGrandAutofill() {
@@ -146,13 +155,14 @@ export function resetPreviewSettings() {
   pinPreview = createPinPreview();
   pinReadState = undefined;
   pause = null;
-  battle = createBattleRunPreview();
+  automation = createAutomationPreview();
+  controlReadFailed = false;
   autofill = createAutofillMock();
 }
 
-interface PreviewArgs extends AutofillArgs, BattlePreviewArgs {
+interface PreviewArgs extends AutofillArgs, BattlePreviewArgs, Partial<SetAutomationRunPausedRequest> {
   query?: string;
-  paused?: boolean;
+  checkId?: number;
   decision?: "retry" | "stop";
   backend?: string;
   value?: unknown;
@@ -162,11 +172,12 @@ interface PreviewArgs extends AutofillArgs, BattlePreviewArgs {
   candidateId?: string;
   craftEssenceId?: number;
   grandBondOnly?: boolean;
-  mode?: EmulatorMode;
+  mode?: EmulatorMode | CraftEssenceEnhancementMode;
   path?: string | null;
 }
 
 export async function invoke(command: string, args?: PreviewArgs) {
+  if (command === "get_automation_control" && controlReadFailed) throw new Error("连接超时");
   const field = switches.get(command);
   if (field) {
     recognition = { ...recognition, [field]: args?.value };
@@ -214,12 +225,18 @@ export async function invoke(command: string, args?: PreviewArgs) {
       return;
     case "get_pinned_support_pause":
       return pause;
-    case "resolve_pinned_support_pause":
+    case "resolve_pinned_support_pause": {
+      const active = automation.active;
+      if (!pause || args?.runId !== pause.runId || args.checkId !== pause.checkId
+        || active?.kind !== "battle" || active.runId !== pause.runId || active.phase !== "awaitingDecision") {
+        throw new Error("助战暂停状态已变化");
+      }
       pause = null;
       window.dispatchEvent(new CustomEvent("pinned-support-pause-updated", { detail: null }));
-      if (args?.decision === "stop") battle.stop();
-      else battle.pause(false);
+      if (args.decision === "stop") automation.invoke("stop_automation");
+      else automation.retryBattle();
       return;
+    }
     case "get_servant_portrait_path":
       return args?.servantId === 1 && pinPreview.saved.size > 0 ? mashPortrait : null;
     case "get_servant_face_path":
@@ -274,22 +291,8 @@ export async function invoke(command: string, args?: PreviewArgs) {
       return pause ? "CN" : profile.server;
     case "set_server":
       return null;
-    case "start_automation":
-    case "start_rank_up_quest_automation":
-    case "start_interlude_automation":
-      return battle.start(command, args ?? {});
-    case "get_automation_status":
-      return battle.read();
-    case "set_automation_paused":
-      return battle.pause(Boolean(args?.paused));
-    case "stop_automation":
-      return battle.stop();
-    case "get_enhancement_automation_status":
-    case "get_friend_point_summon_automation_status":
-    case "get_lottery_draw_status":
-      return { status: "idle" };
-    case "get_craft_essence_enhancement_automation_status":
-      return { status: "idle", mode: "qpEfficient" };
+    case "stop_automation_after_current":
+      return null;
     case "get_device_connection":
       return connection;
     case "set_device_backend":
@@ -331,7 +334,7 @@ export async function invoke(command: string, args?: PreviewArgs) {
     }
     case "select_emulator":
       emulator = {
-        ...emulator, mode: args?.mode ?? "auto", selectedPath: args?.path ?? null, otherOverrideReady: false,
+        ...emulator, mode: (args?.mode as EmulatorMode) ?? "auto", selectedPath: args?.path ?? null, otherOverrideReady: false,
       };
       return null;
     case "allow_other_emulator_once":
@@ -356,8 +359,11 @@ export async function invoke(command: string, args?: PreviewArgs) {
       return catalog;
     case "get_attack_card_icon_paths":
       return ["宝具", "红卡", "蓝卡", "绿卡", "任意"].map(name => ({ path: null, name }));
-    default:
+    default: {
+      const result = automation.invoke(command, args);
+      if (result !== undefined) return result;
       throw new Error(`Storybook 未提供命令示例数据 ${command}`);
+    }
   }
 }
 

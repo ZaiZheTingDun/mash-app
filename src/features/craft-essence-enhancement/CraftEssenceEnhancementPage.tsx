@@ -7,6 +7,7 @@ import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
 import { invoke } from "../../tauri";
 import type { CraftEssenceEnhancementMode } from "../../types/automation";
+import { TaskControl } from "../status/TaskControl";
 import { usePageTask } from "../status/useWindowTasks";
 
 interface CraftEssenceEnhancementPageProps {
@@ -109,7 +110,10 @@ export function CraftEssenceEnhancementPage({
           {error || `当前页面：${currentScreen ? SCREEN_LABELS[currentScreen] ?? currentScreen : running ? "正在识别…" : "等待启动"}`}
         </FooterNote>
         {readError && <Button variant="soft" onClick={refresh}>重新读取</Button>}
-        <TaskActionButton label={running ? "停止" : "开始制作丸子"} running={running} onClick={running ? handleStop : handleStart} />
+        <Flex gap="5" align="end" justify="end" wrap="wrap">
+          <TaskControl kind="craftEssenceEnhancement" running={running} />
+          <TaskActionButton label={running ? "停止" : "开始制作丸子"} running={running} onClick={running ? handleStop : handleStart} />
+        </Flex>
       </Flex>
     </main>
   );
