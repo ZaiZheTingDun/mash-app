@@ -1,157 +1,15 @@
 use super::*;
-use crate::automation_control::{run::AutomationRun, ControlPhase};
-use crate::control_signal::Waiting;
-use crate::device_operation::{AutomationKind, DeviceOperation, DeviceOperationCoordinator};
-use crate::touch::DragPath;
+pub(super) use crate::automation_control::test_support::{drive, element, tap, Action, Rig};
+use crate::automation_control::ControlPhase;
+use crate::device_operation::AutomationKind;
 use serde_json::{json, Value};
-use std::sync::mpsc;
-
-const LIMIT: Duration = Duration::from_secs(5);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Action {
-    Tap(u32, u32),
-    Swipe(u32),
-}
-
-pub(super) fn tap(p: Point) -> Action {
-    let (x, y) = p.to_physical(1920, 1080);
-    Action::Tap(x, y)
-}
-
-#[derive(Default)]
-struct Input {
-    actions: Vec<Action>,
-    failure: bool,
-    during: Option<Box<dyn FnOnce() + Send>>,
-}
-
-struct Touch(Arc<Mutex<Input>>);
-
-impl Touch {
-    fn record(&self, action: Action) -> Result<(), String> {
-        let mut input = self.0.lock().unwrap();
-        input.actions.push(action);
-        if let Some(callback) = input.during.take() {
-            callback();
-        }
-        if std::mem::take(&mut input.failure) {
-            return Err("touch failed".into());
-        }
-        Ok(())
-    }
-}
-
-impl TouchBackend for Touch {
-    fn name(&self) -> &'static str {
-        "test"
-    }
-    fn tap(&mut self, x: u32, y: u32) -> Result<(), String> {
-        self.record(Action::Tap(x, y))
-    }
-    fn swipe(&mut self, _: (u32, u32), _: (u32, u32), ms: u32) -> Result<(), String> {
-        self.record(Action::Swipe(ms))
-    }
-    fn swipe_with_settle(
-        &mut self,
-        _: (u32, u32),
-        _: (u32, u32),
-        _: u32,
-        _: u32,
-    ) -> Result<(), String> {
-        panic!("unexpected swipe with settle")
-    }
-    fn drag_path(&mut self, _: DragPath) -> Result<(), String> {
-        panic!("unexpected drag path")
-    }
-}
-
-pub(super) struct Rig {
-    _run: AutomationRun,
-    pub(super) control: AutomationControl,
-    pub(super) devices: DeviceOperationCoordinator,
-    input: Arc<Mutex<Input>>,
-    waits: mpsc::Receiver<Waiting>,
-    last_wait: Option<Duration>,
-    now: Duration,
-}
-
-impl Rig {
-    pub(super) fn actions(&self) -> Vec<Action> {
-        self.input.lock().unwrap().actions.clone()
-    }
-
-    pub(super) fn fail_next(&self) {
-        self.input.lock().unwrap().failure = true;
-    }
-
-    fn expect_wait(&mut self, expected: Option<Duration>) {
-        let deadline = std::time::Instant::now() + LIMIT;
-        loop {
-            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-            assert!(!remaining.is_zero(), "missing wait {expected:?}");
-            let event = self.waits.recv_timeout(remaining).expect("missing wait");
-            // A pause or resume can race with a repeat of the previous wait.
-            if expected.is_some() != self.last_wait.is_some()
-                && event == Waiting::Change(self.last_wait)
-            {
-                continue;
-            }
-            assert_eq!(event, Waiting::Change(expected));
-            self.last_wait = expected;
-            return;
-        }
-    }
-
-    pub(super) fn wait(&mut self, ms: u64) {
-        self.expect_wait(Some(Duration::from_millis(ms)));
-    }
-
-    pub(super) fn advance(&mut self, ms: u64) {
-        self.now += Duration::from_millis(ms);
-        // The real condvar can time out repeatedly while the test clock is
-        // frozen. Separate those reports even if the next wait is just as long.
-        let mut repeats = Vec::new();
-        self.control.set_test_time_with(self.now, || {
-            repeats.extend(self.waits.try_iter());
-        });
-        for event in repeats {
-            assert_eq!(event, Waiting::Change(self.last_wait));
-        }
-    }
-
-    pub(super) fn wait_paused(&mut self) {
-        self.expect_wait(None);
-        assert_eq!(self.control.snapshot().phase, ControlPhase::Paused);
-    }
-
-    pub(super) fn pause(&mut self) {
-        self.control.request_pause().unwrap();
-        self.wait_paused();
-    }
-
-    pub(super) fn resume(&self) {
-        self.control.request_resume().unwrap();
-    }
-}
 
 pub(super) fn setup(replies: impl IntoIterator<Item = Value>) -> (EnhancementRunner, Rig) {
-    let devices = DeviceOperationCoordinator::default();
-    let run = AutomationRun::new(
-        devices
-            .reserve(DeviceOperation::Automation(
-                AutomationKind::ServantEnhancement,
-            ))
-            .unwrap(),
-    );
-    let control = run.control();
-    control.set_test_time(Duration::ZERO);
-    let waits = run.lease().cancellation().signal().observe_waits();
-    let input = Arc::default();
+    let (touch, rig) = Rig::new(AutomationKind::ServantEnhancement);
     let runner = EnhancementRunner::new(
-        Box::new(Touch(Arc::clone(&input))),
+        Box::new(touch),
         SidecarClient::scripted(replies),
-        run.control(),
+        rig.control.clone(),
         (1920, 1080),
         EnhancementTarget {
             id: 1,
@@ -164,15 +22,6 @@ pub(super) fn setup(replies: impl IntoIterator<Item = Value>) -> (EnhancementRun
         None,
         |_, _| {},
     );
-    let rig = Rig {
-        _run: run,
-        control,
-        devices,
-        input,
-        waits,
-        last_wait: None,
-        now: Duration::ZERO,
-    };
     (runner, rig)
 }
 
@@ -182,42 +31,11 @@ impl EnhancementRunner {
     }
 }
 
-// Exercise the real control waits with a deterministic clock. Always unblock
-// the worker if a test assertion fails, including an unexpected extra wait.
-pub(super) fn drive<T: Send>(
-    rig: &mut Rig,
-    task: impl FnOnce() -> T + Send,
-    steps: impl FnOnce(&mut Rig),
-) -> T {
-    struct CancelOnPanic(AutomationControl);
-    impl Drop for CancelOnPanic {
-        fn drop(&mut self) {
-            if std::thread::panicking() {
-                self.0.request_stop();
-            }
-        }
-    }
-
-    std::thread::scope(|scope| {
-        let _guard = CancelOnPanic(rig.control.clone());
-        let (tx, rx) = mpsc::channel();
-        scope.spawn(move || {
-            let _ = tx.send(task());
-        });
-        steps(rig);
-        rx.recv_timeout(LIMIT).expect("runner did not return")
-    })
-}
-
 pub(super) fn ocr(text: &str) -> OcrRegionResult {
     OcrRegionResult {
         full_text: text.into(),
         fragments: vec![],
     }
-}
-
-pub(super) fn element(found: bool) -> Value {
-    json!({"found": found, "x": 0.3, "y": 0.5, "score": if found { 1.0 } else { 0.0 }})
 }
 
 pub(super) fn screen(keys: &[&str]) -> Vec<Value> {
@@ -228,27 +46,6 @@ pub(super) fn screen(keys: &[&str]) -> Vec<Value> {
             .map(|p| element(keys.contains(&p.key))),
     );
     replies
-}
-
-#[test]
-fn clock_advance_discards_only_repeated_reports_from_the_previous_instant() {
-    let (_, mut rig) = setup([]);
-    let (tx, rx) = mpsc::channel();
-    rig.waits = rx;
-    let report = |ms| {
-        tx.send(Waiting::Change(Some(Duration::from_millis(ms))))
-            .unwrap()
-    };
-    for (old, next) in [(1, 900), (400, 400)] {
-        report(old);
-        rig.wait(old);
-        report(old);
-        report(old);
-        rig.advance(old);
-        report(next);
-        rig.wait(next);
-        assert!(rig.waits.try_recv().is_err());
-    }
 }
 
 #[test]
@@ -312,10 +109,10 @@ fn pause_during_drag_is_acknowledged_only_after_the_swipe_returns() {
         json!({"fullText":"20/20"}),
     ]);
     let control = rig.control.clone();
-    rig.input.lock().unwrap().during = Some(Box::new(move || {
+    rig.during_next(move || {
         control.request_pause().unwrap();
         assert_eq!(control.snapshot().phase, ControlPhase::Pausing);
-    }));
+    });
     drive(
         &mut rig,
         || runner.handle_material_select(&ocr(&"EXP ".repeat(8))),

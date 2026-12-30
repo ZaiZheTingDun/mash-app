@@ -6,7 +6,7 @@ use crate::screen::ReadCraftEssenceGridResult;
 pub(super) enum GridRead {
     Ready(Vec<CraftEssenceGridCell>),
     Wait,
-    Stop,
+    Finished,
 }
 
 #[derive(Debug, PartialEq)]
@@ -69,45 +69,34 @@ impl CraftEssenceEnhancementRunner<'_> {
                 "MaterialSelect",
                 "打开素材筛选，只显示 1 星以选择唯一同名副本",
             );
-            return Ok(self.open_material_setting(FILTER_BUTTON));
+            return self.open_material_setting(FILTER_BUTTON);
         }
         if !self.order_configured {
             self.emit("MaterialSelect", "打开素材排序设置");
-            return Ok(self.open_material_setting(ORDER_BUTTON));
+            return self.open_material_setting(ORDER_BUTTON);
         }
         let descending = self.probe("button_enhancement_ce_select_ce_desc")?;
         if descending != material_selection_descending(self.strategy_stage) {
             self.emit("MaterialSelect", "切换为等级升序，从顶部开始选择强化素材");
-            if !self.tap_at("MaterialSelect", ORDER_DIRECTION_BUTTON) {
-                return Ok(GridRead::Stop);
-            }
+            self.tap_at("MaterialSelect", ORDER_DIRECTION_BUTTON)?;
             self.materials.request_reset();
-            thread::sleep(Duration::from_millis(650));
+            self.wait_ms(650)?;
             return Ok(GridRead::Wait);
         }
         let grid = self
-            .sidecar()
-            .read_craft_essence_grid(
-                None,
-                "enhancement_ce/item_ce_bar_bronze",
-                1920.0,
-                ITEM_GRID_REGION,
-                1.2,
-            )
+            .read_grid()
             .recoverable()?
-            .map_err(|error| format!("读取礼装素材列表失败: {error}"))?;
+            .context("读取礼装素材列表失败")?;
         match self.materials.observe_grid(&grid)? {
             GridStep::Reset(thumb_y) => {
                 self.emit("MaterialSelect", "将素材列表复位到顶部");
-                if !self.swipe_at(
+                self.swipe_at(
                     "MaterialSelect",
                     Point::new(LIST_SCROLLBAR_X, thumb_y),
                     Point::new(LIST_SCROLLBAR_X, LIST_SCROLLBAR_OVERSHOOT_Y),
                     520,
-                ) {
-                    return Ok(GridRead::Stop);
-                }
-                thread::sleep(Duration::from_millis(700));
+                )?;
+                self.wait_ms(700)?;
                 return Ok(GridRead::Wait);
             }
             GridStep::Retry => {
@@ -118,7 +107,7 @@ impl CraftEssenceEnhancementRunner<'_> {
                         grid.diagnostics.invalid_cell_count
                     ),
                 );
-                thread::sleep(Duration::from_millis(450));
+                self.wait_ms(450)?;
                 return Ok(GridRead::Wait);
             }
             GridStep::Ready => {}
@@ -139,12 +128,7 @@ impl CraftEssenceEnhancementRunner<'_> {
             self.initial_bombs_counted = true;
             if self.completed_bombs >= TARGET_BOMB_COUNT {
                 self.strategy_stage = StrategyStage::QpEfficientComplete;
-                self.transition(LifecycleEvent::Finished);
-                self.emit(
-                    "QpEfficientComplete",
-                    "已识别到 8 个锁定的 50 级丸子，节省 QP 策略完成；程序不会解锁任何礼装",
-                );
-                return Ok(GridRead::Stop);
+                return Ok(GridRead::Finished);
             }
             if self.completed_bombs > 0 {
                 self.emit(
@@ -159,12 +143,10 @@ impl CraftEssenceEnhancementRunner<'_> {
         Ok(GridRead::Ready(grid.cells))
     }
 
-    fn open_material_setting(&mut self, point: Point) -> GridRead {
-        if !self.tap_at("MaterialSelect", point) {
-            return GridRead::Stop;
-        }
-        thread::sleep(Duration::from_millis(800));
-        GridRead::Wait
+    fn open_material_setting(&mut self, point: Point) -> AutomationResult<GridRead> {
+        self.tap_at("MaterialSelect", point)?;
+        self.wait_ms(800)?;
+        Ok(GridRead::Wait)
     }
 }
 
@@ -172,7 +154,7 @@ pub(super) fn advance(
     io: &mut impl MaterialIo,
     batch: Batch,
     at_bottom: bool,
-) -> AutomationResult<bool> {
+) -> AutomationResult<Step> {
     let state = io.selection();
     state.scrolls = next_page_scan_count(state.scrolls, MATERIAL_PAGE_MAX_SCROLLS, at_bottom);
     let selected = state.selected;
@@ -182,9 +164,10 @@ pub(super) fn advance(
             io.status("已识别到礼装列表底部，不再继续滚动");
         }
         if batch.stage == StrategyStage::BombSelectedForFeed && batch.inventory && selected == 0 {
-            io.finish();
-            io.status("没有可用的未锁定、已升级 1 星礼装；一星和二星素材均已消耗完");
-            return Ok(false);
+            return Ok(Step::Finished {
+                screen: "MaterialSelect",
+                message: "没有可用的未锁定、已升级 1 星礼装；一星和二星素材均已消耗完".into(),
+            });
         }
         let reason = match batch.stage {
             StrategyStage::BombBaseSelected => {
@@ -206,9 +189,7 @@ pub(super) fn advance(
     io.status(&format!(
         "当前已选 {selected} / {required}，向下查找更多素材"
     ));
-    if !io.input(Input::Scroll)? {
-        return Ok(false);
-    }
-    io.wait(700);
-    Ok(true)
+    io.input(Input::Scroll)?;
+    io.wait(700)?;
+    Ok(Step::Continue)
 }

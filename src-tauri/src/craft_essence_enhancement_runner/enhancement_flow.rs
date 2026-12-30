@@ -3,190 +3,18 @@
 use super::*;
 
 impl CraftEssenceEnhancementRunner<'_> {
-    #[cfg(any())]
-    pub(super) fn handle_selected_main(&mut self, template_ready: bool) -> AutomationResult<bool> {
-        let ready = if template_ready {
-            self.enhance_button_absent_recovery_taps = 0;
-            true
-        } else {
-            let button_match = match self
-                .sidecar()
-                .find_element_by_name(None, SCREEN_NAME, "button_enhancement_ready")
-                .recoverable()?
-            {
-                Ok(button_match) => button_match,
-                Err(err) => {
-                    self.fail(
-                        "CraftEssenceEnhancement",
-                        format!("识别强化按钮失败: {err}"),
-                    );
-                    return Ok(false);
-                }
-            };
-            let mean_luma = match self
-                .sidecar()
-                .read_region_luma(None, ENHANCE_BUTTON_REGION)
-                .recoverable()?
-            {
-                Ok(mean_luma) => mean_luma,
-                Err(err) => {
-                    self.fail(
-                        "CraftEssenceEnhancement",
-                        format!("读取强化按钮亮度失败: {err}"),
-                    );
-                    return Ok(false);
-                }
-            };
-            match classify_enhancement_button(button_match.score, mean_luma) {
-                EnhancementReadyState::Absent => {
-                    self.enhance_button_absent_recovery_taps += 1;
-                    if self.enhance_button_absent_recovery_taps
-                        >= ENHANCE_BUTTON_ABSENT_MAX_RECOVERY_TAPS
-                    {
-                        self.fail(
-                            "CraftEssenceEnhancement",
-                            format!(
-                                "主页面状态中未检测到强化按钮（形状分数 {:.3}）",
-                                button_match.score
-                            ),
-                        );
-                        return Ok(false);
-                    }
-                    self.emit(
-                        "EnhancementResultRecovery",
-                        &format!(
-                            "未检测到强化按钮，尝试点击顶部返回（形状分数 {:.3}）",
-                            button_match.score
-                        ),
-                    );
-                    if !self.tap_at("EnhancementResultRecovery", ENHANCEMENT_SKIP_BUTTON) {
-                        return Ok(false);
-                    }
-                    thread::sleep(Duration::from_millis(700));
-                    return Ok(true);
-                }
-                EnhancementReadyState::Ready => {
-                    self.enhance_button_absent_recovery_taps = 0;
-                    self.emit(
-                        "CraftEssenceEnhancement",
-                        &format!(
-                            "通过按钮形状和亮度确认强化已就绪（分数 {:.3}，亮度 {mean_luma:.1}）",
-                            button_match.score
-                        ),
-                    );
-                    true
-                }
-                EnhancementReadyState::NotReady => {
-                    self.enhance_button_absent_recovery_taps = 0;
-                    false
-                }
-                EnhancementReadyState::Transitioning => {
-                    self.enhance_button_absent_recovery_taps = 0;
-                    self.emit(
-                        "CraftEssenceEnhancement",
-                        &format!(
-                            "强化按钮状态正在变化，继续等待（分数 {:.3}，亮度 {mean_luma:.1}）",
-                            button_match.score
-                        ),
-                    );
-                    thread::sleep(Duration::from_millis(500));
-                    return Ok(true);
-                }
-            }
-        };
-
-        if ready {
-            self.post_enhancement_not_ready_checks = 0;
-        } else {
-            self.post_enhancement_not_ready_checks =
-                self.post_enhancement_not_ready_checks.saturating_add(1);
-        }
-
-        Ok(
-            match selected_main_action(
-                ready,
-                self.recommend_execute_tapped,
-                self.completed_enhancements,
-                self.post_enhancement_not_ready_checks,
-            ) {
-                SelectedMainAction::OpenRecommendation => {
-                    if self.recommend_open_attempts >= RECOMMEND_OPEN_MAX_ATTEMPTS {
-                        self.fail(
-                            "CraftEssenceEnhancement",
-                            "多次点击推荐选择后，对话框仍未打开".into(),
-                        );
-                        return Ok(false);
-                    }
-                    self.emit("CraftEssenceEnhancement", "打开推荐强化素材设置");
-                    if !self.tap_at("CraftEssenceEnhancement", RECOMMEND_MATERIAL_BUTTON) {
-                        return Ok(false);
-                    }
-                    self.recommend_open_attempts += 1;
-                    thread::sleep(Duration::from_millis(800));
-                    true
-                }
-                SelectedMainAction::WaitForAutoSelection => {
-                    self.emit("CraftEssenceEnhancement", "等待自动配置强化素材");
-                    thread::sleep(Duration::from_millis(700));
-                    true
-                }
-                SelectedMainAction::Enhance => {
-                    if self.enhance_open_attempts >= ENHANCE_OPEN_MAX_ATTEMPTS {
-                        self.fail(
-                            "CraftEssenceEnhancement",
-                            "多次点击强化按钮后，确认对话框仍未打开".into(),
-                        );
-                        return Ok(false);
-                    }
-                    self.emit(
-                        "CraftEssenceEnhancement",
-                        &format!("开始第 {} 次强化", self.completed_enhancements + 1),
-                    );
-                    if !self.tap_probe_or_point(
-                        "CraftEssenceEnhancement",
-                        "button_enhancement_ready",
-                        ENHANCE_BUTTON,
-                    )? {
-                        return Ok(false);
-                    }
-                    self.enhance_open_attempts += 1;
-                    thread::sleep(Duration::from_millis(800));
-                    true
-                }
-                SelectedMainAction::Finished => {
-                    self.transition(LifecycleEvent::Finished);
-                    self.emit(
-                        "CraftEssenceEnhancement",
-                        &format!(
-                            "自动强化结束：概念礼装已满级或没有可用强化素材（共完成 {} 次强化）",
-                            self.completed_enhancements
-                        ),
-                    );
-                    false
-                }
-            },
-        )
-    }
-
-    pub(super) fn handle_enhancement_confirm_dialog(&mut self) -> bool {
+    pub(super) fn handle_enhancement_confirm_dialog(&mut self) -> AutomationResult<Step> {
         if self.pending_enhancement_stage.is_some() {
             self.awaiting_enhancement_return = true;
             self.enhancement_return_waits = 0;
             self.enhancement_main_return_checks = 0;
-            thread::sleep(Duration::from_millis(500));
-            return true;
+            self.wait_ms(500)?;
+            return Ok(Step::Continue);
         }
-        match confirm_enhancement(self.strategy_stage, self.materials.committed, |point| {
+        confirm_enhancement(self.strategy_stage, self.materials.committed, |point| {
             self.emit("EnhancementConfirmDialog", "确认执行概念礼装强化");
             self.tap_at("EnhancementConfirmDialog", point)
-        }) {
-            Ok(true) => {}
-            Ok(false) => return false,
-            Err(message) => {
-                self.fail("EnhancementConfirmDialog", message);
-                return false;
-            }
-        }
+        })?;
         self.pending_enhancement_stage = Some(self.strategy_stage);
         self.pending_exp_overflow = false;
         self.awaiting_enhancement_return = true;
@@ -194,44 +22,39 @@ impl CraftEssenceEnhancementRunner<'_> {
         self.enhancement_return_waits = 0;
         self.enhancement_main_return_checks = 0;
         self.post_enhancement_target_read_failures = 0;
-        thread::sleep(Duration::from_millis(900));
-        true
+        self.wait_ms(900)?;
+        Ok(Step::Continue)
     }
 
-    pub(super) fn handle_enhanced_material_warning_dialog(&mut self) -> bool {
+    pub(super) fn handle_enhanced_material_warning_dialog(&mut self) -> AutomationResult<Step> {
         if self.pending_enhancement_stage.is_some()
             || !enhancement_confirm_can_arm(self.strategy_stage, self.materials.committed)
         {
-            self.fail(
+            return Err(AutomationError::at(
                 "EnhancedMaterialWarningDialog",
                 format!(
                     "当前策略阶段或素材提交状态不允许确认已强化素材: {:?}",
                     self.strategy_stage
                 ),
-            );
-            return false;
+            ));
         }
         self.emit(
             "EnhancedMaterialWarningDialog",
             "确认本批只包含已登记的经验包，滑动解锁本次决定按钮",
         );
-        if !self.swipe_at(
+        self.swipe_at(
             "EnhancedMaterialWarningDialog",
             ENHANCED_MATERIAL_WARNING_SLIDER_FROM,
             ENHANCED_MATERIAL_WARNING_SLIDER_TO,
             900,
-        ) {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(450));
-        if !self.tap_at(
+        )?;
+        self.wait_ms(450)?;
+        self.tap_at(
             "EnhancedMaterialWarningDialog",
             ENHANCED_MATERIAL_WARNING_DECIDE_BUTTON,
-        ) {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(800));
-        true
+        )?;
+        self.wait_ms(800)?;
+        Ok(Step::Continue)
     }
 
     fn record_completed_enhancement(&mut self) {
@@ -247,22 +70,22 @@ impl CraftEssenceEnhancementRunner<'_> {
         self.materials.seen.clear();
     }
 
-    pub(super) fn handle_enhancement_return(&mut self, screen: Screen) -> AutomationResult<bool> {
+    pub(super) fn handle_enhancement_return(&mut self, screen: Screen) -> AutomationResult<Step> {
         Ok(
             match enhancement_return_action(screen, self.enhancement_left_main) {
                 EnhancementReturnAction::ObserveReturnedMain => {
                     self.enhancement_main_return_checks =
                         self.enhancement_main_return_checks.saturating_add(1);
                     self.emit("EnhancementAnimation", "确认已返回概念礼装强化页面");
-                    if !self.tap_at("EnhancementAnimation", ENHANCEMENT_SKIP_BUTTON) {
-                        return Ok(false);
+                    if !self.tap_animation(ENHANCEMENT_SKIP_BUTTON)? {
+                        return Ok(Step::Continue);
                     }
-                    thread::sleep(Duration::from_millis(700));
+                    self.wait_ms(700)?;
                     if !enhancement_main_return_confirmed(self.enhancement_main_return_checks) {
-                        return Ok(true);
+                        return Ok(Step::Continue);
                     }
                     let target = match self
-                        .sidecar()
+                        .sidecar()?
                         .read_craft_essence_main_target(None)
                         .recoverable()?
                     {
@@ -272,17 +95,16 @@ impl CraftEssenceEnhancementRunner<'_> {
                                 self.post_enhancement_target_read_failures.saturating_add(1);
                             if self.post_enhancement_target_read_failures >= GRID_READ_MAX_FAILURES
                             {
-                                self.fail(
+                                return Err(AutomationError::at(
                                     "CraftEssenceEnhancement",
-                                    format!("强化后读取目标等级上限失败: {err}"),
-                                );
-                                return Ok(false);
+                                    err.context("强化后读取目标等级上限失败"),
+                                ));
                             }
                             self.emit(
                                 "CraftEssenceEnhancement",
                                 "强化后目标等级上限读取不稳定，原地重试",
                             );
-                            return Ok(true);
+                            return Ok(Step::Continue);
                         }
                     };
                     let evidence = if self.pending_exp_overflow {
@@ -319,7 +141,7 @@ impl CraftEssenceEnhancementRunner<'_> {
                                 "强化后已两次确认目标槽为空，重新检查丸子列表"
                             },
                         );
-                        return Ok(true);
+                        return Ok(Step::Continue);
                     }
                     let completed_stage = match complete_pending_enhancement(
                         &mut self.pending_enhancement_stage,
@@ -331,21 +153,18 @@ impl CraftEssenceEnhancementRunner<'_> {
                                 self.post_enhancement_target_read_failures.saturating_add(1);
                             if self.post_enhancement_target_read_failures >= GRID_READ_MAX_FAILURES
                             {
-                                self.fail(
+                                return Err(AutomationError::at(
                                     "CraftEssenceEnhancement",
                                     format!("强化后无法确认目标等级上限（OCR：{}）", target.text),
-                                );
-                                return Ok(false);
+                                ));
                             }
+                            let failures = self.post_enhancement_target_read_failures;
+                            let text = &target.text;
                             self.emit(
-                            "CraftEssenceEnhancement",
-                            &format!(
-                                "强化后暂未识别到目标等级上限，原地重试（{}/{GRID_READ_MAX_FAILURES}，OCR：{}）",
-                                self.post_enhancement_target_read_failures,
-                                target.text
-                            ),
-                        );
-                            return Ok(true);
+                                "CraftEssenceEnhancement",
+                                &format!("强化后暂未识别到目标等级上限，原地重试（{failures}/{GRID_READ_MAX_FAILURES}，OCR：{text}）"),
+                            );
+                            return Ok(Step::Continue);
                         }
                         Err(EnhancementCompletionError::CapMismatch { expected, actual }) => {
                             let expected_label = if self.pending_enhancement_stage
@@ -355,29 +174,24 @@ impl CraftEssenceEnhancementRunner<'_> {
                             } else {
                                 expected.to_string()
                             };
-                            self.fail(
-                            "CraftEssenceEnhancement",
-                            format!(
-                                "强化后目标等级上限校验失败：识别为 {}/{}，当前阶段要求上限 {expected_label}；不会登记本次产物",
-                                target.level.unwrap_or(0),
-                                actual.unwrap_or(0)
-                            ),
-                        );
-                            return Ok(false);
+                            let level = target.level.unwrap_or(0);
+                            let cap = actual.unwrap_or(0);
+                            return Err(AutomationError::at(
+                                "CraftEssenceEnhancement",
+                                format!("强化后目标等级上限校验失败：识别为 {level}/{cap}，当前阶段要求上限 {expected_label}；不会登记本次产物"),
+                            ));
                         }
                         Err(EnhancementCompletionError::MissingPending) => {
-                            self.fail(
+                            return Err(AutomationError::at(
                                 "CraftEssenceEnhancement",
-                                "强化返回时没有待结算记录，拒绝重复结算".into(),
-                            );
-                            return Ok(false);
+                                "强化返回时没有待结算记录，拒绝重复结算",
+                            ));
                         }
                         Err(EnhancementCompletionError::IllegalStage(stage)) => {
-                            self.fail(
+                            return Err(AutomationError::at(
                                 "CraftEssenceEnhancement",
                                 format!("强化返回记录包含非法策略阶段: {stage:?}"),
-                            );
-                            return Ok(false);
+                            ));
                         }
                     };
                     if !target.found {
@@ -449,58 +263,54 @@ impl CraftEssenceEnhancementRunner<'_> {
                             self.completed_enhancements
                         ),
                     );
-                    true
+                    Step::Continue
                 }
                 EnhancementReturnAction::WaitForConfirmationClose => {
                     self.enhancement_main_return_checks = 0;
                     self.enhancement_return_waits = self.enhancement_return_waits.saturating_add(1);
                     if self.enhancement_return_waits >= ENHANCEMENT_RETURN_MAX_WAITS {
-                        self.fail(
+                        return Err(AutomationError::at(
                             "EnhancementConfirmDialog",
-                            "点击决定后，强化确认对话框仍未关闭".into(),
-                        );
-                        return Ok(false);
+                            "点击决定后，强化确认对话框仍未关闭",
+                        ));
                     }
-                    thread::sleep(Duration::from_millis(500));
-                    true
+                    self.wait_ms(500)?;
+                    Step::Continue
                 }
                 EnhancementReturnAction::CloseExpOverflow => {
                     self.enhancement_main_return_checks = 0;
                     self.enhancement_left_main = true;
                     self.enhancement_return_waits = self.enhancement_return_waits.saturating_add(1);
                     if self.enhancement_return_waits >= ENHANCEMENT_RETURN_MAX_WAITS {
-                        self.fail(
+                        return Err(AutomationError::at(
                             "EnhancementAnimation",
-                            "经验值溢出提示持续未关闭，等待概念礼装强化结束超时".into(),
-                        );
-                        return Ok(false);
+                            "经验值溢出提示持续未关闭，等待概念礼装强化结束超时",
+                        ));
                     }
                     self.emit(
                         "EnhancementAnimation",
                         "检测到大成功或极大成功导致经验值溢出，关闭未使用素材提示",
                     );
-                    if !self.tap_at("EnhancementAnimation", EXP_OVERFLOW_CLOSE_BUTTON) {
-                        return Ok(false);
+                    if !self.tap_animation(EXP_OVERFLOW_CLOSE_BUTTON)? {
+                        return Ok(Step::Continue);
                     }
                     self.pending_exp_overflow = true;
-                    thread::sleep(Duration::from_millis(700));
-                    true
+                    self.wait_ms(700)?;
+                    Step::Continue
                 }
                 EnhancementReturnAction::TapSkip { mark_left_main } => {
                     self.enhancement_main_return_checks = 0;
                     self.enhancement_left_main |= mark_left_main;
                     self.enhancement_return_waits = self.enhancement_return_waits.saturating_add(1);
                     if self.enhancement_return_waits >= ENHANCEMENT_RETURN_MAX_WAITS {
-                        self.fail(
+                        return Err(AutomationError::at(
                             "EnhancementAnimation",
                             if self.enhancement_left_main {
                                 "等待概念礼装强化结束超时"
                             } else {
                                 "点击决定后未能确认进入强化动画"
-                            }
-                            .into(),
-                        );
-                        return Ok(false);
+                            },
+                        ));
                     }
                     self.emit(
                         "EnhancementAnimation",
@@ -510,18 +320,17 @@ impl CraftEssenceEnhancementRunner<'_> {
                             "等待进入强化动画"
                         },
                     );
-                    if !self.tap_at("EnhancementAnimation", ENHANCEMENT_SKIP_BUTTON) {
-                        return Ok(false);
+                    if !self.tap_animation(ENHANCEMENT_SKIP_BUTTON)? {
+                        return Ok(Step::Continue);
                     }
-                    thread::sleep(Duration::from_millis(700));
-                    true
+                    self.wait_ms(700)?;
+                    Step::Continue
                 }
                 EnhancementReturnAction::Unexpected => {
-                    self.fail(
+                    return Err(AutomationError::at(
                         "EnhancementAnimation",
                         format!("强化动画期间进入了意外页面: {screen:?}"),
-                    );
-                    false
+                    ));
                 }
             },
         )
@@ -531,12 +340,13 @@ impl CraftEssenceEnhancementRunner<'_> {
 pub(super) fn confirm_enhancement(
     stage: StrategyStage,
     committed: bool,
-    tap: impl FnOnce(Point) -> bool,
-) -> Result<bool, String> {
+    tap: impl FnOnce(Point) -> AutomationResult<()>,
+) -> AutomationResult<()> {
     if !enhancement_confirm_can_arm(stage, committed) {
-        return Err(format!(
-            "当前策略阶段或素材提交状态不允许执行强化: {stage:?}"
+        return Err(AutomationError::at(
+            "EnhancementConfirmDialog",
+            format!("当前策略阶段或素材提交状态不允许执行强化: {stage:?}"),
         ));
     }
-    Ok(tap(ENHANCE_CONFIRM_BUTTON))
+    tap(ENHANCE_CONFIRM_BUTTON)
 }

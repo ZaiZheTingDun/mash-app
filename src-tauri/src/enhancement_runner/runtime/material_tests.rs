@@ -177,6 +177,7 @@ fn failed_filter_tap_or_material_drag_cannot_trigger_follow_up_input_or_ocr() {
             || match action {
                 Action::Tap(..) => runner.handle_filter_dialog(&labels(&["経験値"])),
                 Action::Swipe(..) => runner.handle_material_select(&exp_materials()),
+                _ => unreachable!("unexpected input in this test: {action:?}"),
             },
             |_| {},
         )
