@@ -27,7 +27,6 @@ def jp_assets(cv_session):
     cv_session.store.static_template_keys.clear()
     cv_session.store.template_dirs.clear()
     cv_session.store.template_source_paths.clear()
-    cv_session.store.templates_dir = None
     cv_session.settings.config = {"screens": {}}
 
 

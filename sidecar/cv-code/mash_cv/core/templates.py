@@ -102,7 +102,6 @@ class TemplateStore:
         # star sits on a busy / non-dark background (e.g. character art).
         self.template_masks: dict[str, np.ndarray] = {}
         self.static_template_keys: set[str] = set()
-        self.templates_dir: Optional[str] = None
         self.template_dirs: list[str] = []
         # Exact source for each loaded key, including keyPrefix namespaces. Diagnostic
         # export must use the loader's mapping rather than rebuilding a path from a key.
@@ -249,7 +248,6 @@ class TemplateStore:
                     self.template_masks.pop(key, None)
                 self.static_template_keys.add(key)
                 count += 1
-        self.templates_dir = directory
         if directory in self.template_dirs:
             self.template_dirs.remove(directory)
         self.template_dirs.append(directory)

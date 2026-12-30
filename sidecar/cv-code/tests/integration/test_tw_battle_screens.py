@@ -19,7 +19,6 @@ def taiwan_templates(cv_session, monkeypatch):
     monkeypatch.setattr(cv_session.store, "template_masks", {})
     monkeypatch.setattr(cv_session.store, "static_template_keys", set())
     monkeypatch.setattr(cv_session.store, "template_dirs", [])
-    monkeypatch.setattr(cv_session.store, "templates_dir", None)
     monkeypatch.setattr(cv_session.store, "template_source_paths", {})
     monkeypatch.setattr(cv_session.settings, "config", {})
     cv_session.store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")
