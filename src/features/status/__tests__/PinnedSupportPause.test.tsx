@@ -82,8 +82,13 @@ describe("运行状态中的固定助战", () => {
   });
 
   it("allows retry after read and submit errors, and keeps newer reports independent", async () => {
+    const invokeOther = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => command === "get_automation_control"
+      ? { revision: 1, active: { runId: "task", kind: "battle", phase: "awaitingDecision", device: "available", manualPause: false } }
+      : invokeOther(command, args));
     read.mockRejectedValueOnce("连接失败");
     renderTaskWindow(<WindowStatus initiallyOpen />);
+    await screen.findByText(/等待处理$/, { selector: ".task-control-panel [role=status]" });
     await userEvent.click(await screen.findByRole("button", { name: "重试" }));
     const retry = await screen.findByRole("button", { name: "重新查找" });
     submit.mockRejectedValueOnce("请求失败");

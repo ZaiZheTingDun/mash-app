@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, fn, within, userEvent } from "storybook/test";
-import { craftEssences, previewPinRead, previewPinnedSupport } from "../.storybook/tauri";
+import { craftEssences, previewPinRead, previewPinnedSupport, previewServantCatalog } from "../.storybook/tauri";
 import { ContentGrid, type SlotItem } from "../src/features/team/ContentGrid";
 import { createInitialProjectSlots } from "../src/features/team/projectSlots";
 import { editPreviewProject } from "../src/projectDevMock";
@@ -46,6 +46,7 @@ const meta = {
   id: "formation-cards",
   title: "业务组件/编队卡片",
   component: ContentGrid,
+  beforeEach: ({ args }) => previewServantCatalog(args.servants),
   parameters: { controls: { disable: true } },
   args: {
     servants, craftEssences,
@@ -267,6 +268,18 @@ export const ServantGrid: Story = {
   },
 };
 
+export const ServantSearch: Story = {
+  name: "选择从者 · 搜索花名", args: ServantPicker.args,
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(body.getAllByText("选择从者")[0]);
+    await userEvent.type(await body.findByRole("textbox", { name: "搜索从者" }), "C呆");
+    const match = await body.findByRole("option", { name: /阿尔托莉雅·卡斯特/ });
+    await expect(match).toHaveTextContent("环抱着你的希望之星");
+    await expect(body.getByText("1 位")).toBeVisible();
+  },
+};
+
 export const EssencePicker: Story = {
   name: "选择礼装", args: formation(true, false),
   play: async ({ canvasElement }) => {
@@ -314,11 +327,11 @@ function swapProject(): Project {
   };
 }
 
-function SwapFormation() {
+function SwapFormation({ servants }: { servants: Servant[] }) {
   const [project, setProject] = useState(swapProject);
   const slots = project.slots.map(slot => ({
     ...slot,
-    servant: candidates.find(s => s.id === slot.servantId) ?? null,
+    servant: servants.find(s => s.id === slot.servantId) ?? null,
     craftEssence: swapEssences.find(ce => ce.id === slot.craftEssenceId) ?? null,
   }));
   async function edit(command: Parameters<typeof editPreviewProject>[0], args: Record<string, unknown>) {
@@ -331,7 +344,7 @@ function SwapFormation() {
   }
   return (
     <ContentGrid
-      activeProject={project} servants={candidates} craftEssences={swapEssences} slots={slots}
+      activeProject={project} servants={servants} craftEssences={swapEssences} slots={slots}
       onFormationChange={change => change.type === "deleteServant"
         ? edit("delete_slot_servant", { slotId: change.slotId })
         : edit("mutate_formation", { change })}
@@ -344,7 +357,8 @@ function SwapFormation() {
 
 export const Swaps: Story = {
   name: "交换从者和礼装",
-  render: () => <SwapFormation />,
+  args: { servants: candidates },
+  render: ({ servants }) => <SwapFormation servants={servants} />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByLabelText("冠位礼装 1：迦勒底午茶时光等 2 张")).toBeVisible();

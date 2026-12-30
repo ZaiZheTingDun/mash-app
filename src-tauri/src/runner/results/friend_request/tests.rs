@@ -7,7 +7,7 @@ fn page(request_available: bool) -> Observation {
 #[test]
 fn friend_limit_dialog_is_closed_then_skipped_without_requesting_again() {
     let mut progress = FriendRequestProgress::default();
-    let now = Instant::now();
+    let now = Instant::ZERO;
     let close = Point::new(0.5, 0.78);
     assert_eq!(progress.next_action(page(true), now), NextAction::Request);
     let dialog = Observation::LimitDialog { close: Some(close) };
@@ -30,7 +30,7 @@ fn friend_limit_dialog_is_closed_then_skipped_without_requesting_again() {
 #[test]
 fn existing_limit_dialog_is_handled_even_before_a_request_is_sent() {
     let mut progress = FriendRequestProgress::default();
-    let now = Instant::now();
+    let now = Instant::ZERO;
     assert_eq!(
         progress.next_action(Observation::LimitDialog { close: None }, now),
         NextAction::Wait
@@ -41,7 +41,7 @@ fn existing_limit_dialog_is_handled_even_before_a_request_is_sent() {
 #[test]
 fn successful_request_waits_for_departure_without_duplicate_requests() {
     let mut progress = FriendRequestProgress::default();
-    let now = Instant::now();
+    let now = Instant::ZERO;
     assert_eq!(progress.next_action(page(true), now), NextAction::Request);
     assert_eq!(progress.next_action(page(true), now), NextAction::Wait);
     progress.observe_screen(Screen::Unknown);
@@ -53,7 +53,7 @@ fn successful_request_waits_for_departure_without_duplicate_requests() {
 #[test]
 fn disabled_or_unavailable_request_retries_skip_until_departure() {
     let mut progress = FriendRequestProgress::default();
-    let now = Instant::now();
+    let now = Instant::ZERO;
     assert_eq!(progress.next_action(page(false), now), NextAction::Skip);
     progress.observe_screen(Screen::Unknown);
     assert_eq!(progress.next_action(page(true), now), NextAction::Skip);
@@ -62,7 +62,7 @@ fn disabled_or_unavailable_request_retries_skip_until_departure() {
 #[test]
 fn recognition_errors_do_not_turn_into_skip_or_another_request() {
     let mut progress = FriendRequestProgress::default();
-    let now = Instant::now();
+    let now = Instant::ZERO;
     assert_eq!(
         progress.next_action(Observation::Uncertain, now),
         NextAction::Wait
@@ -83,7 +83,7 @@ fn recognition_errors_do_not_turn_into_skip_or_another_request() {
 
 #[test]
 fn waiting_closing_and_skipping_cannot_stall_indefinitely() {
-    let now = Instant::now();
+    let now = Instant::ZERO;
     for observation in [
         page(true),
         page(false),
@@ -105,7 +105,7 @@ fn waiting_closing_and_skipping_cannot_stall_indefinitely() {
 #[test]
 fn closing_and_skipping_have_time_to_recover_after_a_slow_response() {
     let mut progress = FriendRequestProgress::default();
-    let now = Instant::now();
+    let now = Instant::ZERO;
     progress.next_action(page(true), now);
     let later = now + BATTLE_RESULT_TAP_TIMEOUT;
     let close = Point::new(0.5, 0.78);

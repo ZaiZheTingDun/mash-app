@@ -25,7 +25,7 @@ fn stuck_selection_test_only_consumes_at_third_attack_pick() {
 #[test]
 fn battle_flow_runs_full_attack_cycle_through_explicit_states() {
     let mut battle = BattleState::new();
-    let started_at = Instant::now();
+    let started_at = Instant::ZERO;
 
     let loading = battle.transition(BattleFlowEvent::QuestStartTapped {
         source: BattleLoadSource::TeamConfirm,
@@ -88,7 +88,7 @@ fn battle_flow_runs_full_attack_cycle_through_explicit_states() {
 #[test]
 fn attack_animation_skip_requires_a_successful_submission_and_one_second_between_taps() {
     let mut battle = BattleState::new();
-    let at = Instant::now();
+    let at = Instant::ZERO;
     assert!(!battle.attack_animation_skip_due(Screen::Unknown, false, at));
     assert!(
         !battle
@@ -119,7 +119,7 @@ fn attack_animation_skip_requires_a_successful_submission_and_one_second_between
 
 #[test]
 fn attack_animation_skip_stops_when_actionable_even_before_hud_is_readable() {
-    let at = Instant::now();
+    let at = Instant::ZERO;
     let mut battle = BattleState::new();
     battle.transition(BattleFlowEvent::AttackScreenDetected);
     battle.transition(BattleFlowEvent::AttackCardsSubmitted { at });
@@ -133,7 +133,7 @@ fn attack_animation_skip_stops_when_actionable_even_before_hud_is_readable() {
 
 #[test]
 fn attack_animation_skip_stays_disabled_after_another_page_until_next_submission() {
-    let at = Instant::now();
+    let at = Instant::ZERO;
     for screen in [
         Screen::BattleResultBond,
         Screen::BattleResultExp,
@@ -177,7 +177,7 @@ fn attack_animation_skip_stays_disabled_after_another_page_until_next_submission
 
 #[test]
 fn attack_animation_skip_preserves_lingering_card_screen_recovery() {
-    let at = Instant::now();
+    let at = Instant::ZERO;
     let mut battle = BattleState::new();
     battle.transition(BattleFlowEvent::AttackScreenDetected);
     battle.transition(BattleFlowEvent::AttackCardsSubmitted { at });
@@ -192,7 +192,7 @@ fn attack_animation_skip_preserves_lingering_card_screen_recovery() {
 fn battle_flow_rejects_attack_submission_outside_attack_screen() {
     let mut battle = BattleState::new();
 
-    let rejected = battle.transition(BattleFlowEvent::AttackCardsSubmitted { at: Instant::now() });
+    let rejected = battle.transition(BattleFlowEvent::AttackCardsSubmitted { at: Instant::ZERO });
 
     assert!(!rejected.accepted);
     assert_eq!(rejected.previous, BattleFlowState::PreBattle);
@@ -203,7 +203,7 @@ fn battle_flow_rejects_attack_submission_outside_attack_screen() {
 #[test]
 fn battle_flow_attack_wait_timeout_returns_to_battle_ready() {
     let mut battle = BattleState::new();
-    let started_at = Instant::now();
+    let started_at = Instant::ZERO;
 
     battle.transition(BattleFlowEvent::BattleActionable);
     battle.transition(BattleFlowEvent::AttackButtonTapped { at: started_at });
@@ -264,7 +264,7 @@ fn runner_lifecycle_allows_failure_from_any_state() {
 
 #[test]
 fn attack_screen_wait_gate_allows_normal_battle_when_not_waiting() {
-    let now = Instant::now();
+    let now = Instant::ZERO;
     let gate = attack_screen_wait_gate(None, now, ATTACK_SCREEN_WAIT_TIMEOUT);
 
     assert_eq!(gate, AttackScreenWaitGate::NotWaiting);
@@ -272,7 +272,7 @@ fn attack_screen_wait_gate_allows_normal_battle_when_not_waiting() {
 
 #[test]
 fn attack_screen_wait_gate_suppresses_duplicate_attack_tap_before_timeout() {
-    let started_at = Instant::now();
+    let started_at = Instant::ZERO;
     let now = started_at + ATTACK_SCREEN_WAIT_TIMEOUT - Duration::from_millis(1);
     let gate = attack_screen_wait_gate(Some(started_at), now, ATTACK_SCREEN_WAIT_TIMEOUT);
 
@@ -281,7 +281,7 @@ fn attack_screen_wait_gate_suppresses_duplicate_attack_tap_before_timeout() {
 
 #[test]
 fn attack_screen_wait_gate_recovers_after_timeout() {
-    let started_at = Instant::now();
+    let started_at = Instant::ZERO;
     let now = started_at + ATTACK_SCREEN_WAIT_TIMEOUT;
     let gate = attack_screen_wait_gate(Some(started_at), now, ATTACK_SCREEN_WAIT_TIMEOUT);
 
@@ -305,7 +305,7 @@ fn submitted_attack(at: Instant) -> BattleState {
 
 #[test]
 fn delayed_first_attack_observation_starts_a_full_five_second_wait() {
-    let at = Instant::now();
+    let at = Instant::ZERO;
     let mut battle = submitted_attack(at);
     let first = at + Duration::from_secs(20);
     for (millis, recover) in [(0, false), (4999, false), (5000, true)] {
@@ -316,8 +316,34 @@ fn delayed_first_attack_observation_starts_a_full_five_second_wait() {
 }
 
 #[test]
+fn paused_time_does_not_count_toward_stuck_card_recovery() {
+    use crate::automation_control::WaitEvent;
+
+    let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, None);
+    run.control.set_test_time(Duration::ZERO);
+    let mut battle = submitted_attack(run.now());
+    battle.observe_attack_submission(Some(Screen::Attack), run.now());
+
+    run.control.set_test_time(Duration::from_secs(4));
+    run.control.request_pause().unwrap();
+    let paused = run.control.wait_observed(Duration::ZERO, |event| {
+        if event == WaitEvent::Paused {
+            run.control.set_test_time(Duration::from_secs(24));
+            run.control.request_resume().unwrap();
+        }
+        None
+    });
+    assert_eq!(paused, Ok(true));
+    battle.observe_attack_submission(Some(Screen::Attack), run.now());
+    assert!(!battle.take_stuck_attack(run.now()));
+    run.control.set_test_time(Duration::from_secs(25));
+    battle.observe_attack_submission(Some(Screen::Attack), run.now());
+    assert!(battle.take_stuck_attack(run.now()));
+}
+
+#[test]
 fn isolated_card_screen_after_animation_keeps_the_submitted_turn() {
-    let at = Instant::now();
+    let at = Instant::ZERO;
     let mut battle = submitted_attack(at);
     battle.last_screen_scene = Some(1);
     battle.executed_turn_key = Some((0, 0));
@@ -355,7 +381,7 @@ fn isolated_card_screen_after_animation_keeps_the_submitted_turn() {
 
 #[test]
 fn attack_observations_are_local_to_each_submission_and_battle() {
-    let at = Instant::now();
+    let at = Instant::ZERO;
     let mut first = submitted_attack(at);
     first.observe_attack_submission(Some(Screen::Attack), at);
     let now = at + ATTACK_SUBMISSION_STUCK_TIMEOUT;
@@ -382,7 +408,7 @@ fn attack_observations_are_local_to_each_submission_and_battle() {
 
 #[test]
 fn interrupted_card_screen_can_recover_only_after_another_full_interval() {
-    let at = Instant::now();
+    let at = Instant::ZERO;
     for interruption in [Screen::Battle, Screen::Unknown, Screen::BattleResultBond] {
         let mut battle = submitted_attack(at);
         for (seconds, screen, recover) in [

@@ -1,0 +1,72 @@
+diff --git a/scripts/generate-servants.ts b/scripts/generate-servants.ts
+index 017cbbd..6efd3ca 100644
+--- a/scripts/generate-servants.ts
++++ b/scripts/generate-servants.ts
+@@ -22,6 +22,7 @@ interface ServantInput {
+   id: number;
+   collectionNo: number;
+   name?: unknown;
++  ruby?: unknown;
+   classId?: number;
+   className?: unknown;
+   type?: string;
+@@ -70,6 +71,7 @@ interface ResourceServant {
+   collectionNo: number;
+   nameCN: string;
+   nameJP: string;
++  ruby?: string;
+   classId?: number;
+   className: string;
+   type?: string;
+@@ -364,6 +366,7 @@ function buildEntry(jpServant: ServantInput, sources: ServantSources): ResourceS
+     ...names,
+     nameCN: nameCn,
+     nameJP: nameJp,
++    ruby: asNonEmptyString(sources.JP?.ruby),
+     classId: jpServant.classId,
+     className,
+     type: jpServant.type,
+diff --git a/verification/test/generate-servants.test.ts b/verification/test/generate-servants.test.ts
+index 7f721b2..d5bf05d 100644
+--- a/verification/test/generate-servants.test.ts
++++ b/verification/test/generate-servants.test.ts
+@@ -14,6 +14,39 @@ const repoRoot = path.resolve(
+   "..",
+ );
+
++test("resource generation only takes servant ruby from a nonempty JP name reading", async (t) => {
++  const root = await mkdtemp(path.join(tmpdir(), "mash-servant-ruby-"));
++  t.after(() => rm(root, { recursive: true, force: true }));
++  const servantsDir = path.join(root, "servants");
++  const output = path.join(root, "servants.json");
++  const readings = [[27, " ウシワカマル "], [28, undefined], [29, "  "], [30, 42], [31, undefined]] as const;
++  for (const [collectionNo, ruby] of readings) {
++    const dir = path.join(servantsDir, String(collectionNo));
++    await mkdir(dir, { recursive: true });
++    const base = { id: collectionNo * 100, collectionNo, rarity: 3 };
++    if (collectionNo !== 31) { // 31 has only a CN record.
++      await writeFile(path.join(dir, "servant.json"), JSON.stringify({
++        ...base, name: "牛若丸", ruby,
++        noblePhantasms: [{ id: 1, name: "宝具", ruby: "ホウグ", card: "1" }],
++        ascensionAdd: { overWriteServantName: { ascension: { "3": "別名" } } },
++      }));
++    }
++    await writeFile(path.join(dir, "servant-cn.json"), JSON.stringify({
++      ...base, name: "国服名", ruby: "国服读音",
++    }));
++  }
++  await execFileAsync(process.execPath, [path.join(repoRoot, "scripts/generate-servants.ts"), output, servantsDir], { cwd: repoRoot });
++  const [first, ...others] = JSON.parse(await readFile(output, "utf8"));
++  assert.equal(first.collectionNo, 27);
++  assert.equal(first.ruby, "ウシワカマル");
++  assert.equal(first.nameJP, "牛若丸");
++  assert.equal(first.nameCN, "国服名");
++  assert.equal(first.noblePhantasms[0].name, "ホウグ");
++  assert.deepEqual(first.overWriteServantNames, [{ ids: [3], nameJP: "別名", nameCN: "別名" }]);
++  assert.equal(others.length, 4);
++  for (const entry of others) assert.ok(!Object.hasOwn(entry, "ruby"));
++});
++
+ test("resource generation keeps the greatest ID for same-name Noble Phantasms", async () => {
+   const fixtureRoot = await mkdtemp(path.join(tmpdir(), "mash-servants-"));
+   const servantsDir = path.join(fixtureRoot, "servants");

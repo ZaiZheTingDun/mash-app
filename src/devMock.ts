@@ -1,11 +1,11 @@
 import { createPinPreview } from "./pinnedSupportDevMock";
+import { createAutomationPreview } from "./automationControlDevMock";
 import { generalConnection, nativeConnection } from "./test/deviceConnection";
 import { DEFAULT_RECOGNITION_SETTINGS, type ThresholdKey } from "./features/settings/recognitionSettingsModel";
 import { commandEditorDevBridge } from "./commandEditorDevMock";
 import { createInitialProjectSlots } from "./features/team/projectSlots";
 import type { AdvancedBattleScene, BattleScene } from "./types/command";
 import type { CraftEssence } from "./types/craftEssence";
-import type { CraftEssenceEnhancementMode } from "./types/automation";
 import type { ExportableConfigs } from "./types/dataManagement";
 import { editPreviewProject } from "./projectDevMock";
 import type { Project, ProjectCatalog } from "./types/project";
@@ -15,7 +15,7 @@ import type { Profile } from "./types/profile";
 import type { TouchControlMode } from "./types/deviceControl";
 import type { DeviceResolutionStatus } from "./types/deviceResolution";
 import { isAppColorTheme, isAppFontScale, type AppColorTheme, type AppFontScale } from "./types/theme";
-import { createServantPickerMock } from "./servantPickerDevMock";
+import { createServantPickerMock, searchPreviewServants } from "./servantPickerDevMock";
 import type { CaptureHistoryState, PacketCaptureWorkspace } from "./types/packetCapture";
 
 type InvokeArgs = Record<string, unknown>;
@@ -46,8 +46,8 @@ const servants: Servant[] = [
     noblePhantasmName: "誓约胜利之剑",
   },
   {
-    id: 3,
-    variantKey: "3:1",
+    id: 37,
+    variantKey: "37:1",
     faceId: 1,
     name_cn: "诸葛孔明〔埃尔梅罗二世〕",
     name_jp: "諸葛孔明〔エルメロイII世〕",
@@ -57,8 +57,8 @@ const servants: Servant[] = [
     noblePhantasmName: "石兵八阵",
   },
   {
-    id: 4,
-    variantKey: "4:1",
+    id: 215,
+    variantKey: "215:1",
     faceId: 1,
     name_cn: "斯卡哈·斯卡蒂",
     name_jp: "スカサハ＝スカディ",
@@ -68,8 +68,8 @@ const servants: Servant[] = [
     noblePhantasmName: "死亡满溢的魔境之门",
   },
   {
-    id: 5,
-    variantKey: "5:1",
+    id: 16,
+    variantKey: "16:1",
     faceId: 1,
     name_cn: "阿拉什",
     name_jp: "アーラシュ",
@@ -79,8 +79,8 @@ const servants: Servant[] = [
     noblePhantasmName: "流星一条",
   },
   {
-    id: 6,
-    variantKey: "6:1",
+    id: 258,
+    variantKey: "258:1",
     faceId: 1,
     name_cn: "陈宫",
     name_jp: "陳宮",
@@ -88,6 +88,14 @@ const servants: Servant[] = [
     class: "Caster",
     rarity: 2,
     noblePhantasmName: "掎角一阵",
+  },
+  {
+    id: 150, variantKey: "150:1", name_cn: "梅林", name_jp: "マーリン", name_en: "Merlin",
+    class: "Caster", rarity: 5, noblePhantasmName: "永世隔绝的理想乡",
+  },
+  {
+    id: 284, variantKey: "284:1", name_cn: "阿尔托莉雅·卡斯特", name_jp: "アルトリア・キャスター",
+    name_en: "Altria Caster", class: "Caster", rarity: 5, noblePhantasmName: "环抱着你的希望之星",
   },
 ];
 
@@ -114,8 +122,7 @@ function deviceResolutionStatus(): DeviceResolutionStatus {
 }
 let server: Server = "JP";
 const pinPreview = createPinPreview();
-const previewTasks = new Set<string>();
-let previewEnhancementMode: CraftEssenceEnhancementMode = "qpEfficient";
+const automation = createAutomationPreview();
 const profiles: Profile[] = [{ id: "preview-profile", name: "默认配置", server }];
 let mysticCodeGender: "female" | "male" = "female";
 let homeMasterFigureId = 470;
@@ -157,8 +164,8 @@ let projects: Project[] = [
     apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
     name: "模拟队伍",
     advancedMode: false,
-    supportServantId: 4,
-    supportServantVariantKey: "4:1",
+    supportServantId: servants[3].id,
+    supportServantVariantKey: servants[3].variantKey,
     supportGrandMode: false,
     supportGrandCraftEssenceIds: [null, null, null],
     supportGrandCraftEssenceIdLists: [[], [], []],
@@ -310,6 +317,8 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       return { migrated: false, from: null, to: "/dev/mash-app-data" } as T;
     case "get_servants":
       return clone(servants) as T;
+    case "search_servants":
+      return searchPreviewServants(servants, String(args.query ?? "")) as T;
     case "get_craft_essences":
       return clone(craftEssences) as T;
     case "get_craft_essence_picker_data": {
@@ -1039,39 +1048,13 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
     case "start_automation":
     case "start_rank_up_quest_automation":
     case "start_interlude_automation": {
-      previewTasks.add("automation");
-      const id = args.projectId as string;
-      if (id && projects.some((project) => project.id === id)) {
-        recentBattleProjectIds = [id, ...recentBattleProjectIds.filter((entry) => entry !== id)];
+      const project = projects.find(item => item.id === args.projectId);
+      const runId = automation.invoke(cmd, args, project);
+      if (project) {
+        recentBattleProjectIds = [project.id, ...recentBattleProjectIds.filter(entry => entry !== project.id)];
       }
-      return null as T;
+      return runId as T;
     }
-    case "get_craft_essence_enhancement_automation_status":
-      return {
-        status: previewTasks.has("craft_essence_enhancement_automation") ? "running" : "idle",
-        mode: previewEnhancementMode,
-      } as T;
-    case "get_automation_status":
-    case "get_enhancement_automation_status":
-    case "get_friend_point_summon_automation_status":
-    case "get_lottery_draw_status":
-      return { status: previewTasks.has(cmd.slice("get_".length, -"_status".length)) ? "running" : "idle" } as T;
-    case "start_craft_essence_enhancement_automation":
-      previewEnhancementMode = args.mode === "fast" ? "fast" : "qpEfficient";
-      previewTasks.add("craft_essence_enhancement_automation");
-      return null as T;
-    case "start_enhancement_automation":
-    case "start_friend_point_summon_automation":
-    case "start_lottery_draw":
-      previewTasks.add(cmd.slice("start_".length));
-      return null as T;
-    case "stop_automation":
-    case "stop_enhancement_automation":
-    case "stop_craft_essence_enhancement_automation":
-    case "stop_friend_point_summon_automation":
-    case "stop_lottery_draw":
-      previewTasks.delete(cmd.slice("stop_".length));
-      return null as T;
     case "stop_automation_after_current":
     case "debug_shutdown":
     case "debug_reload_sidecar":
@@ -1104,8 +1087,11 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
         npNames: servant?.noblePhantasmName ? [servant.noblePhantasmName] : [],
       } as T;
     }
-    default:
+    default: {
+      const result = automation.invoke(cmd, args);
+      if (result !== undefined) return result as T;
       throw new Error(`开发模式暂未模拟 Tauri 命令：${cmd}`);
+    }
   }
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "mash"
-version = "0.40.0"
+version = "0.41.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
@@ -33,6 +33,9 @@ base64 = "0.22"
 flate2 = "1"
 png = "0.17"
 unicode-normalization = "0.1.25"
+pinyin = { version = "0.11", default-features = false, features = ["plain", "heteronym"] }
+wana_kana = { version = "5", default-features = false }
+strsim = "0.11.1"
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 md5 = "0.8"

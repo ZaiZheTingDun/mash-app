@@ -655,6 +655,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn automation_availability_does_not_query_adb() {
+        use crate::device::{availability::Availability, ConnectedDevice};
+
+        let adb = Adb {
+            adb_path: PathBuf::new(),
+            device: Some("emulator-5554".into()),
+            selected_serial: None,
+            display_id: 0,
+            is_mumu: false,
+            mumu_lookup: Default::default(),
+            emulator_selection: Default::default(),
+        };
+        assert!(matches!(
+            adb.automation_availability(),
+            Availability::AlwaysAvailable
+        ));
+    }
+
+    #[test]
     fn screen_size_prefers_valid_override_regardless_of_output_order() {
         for output in [
             "Physical size: 1080x2400\nOverride size: 1080x1920\n",

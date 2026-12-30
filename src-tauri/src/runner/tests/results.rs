@@ -16,7 +16,7 @@ fn returning_to_setup_after_loot_starts_a_fresh_battle_at_the_first_wave() {
         normal_scene(&format!("wave_{wave}"), vec![normal_turn(vec![], vec![np])])
     });
     for entry in [Screen::SupportSelect, Screen::TeamConfirm] {
-        let run = BattleRunHandle::new(
+        let run = BattleRunHandle::for_test(
             uuid::Uuid::new_v4(),
             RunnerState::Running,
             config.max_mission_runs,
@@ -25,7 +25,7 @@ fn returning_to_setup_after_loot_starts_a_fresh_battle_at_the_first_wave() {
         let mut settlement = Settlement::default();
         let mut observe = |screen| settlement.observe(screen, &config, &run);
         let mut battle = BattleState::new();
-        let at = Instant::now();
+        let at = Instant::ZERO;
         battle.current_scene_index = 2;
         battle.last_screen_scene = Some(3);
         battle.executed_turn_key = Some((2, 0));
@@ -99,6 +99,62 @@ fn returning_to_setup_after_loot_starts_a_fresh_battle_at_the_first_wave() {
 }
 
 #[test]
+fn stopped_takeover_confirms_its_exit_once_and_never_retries() {
+    use Screen::{BattleResultContinue, InterludeList};
+
+    for frame in [
+        Ok(InterludeList),
+        Ok(BattleResultContinue),
+        Err(crate::screen::CvError::Other("缺帧".into())),
+    ] {
+        let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, None);
+        let changed = matches!(frame, Ok(InterludeList));
+        // Stop arrived while the successful exit gesture was in flight.
+        run.request_stop();
+        let mut observed = false;
+        let result = confirm_result_tap(&run, BattleResultContinue, true, Duration::ZERO, || {
+            observed = true;
+            frame
+        });
+        assert!(observed);
+        if changed {
+            assert!(result.unwrap());
+        } else {
+            assert!(result.unwrap_err().is_cancelled());
+        }
+    }
+}
+
+#[test]
+fn stop_interrupts_intermediate_result_taps_before_detection() {
+    for (screen, takeover) in [
+        (Screen::BattleResultContinue, false),
+        (Screen::BattleResultExp, true),
+        (Screen::BattleResultBondCe, true),
+    ] {
+        let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, None);
+        run.request_stop();
+        let error = confirm_result_tap(&run, screen, takeover, Duration::ZERO, || {
+            panic!("only the final takeover exit requires confirmation")
+        })
+        .unwrap_err();
+        assert!(error.is_cancelled());
+    }
+}
+
+#[test]
+fn stopping_before_the_exit_tap_preserves_settlement_without_advancing() {
+    for repeat in [true, false] {
+        let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, None);
+        run.count_settled_round();
+        run.request_stop();
+        assert!(!run.advance_after_settlement(repeat, |_| panic!("no tap after stop")));
+        assert!(run.finish_cancelled());
+        assert_eq!(run.completed_runs(), 1);
+    }
+}
+
+#[test]
 fn manual_return_honors_the_run_limit_and_stop_request_without_tapping() {
     for (limit, repeat, requested) in [
         (Some(1), false, false),
@@ -108,7 +164,7 @@ fn manual_return_honors_the_run_limit_and_stop_request_without_tapping() {
         let mut config: RunConfig = serde_json::from_value(minimal_run_config_json()).unwrap();
         config.repeat_mission = repeat;
         config.max_mission_runs = limit;
-        let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, limit);
+        let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, limit);
         run.stop_after_current.store(requested, Ordering::Relaxed);
         let mut settlement = Settlement::default();
         let entry = Screen::TeamConfirm;
@@ -132,7 +188,7 @@ fn manual_return_honors_the_run_limit_and_stop_request_without_tapping() {
 #[test]
 fn setup_alone_and_special_quest_settlements_do_not_count_regular_rounds() {
     let mut config: RunConfig = serde_json::from_value(minimal_run_config_json()).unwrap();
-    let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, None);
+    let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, None);
     let mut settlement = Settlement::default();
     for screen in [
         Screen::SupportSelect,
@@ -245,7 +301,7 @@ fn bond_result_stop_action_continues_when_max_level_read_fails() {
 #[test]
 fn bond_ce_page_between_results_neither_adds_nor_loses_a_round() {
     let config: RunConfig = serde_json::from_value(minimal_run_config_json()).unwrap();
-    let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, Some(2));
+    let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, Some(2));
     let mut settlement = Settlement::default();
 
     // Opened by the player before the fight: returning to setup is no settlement.

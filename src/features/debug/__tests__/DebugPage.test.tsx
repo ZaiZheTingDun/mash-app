@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithTheme } from "../../../test/renderWithTheme";
+import { mockServantSearch } from "../../../test/mockServantSearch";
 import { DebugPage } from "../DebugPage";
 import type { CraftEssence } from "../../../types/craftEssence";
 import type { Servant } from "../../../types/servant";
@@ -75,15 +76,17 @@ describe("DebugPage", () => {
   }
 
   function mockDebugPageBootstrap(
-    handler: (cmd: string, args?: unknown) => Promise<unknown> | unknown
+    handler: (cmd: string, args?: unknown) => Promise<unknown> | unknown,
+    availableIds: number[] = [],
   ) {
     vi.mocked(invoke).mockImplementation(async (cmd, args) => {
       switch (cmd) {
         case "debug_get_cv_config":
           return { screens: {} };
         case "debug_list_templates":
-        case "debug_list_servant_assets":
           return [];
+        case "debug_list_servant_assets":
+          return availableIds;
         case "debug_get_runner_coordinates":
           return { groups: [] };
         case "get_command_codes":
@@ -289,6 +292,7 @@ describe("DebugPage", () => {
 
   it("selects command-card candidates by searchable Chinese servant name", async () => {
     const user = userEvent.setup();
+    mockServantSearch(() => ["150"]);
     await renderDebugPage();
 
     await user.click(screen.getByRole("button", { name: "添加从者" }));
@@ -297,6 +301,22 @@ describe("DebugPage", () => {
 
     expect(screen.getByRole("button", { name: "梅林" })).toBeInTheDocument();
     expect(screen.queryByPlaceholderText(/候选从者 id/)).not.toBeInTheDocument();
+  });
+
+  it("keeps unavailable and already picked command-card servants out of search results", async () => {
+    const user = userEvent.setup();
+    mockDebugPageBootstrap(() => null, [150, 284]);
+    mockServantSearch(() => ["418:1", "150", "284"]);
+    await renderDebugPage();
+
+    await user.click(screen.getByRole("button", { name: "添加从者" }));
+    await user.type(screen.getByRole("textbox", { name: "搜索从者" }), "ml");
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("梅林");
+    await user.keyboard("{Enter}");
+    await user.click(screen.getByRole("button", { name: "添加从者" }));
+    await user.type(screen.getByRole("textbox", { name: "搜索从者" }), "ml");
+    expect(screen.getByRole("option")).toHaveTextContent("阿尔托莉雅·卡斯特");
   });
 
   it("selects the optional support craft essence by searchable name", async () => {
@@ -370,6 +390,7 @@ describe("DebugPage", () => {
       return null;
     });
 
+    mockServantSearch(() => ["418:1"]);
     await renderDebugPage();
 
     await user.click(screen.getByRole("button", { name: "选择助战从者" }));

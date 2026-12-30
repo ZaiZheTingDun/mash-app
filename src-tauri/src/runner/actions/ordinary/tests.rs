@@ -16,7 +16,7 @@ impl Replay {
         Self {
             events: vec![],
             case,
-            start: Instant::now(),
+            start: Instant::ZERO,
             ms: 0,
             taps: vec![],
             failure: None,

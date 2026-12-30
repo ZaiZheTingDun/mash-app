@@ -161,6 +161,54 @@ fn advanced_attack_priority_still_requires_scene_config_used() {
 }
 
 #[test]
+fn failed_target_tap_ends_preparation_even_with_a_pending_pause() {
+    let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, None);
+    let turn = normal_turn(
+        ["enemy_1", "enemy_2"]
+            .map(|target| Action::EnemyTarget {
+                id: target.into(),
+                target: Some(target.into()),
+            })
+            .into(),
+        vec![],
+    );
+    let mut taps = Vec::new();
+    let mut statistics = RunStatistics::new(None);
+    let completed = execute_preparation_actions(
+        &run,
+        &turn,
+        &mut taps,
+        |taps, duration| {
+            assert!(taps.is_empty(), "a terminal run must not wait for resume");
+            run.wait_at_boundary(duration, &mut statistics, |_| panic!("unexpected pause"))
+        },
+        |taps, action| {
+            let Action::EnemyTarget { id, .. } = action else {
+                unreachable!()
+            };
+            taps.push(id.clone());
+            // The request arrives during the gesture, before its failed receipt.
+            run.set_paused(true).unwrap();
+            run.transition_lifecycle(RunnerLifecycleEvent::Failed {
+                message: "点击失败".into(),
+            });
+            Ok(true)
+        },
+    )
+    .unwrap();
+    assert!(!completed);
+    assert_eq!(taps, ["enemy_1"]);
+    assert!(!run.control.snapshot().manual_pause);
+    assert!(!run.control.is_cancelled());
+    assert_eq!(
+        *run.state.lock().unwrap(),
+        RunnerState::Error {
+            message: "点击失败".into()
+        }
+    );
+}
+
+#[test]
 fn turn_preparation_actions_preserves_configured_row_order() {
     let turn = BattleTurn {
         id: "turn_1".into(),

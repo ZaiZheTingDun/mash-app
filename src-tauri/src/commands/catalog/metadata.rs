@@ -4,6 +4,7 @@
 //! Noble Phantasm localization, and the cached metadata command.
 
 use super::data::{catalog_json, CatalogCache};
+use super::portraits::{face_template_stage, pick_faces_desc_in, portrait_id_is_allowed};
 use super::servants::{
     preferred_cn_name, push_unique_nonempty, servants_data, servants_data_for_server, string_field,
     ServantInfo,
@@ -12,6 +13,7 @@ use crate::commands::runtime::resolve_servant_assets_dir;
 use crate::server::Server;
 use std::collections::HashMap;
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// Subset of `assets/servants/{id}/servant.json` needed by the OCR-based
@@ -25,12 +27,11 @@ pub struct ServantMetadata {
     pub name: String,
     #[serde(default)]
     pub names: Vec<String>,
-    /// Other localized display names belonging to the same servant id but
-    /// not to the selected variant. The sidecar uses these as negative
-    /// candidates so a short target name cannot match inside a longer
-    /// sibling-variant name.
+    /// Other variants and overlapping names that the NP cannot distinguish.
     #[serde(skip_serializing)]
     pub excluded_names: Vec<String>,
+    #[serde(skip_serializing)]
+    pub support_faces: SupportFaces,
     pub np_names: Vec<String>,
     /// Overlapping names cannot safely use the sidecar's usual name-only
     /// fallback; their variant-scoped NP must also be observed.
@@ -40,6 +41,27 @@ pub struct ServantMetadata {
     /// `mooncancer`). Drives the support-select class-tab tap so the
     /// runner only OCRs the filtered list instead of "all + mix".
     pub class_name: String,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SupportFaces {
+    pub expected: Vec<PathBuf>,
+    pub excluded: Vec<PathBuf>,
+    /// One contiguous range in `excluded` per competing collection number.
+    /// A zero-length range means the competitor is known but its assets are missing.
+    pub competitor_sizes: Vec<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variant: Option<SupportVariant>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SupportVariant {
+    pub names: Vec<String>,
+    pub np_names: Vec<String>,
+    pub excluded_names: Vec<String>,
+    pub excluded_np_names: Vec<String>,
 }
 
 /// NFKC + whitespace-normalize a Japanese string so two cosmetically
@@ -212,43 +234,84 @@ pub(crate) fn localized_servant_names_by_id(
     names
 }
 
-fn servant_names_overlap(left: &str, right: &str) -> bool {
-    fn normalize_support_name_key(value: &str) -> String {
-        const DROPPED_SEPARATORS: &str = "・·.,。、;:!?-_/|()（）[]【】「」『』〔〕";
-        normalize_jp_key(value)
-            .chars()
-            .filter(|ch| !DROPPED_SEPARATORS.contains(*ch))
-            .flat_map(char::to_lowercase)
-            .collect()
-    }
-
-    let left = normalize_support_name_key(left);
-    let right = normalize_support_name_key(right);
-    !left.is_empty()
-        && !right.is_empty()
-        && (left == right || left.contains(&right) || right.contains(&left))
+fn normalize_support_key(value: &str) -> String {
+    const DROPPED_SEPARATORS: &str = "・·.,。、;:!?-_/|()（）[]【】「」『』〔〕";
+    normalize_jp_key(value)
+        .chars()
+        .filter(|ch| !DROPPED_SEPARATORS.contains(*ch))
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
-/// Detect names from different servant IDs that would otherwise be accepted
-/// by the support OCR's substring-tolerant fuzzy matcher. This is intentionally
-/// limited to equal/containing names so ordinary fuzzy OCR correction keeps
-/// working for unrelated servants.
-pub(crate) fn servant_name_overlaps_other_id(meta: &ServantMetadata, server: Server) -> bool {
-    let target_names = meta.names.clone();
-    let Ok(servants) = servants_data_for_server(server) else {
-        return false;
+/// Even cross-class namesakes can appear together on the ALL tab. The
+/// stricter name exclusions remain limited to the same class and NP.
+fn support_competitors(
+    meta: &mut ServantMetadata,
+    server: Server,
+    servants: &[ServantInfo],
+) -> Vec<u32> {
+    let keys = |names: &[String]| {
+        names
+            .iter()
+            .map(|n| normalize_support_key(n))
+            .filter(|n| !n.is_empty())
+            .collect::<Vec<_>>()
     };
+    let names = keys(&meta.names);
+    let nps = keys(&meta.np_names);
+    let mut competing_ids = Vec::new();
     for sibling in servants.iter().filter(|servant| servant.id != meta.id) {
-        for sibling_name in localized_variant_names(sibling, server) {
-            if target_names
+        let mut overlaps = localized_variant_names(sibling, server)
+            .iter()
+            .filter(|name| {
+                let key = normalize_support_key(name);
+                !key.is_empty() && names.iter().any(|n| n.contains(&key) || key.contains(n))
+            })
+            .peekable();
+        if overlaps.peek().is_none() {
+            continue;
+        }
+        if !competing_ids.contains(&sibling.id) {
+            competing_ids.push(sibling.id);
+        }
+        meta.require_np_match |= !meta.np_names.is_empty();
+        if !sibling
+            .class
+            .replace(' ', "")
+            .eq_ignore_ascii_case(&meta.class_name)
+            || !localized_variant_np_names(sibling, server)
                 .iter()
-                .any(|target_name| servant_names_overlap(target_name, &sibling_name))
-            {
-                return true;
+                .any(|np| nps.contains(&normalize_support_key(np)))
+        {
+            continue;
+        }
+        for name in overlaps {
+            if !names.contains(&normalize_support_key(name)) {
+                push_unique_nonempty(&mut meta.excluded_names, name);
             }
         }
     }
-    false
+    competing_ids
+}
+
+fn support_face_paths(
+    assets_dir: Option<&Path>,
+    servants: &[ServantInfo],
+    id: u32,
+    variant_key: Option<&str>,
+) -> Vec<PathBuf> {
+    let Some(root) = assets_dir else {
+        return Vec::new();
+    };
+    let stages: Vec<_> = servants
+        .iter()
+        .filter(|s| s.id == id && variant_key.is_none_or(|key| s.variant_key == key))
+        .flat_map(|s| s.portrait_ids.iter().copied())
+        .collect();
+    pick_faces_desc_in(&root.join(id.to_string()))
+        .into_iter()
+        .filter(|path| portrait_id_is_allowed(&stages, face_template_stage(path)))
+        .collect()
 }
 
 pub(crate) fn localized_variant_name(servant: &ServantInfo, server: Server) -> String {
@@ -264,19 +327,19 @@ pub(crate) fn localized_variant_name(servant: &ServantInfo, server: Server) -> S
     }
 }
 
-fn localized_variant_names(servant: &ServantInfo, server: Server) -> Vec<String> {
+fn localized_variant_names(servant: &ServantInfo, server: Server) -> &[String] {
     match server {
-        Server::Jp => servant.recognition_names_jp.clone(),
-        Server::Cn => servant.recognition_names_cn.clone(),
-        Server::Tw => servant.recognition_names_tw.clone(),
+        Server::Jp => &servant.recognition_names_jp,
+        Server::Cn => &servant.recognition_names_cn,
+        Server::Tw => &servant.recognition_names_tw,
     }
 }
 
-fn localized_variant_np_names(servant: &ServantInfo, server: Server) -> Vec<String> {
+fn localized_variant_np_names(servant: &ServantInfo, server: Server) -> &[String] {
     match server {
-        Server::Jp => servant.recognition_np_names_jp.clone(),
-        Server::Cn => servant.recognition_np_names_cn.clone(),
-        Server::Tw => servant.recognition_np_names_tw.clone(),
+        Server::Jp => &servant.recognition_np_names_jp,
+        Server::Cn => &servant.recognition_np_names_cn,
+        Server::Tw => &servant.recognition_np_names_tw,
     }
 }
 
@@ -287,6 +350,24 @@ pub(crate) struct ServantVariantCandidates {
     pub(crate) excluded_names: Vec<String>,
     pub(crate) np_names: Vec<String>,
     pub(crate) shares_name_with_sibling: bool,
+    pub(crate) variant: Option<SupportVariant>,
+}
+
+/// Keep the localized spelling for OCR, but compare the same normalized
+/// text as the sidecar. A placeholder such as "？？？" carries no evidence.
+fn exclusive_labels(labels: &[String], others: &[String]) -> Vec<String> {
+    let mut result = Vec::new();
+    for label in labels {
+        let key = normalize_support_key(label);
+        if !key.is_empty()
+            && !others
+                .iter()
+                .any(|other| normalize_support_key(other) == key)
+        {
+            push_unique_nonempty(&mut result, label);
+        }
+    }
+    result
 }
 
 pub(crate) fn servant_variant_name_candidates(
@@ -305,38 +386,44 @@ pub(crate) fn servant_variant_name_candidates(
             "从者 #{id} 的立绘集合 {variant_key} 缺少本地化名称"
         ));
     }
-    let mut target_names = localized_variant_names(target, server);
+    let mut target_names = localized_variant_names(target, server).to_vec();
     push_unique_nonempty(&mut target_names, &target_name);
 
-    let mut excluded_names = Vec::new();
-    let mut shares_name_with_sibling = false;
-    for sibling in servants.iter().filter(|servant| servant.id == id) {
-        if sibling.variant_key == variant_key {
-            continue;
-        }
-        for sibling_name in localized_variant_names(sibling, server) {
-            if target_names.iter().any(|name| name == &sibling_name) {
-                shares_name_with_sibling = true;
-            } else {
-                push_unique_nonempty(&mut excluded_names, sibling_name);
-            }
-        }
+    let np_names = localized_variant_np_names(target, server);
+    let mut sibling_names = Vec::new();
+    let mut sibling_nps = Vec::new();
+    let mut has_sibling = false;
+    for sibling in servants
+        .iter()
+        .filter(|s| s.id == id && s.variant_key != variant_key)
+    {
+        has_sibling = true;
+        sibling_names.extend_from_slice(localized_variant_names(sibling, server));
+        sibling_nps.extend_from_slice(localized_variant_np_names(sibling, server));
     }
-    if target_names.iter().any(|target_name| {
-        servants
-            .iter()
-            .filter(|servant| servant.id != id)
-            .flat_map(|servant| localized_variant_names(servant, server))
-            .any(|sibling_name| servant_names_overlap(target_name, &sibling_name))
-    }) {
-        shares_name_with_sibling = true;
-    }
+    let excluded_names = exclusive_labels(&sibling_names, &target_names);
+    let shares_name_with_sibling = target_names.iter().any(|name| sibling_names.contains(name));
+    let variant = has_sibling.then(|| {
+        let mut rule = SupportVariant {
+            names: exclusive_labels(&target_names, &sibling_names),
+            excluded_names: excluded_names.clone(),
+            ..Default::default()
+        };
+        // A form with no listed NP inherits the base servant's NP for
+        // ordinary OCR. It cannot confirm or contradict that form (Olga).
+        if !np_names.is_empty() && !sibling_nps.is_empty() {
+            rule.np_names = exclusive_labels(np_names, &sibling_nps);
+            rule.excluded_np_names = exclusive_labels(&sibling_nps, np_names);
+        }
+        rule
+    });
     Ok(ServantVariantCandidates {
         target_name,
         target_names,
         excluded_names,
-        np_names: localized_variant_np_names(target, server),
+        np_names: np_names.to_vec(),
         shares_name_with_sibling,
+        variant,
     })
 }
 
@@ -346,30 +433,48 @@ pub(crate) fn load_servant_metadata_for_variant(
     server: Server,
     variant_key: Option<&str>,
 ) -> Result<ServantMetadata, String> {
-    let mut meta = load_servant_metadata(app, id, server)?;
-    let Some(variant_key) = variant_key.filter(|key| !key.trim().is_empty()) else {
-        return Ok(meta);
-    };
+    support_servant_metadata(
+        load_servant_metadata(app, id, server)?,
+        server,
+        variant_key,
+        resolve_servant_assets_dir(app).as_deref(),
+    )
+}
 
-    let candidates = servant_variant_name_candidates(id, variant_key, server)?;
-    apply_servant_variant_candidates(&mut meta, candidates, server);
+/// Keep paths and the selected form out of the cached base metadata.
+pub(crate) fn support_servant_metadata(
+    mut meta: ServantMetadata,
+    server: Server,
+    variant_key: Option<&str>,
+    assets_dir: Option<&Path>,
+) -> Result<ServantMetadata, String> {
+    let variant_key = variant_key.filter(|key| !key.trim().is_empty());
+    if let Some(key) = variant_key {
+        let candidates = servant_variant_name_candidates(meta.id, key, server)?;
+        apply_servant_variant_candidates(&mut meta, candidates);
+    }
+    let servants = servants_data_for_server(server)?;
+    meta.support_faces.expected = support_face_paths(assets_dir, &servants, meta.id, variant_key);
+    for id in support_competitors(&mut meta, server, &servants) {
+        let faces = support_face_paths(assets_dir, &servants, id, None);
+        meta.support_faces.competitor_sizes.push(faces.len());
+        meta.support_faces.excluded.extend(faces);
+    }
     Ok(meta)
 }
 
 pub(crate) fn apply_servant_variant_candidates(
     meta: &mut ServantMetadata,
     candidates: ServantVariantCandidates,
-    server: Server,
 ) {
     meta.name = candidates.target_name;
     meta.names = candidates.target_names;
     meta.excluded_names = candidates.excluded_names;
+    meta.support_faces.variant = candidates.variant;
     if !candidates.np_names.is_empty() {
         meta.np_names = candidates.np_names;
     }
-    let ambiguous = servant_name_overlaps_other_id(meta, server);
-    meta.require_np_match =
-        (candidates.shares_name_with_sibling || ambiguous) && !meta.np_names.is_empty();
+    meta.require_np_match = candidates.shares_name_with_sibling && !meta.np_names.is_empty();
 }
 
 pub(crate) fn localize_servant_name_by_id(id: u32, jp: &str) -> String {
@@ -505,17 +610,16 @@ pub(crate) fn load_servant_metadata(
     };
 
     let names = localized_servant_names_by_id(id, server, &name);
-    let mut meta = ServantMetadata {
+    let meta = ServantMetadata {
         id,
         name,
         names,
         excluded_names: Vec::new(),
+        support_faces: SupportFaces::default(),
         np_names,
         require_np_match: false,
         class_name,
     };
-    let ambiguous = servant_name_overlaps_other_id(&meta, server);
-    meta.require_np_match = ambiguous && !meta.np_names.is_empty();
     cache.lock().unwrap().insert((id, server), meta.clone());
     Ok(meta)
 }

@@ -163,7 +163,7 @@ mod tests {
         let b = new_project("乙".into(), false, GrandClass::Saber);
         let available = || HashSet::from([a.id.clone(), b.id.clone()]);
         let start = |project| {
-            let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Starting, None);
+            let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Starting, None);
             assert!(run.begin_battle_worker(
                 &RunConfig::from_project(project),
                 None,

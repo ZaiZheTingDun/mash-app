@@ -21,17 +21,133 @@ MuMu 原生连接使用 SDK 采集和触控。在高级设置中开启[窗口截
 
 ## 生命周期
 
+下表适用于共用启动流程的四类任务。[奖池抽取](lottery-draw.md)独立启动，停止时使用自己的 `stopping` 和 `stopped` 状态。
+
 | 当前状态 | 事件 | 下一状态 |
 | --- | --- | --- |
 | `Idle` / 终态 | 接受启动请求 | `Starting` |
 | `Starting` | worker 启动 | `Running` |
-| `Starting` / `Running` | 用户停止 | `Idle` |
+| `Running` | 战斗任务手动暂停、编队检查未通过或固定助战查找需要处理 | `Paused` |
+| `Paused` | 继续手动暂停的战斗任务，或按对应提示恢复 | `Running` |
+| `Starting` / `Running` / `Paused` | 执行器接受立即停止或账号关闭引发的取消 | `Idle` |
 | `Running` | 完成任务 | `Finished` |
 | 任意状态 | 失败 | `Error` |
 
-启动命令在创建 worker 前设置 `Starting`；无效转换保持原状态。前端使用事件的 `status`（`idle`、`starting`、`running`、`finished`、`error`）判断生命周期，`state` 字符串仅供诊断。
+启动命令在创建 worker 前设置 `Starting`，无效转换保持原状态。前端使用事件的 `status`（`idle`、`starting`、`running`、`paused`、`finished`、`error`）判断生命周期，`state` 字符串仅供诊断。战斗任务的暂停和恢复方式见[手动暂停](battle-automation.md#手动暂停)。
 
-视频流首次启动遇到可恢复的故障时，后端会在同一设备和显示屏上重试一次。正在启动时停止任务，当前视频流尝试会完成收尾，已取消的任务不会发起下一次尝试。启动结果返回时如果任务已取消，按停止处理并释放视频流和设备租约。
+战斗、从者强化、概念礼装强化和友情点召唤共用[启动流程](../../src-tauri/src/commands/automation/startup.rs)。四类任务均通过本次运行的控制句柄检查取消。设备绑定时若本次租约已取消，按停止收尾。未取消时仍报告原始设备错误。
+
+scrcpy 视频流首次启动遇到可恢复的故障时，后端在同一设备和显示屏上最多重试一次。[重试确认](../../src-tauri/src/screen/transport.rs)前再次检查取消，沿用同一请求标识和总时限。已取消时拒绝重试，等待在途请求收尾。scrcpy 和 MuMu 启动结果返回时若任务已取消，按停止处理，不再报告本次启动失败。
+
+## 设备操作与执行控制
+
+[设备操作协调器](../../src-tauri/src/device_operation/mod.rs) 为每次操作分配一个租约和一个[停止信号](../../src-tauri/src/control_signal.rs)。账号关闭时，协调器通过 [OperationCancellation](../../src-tauri/src/device_operation/cancellation.rs) 取消操作。接入[通用执行控制](../../src-tauri/src/automation_control/mod.rs)的任务也能通过 `AutomationControl` 触发同一个信号。两端都能唤醒所有相关等待，后创建的控制句柄也能看到已发生的取消。
+
+停止请求、执行器退出和设备释放有各自的时机。已开始的操作可以收尾，停止后不再提交新的设备绑定。设备标识和占用由设备操作层保留到原持有方释放，抓包停止时仍能完成设备交接。仅保留自动化控制句柄或运行时钟不会占用设备。
+
+### 通用控制状态
+
+顶层任务调用 [`AutomationRun::new(lease)`](../../src-tauri/src/automation_control/run.rs) 接管不可克隆的租约，同时创建唯一的 `AutomationControl`。设备操作可通过 `run.lease()` 借用租约。执行器、控制方和串行子流程从 `run.control()` 获取句柄或借用已有句柄，共享停止信号、暂停状态和[运行时钟](../../src-tauri/src/automation_control/clock.rs)。重新获取句柄不会重置状态或计时。
+
+顶层任务收尾后释放 `AutomationRun`，账号的当前操作随租约结束。若设备端仍持有完整的 `OperationCancellation`，设备占用会持续到最后一个此类引用释放。下次运行使用新租约，旧控制句柄无法影响它。
+
+[战斗入口](../../src-tauri/src/commands/automation.rs)每次启动只创建一个 `AutomationRun`。普通与进阶战斗、戴冠战、强化任务和幕间物语共用此入口，桌面与 MCP 发起的战斗采用同一流程。同步校验失败时直接释放运行，不发布战斗句柄。校验通过后，工作线程接管运行直至记录结果和处理通知。即使账号在句柄发布前关闭，工作线程也能看到设备端的取消。
+
+账号首次启动战斗前，查询战斗状态返回空闲，不占用设备。账号窗口的 [RunnerHandle](../../src-tauri/src/runner/config.rs) 分别保留当前战斗和最近一次 MCP 战斗的句柄。桌面命令作用于当前战斗。[MCP](../../src-tauri/src/mcp/tools.rs) 可用运行标识查询保留的结果，只有匹配当前活动战斗时才能请求停止。收尾前活动任务的 `stopRequested` 反映共享停止信号，停止后 `Idle` 对应 MCP 的 `stopped`。
+
+[奖池抽取](lottery-draw.md)、[从者强化](enhancement-automation.md)、[概念礼装强化](craft-essence-enhancement-automation.md)和[友情点召唤](friend-point-summon-automation.md)每次独立启动也各自创建一个 `AutomationRun`。这四类任务执行中确认暂停后，原业务状态仍为 `running`，暂停情况由[统一控制协议](#统一控制协议)提供。[账号窗口](../../src/features/status/useWindowTasks.ts)和[调试入口](../../src-tauri/src/commands/debug/session.rs)沿用原有占用判断。
+
+- 奖池抽取在每击前和间隔等待中响应控制请求。
+- 从者强化的启动、强化和灵基再临共用本次控制。在识别和触控前、业务等待中都可暂停或停止。
+- 概念礼装强化的节省 QP 和快速策略共用一套执行步骤。独立任务由礼装命令管理，联动强化借用友情点任务的控制和会话。
+- 友情点任务从召唤到变还、礼装强化和回池共用同一控制与时钟。单独清理也由友情点命令管理。
+
+礼装和友情点任务在设备准备完成后复查停止请求。准备期间提出的暂停在首次业务识别或输入前生效。结束时，执行器交还结果，顶层工作线程清理触控与视频会话，按现有规则归还可复用的 sidecar。启动阶段的终态诊断在原租约内写入。随后清空活动控制、释放运行、更新状态并发送一次终态。迟到的停止不覆盖已确定的完成或错误。
+
+以下状态只描述执行器能否经过下一个安全点。各顶层任务负责自己的生命周期事件，通用控制不直接向前端发事件。
+
+| 控制状态 | 进入条件 | 后续处理 |
+| --- | --- | --- |
+| `Ready` | 没有暂停或停止请求 | 业务流程自行判断能否推进 |
+| `Pausing` | 收到暂停请求，当前动作尚未到达安全点 | 动作完成后暂停。此前若所有暂停原因均已清除，则回到 `Ready` |
+| `Paused` | 执行器已在安全点停下 | 继续后从原调用位置返回，保留进度。通用控制层不额外读取画面或重放动作 |
+| `Stopping` | 任一端已请求停止 | 优先于其他状态。未放行的安全点与自动化等待返回取消，继续或设备恢复均不能撤销停止 |
+
+手动暂停和设备状态各自记录。没有可用性报告时默认可用，无法判断时保留上次确认的结果。确认不可用后请求暂停，此时继续会返回设备不可用。恢复信号只把设备原因更新为等待继续，即使在抵达安全点前恢复也一样。设备可用时一次继续可解除两类通用原因。
+
+通用继续不处理编队检查或固定助战的待办报告，也不改变战斗的本轮后停止条件。固定助战搜索在手动暂停后重新取帧的规则仍由[战斗流程](battle-automation.md#手动暂停)负责。
+
+### 设备可用性与自动暂停
+
+[已连接设备](../../src-tauri/src/device/mod.rs)提供本次自动化的[可用性来源](../../src-tauri/src/device/availability.rs)。Windows x64 和 macOS Apple Silicon 上现有的 ADB、MuMu 连接在这项能力上始终可用，各服均不额外探测、轮询或创建监测线程。设备列表、所选目标、窗口焦点及预览状态不控制任务。截图、抓包和调试预览不订阅。真实连接、视频流、识别或输入失败沿用原有错误处理。
+
+对支持动态报告的连接，[启动层](../../src-tauri/src/commands/automation/availability.rs)在预留设备后订阅，先接收当前观测，再按顺序接收变化。订阅失败保留默认状态。来源应在执行器挂起时也能报告恢复。即使中断和恢复都发生在同一个动作内，下一安全点仍会等待显式继续。只合并控制快照的刷新通知，不丢弃两次刷新之间的中断。当前用模拟设备验证动态路径。
+
+四类视频任务在[共享启动流程](../../src-tauri/src/commands/automation/startup.rs)中复核取消后、创建帧源前绑定。视频启动重试和触控初始化沿用同一订阅。奖池抽取在独立准备触控会话前绑定。准备期间只记录观测，成功后在首个业务安全点处理暂停。创建线程或预留设备失败时没有订阅，准备失败或取消时先释放已建立的订阅。
+
+工作线程在设备操作结束时撤销回调，再退订。战斗在统计和通知收尾前退订，其他任务在取得终态锁前退订。旧回调不持有设备租约，无法修改已结束的运行或后续任务。立即停止和关闭账号都无需等待设备恢复。
+
+### 统一控制协议
+
+五类任务共用 `get_automation_control` 查询、`set_automation_run_paused({ kind, runId, paused })` 命令和 `automation-control-changed` 窗口事件。三者成功时提供相同的[完整快照](../../src/types/automationControl.ts)。各模式的进度、结果、停止和战斗决策仍走原接口，旧 `set_automation_paused` 仅控制战斗。
+
+初始快照为 `{ "revision": 0, "active": null }`。受理顶层任务后，`active` 包含本次运行的类型和唯一 ID。下例是[序列化测试](../../src/types/__tests__/automationControl.json)中的友情点召唤，任务已手动暂停，设备恢复后仍等待显式继续。
+
+```json
+{
+  "revision": 18,
+  "active": {
+    "kind": "friendPointSummon",
+    "runId": "c1b0c1db-30ee-4ed1-82fb-921bc3f95331",
+    "phase": "paused",
+    "manualPause": true,
+    "device": "awaitingResume"
+  }
+}
+```
+
+Rust 按下表从上到下取首个匹配的 `phase`。手动意图 `manualPause` 和设备状态 `device`（`available`、`unavailable`、`awaitingResume`）各自保留。
+
+| 条件 | 阶段 | Rust 命令行为 |
+| --- | --- | --- |
+| 已请求停止 | `stopping` | 返回 `stopping` |
+| 业务已结束，顶层任务仍在清理 | `finishing` | 返回 `finishing` |
+| 战斗等待编队检查或固定助战决策 | `awaitingDecision` | 返回 `decisionRequired`，按原报告处置 |
+| 已在安全点挂起 | `paused` | 可追加手动暂停或显式继续 |
+| 有暂停原因，尚未挂起 | `pausing` | 协议支持设置或清除手动暂停请求 |
+| 其余情况 | `starting` 或 `running` | 按业务阶段显示，可请求暂停 |
+
+命令按 `paused` 设置目标值，不等待执行器挂起。设备不可用时继续返回 `deviceUnavailable`。运行退出后 `active` 恢复为 `null`。空闲时写入返回 `noActiveRun`，类型或 ID 已变更时返回 `runMismatch`。业务错误均带有 `code` 和 `message`。
+
+同一账号运行时内，快照内容变化时 `revision` 递增，跨任务和空闲期连续。事件可合并短暂变化。调用方先订阅再查询，保留版本最高的快照，切换账号运行时后重新读取。
+
+### 桌面端暂停与继续
+
+[账号窗口](../../src/features/status/useAutomationControl.ts)先订阅 `automation-control-changed`，再读取 `get_automation_control`。任务页和「运行状态」面板共享这份快照。返回任务页、打开面板、启动或停止后补读。订阅失败时仍可查询，「重新读取」会重试订阅。此时收到非战斗任务的结束事件也会补读一次，正常进度更新不触发查询。
+
+新任务取得本次运行的 `runId` 后，暂停和继续通过 `set_automation_run_paused` 提交点击时的 `kind`、`runId` 和目标值。命令响应和事件按版本合并，业务日志与统计仍由各自通道更新。
+
+[同一窗口](../../src/features/status/useWindowTasks.ts)中的战斗业务按 `battleRevision` 更新，控制按 `revision` 更新，两个版本不能相互比较。战斗页按[活动来源和相同身份](battle-automation.md#手动暂停)提供控制。控制先空闲不结束业务计时，业务先终止则保留真实结果，迟到的同场活动控制不能恢复操作。关闭窗口后丢弃该窗口的请求和版本。
+
+- 新战斗替换上一场时，窗口记住被替换的业务 ID。即使上一场的第一份控制此时才到，也不会撤下新战斗的停止入口。两路匹配后，控制版本已足以过滤旧快照。MCP 启动没有桌面命令响应，业务登记时若控制缺失或仍指向上一任务，窗口按需补读，保留当前战斗的编队检查与固定助战决策。
+- 奖池确认停止中或非战斗任务发出终态后，任务页和面板同时撤下本次暂停与继续。若首份控制尚未到达，窗口按本次业务结束记录过滤迟到的操作。再次启动同类任务时，上一场 ID 或仅由启动前查询提供的未确认身份都不能用于操作新任务。
+- 读取和提交失败均保留原业务进度和停止入口，不会自动重发写请求。若 Rust 明确返回 `noActiveRun` 或 `runMismatch`，迟到的同一运行快照不能重新启用按钮。确认空闲或新任务后清除旧提示。
+- `pausing` 时[任务控件](../../src/features/status/automationControlView.ts)提示「正在暂停」，不能撤回请求或提前继续。等待期间仍可通过原入口停止。
+- 设备不可用时等待恢复。即使设备提前恢复（`awaitingResume`），也要等到任务实际暂停（`paused`）后才提供「继续任务」，由用户手动继续。
+- 本次战斗有编队检查或固定助战报告时，先处理报告。停止和收尾期间不提供暂停或继续。
+
+### 安全点、等待和计时
+
+执行器在完整动作之间设置安全点。按下到抬起等不可拆分的操作沿用原有时序。安全点和可中断等待每次唤醒后依次检查停止、暂停和剩余时长，零时长等待也遵守这一顺序。
+
+战斗通过 [wait_observed](../../src-tauri/src/automation_control/mod.rs) 使用同一等待循环。实际暂停、暂停期间维护到期和继续时，通用层释放控制锁，再通知[战斗执行器](../../src-tauri/src/runner/runtime.rs)处理状态和存盘。回到等待循环后重新检查控制请求。停止可以直接结束等待，无需先继续。
+
+| 场景 | 计时规则 |
+| --- | --- |
+| 自动化的 `wait` 和使用运行时钟的业务超时 | 从实际进入 `Paused` 到继续期间冻结。多个原因重叠只扣一次。等待 500 毫秒，已过 200 毫秒时暂停，继续后仍等待 300 毫秒 |
+| 设备操作的普通 `wait` 和战斗动作内的 `wait_for_stop` | 按实际经过时间等待，只有取消能提前结束。暂停和继续通知不会重置截止时间 |
+| 传输超时、手势时序、战斗统计定期写入 | 使用独立的实际经过时间 |
+| 历史时间戳、战斗单轮均时 | 沿用原有记录，单轮均时包含暂停 |
 
 ## 画面与模板
 
@@ -45,7 +161,7 @@ MuMu 原生连接使用 SDK 采集和触控。在高级设置中开启[窗口截
 
 模板错误使用 `errorCode: template_load_failed`，附带 `templateKey` / `templatePath` 和可读说明。Python 的 `TemplateLoadError` 经 Rust `CvError::TemplateLoad`、`AutomationError::Cv` 上抛；文件 I/O 错误保留为 `AutomationError::Io`。调用方按类型或错误码处理。
 
-连续未识别的停止阈值来自“游戏 → 基础设置 → 识别超时”：默认 100 次，可设 50–1000 次，关闭限制时内部使用 9999 次。具体动作的重试次数和超时见各流程文档。
+战斗连续未识别的停止阈值来自“游戏 → 基础设置 → 识别超时”，默认 100 次，可设 50–1000 次，关闭限制时内部使用 9999 次。其他流程的重试次数和超时见各流程文档。
 
 ## 视频流分辨率诊断
 

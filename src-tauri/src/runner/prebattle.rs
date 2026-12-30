@@ -3,7 +3,11 @@
 //! This module owns TeamConfirm, TeamChange, and ServantSelect screen handling
 //! before the quest enters battle automation.
 
-use super::team_verification::{TeamArtworkLoadGate, TeamArtworkLoadWait, TEAM_ARTWORK_LOAD_POLL};
+use super::team_verification::{
+    wait_for_team_verification, TeamArtworkLoadGate, TeamArtworkLoadWait, TeamConfirmationIo,
+    TEAM_ARTWORK_LOAD_POLL,
+};
+use super::team_verification_grand::wait_for_grand_ce_confirmation;
 use super::*;
 
 /// Normalized location of the Master outfit icon on the TeamConfirm page.
@@ -23,6 +27,45 @@ pub(super) fn mystic_code_item_template_size(frame_w: u32, frame_h: u32) -> (u32
         ((84.0 * frame_w as f64 / 1920.0).round() as u32).max(1),
         ((84.0 * frame_h as f64 / 1080.0).round() as u32).max(1),
     )
+}
+
+pub(super) struct FormationRetry {
+    pub(super) issues: Vec<TeamCheckIssue>,
+    pub(super) recover_slot: Option<u32>,
+}
+
+/// A failed formation must be resolved before taking its replacement frame.
+/// A grand CE failure can also require the player to restore the page first.
+pub(super) fn next_team_frame(
+    io: &mut impl TeamConfirmationIo,
+    retry: Option<FormationRetry>,
+) -> AutomationResult<tempfile::TempDir> {
+    if let Some(retry) = retry {
+        wait_for_team_verification(io, retry.issues)?;
+        if let Some(slot) = retry.recover_slot {
+            wait_for_grand_ce_confirmation(io, Some(slot))?;
+        }
+    }
+    io.team_run().check_stop()?;
+    capture_team_confirm_frame(io.team_client())
+}
+
+fn capture_team_confirm_frame(client: &mut SidecarClient) -> AutomationResult<tempfile::TempDir> {
+    let dir = tempfile::tempdir().context("创建临时截图目录失败")?;
+    let png = client.get_frame_png(0.0)?;
+    std::fs::write(dir.path().join("team-confirm.png"), png).context("写入临时截图失败")?;
+    Ok(dir)
+}
+
+pub(super) fn team_confirmation_visible(client: &mut SidecarClient) -> bool {
+    let Ok(snapshot) = capture_team_confirm_frame(client) else {
+        return false;
+    };
+    let image_path = snapshot.path().join("team-confirm.png");
+    matches!(client.detect(Some(&image_path)), Ok(Screen::TeamConfirm))
+        && !client
+            .recognize_owned_grand_ce(&image_path, None)
+            .is_ok_and(|frame| frame.popup_present)
 }
 
 impl Runner {
@@ -71,20 +114,11 @@ impl Runner {
     fn start_quest(&mut self) -> AutomationResult<()> {
         let mut artwork_wait = TeamArtworkLoadWait::default();
         let mut loading_message_emitted = false;
-        let mut manual_recovery = None;
+        let mut retry = None;
         loop {
-            if self.is_cancelled() {
-                return Ok(());
-            }
-            if let Some(slot) = manual_recovery.take() {
-                self.wait_for_grand_ce_confirmation(Some(slot));
-                if self.is_cancelled() {
-                    return Ok(());
-                }
-            }
             // Static checks use one frame. The owned-grand popup flow takes
             // its own snapshots and returns a fresh confirmation frame.
-            let snapshot = match self.capture_team_confirm_frame().recoverable()? {
+            let snapshot = match next_team_frame(self, retry.take()).recoverable()? {
                 Ok(snapshot) => snapshot,
                 Err(err) => {
                     self.fail_action("TeamConfirm", "获取开始任务前画面", err.to_string());
@@ -105,7 +139,7 @@ impl Runner {
                 }
             }
             let mut result = self.check_team(&image_path);
-            if artwork_wait.observe(!result.issues.is_empty(), Instant::now())
+            if artwork_wait.observe(!result.issues.is_empty(), self.now())
                 == TeamArtworkLoadGate::Waiting
             {
                 if !loading_message_emitted {
@@ -116,7 +150,7 @@ impl Runner {
                 thread::sleep(TEAM_ARTWORK_LOAD_POLL);
                 continue;
             }
-            manual_recovery = self.check_owned_grand_ces(&mut result, snapshot.path());
+            let recover_slot = self.check_owned_grand_ces(&mut result, snapshot.path());
             let final_frame = snapshot.path().join("grand-ce.png");
             let evidence_frame = if result.issues.is_empty() && final_frame.is_file() {
                 // This is the fresh confirmation frame accepted by the restore
@@ -130,7 +164,10 @@ impl Runner {
                 result.evidence["issues"] = serde_json::json!(&result.issues);
                 self.save_team_verification_failure(evidence_frame, &result.evidence);
                 drop(snapshot);
-                self.wait_for_team_verification(result.issues);
+                retry = Some(FormationRetry {
+                    issues: result.issues,
+                    recover_slot,
+                });
                 artwork_wait = TeamArtworkLoadWait::default();
                 loading_message_emitted = false;
                 continue;
@@ -145,29 +182,12 @@ impl Runner {
             }
             self.transition_battle_flow(BattleFlowEvent::QuestStartTapped {
                 source: BattleLoadSource::TeamConfirm,
-                at: Instant::now(),
+                at: self.now(),
             });
             self.emit("TeamConfirm", "已点击开始任务，等待进入战斗页面");
             battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
             return Ok(());
         }
-    }
-
-    pub(super) fn team_confirmation_visible(&mut self) -> bool {
-        let Ok(snapshot) = self.capture_team_confirm_frame() else {
-            return false;
-        };
-        let image_path = snapshot.path().join("team-confirm.png");
-        matches!(self.sidecar().detect(Some(&image_path)), Ok(Screen::TeamConfirm))
-            && !self.sidecar().recognize_owned_grand_ce(&image_path, None)
-                .is_ok_and(|frame| frame.popup_present)
-    }
-
-    fn capture_team_confirm_frame(&mut self) -> AutomationResult<tempfile::TempDir> {
-        let dir = tempfile::tempdir().context("创建临时截图目录失败")?;
-        let png = self.sidecar().get_frame_png(0.0)?;
-        std::fs::write(dir.path().join("team-confirm.png"), png).context("写入临时截图失败")?;
-        Ok(dir)
     }
 
     pub(crate) fn handle_team_change(&mut self) {

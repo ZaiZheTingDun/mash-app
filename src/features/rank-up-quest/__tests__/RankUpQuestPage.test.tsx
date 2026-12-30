@@ -4,7 +4,10 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type Event } from "@tauri-apps/api/event";
+import { battleSnapshot } from "../../../test/battleRun";
+import type { BattleRunSnapshot } from "../../../types/battleRunStatus";
 import { renderTaskWindow } from "../../../test/renderTaskWindow";
+import type { AutomationControlSnapshot, SetAutomationRunPausedRequest } from "../../../types/automationControl";
 import type { Project } from "../../../types/project";
 import { RankUpQuestPage } from "../RankUpQuestPage";
 
@@ -26,8 +29,54 @@ const PROJECT: Project = {
 };
 
 function mockCommands() {
-  vi.mocked(invoke).mockImplementation(async (command: string) => {
+  let run: BattleRunSnapshot | undefined;
+  let control: AutomationControlSnapshot = { revision: 0, active: null };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "get_automation_status") return run ?? { status: "idle", runId: null, battleRevision: 0 };
+    if (command === "get_automation_control") return control;
+    if (command === "set_automation_run_paused" && control.active) {
+      const { paused } = args as SetAutomationRunPausedRequest;
+      control = {
+        revision: control.revision + 1,
+        active: { ...control.active, phase: paused ? "paused" : "running", manualPause: paused },
+      };
+      return control;
+    }
+    if (command === "stop_automation") control = { revision: control.revision + 1, active: null };
+    if (command === "start_rank_up_quest_automation" || command === "start_interlude_automation") {
+      run = battleSnapshot({
+        source: command === "start_rank_up_quest_automation" ? "rankUpQuest" : "interlude",
+        mode: (args as { workflow: { mode: "all" | "single" } }).workflow.mode,
+      });
+      control = {
+        revision: control.revision + 1,
+        active: { kind: "battle", runId: run.runId, phase: "starting", device: "available", manualPause: false },
+      };
+      return run.runId;
+    }
     if (command === "get_server") return "CN";
+    if (command === "capture_interlude_page") {
+      return {
+        captureId: "interlude-capture",
+        imagePath: "/tmp/interlude.png",
+        rows: [
+          {
+            candidateId: "shortcut",
+            region: { x: 0.5, y: 0.2, w: 0.4, h: 0.18 },
+            kind: "quickLink",
+            actionable: true,
+            restricted: false,
+          },
+          {
+            candidateId: "restricted",
+            region: { x: 0.5, y: 0.4, w: 0.4, h: 0.18 },
+            kind: "quest",
+            actionable: false,
+            restricted: true,
+          },
+        ],
+      };
+    }
     if (command === "capture_rank_up_quest_page") {
       return {
         captureId: "capture-1",
@@ -87,9 +136,6 @@ function renderPage(overrides: Partial<ComponentProps<typeof RankUpQuestPage>> =
     onReorderProjectsInGroup: vi.fn(async () => {}),
     onOpenProjectSettings: vi.fn(),
     onBack: vi.fn(),
-    onAutomationStart: vi.fn(),
-    onAutomationStartFailed: vi.fn(),
-    onLogEntry: vi.fn(),
   };
   const page = (props: Partial<ComponentProps<typeof RankUpQuestPage>> = {}) => (
     <RankUpQuestPage
@@ -110,7 +156,8 @@ function renderPage(overrides: Partial<ComponentProps<typeof RankUpQuestPage>> =
   };
 }
 
-function captureStatusEvents() {
+function captureStatusEvents(source: BattleRunSnapshot["source"] = "rankUpQuest") {
+  let revision = 1;
   type Payload = { status: "running" | "idle"; currentScreen: string; message: string };
   let handler: ((event: Event<Payload>) => void) | undefined;
   vi.mocked(listen).mockImplementation(async (event, callback) => {
@@ -118,7 +165,7 @@ function captureStatusEvents() {
     return () => {};
   });
   return (status: Payload["status"], currentScreen = "RankUpQuest") => act(() => handler?.({
-    event: "automation-status", id: 1, payload: { status, currentScreen, message: "" },
+    event: "automation-status", id: 1, payload: { ...battleSnapshot({source, status, currentScreen, battleRevision: ++revision}), status, message: "" },
   }));
 }
 
@@ -223,6 +270,12 @@ describe("RankUpQuestPage", () => {
     expect(call?.[1]).not.toHaveProperty("workflow.region");
     expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "返回" })).toBeDisabled();
+    await user.click(await screen.findByRole("button", { name: "暂停任务" }));
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", {
+      kind: "battle", runId: "battle-1", paused: true,
+    });
+    expect(screen.getByRole("radio", { name: "完成指定强化任务" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "选择可强化任务" })).toBeDisabled();
   });
 
   it.each([false, true])("confirms the current quartz selection before starting, interlude=%s", async (interlude) => {
@@ -363,30 +416,46 @@ describe("RankUpQuestPage", () => {
     expect(screen.getByRole("button", { name: "开始强化任务" })).toBeDisabled();
   });
 
-  it("does not claim an unrelated running battle when opening the quest page", async () => {
-    vi.mocked(invoke).mockImplementation(async command =>
-      command === "get_automation_status" ? { status: "running" } : null);
-    renderPage();
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_automation_status"));
+  it.each(["battle", "servantEnhancement"] as const)("does not claim an unrelated %s run", async kind => {
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command === "get_automation_control") return {
+        revision: 1, active: { kind, runId: "unrelated", phase: "running", device: "available", manualPause: false },
+      } satisfies AutomationControlSnapshot;
+      if (kind === "battle" && command === "get_automation_status") {
+        return battleSnapshot({ runId: "unrelated", status: "running" });
+      }
+      if (kind === "servantEnhancement" && command === "get_enhancement_automation_status") return { status: "running" };
+      return null;
+    });
+    const page = renderPage({ server: "JP" });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_automation_control"));
     expect(screen.getByRole("button", { name: "返回" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "暂停任务" })).toBeNull();
+    page.rerender({ server: "JP", interlude: true });
+    expect(screen.queryByRole("button", { name: "暂停任务" })).toBeNull();
     expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
   });
 
   it.each([false, true])("restores only the active ordered workflow after returning to the page, interlude=%s", async interlude => {
     mockCommands();
-    const emit = captureStatusEvents();
+    const emit = captureStatusEvents(interlude ? "interlude" : "rankUpQuest");
     const user = userEvent.setup();
     const page = renderPage({ interlude });
     const title = interlude ? "幕间物语" : "强化任务";
+    const target = { kind: "battle", runId: "battle-1" };
     const all = () => screen.getByRole("radio", { name: "按顺序完成所有" + title });
     await user.click(all());
     await user.click(screen.getByRole("button", { name: "开始" + title }));
+    await user.click(await screen.findByRole("button", { name: "暂停任务" }));
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { ...target, paused: true });
     page.leave();
     emit("running", "Battle");
 
     page.rerender({ interlude: !interlude });
     expect(screen.getByRole("radio", { name: /^完成指定/ })).toBeChecked();
     expect(screen.queryByRole("button", { name: "停止" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "继续任务" })).not.toBeInTheDocument();
 
     page.leave();
     page.rerender({ interlude });
@@ -394,6 +463,11 @@ describe("RankUpQuestPage", () => {
     expect(all()).toBeChecked();
     expect(all()).toBeDisabled();
     expect(screen.queryByRole("button", { name: "截取游戏画面" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "继续任务" }));
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { ...target, paused: false });
+    expect(all()).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "停止" }));
+    expect(invoke).toHaveBeenCalledWith("stop_automation");
 
     page.leave();
     emit("idle");
@@ -407,7 +481,7 @@ describe("RankUpQuestPage", () => {
       if (command === "start_rank_up_quest_automation") throw new Error("设备未连接");
       return null;
     });
-    const emit = captureStatusEvents();
+    const emit = captureStatusEvents("battle");
     const user = userEvent.setup();
     const page = renderPage();
     await user.click(screen.getByRole("radio", { name: "按顺序完成所有强化任务" }));
@@ -463,29 +537,7 @@ describe("Interlude automation", () => {
   });
 
   it.each([false, true])("disables restricted quests and starts the selected map shortcut, quartz=%s", async (quartz) => {
-    vi.mocked(invoke).mockImplementation(async (command: string) => {
-      if (command !== "capture_interlude_page") return null;
-      return {
-        captureId: "interlude-capture",
-        imagePath: "/tmp/interlude.png",
-        rows: [
-          {
-            candidateId: "shortcut",
-            region: { x: 0.5, y: 0.2, w: 0.4, h: 0.18 },
-            kind: "quickLink",
-            actionable: true,
-            restricted: false,
-          },
-          {
-            candidateId: "restricted",
-            region: { x: 0.5, y: 0.4, w: 0.4, h: 0.18 },
-            kind: "quest",
-            actionable: false,
-            restricted: true,
-          },
-        ],
-      };
-    });
+    mockCommands();
     const user = userEvent.setup();
     renderPage({ server: "JP", interlude: true,
       projects: [quartz ? { ...PROJECT, apRecoveryItems: ["rainbow"] } : PROJECT],
@@ -502,5 +554,11 @@ describe("Interlude automation", () => {
     expect(invoke).toHaveBeenCalledWith("start_interlude_automation", expect.objectContaining({
       workflow: { mode: "single", captureId: "interlude-capture", candidateId: "shortcut" },
     }));
+    await user.click(await screen.findByRole("button", { name: "暂停任务" }));
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", {
+      kind: "battle", runId: "battle-1", paused: true,
+    });
+    expect(screen.getByRole("button", { name: "选择幕间物语" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
   });
 });

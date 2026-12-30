@@ -1,8 +1,11 @@
 mod adb;
+mod automation_control;
 mod automation_error;
+mod automation_protocol;
 mod battle_statistics;
 mod bond_team_autofill;
 mod commands;
+mod control_signal;
 mod craft_essence_enhancement_runner;
 mod device;
 mod device_operation;
@@ -176,6 +179,7 @@ pub fn run() {
             commands::window_chrome::get_window_chrome,
             commands::window_chrome::window_chrome_action,
             commands::catalog::get_servants,
+            commands::catalog::search_servants,
             commands::catalog::get_craft_essences,
             commands::catalog::get_craft_essence_picker_data,
             commands::catalog::get_mystic_codes,
@@ -322,6 +326,9 @@ pub fn run() {
             commands::automation::start_interlude_automation,
             commands::automation::stop_automation,
             commands::automation::stop_automation_after_current,
+            commands::automation::set_automation_paused,
+            commands::automation::control::get_automation_control,
+            commands::automation::control::set_automation_run_paused,
             commands::automation::get_automation_status,
             commands::automation::get_team_verification,
             commands::automation::resolve_team_verification,

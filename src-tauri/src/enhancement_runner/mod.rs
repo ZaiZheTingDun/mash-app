@@ -1,16 +1,14 @@
-use crate::automation_error::{AutomationResult, AutomationResultExt};
+use crate::automation_control::AutomationControl;
+use crate::automation_error::{AutomationError, AutomationResult, AutomationResultExt};
+use crate::automation_protocol::RegisteredControl;
 use crate::runner::LogLevel;
 use crate::screen::{ElementMatch, NormRect, OcrFragment, OcrRegionResult, Point, SidecarClient};
 use crate::touch::TouchBackend;
 use crate::Server;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use unicode_normalization::UnicodeNormalization;
-
-const ENHANCEMENT_EVENT_NAME: &str = "enhancement-automation-status";
 
 const LEVEL_REGION: NormRect = NormRect {
     x: 0.313,
@@ -320,14 +318,14 @@ pub struct EnhancementAutomationEvent {
 
 pub struct EnhancementRunnerHandle {
     pub state: Arc<Mutex<EnhancementRunnerState>>,
-    pub cancel: Arc<AtomicBool>,
+    pub(crate) control: Option<RegisteredControl>,
 }
 
 impl EnhancementRunnerHandle {
     pub fn new_idle() -> Self {
         Self {
             state: Arc::new(Mutex::new(EnhancementRunnerState::Idle)),
-            cancel: Arc::new(AtomicBool::new(false)),
+            control: None,
         }
     }
 }
@@ -414,13 +412,24 @@ struct NamedOcr {
     result: OcrRegionResult,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum EnhancementOutcome {
+    Finished {
+        message: String,
+    },
+    Failed {
+        screen: &'static str,
+        message: String,
+    },
+    Stopped,
+}
+
 pub struct EnhancementRunner {
     touch: Box<dyn TouchBackend>,
     sidecar: Option<SidecarClient>,
     sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
-    app_handle: crate::ProfileApp,
-    state: Arc<Mutex<EnhancementRunnerState>>,
-    cancel: Arc<AtomicBool>,
+    control: AutomationControl,
+    progress: Box<dyn Fn(&str, &str) + Send>,
     screen_w: u32,
     screen_h: u32,
     target: EnhancementTarget,

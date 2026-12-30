@@ -1,8 +1,9 @@
 //! Read-only navigation of the CN owned-grand CE dialog during the formation gate.
 
-use super::prebattle::slot_x_position;
+use super::prebattle::{slot_x_position, team_confirmation_visible};
 use super::team_verification::{
-    GrandCeSlot, OwnedGrandCheckTarget, TeamCheckKind, TeamCheckResult,
+    wait_for_team_verification, GrandCeSlot, OwnedGrandCheckTarget, TeamCheckKind, TeamCheckResult,
+    TeamConfirmationIo,
 };
 use super::*;
 use crate::screen::{GrandCeArtwork, GrandCeObservation, OwnedGrandCeFrame};
@@ -139,8 +140,18 @@ fn restore_grand_ce_issue(slot_index: Option<u32>) -> TeamCheckIssue {
     grand_popup_issue(slot_index, "请在游戏中关闭礼装弹窗并回到「队伍确认」")
 }
 
+pub(super) fn wait_for_grand_ce_confirmation(
+    io: &mut impl TeamConfirmationIo,
+    slot_index: Option<u32>,
+) -> AutomationResult<()> {
+    while !io.team_run().control.is_cancelled() && !team_confirmation_visible(io.team_client()) {
+        wait_for_team_verification(io, vec![restore_grand_ce_issue(slot_index)])?;
+    }
+    Ok(())
+}
+
 impl Runner {
-    pub(super) fn handle_owned_grand_ce_popup(&mut self) {
+    pub(super) fn handle_owned_grand_ce_popup(&mut self) -> AutomationResult<()> {
         let restored = match tempfile::tempdir() {
             Ok(directory) => {
                 self.restore_grand_ce_confirmation(&directory.path().join("grand-ce.png"))
@@ -151,14 +162,9 @@ impl Runner {
             }
         };
         if !restored {
-            self.wait_for_grand_ce_confirmation(None);
+            wait_for_grand_ce_confirmation(self, None)?;
         }
-    }
-
-    pub(super) fn wait_for_grand_ce_confirmation(&mut self, slot_index: Option<u32>) {
-        while !self.is_cancelled() && !self.team_confirmation_visible() {
-            self.wait_for_team_verification(vec![restore_grand_ce_issue(slot_index)]);
-        }
+        Ok(())
     }
 
     /// Returns the member that needs manual page recovery, if any. This stays
@@ -244,10 +250,10 @@ impl Runner {
         member: &OwnedGrandCheckTarget,
         image_path: &Path,
     ) -> Result<[GrandCeObservation; 3], String> {
-        let deadline = Instant::now() + PAGE_WAIT;
+        let deadline = self.now() + PAGE_WAIT;
         let mut last_slots = None;
         let mut last_error = None;
-        while !self.is_cancelled() && Instant::now() < deadline {
+        while !self.is_cancelled() && self.now() < deadline {
             thread::sleep(FRAME_POLL);
             if self.is_cancelled() {
                 break;
@@ -272,8 +278,8 @@ impl Runner {
 
     fn restore_grand_ce_confirmation(&mut self, image_path: &Path) -> bool {
         let mut progress = GrandCeReturn::default();
-        let mut deadline = Instant::now() + PAGE_WAIT;
-        while !self.is_cancelled() && Instant::now() < deadline {
+        let mut deadline = self.now() + PAGE_WAIT;
+        while !self.is_cancelled() && self.now() < deadline {
             thread::sleep(FRAME_POLL);
             if self.is_cancelled() {
                 break;
@@ -288,7 +294,7 @@ impl Runner {
                     if let Err(error) = self.try_tap_at(point) {
                         self.emit_debug(SCREEN, &format!("关闭冠位礼装弹窗：{error}"));
                     }
-                    deadline = Instant::now() + PAGE_WAIT;
+                    deadline = self.now() + PAGE_WAIT;
                 }
                 ReturnAction::Wait => {}
             }

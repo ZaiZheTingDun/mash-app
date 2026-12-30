@@ -990,12 +990,14 @@
             },
             "dialog_enhancement_ce_confirm": {
               "template": "enhancement_ce/dialog_enhancement_ce_confirm",
+              "backgroundLuma": 155,
               "region": { "x": 0.3, "y": 0.62, "w": 0.45, "h": 0.22 },
               "threshold": 0.88,
               "templateReferenceWidth": 1920
             },
             "dialog_enhancement_ce_confirm_compact": {
               "template": "enhancement_ce/dialog_enhancement_ce_confirm_compact",
+              "backgroundLuma": 155,
               "region": { "x": 0.3, "y": 0.62, "w": 0.45, "h": 0.22 },
               "threshold": 0.88,
               "templateReferenceWidth": 1920

@@ -2,6 +2,35 @@ import { describe, expect, it } from "vitest";
 import { invokeDevMock } from "../devMock";
 import type { GrandClassDefinition, Project, ProjectCatalog } from "../types/project";
 import type { CaptureHistoryState, PacketCaptureWorkspace } from "../types/packetCapture";
+import type { Servant } from "../types/servant";
+
+it("returns the browser preview's servant variant keys for search examples", async () => {
+  for (const [query, key] of [["284", "284:1"], ["C呆", "284:1"], ["ml", "150:1"], ["maarin", "150:1"]]) {
+    expect(await invokeDevMock("search_servants", { query })).toEqual([key]);
+  }
+});
+
+it("uses the same catalog identities for searches and the preview's initial formation", async () => {
+  const servants = await invokeDevMock<Servant[]>("get_servants");
+  const [project] = await invokeDevMock<Project[]>("list_projects");
+  for (const [id, name, query] of [
+    [37, "诸葛孔明", "kongming"],
+    [215, "斯卡哈·斯卡蒂", "sikasaha"],
+    [16, "阿拉什", "大雄"],
+    [258, "陈宫", "陈宫"],
+  ] as const) {
+    const key = `${id}:1`;
+    const entry = servants.find(s => s.variantKey === key);
+    expect(entry).toMatchObject({ id, name_cn: expect.stringContaining(name) });
+    expect(await invokeDevMock("search_servants", { query })).toEqual([key]);
+    expect(await invokeDevMock("search_servants", { query: String(id) })).toEqual([key]);
+    if (id === 215) {
+      expect(project).toMatchObject({ supportServantId: id, supportServantVariantKey: key });
+    } else {
+      expect(project.slots).toContainEqual(expect.objectContaining({ servantId: id, servantVariantKey: key }));
+    }
+  }
+});
 
 it.each(["lottery_draw", "friend_point_summon_automation"])(
   "restores the preview state of %s without repeating its start command", async task => {
@@ -111,8 +140,8 @@ describe("invokeDevMock project catalog", () => {
       await change({ type: "setServant", slotId, servantId: 2, servantVariantKey: "2:1" });
       const saved = await change({ type: "setBondLimitTarget", slotId, servantId: 2, target: 14 });
       expect(saved.slots[0].bondLimitTarget).toBe(14);
-      await expect(change({ type: "setBondLimitTarget", slotId, servantId: 3, target: 14 })).rejects.toThrow();
-      const replaced = await change({ type: "setServant", slotId, servantId: 3, servantVariantKey: "3:1" });
+      await expect(change({ type: "setBondLimitTarget", slotId, servantId: 37, target: 14 })).rejects.toThrow();
+      const replaced = await change({ type: "setServant", slotId, servantId: 37, servantVariantKey: "37:1" });
       expect(replaced.slots[0].bondLimitTarget).toBeNull();
     } finally {
       await invokeDevMock("delete_project", { id: projectId });
@@ -230,10 +259,17 @@ describe("invokeDevMock project catalog", () => {
     const read = () => invokeDevMock("get_recent_battle_projects", { availableProjectIds: [id, copy.id] });
     expect(await read()).toEqual({ limit: 5, projectIds: [] });
     await invokeDevMock("set_recent_battle_project_limit", { limit: 0 });
-    await invokeDevMock("start_automation", { projectId: id, overrides: {} });
+    const runId = await invokeDevMock<string>("start_automation", { projectId: id, overrides: {} });
     expect(await read()).toEqual({ limit: 0, projectIds: [] });
     await invokeDevMock("set_recent_battle_project_limit", { limit: 5 });
     expect(await read()).toEqual({ limit: 5, projectIds: [id] });
+    await invokeDevMock("set_automation_run_paused", { kind: "battle", runId, paused: true });
+    const paused = await invokeDevMock("get_automation_status");
+    await expect(invokeDevMock("start_interlude_automation", { projectId: copy.id, workflow: { mode: "all" } }))
+      .rejects.toBe("战斗自动化正在运行中，请先停止");
+    expect(await invokeDevMock("get_automation_status")).toEqual(paused);
+    expect(await read()).toEqual({ limit: 5, projectIds: [id] });
+    await invokeDevMock("stop_automation");
     await invokeDevMock("delete_project", { id });
     await invokeDevMock("delete_project", { id: copy.id });
     expect(await read()).toEqual({ limit: 5, projectIds: [] });

@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 import pytest
 
-from ..paths import CODE_DIR, SCREENSHOTS, SERVERS
+from ..paths import CODE_DIR, SCREENSHOTS, SERVERS, SUPPORT_FIXTURES
 
 # All image commands have a useful response even before a stream is started.
 NO_FRAME = {
@@ -73,6 +73,80 @@ def test_frame_errors_preserve_request_and_command_specific_results():
     entry = CODE_DIR / "mash_cv" / "cv.py"
     assert Path(support["cvFile"]).samefile(entry)
     assert support["cvFingerprint"] == hashlib.sha256(entry.read_bytes()).hexdigest()[:12]
+
+
+def test_find_supports_only_rejects_clear_competing_faces(tmp_path):
+    screenshot = SUPPORT_FIXTURES / "cn_skill_levels_6_10_6.png"
+    image = cv2.imread(str(screenshot))
+    # Construct two face templates from the visible part of each 1080p row.
+    first, second = [tmp_path / f"助战头像_{i}.png" for i in range(2)]
+    for path, top in [(first, 300), (second, 600)]:
+        face = np.zeros((236, 236, 3), np.uint8)
+        face[:189] = image[top:top + 189, 77:313]
+        path.write_bytes(cv2.imencode(".png", face)[1].tobytes())
+    # Give both portraits the same name and NP, as on the two short-name BBs.
+    image[680:850, 500:1230] = image[380:550, 500:1230]
+    same_text = tmp_path / "shared_labels.png"
+    same_text.write_bytes(cv2.imencode(".png", image)[1].tobytes())
+    image = cv2.imread(str(screenshot))
+    image[380:550, 500:1230] = (170, 140, 110)
+    missed = tmp_path / "missing_labels.png"
+    missed.write_bytes(cv2.imencode(".png", image)[1].tobytes())
+    incompatible = tmp_path / "face_16bit.png"
+    incompatible.write_bytes(cv2.imencode(".png", face.astype(np.uint16))[1].tobytes())
+    cmd = {
+        "cmd": "find_supports", "imagePath": str(screenshot),
+        "expectedName": "哈贝特洛特", "expectedNpNames": ["为你纺织的时光之轮"], "requireNpMatch": True,
+    }
+    first, second = str(first), str(second)
+    competing = {"expected": [second], "excluded": [first]}
+    own = {"expected": [first], "excluded": [second]}
+    without_text = {**cmd, "imagePath": str(missed)}
+    target = {"expected": [first], "excluded": [], "competitorSizes": []}
+    variant = {"names": [], "excludedNames": [], "npNames": cmd["expectedNpNames"], "excludedNpNames": []}
+    replies = exchange(
+        {"cmd": "set_server", "server": "CN"},
+        {"cmd": "load_templates", "dir": str(SERVERS / "shared/templates"), "keyPrefix": "shared"},
+        {"cmd": "load_templates", "dir": str(SERVERS / "cn/templates"), "append": True},
+        cmd,
+        {**cmd, "supportFaces": competing},
+        {**cmd, "supportFaces": competing, "supportFullListOcrFallback": True},
+        {**cmd, "supportFaces": {"expected": [second, first], "excluded": [second]}},
+        {**cmd, "supportFaces": {"expected": [first], "excluded": [first]}},
+        {**cmd, "supportFaces": {"expected": [str(tmp_path / "missing.png")], "excluded": [first]}},
+        {**cmd, "supportFaces": {"expected": [str(incompatible)], "excluded": [first]}},
+        {**cmd, "imagePath": str(same_text), "supportFaces": competing},
+        {**without_text, "supportFaces": own},
+        {**without_text, "supportFaces": {**own, "sharedLabels": True}, "includeSupportDetails": True},
+        {**without_text, "supportFaces": target},
+        {**without_text, "supportFaces": {**target, "variant": variant}},
+        {**without_text, "supportFaces": {**target, "competitorSizes": [0]}},
+        {**cmd, "supportFaces": {**target, "variant": variant}},
+        {"cmd": "find_supports", "imagePath": str(screenshot), "matchAnyServant": True},
+    )
+    ordinary, wrong, retry, correct, tied, missing, unreadable, mixed, distinct, shared = replies[3:13]
+    direct, no_form, no_rival, confirmed, any_servant = replies[13:]
+    assert len(ordinary["supports"]) == 1
+    assert wrong["supports"] == retry["supports"] == []
+    assert "error" not in retry
+    for reply in [correct, tied, missing, unreadable]:
+        assert reply["supports"] == ordinary["supports"]
+    assert len(mixed["diagnostics"]["nameCandidates"]) == 2
+    selected, = mixed["supports"]
+    assert selected["tap"]["y"] > .6
+    assert distinct["supports"] == []
+    recovered, = shared["supports"]
+    assert recovered["scoreAnchor"] == ordinary["supports"][0]["scoreAnchor"]
+    assert recovered["skillLevels"] == [6, 10, 6]
+    assert recovered["npLevel"] is None
+    portrait, = direct["supports"]
+    assert portrait["scoreAnchor"] == recovered["scoreAnchor"]
+    assert portrait["nameText"] == portrait["npText"] == ""
+    assert portrait["nameScore"] == portrait["npScore"] == 0
+    assert not direct["diagnostics"]["nameOnlyFallback"]
+    assert no_form["supports"] == no_rival["supports"] == []
+    assert confirmed["supports"] == ordinary["supports"]
+    assert len(any_servant["supports"]) == len(any_servant["diagnostics"]["confirmButtonAnchors"]) >= 2
 
 
 @pytest.mark.parametrize(

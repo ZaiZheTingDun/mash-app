@@ -120,6 +120,23 @@ pub(crate) fn ap_recovery_confirm_point(item: ApRecoveryItem) -> Point {
     }
 }
 
+/// The quantity dialog has no separate base screen. Selection and confirmation
+/// form one action, with only an immediate stop allowed between the two taps.
+pub(super) fn select_and_confirm_ap_recovery(
+    run: &BattleRunHandle,
+    item: ApRecoveryItem,
+    point: Point,
+    delay: Duration,
+    mut tap: impl FnMut(Point) -> bool,
+) -> AutomationResult<bool> {
+    run.check_stop()?;
+    if !tap(point) {
+        return Ok(false);
+    }
+    run.control.wait_for_stop(delay)?;
+    Ok(tap(ap_recovery_confirm_point(item)))
+}
+
 pub(crate) fn ap_recovery_template(item: ApRecoveryItem) -> ApRecoveryTemplate {
     match item {
         // Frontend `Rainbow` maps to the premium Saint Quartz recovery option.
@@ -229,6 +246,22 @@ impl BattleRunHandle {
     }
 }
 
+impl RunStatistics {
+    pub(super) fn record_pending_ap_recovery(
+        &mut self,
+        screen: Screen,
+        run: &BattleRunHandle,
+    ) -> bool {
+        let (pending, confirmed) =
+            resolve_pending_ap_recovery_item(self.pending_ap_recovery_item, screen);
+        self.pending_ap_recovery_item = pending;
+        if let Some(item) = confirmed {
+            run.record_recovery(item);
+        }
+        confirmed.is_some()
+    }
+}
+
 impl Runner {
     pub(crate) fn find_ap_recovery_item(
         &mut self,
@@ -266,49 +299,26 @@ impl Runner {
         Ok(false)
     }
 
-    fn wait_ap_recovery_delay(&self, delay: Duration) -> bool {
-        let deadline = Instant::now() + delay;
-        while Instant::now() < deadline {
-            if self.is_cancelled() {
-                return false;
-            }
-            thread::sleep(
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .min(Duration::from_millis(50)),
-            );
-        }
-        !self.is_cancelled()
-    }
-
     fn tap_ap_recovery_item(
         &mut self,
         item: ApRecoveryTemplate,
         point: Point,
     ) -> AutomationResult<ApRecoveryUseOutcome> {
         self.emit("APRecovery", &format!("行动力不足，使用{}", item.label));
-        if self.is_cancelled() || !self.tap_at("APRecovery", point) {
-            return Ok(ApRecoveryUseOutcome::Failed);
-        }
-        // The quantity dialog is not a separately recognized base screen.
-        // Wait for its animation and tap directly without running CV in between.
         let delay = ap_recovery_confirm_wait_duration(self.config.ap_recovery_confirm_wait_ms);
-        if !self.wait_ap_recovery_delay(delay) {
+        if !select_and_confirm_ap_recovery(&self.run.clone(), item.item, point, delay, |point| {
+            self.tap_at("APRecovery", point)
+        })? {
             return Ok(ApRecoveryUseOutcome::Failed);
         }
-        if !self.tap_at("APRecovery", ap_recovery_confirm_point(item.item)) {
-            return Ok(ApRecoveryUseOutcome::Failed);
-        }
-        thread::sleep(AP_RECOVERY_TAP_SETTLE);
-        Ok(self.wait_for_ap_recovery_to_close()?)
+        self.run.control.wait_for_stop(AP_RECOVERY_TAP_SETTLE)?;
+        self.wait_for_ap_recovery_to_close()
     }
 
     fn wait_for_ap_recovery_to_close(&mut self) -> AutomationResult<ApRecoveryUseOutcome> {
-        let start = Instant::now();
+        let start = self.now();
         loop {
-            if self.is_cancelled() {
-                return Ok(ApRecoveryUseOutcome::Failed);
-            }
+            self.check_stop()?;
             match self.sidecar().detect(None).recoverable()? {
                 Ok(screen) => match classify_ap_recovery_close_observation(screen) {
                     ApRecoveryCloseObservation::StillOpen => {}
@@ -324,21 +334,22 @@ impl Runner {
                     eprintln!("[runner] APRecovery close wait detect failed: {err}");
                 }
             }
-            if start.elapsed() >= AP_RECOVERY_CLOSE_TIMEOUT {
+            self.check_stop()?;
+            if self.now().duration_since(start) >= AP_RECOVERY_CLOSE_TIMEOUT {
                 self.emit_warn("APRecovery", "等待行动力回复页面关闭超时，返回主循环重试");
                 return Ok(ApRecoveryUseOutcome::Failed);
             }
-            thread::sleep(AP_RECOVERY_CLOSE_POLL);
+            self.run.control.wait_for_stop(AP_RECOVERY_CLOSE_POLL)?;
         }
     }
 
     pub(crate) fn resolve_pending_ap_recovery(&mut self, screen: Screen) {
         self.ap_recovery_page = ApRecoveryPage::after_observation(self.ap_recovery_page, screen);
-        let (pending, confirmed) =
-            resolve_pending_ap_recovery_item(self.statistics.pending_ap_recovery_item, screen);
-        self.statistics.pending_ap_recovery_item = pending;
-        if let Some(item) = confirmed {
-            self.record_ap_recovery_usage(item);
+        if self
+            .statistics
+            .record_pending_ap_recovery(screen, &self.run)
+        {
+            self.emit_run_progress();
         }
     }
 
@@ -384,7 +395,12 @@ impl Runner {
         if self.is_cancelled() || !self.tap_at("APRecovery", page.scroll_point()) {
             return false;
         }
-        if !self.wait_ap_recovery_delay(AP_RECOVERY_SCROLL_SETTLE) {
+        if self
+            .run
+            .control
+            .wait_for_stop(AP_RECOVERY_SCROLL_SETTLE)
+            .is_err()
+        {
             return false;
         }
         self.ap_recovery_page = Some(page);

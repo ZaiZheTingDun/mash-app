@@ -1,11 +1,13 @@
 use super::*;
+use crate::automation_control::run::AutomationRun;
 use crate::device_operation::{AutomationKind, DeviceOperation, DeviceOperationCoordinator};
-use crate::runner::{RunnerHandle, RunnerLifecycleEvent};
+use crate::runner::{BattleSource, RunnerHandle, RunnerLifecycleEvent};
 use std::cell::RefCell;
+use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
 fn running(max: Option<u32>) -> Arc<BattleRunHandle> {
-    let run = Arc::new(BattleRunHandle::new(
+    let run = Arc::new(BattleRunHandle::for_test(
         Uuid::new_v4(),
         RunnerState::Starting,
         max,
@@ -51,7 +53,7 @@ fn missing_pinned_support_notifies_during_search_even_if_delivery_fails() {
     );
     assert_eq!(sent.borrow().as_slice(), [warning.as_str()]);
     assert_eq!(*run.state.lock().unwrap(), RunnerState::Running);
-    assert!(!run.cancel.load(Ordering::Relaxed));
+    assert!(!run.control.is_cancelled());
     run.count_settled_round();
     run.advance_after_settlement(false, |_| true);
     drop(finish);
@@ -225,10 +227,57 @@ fn immediate_stop_during_the_final_tap_suppresses_the_pending_notification() {
     run.count_settled_round();
     run.advance_after_settlement(true, |repeat| {
         assert!(!repeat);
-        run.cancel.store(true, Ordering::Relaxed);
+        run.request_stop();
         true
     });
     assert_eq!(*run.state.lock().unwrap(), RunnerState::Finished);
+}
+
+#[test]
+fn closing_while_recording_the_result_keeps_history_and_suppresses_notification() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("battle.sqlite3");
+    let devices = DeviceOperationCoordinator::default();
+    let owner = AutomationRun::new(
+        devices
+            .reserve(DeviceOperation::Automation(AutomationKind::Battle))
+            .unwrap(),
+    );
+    let id = Uuid::new_v4();
+    let run = Arc::new(BattleRunHandle::new(
+        id,
+        RunnerState::Starting,
+        None,
+        owner.control(),
+    ));
+    let observed = run.clone();
+    let recorder = BattleRunRecorder::start_at(path.clone(), None, id, move || {
+        if *observed.state.lock().unwrap() == RunnerState::Finished {
+            assert!(devices.begin_close());
+        }
+    })
+    .unwrap();
+    assert!(run.worker_started());
+    recorder.mark_running();
+    run.count_settled_round();
+    recorder.checkpoint(1, &Default::default());
+    run.advance_after_settlement(false, |_| true);
+    drop(BattleFinish {
+        run: run.clone(),
+        recorder: Some(recorder),
+        notify: |_| panic!("unexpected notification during shutdown"),
+    });
+    assert!(run.control.is_cancelled());
+    assert_eq!(*run.state.lock().unwrap(), RunnerState::Finished);
+    let result: (String, u32) = rusqlite::Connection::open(path)
+        .unwrap()
+        .query_row(
+            "SELECT status, completed_runs FROM battle_runs WHERE run_id = ?1",
+            [id.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(result, ("finished".into(), 1));
 }
 
 #[test]
@@ -245,7 +294,7 @@ fn immediate_stop_and_pause_are_silent() {
         };
         run.stop_after_current.store(true, Ordering::Relaxed);
         if event == RunnerLifecycleEvent::StopRequested {
-            run.cancel.store(true, Ordering::Relaxed);
+            run.request_stop();
         }
         assert!(run.transition_lifecycle(event).accepted);
     }
@@ -259,18 +308,25 @@ fn delivery_failure_preserves_history_and_the_next_run_can_notify() {
     let mut handle = RunnerHandle::new_idle();
     let sent = RefCell::new(Vec::new());
     for first in [true, false] {
-        let _lease = coordinator
+        let lease = coordinator
             .reserve(DeviceOperation::Automation(AutomationKind::Battle))
             .unwrap();
         let id = Uuid::new_v4();
-        let run = Arc::new(BattleRunHandle::new(id, RunnerState::Starting, Some(1)));
-        handle.replace_current(run.clone(), false);
+        let owner = AutomationRun::new(lease);
+        let run = Arc::new(BattleRunHandle::new(
+            id,
+            RunnerState::Starting,
+            Some(1),
+            owner.control(),
+        ));
+        handle.replace_current(run.clone(), BattleSource::Battle);
         let recorder = BattleRunRecorder::start_at(path.clone(), Some(1), id, || {}).unwrap();
         let finish = BattleFinish {
             run: run.clone(),
             recorder: Some(recorder.clone()),
             notify: |body| {
                 sent.borrow_mut().push(body);
+                assert!(!coordinator.is_drained());
                 if first {
                     return Err(std::io::Error::other("notifications disabled").into());
                 }
@@ -286,7 +342,12 @@ fn delivery_failure_preserves_history_and_the_next_run_can_notify() {
             true
         });
         drop(finish);
-        assert_eq!(*handle.current.state.lock().unwrap(), RunnerState::Finished);
+        assert_eq!(
+            *handle.current.as_ref().unwrap().state.lock().unwrap(),
+            RunnerState::Finished
+        );
+        drop(owner);
+        assert!(coordinator.is_drained());
         let record = rusqlite::Connection::open(&path).unwrap().query_row(
             "SELECT status, completed_runs, ended_at_ms IS NOT NULL FROM battle_runs WHERE run_id = ?1",
             [id.to_string()],

@@ -16,7 +16,7 @@
 
 ### 1. 将连续计时放入本次攻击的等待状态
 
-在 `BattleFlowState::AwaitingAttackResolution` 中用可空的 `attack_visible_since` 记录当前连续段首个 `Attack` 的单调时间。每次接受 `AttackCardsSubmitted` 后初始为空。保留提交事件的 `at` 供动画跳过计时使用。这样切换到读取波次、恢复导航或下一次提交时，旧计时自然失效。账号与运行间无需共享状态，Windows 和 macOS 采用相同逻辑。
+在 `BattleFlowState::AwaitingAttackResolution` 中用可空的 `attack_visible_since` 记录当前连续段首个 `Attack` 的时间。合入主分支后，连续观测和重试确认均使用本次运行的战斗时钟，已确认的暂停时间不计入。每次接受 `AttackCardsSubmitted` 后初始为空。保留提交事件的 `at` 供动画跳过计时使用。这样切换到读取波次、恢复导航或下一次提交时，旧计时自然失效。账号与运行间无需共享状态，Windows 和 macOS 采用相同逻辑。
 
 保留单一的提交时间并延长超时仍会在更长动画后误触发。按次数计数也会受主循环和确认循环轮询间隔不同的影响。
 

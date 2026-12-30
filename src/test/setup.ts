@@ -100,6 +100,8 @@ const servantPickerMock = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
     switch (cmd) {
+      case "get_automation_control":
+        return { revision: 0, active: null };
       case "run_startup_migration":
         return { migrated: false, from: null, to: "/tmp/mash-app-data" };
       case "current_profile":

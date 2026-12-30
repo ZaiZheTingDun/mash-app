@@ -111,7 +111,9 @@ impl BattleRunRecorder {
             RunnerState::Finished => "finished",
             RunnerState::Error { .. } => "error",
             RunnerState::Idle => "stopped",
-            RunnerState::Starting | RunnerState::Running | RunnerState::Paused => "interrupted",
+            RunnerState::Starting | RunnerState::Running | RunnerState::Paused { .. } => {
+                "interrupted"
+            }
         };
         let now_ms = unix_timestamp_ms();
         if let Err(err) = open_connection(&self.path).and_then(|connection| {
@@ -376,7 +378,7 @@ pub(crate) fn get_battle_daily_statistics(
     )
 }
 
-fn unix_timestamp_ms() -> i64 {
+pub(crate) fn unix_timestamp_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)

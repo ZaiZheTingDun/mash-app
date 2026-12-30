@@ -59,6 +59,8 @@ def _find_element(
     threshold: float,
     require_ap_recovery_enabled: bool = False,
     template_reference_width: Optional[float] = None,
+    *,
+    background_luma: Optional[int] = None,
 ) -> dict:
     tmpl = store.get_template(template_key)
     result = store.match_template_region(
@@ -68,6 +70,7 @@ def _find_element(
         threshold,
         template_key,
         template_reference_width,
+        background_luma=background_luma,
     )
     if result.get("found") and require_ap_recovery_enabled:
         enabled = _ap_recovery_row_enabled(img, result)
@@ -205,7 +208,9 @@ def _match_template_spec(
             )
         else:
             result = _find_element(
-                store, img, key, search_region, limit, template_reference_width=reference_width
+                store, img, key, search_region, limit,
+                template_reference_width=reference_width,
+                background_luma=option.get("backgroundLuma"),
             )
         if result.get("found"):
             break

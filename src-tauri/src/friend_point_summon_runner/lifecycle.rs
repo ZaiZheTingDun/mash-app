@@ -1,8 +1,8 @@
 //! Worker state, manual starts and progress events.
 
-use super::{FriendPointSummonRunner, HomeReference};
+use super::HomeReference;
+use crate::automation_protocol::RegisteredControl;
 use crate::runner::LogLevel;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 pub(crate) const EVENT_NAME: &str = "friend-point-summon-automation-status";
@@ -69,16 +69,18 @@ pub struct FriendPointSummonAutomationEvent {
     pub summoned_count: u32,
 }
 
+pub(crate) type HomeReferenceSlot = Arc<Mutex<Option<Arc<HomeReference>>>>;
+
 pub struct FriendPointSummonRunnerHandle {
-    pub(super) home_reference: Arc<Mutex<Option<HomeReference>>>,
+    pub(crate) home_reference: HomeReferenceSlot,
     pub state: Arc<Mutex<FriendPointSummonRunnerState>>,
-    pub cancel: Arc<AtomicBool>,
+    pub(crate) control: Option<RegisteredControl>,
 }
 
 impl FriendPointSummonRunnerHandle {
     /// Start a fresh generation only for an accepted manual start. Keeping
     /// the slot on the handle retains the frame after the worker exits.
-    pub(crate) fn begin_manual_start(&mut self) -> Arc<Mutex<Option<HomeReference>>> {
+    pub(crate) fn begin_manual_start(&mut self) -> HomeReferenceSlot {
         self.home_reference = Arc::new(Mutex::new(None));
         self.home_reference.clone()
     }
@@ -87,65 +89,7 @@ impl FriendPointSummonRunnerHandle {
         Self {
             home_reference: Arc::new(Mutex::new(None)),
             state: Arc::new(Mutex::new(FriendPointSummonRunnerState::Idle)),
-            cancel: Arc::new(AtomicBool::new(false)),
+            control: None,
         }
-    }
-}
-
-impl FriendPointSummonRunner {
-    pub(super) fn complete_batch(&mut self) {
-        self.cleaned.clear();
-        self.completed_batches = self.completed_batches.saturating_add(1);
-        self.emit(
-            "FriendPointSummonResult",
-            &format!(
-                "完成第 {} 批友情点召唤，本次共召唤 {} 次",
-                self.completed_batches,
-                self.completed_batches.saturating_mul(100)
-            ),
-        );
-    }
-
-    pub(super) fn finish(&self, reason: &str) {
-        self.transition(LifecycleEvent::Finished);
-        self.emit(
-            "FriendPointSummonResult",
-            &format!(
-                "{reason}；本次完成 {} 批，共 {} 次召唤",
-                self.completed_batches,
-                self.completed_batches.saturating_mul(100)
-            ),
-        );
-    }
-
-    pub(super) fn transition(&self, event: LifecycleEvent) {
-        let mut state = self.state.lock().unwrap();
-        *state = lifecycle_transition(state.clone(), event);
-    }
-
-    pub(super) fn fail(&self, screen: &str, message: String) {
-        self.transition(LifecycleEvent::Failed {
-            message: message.clone(),
-        });
-        self.emit(screen, &message);
-    }
-
-    pub(super) fn emit(&self, screen: &str, message: &str) {
-        let (state, status) = {
-            let state = self.state.lock().unwrap();
-            (format!("{:?}", *state), state.status())
-        };
-        let _ = self.app_handle.emit(
-            EVENT_NAME,
-            FriendPointSummonAutomationEvent {
-                state,
-                status,
-                current_screen: screen.into(),
-                message: message.into(),
-                level: LogLevel::Info,
-                completed_batches: self.completed_batches,
-                summoned_count: self.completed_batches.saturating_mul(100),
-            },
-        );
     }
 }

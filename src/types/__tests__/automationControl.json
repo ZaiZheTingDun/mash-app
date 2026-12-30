@@ -1,0 +1,21 @@
+{
+  "idle": {
+    "revision": 0,
+    "active": null
+  },
+  "paused": {
+    "revision": 18,
+    "active": {
+      "kind": "friendPointSummon",
+      "runId": "c1b0c1db-30ee-4ed1-82fb-921bc3f95331",
+      "phase": "paused",
+      "manualPause": true,
+      "device": "awaitingResume"
+    }
+  },
+  "resume": {
+    "kind": "friendPointSummon",
+    "runId": "c1b0c1db-30ee-4ed1-82fb-921bc3f95331",
+    "paused": false
+  }
+}

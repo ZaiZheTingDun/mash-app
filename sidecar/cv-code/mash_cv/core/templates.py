@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from typing import Optional
 
 import cv2
@@ -6,6 +7,16 @@ import numpy as np
 
 from mash_cv.core import matching
 from mash_cv.host.io import read_image
+
+
+def ce_artwork_paths(path: str) -> tuple[str, ...]:
+    """Keep the original CE path first, including on packs with no alternate artwork."""
+    card = Path(path)
+    if card.name == "card_ce.png":
+        male = card.with_name("card_ce_male.png")
+        if male.is_file():
+            return path, str(male)
+    return (path,)
 
 
 def _template_load_error(
@@ -91,9 +102,6 @@ class TemplateStore:
         # star sits on a busy / non-dark background (e.g. character art).
         self.template_masks: dict[str, np.ndarray] = {}
         self.static_template_keys: set[str] = set()
-        # Last directory passed to ``TemplateStore.load_templates``. Used by ``_ensure_icon_color_sigs``
-        # to re-read RGBA icons with their alpha mask preserved.
-        self.templates_dir: Optional[str] = None
         self.template_dirs: list[str] = []
         # Exact source for each loaded key, including keyPrefix namespaces. Diagnostic
         # export must use the loader's mapping rather than rebuilding a path from a key.
@@ -104,11 +112,6 @@ class TemplateStore:
         # face size is derived from the icon match and varies slightly between
         # devices.
         self.face_cache: dict[tuple[str, int, float, float], tuple[np.ndarray, Optional[np.ndarray]]] = {}
-        # Per-suit BGR signature: mean color of the opaque template pixels.
-        # Populated by ``_ensure_icon_color_sigs`` from the RGBA icon PNGs and
-        # consumed by ``_classify_suit_in_slot``. Cosine similarity against the
-        # slot's saturation-weighted mean BGR picks the suit.
-        self.icon_color_sig: dict[str, np.ndarray] = {}
         # Cache: (template_path, target_w, target_h) -> grayscale ndarray. Mirrors
         # the face template cache (``face_cache``) — verifying multiple rows in
         # one call resizes the template once and reuses it for every row.
@@ -137,6 +140,8 @@ class TemplateStore:
         threshold: float,
         template_key: Optional[str] = None,
         template_reference_width: Optional[float] = None,
+        *,
+        background_luma: Optional[int] = None,
     ) -> dict:
         return matching._match_template_region(
             img,
@@ -146,6 +151,7 @@ class TemplateStore:
             template_key,
             template_reference_width,
             static_template_keys=self.static_template_keys,
+            background_luma=background_luma,
         )
 
     def score_template_region(
@@ -159,7 +165,10 @@ class TemplateStore:
         template_reference_width: Optional[float] = None,
         *,
         min_alpha: Optional[int] = None,
+        mask_override: Optional[np.ndarray] = None,
     ) -> dict:
+        # A transformed template can supply its matching alpha mask without
+        # replacing the original mask in this session's cache.
         return matching._score_template_region(
             img,
             tmpl,
@@ -169,7 +178,7 @@ class TemplateStore:
             template_scale,
             template_reference_width,
             static_template_keys=self.static_template_keys,
-            template_masks=self.template_masks,
+            template_masks=self.template_masks if mask_override is None else {template_key: mask_override},
             min_alpha=min_alpha,
         )
 
@@ -222,7 +231,6 @@ class TemplateStore:
             self.static_template_keys.clear()
             self.template_dirs.clear()
             self.template_source_paths.clear()
-            self.icon_color_sig.clear()
         count = 0
         if not os.path.isdir(directory):
             raise TemplateLoadError(template_path=directory)
@@ -243,7 +251,6 @@ class TemplateStore:
                     self.template_masks.pop(key, None)
                 self.static_template_keys.add(key)
                 count += 1
-        self.templates_dir = directory
         if directory in self.template_dirs:
             self.template_dirs.remove(directory)
         self.template_dirs.append(directory)

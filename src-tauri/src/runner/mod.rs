@@ -1,13 +1,14 @@
 //! Battle automation engine and runtime helpers.
 //! Public runner DTOs live in submodules; this module keeps the high-level loop.
 
-use crate::automation_error::{AutomationResult, AutomationResultExt};
+use crate::automation_error::{AutomationError, AutomationResult, AutomationResultExt};
 mod actions;
 mod ap_recovery;
 mod attack;
 #[cfg(dev)]
 mod battle_trace;
 mod bond_limit;
+mod clock;
 mod config;
 mod coords;
 mod diagnostics;
@@ -18,6 +19,7 @@ mod interlude;
 mod party;
 mod prebattle;
 mod progress;
+mod publication;
 mod rank_up_quest;
 mod results;
 mod runtime;
@@ -38,6 +40,7 @@ pub(crate) use grand::*;
 use interlude::InterludeRuntime;
 pub(crate) use party::*;
 use progress::{RunStatistics, Settlement, SupportSearch};
+pub(crate) use publication::{BattleSnapshot, BattleSource, BattleStatus};
 pub(crate) use rank_up_quest::*;
 pub(crate) use results::*;
 pub(crate) use state::*;
@@ -71,7 +74,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+pub(crate) use clock::Instant;
 
 #[cfg(dev)]
 macro_rules! battle_span {
@@ -309,6 +314,8 @@ impl Drop for Runner {
     }
 }
 
+#[cfg(test)]
+mod pause_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

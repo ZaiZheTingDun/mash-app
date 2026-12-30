@@ -1,5 +1,3 @@
-use std::{thread, time::Duration};
-
 use crate::screen::Screen;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,13 +88,12 @@ impl SupportSearchTrace {
         return false;
     }
 
-    pub(in crate::runner) fn wait_for_poll(&self, duration: Duration) {
+    pub(in crate::runner) fn wait_for_poll<T>(&self, wait: impl FnOnce() -> T) -> T {
         #[cfg(dev)]
         if self.is_active() {
-            self.in_scope(|| support_phase!("support.poll_wait", thread::sleep(duration)));
-            return;
+            return self.in_scope(|| support_phase!("support.poll_wait", wait()));
         }
-        thread::sleep(duration);
+        wait()
     }
 
     pub(in crate::runner) fn finish(&mut self, outcome: SearchOutcome) {
@@ -115,7 +112,10 @@ impl SupportSearchTrace {
 #[cfg(dev)]
 impl Drop for SupportSearchTrace {
     fn drop(&mut self) {
-        self.finish(SearchOutcome::on_runner_exit(thread::panicking(), false));
+        self.finish(SearchOutcome::on_runner_exit(
+            std::thread::panicking(),
+            false,
+        ));
     }
 }
 
@@ -139,11 +139,11 @@ mod tests {
         tracing::subscriber::with_default(telemetry::trace_subscriber(&provider), || {
             let detect = serde_json::json!({ "cmd": "detect" });
             let mut search = SupportSearchTrace::default();
-            search.wait_for_poll(Duration::ZERO);
+            search.wait_for_poll(|| ());
             assert!(telemetry::sidecar_span(&detect).is_disabled());
 
             search.begin();
-            search.wait_for_poll(Duration::ZERO);
+            search.wait_for_poll(|| ());
             search.in_scope(|| {
                 support_phase!(
                     "support.detect_screen",
@@ -161,7 +161,7 @@ mod tests {
                 Screen::TeamConfirm
             ));
             search.finish(SearchOutcome::on_screen_exit(Screen::TeamConfirm, true));
-            search.wait_for_poll(Duration::ZERO);
+            search.wait_for_poll(|| ());
         });
 
         let spans = completed.0.lock().unwrap();

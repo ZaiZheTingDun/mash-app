@@ -54,17 +54,16 @@ import {
 } from "./types/appUiSettings";
 import { useWindowTasks, WindowTasks } from "./features/status/useWindowTasks";
 import {
-  EMPTY_AP_RECOVERY_USAGE,
   localBattleDayBounds,
   type BattleDailyStatistics,
-  type BattleRunStatus,
 } from "./types/battleRunStatus";
 import {
-  appendCoalescedOperationLog,
+  appendOperationLogEntry,
+  EMPTY_OPERATION_LOG,
+  startBattleLog,
   type ActionLogMeta,
   type AttackLogMeta,
   type LogLevel,
-  type OperationLogEntry,
 } from "./operationLog";
 const DebugPage = lazy(async () => ({
   default: (await import("./features/debug/DebugPage")).DebugPage,
@@ -159,9 +158,8 @@ function App({
   const resources = useResourceStatus();
   const { ready: setupReady, assetsRefreshKey } = resources;
   const setupChecking = resources.checking && !resources.runtimeStatus && !resources.error;
-  const [operationLogs, setOperationLogs] = useState<OperationLogEntry[]>([]);
+  const [operationLog, setOperationLog] = useState(EMPTY_OPERATION_LOG);
   const [bottomPanel, setBottomPanel] = useState<BattleStartPanel | "updateLog">("none");
-  const [battleRunStatus, setBattleRunStatus] = useState<BattleRunStatus | null>(null);
   const [battleDailyStatistics, setBattleDailyStatistics] =
     useState<BattleDailyStatistics | null>(null);
   const [skillEditorLayout, setSkillEditorLayout] = useState<SkillEditorLayout>("guided");
@@ -195,13 +193,14 @@ function App({
       level: LogLevel = "info",
       attack?: AttackLogMeta | null,
       action?: ActionLogMeta | null,
+      battle?: { runId: string; battleRevision?: number },
     ) => {
       const d = new Date();
       const time = [d.getHours(), d.getMinutes(), d.getSeconds()]
         .map((n) => String(n).padStart(2, "0"))
         .join(":");
-      setOperationLogs((prev) =>
-        appendCoalescedOperationLog(prev, { time, message, level, attack, action })
+      setOperationLog((prev) =>
+        appendOperationLogEntry(prev, { time, message, level, attack, action, ...battle })
       );
     },
     [],
@@ -221,44 +220,22 @@ function App({
     }
   }, [startupReady]);
 
-  const handleBattleAutomationStart = useCallback(
-    (maxRuns: number | null) => {
-      const startedAtMs = Date.now();
-      setBattleRunStatus({
-        phase: "starting",
-        startedAtMs,
-        endedAtMs: null,
-        lastCompletedAtMs: null,
-        completedRuns: 0,
-        maxRuns,
-        apRecoveryUsage: { ...EMPTY_AP_RECOVERY_USAGE },
-      });
-      setOperationLogs([]);
+  const tasks = useWindowTasks(appendOperationLog, {
+    onStart: (runId) => {
+      setOperationLog(previous => startBattleLog(previous, runId));
       setBottomPanel(battleStartPanel);
     },
-    [battleStartPanel]
-  );
+    onLog: ({ message, level, attack, action, runId, battleRevision }) =>
+      appendOperationLog(message, level, attack, action, { runId, battleRevision }),
+  });
+  const { runStatus: battleRunStatus, refresh: refreshBattle, isCurrentRun } = tasks.battle;
 
   const handleStopBattle = useCallback(() => {
     void invoke("stop_automation")
-      .then(() => appendOperationLog("已请求停止自动化"))
-      .catch((error) => appendOperationLog(`停止失败: ${String(error)}`, "warn"));
-  }, [appendOperationLog]);
-
-  const handleBattleAutomationStartFailed = useCallback(() => {
-    setBattleRunStatus((current) =>
-      current == null || current.endedAtMs != null
-        ? current
-        : { ...current, phase: "error", endedAtMs: Date.now() }
-    );
-  }, []);
-
-  useEffect(() => {
-    const unlisten = listen<number | null>("mcp-battle-started", ({ payload }) =>
-      handleBattleAutomationStart(payload)
-    );
-    return () => { void unlisten.then((fn) => fn()); };
-  }, [handleBattleAutomationStart]);
+      .then(() => { if (isCurrentRun()) appendOperationLog("已请求停止自动化"); })
+      .catch((error) => { if (isCurrentRun()) appendOperationLog(`停止失败: ${String(error)}`, "warn"); })
+      .finally(refreshBattle);
+  }, [appendOperationLog, isCurrentRun, refreshBattle]);
 
   const handleOperationLogOpenChange = useCallback((open: boolean) => {
     setBottomPanel((current) => open ? "operationLog" : current === "operationLog" ? "none" : current);
@@ -273,7 +250,7 @@ function App({
   }, []);
 
   const handleStandaloneAutomationStart = useCallback(() => {
-    setOperationLogs([]);
+    setOperationLog(EMPTY_OPERATION_LOG);
     setBottomPanel("none");
   }, []);
 
@@ -306,8 +283,6 @@ function App({
       appendOperationLog(`截图失败: ${String(err)}`);
     }
   }, [appendOperationLog, handleOperationLogOpenChange]);
-
-  const tasks = useWindowTasks(appendOperationLog, setBattleRunStatus);
 
   useEffect(() => {
     if (!startupReady) return;
@@ -629,10 +604,7 @@ function App({
               runSettingsSaveError={runSettingsSaveError}
               onBack={handleGotoCommand}
               onOpenHome={handleOpenHome}
-              onAutomationStart={handleBattleAutomationStart}
-              onAutomationStartFailed={handleBattleAutomationStartFailed}
               onLogEntry={appendOperationLog}
-              battleRunStatus={battleRunStatus}
             />
           ) : (view === "rankUpQuest" && featureToggles.rankUpQuest) || view === "interlude" ? (
             <RankUpQuestPage
@@ -642,9 +614,6 @@ function App({
               {...sharedProjectProps}
               projects={runProjects}
               onBack={handleOpenHome}
-              onAutomationStart={() => handleBattleAutomationStart(null)}
-              onAutomationStartFailed={handleBattleAutomationStartFailed}
-              onLogEntry={appendOperationLog}
             />
           ) : view === "craftEssenceEnhancement" &&
             featureToggles.craftEssenceEnhancement ? (
@@ -781,7 +750,7 @@ function App({
         theme={theme}
         themePreference={themePreference}
         onThemeChange={onThemeChange}
-        operationLogs={operationLogs}
+        operationLogs={operationLog.entries}
         servants={servants}
         operationLogOpen={bottomPanel === "operationLog"}
         onOperationLogOpenChange={handleOperationLogOpenChange}

@@ -13,6 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from mash_cv.core.templates import ce_artwork_paths
 from mash_cv.host.io import read_image
 
 # Normalized against the recorded 2560 x 1440 confirmation page.
@@ -106,6 +107,8 @@ def verify_team_slots(img: np.ndarray, targets: list[dict]) -> dict:
         if slot not in range(6) or kind not in ("servant", "craftEssence"):
             raise ValueError("无效的编队检查目标")
         paths = target.get("templatePaths") or []
+        if kind == "craftEssence":
+            paths = [candidate for path in paths for candidate in ce_artwork_paths(path)]
         threshold = SERVANT_THRESHOLD if kind == "servant" else CE_THRESHOLD
         best, errors = 0.0, []
         best_template = None

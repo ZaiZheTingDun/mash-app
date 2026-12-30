@@ -8,7 +8,7 @@ use crate::paths::AppUiSettings;
 use crate::runner::RankUpQuestMode;
 
 fn starting() -> BattleRunHandle {
-    BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Starting, None)
+    BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Starting, None)
 }
 
 /// Observe the same sequence as the live worker, including a real SQLite
@@ -114,7 +114,10 @@ fn recent_battle_worker_only_starts_once_even_after_resume() {
     let mut config = RunConfig::from_project(&project);
     config.repeat_mission = true;
     let run = starting();
+    run.set_paused(true).unwrap();
     start_and_record(&run, &config, &path, &settings, || {});
+    assert!(run.control.snapshot().manual_pause);
+    run.set_paused(false).unwrap();
     run.transition_lifecycle(RunnerLifecycleEvent::VerificationBlocked);
     assert_no_worker_start(&run, &config);
     run.transition_lifecycle(RunnerLifecycleEvent::VerificationResolved);
@@ -128,6 +131,29 @@ fn recent_battle_worker_only_starts_once_even_after_resume() {
         assert_no_worker_start(&run, &config);
     }
     assert_eq!(*run.state.lock().unwrap(), RunnerState::Running);
+}
+
+#[test]
+fn closing_before_publication_prevents_the_worker_from_recording_a_team() {
+    let devices = DeviceOperationCoordinator::default();
+    let owner = AutomationRun::new(
+        devices
+            .reserve(DeviceOperation::Automation(AutomationKind::Battle))
+            .unwrap(),
+    );
+    assert!(devices.begin_close());
+    let run = BattleRunHandle::new(
+        uuid::Uuid::new_v4(),
+        RunnerState::Starting,
+        None,
+        owner.control(),
+    );
+    let config = RunConfig::from_project(&new_project("战斗".into(), false, GrandClass::Saber));
+    assert_no_worker_start(&run, &config);
+    assert_eq!(*run.state.lock().unwrap(), RunnerState::Idle);
+    assert!(!devices.is_drained());
+    drop(owner);
+    assert!(devices.is_drained());
 }
 
 #[test]

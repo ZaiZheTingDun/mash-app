@@ -10,7 +10,7 @@ import pytest
 
 from mash_cv.team.owned_grand_ce import CE_RECTANGLES, EMPTY_SLOT_NAMES, recognize_owned_grand_ce
 
-from ..paths import SCREENSHOTS, SERVERS
+from ..paths import DATA_DIR, SCREENSHOTS, SERVERS, SUPPORT_FIXTURES
 
 RESOURCES = SERVERS / "cn" / "templates"
 SHARED_RESOURCES = SERVERS / "shared" / "templates"
@@ -133,24 +133,54 @@ def test_popup_without_a_visible_cancel_control_has_no_safe_action(recorded, siz
     }
 
 
-def test_repl_loads_cn_templates_and_recognizes_popup(recorded):
-    _, expectations, _ = recorded
+def _recognize_popups_via_repl(*cases):
     requests = [
         {"cmd": "load_templates", "dir": str(SHARED_RESOURCES), "keyPrefix": "shared"},
         {"cmd": "load_templates", "dir": str(RESOURCES), "append": True},
-        {"cmd": "recognize_owned_grand_ce", "imagePath": str(POPUP), "slots": expectations},
-        {"cmd": "recognize_owned_grand_ce", "imagePath": str(POPUP.with_name("cn_grand_ce_empty_bond.jpg")),
-         "slots": [expectations[0], {"id": None}, expectations[2]]},
-        {"cmd": "quit"},
     ]
+    for path, slots in cases:
+        requests.append({"cmd": "recognize_owned_grand_ce", "imagePath": str(path), "slots": slots})
+    requests.append({"cmd": "quit"})
     process = subprocess.run(
         [sys.executable, "-m", "mash_cv"],
         input="".join(json.dumps(request) + "\n" for request in requests),
         text=True, capture_output=True, check=True, timeout=30,
     )
-    _, _, filled, one_empty = [json.loads(line) for line in process.stdout.splitlines()]
+    return [json.loads(line) for line in process.stdout.splitlines()[2:]]
+
+
+def test_repl_loads_cn_templates_and_recognizes_popup(recorded):
+    _, expectations, _ = recorded
+    filled, one_empty = _recognize_popups_via_repl(
+        (POPUP, expectations),
+        (POPUP.with_name("cn_grand_ce_empty_bond.jpg"), [expectations[0], {"id": None}, expectations[2]]),
+    )
     assert [slot["matchedId"] for slot in filled["slots"]] == [2052, 411, 910]
     assert [slot["observed"] for slot in one_empty["slots"]] == ["matchedArtwork", "unknown", "matchedArtwork"]
+
+
+def test_olga_bond_ce_recognizes_both_master_portraits_via_repl(recorded, tmp_path):
+    frame, expectations, _ = recorded
+    installed = DATA_DIR / "templates/ces/2401/card_ce.png"
+    expectations[1] = {"id": 2401, "templatePath": str(installed)}
+    cases = [(POPUP, expectations)]
+    left, top, right, bottom = CE_RECTANGLES[1]
+    slot = frame[top:bottom, left:right]
+    for artwork in (installed, SUPPORT_FIXTURES / "cn_ce_2401_male.png"):
+        card = cv2.resize(cv2.imread(str(artwork)), (right - left, bottom - top))
+        # Keep the recorded crest and star. With these overlays the opposite
+        # portrait scores below the popup's match threshold.
+        card[:54, :54] = slot[:54, :54]
+        card[-40:, -40:] = slot[-40:, -40:]
+        slot[:] = card
+        path = tmp_path / artwork.name
+        assert cv2.imwrite(str(path), frame)
+        cases.append((path, expectations))
+
+    other, female, male = _recognize_popups_via_repl(*cases)
+    assert other["slots"][1]["matchedId"] is None
+    for result in (female, male):
+        assert [slot["matchedId"] for slot in result["slots"]] == [2052, 2401, 910]
 
 
 def test_cn_battle_detection_routes_recorded_popups_ahead_of_formation(tmp_path):

@@ -10,7 +10,8 @@ mod shared;
 pub(crate) use cancellation::OperationCancellation;
 use shared::SharedDevices;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) enum AutomationKind {
     Battle,
     ServantEnhancement,

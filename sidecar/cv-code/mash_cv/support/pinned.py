@@ -8,13 +8,12 @@ import numpy as np
 from mash_cv.core.templates import TemplateStore
 from mash_cv.ocr.service import OcrService
 from mash_cv.support.anchors import _support_find_confirm_button_anchors
+from mash_cv.support.crop import LIST_BOTTOM, LIST_TOP, support_avatar
 from mash_cv.support.grand import SUPPORT_GRAND_BADGE_MATCH_THRESHOLD, _support_grand_badge_scores_per_anchor
 from mash_cv.support.row_text import _support_text_panel_position
 
 # Measurements on the 1920 x 1080 CN list. All y offsets are relative to the
 # *top* of the confirmation button, including on rows with a friend message.
-LIST_TOP = 260
-LIST_BOTTOM = 1063
 ROW_TOP = -26
 ROW_BOTTOM = 244
 
@@ -131,10 +130,8 @@ def support_candidates(store: TemplateStore, img: np.ndarray) -> list[SupportCan
         if bottom <= top:
             continue
 
-        def crop(left, start, right, end, *, clip_top=False):
+        def crop(left, start, right, end):
             y0, y1 = y + round(start * sy), y + round(end * sy)
-            if clip_top:
-                y0 = max(y0, top)
             if y0 < top or y1 > bottom or y1 <= y0:
                 return None
             return img[y0:y1, round(left * sx):round(right * sx)]
@@ -160,7 +157,7 @@ def support_candidates(store: TemplateStore, img: np.ndarray) -> list[SupportCan
             preview=img[top:bottom, round(67 * sx):round(1813 * sx)],
             # The face is still usable for display if only its border was
             # cut off. The four reference regions above never allow clipping.
-            avatar=crop(77, -19, 313, 170, clip_top=True),
+            avatar=support_avatar(img, anchor["y"], bottom),
             class_icon=crop(66, -26, 147, 50),
             images=SupportImages(master, portrait, name, np_text),
         ))

@@ -241,11 +241,11 @@ def _support_recognize_anchor_rows(
     return raw
 
 
-def _rows_from_anchors(confirm_anchors, text_panels, fragments, list_region) -> list[dict]:
-    # With no pinned servant, the confirm buttons provide stable row
-    # anchors. Associate the recognized name/NP strips with each anchor
-    # without applying a servant-name or NP-name filter; the runner can
-    # then use the equipped CE as the sole selection requirement.
+def _rows_from_anchors(confirm_anchors, text_panels, fragments, list_region, *, use_ocr_scores=False) -> list[dict]:
+    # CE-only and portrait-confirmed rows can be located independently of OCR.
+    # Keep portrait matches' actual label scores and ignore the portrait level column.
+    if use_ocr_scores:
+        fragments = [f for f in fragments if f["region"]["x"] >= list_region["x"]]
     rows: list[dict] = []
     for anchor, panel in zip(confirm_anchors, text_panels, strict=True):
         anchor_y = float(anchor.get("y", 0.0))
@@ -254,30 +254,22 @@ def _rows_from_anchors(confirm_anchors, text_panels, fragments, list_region) -> 
         default_name, default_np = _support_row_text_regions(*panel)
         name_center = default_name["y"] + default_name["h"] / 2.0
         np_center = default_np["y"] + default_np["h"] / 2.0
-        name_fragment = min(
-            fragments,
-            key=lambda item: abs(float(item["region"]["y"]) + float(item["region"]["h"]) / 2.0 - name_center),
-            default=None,
-        )
-        if (
-            name_fragment is not None
-            and abs(
-                float(name_fragment["region"]["y"]) + float(name_fragment["region"]["h"]) / 2.0 - name_center
-            )
-            > 0.045
-        ):
-            name_fragment = None
-        np_fragment = min(
-            fragments,
-            key=lambda item: abs(float(item["region"]["y"]) + float(item["region"]["h"]) / 2.0 - np_center),
-            default=None,
-        )
-        if (
-            np_fragment is not None
-            and abs(float(np_fragment["region"]["y"]) + float(np_fragment["region"]["h"]) / 2.0 - np_center)
-            > 0.045
-        ):
-            np_fragment = None
+        def distance(item, center):
+            region = item["region"]
+            return abs(region["y"] + region["h"] / 2 - center)
+
+        def nearest(center):
+            item = min(fragments, key=lambda f: distance(f, center), default=None)
+            return item if item and distance(item, center) <= .045 else None
+
+        name_fragment = nearest(name_center)
+        np_fragment = nearest(np_center)
+        # A lone shifted label must never count as two pieces of evidence.
+        if use_ocr_scores and name_fragment is not None and name_fragment is np_fragment:
+            if distance(name_fragment, name_center) <= distance(np_fragment, np_center):
+                np_fragment = None
+            else:
+                name_fragment = None
         name_region = name_fragment["region"] if name_fragment is not None else default_name
         np_region = np_fragment["region"] if np_fragment is not None else default_np
         y0 = min(float(name_region["y"]), float(np_region["y"]))
@@ -301,5 +293,13 @@ def _rows_from_anchors(confirm_anchors, text_panels, fragments, list_region) -> 
                 "npMatchedName": str(np_fragment["text"]) if np_fragment is not None else "",
             }
         )
+        if use_ocr_scores:
+            rows[-1].update(
+                nameScore=name_fragment["nameScore"] if name_fragment else 0.0,
+                nameMatchedName=name_fragment["matchedName"] if name_fragment else None,
+                npScore=np_fragment["bestNpScore"] if np_fragment else 0.0,
+                npMatchedName=np_fragment["bestNpName"] if np_fragment else "",
+                scoreAnchor=anchor,
+            )
     rows.sort(key=lambda row: row["rowRegion"]["y"])
     return rows

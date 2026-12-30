@@ -400,6 +400,82 @@ async function dragOver(page: Page, source: Locator, target: Locator) {
 }
 
 for (const view of [desktop, narrow]) {
+  test(`formation swap searches and selects from its own catalog ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--swaps", view);
+    await page.getByText("选择从者", { exact: true }).first().click();
+    const dialog = page.getByRole("dialog", { name: "选择从者" });
+    const search = dialog.getByRole("textbox", { name: "搜索从者" });
+    const selected = dialog.getByRole("option", { selected: true });
+    await search.fill("梅林");
+    await expect(selected).toContainText("梅林");
+    await search.fill("大雄");
+    await expect(selected).toContainText("阿拉什");
+    await search.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(page.locator(".formation-servant-name").filter({ hasText: "阿拉什" })).toBeVisible();
+  });
+
+  for (const layout of ["list", "grid"]) {
+    test(`servant wheel selects the visible ${layout} result with Enter ${view.width}`, async ({ page }) => {
+      await renderStory(page, "formation-cards--swaps", view);
+      await page.getByText("选择从者", { exact: true }).first().click();
+      const dialog = page.getByRole("dialog", { name: "选择从者" });
+      const search = dialog.getByRole("textbox", { name: "搜索从者" });
+      if (layout === "grid") {
+        await dialog.getByRole("button", { name: "切换为网格布局" }).click();
+        await dialog.getByRole("button", { name: "调整头像大小（当前：中）" }).click();
+        await search.focus();
+      } else {
+        await search.fill("之");
+      }
+
+      const original = dialog.getByRole("option", { name: /奥伯龙/ });
+      await original.hover();
+      await expect(original).toHaveAttribute("aria-selected", "true");
+      await page.mouse.wheel(0, 1000);
+      await expect(original).not.toBeInViewport();
+      const hovered = dialog.locator('[role="option"]:hover');
+      await expect(hovered).toHaveAttribute("aria-selected", "true");
+      const name = layout === "grid"
+        ? await hovered.getAttribute("aria-label")
+        : await hovered.locator(".servant-option-name").innerText();
+      await expect(search).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(dialog).toBeHidden();
+      await expect(page.locator(".formation-servant-name").last()).toHaveText(name!);
+    });
+  }
+
+  test(`servant wheel over a grid gap drops a fully clipped selection ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--swaps", view);
+    await page.getByText("选择从者", { exact: true }).first().click();
+    const dialog = page.getByRole("dialog");
+    const search = dialog.getByRole("textbox");
+    await dialog.getByRole("button", { name: "切换为网格布局" }).click();
+    await dialog.getByRole("button", { name: "调整头像大小（当前：中）" }).click();
+    await search.focus();
+
+    const original = dialog.getByRole("option", { name: "奥伯龙" });
+    await original.hover();
+    const box = (await original.boundingBox())!;
+    await page.mouse.move(box.x + box.width + 2, box.y + box.height / 2);
+    const scroll = dialog.locator(".servant-list-scroll");
+    // The first row ends after 10px of padding and an 88px button.
+    await page.mouse.wheel(0, 97);
+    await expect(scroll).toHaveJSProperty("scrollTop", 97);
+    await expect(original).toHaveAttribute("aria-selected", "true");
+    await page.mouse.wheel(0, 1);
+    await expect(scroll).toHaveJSProperty("scrollTop", 98);
+    await expect(dialog.locator('[role="option"]:hover')).toHaveCount(0);
+    const selected = dialog.getByRole("option", { selected: true });
+    await expect(selected).toBeInViewport({ ratio: 1 });
+    const name = await selected.getAttribute("aria-label");
+    await expect(search).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(page.locator(".formation-servant-name").last()).toHaveText(name!);
+  });
+
   test(`formation swap nonadjacent servants ${view.width}`, async ({ page }) => {
     await renderStory(page, "formation-cards--swaps", view);
     const portraits = page.locator(".formation-portrait-select");
@@ -520,6 +596,22 @@ for (const [id, snapshot] of Object.entries(snapshots)) {
   }
 }
 
+for (const [id, text] of [
+  ["status-bar--default", "尚无运行记录"],
+  ["status-bar--failed", "连接设备失败"],
+  ["status-bar--stopped", "2 次 / 5 次"],
+]) {
+  test(`${id} dark and enlarged`, async ({ page }) => {
+    await renderStory(page, id, narrow);
+    if (id === "status-bar--default") await page.getByRole("button", { name: "运行状态" }).click();
+    const panel = page.locator(".battle-run-status-panel");
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("button", { name: "停止战斗" })).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "关闭运行状态" })).toBeInViewport({ ratio: 1 });
+    await expect(panel.getByText(text)).toBeInViewport();
+  });
+}
+
 // Exercise play checks for the rest of the catalog without storing a PNG for every variant.
 const index: { entries: Record<string, { id: string; type: string }> } =
   JSON.parse(readFileSync("storybook-static/index.json", "utf8"));
@@ -528,6 +620,129 @@ for (const { id, type } of Object.values(index.entries)) {
   test(id, async ({ page }) => {
     await renderStory(page, id, desktop);
   });
+}
+
+test("task control double-clicking resume does not stop the task", async ({ page }) => {
+  await renderStory(page, "公共组件-stopafterroundbutton--paused", desktop);
+  const resume = page.getByRole("button", { name: "继续任务" });
+  const box = (await resume.boundingBox())!;
+  await page.mouse.dblclick(box.x + 30, box.y + box.height / 2, { delay: 85 });
+  await expect(page.getByRole("button", { name: "暂停任务" })).toBeEnabled();
+  await page.getByRole("button", { name: "停止任务" }).click();
+  await expect(page.getByRole("button", { name: "开始任务" })).toBeEnabled();
+});
+
+for (const view of [desktop, narrow]) {
+  test(`task control hover and keyboard at ${view.fontScale}%`, async ({ page }) => {
+    if (view === desktop) await page.emulateMedia({ reducedMotion: "no-preference" });
+    await renderStory(page, "公共组件-stopafterroundbutton--running", view);
+    const stop = page.getByRole("button", { name: "停止任务" });
+    const pause = page.getByRole("button", { name: "暂停任务" });
+    const resume = page.getByRole("button", { name: "继续任务" });
+    const popup = page.locator(".task-actions-popup");
+    await expect(popup).toHaveCSS("opacity", "0");
+    const initial = (await stop.boundingBox())!;
+    const footer = page.locator(".battle-footer");
+    const beforeHover = await footer.boundingBox();
+    if (view === desktop) expect(beforeHover?.height).toBe(78);
+    await stop.hover();
+    await expect(popup).toHaveCSS("opacity", "1");
+    expect(await footer.boundingBox()).toEqual(beforeHover);
+    expect(await stop.boundingBox()).toEqual(initial);
+    await expectTextFits(popup.locator("strong"));
+    const upper = (await pause.boundingBox())!;
+    expect(upper.y + upper.height).toBeLessThan(initial.y);
+    await page.mouse.move(upper.x + upper.width / 2, upper.y + upper.height / 2, { steps: 12 });
+    await pause.click();
+    await expect(resume).toBeEnabled();
+    await expect(popup).toHaveCSS("opacity", "0");
+    await expect(popup).toHaveCSS("pointer-events", "none");
+    expect(await resume.boundingBox()).toEqual(initial);
+    await resume.hover();
+    await expect(popup).toHaveCSS("opacity", "1");
+    await expectTextFits(popup.locator("strong"));
+    expect((await stop.boundingBox())!.y).toBeLessThan(initial.y);
+    await page.mouse.move(0, 0);
+    await expect(popup).toHaveCSS("opacity", "0");
+    await resume.click();
+    await expect(pause).toBeEnabled();
+    await page.mouse.move(0, 0);
+    await page.getByRole("button", { name: "运行完当前轮次后停止" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(stop).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(pause).toBeFocused();
+    await expect(popup).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Enter");
+    await resume.hover();
+    await stop.click();
+    await expect(page.getByRole("button", { name: "开始任务" })).toBeEnabled();
+  });
+
+  for (const id of [
+    "公共组件-stopafterroundbutton--pausing", "公共组件-stopafterroundbutton--paused", "公共组件-stopafterroundbutton--retry",
+    "automation-tasks--lottery", "automation-tasks--craft-essence", "automation-tasks--servant",
+    "friend-point-summon--paused", "friend-point-summon--cleanup-paused",
+    "status-bar--device-wait", "status-bar--control-retry",
+  ]) {
+    test(`task control ${id} at ${view.fontScale}%`, async ({ page }) => {
+      await renderStory(page, id, view);
+      const actions = page.locator(".battle-footer, .page-footer, .battle-controls, .battle-run-status-panel").filter({
+        has: page.locator(".task-control"),
+      });
+      const pausing = id.endsWith("--pausing") || id === "automation-tasks--servant";
+      const stopOnly = pausing || id === "公共组件-stopafterroundbutton--retry";
+      const control = stopOnly
+        ? actions.getByRole("button", { name: /^停止(任务)?$/ })
+        : actions.locator(".task-control button").first();
+      if (pausing) {
+        const status = actions.getByText("正在暂停");
+        const popup = actions.locator(".task-actions-popup");
+        await expect(popup).toHaveCSS("opacity", "0");
+        const beforeHover = await actions.boundingBox();
+        await status.hover();
+        await expect(popup).toHaveCSS("opacity", "1");
+        expect(await actions.boundingBox()).toEqual(beforeHover);
+        const stop = (await control.boundingBox())!;
+        expect(stop.y + stop.height).toBeLessThan((await status.boundingBox())!.y);
+        await control.hover();
+        await page.mouse.move(0, 0);
+        await expect(popup).toHaveCSS("opacity", "0");
+      }
+      await control.focus();
+      if (pausing) await expect(actions.locator(".task-actions-popup")).toHaveCSS("opacity", "1");
+      for (const width of [599, 601, 849, 851]) {
+        await page.setViewportSize({ width, height: view.height });
+        await expect(control).toBeFocused();
+        const popup = actions.locator(".task-actions-popup");
+        if (await popup.count()) {
+          await expect(popup).toBeInViewport({ ratio: 1 });
+          const main = (await actions.locator(".task-actions-main").boundingBox())!;
+          const upper = (await popup.boundingBox())!;
+          expect(upper.y + upper.height).toBeCloseTo(main.y);
+          expect((await actions.locator(".task-actions").boundingBox())!.height).toEqual(main.height);
+        }
+        const info = actions.locator(".task-control-info");
+        if (id.startsWith("status-bar--")) await expect(info).toBeInViewport({ ratio: 1 });
+        else await expect(info).toHaveCount(0);
+        for (const button of await actions.getByRole("button").all()) {
+          await expect(button).toBeInViewport({ ratio: 1 });
+          if (await button.isEnabled()) await button.hover({ trial: true, timeout: 2000 });
+        }
+        await expectTextFits(actions.locator(".stop-after-round-copy > span, .task-action-copy strong, .task-control-info, .task-actions-main > :not(.task-action-button)"), false);
+      }
+      if (stopOnly) {
+        await page.keyboard.press("Enter");
+        await expect(page.getByRole("button", { name: /^开始(任务)?$/ })).toBeEnabled();
+      } else if (id.endsWith("retry")) {
+        await page.keyboard.press("Enter");
+        await expect(actions.getByRole("button", { name: /暂停任务|继续任务/ })).toBeEnabled();
+      } else if (id === "status-bar--device-wait") {
+        await page.keyboard.press("Enter");
+        await expect(actions.getByRole("button", { name: "暂停任务" })).toBeEnabled();
+      }
+    });
+  }
 }
 
 test("emulator preview supports adding, selecting and skipping", async ({ page }) => {
@@ -692,6 +907,8 @@ for (const view of [desktop, narrow]) {
     await page.keyboard.press("Enter");
     await expect(retry).toBeHidden();
     await expect(panel).toBeVisible();
+    await expect(panel.getByText("运行状态 · 已暂停")).toHaveCount(0);
+    await expect(stop).toHaveCount(view === desktop ? 1 : 0);
   });
 }
 
@@ -702,6 +919,78 @@ test("Escape returns focus one level at a time through the support drawer", asyn
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name, exact: true })).toBeFocused();
   }
+});
+
+for (const view of [desktop, narrow]) {
+  test(`servant search keeps the matched variant in both layouts ${view.width}`, async ({ page }) => {
+    await renderStory(page, "formation-cards--servant-search", view);
+    const dialog = page.getByRole("dialog");
+    const search = dialog.getByRole("textbox", { name: "搜索从者" });
+    const selected = dialog.getByRole("option", { selected: true });
+    for (const [query, name] of [
+      ["284", "环抱着你的希望之星"],
+      ["大雄", "阿拉什"],
+      ["ml", "梅林"],
+      ["oberon", "奥伯龙"],
+    ]) {
+      await search.fill(query);
+      await expect(selected).toContainText(name);
+      await expect(dialog.getByRole("option")).toHaveCount(1);
+    }
+    await dialog.getByRole("button", { name: "切换为网格布局" }).click();
+    await expect(selected).toHaveAccessibleName("奥伯龙");
+    await expect(search).toHaveValue("oberon");
+    await search.press("Enter");
+    await expect(dialog).toBeHidden();
+  });
+}
+
+test("servant wheel over a grid gap keeps a visible selection", async ({ page }) => {
+  await renderStory(page, "formation-cards--servant-grid", desktop);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "调整头像大小（当前：中）" }).click();
+  await dialog.getByRole("textbox").focus();
+  const original = dialog.getByRole("option").nth(1);
+  await original.hover();
+  // Large portraits have 88px buttons on 96px rows. Stop in consecutive gaps.
+  await page.mouse.wheel(0, 46);
+  const hovered = dialog.locator('[role="option"]:hover');
+  await expect(hovered).toHaveCount(0);
+  await expect(original).toHaveAttribute("aria-selected", "true");
+  await page.mouse.wheel(0, 96);
+  await expect(original).not.toBeInViewport();
+  await expect(hovered).toHaveCount(0);
+  await expect(dialog.getByRole("option", { selected: true })).toBeInViewport();
+});
+
+test("servant wheel at a boundary leaves keyboard navigation and a new search in control", async ({ page }) => {
+  await renderStory(page, "formation-cards--servant-picker", desktop);
+  const dialog = page.getByRole("dialog");
+  const search = dialog.getByRole("textbox");
+  const selected = dialog.getByRole("option", { selected: true });
+  await search.focus();
+  await dialog.getByRole("option").nth(1).hover();
+  await expect(selected).toHaveAttribute("aria-posinset", "2");
+  await page.mouse.wheel(0, -100);
+  for (let i = 0; i < 8; i++) await page.keyboard.press("ArrowDown");
+  await expect(selected).toHaveAttribute("aria-posinset", "10");
+  await expect(selected).toBeInViewport();
+
+  await page.mouse.wheel(0, 3000);
+  await expect(dialog.getByRole("option").last()).toBeInViewport();
+  await page.mouse.wheel(0, 100);
+  await search.fill("阿尔托");
+  await expect(selected).toHaveAttribute("aria-posinset", "1");
+  await expect(selected).toContainText("阿尔托莉雅·潘德拉贡");
+  await expect(search).toBeFocused();
+
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByText("选择从者", { exact: true }).first().click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("");
+  await expect(selected).toHaveAttribute("aria-posinset", "1");
 });
 
 test("keyboard focus follows servant results across virtualized rows", async ({ page }) => {

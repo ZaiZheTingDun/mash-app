@@ -43,7 +43,7 @@ pub struct TeamVerificationReport {
     pub issues: Vec<TeamCheckIssue>,
 }
 
-#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TeamVerificationDecision {
     Retry,
@@ -62,6 +62,60 @@ impl Default for TeamVerificationControl {
     fn default() -> Self {
         Self::new(uuid::Uuid::new_v4())
     }
+}
+
+impl BattleRunHandle {
+    fn block_for_team_check(&self, issues: Vec<TeamCheckIssue>) -> Option<TeamVerificationReport> {
+        let mut check = self.team_verification.lock().unwrap();
+        self.transition_lifecycle(RunnerLifecycleEvent::VerificationBlocked)
+            .accepted
+            .then(|| check.block(issues))
+    }
+
+    fn take_team_decision(&self) -> Option<TeamVerificationDecision> {
+        let mut check = self.team_verification.lock().unwrap();
+        check.decision?;
+        if !self
+            .transition_lifecycle(RunnerLifecycleEvent::VerificationResolved)
+            .accepted
+        {
+            return None;
+        }
+        check.take_decision()
+    }
+}
+
+/// The two confirmation loops share report handling and the first frame after
+/// a decision. Only the UI, polling and sidecar depend on the running app.
+pub(super) trait TeamConfirmationIo {
+    fn team_run(&self) -> &BattleRunHandle;
+    fn team_client(&mut self) -> &mut SidecarClient;
+    fn show_report(&self, report: &TeamVerificationReport);
+    fn close_report(&mut self, decision: Option<TeamVerificationDecision>);
+    fn poll_decision(&mut self);
+    fn team_boundary(&mut self) -> AutomationResult<()>;
+}
+
+pub(super) fn wait_for_team_verification(
+    io: &mut impl TeamConfirmationIo,
+    issues: Vec<TeamCheckIssue>,
+) -> AutomationResult<()> {
+    let Some(report) = io.team_run().block_for_team_check(issues) else {
+        return io.team_run().check_stop();
+    };
+    io.show_report(&report);
+    while !io.team_run().control.is_cancelled() {
+        if let Some(decision) = io.team_run().take_team_decision() {
+            // The report lock has been released. Neither confirmation loop
+            // may request another frame until the device hold is cleared.
+            io.close_report(Some(decision));
+            return io.team_boundary();
+        }
+        io.poll_decision();
+    }
+    io.team_run().team_verification.lock().unwrap().clear();
+    io.close_report(None);
+    Err(AutomationError::Cancelled)
 }
 
 impl TeamVerificationControl {
@@ -105,6 +159,11 @@ impl TeamVerificationControl {
         }
         self.decision = Some(decision);
         Ok(())
+    }
+
+    fn clear(&mut self) {
+        self.report = None;
+        self.decision = None;
     }
 
     fn take_decision(&mut self) -> Option<TeamVerificationDecision> {
@@ -214,14 +273,15 @@ pub(crate) fn build_team_check_targets(
         }
         targets.push(servant_target);
         let is_grand = slot.owned_grand_mode
-            || (project.advanced_mode && project.grand_servants.iter().any(|member| {
-                !member.is_support
-                    && member.servant_id == Some(id)
-                    && match member.member_id.as_deref() {
-                        Some(member_id) => member_id == slot.id,
-                        None => member.slot_index == index as u32,
-                    }
-            }));
+            || (project.advanced_mode
+                && project.grand_servants.iter().any(|member| {
+                    !member.is_support
+                        && member.servant_id == Some(id)
+                        && match member.member_id.as_deref() {
+                            Some(member_id) => member_id == slot.id,
+                            None => member.slot_index == index as u32,
+                        }
+                }));
         if let Some(ce_id) = slot.craft_essence_id.filter(|_| !is_grand) {
             let ces = craft_essences_for_server(server)?;
             targets.push(TeamCheckTarget {
@@ -283,7 +343,7 @@ impl TeamArtworkLoadWait {
             return TeamArtworkLoadGate::Ready;
         }
         let first_failure = *self.first_failure.get_or_insert(at);
-        if at.saturating_duration_since(first_failure) >= TEAM_ARTWORK_LOAD_TIMEOUT {
+        if at.duration_since(first_failure) >= TEAM_ARTWORK_LOAD_TIMEOUT {
             TeamArtworkLoadGate::Blocked
         } else {
             TeamArtworkLoadGate::Waiting
@@ -374,7 +434,8 @@ impl Runner {
                     slot_index: None,
                     kind: TeamCheckKind::MysticCode,
                     grand_ce_slot: None,
-                    expected_name: self.resources
+                    expected_name: self
+                        .resources
                         .mystic_code_name
                         .clone()
                         .unwrap_or_else(|| format!("御主礼装 {id}")),
@@ -416,46 +477,50 @@ impl Runner {
         }
     }
 
-    pub(super) fn wait_for_team_verification(&mut self, issues: Vec<TeamCheckIssue>) {
-        if self.is_cancelled() {
-            return;
-        }
-        let report = self.run.team_verification.lock().unwrap().block(issues);
-        self.transition_lifecycle(RunnerLifecycleEvent::VerificationBlocked);
-        self.emit_warn("TeamConfirm", "编队检查未通过，已暂停，等待处理");
-        let _ = self.app_handle.emit(TEAM_VERIFICATION_EVENT, Some(&report));
-        loop {
-            if self.is_cancelled() {
-                break;
-            }
-            let decision = self.run.team_verification.lock().unwrap().take_decision();
-            if let Some(decision) = decision {
-                self.battle.resume_after_team_verification(Instant::now());
-                self.transition_lifecycle(RunnerLifecycleEvent::VerificationResolved);
-                self.emit(
-                    "TeamConfirm",
-                    match decision {
-                        TeamVerificationDecision::Retry => "重新检查编队",
-                        TeamVerificationDecision::Skip => "本次运行已跳过编队检查",
-                    },
-                );
-                break;
-            }
-            self.checkpoint_run_statistics_if_due();
-            thread::sleep(Duration::from_millis(100));
-        }
-        self.clear_team_verification_report();
+    pub(super) fn clear_team_verification_report(&mut self) {
+        self.run.team_verification.lock().unwrap().clear();
+        self.close_report(None);
+    }
+}
+
+impl TeamConfirmationIo for Runner {
+    fn team_run(&self) -> &BattleRunHandle {
+        &self.run
     }
 
-    pub(super) fn clear_team_verification_report(&self) {
-        self.run.team_verification.lock().unwrap().report = None;
+    fn team_client(&mut self) -> &mut SidecarClient {
+        self.sidecar()
+    }
+
+    fn show_report(&self, report: &TeamVerificationReport) {
+        self.emit_warn("TeamConfirm", "编队检查未通过，已暂停，等待处理");
+        let _ = self.app_handle.emit(TEAM_VERIFICATION_EVENT, Some(report));
+    }
+
+    fn close_report(&mut self, decision: Option<TeamVerificationDecision>) {
+        if let Some(decision) = decision {
+            self.battle.resume_after_team_verification(self.now());
+            let message = match decision {
+                TeamVerificationDecision::Retry => "重新检查编队",
+                TeamVerificationDecision::Skip => "本次运行已跳过编队检查",
+            };
+            self.emit("TeamConfirm", message);
+        }
         let _ = self.app_handle.emit(
             TEAM_VERIFICATION_EVENT,
             Option::<TeamVerificationReport>::None,
         );
     }
+
+    fn poll_decision(&mut self) {
+        self.wait_for_decision_poll();
+    }
+
+    fn team_boundary(&mut self) -> AutomationResult<()> {
+        self.wait_at_boundary(Duration::ZERO).map(drop)
+    }
 }
 
 #[cfg(test)]
 #[path = "team_verification_tests.rs"]
-mod tests;
+pub(super) mod tests;

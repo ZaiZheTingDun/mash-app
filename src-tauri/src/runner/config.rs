@@ -2,6 +2,7 @@
 //! These types are serialized to the frontend, so serde names are part of IPC API.
 
 use super::*;
+use crate::automation_control::AutomationControl;
 use crate::commands::settings::NoblePhantasmDetectionMode;
 use crate::{ProjectRepeatMode, SupportClassFilterMode};
 
@@ -569,18 +570,51 @@ pub enum RunnerState {
     Idle,
     Starting,
     Running,
-    Paused,
+    Paused {
+        #[serde(skip)]
+        source: PauseSource,
+    },
     Finished,
-    Error { message: String },
+    Error {
+        message: String,
+    },
+}
+
+/// Identifies who can release an acknowledged pause. Requests live in AutomationControl.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PauseSource {
+    Control,
+    Verification,
 }
 
 impl RunnerState {
+    pub(crate) fn is_active(&self) -> bool {
+        matches!(self, Self::Starting | Self::Running | Self::Paused { .. })
+    }
+
+    pub(crate) fn awaiting_decision(&self) -> bool {
+        matches!(
+            self,
+            Self::Paused {
+                source: PauseSource::Verification
+            }
+        )
+    }
+
+    pub(crate) fn event_state(&self) -> String {
+        // Keep the legacy event string independent of the internal pause source.
+        match self {
+            Self::Paused { .. } => "Paused".into(),
+            _ => format!("{self:?}"),
+        }
+    }
+
     pub(crate) fn status(&self) -> &'static str {
         match self {
             Self::Idle => "idle",
             Self::Starting => "starting",
             Self::Running => "running",
-            Self::Paused => "paused",
+            Self::Paused { .. } => "paused",
             Self::Finished => "finished",
             Self::Error { .. } => "error",
         }
@@ -592,6 +626,8 @@ pub(crate) enum RunnerLifecycleEvent {
     WorkerStarted,
     VerificationBlocked,
     VerificationResolved,
+    PauseEntered,
+    PauseEnded,
     StopRequested,
     Finished,
     Failed { message: String },
@@ -612,15 +648,29 @@ pub(crate) fn runner_lifecycle_transition(
     let next = match (&state, &event) {
         (RunnerState::Starting, RunnerLifecycleEvent::WorkerStarted) => Some(RunnerState::Running),
         (
-            RunnerState::Starting | RunnerState::Running | RunnerState::Paused,
+            RunnerState::Starting | RunnerState::Running | RunnerState::Paused { .. },
             RunnerLifecycleEvent::StopRequested,
         ) => Some(RunnerState::Idle),
         (RunnerState::Running, RunnerLifecycleEvent::VerificationBlocked) => {
-            Some(RunnerState::Paused)
+            Some(RunnerState::Paused {
+                source: PauseSource::Verification,
+            })
         }
-        (RunnerState::Paused, RunnerLifecycleEvent::VerificationResolved) => {
-            Some(RunnerState::Running)
-        }
+        (RunnerState::Running, RunnerLifecycleEvent::PauseEntered) => Some(RunnerState::Paused {
+            source: PauseSource::Control,
+        }),
+        (
+            RunnerState::Paused {
+                source: PauseSource::Verification,
+            },
+            RunnerLifecycleEvent::VerificationResolved,
+        )
+        | (
+            RunnerState::Paused {
+                source: PauseSource::Control,
+            },
+            RunnerLifecycleEvent::PauseEnded,
+        ) => Some(RunnerState::Running),
         (RunnerState::Running, RunnerLifecycleEvent::Finished) => Some(RunnerState::Finished),
         (_, RunnerLifecycleEvent::Failed { message }) => Some(RunnerState::Error {
             message: message.clone(),
@@ -656,10 +706,10 @@ pub enum LogLevel {
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AutomationEvent {
+pub(crate) struct AutomationEvent {
+    #[serde(flatten)]
+    pub snapshot: BattleSnapshot,
     pub state: String,
-    pub status: &'static str,
-    pub current_screen: String,
     pub message: String,
     pub level: LogLevel,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -776,24 +826,33 @@ pub(crate) enum BattleStopReason {
 
 /// State and controls shared with a single battle worker.
 pub(crate) struct BattleRunHandle {
+    pub(crate) run_id: uuid::Uuid,
     pub(crate) team_verification: Mutex<TeamVerificationControl>,
     pub(super) pinned_pause: Mutex<PinnedSupportPauseControl>,
     pub(crate) state: Mutex<RunnerState>,
-    pub(crate) cancel: AtomicBool,
+    pub(crate) control: AutomationControl,
     pub(crate) stop_after_current: AtomicBool,
     pub(crate) stop_reason: OnceLock<BattleStopReason>,
     pub(crate) progress: Mutex<BattleRunProgressEvent>,
+    pub(super) publication: Mutex<Option<publication::BattlePublication>>,
 }
 
 impl BattleRunHandle {
-    pub(crate) fn new(run_id: uuid::Uuid, state: RunnerState, max_runs: Option<u32>) -> Self {
+    pub(crate) fn new(
+        run_id: uuid::Uuid,
+        state: RunnerState,
+        max_runs: Option<u32>,
+        control: AutomationControl,
+    ) -> Self {
         Self {
+            run_id,
             team_verification: Mutex::new(TeamVerificationControl::new(run_id)),
             pinned_pause: Mutex::new(PinnedSupportPauseControl::new(run_id)),
             state: Mutex::new(state),
-            cancel: AtomicBool::new(false),
+            control,
             stop_after_current: AtomicBool::new(false),
             stop_reason: OnceLock::new(),
+            publication: Mutex::new(None),
             progress: Mutex::new(BattleRunProgressEvent {
                 max_runs,
                 ..Default::default()
@@ -804,26 +863,15 @@ impl BattleRunHandle {
 
 /// Battle handles retained in Tauri managed state for the app session.
 pub struct RunnerHandle {
-    pub(crate) current: Arc<BattleRunHandle>,
+    pub(crate) current: Option<Arc<BattleRunHandle>>,
     pub(crate) latest_mcp: Option<Arc<BattleRunHandle>>,
 }
 
 impl RunnerHandle {
     pub fn new_idle() -> Self {
         Self {
-            current: Arc::new(BattleRunHandle::new(
-                uuid::Uuid::new_v4(),
-                RunnerState::Idle,
-                None,
-            )),
+            current: None,
             latest_mcp: None,
         }
-    }
-
-    pub(crate) fn replace_current(&mut self, run: Arc<BattleRunHandle>, started_by_mcp: bool) {
-        if started_by_mcp {
-            self.latest_mcp = Some(run.clone());
-        }
-        self.current = run;
     }
 }

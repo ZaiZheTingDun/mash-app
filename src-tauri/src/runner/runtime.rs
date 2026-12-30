@@ -6,12 +6,65 @@
 //! owning its own ADB or sidecar plumbing.
 
 use super::*;
+use crate::automation_control::{ControlError, ControlPhase, WaitEvent};
+use crate::automation_protocol::{ErrorCode, Lifecycle};
+
+impl RunnerState {
+    pub(crate) fn control_lifecycle(&self) -> Lifecycle {
+        if self.awaiting_decision() {
+            Lifecycle::AwaitingDecision
+        } else if !self.is_active() {
+            Lifecycle::Finished
+        } else if *self == Self::Starting {
+            Lifecycle::Starting
+        } else {
+            Lifecycle::Running
+        }
+    }
+}
+
+impl From<ControlError> for AutomationError {
+    fn from(error: ControlError) -> Self {
+        match error {
+            ControlError::Cancelled => Self::Cancelled,
+            ControlError::DeviceUnavailable => Self::Message("设备不可用，暂时无法继续".into()),
+        }
+    }
+}
 
 impl BattleRunHandle {
+    pub(super) fn finish_cancelled(&self) -> bool {
+        self.control.is_cancelled()
+            && self
+                .transition_lifecycle(RunnerLifecycleEvent::StopRequested)
+                .accepted
+    }
+
     pub(crate) fn request_stop(&self) {
         // Serialize with worker_started. MCP already holds this lock while taking its snapshot.
         let _state = self.state.lock().unwrap();
-        self.cancel.store(true, Ordering::Relaxed);
+        self.control.request_stop();
+    }
+
+    pub(super) fn check_stop(&self) -> AutomationResult<()> {
+        if self.control.is_cancelled() {
+            Err(AutomationError::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(crate) fn set_paused(&self, paused: bool) -> Result<(), String> {
+        let state = self.state.lock().unwrap();
+        if state.awaiting_decision() {
+            return Err("请先处理编队检查弹窗或「运行状态」中的固定助战提示".into());
+        }
+        match state.control_lifecycle().set_paused(&self.control, paused) {
+            Ok(()) => Ok(()),
+            Err(ErrorCode::Finishing | ErrorCode::Stopping) if !paused => Ok(()),
+            Err(ErrorCode::DeviceUnavailable) => Err("设备不可用，暂时无法继续".into()),
+            Err(_) => Err("当前没有可以暂停的任务".into()),
+        }
     }
 
     pub(crate) fn worker_started(&self) -> bool {
@@ -26,17 +79,86 @@ impl BattleRunHandle {
         let mut state = self.state.lock().unwrap();
         let event = match event {
             RunnerLifecycleEvent::WorkerStarted
-                if *state == RunnerState::Starting && self.cancel.load(Ordering::Relaxed) =>
+                if *state == RunnerState::Starting && self.control.is_cancelled() =>
             {
                 RunnerLifecycleEvent::StopRequested
             }
             other => other,
         };
-        let transition = runner_lifecycle_transition(state.clone(), event);
+        let mut transition = runner_lifecycle_transition(state.clone(), event);
         if transition.accepted {
-            *state = transition.next.clone();
+            // Business decisions and control requests are serialized with set_paused.
+            transition.accepted = match transition.event {
+                RunnerLifecycleEvent::VerificationBlocked => {
+                    self.control.clear_pending_pause().is_ok()
+                }
+                RunnerLifecycleEvent::VerificationResolved
+                | RunnerLifecycleEvent::PauseEntered
+                | RunnerLifecycleEvent::PauseEnded => !self.control.is_cancelled(),
+                _ => true,
+            };
+            if transition.accepted {
+                // A pending manual request belongs to this run only. Once the
+                // worker has published a terminal result it cannot acknowledge it.
+                if !transition.next.is_active() {
+                    let _ = self.control.clear_pending_pause();
+                }
+                *state = transition.next.clone();
+                self.state_changed(&state);
+                self.control.notify_change();
+            } else {
+                transition.next = state.clone();
+            }
         }
         transition
+    }
+
+    /// Only the worker publishes lifecycle changes. The observer never runs under
+    /// control locks and the caller holds no battle locks across the wait.
+    pub(super) fn wait_at_boundary(
+        &self,
+        duration: Duration,
+        statistics: &mut RunStatistics,
+        mut emit: impl FnMut(&str),
+    ) -> AutomationResult<bool> {
+        let waited = self
+            .control
+            .wait_observed(duration, |event| {
+                match event {
+                    WaitEvent::Paused => {
+                        if self
+                            .transition_lifecycle(RunnerLifecycleEvent::PauseEntered)
+                            .accepted
+                        {
+                            emit("已暂停，进度已保留");
+                        }
+                    }
+                    WaitEvent::Maintenance => {}
+                    WaitEvent::Resumed => {
+                        if self.control.snapshot().phase == ControlPhase::Ready
+                            && self
+                                .transition_lifecycle(RunnerLifecycleEvent::PauseEnded)
+                                .accepted
+                        {
+                            emit("继续运行");
+                        }
+                        return None;
+                    }
+                }
+                statistics.checkpoint_if_due(self);
+                statistics.next_checkpoint()
+            })
+            .map_err(AutomationError::from)?;
+        // A new pause can be requested while processing Resumed, then withdrawn
+        // before the next check. Reconcile only an outstanding published pause.
+        if waited
+            && self
+                .transition_lifecycle(RunnerLifecycleEvent::PauseEnded)
+                .accepted
+        {
+            emit("继续运行");
+        }
+        Ok(waited)
     }
 
     pub(crate) fn finish_with_reason(&self, reason: BattleStopReason) {
@@ -112,29 +234,42 @@ impl Runner {
         attack: Option<AttackLogMeta>,
         action: Option<ActionLogMeta>,
     ) {
-        let (state_str, status) = {
-            let s = self.run.state.lock().unwrap();
-            (format!("{:?}", *s), s.status())
-        };
-        crate::recognition_diagnostics::logs::record(&self.app_handle, screen, message);
-        let _ = self.app_handle.emit(
-            "automation-status",
-            AutomationEvent {
-                state: state_str,
-                status,
-                current_screen: screen.into(),
-                message: message.into(),
-                level,
-                attack,
-                action,
-            },
+        Self::emit_status(
+            &self.run,
+            &self.app_handle,
+            screen,
+            message,
+            level,
+            attack,
+            action,
         );
     }
 
+    pub(crate) fn emit_status(
+        run: &BattleRunHandle,
+        app: &crate::ProfileApp,
+        screen: &str,
+        message: &str,
+        level: LogLevel,
+        attack: Option<AttackLogMeta>,
+        action: Option<ActionLogMeta>,
+    ) {
+        if let Some(event) = run.status_event(screen, message, level, attack, action) {
+            crate::recognition_diagnostics::logs::record(app, screen, message);
+            let _ = app.emit("automation-status", event);
+        }
+    }
+
     pub(crate) fn emit_run_progress(&self) {
-        let progress = self.run.progress_snapshot();
-        self.statistics.checkpoint(&progress);
-        let _ = self.app_handle.emit("battle-run-progress", progress);
+        self.statistics.publish_progress(&self.run, |_| {
+            Self::emit_progress_event(&self.app_handle, &self.run)
+        });
+    }
+
+    pub(super) fn emit_progress_event(app: &crate::ProfileApp, run: &BattleRunHandle) {
+        if let Some(snapshot) = run.progress_event() {
+            let _ = app.emit("battle-run-progress", snapshot);
+        }
     }
 
     pub(crate) fn record_ap_recovery_usage(&mut self, item: ApRecoveryItem) {
@@ -151,7 +286,26 @@ impl Runner {
     }
 
     pub(crate) fn is_cancelled(&self) -> bool {
-        self.run.cancel.load(Ordering::Relaxed)
+        self.run.control.is_cancelled()
+    }
+
+    pub(super) fn check_stop(&self) -> AutomationResult<()> {
+        self.run.check_stop()
+    }
+
+    // Reports still poll the user's decision at the existing cadence. On cancellation
+    // the owner must clear the report before leaving the loop.
+    pub(super) fn wait_for_decision_poll(&mut self) {
+        self.checkpoint_run_statistics_if_due();
+        let _ = self.run.control.wait_for_stop(Duration::from_millis(100));
+    }
+
+    pub(super) fn wait_at_boundary(&mut self, duration: Duration) -> AutomationResult<bool> {
+        let run = &self.run;
+        let app = &self.app_handle;
+        run.wait_at_boundary(duration, &mut self.statistics, |message| {
+            Self::emit_status(run, app, "", message, LogLevel::Info, None, None);
+        })
     }
 
     pub(crate) fn should_stop_after_current(&self) -> bool {
@@ -167,6 +321,10 @@ impl Runner {
     }
 
     pub(crate) fn tap_at(&mut self, screen: &str, point: Point) -> bool {
+        // Stop gates a new gesture. A gesture already in the backend must finish.
+        if self.is_cancelled() {
+            return false;
+        }
         match self.try_tap_at(point) {
             Ok(()) => true,
             Err(err) => {
@@ -186,6 +344,9 @@ impl Runner {
     /// both long presses and short human-like presses that must not use
     /// Android's instantaneous `input tap`.
     pub(crate) fn press_at(&mut self, screen: &str, point: Point, duration_ms: u32) -> bool {
+        if self.is_cancelled() {
+            return false;
+        }
         let (px, py) = point.to_physical(self.screen_w, self.screen_h);
         let press = (px, py);
         match self.touch.swipe_with_settle(press, press, 0, duration_ms) {
@@ -205,10 +366,12 @@ impl Runner {
         &mut self,
         retry: Option<&AttackRetryPlan>,
     ) -> AutomationResult<bool> {
+        self.check_stop()?;
         if !self.prepare_noble_phantasm_gauge_before_attack(retry)? {
             return Ok(false);
         }
         self.capture_before_attack_if_enabled()?;
+        self.check_stop()?;
         if !battle_step!(
             self,
             "battle.tap_attack",
@@ -216,7 +379,7 @@ impl Runner {
         ) {
             return Ok(false);
         }
-        self.transition_battle_flow(BattleFlowEvent::AttackButtonTapped { at: Instant::now() });
+        self.transition_battle_flow(BattleFlowEvent::AttackButtonTapped { at: self.now() });
         Ok(true)
     }
 
@@ -227,6 +390,9 @@ impl Runner {
         to: Point,
         duration_ms: u32,
     ) -> bool {
+        if self.is_cancelled() {
+            return false;
+        }
         let from_px = from.to_physical(self.screen_w, self.screen_h);
         let to_px = to.to_physical(self.screen_w, self.screen_h);
         match self.touch.swipe(from_px, to_px, duration_ms) {
@@ -250,6 +416,9 @@ impl Runner {
         swipe_ms: u32,
         settle_ms: u32,
     ) -> bool {
+        if self.is_cancelled() {
+            return false;
+        }
         let from_px = from.to_physical(self.screen_w, self.screen_h);
         let to_px = to.to_physical(self.screen_w, self.screen_h);
         match self
@@ -279,7 +448,7 @@ impl Runner {
     /// dwell from ~6 s to under 2 s on common quests.
     ///
     /// Returns ``true`` when the screen changed away from `from_screen`,
-    /// ``false`` on timeout, cancellation, or ADB tap failure (which is
+    /// ``false`` on timeout or ADB tap failure (which is
     /// already reported via `fail_action` from `tap_at`).
     pub(crate) fn tap_until_screen_changes(
         &mut self,
@@ -291,30 +460,25 @@ impl Runner {
     ) -> AutomationResult<bool> {
         #[cfg(dev)]
         let _span = battle_span!(self, "battle.element_wait").entered();
-        let start = std::time::Instant::now();
+        let start = self.now();
+        let run = self.run.clone();
+        let is_takeover = self
+            .interlude
+            .as_ref()
+            .is_some_and(InterludeRuntime::is_battle_takeover);
         let mut taps: u32 = 0;
         loop {
-            if self.is_cancelled() {
-                return Ok(false);
-            }
+            self.check_stop()?;
             if !self.tap_at(screen_label, point) {
                 return Ok(false);
             }
             taps += 1;
-            thread::sleep(interval);
-            // detect() failures are best-effort here — treat them as
-            // "screen unchanged" so we keep tapping rather than bailing.
-            // A persistent CV error will surface on the main loop's
-            // next iteration via the same call path.
-            let detected = self
-                .sidecar()
-                .detect(None)
-                .recoverable()?
-                .unwrap_or(from_screen);
-            if detected != from_screen {
+            if confirm_result_tap(&run, from_screen, is_takeover, interval, || {
+                self.sidecar().detect(None)
+            })? {
                 return Ok(true);
             }
-            if start.elapsed() >= timeout {
+            if self.now().duration_since(start) >= timeout {
                 self.emit(
                     screen_label,
                     &format!("等待画面切换超时 (已点击 {taps} 次)"),
@@ -337,17 +501,15 @@ impl Runner {
         interval: Duration,
         timeout: Duration,
     ) -> AutomationResult<bool> {
-        let start = std::time::Instant::now();
+        let start = self.now();
         let mut taps: u32 = 0;
         loop {
-            if self.is_cancelled() {
-                return Ok(false);
-            }
+            self.check_stop()?;
             if !self.tap_at(screen_label, point) {
                 return Ok(false);
             }
             taps += 1;
-            thread::sleep(interval);
+            self.run.control.wait_for_stop(interval)?;
             let detected = self
                 .sidecar()
                 .detect_label_full(None)
@@ -357,7 +519,7 @@ impl Runner {
             if detected != from_label {
                 return Ok(true);
             }
-            if start.elapsed() >= timeout {
+            if self.now().duration_since(start) >= timeout {
                 self.emit(
                     screen_label,
                     &format!("等待画面切换超时 (已点击 {taps} 次)"),
@@ -412,12 +574,10 @@ impl Runner {
         status_text: &str,
         timeout_text: &str,
     ) -> AutomationResult<bool> {
-        let start = std::time::Instant::now();
+        let start = self.now();
         let mut tick: u32 = 0;
         loop {
-            if self.is_cancelled() {
-                return Ok(false);
-            }
+            self.check_stop()?;
             let found = match self
                 .sidecar()
                 .find_element_by_name(None, BATTLE_SCREEN, element)
@@ -431,10 +591,11 @@ impl Runner {
                     None
                 }
             };
+            self.check_stop()?;
             if found == Some(expected_found) {
                 return Ok(true);
             }
-            if start.elapsed() >= timeout {
+            if self.now().duration_since(start) >= timeout {
                 self.emit_warn(screen, timeout_text);
                 return Ok(false);
             }
@@ -442,7 +603,11 @@ impl Runner {
             if tick % 4 == 1 {
                 self.emit_debug(screen, status_text);
             }
-            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
+            battle_step!(
+                self,
+                "battle.poll_wait",
+                self.run.control.wait_for_stop(SKILL_POLL_INTERVAL)
+            )?;
         }
     }
 
@@ -458,25 +623,25 @@ impl Runner {
     ) -> AutomationResult<bool> {
         #[cfg(dev)]
         let _span = battle_span!(self, "battle.actionable_wait").entered();
-        let start = Instant::now();
+        let start = self.now();
         let mut tick: u32 = 0;
         let mut last_visibility: Option<(bool, bool)> = None;
         loop {
-            if self.is_cancelled() {
-                return Ok(false);
-            }
+            self.check_stop()?;
             let attack_visible = self
                 .sidecar()
                 .find_element_by_name(None, BATTLE_SCREEN, ATTACK_BUTTON_ELEMENT)
                 .recoverable()?
                 .map(|matched| matched.found)
                 .unwrap_or(false);
+            self.check_stop()?;
             let menu_visible = self
                 .sidecar()
                 .find_element_by_name(None, BATTLE_SCREEN, BATTLE_ACTION_MENU_ELEMENT)
                 .recoverable()?
                 .map(|matched| matched.found)
                 .unwrap_or(false);
+            self.check_stop()?;
             let visibility = (attack_visible, menu_visible);
             if last_visibility != Some(visibility) {
                 self.emit_local_debug(
@@ -490,7 +655,7 @@ impl Runner {
             if attack_visible && menu_visible {
                 return Ok(true);
             }
-            if start.elapsed() >= timeout {
+            if self.now().duration_since(start) >= timeout {
                 self.emit_local_debug(
                     screen,
                     &format!(
@@ -504,7 +669,11 @@ impl Runner {
             if tick % 4 == 1 {
                 self.emit_debug(screen, "等待技能动画结束…");
             }
-            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
+            battle_step!(
+                self,
+                "battle.poll_wait",
+                self.run.control.wait_for_stop(SKILL_POLL_INTERVAL)
+            )?;
         }
     }
 }

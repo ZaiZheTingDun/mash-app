@@ -1,7 +1,18 @@
 use super::*;
+use crate::automation_control::test_support::{element, Rig};
+use crate::device_operation::AutomationKind;
 use crate::screen::ReadCraftEssenceMainTargetResult;
+use serde_json::Value;
 
-fn ce_cell(
+pub(crate) fn screen_elements(found: &[&str]) -> Vec<Value> {
+    PROBES
+        .iter()
+        .map(|probe| probe.key)
+        .map(|key| element(found.contains(&key)))
+        .collect()
+}
+
+pub(super) fn ce_cell(
     level: u32,
     cap: u32,
     rarity: u8,
@@ -229,15 +240,21 @@ fn lifecycle_covers_start_finish_stop_and_failure() {
 
 #[test]
 fn restored_task_reports_its_strategy_with_status_and_errors_for_its_profile() {
-    let handle = CraftEssenceEnhancementRunnerHandle::starting(CraftEssenceEnhancementMode::Fast);
-    let worker = handle.clone();
+    let kind = AutomationKind::CraftEssenceEnhancement;
+    let (_, rig) = Rig::new(kind);
+    let publisher = crate::automation_protocol::ControlPublisher::default();
+    let handle = CraftEssenceEnhancementRunnerHandle::starting(
+        CraftEssenceEnhancementMode::Fast,
+        publisher.bind(kind, rig.control.clone()),
+    );
+    let worker_state = handle.state.clone();
     let other = CraftEssenceEnhancementRunnerHandle::new_idle();
     let read = || serde_json::to_value(handle.snapshot()).unwrap();
     assert_eq!(
         read(),
         serde_json::json!({"status": "starting", "mode": "fast"})
     );
-    *worker.state.lock().unwrap() = CraftEssenceEnhancementRunnerState::Running;
+    *worker_state.lock().unwrap() = CraftEssenceEnhancementRunnerState::Running;
     assert_eq!(
         read(),
         serde_json::json!({"status": "running", "mode": "fast"})
@@ -246,7 +263,7 @@ fn restored_task_reports_its_strategy_with_status_and_errors_for_its_profile() {
         serde_json::to_value(other.snapshot()).unwrap(),
         serde_json::json!({"status": "idle", "mode": "qpEfficient"})
     );
-    *worker.state.lock().unwrap() = CraftEssenceEnhancementRunnerState::Error {
+    *worker_state.lock().unwrap() = CraftEssenceEnhancementRunnerState::Error {
         message: "识别失败".into(),
     };
     assert_eq!(

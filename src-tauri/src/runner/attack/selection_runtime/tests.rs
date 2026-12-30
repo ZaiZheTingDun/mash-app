@@ -10,7 +10,7 @@ fn retry(at: Instant) -> (BattleState, RetryConfirmation) {
 
 #[test]
 fn exit_needs_two_successful_non_attack_polls_and_clears_the_interval() {
-    let at = Instant::now();
+    let at = Instant::ZERO;
     let (mut battle, mut confirmation) = retry(at);
     for (ms, screen, expected) in [
         (0, Some(Screen::Attack), Waiting),
@@ -32,7 +32,7 @@ fn exit_needs_two_successful_non_attack_polls_and_clears_the_interval() {
 
 #[test]
 fn confirmation_timeout_preserves_only_the_last_uninterrupted_interval() {
-    let at = Instant::now();
+    let at = Instant::ZERO;
     for interruption in [Some(Screen::Unknown), Some(Screen::Battle), None] {
         let (mut battle, mut confirmation) = retry(at);
         for (seconds, screen, expected) in [
@@ -54,7 +54,7 @@ fn confirmation_timeout_preserves_only_the_last_uninterrupted_interval() {
 
 #[test]
 fn main_loop_rechecks_before_recovering_after_an_entire_window_on_attack() {
-    let at = Instant::now();
+    let at = Instant::ZERO;
     for screen in [Screen::Attack, Screen::Battle, Screen::Unknown] {
         let (mut battle, mut confirmation) = retry(at);
         let deadline = at + ATTACK_RETRY_CONFIRMATION_TIMEOUT;

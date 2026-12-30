@@ -13,7 +13,7 @@ use crate::friend_point_summon_runner::{
     FriendPointSummonRunnerHandle, FriendPointSummonRunnerState,
 };
 use crate::profiles::shared_resources::ProfileWork;
-use crate::runner::{RunnerHandle, RunnerState};
+use crate::runner::RunnerHandle;
 use crate::screen::SidecarClient;
 use crate::{profile_data_dir, resolve_cv_config_paths, resolve_template_dirs, Server};
 
@@ -238,11 +238,11 @@ pub(super) fn require_automation_idle(
     friend_point_summon_handle_state: &Mutex<FriendPointSummonRunnerHandle>,
 ) -> Result<(), String> {
     let handle = handle_state.lock().unwrap();
-    let state = handle.current.state.lock().unwrap().clone();
-    if matches!(
-        state,
-        RunnerState::Starting | RunnerState::Running | RunnerState::Paused
-    ) {
+    if handle
+        .current
+        .as_ref()
+        .is_some_and(|run| run.state.lock().unwrap().is_active())
+    {
         return Err("自动化正在运行中，请先停止后再使用调试功能".into());
     }
     let handle = enhancement_handle_state.lock().unwrap();
@@ -277,6 +277,17 @@ mod tests {
     use super::*;
     use crate::commands::settings::TouchControlMode;
     use serde_json::json;
+
+    #[test]
+    fn debug_can_run_before_the_first_battle() {
+        require_automation_idle(
+            &Mutex::new(RunnerHandle::new_idle()),
+            &Mutex::new(EnhancementRunnerHandle::new_idle()),
+            &Mutex::new(CraftEssenceEnhancementRunnerHandle::new_idle()),
+            &Mutex::new(FriendPointSummonRunnerHandle::new_idle()),
+        )
+        .unwrap();
+    }
 
     #[test]
     fn jp_debug_cv_startup_preserves_version_and_resource_errors_and_reuses_client() {

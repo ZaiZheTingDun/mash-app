@@ -538,3 +538,52 @@ fn unknown_element_error_helper_matches_exact_lookup() {
         "dialog_refresh_support",
     ));
 }
+
+#[test]
+fn pending_pause_does_not_split_item_and_confirm_but_stop_prevents_spending() {
+    for stop in [false, true] {
+        let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, None);
+        let selection = Point::new(0.35, 0.4);
+        let mut taps = Vec::new();
+        let result = search_ap_recovery_pages(
+            &mut taps,
+            &[ApRecoveryItem::Gold, ApRecoveryItem::Rainbow],
+            Some(ap_recovery_template(ApRecoveryItem::Gold).page),
+            |_| run.control.is_cancelled(),
+            |taps, item| {
+                select_and_confirm_ap_recovery(
+                    &run,
+                    item.item,
+                    selection,
+                    Duration::ZERO,
+                    |point| {
+                        taps.push(point.to_physical(1920, 1080));
+                        if taps.len() == 1 {
+                            run.set_paused(true).unwrap();
+                            if stop {
+                                run.request_stop();
+                            }
+                        }
+                        true
+                    },
+                )
+            },
+            |_, _| panic!("should not switch pages"),
+        );
+        if stop {
+            assert!(result.unwrap_err().is_cancelled());
+            assert_eq!(taps, [selection.to_physical(1920, 1080)]);
+        } else {
+            assert_eq!(result.unwrap(), ApRecoverySearchOutcome::Handled);
+            assert_eq!(
+                taps,
+                [
+                    selection.to_physical(1920, 1080),
+                    AP_RECOVERY_CONFIRM_UPPER.to_physical(1920, 1080)
+                ]
+            );
+            assert_eq!(*run.state.lock().unwrap(), RunnerState::Running);
+            assert!(run.control.snapshot().manual_pause);
+        }
+    }
+}

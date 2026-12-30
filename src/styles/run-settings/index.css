@@ -400,8 +400,7 @@
   width: 1px;
   height: 42px;
   flex-shrink: 0;
-  align-self: flex-start;
-  margin-top: var(--mash-space-9);
+  margin-bottom: 15px;
   background: var(--gray-5);
 }
 

@@ -79,10 +79,37 @@ const FULL_TEMPLATE_CROP: NormRect = NormRect {
 };
 const LOOT_SCREENSHOT_WAIT_SECONDS: f64 = 0.2;
 
+/// A takeover settles only when its final exit tap actually changes the screen.
+/// The first observation belongs to that tap. A stop still forbids any retry.
+pub(super) fn confirm_result_tap(
+    run: &BattleRunHandle,
+    from: Screen,
+    is_takeover: bool,
+    interval: Duration,
+    detect: impl FnOnce() -> Result<Screen, crate::screen::CvError>,
+) -> AutomationResult<bool> {
+    if is_takeover && from == Screen::BattleResultContinue {
+        thread::sleep(interval);
+    } else {
+        run.control.wait_for_stop(interval)?;
+    }
+    // Keep recoverable detection failures equivalent to an unchanged page.
+    if detect().recoverable()?.is_ok_and(|screen| screen != from) {
+        return Ok(true);
+    }
+    run.check_stop()?;
+    Ok(false)
+}
+
 impl BattleRunHandle {
     pub(crate) fn count_settled_round(&self) -> u32 {
+        self.count_settled_round_at(crate::battle_statistics::unix_timestamp_ms())
+    }
+
+    pub(super) fn count_settled_round_at(&self, completed_at_ms: i64) -> u32 {
         let mut progress = self.progress.lock().unwrap();
         progress.completed_runs += 1;
+        self.progress_changed(Some(completed_at_ms));
         progress.completed_runs
     }
 
@@ -99,7 +126,7 @@ impl BattleRunHandle {
             .map_or(repeat, |max| progress.completed_runs < max);
         let stop_requested = self.stop_after_current.load(Ordering::Relaxed);
         let continue_quest = !stop_requested && should_repeat;
-        if !advance(continue_quest) {
+        if self.control.is_cancelled() || !advance(continue_quest) {
             return false;
         }
         if !continue_quest {
@@ -619,7 +646,7 @@ impl Runner {
                     "BattleResultContinue",
                     "从者羁绊已达上限，返回关卡列表后喂梦火",
                 );
-                self.bond_limit.begin_quest_return();
+                self.bond_limit.begin_quest_return(self.now());
                 self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_STOP)
             } else if repeat {
                 self.emit("BattleResultContinue", "继续重复任务");

@@ -271,26 +271,51 @@ pub(crate) fn join_remote_url(base: &str, path: &str) -> String {
     }
 }
 
-pub(crate) fn fetch_assets_remote_manifest(
-    latest_url: &str,
-) -> Result<(AssetsLatestManifest, AssetsRemoteManifest, String, String), String> {
-    let latest_contents = http_text(latest_url)?;
-    let latest = parse_assets_latest_manifest(&latest_contents)?;
-    let latest_base_url = url_dir(latest_url);
-    let manifest_url = join_remote_url(&latest_base_url, &latest.manifest);
-    let manifest_contents = http_text(&manifest_url)?;
-    let manifest = parse_assets_remote_manifest(&manifest_contents)?;
-    Ok((latest, manifest, latest_base_url, manifest_url))
+struct AssetDownloadSource {
+    target_version: u32,
+    base_url: String,
+    remote: AssetsRemoteManifest,
+}
+
+fn fetch_assets_remote_manifest(
+    app: &AssetsAppManifest,
+    mut read: impl FnMut(&str) -> Result<String, String>,
+) -> Result<AssetDownloadSource, String> {
+    let latest = parse_assets_latest_manifest(&read(&app.latest_url)?)?;
+    let target_version = app.assets_version.min(latest.latest);
+    let base_url = url_dir(&app.latest_url);
+    let latest_manifest_url = join_remote_url(&base_url, &latest.manifest);
+    let target_url = join_remote_url(
+        &base_url,
+        &format!("manifests/manifest-v{target_version}.json"),
+    );
+    let mut fetch = |url: &str| parse_assets_remote_manifest(&read(url)?);
+
+    // A newer release may have replaced the base required for a clean install.
+    // Its patch history can still be useful if the target manifest is unavailable.
+    let remote = if target_version < latest.latest && target_url != latest_manifest_url {
+        match fetch(&target_url) {
+            Ok(manifest) if manifest.latest == target_version => manifest,
+            _ => fetch(&latest_manifest_url)?,
+        }
+    } else {
+        fetch(&latest_manifest_url)?
+    };
+    Ok(AssetDownloadSource {
+        target_version,
+        base_url,
+        remote,
+    })
 }
 
 pub(crate) fn asset_update_plan(
     current_version: Option<u32>,
     assets_complete: bool,
-    app_assets_version: u32,
+    version_limit: u32,
     remote: &AssetsRemoteManifest,
     force_base: bool,
 ) -> Result<AssetInstallPlan, String> {
-    let target_version = app_assets_version.min(remote.latest);
+    let target_version = version_limit.min(remote.latest);
     if let Some(version) = current_version.filter(|_| assets_complete && !force_base) {
         if version >= target_version {
             return Ok(AssetInstallPlan::None);

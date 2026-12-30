@@ -3,6 +3,9 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { renderWithTheme } from "../../../test/renderWithTheme";
+import { mockServantSearch } from "../../../test/mockServantSearch";
+import { searchPreviewServants } from "../../../servantPickerDevMock";
+import { CatalogRevision } from "../../catalogRevision";
 import { ServantSelectDialog } from "../ServantSelectDialog";
 import type { Servant } from "../../../types/servant";
 
@@ -41,6 +44,7 @@ const FIXTURE: Servant[] = [
 
 function setup(overrides?: {
   servants?: Servant[];
+  search?: (query: string) => string[] | Promise<string[]>;
   disabledIds?: number[];
   onSelect?: (s: Servant) => void;
   onOpenChange?: (open: boolean) => void;
@@ -50,12 +54,14 @@ function setup(overrides?: {
 }) {
   const onSelect = overrides?.onSelect ?? vi.fn();
   const onOpenChange = overrides?.onOpenChange ?? vi.fn();
+  const servants = overrides?.servants ?? FIXTURE;
+  mockServantSearch(overrides?.search ?? (query => searchPreviewServants(servants, query)));
   const utils = renderWithTheme(
     <ServantSelectDialog
       open={true}
       onOpenChange={onOpenChange}
       onSelect={onSelect}
-      servants={overrides?.servants ?? FIXTURE}
+      servants={servants}
       disabledIds={overrides?.disabledIds}
       onPortraitSaved={overrides?.onPortraitSaved}
       portraitRefreshKey={overrides?.portraitRefreshKey}
@@ -75,6 +81,167 @@ function makeServants(count: number): Servant[] {
 }
 
 describe("ServantSelectDialog", () => {
+  it.each(["list", "grid"])("uses ranked variants within the active slot and filters in %s", async layout => {
+    const user = userEvent.setup();
+    const variant = { ...FIXTURE[1], variantKey: "150:2", noblePhantasmName: "另一宝具" };
+    const fourStar = { ...FIXTURE[0], id: 8, variantKey: "8:1", rarity: 4 };
+    const search = vi.fn(() => ["unknown", "150:2", "284", "8:1", "215", "150", "150:2"]);
+    const { onSelect } = setup({ servants: [...FIXTURE, variant, fourStar], disabledIds: [284], search });
+    const input = screen.getByRole("textbox", { name: "搜索从者" });
+    await user.type(input, "  ");
+    expect(search).not.toHaveBeenCalled();
+    expect(screen.getByText("4 位")).toBeVisible();
+    await user.clear(input);
+    await user.type(input, "ml");
+    expect(invoke).toHaveBeenCalledWith("search_servants", { query: "ml" });
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("另一宝具");
+    await user.click(screen.getByRole("button", { name: "术阶" }));
+    await user.click(screen.getByRole("button", { name: "★5" }));
+    expect(screen.getByText("2 位")).toBeVisible();
+    expect(screen.getAllByRole("option")[1]).toHaveTextContent("永久关闭的理想乡");
+    await user.clear(input);
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("永久关闭的理想乡");
+    await user.type(input, "ml");
+    if (layout === "grid") {
+      await user.click(screen.getByRole("button", { name: "切换为网格布局" }));
+    }
+    expect(screen.getByText("2 位")).toBeVisible();
+    expect(search).toHaveBeenCalledTimes(4);
+    await user.click(screen.getByRole("option", { selected: true }));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(variant);
+  });
+
+  it.each([
+    ["list", false], ["list", true],
+    ["grid", false], ["grid", true],
+  ] as const)("keeps the first %s search result active until the mouse moves (moved: %s)", async (layout, moved) => {
+    const user = userEvent.setup();
+    const servants = makeServants(2);
+    let finish!: (keys: string[]) => void;
+    const { onSelect } = setup({ servants, search: () => new Promise(resolve => { finish = resolve; }) });
+    if (layout === "grid") {
+      await user.click(screen.getByRole("button", { name: "切换为网格布局" }));
+    }
+    const input = screen.getByRole("textbox", { name: "搜索从者" });
+    await user.click(input);
+    await user.hover(screen.getAllByRole("option")[1]);
+    fireEvent.wheel(screen.getAllByRole("option")[1], { deltaY: -100 });
+    fireEvent.change(input, { target: { value: "从者" } });
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    await act(async () => finish(["1", "2"]));
+
+    // Chromium sends mouseover when results reappear under a stationary cursor.
+    const [first, second] = screen.getAllByRole("option");
+    fireEvent.mouseOver(second);
+    expect(first).toHaveAttribute("aria-selected", "true");
+    if (moved) {
+      fireEvent.mouseMove(second, { clientX: 10 });
+      expect(second).toHaveAttribute("aria-selected", "true");
+    }
+    expect(input).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(servants[moved ? 1 : 0]);
+  });
+
+  it("discards stale results and errors even when the query repeats, clears or the picker reopens", async () => {
+    const user = userEvent.setup();
+    const pending: Array<{ resolve: (keys: string[]) => void; reject: () => void }> = [];
+    mockServantSearch(() => new Promise((resolve, reject) => pending.push({ resolve, reject })));
+    const onSelect = vi.fn();
+    const picker = (revision: string, open = true) => (
+      <CatalogRevision.Provider value={revision}>
+        <ServantSelectDialog servants={FIXTURE} onSelect={onSelect} onOpenChange={vi.fn()} open={open} />
+      </CatalogRevision.Provider>
+    );
+    const { rerender } = renderWithTheme(picker("JP/1"));
+    const change = (value: string) => fireEvent.change(screen.getByRole("textbox"), { target: { value } });
+    const enter = () => fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    change("ml");
+    await act(async () => pending[0].resolve(["150"]));
+    const previous = screen.getByRole("option");
+    change("abl");
+    expect(previous).not.toBeInTheDocument();
+    enter();
+    change("ml");
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    enter();
+    expect(onSelect).not.toHaveBeenCalled();
+    await act(async () => pending[2].resolve(["215", "150"]));
+    await act(async () => pending[1].reject());
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("斯卡哈");
+    expect(screen.queryByText(/增强搜索暂不可用/)).not.toBeInTheDocument();
+
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "ArrowDown" });
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("梅林");
+    rerender(picker("CN/1"));
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    rerender(picker("CN/2"));
+    await act(async () => pending[4].resolve(["284", "150"]));
+    await act(async () => pending[3].resolve(["150"]));
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("阿尔托莉雅");
+    change("abl");
+    change("");
+    await act(async () => pending[5].resolve(["215"]));
+    expect(screen.getByText("3 位")).toBeVisible();
+    change("ml");
+    await user.click(screen.getByRole("button", { name: "关闭" }));
+    rerender(picker("CN/2", false));
+    rerender(picker("CN/2"));
+    change("ml");
+    await act(async () => pending[6].resolve(["215"]));
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    await act(async () => pending[7].resolve(["150"]));
+    enter();
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(FIXTURE[1]);
+  });
+
+  it("distinguishes no eligible match from a failed search and retries on edit", async () => {
+    const user = userEvent.setup();
+    const { onSelect } = setup({
+      disabledIds: [215],
+      search: query => {
+        if (query === "梅") throw new Error("目录暂不可用");
+        return query === "梅琳" ? ["150"] : ["215"];
+      },
+    });
+    const input = screen.getByRole("textbox");
+    await user.type(input, "斯");
+    expect(screen.getByText("0 位")).toBeVisible();
+    expect(screen.getByText("未找到匹配的从者")).toBeVisible();
+    await user.keyboard("{Enter}");
+    expect(onSelect).not.toHaveBeenCalled();
+    await user.clear(input);
+    await user.type(input, "梅");
+    expect(screen.getByText(/增强搜索暂不可用/)).toBeVisible();
+    expect(screen.getByRole("option")).toHaveTextContent("梅林");
+    await user.type(input, "琳");
+    expect(screen.queryByText(/增强搜索暂不可用/)).not.toBeInTheDocument();
+    expect(screen.getByRole("option")).toHaveTextContent("梅林");
+    await user.keyboard("{Backspace}{Enter}");
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(FIXTURE[1]);
+  });
+
+  it.each(["梅琳", "まーりん"])("leaves conversion keys to the IME for %s", async text => {
+    const user = userEvent.setup();
+    const { onSelect, onOpenChange } = setup({ search: () => ["150", "215"] });
+    const input = screen.getByRole("textbox");
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: text } });
+    await screen.findByText("2 位");
+    expect(fireEvent.keyDown(input, { key: "ArrowDown" })).toBe(true);
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.compositionEnd(input);
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    fireEvent.keyDown(input, { key: "ArrowDown", isComposing: true });
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("梅林");
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await user.click(input);
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(FIXTURE[2]);
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
   it("renders the dialog title and search field", () => {
     setup();
     expect(screen.getByText("选择从者")).toBeInTheDocument();
@@ -343,6 +510,7 @@ describe("ServantSelectDialog", () => {
   it("filters by overwrite servant aliases while displaying the formal name", async () => {
     const user = userEvent.setup();
     setup({
+      search: () => Promise.reject(new Error("目录暂不可用")),
       servants: [
         {
           id: 244,
@@ -366,6 +534,7 @@ describe("ServantSelectDialog", () => {
     });
 
     await user.type(screen.getByPlaceholderText("搜索从者名称、别名或宝具"), "石像神");
+    expect(screen.getByText(/增强搜索暂不可用/)).toBeVisible();
     expect(screen.getByText("吉娜可·加里吉利")).toBeInTheDocument();
     expect(screen.queryByText("伟大的石像神")).not.toBeInTheDocument();
 

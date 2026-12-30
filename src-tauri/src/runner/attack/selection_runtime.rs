@@ -35,7 +35,7 @@ impl Runner {
     /// Sample the Battle HUD before Attack and vote on each slot independently.
     fn read_noble_phantasm_gauges(&mut self) -> AutomationResult<Option<Vec<NoblePhantasmMatch>>> {
         loop {
-            let started = Instant::now();
+            let started = self.now();
             let mut samples = Vec::new();
 
             loop {
@@ -58,7 +58,10 @@ impl Runner {
                 if self.is_cancelled() {
                     return Ok(None);
                 }
-                if np_gauge_sample_window_complete(started.elapsed(), samples.len()) {
+                if np_gauge_sample_window_complete(
+                    self.now().duration_since(started),
+                    samples.len(),
+                ) {
                     break;
                 }
                 battle_step!(
@@ -125,35 +128,56 @@ impl Runner {
         .play(self, attack_priority_override)
     }
 
-    fn command_code_log(&self, id: u32, outcome: CommandCodeOutcome, suit: Option<String>) -> CommandCodeLog {
+    fn command_code_log(
+        &self,
+        id: u32,
+        outcome: CommandCodeOutcome,
+        suit: Option<String>,
+    ) -> CommandCodeLog {
         use crate::commands::catalog::{
             command_code_icon_path, load_command_codes, CommandCodeCatalog,
         };
 
         let root = crate::paths::app_assets_dir(&self.app_handle).ok();
         let name = root.as_ref().and_then(|assets| {
-            let catalog = self.command_code_catalog.get_or_init(|| load_command_codes(assets, self.server));
+            let catalog = self
+                .command_code_catalog
+                .get_or_init(|| load_command_codes(assets, self.server));
             match catalog {
-                CommandCodeCatalog::Ready { entries } => entries.iter()
+                CommandCodeCatalog::Ready { entries } => entries
+                    .iter()
                     .find(|entry| entry.id == id)
                     .map(|entry| entry.name.clone()),
                 _ => None,
             }
         });
         let icon_path = root.map(|assets| command_code_icon_path(&assets, self.server, id));
-        CommandCodeLog { id, name, outcome, icon_path, suit }
+        CommandCodeLog {
+            id,
+            name,
+            outcome,
+            icon_path,
+            suit,
+        }
     }
 
     pub(crate) fn emit_skipped_code(&self, skip: SkippedCode) {
         let message = format!("{}：纹章 #{} 未命中，严格模式跳过", skip.source, skip.id);
-        self.emit_attack(&message, AttackLogMeta {
-            command_code: Some(self.command_code_log(skip.id, CommandCodeOutcome::StrictSkip, skip.suit)),
-            front_servant_ids: [None; 3],
-            candidate_servant_ids: None,
-            command_cards: None,
-            ready_np_slots: None,
-            selected_pick: None,
-        });
+        self.emit_attack(
+            &message,
+            AttackLogMeta {
+                command_code: Some(self.command_code_log(
+                    skip.id,
+                    CommandCodeOutcome::StrictSkip,
+                    skip.suit,
+                )),
+                front_servant_ids: [None; 3],
+                candidate_servant_ids: None,
+                command_cards: None,
+                ready_np_slots: None,
+                selected_pick: None,
+            },
+        );
     }
 
     pub(crate) fn tap_picks(
@@ -188,6 +212,7 @@ impl Runner {
         let mut selected_count = 0usize;
         let mut submitted_picks = Vec::with_capacity(3);
         while selected_count < 3 {
+            self.check_stop()?;
             let Some(pick) = pending.pop_front() else {
                 self.fail_action(screen, "补足选卡", "没有其他可用指令卡".into());
                 return Ok(());
@@ -195,8 +220,11 @@ impl Runner {
             let is_np = matches!(&pick, Pick::Np { .. });
             let submitted_pick = pick.clone();
             let command_code = match &pick {
-                Pick::Card { code_match: Some((id, outcome)), suit, .. } =>
-                    Some(self.command_code_log(*id, *outcome, suit.clone())),
+                Pick::Card {
+                    code_match: Some((id, outcome)),
+                    suit,
+                    ..
+                } => Some(self.command_code_log(*id, *outcome, suit.clone())),
                 _ => None,
             };
             let (mut msg, point, selected_pick) = match pick {
@@ -205,7 +233,8 @@ impl Runner {
                     point,
                     servant_id,
                     suit,
-                    from_priority, ..
+                    from_priority,
+                    ..
                 } => {
                     let label = match from_priority.as_deref() {
                         Some(p) => format!("选择 {p} → C{}", slot + 1),
@@ -254,7 +283,11 @@ impl Runner {
                 ),
             };
             if let Some(code) = &command_code {
-                let reason = if code.outcome == CommandCodeOutcome::Matched { "命中纹章" } else { "纹章未命中，按颜色补选" };
+                let reason = if code.outcome == CommandCodeOutcome::Matched {
+                    "命中纹章"
+                } else {
+                    "纹章未命中，按颜色补选"
+                };
                 msg.push_str(&format!("（{reason} #{}）", code.id));
             }
             if screen == "Attack" {
@@ -278,6 +311,7 @@ impl Runner {
             battle_step!(self, "battle.poll_wait", thread::sleep(ACTION_DELAY));
 
             if is_np {
+                self.check_stop()?;
                 let cannot_use_np = match self
                     .sidecar()
                     .find_element_by_name(None, ATTACK_SCREEN, CANNOT_USE_NP_CLOSE_BUTTON_ELEMENT)
@@ -310,8 +344,8 @@ impl Runner {
 
         #[cfg(dev)]
         drop(submission);
-        let transition = self
-            .transition_battle_flow(BattleFlowEvent::AttackCardsSubmitted { at: Instant::now() });
+        let transition =
+            self.transition_battle_flow(BattleFlowEvent::AttackCardsSubmitted { at: self.now() });
         if transition.accepted {
             self.ensure_observed_party().submit_picks(&submitted_picks);
             #[cfg(dev)]
@@ -420,8 +454,8 @@ impl Runner {
         battle_step!(
             self,
             "battle.poll_wait",
-            thread::sleep(ATTACK_RETRY_SCREEN_SETTLE)
-        );
+            self.run.control.wait_for_stop(ATTACK_RETRY_SCREEN_SETTLE)
+        )?;
 
         let Some(nps) = plan.retry_nps(|| self.read_attack_nps(true))? else {
             return Ok(());
@@ -454,12 +488,10 @@ impl Runner {
     }
 
     fn wait_for_retry_attack_screen_stable(&mut self, timeout: Duration) -> AutomationResult<bool> {
-        let started_at = Instant::now();
+        let started_at = self.now();
         let mut consecutive_attack_polls = 0u32;
         loop {
-            if self.is_cancelled() {
-                return Ok(false);
-            }
+            self.check_stop()?;
             match self.sidecar().detect(None).recoverable()? {
                 Ok(Screen::Attack) => {
                     consecutive_attack_polls += 1;
@@ -469,18 +501,26 @@ impl Runner {
                 }
                 Ok(_) | Err(_) => consecutive_attack_polls = 0,
             }
-            if started_at.elapsed() >= timeout {
+            self.check_stop()?;
+            if self.now().duration_since(started_at) >= timeout {
                 return Ok(false);
             }
-            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
+            battle_step!(
+                self,
+                "battle.poll_wait",
+                self.run.control.wait_for_stop(SKILL_POLL_INTERVAL)
+            )?;
         }
     }
 
     fn confirm_retried_attack_submission(&mut self) -> AutomationResult<()> {
-        let mut confirmation = RetryConfirmation::new(Instant::now());
-        while !self.is_cancelled() {
+        let mut confirmation = RetryConfirmation::new(self.now());
+        loop {
+            self.check_stop()?;
             let screen = self.sidecar().detect(None).recoverable()?.ok();
-            match confirmation.observe(&mut self.battle, screen, Instant::now()) {
+            self.check_stop()?;
+            let observed_at = self.now();
+            match confirmation.observe(&mut self.battle, screen, observed_at) {
                 RetryStatus::Confirmed => {
                     self.emit("Attack", "已确认重试选卡成功");
                     break;
@@ -491,7 +531,11 @@ impl Runner {
                 }
                 RetryStatus::Waiting => {}
             }
-            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
+            battle_step!(
+                self,
+                "battle.poll_wait",
+                self.run.control.wait_for_stop(SKILL_POLL_INTERVAL)
+            )?;
         }
         Ok(())
     }

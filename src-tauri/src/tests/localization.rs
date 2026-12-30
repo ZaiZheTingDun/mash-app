@@ -172,49 +172,153 @@ fn servant_variant_name_candidates_include_all_names_within_one_variant() {
     assert!(!jp.shares_name_with_sibling);
 }
 
+fn support_base(id: u32, server: Server) -> ServantMetadata {
+    let catalog = servants_data_for_server(server).unwrap();
+    let variants = catalog.iter().filter(|s| s.id == id);
+    let first = variants.clone().next().unwrap();
+    // The base details use the original name even if a costume supplies
+    // the catalog's representative portrait and display name.
+    let name = match server {
+        Server::Cn => &first.recognition_names_cn,
+        Server::Jp => &first.recognition_names_jp,
+        Server::Tw => &first.recognition_names_tw,
+    }[0]
+    .clone();
+    let np_names = variants
+        .flat_map(|s| match server {
+            Server::Cn => &s.recognition_np_names_cn,
+            Server::Jp => &s.recognition_np_names_jp,
+            Server::Tw => &s.recognition_np_names_tw,
+        })
+        .cloned()
+        .collect();
+    ServantMetadata {
+        id,
+        names: localized_servant_names_by_id(id, server, &name),
+        name,
+        excluded_names: Vec::new(),
+        support_faces: SupportFaces::default(),
+        np_names,
+        require_np_match: false,
+        class_name: first.class.replace(' ', "").to_ascii_lowercase(),
+    }
+}
+
+fn support_assets(faces: &[(u32, u32)]) -> tempfile::TempDir {
+    let assets = tempfile::tempdir().unwrap();
+    for (id, stage) in faces {
+        let dir = assets.path().join(id.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("face_servant_{stage}.png")), []).unwrap();
+    }
+    assets
+}
+
 #[test]
 fn ambiguous_servant_names_include_overlapping_names_from_other_ids() {
-    let mut nemo = ServantMetadata {
-        id: 296,
-        name: "尼莫".into(),
-        names: vec!["尼莫".into()],
-        excluded_names: Vec::new(),
-        np_names: vec!["吾将远征，鹦鹉螺的大冲角".into()],
-        require_np_match: false,
-        class_name: "rider".into(),
-    };
+    // Includes both directions of 尼莫 / 尼莫／诺亚 and the punctuation
+    // removed by the sidecar in 贞德〔Alter〕 / 贞德·Alter·Santa·Lily.
+    for (id, key) in [(296, Some("296:1")), (452, None), (141, None)] {
+        let base = support_base(id, Server::Cn);
+        let meta = support_servant_metadata(base, Server::Cn, key, None).unwrap();
+        assert!(meta.require_np_match, "servant #{id}");
+        assert!(meta.excluded_names.is_empty());
+    }
+}
 
-    assert!(servant_name_overlaps_other_id(&nemo, Server::Cn));
-    let nemo_candidates = servant_variant_name_candidates(296, "296:1", Server::Cn).unwrap();
-    assert!(nemo_candidates.shares_name_with_sibling);
-    apply_servant_variant_candidates(&mut nemo, nemo_candidates, Server::Cn);
-    assert!(nemo.require_np_match);
+#[test]
+fn support_portraits_include_all_allowed_stages_even_without_np_or_competitors() {
+    let assets = support_assets(&[(16, 1), (16, 4), (16, 99)]);
+    for key in [None, Some("16:1")] {
+        let mut base = support_base(16, Server::Cn);
+        base.np_names.clear();
+        let meta = support_servant_metadata(base, Server::Cn, key, Some(assets.path())).unwrap();
+        if key.is_none() {
+            assert!(meta.np_names.is_empty());
+        }
+        assert!(!meta.require_np_match);
+        assert!(meta.support_faces.competitor_sizes.is_empty());
+        assert!(meta.support_faces.variant.is_none());
+        assert_eq!(
+            meta.support_faces.expected,
+            [
+                assets.path().join("16/face_servant_4.png"),
+                assets.path().join("16/face_servant_1.png"),
+            ]
+        );
+    }
+}
 
-    let nemo_noah = ServantMetadata {
-        id: 452,
-        name: "尼莫／诺亚".into(),
-        names: vec!["尼莫／诺亚".into()],
-        excluded_names: Vec::new(),
-        np_names: vec!["诺亚方舟".into()],
-        require_np_match: false,
-        class_name: "rider".into(),
-    };
+#[test]
+fn bb_shared_np_keeps_exact_names_and_separates_competing_faces() {
+    let assets = support_assets(&[(166, 1), (220, 1), (220, 2300240), (421, 3)]);
+    for (server, short, dubai) in [
+        (Server::Cn, "BB", ["ＢＢ迪拜", "ＢＢ宇宙", "黄金ＢＢ"]),
+        (Server::Tw, "BB", ["ＢＢ杜拜", "ＢＢ宇宙", "黃金ＢＢ"]),
+        (
+            Server::Jp,
+            "ＢＢ",
+            ["ＢＢドバイ", "ＢＢコスモ", "ゴールデンＢＢ"],
+        ),
+    ] {
+        for (id, sizes) in [(166, [2, 1]), (220, [1, 1]), (421, [1, 2])] {
+            let key = format!("{id}:1");
+            for variant in [None, Some(key.as_str())] {
+                let base = support_base(id, server);
+                let meta =
+                    support_servant_metadata(base, server, variant, Some(assets.path())).unwrap();
+                assert!(meta.require_np_match);
+                if id == 421 {
+                    assert_eq!(meta.excluded_names, [short]);
+                    assert!(dubai
+                        .iter()
+                        .all(|n| meta.names.iter().any(|name| name == n)));
+                } else {
+                    assert_eq!(meta.excluded_names, dubai);
+                }
+                let faces = meta.support_faces;
+                assert_eq!(faces.competitor_sizes, sizes);
+                assert!(faces.variant.is_none());
+                let expected = assets.path().join(id.to_string());
+                assert!(faces.expected.iter().all(|p| p.starts_with(&expected)));
+                assert!(faces.excluded.iter().all(|p| !p.starts_with(&expected)));
+                assert_eq!(faces.expected.len() + faces.excluded.len(), 4);
+                if id == 220 {
+                    assert!(faces
+                        .expected
+                        .contains(&expected.join("face_servant_2300240.png")));
+                }
+            }
+        }
+    }
+}
 
-    assert!(servant_name_overlaps_other_id(&nemo_noah, Server::Cn));
+#[test]
+fn cross_class_namesakes_compete_as_one_group_even_when_their_assets_are_missing() {
+    let assets = support_assets(&[(189, 2), (189, 603130), (262, 1)]);
+    for server in Server::ALL {
+        let base = support_base(262, server);
+        let meta =
+            support_servant_metadata(base.clone(), server, Some("262:1"), Some(assets.path()))
+                .unwrap();
+        assert!(meta.require_np_match);
+        assert!(meta.excluded_names.is_empty());
+        assert_eq!(meta.support_faces.competitor_sizes, [2]);
+        assert_eq!(
+            meta.support_faces.excluded,
+            [
+                assets.path().join("189/face_servant_603130.png"),
+                assets.path().join("189/face_servant_2.png"),
+            ]
+        );
 
-    let santa_lily = ServantMetadata {
-        id: 141,
-        name: "贞德·Alter·Santa·Lily".into(),
-        names: vec!["贞德·Alter·Santa·Lily".into()],
-        excluded_names: Vec::new(),
-        np_names: vec!["优雅地歌唱吧，为此世界带来圣诞快乐".into()],
-        require_np_match: false,
-        class_name: "lancer".into(),
-    };
-
-    // The sidecar removes brackets and middle dots before fuzzy matching,
-    // turning “贞德〔Alter〕” into a prefix of Santa Lily's display name.
-    assert!(servant_name_overlaps_other_id(&santa_lily, Server::Cn));
+        let incomplete = support_assets(&[(262, 1)]);
+        let missing =
+            support_servant_metadata(base, server, None, Some(incomplete.path())).unwrap();
+        assert_eq!(missing.support_faces.expected.len(), 1);
+        assert!(missing.support_faces.excluded.is_empty());
+        assert_eq!(missing.support_faces.competitor_sizes, [0]);
+    }
 }
 
 #[test]
@@ -231,34 +335,101 @@ fn servant_variant_candidates_scope_np_names_for_same_name_siblings() {
 }
 
 #[test]
+fn selected_mash_form_uses_only_distinguishing_np_labels_and_its_own_stages() {
+    let assets = support_assets(&[(1, 1), (1, 800140), (1, 800190), (1, 800200)]);
+    for (server, expected, other) in [
+        (Server::Cn, "构筑希望的人理之盾", "已然遥远的理想之城"),
+        (Server::Jp, "希望築く人理の盾", "いまは遙か理想の城"),
+        (Server::Tw, "構築希望的人理之盾", "已然遙遠的理想之城"),
+    ] {
+        let base = support_base(1, server);
+        let meta =
+            support_servant_metadata(base, server, Some("1:3"), Some(assets.path())).unwrap();
+        let faces = meta.support_faces;
+        assert_eq!(
+            faces.expected,
+            [
+                assets.path().join("1/face_servant_800200.png"),
+                assets.path().join("1/face_servant_800190.png"),
+            ]
+        );
+        assert!(faces.competitor_sizes.is_empty());
+        let variant = faces.variant.unwrap();
+        assert!(variant.names.is_empty() && variant.excluded_names.is_empty());
+        assert_eq!(variant.np_names, [expected]);
+        assert!(variant.excluded_np_names.iter().any(|name| name == other));
+        assert!(!variant
+            .excluded_np_names
+            .iter()
+            .any(|name| name == "？？？"));
+    }
+}
+
+#[test]
+fn legacy_support_targets_keep_every_form_and_invalid_nonempty_keys_still_fail() {
+    let assets = support_assets(&[(394, 1), (394, 4)]);
+    let base = support_base(394, Server::Cn);
+    for key in [None, Some(""), Some("  ")] {
+        let meta =
+            support_servant_metadata(base.clone(), Server::Cn, key, Some(assets.path())).unwrap();
+        assert_eq!(meta.np_names, ["月所未知，久远之光", "王之书库"]);
+        assert!(meta.support_faces.variant.is_none());
+        assert_eq!(meta.support_faces.expected.len(), 2);
+    }
+    let err = support_servant_metadata(base, Server::Cn, Some("1:1"), None).unwrap_err();
+    assert!(err.contains("从者 #394 不包含立绘集合 1:1"));
+}
+
+#[test]
 fn applying_variant_candidates_scopes_or_inherits_np_names() {
     let mut meta = ServantMetadata {
         id: 394,
         name: "托勒密".into(),
         names: vec!["托勒密".into()],
         excluded_names: Vec::new(),
+        support_faces: SupportFaces::default(),
         np_names: vec!["月所未知，久远之光".into(), "王之书库".into()],
         require_np_match: false,
         class_name: "archer".into(),
     };
     let old = servant_variant_name_candidates(394, "394:2", Server::Cn).unwrap();
-    apply_servant_variant_candidates(&mut meta, old, Server::Cn);
+    apply_servant_variant_candidates(&mut meta, old);
     assert_eq!(meta.np_names, ["王之书库"]);
     assert!(meta.require_np_match);
+    let variant = meta.support_faces.variant.unwrap();
+    assert!(variant.names.is_empty() && variant.excluded_names.is_empty());
+    assert_eq!(variant.np_names, ["王之书库"]);
+    assert_eq!(variant.excluded_np_names, ["月所未知，久远之光"]);
 
     let mut olga_meta = ServantMetadata {
         id: 444,
         name: "Ｕ－奥尔加玛丽".into(),
         names: vec!["Ｕ－奥尔加玛丽".into()],
         excluded_names: Vec::new(),
+        support_faces: SupportFaces::default(),
         np_names: vec!["既已过去的人理之终".into()],
         require_np_match: false,
         class_name: "unbeastolgamarie".into(),
     };
     let olga_alias = servant_variant_name_candidates(444, "444:2", Server::Cn).unwrap();
-    apply_servant_variant_candidates(&mut olga_meta, olga_alias, Server::Cn);
+    apply_servant_variant_candidates(&mut olga_meta, olga_alias);
     assert_eq!(olga_meta.np_names, ["既已过去的人理之终"]);
     assert!(!olga_meta.require_np_match);
+    let variant = olga_meta.support_faces.variant.unwrap();
+    assert_eq!(variant.names, ["奥尔加玛丽·阿尼姆斯菲亚"]);
+    assert_eq!(variant.excluded_names, ["Ｕ－奥尔加玛丽"]);
+    assert!(variant.np_names.is_empty() && variant.excluded_np_names.is_empty());
+    let first = support_servant_metadata(
+        support_base(444, Server::Cn),
+        Server::Cn,
+        Some("444:1"),
+        None,
+    )
+    .unwrap();
+    let variant = first.support_faces.variant.unwrap();
+    assert_eq!(variant.names, ["Ｕ－奥尔加玛丽"]);
+    assert_eq!(variant.excluded_names, ["奥尔加玛丽·阿尼姆斯菲亚"]);
+    assert!(variant.np_names.is_empty() && variant.excluded_np_names.is_empty());
 }
 
 #[test]

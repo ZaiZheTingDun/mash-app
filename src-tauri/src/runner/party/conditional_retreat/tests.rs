@@ -44,27 +44,24 @@ fn only_the_explicit_self_destruct_choice_arms_retreat() {
         serde_json::json!({ "type": "SelectAddInfo", "index": 1 }),
         serde_json::json!({ "type": "selectTreasureDeviceInfo", "index": 1, "optionCount": 2 }),
     ] {
-        let mut members = party();
-        let mut state = ConditionalRetreatState::default();
-        state.observe_skill(&members, &skill(selection));
-        state.apply_np(&mut members, 0, &mut HashMap::new());
-        assert_eq!(members, party());
+        let mut state = ObservedPartyState::new(party());
+        state.apply_action(&skill(selection));
+        state.finish_planned_attack(&[card("servant_1_np")]);
+        assert_eq!(state.members, party());
     }
 }
 
 #[test]
 fn own_np_consumes_once_without_killing_the_support_replacement() {
     let original = party();
-    let mut members = original.clone();
-    let mut state = ConditionalRetreatState::default();
-    let mut counts = HashMap::new();
-    state.observe_skill(&members, &skill(chosen(1)));
-    state.observe_skill(&members, &skill(chosen(0)));
-    state.apply_np(&mut members, 1, &mut counts);
-    assert_eq!(members, original);
-    state.apply_np(&mut members, 0, &mut counts);
+    let mut state = ObservedPartyState::new(original.clone());
+    state.apply_action(&skill(chosen(1)));
+    state.apply_action(&skill(chosen(0)));
+    state.finish_planned_attack(&[card("servant_2_np")]);
+    assert_eq!(state.members, original);
+    state.finish_planned_attack(&[card("servant_1_np")]);
     assert_eq!(
-        members,
+        state.members,
         [
             original[3].clone(),
             original[1].clone(),
@@ -74,9 +71,9 @@ fn own_np_consumes_once_without_killing_the_support_replacement() {
             None
         ]
     );
-    let after = members.clone();
-    state.apply_np(&mut members, 0, &mut counts);
-    assert_eq!(members, after);
+    let after = state.members.clone();
+    state.finish_planned_attack(&[card("servant_1_np")]);
+    assert_eq!(state.members, after);
 }
 
 #[test]
@@ -122,16 +119,15 @@ fn armed_effect_survives_wave_changes() {
 
 #[test]
 fn reserve_turns_do_not_age_the_effect_and_swaps_preserve_its_owner() {
-    let mut members = party();
-    let mut state = ConditionalRetreatState::default();
-    state.observe_skill(&members, &skill(chosen(1)));
-    members.swap(0, 4);
+    let mut state = ObservedPartyState::new(party());
+    state.apply_action(&skill(chosen(1)));
+    state.members.swap(0, 4);
     for _ in 0..4 {
-        state.end_turn(&members);
+        state.finish_planned_attack(&[]);
     }
-    members.swap(0, 4);
-    state.apply_np(&mut members, 0, &mut HashMap::new());
-    assert_eq!(members[0], party()[3]);
+    state.members.swap(0, 4);
+    state.finish_planned_attack(&[card("servant_1_np")]);
+    assert_eq!(state.members[0], party()[3]);
 }
 
 #[test]

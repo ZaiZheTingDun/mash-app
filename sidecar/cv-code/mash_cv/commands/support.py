@@ -46,10 +46,10 @@ def find_supports(session: CvSession, cmd: dict) -> dict:
         bool(cmd.get("includeSupportDetails", False)),
         [str(n) for n in cmd.get("expectedNames") or [] if n],
         [str(n) for n in cmd.get("excludedNames") or [] if n],
-        bool(cmd.get("requireNpMatch", False)),
-        bool(cmd.get("supportFullListOcrFallback", False)),
-        False,
-        bool(cmd.get("matchAnyServant", False)),
+        require_np_match=bool(cmd.get("requireNpMatch", False)),
+        support_full_list_ocr_fallback=bool(cmd.get("supportFullListOcrFallback", False)),
+        match_any_servant=bool(cmd.get("matchAnyServant", False)),
+        support_faces=cmd.get("supportFaces"),
     )
 
 

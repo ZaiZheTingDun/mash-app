@@ -459,6 +459,42 @@ fn debug_and_live_support_ce_use_the_same_geometry_icons_and_effective_threshold
 }
 
 #[test]
+fn portrait_matches_still_need_their_own_mlb_icon_in_debug_and_live_search() {
+    use crate::commands::debug::debug_support_ce_info;
+
+    let (debug, live) = support_ce_policies();
+    let slot = SupportCeSlot::Grand(0);
+    let template = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../sidecar/cv-code/tests/test_data/support/ce_1966_card.png");
+    let rows = [portrait_support_row(0.33), portrait_support_row(0.61)];
+    let verify = |check: &SupportCeCheck, _: &Path| {
+        assert!(check.options.mlb_required);
+        // Both artworks match. Only the lower row has a limit-break star.
+        let passed = check.region.y > 0.5;
+        Ok(SupportCeVerificationResult {
+            score: 0.98,
+            passed,
+            icon_checks: vec![icon_check(
+                "mlb",
+                if passed { 0.98 } else { 0.4 },
+                0.76,
+                passed,
+            )],
+            ..ce_result()
+        })
+    };
+    let eligible = rows.iter().position(|row| {
+        let info = debug_support_ce_info(&debug, row, slot, &template, verify).unwrap();
+        let mismatch =
+            support_ce_slot_mismatch(&live, row, slot, std::slice::from_ref(&template), verify)
+                .unwrap();
+        assert_eq!(info.passed, mismatch.is_none());
+        info.passed
+    });
+    assert_eq!(eligible, Some(1));
+}
+
+#[test]
 fn support_ce_modes_are_scoped_to_the_middle_grand_slot_and_current_account() {
     use crate::commands::settings::RecognitionSettings;
     let mut row = support_row(None, vec![], vec![]);
@@ -473,6 +509,21 @@ fn support_ce_modes_are_scoped_to_the_middle_grand_slot_and_current_account() {
         None,
         Some("any".into()),
     );
+    let default_debug =
+        SupportCePolicy::for_debug(&RecognitionSettings::default(), None, None, None);
+    let config: RunConfig = serde_json::from_value(minimal_run_config_json()).unwrap();
+    let default_live = SupportCePolicy::for_run(&config);
+    for policy in [&other, &default_debug, &default_live] {
+        for (slot, mode) in [
+            (SupportCeSlot::Ordinary, None),
+            (SupportCeSlot::Grand(0), None),
+            (SupportCeSlot::Grand(1), Some("any")),
+            (SupportCeSlot::Grand(2), None),
+        ] {
+            let check = policy.check(&row, slot).unwrap();
+            assert_eq!(check.options.grand_bond_ce_mode.as_deref(), mode);
+        }
+    }
     for index in 0..3 {
         let slot = SupportCeSlot::Grand(index);
         for policy in [&debug, &live] {
@@ -486,7 +537,6 @@ fn support_ce_modes_are_scoped_to_the_middle_grand_slot_and_current_account() {
         }
         let other_check = other.check(&row, slot).unwrap();
         assert!(other_check.options.mlb_required);
-        assert!(other_check.options.grand_bond_ce_mode.is_none());
         assert_eq!(other_check.threshold, 0.82);
     }
 }

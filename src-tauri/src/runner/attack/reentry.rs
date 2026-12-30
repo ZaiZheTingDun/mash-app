@@ -67,7 +67,7 @@ impl Runner {
     ) -> Option<AttackReentryAction> {
         self.battle.attack_reentry_action(
             screen,
-            Instant::now(),
+            self.now(),
             self.config.noble_phantasm_detection_mode,
             || self.current_attack_requires_np_recognition(),
         )
@@ -95,9 +95,8 @@ impl Runner {
                 if !self.tap_at("Attack", ATTACK_SCREEN_RETURN) {
                     return Ok(());
                 }
-                let transition = self.transition_battle_flow(BattleFlowEvent::AttackReturnTapped {
-                    at: Instant::now(),
-                });
+                let transition = self
+                    .transition_battle_flow(BattleFlowEvent::AttackReturnTapped { at: self.now() });
                 let BattleFlowState::ReturningToBattle { purpose, .. } = transition.next else {
                     return Ok(());
                 };
@@ -145,7 +144,7 @@ mod tests {
             let config: RunConfig = serde_json::from_value(input).unwrap();
             let mode = config.noble_phantasm_detection_mode;
             let mut battle = BattleState::new();
-            let at = Instant::now();
+            let at = Instant::ZERO;
             let route = |battle: &BattleState, screen| {
                 battle.attack_reentry_action(screen, at, mode, || {
                     AttackDecision::resolve(&config, battle, &scenes, None).requires_np()
@@ -204,7 +203,7 @@ mod tests {
     #[test]
     fn takeover_keeps_the_open_hand_when_it_does_not_need_a_gauge_sample() {
         let mut battle = BattleState::new();
-        let now = Instant::now();
+        let now = Instant::ZERO;
         let gauge = NoblePhantasmDetectionMode::GaugeBeforeAttack;
         let card = NoblePhantasmDetectionMode::Card;
         assert_eq!(
@@ -231,7 +230,7 @@ mod tests {
     #[test]
     fn missed_navigation_taps_keep_the_same_hand_and_do_not_restart_skills() {
         let mut battle = BattleState::new();
-        let mut at = Instant::now();
+        let mut at = Instant::ZERO;
         let route = |battle: &BattleState, screen, now| {
             battle.attack_reentry_action(screen, now, Default::default(), || true)
         };
@@ -254,7 +253,7 @@ mod tests {
     #[test]
     fn failed_return_recheck_needs_a_new_streak_before_another_recovery() {
         let mut battle = BattleState::new();
-        let mut at = Instant::now();
+        let mut at = Instant::ZERO;
         battle.transition(BattleFlowEvent::AttackScreenDetected);
         battle.transition(BattleFlowEvent::AttackCardsSubmitted { at });
         battle.observe_attack_submission(Some(Screen::Attack), at);
@@ -275,7 +274,7 @@ mod tests {
     fn slow_retry_preserves_command_only_picks_after_the_stability_timeout() {
         let mut battle = BattleState::new();
         let mode = NoblePhantasmDetectionMode::GaugeBeforeAttack;
-        let mut at = Instant::now();
+        let mut at = Instant::ZERO;
         let route = |battle: &BattleState, screen, now| {
             battle
                 .attack_reentry_action(screen, now, mode, || panic!("must keep the submitted plan"))

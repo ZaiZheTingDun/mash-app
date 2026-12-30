@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emitTo, listen as tauriListen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { emit, emitToWindow, listen, listenWindowResize, openExternalUrl } from "../tauri";
+import { emit, emitToWindow, invoke, listen, listenWindowResize, openExternalUrl } from "../tauri";
+import type { BattleRunQuery, BattleRunSnapshot } from "../types/battleRunStatus";
 
 const onResized = vi.hoisted(() => vi.fn());
 
@@ -59,6 +60,58 @@ describe("openExternalUrl", () => {
 });
 
 describe("account window events", () => {
+  it("keeps device connection events available to the browser preview", async () => {
+    vi.stubEnv("DEV", true);
+    vi.stubEnv("MODE", "development");
+    delete window.__TAURI_INTERNALS__;
+    const changed = vi.fn();
+    const unlisten = await listen("device-connection-changed", changed);
+    try {
+      const payload = await invoke("set_device_backend", { backend: "mumu" });
+      expect(changed).toHaveBeenCalledWith(expect.objectContaining({ payload }));
+    } finally {
+      unlisten();
+    }
+  });
+
+  it("uses the same battle identity for browser preview events, command responses and rereads", async () => {
+    vi.stubEnv("DEV", true);
+    vi.stubEnv("MODE", "development");
+    delete window.__TAURI_INTERNALS__;
+    const read = () => invoke<BattleRunQuery>("get_automation_status");
+    const events: BattleRunSnapshot[] = [];
+    const unlisten = await Promise.all(["battle-run-started", "battle-run-progress", "automation-status"]
+      .map(name => listen<BattleRunSnapshot>(name, ({ payload }) => events.push(payload))));
+    try {
+      expect(await read()).toEqual({ runId: null, status: "idle", battleRevision: 0 });
+      const first = await invoke<string>("start_automation", { overrides: { repeatMode: "count", repeatCount: 3 } });
+      expect(events[0]).toMatchObject({ runId: first, source: "battle", status: "starting", maxRuns: 3 });
+      expect(events[0]).not.toHaveProperty("mode");
+      expect(events[1]).toEqual(await read());
+      await invoke("set_automation_run_paused", { kind: "battle", runId: first, paused: true });
+      expect(await read()).toMatchObject({ runId: first, status: "paused" });
+      await expect(invoke("start_interlude_automation", { workflow: { mode: "all" } })).rejects.toBe("战斗自动化正在运行中，请先停止");
+      await invoke("set_automation_run_paused", { kind: "battle", runId: first, paused: false });
+      await invoke("stop_automation");
+      const stopped = await read();
+      expect(stopped).toMatchObject({ runId: first, status: "idle", endedAtMs: expect.any(Number) });
+      expect(events.map(e => e.status)).toEqual(["starting", "running", "paused", "running", "idle"]);
+      expect(events.every((e, i) => e.runId === first && e.battleRevision > (events[i - 1]?.battleRevision ?? 0))).toBe(true);
+      const next = await invoke<string>("start_interlude_automation", { workflow: { mode: "all" } });
+      expect(next).not.toEqual(first);
+      expect(events[5].battleRevision).toBeGreaterThan(stopped.battleRevision);
+      expect(await read()).toMatchObject({ runId: next, source: "interlude", mode: "all", status: "running", maxRuns: null });
+      await invoke("stop_automation");
+    } finally {
+      unlisten.forEach(dispose => dispose());
+    }
+    const before = events.length;
+    await invoke("start_rank_up_quest_automation", { workflow: { mode: "single" } });
+    expect(await read()).toMatchObject({ source: "rankUpQuest", mode: "single" });
+    await invoke("stop_automation");
+    expect(events).toHaveLength(before);
+  });
+
   it("subscribes to native resize on the current webview window", async () => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
     const handler = vi.fn();

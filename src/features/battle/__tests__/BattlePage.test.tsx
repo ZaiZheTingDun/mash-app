@@ -11,7 +11,11 @@ import { BattlePage } from "../BattlePage";
 import type { Project, RunSettingsPatch } from "../../../types/project";
 import { usePendingRunSettings } from "../usePendingRunSettings";
 import type { GrandClassDefinition } from "../../../types/project";
-import { EMPTY_AP_RECOVERY_USAGE, type BattleRunStatus } from "../../../types/battleRunStatus";
+import { listen, type Event } from "@tauri-apps/api/event";
+import { useWindowTasks, WindowTasks } from "../../status/useWindowTasks";
+import { battleSnapshot } from "../../../test/battleRun";
+import type { AutomationControlPhase, AutomationControlSnapshot, SetAutomationRunPausedRequest } from "../../../types/automationControl";
+import type { BattleRunSnapshot } from "../../../types/battleRunStatus";
 
 const GRAND_CLASS_DEFINITIONS: GrandClassDefinition[] = [
   {
@@ -86,6 +90,48 @@ function mockProjectCommands() {
   vi.mocked(invoke).mockResolvedValue(null);
 }
 
+function latestStartRequest() {
+  return vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "start_automation").pop()?.[1];
+}
+
+function mockBattleControl() {
+  let runNumber = 0;
+  const run = () => ({ kind: "battle", runId: `battle-${runNumber}` } as const);
+  let snapshot: AutomationControlSnapshot = { revision: 0, active: null };
+  let accept!: (withControl: boolean) => void;
+  function update(phase: AutomationControlPhase) {
+    snapshot = {
+      revision: snapshot.revision + 1,
+      active: { ...run(), phase, device: "available", manualPause: phase === "pausing" || phase === "paused" },
+    };
+    return snapshot;
+  }
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "get_automation_control") return snapshot;
+    if (cmd === "start_automation") return new Promise<string>(resolve => {
+      accept = withControl => {
+        runNumber += 1;
+        if (withControl) update("starting");
+        resolve(run().runId);
+      };
+    });
+    if (cmd === "set_automation_run_paused") {
+      return update((args as SetAutomationRunPausedRequest).paused ? "pausing" : "running");
+    }
+    return null;
+  });
+  return {
+    get run() { return run(); },
+    accept: (withControl = true) => act(async () => accept(withControl)),
+    emit: (phase?: AutomationControlPhase) => act(() => {
+      const payload = phase ? update(phase) : snapshot;
+      for (const [event, handler] of vi.mocked(listen).mock.calls) {
+        if (event === "automation-control-changed") handler({ event, id: 1, payload });
+      }
+    }),
+  };
+}
+
 function holdSaves() {
   const saves: Array<(error?: string) => void> = [];
   vi.mocked(invoke).mockImplementation((cmd) => cmd === "patch_project"
@@ -99,7 +145,7 @@ function holdSaves() {
 function renderBattlePage(
   initialProject: Project,
   servants: Servant[] = [SABER, BERSERKER, CASTER],
-  battleRunStatus: BattleRunStatus | null = null,
+  initialRun: BattleRunSnapshot | null = null,
   appearance: "light" | "dark" = "light",
   otherTeams: Project[] = [],
 ) {
@@ -120,16 +166,41 @@ function renderBattlePage(
     onLogEntry: vi.fn(),
   };
 
-  let finishRun: (phase?: "stopped" | "finished" | "error") => void;
+  let run = initialRun;
+  let revision = initialRun?.battleRevision ?? 0;
+  let publish: (event: Event<BattleRunSnapshot>) => void;
+  vi.mocked(listen).mockImplementation(async (name, callback) => {
+    if (name === "automation-status") publish = callback as typeof publish;
+    return () => {};
+  });
+  const commands = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "get_automation_status") return run ?? { runId: null, status: "idle", battleRevision: 0 };
+    const result = await commands(command, args);
+    if (command !== "start_automation") return result;
+    const { overrides } = args as { overrides: RunSettingsPatch };
+    run = battleSnapshot({
+      runId: typeof result === "string" ? result : `test-${revision}`,
+      battleRevision: ++revision,
+      maxRuns: overrides.repeatMode === "count" ? overrides.repeatCount : null,
+    });
+    publish({ event: "automation-status", id: 1, payload: run });
+    return run.runId;
+  });
+  const finishRun = (phase: "paused" | "stopped" | "finished" | "error" = "stopped") => {
+    if (!run) throw new Error("Missing registered battle");
+    run = {
+      ...run, battleRevision: ++revision, status: phase === "stopped" ? "idle" : phase,
+      endedAtMs: phase === "paused" ? null : Date.now(),
+    };
+    publish({ event: "automation-status", id: 1, payload: run });
+  };
   let refreshProjects: (projects: Project[]) => void;
   function Harness() {
-    const [runStatus, setRunStatus] = useState(battleRunStatus);
+    const tasks = useWindowTasks(callbacks.onLogEntry, { onStart: callbacks.onAutomationStart });
     const [projects, setProjects] = useState<Project[]>([initialProject, ...otherTeams]);
     useEffect(() => {
       refreshProjects = setProjects;
-      finishRun = (phase = "stopped") => {
-        setRunStatus((status) => status && { ...status, phase, endedAtMs: Date.now() });
-      };
     }, []);
     const [activeProjectId, setActiveProjectId] = useState<string | null>(initialProject.id);
     const handleUpdateProject = async (projectId: string, patch: RunSettingsPatch) => {
@@ -142,53 +213,42 @@ function renderBattlePage(
       usePendingRunSettings(projects, handleUpdateProject, activeProjectId);
 
     return (
-      <BattlePage
-        projects={runProjects}
-        projectCatalog={{
-          schemaVersion: 1,
-          groups: [],
-          ungroupedProjectIds: projects.map((project) => project.id),
-        }}
-        grandClassDefinitions={GRAND_CLASS_DEFINITIONS}
-        servants={servants}
-        activeProjectId={activeProjectId}
-        onProjectSelect={setActiveProjectId}
-        onCreateProject={callbacks.onCreateProject}
-        onRenameProject={callbacks.onRenameProject}
-        onDuplicateProject={callbacks.onDuplicateProject}
-        onDeleteProject={callbacks.onDeleteProject}
-        onCreateProjectGroup={callbacks.onCreateProjectGroup}
-        onRenameProjectGroup={callbacks.onRenameProjectGroup}
-        onDeleteProjectGroup={callbacks.onDeleteProjectGroup}
-        onMoveProjectToGroup={callbacks.onMoveProjectToGroup}
-        onReorderProjectGroups={callbacks.onReorderProjectGroups}
-        onReorderProjectsInGroup={callbacks.onReorderProjectsInGroup}
-        onOpenProjectSettings={callbacks.onOpenProjectSettings}
-        onUpdateProject={updateRunSettings}
-        runSettingsSaveError={runSettingsSaveError}
-        onBack={callbacks.onBack}
-        onAutomationStart={(maxRuns) => {
-          callbacks.onAutomationStart(maxRuns);
-          setRunStatus({
-            phase: "starting",
-            startedAtMs: Date.now(),
-            endedAtMs: null,
-            lastCompletedAtMs: null,
-            completedRuns: 0,
-            maxRuns,
-            apRecoveryUsage: EMPTY_AP_RECOVERY_USAGE,
-          });
-        }}
-        onLogEntry={callbacks.onLogEntry}
-        battleRunStatus={runStatus}
-      />
+      <WindowTasks.Provider value={tasks}>
+        <BattlePage
+          projects={runProjects}
+          projectCatalog={{
+            schemaVersion: 1,
+            groups: [],
+            ungroupedProjectIds: projects.map((project) => project.id),
+          }}
+          grandClassDefinitions={GRAND_CLASS_DEFINITIONS}
+          servants={servants}
+          activeProjectId={activeProjectId}
+          onProjectSelect={setActiveProjectId}
+          onCreateProject={callbacks.onCreateProject}
+          onRenameProject={callbacks.onRenameProject}
+          onDuplicateProject={callbacks.onDuplicateProject}
+          onDeleteProject={callbacks.onDeleteProject}
+          onCreateProjectGroup={callbacks.onCreateProjectGroup}
+          onRenameProjectGroup={callbacks.onRenameProjectGroup}
+          onDeleteProjectGroup={callbacks.onDeleteProjectGroup}
+          onMoveProjectToGroup={callbacks.onMoveProjectToGroup}
+          onReorderProjectGroups={callbacks.onReorderProjectGroups}
+          onReorderProjectsInGroup={callbacks.onReorderProjectsInGroup}
+          onOpenProjectSettings={callbacks.onOpenProjectSettings}
+          onUpdateProject={updateRunSettings}
+          runSettingsSaveError={runSettingsSaveError}
+          onBack={callbacks.onBack}
+          onLogEntry={callbacks.onLogEntry}
+        />
+      </WindowTasks.Provider>
     );
   }
 
   renderWithTheme(appearance === "dark" ? <Theme appearance="dark"><Harness /></Theme> : <Harness />);
   return {
     ...callbacks,
-    finishRun: (phase?: "stopped" | "finished" | "error") => finishRun(phase),
+    finishRun,
     refreshProjects: (projects: Project[]) => refreshProjects(projects),
   };
 }
@@ -229,7 +289,7 @@ describe("BattlePage", () => {
     screen.getByRole("checkbox", { name: /黄金果实/ }).focus();
     await user.keyboard("{ArrowRight>2/}");
     await user.click(screen.getByRole("button", { name: "开始任务" }));
-    expect(invoke).toHaveBeenLastCalledWith("start_automation", {
+    expect(latestStartRequest()).toEqual({
       projectId: PROJECT.id,
       overrides: expect.objectContaining({
         apRecoveryOrder: ["rainbow", "bronze", "gold", "copper", "silver"],
@@ -287,7 +347,7 @@ describe("BattlePage", () => {
     expect(screen.getByRole("spinbutton", { name: "重复次数" })).toHaveValue(3);
     const start = async () => {
       await user.click(screen.getByRole("button", { name: "开始任务" }));
-      expect(invoke).toHaveBeenLastCalledWith("start_automation", {
+      expect(latestStartRequest()).toEqual({
         projectId: PROJECT.id,
         overrides: { repeatMode: "count", repeatCount: 3, apRecoveryOrder: PROJECT.apRecoveryOrder, apRecoveryItems: ["gold"], apRecoveryLimits: { gold: 1 } },
       });
@@ -310,7 +370,7 @@ describe("BattlePage", () => {
     await saveNext();
     await saveNext();
     await user.click(screen.getByRole("button", { name: "开始任务" }));
-    expect(invoke).toHaveBeenLastCalledWith("start_automation", {
+    expect(latestStartRequest()).toEqual({
       projectId: PROJECT.id,
       overrides: expect.objectContaining({ repeatCount: 3, apRecoveryItems: ["gold"] }),
     });
@@ -339,7 +399,10 @@ describe("BattlePage", () => {
         expect(screen.queryByText("最近使用")).toBeNull();
         await user.keyboard("{Escape}");
         await user.click(screen.getByRole("button", { name: "开始任务" }));
-        await act(async () => page.finishRun("finished"));
+        await act(async () => {
+          await invokeDevMock("stop_automation");
+          page.finishRun("finished");
+        });
         await open();
         const recent = await screen.findByRole("group", { name: "最近使用" });
         await user.click(within(recent).getByText(project.name));
@@ -567,7 +630,7 @@ describe("BattlePage", () => {
     });
   });
 
-  it("shows run progress in the count control and footer while running", () => {
+  it("shows run progress in the count control and footer while running", async () => {
     mockProjectCommands();
     renderBattlePage(
       {
@@ -577,19 +640,19 @@ describe("BattlePage", () => {
         repeatCount: 10,
       },
       [SABER, BERSERKER, CASTER],
-      {
-        phase: "running",
+      battleSnapshot({
+        status: "running",
         startedAtMs: 0,
         endedAtMs: null,
         lastCompletedAtMs: 1_000,
         completedRuns: 1,
         maxRuns: 10,
         apRecoveryUsage: { gold: 0, silver: 0, bronze: 0, copper: 0, rainbow: 0 },
-      },
+      }),
     );
 
+    expect(await screen.findByText("1/10")).toBeInTheDocument();
     expect(screen.queryByRole("spinbutton", { name: "重复次数" })).not.toBeInTheDocument();
-    expect(screen.getByText("1/10")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /圣晶石/ })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "开始任务" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "停止任务" })).toBeEnabled();
@@ -681,7 +744,7 @@ describe("BattlePage", () => {
     await user.click(screen.getByRole("button", { name: "开始任务" }));
     act(() => page.refreshProjects([{ ...project, repeatCount: 10, apRecoveryLimits: { rainbow: null } }]));
     await user.click(screen.getByRole("button", { name: "确认开始" }));
-    expect(page.onAutomationStart).toHaveBeenCalledWith(3);
+    expect(await screen.findByText("0/3")).toBeInTheDocument();
     expect(invoke).toHaveBeenCalledWith("start_automation", {
       projectId: project.id,
       overrides: {
@@ -849,6 +912,115 @@ describe("BattlePage", () => {
 
     await user.click(screen.getByRole("button", { name: "开始任务" }));
     expect(screen.getByRole("button", { name: "运行完当前轮次后停止" })).toBeEnabled();
+  });
+
+  it("waits for a confirmed run ID and allows stopping but not withdrawing a startup pause", async () => {
+    const control = mockBattleControl();
+    const user = userEvent.setup();
+    const { onLogEntry } = renderBattlePage(PROJECT);
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    expect(screen.queryByRole("button", { name: "停止任务" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "暂停任务" })).not.toBeInTheDocument();
+
+    await control.accept(false);
+    expect(screen.getByRole("button", { name: "停止任务" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "暂停任务" })).toBeNull();
+    control.emit("starting");
+    await user.click(await screen.findByRole("button", { name: "暂停任务" }));
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { ...control.run, paused: true });
+    control.emit();
+    expect(onLogEntry).toHaveBeenCalledExactlyOnceWith(
+      "已请求暂停，当前操作完成后生效", "info", undefined, undefined, { runId: control.run.runId },
+    );
+    const pausing = screen.getByText("正在暂停");
+    expect(pausing).toBeVisible();
+    expect(screen.queryByRole("button", { name: /暂停任务|撤回暂停|继续任务/ })).not.toBeInTheDocument();
+    await user.hover(pausing);
+    await user.click(screen.getByRole("button", { name: "停止任务" }));
+    expect(invoke).toHaveBeenCalledWith("stop_automation");
+    expect(invoke).not.toHaveBeenCalledWith("set_automation_run_paused", { ...control.run, paused: false });
+  });
+
+  it("does not target the previous run during preflight if its idle event has not arrived", async () => {
+    const control = mockBattleControl();
+    const user = userEvent.setup();
+    const { finishRun } = renderBattlePage(PROJECT);
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    await control.accept();
+    const previous = control.run;
+    await user.click(screen.getByRole("button", { name: "停止任务" }));
+    act(() => finishRun());
+
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    expect(screen.queryByRole("button", { name: "停止任务" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "暂停任务" })).not.toBeInTheDocument();
+    control.emit("running");
+    expect(screen.queryByRole("button", { name: "暂停任务" })).not.toBeInTheDocument();
+    await control.accept(false);
+    expect(screen.getByRole("button", { name: "停止任务" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "暂停任务" })).toBeNull();
+    control.emit("starting");
+    await user.click(await screen.findByRole("button", { name: "暂停任务" }));
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { ...control.run, paused: true });
+    expect(invoke).not.toHaveBeenCalledWith("set_automation_run_paused", expect.objectContaining(previous));
+  });
+
+  it("preserves the round stop through pause and resume and can stop directly while paused", async () => {
+    const control = mockBattleControl();
+    const user = userEvent.setup();
+    const { finishRun } = renderBattlePage(PROJECT);
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    await control.accept();
+    control.emit("running");
+    await user.click(screen.getByRole("button", { name: "运行完当前轮次后停止" }));
+    await user.click(screen.getByRole("button", { name: "暂停任务" }));
+    control.emit("paused");
+    expect(screen.getByRole("button", { name: "本轮结束后将停止" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "继续任务" }));
+
+    act(() => finishRun("paused"));
+    expect(screen.getByRole("button", { name: "本轮结束后将停止" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "暂停任务" }));
+    control.emit("paused");
+    expect(screen.getByRole("button", { name: "停止任务" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "停止任务" }));
+    expect(invoke).toHaveBeenCalledWith("stop_automation");
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "set_automation_run_paused")).toEqual([
+      ["set_automation_run_paused", { ...control.run, paused: true }],
+      ["set_automation_run_paused", { ...control.run, paused: false }],
+      ["set_automation_run_paused", { ...control.run, paused: true }],
+    ]);
+  });
+
+  it.each(["mcp", "rankUpQuest", "interlude"] as const)("checks the registered %s source before offering battle controls", async source => {
+    const run = battleSnapshot({ source, status: "running" });
+    vi.mocked(invoke).mockImplementation(async cmd => cmd === "get_automation_control" ? {
+      revision: 1,
+      active: { kind: "battle", runId: run.runId, phase: "running", device: "available", manualPause: false },
+    } satisfies AutomationControlSnapshot : null);
+    renderBattlePage(PROJECT, [], run);
+    expect(await screen.findByRole("button", { name: "停止任务" })).toBeEnabled();
+    if (source === "mcp") {
+      expect(screen.getByRole("button", { name: "暂停任务" })).toBeEnabled();
+    } else {
+      expect(screen.queryByRole("button", { name: "暂停任务" })).toBeNull();
+    }
+  });
+
+  it.each(["stop_automation", "stop_automation_after_current"])("ignores a late %s acknowledgement after a new start", async command => {
+    let acknowledge!: () => void;
+    vi.mocked(invoke).mockImplementation(async cmd =>
+      cmd === command ? new Promise<void>(resolve => { acknowledge = resolve; }) : null);
+    const user = userEvent.setup();
+    const { finishRun, onLogEntry } = renderBattlePage(PROJECT);
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    const name = command === "stop_automation" ? "停止任务" : "运行完当前轮次后停止";
+    await user.click(screen.getByRole("button", { name }));
+    act(() => finishRun());
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    await act(async () => acknowledge());
+    expect(screen.getByRole("button", { name: "运行完当前轮次后停止" })).toBeEnabled();
+    expect(onLogEntry).not.toHaveBeenCalled();
   });
 
   it("hides the selected stop-after-current action when the task completes", async () => {

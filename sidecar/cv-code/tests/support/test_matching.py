@@ -21,6 +21,48 @@ def test_support_name_normalization_removes_ui_label_and_brackets():
     assert matched_name == "尼莫〔圣诞〕"
 
 
+@pytest.mark.parametrize(
+    "catalog, observed",
+    [
+        ("Ｕ－奥尔加玛丽", "从者 U一奥尔加玛丽"),
+        ("Ｕ－オルガマリー", "サーヴァント Ｕ一オルガマリー"),
+        ("Ｕ－オルガマリー", "Uーオルガマリー"),
+        ("Ｕ－オルガマリー", "サーヴァントUーオルガマリー"),
+        ("ＵＤＫ－巴格斯特", "從者 UDK一巴格斯特"),
+        ("UDK-バーゲスト", "ＵＤＫ一バーゲスト"),
+        ("UDK-バーゲスト", "ＵＤＫーバーゲスト"),
+    ],
+)
+def test_catalog_hyphen_accepts_ocr_variants(catalog, observed):
+    assert cv_names._best_fuzzy_name(observed, [catalog]) == (1, catalog)
+    row = {"nameText": observed, "npText": ""}
+    assert cv_names._variant_evidence(row, {"names": [catalog]}, .65) is True
+    assert cv_names._variant_evidence(row, {"excludedNames": [catalog]}, .65) is False
+
+
+@pytest.mark.parametrize(
+    "catalog, observed",
+    [
+        ("Ｕ－奥尔加玛丽", "U奥一尔加玛丽"),
+        ("Ｕ－奥尔加玛丽", "U一奥尔加玛"),
+        ("Ｕ－奥尔加玛丽", "奥尔加玛丽"),
+        ("Ｕ－オルガマリー", "Uオールガマリー"),
+        ("Ｕ－オルガマリー", "Uーオルガマリ"),
+        ("Ｕ－オルガマリー", "Uーオルガマリ一"),
+        ("Ｕ－オルガマリー", "Uーーオルガマリー"),
+        ("斋藤一", "斋藤"),
+        ("鬼一法眼", "鬼法眼"),
+        ("理查一世", "理查世"),
+        ("メリュジーヌ", "メリュジ一ヌ"),
+    ],
+)
+def test_catalog_hyphen_exception_does_not_change_other_characters(catalog, observed):
+    row = {"nameText": observed, "npText": ""}
+    assert cv_names._variant_evidence(row, {"names": [catalog]}, .65) is None
+    assert cv_names._variant_evidence(row, {"excludedNames": [catalog]}, .65) is None
+    assert cv_names._best_fuzzy_name(catalog, [catalog]) == (1, catalog)
+
+
 def test_support_np_pairing_requires_distinct_lower_fragment():
     from mash_cv.support.names import _support_np_can_pair_with_name
 
@@ -577,6 +619,102 @@ def test_find_supports_requires_variant_np_for_same_name_siblings(
     assert result["diagnostics"]["nameOnlyFallback"] is False
     if not should_match:
         assert result["diagnostics"]["nameOnlyReason"] == "npMatchRequired"
+
+
+@pytest.mark.parametrize(
+    ("prefix", "dubai_names"),
+    [
+        ("从者：", ["ＢＢ迪拜", "ＢＢ宇宙", "黄金ＢＢ"]),
+        ("從者：", ["ＢＢ杜拜", "ＢＢ宇宙", "黃金ＢＢ"]),
+        ("サーヴァント", ["ＢＢドバイ", "ＢＢコスモ", "ゴールデンＢＢ"]),
+    ],
+)
+def test_bb_shared_np_selects_only_the_requested_name(cv_session, monkeypatch, prefix, dubai_names):
+    image = np.zeros((1000, 1000, 3), dtype=np.uint8)
+    monkeypatch.setattr(cv_recognition, "_support_find_confirm_button_anchors", lambda *_: [])
+
+    def line(y, text):
+        return ([[100, y], [340, y], [340, y + 30], [100, y + 30]], text, .98)
+
+    # Put each Dubai ascension above the short name. The runner picks the
+    # first match, and both rows pass the mandatory NP check.
+    short_name = prefix + "ＢＢ"
+    for alias in dubai_names:
+        long_name = prefix + alias.replace("ＢＢ", "BB")
+        raw = [
+            line(100, long_name), line(155, "Ｃ.Ｃ.Ｃ. 等级5"),
+            line(400, short_name), line(455, "C.C.C. Lv.1"),
+        ]
+        monkeypatch.setattr(cv_session.ocr_service, "get_ocr", lambda: lambda _: (raw, None))
+        for expected, excluded, observed in [
+            (["BB"], dubai_names, short_name),
+            (dubai_names, ["BB"], long_name),
+        ]:
+            result = cv_recognition._find_supports(
+                cv_session.ocr_service, cv_session.store, image,
+                {"x": 0, "y": 0, "w": 1, "h": 1},
+                expected[-1], ["Ｃ.Ｃ.Ｃ."],
+                cv_recognition.SUPPORT_NAME_THRESHOLD, cv_recognition.SUPPORT_NP_THRESHOLD,
+                cv_recognition.SUPPORT_ROW_PAIR_DY,
+                expected_names=expected, excluded_names=excluded, require_np_match=True,
+            )
+            assert [row["nameText"] for row in result["supports"]] == [observed]
+
+
+@pytest.mark.parametrize("text", ["BB迪", "BB宇", "金ＢＢ", "BB宇亩"])
+def test_short_bb_substring_does_not_override_stronger_full_name(text):
+    dubai = ["ＢＢ迪拜", "ＢＢ宇宙", "黄金ＢＢ"]
+    for expected, excluded, reject in [(["BB"], dubai, True), (dubai, ["BB"], False)]:
+        score, match = cv_names._best_fuzzy_name(text, expected)
+        assert score >= cv_recognition.SUPPORT_NAME_THRESHOLD
+        assert cv_names._name_matches_excluded_variant(text, match, score, excluded)[0] is reject
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (2560, 1440)])
+@pytest.mark.parametrize(
+    ("name", "np_text", "match"),
+    [
+        ("BB", "C.C.C.等级5", True),
+        ("B8", "C.C.C.等级5", True),
+        ("BB", "000等级5", True),
+        ("", "", True),
+        ("ＢＢ迪拜", "C.C.C.等级5", False),
+        ("从者 BB宇宙", "", False),
+        ("黄金ＢＢ", "", False),
+    ],
+)
+def test_summer_bb_third_ascension_costume_survives_short_ocr_misses(
+    cv_session, monkeypatch, size, name, np_text, match
+):
+    # Costume 2300240 (小恶魔柔嫩肌肤·第三再临) below a Dubai row read as plain BB.
+    costume = str(SUPPORT_FIXTURES / "face_servant_220_2300240.png")
+    dubai = str(SUPPORT_FIXTURES / "face_servant_421_1.png")
+    image = cv2.imread(str(SUPPORT_FIXTURES / "cn_skill_levels_6_10_6.png"))
+    for path, top in [(dubai, 300), (costume, 600)]:
+        image[top:top + 189, 77:313] = cv2.resize(cv2.imread(path), (236, 236))[:189]
+    image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    _load_cn_support_templates(cv_session)
+
+    class Ocr:
+        def text_recognizer(self, crops):
+            labels = ["Lv.100/100", "BB", "C.C.C.等级1", "Lv.100/100", name, np_text]
+            return [(text, .98) for text in labels], None
+
+    monkeypatch.setattr(cv_session.ocr_service, "get_ocr", Ocr)
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service, cv_session.store, image, cv_recognition.SUPPORT_LIST_REGION,
+        "BB", ["C.C.C."], cv_recognition.SUPPORT_NAME_THRESHOLD, cv_recognition.SUPPORT_NP_THRESHOLD,
+        cv_recognition.SUPPORT_ROW_PAIR_DY, require_np_match=True, excluded_names=["ＢＢ迪拜", "ＢＢ宇宙", "黄金ＢＢ"],
+        support_faces={"expected": [costume], "excluded": [dubai], "competitorSizes": [1]},
+    )
+    if not match:
+        assert result["supports"] == []
+        return
+    row, = result["supports"]
+    assert row["scoreAnchor"]["y"] == pytest.approx(619 / 1080, abs=.003)
+    assert row["nameText"] == name and row["npText"] == np_text
+    assert row["nameScore"] == (1 if name == "BB" else .5 if name else 0)
+    assert row["npScore"] == (1 if np_text.startswith("C.C.C.") else 0)
 
 
 @pytest.mark.parametrize(

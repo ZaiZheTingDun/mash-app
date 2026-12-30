@@ -14,7 +14,6 @@ INTERLUDE = SCREENSHOTS / "quests/interlude"
 @pytest.fixture(autouse=True)
 def interlude_assets(cv_session, monkeypatch, request):
     server = getattr(request, "param", "jp")
-    monkeypatch.setattr(cv_session.store, "templates_dir", None)
     monkeypatch.setattr(cv_session.settings, "config", {"screens": {}})
     cv_session.store.load_templates(str(SERVERS / "shared/templates"), key_prefix="shared")
     cv_session.store.load_templates(str(SERVERS / server / "templates"), append=True)

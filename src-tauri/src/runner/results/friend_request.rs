@@ -98,7 +98,10 @@ impl Runner {
             return Ok(());
         }
         let previous_phase = self.settlement.friend_request.phase;
-        let action = self.settlement.friend_request.next_action(observation, Instant::now());
+        let action = self
+            .settlement
+            .friend_request
+            .next_action(observation, self.now());
         let point = match action {
             NextAction::Request => {
                 self.emit(SCREEN, "自动申请好友");

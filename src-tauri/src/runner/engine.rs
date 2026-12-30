@@ -26,7 +26,56 @@ pub(super) fn support_select_entry_wait(previous: Screen, current: Screen) -> Op
         .then_some(Duration::from_secs(2))
 }
 
+/// A stop can arrive while a successful detection is in flight. Record the
+/// progress that frame proves, without dispatching the screen or issuing more CV.
+pub(super) fn check_stop_after_detection(
+    run: &BattleRunHandle,
+    screen: Screen,
+    config: &RunConfig,
+    flow: BattleFlowState,
+    settlement: &mut Settlement,
+    statistics: &mut RunStatistics,
+    emit: impl FnOnce(BattleRunProgressEvent),
+) -> AutomationResult<()> {
+    if !run.control.is_cancelled() {
+        return Ok(());
+    }
+
+    let recovered = statistics.record_pending_ap_recovery(screen, run);
+    // Evaluate the usual loading gate on a copy. Transient loading frames
+    // can't settle a round, and no retry or timeout should run during cleanup.
+    let load = battle_flow_transition(
+        flow,
+        BattleFlowEvent::BattleLoadObserved {
+            screen,
+            at: run.now(),
+            timeout_count: config.unknown_screen_timeout_count,
+        },
+    );
+    let settled = matches!(
+        load.battle_load_gate,
+        None | Some(BattleLoadGate::NotWaiting)
+    ) && settlement.observe(screen, config, run).is_some();
+    if recovered || settled {
+        statistics.publish_progress(run, emit);
+    }
+    Err(AutomationError::Cancelled)
+}
+
 impl BattleRunHandle {
+    /// Both first entry and a retry after a support decision go through this
+    /// boundary before requesting a fresh frame from the live detector.
+    pub(super) fn detect_next_screen(
+        &self,
+        statistics: &mut RunStatistics,
+        emit: impl FnMut(&str),
+        detect: impl FnOnce() -> Result<Screen, crate::screen::CvError>,
+    ) -> AutomationResult<Screen> {
+        statistics.checkpoint_if_due(self);
+        self.wait_at_boundary(Duration::ZERO, statistics, emit)?;
+        detect().map_err(Into::into)
+    }
+
     /// The accepted transition is the only point that records a team. Running
     /// status is visible before disk I/O, so a concurrent stop cannot erase it.
     pub(crate) fn begin_battle_worker(
@@ -55,7 +104,15 @@ impl Runner {
 
     pub fn run(mut self) {
         let mut support_trace = SupportSearchTrace::default();
-        let result = self.run_loop(&mut support_trace);
+        let result = match self.run_loop(&mut support_trace) {
+            Err(error) if error.is_cancelled() => Ok(()),
+            other => other,
+        };
+        // A cancelled wait can unwind from any depth. A completed settlement or
+        // a real failure already owns the result and must not be overwritten.
+        if result.is_ok() && self.run.finish_cancelled() {
+            self.emit("", "自动化已停止");
+        }
         if support_trace.is_active() {
             let failed = result.is_err()
                 || matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. });
@@ -110,30 +167,39 @@ impl Runner {
         let mut last_detected_screen = Screen::Unknown;
 
         loop {
-            self.checkpoint_run_statistics_if_due();
-            if self.is_cancelled() {
-                self.transition_lifecycle(RunnerLifecycleEvent::StopRequested);
-                self.emit("", "自动化已停止");
-                return Ok(());
-            }
-
-            let detection = if support_trace.is_active() {
-                support_trace.in_scope(|| {
-                    support_phase!("support.detect_screen", self.sidecar().detect(None))
-                })
-            } else {
-                #[cfg(dev)]
-                let span =
-                    battle_span!(self, "battle.detect_screen", screen = tracing::field::Empty);
-                #[cfg(dev)]
-                let _entered = span.enter();
-                let detection = self.sidecar().detect(None);
-                #[cfg(dev)]
-                if let Ok(screen) = &detection {
-                    span.record("screen", tracing::field::display(screen));
-                }
-                detection
-            };
+            let detection = self.run.detect_next_screen(
+                &mut self.statistics,
+                |message| {
+                    Self::emit_status(
+                        &self.run,
+                        &self.app_handle,
+                        "",
+                        message,
+                        LogLevel::Info,
+                        None,
+                        None,
+                    )
+                },
+                || {
+                    let sidecar = self.sidecar.as_mut().expect("runner sidecar missing");
+                    if support_trace.is_active() {
+                        return support_trace.in_scope(|| {
+                            support_phase!("support.detect_screen", sidecar.detect(None))
+                        });
+                    }
+                    #[cfg(dev)]
+                    let span =
+                        battle_span!(self, "battle.detect_screen", screen = tracing::field::Empty);
+                    #[cfg(dev)]
+                    let _entered = span.enter();
+                    let detection = sidecar.detect(None);
+                    #[cfg(dev)]
+                    if let Ok(screen) = &detection {
+                        span.record("screen", tracing::field::display(screen));
+                    }
+                    detection
+                },
+            );
             let screen = match detection.recoverable()? {
                 Ok(s) => s,
                 Err(e) => {
@@ -146,7 +212,16 @@ impl Runner {
                 }
             };
 
-            let observed_at = Instant::now();
+            check_stop_after_detection(
+                &self.run,
+                screen,
+                &self.config,
+                self.battle.flow,
+                &mut self.settlement,
+                &mut self.statistics,
+                |_| Self::emit_progress_event(&self.app_handle, &self.run),
+            )?;
+            let observed_at = self.now();
             self.battle
                 .observe_attack_submission(Some(screen), observed_at);
             #[cfg(dev)]
@@ -180,7 +255,7 @@ impl Runner {
                 battle_step!(
                     self,
                     "battle.poll_wait",
-                    support_trace.wait_for_poll(POLL_INTERVAL)
+                    support_trace.wait_for_poll(|| self.wait_at_boundary(POLL_INTERVAL))?
                 );
                 continue;
             }
@@ -196,7 +271,7 @@ impl Runner {
                 battle_step!(
                     self,
                     "battle.poll_wait",
-                    support_trace.wait_for_poll(POLL_INTERVAL)
+                    support_trace.wait_for_poll(|| self.wait_at_boundary(POLL_INTERVAL))?
                 );
                 continue;
             }
@@ -215,7 +290,9 @@ impl Runner {
                         &format!("结算后已返回战前页面，补记上一轮（已完成 {completed} 轮）"),
                     );
                     if !self.advance_regular_quest(screen) {
-                        self.emit("", "自动化已完成");
+                        if matches!(*self.run.state.lock().unwrap(), RunnerState::Finished) {
+                            self.emit("", "自动化已完成");
+                        }
                         return Ok(());
                     }
                 }
@@ -233,7 +310,7 @@ impl Runner {
                 battle_step!(
                     self,
                     "battle.poll_wait",
-                    support_trace.wait_for_poll(POLL_INTERVAL)
+                    support_trace.wait_for_poll(|| self.wait_at_boundary(POLL_INTERVAL))?
                 );
                 continue;
             }
@@ -257,7 +334,7 @@ impl Runner {
                 Screen::OwnedGrandCePopup => {
                     unknown_count = 0;
                     last_detected_screen = screen;
-                    self.handle_owned_grand_ce_popup();
+                    self.handle_owned_grand_ce_popup()?;
                 }
                 Screen::SupportSelect => {
                     unknown_count = 0;
@@ -273,8 +350,8 @@ impl Runner {
                         );
                         self.emit("SupportSelect", "等待助战页面就绪…");
                         support_trace.in_scope(|| {
-                            support_phase!("support.entry_wait", thread::sleep(wait));
-                        });
+                            support_phase!("support.entry_wait", self.wait_at_boundary(wait))
+                        })?;
                         // Detect again after the entry animation before any
                         // class-filter, CE-only, or first-row selection tap.
                         continue;
@@ -407,7 +484,7 @@ impl Runner {
                         battle_step!(
                             self,
                             "battle.poll_wait",
-                            support_trace.wait_for_poll(POLL_INTERVAL)
+                            support_trace.wait_for_poll(|| self.wait_at_boundary(POLL_INTERVAL))?
                         );
                         continue;
                     }
@@ -440,7 +517,7 @@ impl Runner {
             battle_step!(
                 self,
                 "battle.poll_wait",
-                support_trace.wait_for_poll(POLL_INTERVAL)
+                support_trace.wait_for_poll(|| self.wait_at_boundary(POLL_INTERVAL))?
             );
         }
     }
@@ -461,7 +538,7 @@ impl Runner {
     fn skip_attack_animation_if_due(&mut self, screen: Screen, actionable: bool) -> bool {
         if self
             .battle
-            .attack_animation_skip_due(screen, actionable, Instant::now())
+            .attack_animation_skip_due(screen, actionable, self.now())
         {
             return battle_step!(
                 self,
@@ -486,7 +563,7 @@ impl Runner {
             match self
                 .transition_battle_flow(BattleFlowEvent::BattleLoadObserved {
                     screen,
-                    at: Instant::now(),
+                    at: self.now(),
                     timeout_count: self.config.unknown_screen_timeout_count,
                 })
                 .battle_load_gate
@@ -531,7 +608,7 @@ impl Runner {
     fn handle_battle(&mut self) -> AutomationResult<()> {
         match attack_screen_wait_gate(
             self.battle.attack_screen_wait_started_at(),
-            Instant::now(),
+            self.now(),
             ATTACK_SCREEN_WAIT_TIMEOUT,
         ) {
             AttackScreenWaitGate::Waiting => {
@@ -588,7 +665,7 @@ impl Runner {
                 return Ok(());
             }
         };
-        let now = Instant::now();
+        let now = self.now();
         let requires_initial_scene = !self.advanced_mode && !self.scenes.is_empty();
         match self
             .battle

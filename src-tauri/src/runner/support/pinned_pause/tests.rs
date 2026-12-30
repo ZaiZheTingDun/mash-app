@@ -1,9 +1,150 @@
 use super::*;
+use crate::commands::automation::availability::bind;
+use crate::device::availability::TestSource;
 use crate::pinned_support::{test_target, PinnedSupports};
 use PinnedSupportDecision::{Retry, Stop};
 
 fn running() -> BattleRunHandle {
-    BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, Some(3))
+    BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, Some(3))
+}
+
+#[test]
+fn pinned_pause_supersedes_a_pending_manual_pause() {
+    use crate::automation_control::DeviceState;
+    use crate::automation_protocol::{ControlPublisher, ErrorCode, Phase};
+    use crate::device_operation::AutomationKind;
+
+    let run = running();
+    let publisher = ControlPublisher::default();
+    let _guard = publisher.register(AutomationKind::Battle, run.run_id, &run.control);
+    let target = publisher.snapshot().active.unwrap();
+    let sample = |paused| {
+        let state = run.state.lock().unwrap();
+        let lifecycle = state.control_lifecycle();
+        publisher
+            .sample(&target, run.run_id, lifecycle, &run.control, paused)
+            .map(|snapshot| snapshot.active.unwrap())
+    };
+    run.set_paused(true).unwrap();
+    let report = run
+        .pause_for_support("p1", &test_target(), SearchIssue::Exhausted, 99)
+        .unwrap();
+
+    // Device recovery before Retry cannot approve the report or release the hold.
+    let source = TestSource::new(Some(true));
+    let _binding = bind(source.availability(), &run.control);
+    source.report(Some(false));
+    source.report(Some(true));
+    assert_eq!(sample(None).unwrap().phase, Phase::AwaitingDecision);
+    assert_eq!(sample(Some(false)), Err(ErrorCode::DecisionRequired));
+    assert_eq!(sample(Some(true)), Err(ErrorCode::DecisionRequired));
+    let message = run.set_paused(false).unwrap_err();
+    assert!(message.contains("运行状态") && message.contains("固定助战"));
+    assert!(!run.finish_support_pause_if_ready());
+    assert!(run.state.lock().unwrap().awaiting_decision());
+
+    run.resolve_pinned_support_pause(&report.run_id, report.check_id, Retry)
+        .unwrap();
+    assert!(run.finish_support_pause_if_ready());
+    assert_eq!(*run.state.lock().unwrap(), RunnerState::Running);
+    let held = sample(None).unwrap();
+    assert_eq!(held.phase, Phase::Pausing);
+    assert_eq!(held.device, DeviceState::AwaitingResume);
+    assert!(!held.manual_pause);
+    assert_eq!(sample(Some(false)).unwrap().phase, Phase::Running);
+}
+
+#[test]
+fn retry_waits_for_explicit_resume_before_the_next_support_detection() {
+    use std::sync::mpsc;
+
+    const LIMIT: Duration = Duration::from_secs(5);
+    for stop in [false, true] {
+        let run = Arc::new(running());
+        let source = TestSource::new(Some(true));
+        let _binding = bind(source.availability(), &run.control);
+        let report = run
+            .pause_for_support("p1", &test_target(), SearchIssue::Exhausted, 99)
+            .unwrap();
+        source.report(Some(false));
+        source.report(Some(true));
+        assert!(!run.finish_support_pause_if_ready());
+        run.resolve_pinned_support_pause(&report.run_id, report.check_id, Retry)
+            .unwrap();
+        assert!(run.finish_support_pause_if_ready());
+
+        let (send, events) = mpsc::channel();
+        let worker = run.clone();
+        let thread = thread::spawn(move || {
+            let mut client =
+                SidecarClient::scripted([serde_json::json!({"screen": "TeamConfirm"})]);
+            let probe = send.clone();
+            client.before_next_reply(move || probe.send("detect".to_owned()).unwrap());
+            match worker.detect_next_screen(
+                &mut RunStatistics::new(None),
+                |message| {
+                    send.send(message.to_owned()).unwrap();
+                },
+                || client.detect(None),
+            ) {
+                Ok(screen) => assert_eq!(screen, Screen::TeamConfirm),
+                Err(error) if error.is_cancelled() => assert!(worker.finish_cancelled()),
+                Err(error) => panic!("unexpected detection failure: {error}"),
+            }
+            assert_eq!(client.scripted_requests().len(), usize::from(!stop));
+            send.send("done".to_owned()).unwrap();
+        });
+        let next = || events.recv_timeout(LIMIT).unwrap();
+        assert_eq!(next(), "已暂停，进度已保留");
+        assert!(run.pinned_support_pause().is_none());
+        assert!(run
+            .resolve_pinned_support_pause(&report.run_id, report.check_id, Retry)
+            .is_err());
+        assert!(events.try_recv().is_err());
+        if stop {
+            run.request_stop();
+        } else {
+            run.set_paused(false).unwrap();
+            assert_eq!(next(), "继续运行");
+            assert_eq!(next(), "detect");
+        }
+        assert_eq!(next(), "done");
+        thread.join().unwrap();
+    }
+}
+
+#[test]
+fn account_shutdown_wins_over_a_pending_retry_and_clears_the_report() {
+    use crate::automation_control::run::AutomationRun;
+    use crate::device_operation::{AutomationKind, DeviceOperation, DeviceOperationCoordinator};
+    let devices = DeviceOperationCoordinator::default();
+    let owner = AutomationRun::new(
+        devices
+            .reserve(DeviceOperation::Automation(AutomationKind::Battle))
+            .unwrap(),
+    );
+    let run = BattleRunHandle::new(
+        uuid::Uuid::new_v4(),
+        RunnerState::Running,
+        None,
+        owner.control(),
+    );
+    let report = run
+        .pause_for_support("p1", &test_target(), SearchIssue::Exhausted, 99)
+        .unwrap();
+    run.resolve_pinned_support_pause(&report.run_id, report.check_id, Retry)
+        .unwrap();
+    assert!(devices.begin_close());
+    assert!(run.finish_support_pause_if_ready());
+    assert!(run.pinned_support_pause().is_none());
+    assert!(run.state.lock().unwrap().awaiting_decision());
+    assert!(run.finish_cancelled());
+    assert!(run
+        .resolve_pinned_support_pause(&report.run_id, report.check_id, Retry)
+        .is_err());
+    assert!(run
+        .pause_for_support("p1", &test_target(), SearchIssue::Exhausted, 99)
+        .is_none());
 }
 
 #[test]
@@ -39,9 +180,9 @@ fn report_is_current_per_run_and_cannot_be_skipped_or_resolved_twice() {
     assert!(another
         .resolve_pinned_support_pause(id, first.check_id, Stop)
         .is_err());
-    assert!(!another.cancel.load(Ordering::Relaxed));
+    assert!(!another.control.is_cancelled());
     assert!(!run.finish_support_pause_if_ready());
-    assert_eq!(*run.state.lock().unwrap(), RunnerState::Paused);
+    assert!(run.state.lock().unwrap().awaiting_decision());
     run.resolve_pinned_support_pause(id, first.check_id, Retry)
         .unwrap();
     assert!(run
@@ -64,7 +205,7 @@ fn report_is_current_per_run_and_cannot_be_skipped_or_resolved_twice() {
     assert!(run
         .resolve_pinned_support_pause(id, next.check_id, Retry)
         .is_err());
-    assert!(run.cancel.load(Ordering::Relaxed));
+    assert!(run.control.is_cancelled());
     assert!(run.finish_support_pause_if_ready());
     assert!(run.pinned_support_pause().is_none());
     assert_eq!(

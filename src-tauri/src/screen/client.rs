@@ -12,7 +12,6 @@ use crate::platform::{macos_product_version, MacOsVersion};
 use crate::server::{STREAM_BIT_RATE, STREAM_MAX_FPS, STREAM_MAX_SIZE};
 use base64::Engine;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use tauri_plugin_shell::process::CommandEvent;
@@ -502,7 +501,7 @@ impl SidecarClient {
         app: &crate::ProfileApp,
         adb: &crate::adb::Adb,
         jar_path: &Path,
-        cancel: Option<&AtomicBool>,
+        is_cancelled: Option<&dyn Fn() -> bool>,
     ) -> Result<(u32, u32), CvError> {
         self.stream = None;
         let mode = self
@@ -522,7 +521,7 @@ impl SidecarClient {
                 "emulatorName": adb.emulator_name(),
                 "mashVersion": app.package_info().version.to_string(),
                 "control": crate::touch::scrcpy_enabled(mode),
-                "confirmRetry": cancel.is_some(),
+                "confirmRetry": is_cancelled.is_some(),
             }),
         )?;
         if let Some(s) = adb.serial() {
@@ -536,12 +535,12 @@ impl SidecarClient {
             .transport
             .lock()
             .map_err(|_| "sidecar transport lock poisoned")?
-            .send_recv_with_retry_gate(&req, Duration::from_secs(110), cancel);
+            .send_recv_with_retry_gate(&req, Duration::from_secs(110), is_cancelled);
         let resp = match resp {
             Ok(resp) => resp,
             Err(error) => {
                 self.healthy = false;
-                if !cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                if !is_cancelled.is_some_and(|check| check()) {
                     log_stream_start_without_sidecar_diagnostics(
                         app,
                         adb,
@@ -556,7 +555,7 @@ impl SidecarClient {
         if !resp["ok"].as_bool().unwrap_or(false) {
             let err = resp["error"].as_str().unwrap_or("unknown error");
             if resp["diagnosticsLogged"].as_bool() != Some(true)
-                && !cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
+                && !is_cancelled.is_some_and(|check| check())
             {
                 log_stream_start_without_sidecar_diagnostics(app, adb, &req, err);
             }
@@ -921,6 +920,7 @@ mod tests {
     pub(super) struct SidecarScript {
         replies: std::collections::VecDeque<serde_json::Value>,
         requests: Vec<serde_json::Value>,
+        before_reply: Option<(usize, Box<dyn FnOnce() + Send + Sync>)>,
     }
 
     impl SidecarScript {
@@ -929,6 +929,14 @@ mod tests {
             request: &serde_json::Value,
         ) -> Result<serde_json::Value, CvError> {
             self.requests.push(request.clone());
+            if self
+                .before_reply
+                .as_ref()
+                .is_some_and(|(index, _)| *index == self.requests.len())
+            {
+                let (_, callback) = self.before_reply.take().unwrap();
+                callback();
+            }
             self.replies
                 .pop_front()
                 .ok_or_else(|| format!("unexpected sidecar request: {request}").into())
@@ -941,8 +949,28 @@ mod tests {
             client.script = Some(SidecarScript {
                 replies: replies.into_iter().collect(),
                 requests: Vec::new(),
+                before_reply: None,
             });
             client
+        }
+
+        pub(crate) fn before_next_reply(
+            &mut self,
+            callback: impl FnOnce() + Send + Sync + 'static,
+        ) {
+            self.before_nth_reply(1, callback);
+        }
+
+        // Count from the next request, so a test can target the last probe
+        // before an input without stopping to synchronize intermediate replies.
+        pub(crate) fn before_nth_reply(
+            &mut self,
+            n: usize,
+            callback: impl FnOnce() + Send + Sync + 'static,
+        ) {
+            assert!(n > 0);
+            let script = self.script.as_mut().unwrap();
+            script.before_reply = Some((script.requests.len() + n, Box::new(callback)));
         }
 
         pub(crate) fn scripted_requests(&self) -> &[serde_json::Value] {
@@ -964,6 +992,19 @@ mod tests {
                 },
                 control: None,
             });
+        }
+    }
+
+    #[test]
+    fn scripted_callback_counts_from_installation_and_runs_once() {
+        let mut client = SidecarClient::scripted(vec![serde_json::json!({}); 4]);
+        let request = serde_json::json!({"cmd": "get_frame"});
+        client.send_recv(&request).unwrap();
+        let (tx, rx) = mpsc::channel();
+        client.before_nth_reply(2, move || tx.send(()).unwrap());
+        for expected in [false, true, false] {
+            client.send_recv(&request).unwrap();
+            assert_eq!(rx.try_recv().is_ok(), expected);
         }
     }
 

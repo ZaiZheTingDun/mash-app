@@ -1,3 +1,5 @@
+import re
+from difflib import SequenceMatcher
 from typing import Optional
 
 import numpy as np
@@ -27,7 +29,7 @@ def _best_fuzzy_name(text: str, expected_names: list[str]) -> tuple[float, str]:
     best_name = ""
     candidate = _normalize_support_name_text(text)
     for name in expected_names:
-        score = _fuzzy_score(candidate, name)
+        score = 1.0 if _matches_catalog_name(candidate, name) else _fuzzy_score(candidate, name)
         if score > best_score:
             best_score = float(score)
             best_name = name
@@ -37,10 +39,44 @@ def _best_fuzzy_name(text: str, expected_names: list[str]) -> tuple[float, str]:
 def _normalize_support_name_text(text: str) -> str:
     """Remove stable UI labels before matching a servant display name."""
     normalized = _normalize_jp_text(text)
-    for prefix in ("从者", "サーヴァント"):
+    for prefix in ("从者", "從者", "サーヴァント"):
         if normalized.startswith(prefix):
             return normalized[len(prefix) :]
     return normalized
+
+
+def _matches_catalog_name(normalized_text: str, catalog_name: str) -> bool:
+    """Match the whole label, allowing OCR 一 or ー only at a catalog hyphen."""
+    if not normalized_text:
+        return False
+    if normalized_text == _normalize_support_name_text(catalog_name):
+        return True
+    if "－" not in catalog_name and "-" not in catalog_name:
+        return False
+    if "一" not in normalized_text and "ー" not in normalized_text:
+        return False
+    # Split before normalization drops hyphens. Literal 一 and kana ー stay intact.
+    parts = re.split("[-－]", catalog_name)
+    pattern = "[一ー]?".join(re.escape(_normalize_jp_text(part)) for part in parts)
+    return re.fullmatch(pattern, normalized_text) is not None
+
+
+def _variant_evidence(row: dict, variant: dict, np_threshold: float) -> bool | None:
+    """Only a distinctive label on this row can establish a selected battle form."""
+    name = _normalize_support_name_text(row["nameText"])
+    if any(_matches_catalog_name(name, n) for n in variant.get("excludedNames", [])):
+        return False
+    own_name = any(_matches_catalog_name(name, n) for n in variant.get("names", []))
+
+    def np_score(field):
+        return max((_fuzzy_score(row["npText"], n) for n in variant.get(field, [])), default=0.0)
+
+    own_np, other_np = np_score("npNames"), np_score("excludedNpNames")
+    if other_np >= np_threshold and other_np > own_np:
+        return False
+    if own_name or (own_np >= np_threshold and own_np > other_np):
+        return True
+    return None
 
 
 def _name_matches_excluded_variant(
@@ -49,7 +85,7 @@ def _name_matches_excluded_variant(
     positive_score: float,
     excluded_names: list[str],
 ) -> tuple[bool, float, str]:
-    """Reject text that identifies a sibling variant more strongly.
+    """Reject text that identifies another servant or variant more strongly.
 
     Some servants share one collection id while their variants have
     different display names and skills. The ordinary sliding-window score
@@ -63,18 +99,26 @@ def _name_matches_excluded_variant(
         return False, 0.0, ""
 
     excluded_score, excluded_name = _best_fuzzy_name(text, excluded_names)
-    if excluded_score > positive_score + 1e-6:
-        return True, excluded_score, excluded_name
-
     normalized_text = _normalize_support_name_text(text)
     normalized_match = _normalize_support_name_text(matched_name)
+    if _matches_catalog_name(normalized_text, matched_name):
+        return False, excluded_score, excluded_name
+    if _matches_catalog_name(normalized_text, excluded_name):
+        return True, excluded_score, excluded_name
     if normalized_text and normalized_text in normalized_match:
         for name in excluded_names:
             normalized_excluded = _normalize_support_name_text(name)
             if normalized_excluded != normalized_match and normalized_text in normalized_excluded:
                 return True, excluded_score, name
 
-    return False, excluded_score, excluded_name
+    # A sliding window gives "BB" a perfect score even on "BB宇宙". Compare
+    # whole labels for nested names so "BB宇" still favours the longer alias.
+    other = _normalize_support_name_text(excluded_name)
+    if other and normalized_match and (other in normalized_match or normalized_match in other):
+        target_ratio = SequenceMatcher(None, normalized_text, normalized_match).ratio()
+        other_ratio = SequenceMatcher(None, normalized_text, other).ratio()
+        return other_ratio > target_ratio, excluded_score, excluded_name
+    return excluded_score > positive_score + 1e-6, excluded_score, excluded_name
 
 
 def _support_np_can_pair_with_name(name_cand: dict, np_cand: dict) -> bool:

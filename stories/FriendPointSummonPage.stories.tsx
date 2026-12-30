@@ -1,16 +1,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, within } from "storybook/test";
 import { FriendPointSummonPage } from "../src/features/friend-point-summon/FriendPointSummonPage";
-import { useWindowTasks, WindowTasks } from "../src/features/status/useWindowTasks";
+import { TaskWindow } from "./tasks/TaskWindow";
 
 function SummonPreview() {
-  const tasks = useWindowTasks();
   return (
-    <WindowTasks.Provider value={tasks}>
-      <div className="main-content" style={{ height: "calc(100vh - 96px)" }}>
-        <FriendPointSummonPage onBack={() => {}} />
-      </div>
-    </WindowTasks.Provider>
+    <TaskWindow>
+      <FriendPointSummonPage onBack={() => {}} />
+    </TaskWindow>
   );
 }
 
@@ -50,5 +47,35 @@ export const Cleanup: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "单独清理" }));
     await expect(canvas.getByRole("button", { name: "开始清理" })).toBeVisible();
     await expect(canvas.getAllByText("不处理")).toHaveLength(2);
+  },
+};
+
+export const Paused: Story = {
+  name: "召唤暂停中",
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: "开始召唤" }));
+    await userEvent.hover(await canvas.findByRole("button", { name: "停止召唤" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "暂停任务" }));
+    await expect(await canvas.findByRole("button", { name: "继续任务" })).toBeEnabled();
+    await expect(canvas.getByRole("button", { name: "停止召唤" })).toBeEnabled();
+    await expect(canvas.getByRole("region", { name: "召唤进度" })).toBeVisible();
+  },
+};
+
+export const CleanupPaused: Story = {
+  name: "单独清理暂停中",
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("button", { name: "单独清理" }));
+    await userEvent.click(canvas.getByRole("button", { name: "概念礼装强化" }));
+    await userEvent.click(await page.findByRole("radio", { name: "制作丸子 · 节省 QP" }));
+    await userEvent.click(page.getByRole("button", { name: "确定" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "开始清理" }));
+    await userEvent.hover(await canvas.findByRole("button", { name: "停止清理" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "暂停任务" }));
+    await expect(await canvas.findByRole("button", { name: "继续任务" })).toBeEnabled();
+    await expect(canvas.getByRole("button", { name: "停止清理" })).toBeEnabled();
   },
 };

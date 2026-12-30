@@ -1,4 +1,5 @@
 use super::{shared_resources::ProfileWork, windows::ProfileWindows, Profile};
+use crate::automation_protocol::ControlPublisher;
 use crate::commands::{debug, emulator, interlude, projects, rank_up_quest};
 use crate::craft_essence_enhancement_runner::CraftEssenceEnhancementRunnerHandle;
 use crate::device_operation::DeviceOperationCoordinator;
@@ -74,11 +75,25 @@ profile_values! {
 
 pub(crate) struct ProfileRuntime {
     pub(crate) id: Uuid,
+    pub(crate) controls: ControlPublisher,
     root: PathBuf,
     values: ProfileValues,
 }
 
 impl ProfileRuntime {
+    pub(crate) fn value<T: ProfileValue>(&self) -> &T {
+        T::from_values(&self.values)
+    }
+
+    pub(crate) fn begin_close(&self) -> bool {
+        let started = self.values.device.begin_close();
+        if started {
+            // Account shutdown cancels the lease without a control request.
+            self.controls.notify_change();
+        }
+        started
+    }
+
     pub(crate) fn load(
         profile: &Profile,
         root: PathBuf,
@@ -139,6 +154,7 @@ impl ProfileRuntime {
         };
         Ok(Self {
             id: profile.id,
+            controls: ControlPublisher::default(),
             root,
             values,
         })
@@ -175,6 +191,35 @@ impl ProfileApp {
 
     pub(crate) fn id(&self) -> Uuid {
         self.runtime.id
+    }
+
+    pub(crate) fn runtime(&self) -> &ProfileRuntime {
+        &self.runtime
+    }
+
+    /// Only the first registration installs a listener. Neither the waiting
+    /// task nor a retained battle control keeps the profile alive.
+    pub(crate) fn automation_controls(&self) -> &ControlPublisher {
+        let controls = &self.runtime.controls;
+        if let Some(receiver) = controls.take_receiver() {
+            let runtime = Arc::downgrade(&self.runtime);
+            let app = self.app.clone();
+            let label = self.label.clone();
+            tauri::async_runtime::spawn(crate::commands::automation::control::forward_changes(
+                receiver,
+                move || {
+                    let profile = app.state::<ProfileWindows>().find(&app, &label)?;
+                    runtime
+                        .ptr_eq(&Arc::downgrade(&profile.runtime))
+                        .then_some(profile)
+                },
+                |profile| profile.runtime.automation_snapshot(),
+                |profile, snapshot| {
+                    let _ = profile.emit("automation-control-changed", snapshot);
+                },
+            ));
+        }
+        controls
     }
 
     pub(crate) fn label(&self) -> &str {
@@ -275,6 +320,175 @@ impl<'de, T: ProfileValue> CommandArg<'de, Wry> for ProfileState<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runner::BattleSource;
+
+    #[test]
+    fn initial_battle_commands_have_no_active_run_or_pending_decisions() {
+        use crate::commands::automation::*;
+        use crate::runner::{PinnedSupportDecision, TeamVerificationDecision};
+
+        let battle = Arc::new(Mutex::new(RunnerHandle::new_idle()));
+        let state = || ProfileState {
+            value: battle.clone(),
+        };
+        assert_eq!(
+            serde_json::to_value(get_automation_status(state())).unwrap(),
+            serde_json::json!({"status":"idle","battleRevision":0,"runId":null})
+        );
+        assert!(get_team_verification(state()).unwrap().is_none());
+        assert!(get_pinned_support_pause(state()).is_none());
+        assert!(resolve_team_verification(
+            "old".into(),
+            1,
+            TeamVerificationDecision::Retry,
+            state()
+        )
+        .is_err());
+        assert!(resolve_pinned_support_pause(
+            "old".into(),
+            1,
+            PinnedSupportDecision::Stop,
+            state()
+        )
+        .is_err());
+        assert_eq!(
+            set_automation_paused(true, state()).unwrap_err(),
+            "当前没有可以暂停的任务"
+        );
+        set_automation_paused(false, state()).unwrap();
+        stop_automation_after_current(state()).unwrap();
+        stop_automation(state()).unwrap();
+        assert_eq!(
+            serde_json::to_value(get_automation_status(state())).unwrap(),
+            serde_json::json!({"status":"idle","battleRevision":0,"runId":null})
+        );
+    }
+
+    #[test]
+    fn battle_queries_and_revisions_are_local_to_each_profile_runtime() {
+        use crate::commands::automation::get_automation_status;
+        use crate::runner::{BattleRunHandle, RunnerState};
+        let profile = || ProfileState {
+            value: Arc::new(Mutex::new(RunnerHandle::new_idle())),
+        };
+        let read = |profile: &ProfileState<Mutex<RunnerHandle>>| {
+            serde_json::to_value(get_automation_status(ProfileState {
+                value: profile.value.clone(),
+            }))
+            .unwrap()
+        };
+        let first = profile();
+        let other = profile();
+        let register = |profile: &ProfileState<Mutex<RunnerHandle>>| {
+            let run = Arc::new(BattleRunHandle::for_test(
+                Uuid::new_v4(),
+                RunnerState::Starting,
+                None,
+            ));
+            profile
+                .lock()
+                .unwrap()
+                .replace_current(run.clone(), BattleSource::Battle);
+            run
+        };
+        let a = register(&first);
+        let b = register(&other);
+        assert_eq!(
+            read(&first)["battleRevision"],
+            read(&other)["battleRevision"]
+        );
+        assert_eq!(read(&other)["runId"], b.run_id.to_string());
+        let original = read(&other);
+        assert!(a.worker_started());
+        assert_eq!(read(&first)["status"], "running");
+        assert_eq!(read(&other), original);
+        drop(first);
+        assert_eq!(
+            read(&profile()),
+            serde_json::json!({"status":"idle","battleRevision":0,"runId":null})
+        );
+    }
+
+    #[test]
+    fn legacy_battle_controls_cannot_pause_or_resume_the_active_summon() {
+        use crate::automation_control::run::AutomationRun;
+        use crate::commands::automation::set_automation_paused;
+        use crate::device_operation::{AutomationKind, DeviceOperation};
+        use crate::runner::{BattleRunHandle, RunnerState};
+        let battle = Arc::new(Mutex::new(RunnerHandle::new_idle()));
+        battle.lock().unwrap().replace_current(
+            Arc::new(BattleRunHandle::for_test(
+                Uuid::new_v4(),
+                RunnerState::Finished,
+                None,
+            )),
+            BattleSource::Battle,
+        );
+        let state = || ProfileState {
+            value: battle.clone(),
+        };
+        let devices = DeviceOperationCoordinator::default();
+        let kind = AutomationKind::FriendPointSummon;
+        let owner = AutomationRun::new(devices.reserve(DeviceOperation::Automation(kind)).unwrap());
+        let publisher = ControlPublisher::default();
+        let active = publisher.bind(kind, owner.control());
+        assert!(set_automation_paused(true, state()).is_err());
+        assert!(!active.snapshot().manual_pause);
+        active.request_pause().unwrap();
+        set_automation_paused(false, state()).unwrap();
+        assert!(active.snapshot().manual_pause);
+    }
+
+    #[test]
+    fn pending_team_report_rejects_plain_resume_and_only_accepts_current_decision_once() {
+        use crate::commands::automation::*;
+        use crate::runner::{
+            BattleRunHandle, RunnerLifecycleEvent, RunnerState, TeamVerificationDecision,
+            TeamVerificationReport,
+        };
+
+        let battle = Arc::new(Mutex::new(RunnerHandle::new_idle()));
+        let state = || ProfileState {
+            value: battle.clone(),
+        };
+        let id = Uuid::new_v4();
+        let run = Arc::new(BattleRunHandle::for_test(id, RunnerState::Running, None));
+        battle
+            .lock()
+            .unwrap()
+            .replace_current(run.clone(), BattleSource::Battle);
+        set_automation_paused(true, state()).unwrap();
+        assert!(
+            run.transition_lifecycle(RunnerLifecycleEvent::VerificationBlocked)
+                .accepted
+        );
+        run.team_verification.lock().unwrap().report = Some(TeamVerificationReport {
+            run_id: id.to_string(),
+            check_id: 1,
+            issues: Vec::new(),
+        });
+        assert!(!run.control.snapshot().manual_pause);
+        assert!(set_automation_paused(false, state()).is_err());
+        assert_eq!(
+            serde_json::to_value(get_automation_status(state())).unwrap()["status"],
+            "paused"
+        );
+        assert!(run.state.lock().unwrap().awaiting_decision());
+        let retry = |check_id| {
+            resolve_team_verification(
+                id.to_string(),
+                check_id,
+                TeamVerificationDecision::Retry,
+                state(),
+            )
+        };
+        assert!(retry(2).is_err());
+        retry(1).unwrap();
+        assert!(retry(1).is_err());
+        stop_automation(state()).unwrap();
+        assert!(run.control.is_cancelled());
+        assert!(retry(1).is_err());
+    }
 
     #[test]
     fn two_runtime_instances_keep_region_device_and_shutdown_separate() {

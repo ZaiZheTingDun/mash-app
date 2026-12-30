@@ -58,7 +58,7 @@ struct Replay {
 
 impl Replay {
     fn new() -> Self {
-        let now = Instant::now();
+        let now = Instant::ZERO;
         Self {
             search: Search::new(now),
             now,
@@ -376,11 +376,180 @@ fn a_refresh_without_a_dialog_still_waits_for_redraw_before_scanning() {
     assert_eq!(r.search.refresh_count, 1);
 }
 
+fn requested_refresh() -> (Replay, Frame) {
+    let mut r = Replay::new();
+    r.scan_initial_list();
+    let bottom = page(2, Position::Bottom);
+    assert!(matches!(r.show(&bottom), Action::Refresh));
+    let mut dialog = bottom.clone();
+    dialog.refresh_confirm = true;
+    dialog.screen = "SupportRefreshConfirm".into();
+    dialog.rows.clear();
+    (r, dialog)
+}
+
 #[test]
-fn immediate_stop_interrupts_cooldown_wait() {
-    let run = BattleRunHandle::new(uuid::Uuid::new_v4(), RunnerState::Running, None);
-    run.request_stop();
-    let start = Instant::now();
-    run.wait_during_pinned_search(SUPPORT_REFRESH_AVAILABLE_TIMEOUT);
-    assert!(start.elapsed() < Duration::from_secs(1));
+fn resuming_rechecks_rows_and_preserves_the_refresh_in_progress() {
+    let (mut r, dialog) = requested_refresh();
+    assert!(matches!(r.show(&dialog), Action::Wait));
+    r.now += SUPPORT_REFRESH_DIALOG_CONFIRM_SETTLE;
+    r.search.resume_after_manual_pause();
+    // The interrupted probe read a frame newer than the last one passed to
+    // observe. The same cached frame can be returned right after resume.
+    assert!(matches!(r.show(&dialog), Action::Wait));
+    let frozen = r.search.previous.clone();
+    assert!(matches!(
+        r.search.observe(frozen.clone(), r.now),
+        Action::Wait
+    ));
+    // Waiting for a newer frame can time out and drop the sidecar cursor.
+    r.now += Duration::from_millis(350);
+    assert!(matches!(r.search.observe(None, r.now), Action::Wait));
+    assert!(matches!(r.search.observe(frozen, r.now), Action::Wait));
+    assert!(matches!(r.show(&dialog), Action::Confirm));
+    r.search.resume_after_manual_pause();
+    assert!(matches!(r.show(&dialog), Action::Wait));
+
+    let target = hit(page(3, Position::Top), 0);
+    assert!(matches!(r.show(&target), Action::Wait));
+    r.search.resume_after_manual_pause();
+    assert!(matches!(r.show(&target), Action::Wait));
+    assert!(matches!(r.show(&target), Action::Select(_)));
+    assert_eq!(r.search.refresh_count, 1);
+    assert!(r.search.reminded);
+}
+
+#[test]
+fn resumed_refresh_ignores_a_cached_list_even_after_the_redraw_wait() {
+    let (mut r, dialog) = requested_refresh();
+    let cached_list = r.search.previous.clone();
+    r.now += SUPPORT_REFRESH_DIALOG_APPEAR_TIMEOUT + SUPPORT_REFRESH_SETTLE;
+    r.search.resume_after_manual_pause();
+
+    // The stream stalled at the frame that prompted the refresh.
+    assert!(matches!(r.search.observe(cached_list, r.now), Action::Wait));
+    assert!(matches!(r.show(&dialog), Action::Wait));
+    assert!(matches!(r.show(&dialog), Action::Wait));
+    assert!(matches!(r.show(&dialog), Action::Confirm));
+    assert_eq!(r.search.refresh_count, 1);
+}
+
+#[test]
+fn resumed_refresh_without_a_dialog_resumes_scanning_on_a_newer_list() {
+    let (mut r, _) = requested_refresh();
+    r.now += SUPPORT_REFRESH_DIALOG_APPEAR_TIMEOUT + SUPPORT_REFRESH_SETTLE;
+    r.search.resume_after_manual_pause();
+
+    let top = hit(page(1, Position::Top), 0);
+    assert!(matches!(r.show(&top), Action::Wait));
+    assert!(matches!(r.show(&top), Action::Wait));
+    assert!(matches!(r.show(&top), Action::Select(_)));
+}
+
+#[test]
+fn resumed_confirmation_accepts_a_newer_frame_across_a_gap() {
+    let (mut r, dialog) = requested_refresh();
+    r.search.resume_after_manual_pause();
+    assert!(matches!(r.show(&dialog), Action::Wait));
+    // The next frame arrives after the sidecar's 350 ms wait expires.
+    r.now += Duration::from_millis(350);
+    assert!(matches!(r.search.observe(None, r.now), Action::Wait));
+    assert!(matches!(r.show(&dialog), Action::Confirm));
+    assert!(matches!(r.show(&dialog), Action::Wait));
+}
+
+#[test]
+fn resumed_confirmation_rechecks_a_replacement_stream_after_a_gap() {
+    let (mut r, mut dialog) = requested_refresh();
+    r.search.resume_after_manual_pause();
+    assert!(matches!(r.show(&dialog), Action::Wait));
+    r.now += SUPPORT_REFRESH_DIALOG_CONFIRM_SETTLE;
+    assert!(matches!(r.search.observe(None, r.now), Action::Wait));
+
+    // A higher frame number on a different stream is not evidence of progress.
+    dialog.stream_id = "reconnected".into();
+    assert!(matches!(r.show(&dialog), Action::Wait));
+    r.now += Duration::from_millis(350);
+    assert!(matches!(r.search.observe(None, r.now), Action::Wait));
+    assert!(matches!(r.show(&dialog), Action::Confirm));
+}
+
+#[test]
+fn resumed_confirmation_keeps_its_deadline_across_stream_changes_and_pauses() {
+    let (mut r, mut dialog) = requested_refresh();
+    r.search.resume_after_manual_pause();
+    assert!(matches!(r.show(&dialog), Action::Wait));
+    let deadline = r.search.progress_at + SUPPORT_REFRESH_DIALOG_DISMISS_TIMEOUT;
+    r.now += SUPPORT_REFRESH_DIALOG_CONFIRM_SETTLE;
+    dialog.stream_id = "reconnected".into();
+    assert!(matches!(r.show(&dialog), Action::Wait));
+    r.search.resume_after_manual_pause();
+    assert!(matches!(r.show(&dialog), Action::Wait));
+    let frozen = r.search.previous.clone();
+    assert!(matches!(
+        r.search.observe(frozen, deadline),
+        Action::Pause(SearchIssue::Confirmation)
+    ));
+}
+
+#[test]
+fn resuming_cooldown_discards_cached_rows_but_keeps_progress_and_budget() {
+    let mut r = Replay::new();
+    r.scan_initial_list();
+    r.search.refresh_count = 3;
+    let progress_at = r.search.progress_at;
+    let bottom = page(2, Position::Bottom);
+    r.search.resume_after_manual_pause();
+    assert!(r.search.previous.is_none());
+    assert_eq!(r.search.progress_at, progress_at);
+    assert!(r.search.reminded);
+    assert!(matches!(r.show(&bottom), Action::Wait));
+    assert!(matches!(r.show(&bottom), Action::Refresh));
+    assert_eq!(r.search.refresh_count, 4);
+}
+
+#[test]
+fn cooldown_resumes_with_the_remaining_interval_or_stops_without_another_probe() {
+    use std::sync::mpsc;
+
+    let limit = Duration::from_secs(5);
+    for stop in [false, true] {
+        let run = Arc::new(BattleRunHandle::for_test(
+            uuid::Uuid::new_v4(),
+            RunnerState::Running,
+            None,
+        ));
+        run.control.set_test_time(Duration::ZERO);
+        run.set_paused(true).unwrap();
+        let worker = run.clone();
+        let (send, states) = mpsc::channel();
+        let (finish, result) = mpsc::channel();
+        thread::spawn(move || {
+            let waited = worker.wait_at_boundary(
+                SUPPORT_REFRESH_AVAILABLE_POLL,
+                &mut RunStatistics::new(None),
+                |_| send.send(worker.state.lock().unwrap().status()).unwrap(),
+            );
+            finish.send(waited).unwrap();
+        });
+
+        assert_eq!(states.recv_timeout(limit).unwrap(), "paused");
+        let held = Duration::from_secs(20);
+        run.control.set_test_time(held);
+        if stop {
+            run.request_stop();
+            assert!(matches!(
+                result.recv_timeout(limit).unwrap(),
+                Err(AutomationError::Cancelled)
+            ));
+        } else {
+            run.set_paused(false).unwrap();
+            assert_eq!(states.recv_timeout(limit).unwrap(), "running");
+            assert!(matches!(result.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            run.control
+                .set_test_time(held + SUPPORT_REFRESH_AVAILABLE_POLL);
+            assert!(matches!(result.recv_timeout(limit).unwrap(), Ok(true)));
+        }
+        assert!(states.try_recv().is_err());
+    }
 }
