@@ -4,6 +4,7 @@
     "collectionNo": 1,
     "nameCN": "玛修·基列莱特",
     "nameJP": "マシュ・キリエライト",
+    "nameTW": "瑪修．基利艾拉特",
     "className": "shielder",
     "type": "heroine",
     "rarity": 4,
@@ -241,6 +242,27 @@
     ]
   },
   {
+    "id": 2300100,
+    "collectionNo": 166,
+    "classId": 23,
+    "nameCN": "BB",
+    "nameJP": "ＢＢ",
+    "nameTW": "BB",
+    "className": "moonCancer",
+    "type": "normal",
+    "rarity": 4,
+    "noblePhantasms": [
+      {
+        "id": 2300101,
+        "name": "Cursed Cupid Cleanser",
+        "nameJP": "Ｃ.Ｃ.Ｃ.",
+        "nameCN": "C.C.C.",
+        "card": "1",
+        "cardName": "arts"
+      }
+    ]
+  },
+  {
     "id": 9939130,
     "collectionNo": 168,
     "nameCN": "BeastⅢ／R",
@@ -256,6 +278,48 @@
         "nameCN": "Sukhavati Heaven's Hole",
         "card": "1",
         "cardName": "arts"
+      }
+    ]
+  },
+  {
+    "id": 603100,
+    "collectionNo": 189,
+    "classId": 6,
+    "nameCN": "刑部姬",
+    "nameJP": "刑部姫",
+    "nameTW": "刑部姬",
+    "className": "assassin",
+    "type": "normal",
+    "rarity": 5,
+    "noblePhantasms": [
+      {
+        "id": 603102,
+        "name": "Hakurojyou no Hyakkihachitendousama",
+        "nameJP": "白鷺城の百鬼八天堂様",
+        "nameCN": "白鹭城百鬼八天堂大人",
+        "card": "3",
+        "cardName": "quick"
+      }
+    ]
+  },
+  {
+    "id": 2300200,
+    "collectionNo": 220,
+    "classId": 23,
+    "nameCN": "BB",
+    "nameJP": "ＢＢ",
+    "nameTW": "BB",
+    "className": "moonCancer",
+    "type": "normal",
+    "rarity": 5,
+    "noblePhantasms": [
+      {
+        "id": 2300201,
+        "name": "Cursed Cutting Crater",
+        "nameJP": "Ｃ.Ｃ.Ｃ.",
+        "nameCN": "C.C.C.",
+        "card": "2",
+        "cardName": "buster"
       }
     ]
   },
@@ -322,6 +386,27 @@
         ],
         "nameJP": "大いなる石像神",
         "nameCN": "伟大的石像神"
+      }
+    ]
+  },
+  {
+    "id": 203600,
+    "collectionNo": 262,
+    "classId": 2,
+    "nameCN": "刑部姬",
+    "nameJP": "刑部姫",
+    "nameTW": "刑部姬",
+    "className": "archer",
+    "type": "normal",
+    "rarity": 4,
+    "noblePhantasms": [
+      {
+        "id": 203601,
+        "name": "Hakurojyou Senshiki MILIMILI Night Fever",
+        "nameJP": "白鷺城・千式ミリミリナイトフィーバー！",
+        "nameCN": "白鹭城·千式MILIMILI午夜狂欢！",
+        "card": "2",
+        "cardName": "buster"
       }
     ]
   },
@@ -436,6 +521,7 @@
     "collectionNo": 394,
     "nameCN": "托勒密",
     "nameJP": "プトレマイオス",
+    "nameTW": "托勒密",
     "className": "archer",
     "type": "normal",
     "rarity": 5,
@@ -556,6 +642,54 @@
         ],
         "nameJP": "スターシエル",
         "nameCN": "星之希耶尔"
+      }
+    ]
+  },
+  {
+    "id": 2300600,
+    "collectionNo": 421,
+    "classId": 23,
+    "nameCN": "ＢＢ迪拜",
+    "nameJP": "ＢＢドバイ",
+    "nameTW": "ＢＢ杜拜",
+    "className": "moonCancer",
+    "type": "normal",
+    "rarity": 5,
+    "noblePhantasms": [
+      {
+        "id": 2300601,
+        "name": "Cosmos Craft Crater",
+        "nameJP": "Ｃ.Ｃ.Ｃ.",
+        "nameCN": "Ｃ.Ｃ.Ｃ.",
+        "card": "1",
+        "cardName": "arts"
+      },
+      {
+        "id": 2300698,
+        "name": "Gold Gigant Garment",
+        "nameJP": "Ｇ.Ｇ.Ｇ.",
+        "nameCN": "Ｇ.Ｇ.Ｇ.",
+        "card": "1",
+        "cardName": "arts"
+      }
+    ],
+    "overWriteServantNames": [
+      {
+        "ids": [
+          2
+        ],
+        "nameJP": "ＢＢコスモ",
+        "nameCN": "ＢＢ宇宙",
+        "nameTW": "ＢＢ宇宙"
+      },
+      {
+        "ids": [
+          3,
+          4
+        ],
+        "nameJP": "ゴールデンＢＢ",
+        "nameCN": "黄金ＢＢ",
+        "nameTW": "黃金ＢＢ"
       }
     ]
   },

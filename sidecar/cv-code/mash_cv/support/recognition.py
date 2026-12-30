@@ -22,9 +22,13 @@ from mash_cv.support.levels import (
 )
 from mash_cv.support.names import (
     _expected_names_or_single,
+    _matches_catalog_name,
+    _normalize_support_name_text,
     _pair_candidates,
     _score_fragments,
+    _variant_evidence,
 )
+from mash_cv.support.pinned_assets import FaceScores, support_face_matches
 from mash_cv.support.row_text import (
     _rows_from_anchors,
     _support_recognize_anchor_rows,
@@ -77,6 +81,89 @@ def _support_full_list_ocr(ocr: Any, crop: np.ndarray):
     return ocr(crop)
 
 
+def _name_only_row(candidate: dict, list_region: dict) -> dict:
+    nr = candidate["region"]
+    region = {
+        "x": list_region["x"], "w": list_region["w"], "y": nr["y"],
+        "h": max(nr["h"], SUPPORT_NAME_ONLY_ROW_H),
+    }
+    return {
+        "rowRegion": region,
+        "tap": {"x": region["x"] + region["w"] / 2, "y": region["y"] + region["h"] / 2},
+        "nameText": candidate["text"],
+        "nameScore": candidate["score"],
+        "nameMatchedName": candidate["matchedName"],
+        "nameRegion": nr,
+        "npText": "",
+        "npScore": 0.0,
+        "npRegion": dict(nr),
+        "npMatchedName": "",
+    }
+
+
+def _merge_support_rows(
+    text_rows: list[dict],
+    anchor_rows: list[dict],
+    scores: dict[float, FaceScores],
+    faces: dict,
+    excluded_names: list[str],
+    np_threshold: float,
+    rejected: set[float],
+) -> list[dict]:
+    """Resolve each visible row once. Preserve text-only rows outside the button scan."""
+    variant = faces.get("variant")
+    # Old requests did not say whether a variant needed a text check.
+    can_confirm = "competitorSizes" in faces or faces.get("sharedLabels", False)
+    by_anchor = {}
+    result = []
+    for row in text_rows:
+        anchor = row.get("scoreAnchor")
+        if not anchor:
+            # A shifted whole-list box can miss the button tolerance but still
+            # be the very same OCR fragment projected onto a visible row.
+            for visible in anchor_rows:
+                same_name = visible["nameText"] and visible["nameRegion"] == row["nameRegion"]
+                same_np = visible["npText"] and visible["npRegion"] == row["npRegion"]
+                if same_name or same_np:
+                    anchor = row["scoreAnchor"] = visible["scoreAnchor"]
+                    break
+        if anchor:
+            by_anchor.setdefault(anchor["y"], row)
+        elif not variant or _variant_evidence(row, variant, np_threshold) is True:
+            result.append(row)
+
+    for visible in anchor_rows:
+        y = visible["scoreAnchor"]["y"]
+        match = scores.get(y)
+        paired = by_anchor.get(y)
+        if y in rejected or (match and match.rejects_text_match):
+            continue
+        # The projected strips also retain text that failed OCR pairing, including
+        # the full name of a rival and a sibling form's different Noble Phantasm.
+        name = _normalize_support_name_text(visible["nameText"])
+        if any(_matches_catalog_name(name, n) for n in excluded_names):
+            rejected.add(y)
+            continue
+        confirmed = can_confirm and match and match.confirms_target
+        candidate = paired or visible
+        # A name-only fallback has blank NP fields. Preserve the actual strip
+        # for portrait hits and use it to check for conflicting forms.
+        if paired and not paired["npText"] and visible["npText"]:
+            candidate = {**paired, **{k: visible[k] for k in ("npText", "npScore", "npRegion", "npMatchedName")}}
+        if variant:
+            evidence = _variant_evidence(candidate, variant, np_threshold)
+            if evidence is False:
+                rejected.add(y)
+                continue
+            if evidence is None:
+                continue
+        if confirmed:
+            result.append(candidate)
+        elif paired:
+            result.append(paired)
+    return sorted(result, key=lambda row: row["rowRegion"]["y"])
+
+
 def _find_supports(
     ocr_service: OcrService,
     store: TemplateStore,
@@ -92,15 +179,14 @@ def _find_supports(
     excluded_names: Optional[list[str]] = None,
     require_np_match: bool = False,
     support_full_list_ocr_fallback: bool = False,
-    _force_full_list_ocr: bool = False,
     match_any_servant: bool = False,
+    support_faces: Optional[dict] = None,
 ) -> dict:
-    """OCR the support-select list region and return matched support rows.
+    """Identify support rows by portrait and same-row labels.
 
-    A row is considered a match iff a name fragment that fuzzy-matches
-    one of ``expected_names`` and an NP fragment that fuzzy-matches one of
-    ``expected_np_names`` are detected with their y-centers within
-    ``pair_dy`` of each other. Synthesized row bbox = union of the pair,
+    Match name and NP fragments with their y-centers within ``pair_dy``
+    of each other. Use clear portrait matches to resolve shared labels,
+    including labels missed by OCR. Synthesized row bbox = union of the pair,
     expanded horizontally to the full ``list_region`` width so the
     downstream tap point lands on the row's tap target.
 
@@ -189,174 +275,78 @@ def _find_supports(
     if crop.size == 0:
         return {"supports": [], "diagnostics": diag}
 
-    ocr = ocr_service.get_ocr()
-    if ocr is None:
-        return {
-            "supports": [],
-            "diagnostics": diag,
-            "error": "RapidOCR not available",
-        }
+    faces = {} if match_any_servant else support_faces or {}
+    scores = support_face_matches(img, confirm_anchors, faces) if faces else {}
+    text_panels = [_support_text_panel_position(img, a["y"]) for a in confirm_anchors]
+    rejected: set[float] = set()
 
-    used_anchor_row_ocr = False
-    if _force_full_list_ocr:
-        # Shape/template anchor detection can be unavailable on old resource
-        # bundles or unusual layouts. Preserve the proven whole-list detector
-        # as a correctness fallback instead of turning those pages into an
-        # unconditional miss.
-        text_panels = [None] * len(confirm_anchors)
-        raw, _ = _support_full_list_ocr(ocr, crop)
-    else:
-        text_panels = [_support_text_panel_position(img, float(anchor["y"])) for anchor in confirm_anchors]
-        raw = _support_recognize_anchor_rows(
-            img,
-            ocr,
-            confirm_anchors,
-            text_panels,
-            crop_origin=(rx, ry),
-            list_bottom=ry + rh,
-        )
-        used_anchor_row_ocr = bool(raw)
-        if not raw:
-            # Shape/template anchor detection can be unavailable on old resource
-            # bundles or unusual layouts. Preserve the proven whole-list detector
-            # as a correctness fallback instead of turning those pages into an
-            # unconditional miss.
-            raw, _ = _support_full_list_ocr(ocr, crop)
-    if not raw:
-        return {"supports": [], "diagnostics": diag}
-
-    def fallback_to_full_list(result: dict) -> dict:
-        """Optionally retry a fast anchor-row miss with full-list OCR."""
-        if support_full_list_ocr_fallback and used_anchor_row_ocr and not result["supports"]:
-            return _find_supports(
-                ocr_service,
-                store,
-                img,
-                list_region,
-                expected_name,
-                expected_np_names,
-                name_threshold,
-                np_threshold,
-                pair_dy,
-                include_support_details,
-                expected_names,
-                excluded_names,
-                require_np_match,
-                _force_full_list_ocr=True,
-            )
-        return result
-
-    diag["fragmentCount"] = int(len(raw))
-
-    name_cands, np_cands, fragments = _score_fragments(
-        raw,
-        (rx, ry),
-        (w, h),
-        expected_name_candidates,
-        excluded_name_candidates,
-        expected_np_names,
-        name_threshold,
-        np_threshold,
+    # Skip identity OCR only when every visible row is already resolved and
+    # neither conflicting labels, selected forms nor filter details need text.
+    portraits_only = (
+        bool(confirm_anchors) and len(scores) == len(confirm_anchors)
+        and "competitorSizes" in faces and not faces["competitorSizes"]
+        and not (excluded_name_candidates or faces.get("variant") or include_support_details)
+        and all(score.confirms_target for score in scores.values())
     )
-    diag["nameCandidates"] = [
-        {
-            "text": c["text"],
-            "score": c["score"],
-            "matchedName": c["matchedName"],
-            "region": c["region"],
-        }
-        for c in name_cands
-    ]
-    diag["npCandidates"] = [
-        {
-            "text": c["text"],
-            "score": c["score"],
-            "matchedName": c["matchedName"],
-            "region": c["region"],
-        }
-        for c in np_cands
-    ]
-    diag["fragments"] = fragments
+    raw = []
+    retry = False
+    if not portraits_only:
+        ocr = ocr_service.get_ocr()
+        if ocr is None:
+            return {"supports": [], "diagnostics": diag, "error": "RapidOCR not available"}
+        raw = _support_recognize_anchor_rows(
+            img, ocr, confirm_anchors, text_panels, crop_origin=(rx, ry), list_bottom=ry + rh,
+        )
+        if raw:
+            retry = support_full_list_ocr_fallback and not match_any_servant
+        else:
+            # Missing buttons and layouts without usable strips still support full-list OCR.
+            raw, _ = _support_full_list_ocr(ocr, crop)
 
-    if match_any_servant:
-        rows = _rows_from_anchors(confirm_anchors, text_panels, fragments, list_region)
+    while True:
+        name_cands, np_cands, fragments = _score_fragments(
+            raw or [], (rx, ry), (w, h), expected_name_candidates, excluded_name_candidates,
+            expected_np_names, name_threshold, np_threshold,
+        )
+        if match_any_servant:
+            rows = _rows_from_anchors(confirm_anchors, text_panels, fragments, list_region) if raw else []
+            _support_attach_score_anchors(store, img, rows, confirm_anchors)
+            break
+
+        rows = _pair_candidates(name_cands, np_cands, pair_dy, list_region)
+        # A form with a distinct name but no unique NP (Olga) may inherit the
+        # base NP. An NP on the next row must not suppress the full name here.
+        variant = faces.get("variant") or {}
+        name_identifies_form = variant.get("names") and not variant.get("npNames")
+        if not require_np_match and (not np_cands or name_identifies_form):
+            paired = [r["nameRegion"] for r in rows]
+            rows.extend(_name_only_row(c, list_region) for c in name_cands if c["region"] not in paired)
+            rows.sort(key=lambda r: r["rowRegion"]["y"])
         _support_attach_score_anchors(store, img, rows, confirm_anchors)
-        if include_support_details:
-            _support_add_details(ocr_service, store, img, rows, fragments)
-        return {"supports": rows, "diagnostics": diag}
-
-    # Name-only fallback. We synthesize one row per above-threshold name
-    # candidate (expanded horizontally to the full list region) instead
-    # of returning ``[]`` whenever the strict pairing path can't run:
-    #
-    # 1. ``expected_np_names`` is empty — happens for CN servants whose
-    #    Atlas JP NP names didn't survive the JP→CN translation step.
-    # 2. ``expected_np_names`` is non-empty but no OCR fragment cleared
-    #    ``np_threshold`` for any of them — happens when mooncell's
-    #    ``name_cn`` for the NP doesn't match the in-game CN string
-    #    (different official translation, different word order, etc.).
-    #
-    # Either way, blocking the run on a metadata bug we already know
-    # about is worse than proceeding without the NP cross-check.
-    # ``nameOnlyFallback`` + ``nameOnlyReason`` flag the degraded path
-    # so the debug UI can warn the operator and the runner can decide
-    # whether to still trust the row (e.g. by leaning harder on the CE
-    # icon verification that runs after the row is selected).
-    # ``npText`` / ``npScore`` / ``npMatchedName`` stay empty so a
-    # consumer can always tell name-only rows apart from paired ones.
-    if not name_cands:
-        # No name match at all — there's nothing to fall back to.
-        # Return empty supports with full diagnostics so the debug UI
-        # can show the closest sub-threshold name fragment.
-        return fallback_to_full_list({"supports": [], "diagnostics": diag})
-
-    if require_np_match and (not expected_np_names or not np_cands):
-        diag["nameOnlyReason"] = "npMatchRequired"
-        return fallback_to_full_list({"supports": [], "diagnostics": diag})
-
-    if not expected_np_names or not np_cands:
-        diag["nameOnlyFallback"] = True
-        diag["nameOnlyReason"] = "noNpExpected" if not expected_np_names else "noNpAboveThreshold"
-        rows: list[dict] = []
-        for nc in name_cands:
-            nr = nc["region"]
-            row_x = list_region["x"]
-            row_w = list_region["w"]
-            row_region = {
-                "x": float(row_x),
-                "y": float(nr["y"]),
-                "w": float(row_w),
-                "h": float(max(nr["h"], SUPPORT_NAME_ONLY_ROW_H)),
-            }
-            tap = {
-                "x": float(row_x + row_w / 2.0),
-                "y": float(nr["y"] + row_region["h"] / 2.0),
-            }
-            rows.append(
-                {
-                    "rowRegion": row_region,
-                    "tap": tap,
-                    "nameText": nc["text"],
-                    "nameScore": float(nc["score"]),
-                    "nameMatchedName": nc["matchedName"],
-                    "nameRegion": nr,
-                    "npText": "",
-                    "npScore": 0.0,
-                    "npRegion": dict(nr),
-                    "npMatchedName": "",
-                }
+        if faces:
+            visible = _rows_from_anchors(
+                confirm_anchors, text_panels, fragments, list_region, use_ocr_scores=True,
             )
-        rows.sort(key=lambda s: s["rowRegion"]["y"])
-        _support_attach_score_anchors(store, img, rows, confirm_anchors)
-        if include_support_details:
-            _support_add_details(ocr_service, store, img, rows, fragments)
-        return {"supports": rows, "diagnostics": diag}
+            rows = _merge_support_rows(rows, visible, scores, faces, excluded_name_candidates, np_threshold, rejected)
+        if rows or not retry:
+            # The warning describes the whole page. A form-specific name may
+            # identify just one row even when another row has a matching NP.
+            if not np_cands and any(row["nameRegion"] == row["npRegion"] for row in rows):
+                diag["nameOnlyFallback"] = True
+                diag["nameOnlyReason"] = "noNpExpected" if not expected_np_names else "noNpAboveThreshold"
+            elif require_np_match and name_cands and not np_cands and not rows:
+                diag["nameOnlyReason"] = "npMatchRequired"
+            break
+        retry = False
+        raw, _ = _support_full_list_ocr(ocr, crop)
 
-    supports = _pair_candidates(name_cands, np_cands, pair_dy, list_region)
-    _support_attach_score_anchors(store, img, supports, confirm_anchors)
+    diag["fragmentCount"] = len(fragments)
+    for field, candidates in (("nameCandidates", name_cands), ("npCandidates", np_cands)):
+        diag[field] = [{key: value for key, value in c.items() if key != "yc"} for c in candidates]
+    diag["fragments"] = fragments
     if include_support_details:
-        _support_add_details(ocr_service, store, img, supports, fragments)
-    return fallback_to_full_list({"supports": supports, "diagnostics": diag})
+        _support_add_details(ocr_service, store, img, rows, fragments)
+    return {"supports": rows, "diagnostics": diag}
 
 
 def _support_add_details(

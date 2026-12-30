@@ -15,8 +15,20 @@ pub(crate) enum SupportLevelFilter {
     WaitingForPanel,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+// Less than half the sidecar's 0.05 anchor deduplication distance. Compare
+// against the first frame so successive small shifts cannot move a row.
+const SUPPORT_PANEL_ANCHOR_TOLERANCE: f64 = 0.02;
+
+#[derive(Debug, Clone)]
+struct SupportPanelAnchor {
+    servant_id: u32,
+    variant_key: String,
+    y: f64,
+}
+
+#[derive(Debug, Default, Clone)]
 pub(crate) struct SupportLevelCandidateProgress {
+    first_anchor: Option<SupportPanelAnchor>,
     pub(crate) owned_met: bool,
     pub(crate) append_met: bool,
     /// How many times we've tapped the "技能显示切换" button while still
@@ -35,9 +47,49 @@ pub(crate) struct SupportLevelPanelProgress {
 }
 
 impl SupportLevelPanelProgress {
-    pub(crate) fn activate_candidate(&mut self, key: &str) {
+    fn activate_row(
+        &mut self,
+        config: &RunConfig,
+        row: &SupportRowMatch,
+    ) -> &mut SupportLevelCandidateProgress {
+        let (Some(servant_id), Some(anchor)) = (config.support_servant_id, row.score_anchor) else {
+            return self.activate_candidate(&format!(
+                "{}|{}|{:.3}",
+                row.name_text, row.np_matched_name, row.row_region.y
+            ));
+        };
+        let variant_key = config
+            .support_servant_variant_key
+            .as_deref()
+            .unwrap_or_default();
+        let key = self
+            .candidates
+            .iter()
+            .filter_map(|(key, progress)| {
+                let first = progress.first_anchor.as_ref()?;
+                let distance = (first.y - anchor.y).abs();
+                (first.servant_id == servant_id
+                    && first.variant_key == variant_key
+                    && distance <= SUPPORT_PANEL_ANCHOR_TOLERANCE + f64::EPSILON)
+                    .then_some((distance, key))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)))
+            .map(|(_, key)| key.clone())
+            .unwrap_or_else(|| format!("{servant_id}|{variant_key}|{}", anchor.y));
+        let candidate = self.activate_candidate(&key);
+        candidate
+            .first_anchor
+            .get_or_insert_with(|| SupportPanelAnchor {
+                servant_id,
+                variant_key: variant_key.to_owned(),
+                y: anchor.y,
+            });
+        candidate
+    }
+
+    pub(crate) fn activate_candidate(&mut self, key: &str) -> &mut SupportLevelCandidateProgress {
         self.candidate_key = Some(key.to_string());
-        self.candidates.entry(key.to_string()).or_default();
+        self.candidates.entry(key.to_string()).or_default()
     }
 
     pub(crate) fn current_candidate(&self) -> Option<&SupportLevelCandidateProgress> {
@@ -148,13 +200,6 @@ pub(crate) fn support_first_level_mismatch(
 /// "the value wasn't read" reads distinctly from "the value was zero".
 pub(crate) fn format_actual_level(actual: Option<u32>) -> String {
     actual.map(|v| v.to_string()).unwrap_or_else(|| "-".into())
-}
-
-pub(crate) fn support_level_candidate_key(row: &SupportRowMatch) -> String {
-    format!(
-        "{}|{}|{:.3}",
-        row.name_text, row.np_matched_name, row.row_region.y
-    )
 }
 
 pub(crate) fn format_optional_levels(levels: &[Option<u32>]) -> String {
@@ -280,11 +325,7 @@ pub(crate) fn support_row_matches_level_requirements_with_progress(
         return SupportLevelFilter::Pass;
     }
 
-    let key = support_level_candidate_key(row);
-    progress.activate_candidate(&key);
-    let candidate = progress
-        .current_candidate_mut()
-        .expect("candidate was activated before evaluating support levels");
+    let candidate = progress.activate_row(config, row);
 
     match row.skill_panel.as_deref() {
         Some("owned") if needs_owned => {

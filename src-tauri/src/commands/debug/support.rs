@@ -242,14 +242,9 @@ pub fn debug_find_supports(
         .ok_or_else(|| "debug sidecar not initialized".to_string())?;
     let find_result: Result<FindSupportsResult, crate::screen::CvError> = client.find_supports(
         Some(&image_path),
-        &meta.name,
-        &meta.names,
-        &meta.excluded_names,
-        &meta.np_names,
-        meta.require_np_match,
+        Some(&meta),
         true,
         support_full_list_ocr_fallback,
-        false,
     );
     let release_result = client.release_ocr();
     let result = find_result?;

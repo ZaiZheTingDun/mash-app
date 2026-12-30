@@ -14,12 +14,17 @@ pub(super) struct SupportSearch {
 }
 
 impl SupportSearch {
+    /// Scrolling and changing tabs can put another friend at the same anchor.
+    pub(super) fn begin_page(&mut self, scroll_count: u32) {
+        self.scroll_count = scroll_count;
+        self.levels = SupportLevelPanelProgress::default();
+    }
+
     fn reset_rows(&mut self) {
-        self.scroll_count = 0;
+        self.begin_page(0);
         // A refreshed list can snap back to all classes. Discard skill evidence
         // for the previous row and reapply the tab on the next observation.
         self.class = SupportClassSearchProgress::default();
-        self.levels = SupportLevelPanelProgress::default();
     }
 
     pub(super) fn refresh(&mut self) {
