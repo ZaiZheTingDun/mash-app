@@ -315,6 +315,78 @@ fn counter(n: u8) -> serde_json::Value {
 }
 
 #[test]
+fn material_density_is_checked_independently_before_filtering() {
+    for already_max in [false, true] {
+        let mut replies = vec![element(true), element(already_max)];
+        if !already_max {
+            replies.push(element(true));
+        }
+        replies.push(counter(0));
+        let (mut touch, mut client, mut rig) = setup(replies);
+        let mut runner = runner(
+            &mut touch,
+            &mut client,
+            &rig,
+            CraftEssenceEnhancementMode::QpEfficient,
+        );
+        drive(
+            &mut rig,
+            || {
+                runner.handle_craft_essence_select(true)?;
+                // Resume on the main screen after selecting the packet base.
+                runner.strategy_stage = StrategyStage::PacketSelected;
+                runner.handle_strategy_main(false)?;
+                runner.handle_strategy_material_select()
+            },
+            |rig| {
+                elapse(rig, 800);
+                elapse(rig, 850);
+                if !already_max {
+                    elapse(rig, 500);
+                }
+                elapse(rig, 800);
+            },
+        )
+        .unwrap();
+        let mut actions = vec![tap(FILTER_BUTTON), tap(MATERIAL_SELECT_BUTTON)];
+        if !already_max {
+            actions.push(tap(GRID_DENSITY_BUTTON));
+        }
+        actions.push(tap(FILTER_BUTTON));
+        assert_eq!(rig.actions(), actions);
+        assert_eq!(
+            client.scripted_requests()[1]["element"],
+            "button_scale_level_3"
+        );
+    }
+}
+
+#[test]
+fn unconfirmed_material_density_stops_on_the_material_screen_before_selecting_cards() {
+    let (mut touch, mut client, mut rig) = setup(vec![element(false); 4]);
+    let mut runner = runner(
+        &mut touch,
+        &mut client,
+        &rig,
+        CraftEssenceEnhancementMode::QpEfficient,
+    );
+    runner.strategy_stage = StrategyStage::PacketSelected;
+    let err = drive(
+        &mut rig,
+        || runner.handle_strategy_material_select(),
+        |rig| {
+            for _ in 0..3 {
+                elapse(rig, 500);
+            }
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.screen(), "MaterialSelect");
+    assert!(err.to_string().contains("button_scale_level_3"));
+    assert_eq!(rig.actions(), vec![tap(GRID_DENSITY_BUTTON); 3]);
+}
+
+#[test]
 fn card_and_decide_resume_the_remaining_wait_without_reusing_a_packet() {
     let mut packet = grids().sparse.cells[5].clone();
     packet.locked = false;
@@ -336,7 +408,7 @@ fn card_and_decide_resume_the_remaining_wait_without_reusing_a_packet() {
     runner.reset_material_selection();
     runner.filter_two_star_enabled = Some(false);
     runner.order_configured = true;
-    runner.density_checked = true;
+    runner.materials.density_checked = true;
     drive(
         &mut rig,
         || -> AutomationResult<()> {
@@ -408,7 +480,7 @@ fn same_copy_counter_retries_survive_pause_and_stop_without_confirmation() {
     runner.strategy_stage = StrategyStage::PacketSelected;
     runner.materials.selected = 1;
     runner.materials.pending = true;
-    runner.density_checked = true;
+    runner.materials.density_checked = true;
     let err = drive(
         &mut rig,
         || {
@@ -443,7 +515,7 @@ fn stop_mid_batch_preserves_the_one_successful_tap_and_skips_remaining_cards() {
     runner.strategy_stage = StrategyStage::BombBaseSelected;
     runner.filter_two_star_enabled = Some(false);
     runner.order_configured = true;
-    runner.density_checked = true;
+    runner.materials.density_checked = true;
     runner.materials.reset_needed = false;
     let err = drive(
         &mut rig,

@@ -18,9 +18,9 @@ impl CraftEssenceEnhancementRunner<'_> {
             self.wait_ms(700)?;
             return Ok(Step::Continue);
         }
-        if !self.density_checked {
-            self.ensure_max_density()?;
-            self.density_checked = true;
+        if !self.target_density_checked {
+            self.ensure_max_density("CraftEssenceSelect")?;
+            self.target_density_checked = true;
         }
         if self.filter_two_star_enabled != Some(false) {
             self.filter_two_star_desired = false;

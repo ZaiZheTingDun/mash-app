@@ -84,6 +84,8 @@ def test_craft_essence_target_list_with_existing_target_is_not_material_list(cv_
             "element_enhancement_ce_scroll_end",
         ),
         ("select_exp.png", "button_enhancement_ce_clean_all_select"),
+        ("select_exp.png", "button_scale_level_3"),
+        ("material_same_target_markers.png", "button_scale_level_3"),
         ("select_ce_filter.png", "dialog_enhancement_ce_filter"),
         ("select_ce_filter.png", "button_enhancement_ce_filter_init"),
         ("select_ce_order.png", "dialog_enhancement_ce_order"),

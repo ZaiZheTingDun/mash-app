@@ -13,6 +13,7 @@ pub(super) struct MaterialSelection {
     pub(super) committed: bool,
     pub(super) remaining: Vec<String>,
     pub(super) seen: HashSet<String>,
+    density_checked: bool,
     selected: u8,
     same_copy: bool,
     pending: bool,
@@ -79,9 +80,9 @@ impl CraftEssenceEnhancementRunner<'_> {
         }
         self.unexpected_material_checks = 0;
 
-        if !self.density_checked {
-            self.ensure_max_density()?;
-            self.density_checked = true;
+        if !self.materials.density_checked {
+            self.ensure_max_density("MaterialSelect")?;
+            self.materials.density_checked = true;
         }
         let batch = Batch::new(
             self.strategy_stage,
