@@ -240,19 +240,21 @@ fn lifecycle_covers_start_finish_stop_and_failure() {
 
 #[test]
 fn restored_task_reports_its_strategy_with_status_and_errors_for_its_profile() {
-    let (_, rig) = Rig::new(AutomationKind::CraftEssenceEnhancement);
+    let kind = AutomationKind::CraftEssenceEnhancement;
+    let (_, rig) = Rig::new(kind);
+    let publisher = crate::automation_protocol::ControlPublisher::default();
     let handle = CraftEssenceEnhancementRunnerHandle::starting(
         CraftEssenceEnhancementMode::Fast,
-        rig.control.clone(),
+        publisher.bind(kind, rig.control.clone()),
     );
-    let worker = handle.clone();
+    let worker_state = handle.state.clone();
     let other = CraftEssenceEnhancementRunnerHandle::new_idle();
     let read = || serde_json::to_value(handle.snapshot()).unwrap();
     assert_eq!(
         read(),
         serde_json::json!({"status": "starting", "mode": "fast"})
     );
-    *worker.state.lock().unwrap() = CraftEssenceEnhancementRunnerState::Running;
+    *worker_state.lock().unwrap() = CraftEssenceEnhancementRunnerState::Running;
     assert_eq!(
         read(),
         serde_json::json!({"status": "running", "mode": "fast"})
@@ -261,7 +263,7 @@ fn restored_task_reports_its_strategy_with_status_and_errors_for_its_profile() {
         serde_json::to_value(other.snapshot()).unwrap(),
         serde_json::json!({"status": "idle", "mode": "qpEfficient"})
     );
-    *worker.state.lock().unwrap() = CraftEssenceEnhancementRunnerState::Error {
+    *worker_state.lock().unwrap() = CraftEssenceEnhancementRunnerState::Error {
         message: "识别失败".into(),
     };
     assert_eq!(

@@ -3,6 +3,7 @@
 use super::*;
 use crate::automation_control::AutomationControl;
 use crate::automation_error::{AutomationError, AutomationResult};
+use crate::automation_protocol::ControlPublisher;
 use crate::craft_essence_enhancement_runner::{
     lifecycle_transition, server_supported, CraftEssenceCompletion,
     CraftEssenceEnhancementAutomationEvent as Event, CraftEssenceEnhancementMode as Mode,
@@ -13,8 +14,8 @@ use crate::craft_essence_enhancement_runner::{
 use crate::device::DeviceTarget;
 use crate::device_operation::DeviceOperationLease;
 
-const OPERATION: DeviceOperation =
-    DeviceOperation::Automation(AutomationKind::CraftEssenceEnhancement);
+const KIND: AutomationKind = AutomationKind::CraftEssenceEnhancement;
+const OPERATION: DeviceOperation = DeviceOperation::Automation(KIND);
 
 fn event(state: &State, mode: Mode, screen: &str, message: &str) -> Event {
     Event {
@@ -32,6 +33,10 @@ fn emit(app: &crate::ProfileApp, event: Event) {
 }
 
 impl Handle {
+    pub(super) fn status(&self) -> State {
+        self.state.lock().unwrap().clone()
+    }
+
     fn transition(&self, action: LifecycleEvent) -> State {
         let mut state = self.state.lock().unwrap();
         *state = lifecycle_transition(state.clone(), action);
@@ -50,7 +55,7 @@ impl Handle {
         result: AutomationResult<CraftEssenceCompletion>,
         record_startup: impl FnOnce(&str),
     ) -> Event {
-        let starting = *self.state.lock().unwrap() == State::Starting;
+        let starting = self.status() == State::Starting;
         let (action, screen, message) = match result {
             Ok(done) => (LifecycleEvent::Finished, done.screen, done.message),
             Err(err) if err.is_cancelled() => (
@@ -81,6 +86,7 @@ impl Handle {
 fn start(
     handle: &Mutex<Handle>,
     coordinator: &DeviceOperationCoordinator,
+    publisher: &ControlPublisher,
     mode: Option<Mode>,
     server: impl FnOnce() -> Server,
     target: impl FnOnce() -> Result<DeviceTarget, String>,
@@ -95,7 +101,7 @@ fn start(
     let device = target()?;
     let mode = mode.unwrap_or_default();
     let mut handle = handle.lock().unwrap();
-    *handle = Handle::starting(mode, run.control());
+    *handle = Handle::starting(mode, publisher.bind(KIND, run.control()));
     if let Err(error) = spawn(run, device, server) {
         let message = format!("无法启动概念礼装强化任务：{error}");
         handle.control = None;
@@ -119,6 +125,7 @@ pub(crate) fn start_craft_essence_enhancement_automation(
     start(
         &handle_state,
         &coordinator,
+        app.automation_controls(),
         mode,
         || *app.state::<Mutex<Server>>().lock().unwrap(),
         || DeviceTarget::current(&app),
@@ -195,6 +202,7 @@ fn execute<T>(
                 return Err(AutomationError::Cancelled);
             }
             let state = current.transition(LifecycleEvent::WorkerStarted);
+            control.notify_change();
             notify(event(&state, mode, "", mode.start_message()));
         }
         enhance(session, control, mode)

@@ -4,13 +4,13 @@
 
 ## 对外状态
 
-账号窗口订阅 `lottery-draw-status` 事件，重新打开页面时通过 `get_lottery_draw_status` 查询当前状态。3A 仅在 Rust 测试中通过内部控制句柄请求暂停与继续，页面没有相应入口。
+账号窗口订阅 `lottery-draw-status` 事件，重新打开页面时通过 `get_lottery_draw_status` 查询当前业务状态。受理后通过[统一控制协议](README.md#统一控制协议)登记 `lotteryDraw` 和本次 `runId`。点击循环不发送业务进度，暂停请求、首击前或两击间的暂停确认、继续和退出都由独立的 `automation-control-changed` 事件通知。
 
 | 状态 | 行为与转移 |
 | --- | --- |
 | `idle` | 等待用户开始。预留账号操作、取得设备目标后进入 `starting`。 |
 | `starting` | 连接并绑定设备，创建触控会话。准备成功且未取消才进入 `running`。 |
-| `running` | 按同一基准位置重复短按。内部暂停时仍占用设备，查询结果不变，不另发事件。 |
+| `running` | 按同一基准位置重复短按。暂停时仍占用设备，业务查询结果不变，不重复发布 `lottery-draw-status`。 |
 | `stopping` | 已受理停止请求，等待已放行的操作返回。 |
 | `stopped` | 已停止并释放设备占用，可以再次开始。 |
 | `error` | 已释放占用并显示失败原因，用户可排除问题后重新开始。 |
@@ -24,7 +24,7 @@
 - Windows x64 和 macOS Apple Silicon 的[通用连接](../../src-tauri/src/device/android.rs)读取横屏触控尺寸，固定使用 ADB Input，无需启动 scrcpy 视频流。
 - Windows 的 [MuMu 原生连接](../../src-tauri/src/device/mumu.rs)绑定实例及已知的本地端口，使用原生触控，保留 `TapSession._stream` 到触控结束。
 
-## 短按与内部暂停
+## 短按与暂停
 
 [点击循环](../../src-tauri/src/commands/automation/lottery_draw/runner.rs)与账号句柄共用本次 `AutomationControl`。暂停期间保留设备、触控会话和启动时的基准位置。
 
@@ -34,7 +34,7 @@
 
 ## 停止与收尾
 
-页面「停止」和[关闭账号](../../src-tauri/src/profiles/shutdown.rs)都能独立触发同一个停止信号，唤醒间隔等待或内部暂停。停止优先于继续。准备前已取消就跳过准备，准备期间取消则不进入 `running`，也不发送首击。
+页面「停止」和[关闭账号](../../src-tauri/src/profiles/shutdown.rs)都能独立触发同一个停止信号，唤醒间隔等待或暂停。停止优先于继续。准备前已取消就跳过准备，准备期间取消则不进入 `running`，也不发送首击。
 
 `stop_lottery_draw` 只在 `starting` 或 `running` 时发布一次 `stopping`。关闭账号时，`begin_close` 先取消设备操作。若工作线程已直接发布 `stopped`，后续停止不补发 `stopping`。
 

@@ -55,7 +55,7 @@ scrcpy 视频流首次启动遇到可恢复的故障时，后端在同一设备�
 
 账号首次启动战斗前，查询战斗状态返回空闲，不占用设备。账号窗口的 [RunnerHandle](../../src-tauri/src/runner/config.rs) 分别保留当前战斗和最近一次 MCP 战斗的句柄。桌面命令作用于当前战斗。[MCP](../../src-tauri/src/mcp/tools.rs) 可用运行标识查询保留的结果，只有匹配当前活动战斗时才能请求停止。收尾前活动任务的 `stopRequested` 反映共享停止信号，停止后 `Idle` 对应 MCP 的 `stopped`。
 
-[奖池抽取](lottery-draw.md)、[从者强化](enhancement-automation.md)、[概念礼装强化](craft-essence-enhancement-automation.md)和[友情点召唤](friend-point-summon-automation.md)每次独立启动也各自创建一个 `AutomationRun`。这四类任务仅在 Rust 内部接入暂停与继续。执行中确认暂停后对外仍为 `running`，[账号窗口](../../src/features/status/useWindowTasks.ts)和[调试入口](../../src-tauri/src/commands/debug/session.rs)沿用原有占用判断。
+[奖池抽取](lottery-draw.md)、[从者强化](enhancement-automation.md)、[概念礼装强化](craft-essence-enhancement-automation.md)和[友情点召唤](friend-point-summon-automation.md)每次独立启动也各自创建一个 `AutomationRun`。这四类任务执行中确认暂停后，原业务状态仍为 `running`，暂停情况由[统一控制协议](#统一控制协议)提供。[账号窗口](../../src/features/status/useWindowTasks.ts)和[调试入口](../../src-tauri/src/commands/debug/session.rs)沿用原有占用判断。
 
 - 奖池抽取在每击前和间隔等待中响应控制请求。
 - 从者强化的启动、强化和灵基再临共用本次控制。在识别和触控前、业务等待中都可暂停或停止。
@@ -76,6 +76,40 @@ scrcpy 视频流首次启动遇到可恢复的故障时，后端在同一设备�
 手动暂停和设备状态各自记录。没有可用性报告时默认可用，无法判断时保留上次确认的结果。确认不可用后请求暂停，此时继续会返回设备不可用。恢复信号只把设备原因更新为等待继续，即使在抵达安全点前恢复也一样。设备可用时一次继续可解除两类通用原因。当前仅用模拟信号验证，不改变现有设备的断连处理。
 
 通用继续不处理编队检查或固定助战的待办报告，也不改变战斗的本轮后停止条件。固定助战搜索在手动暂停后重新取帧的规则仍由[战斗流程](battle-automation.md#手动暂停)负责。
+
+### 统一控制协议
+
+五类任务共用 `get_automation_control` 查询、`set_automation_run_paused({ kind, runId, paused })` 命令和 `automation-control-changed` 窗口事件。三者成功时提供相同的[完整快照](../../src/types/automationControl.ts)。各模式的进度、结果、停止和战斗决策仍走原接口，旧 `set_automation_paused` 仅控制战斗。
+
+初始快照为 `{ "revision": 0, "active": null }`。受理顶层任务后，`active` 包含本次运行的类型和唯一 ID。下例是[序列化测试](../../src/types/__tests__/automationControl.json)中的友情点召唤，任务已手动暂停，设备恢复后仍等待显式继续。
+
+```json
+{
+  "revision": 18,
+  "active": {
+    "kind": "friendPointSummon",
+    "runId": "c1b0c1db-30ee-4ed1-82fb-921bc3f95331",
+    "phase": "paused",
+    "manualPause": true,
+    "device": "awaitingResume"
+  }
+}
+```
+
+Rust 按下表从上到下取首个匹配的 `phase`。手动意图 `manualPause` 和设备状态 `device`（`available`、`unavailable`、`awaitingResume`）各自保留。
+
+| 条件 | 阶段 | 暂停或继续 |
+| --- | --- | --- |
+| 已请求停止 | `stopping` | 返回 `stopping` |
+| 业务已结束，顶层任务仍在清理 | `finishing` | 返回 `finishing` |
+| 战斗等待编队检查或固定助战决策 | `awaitingDecision` | 返回 `decisionRequired`，按原报告处置 |
+| 已在安全点挂起 | `paused` | 可追加手动暂停或显式继续 |
+| 有暂停原因，尚未挂起 | `pausing` | 可追加或撤回手动请求 |
+| 其余情况 | `starting` 或 `running` | 按业务阶段显示，可请求暂停 |
+
+命令按 `paused` 设置目标值，不等待执行器挂起。设备不可用时继续返回 `deviceUnavailable`。运行退出后 `active` 恢复为 `null`。空闲时写入返回 `noActiveRun`，类型或 ID 已变更时返回 `runMismatch`。业务错误均带有 `code` 和 `message`。
+
+同一账号运行时内，快照内容变化时 `revision` 递增，跨任务和空闲期连续。事件可合并短暂变化。调用方先订阅再查询，保留版本最高的快照，切换账号运行时后重新读取。
 
 ### 安全点、等待和计时
 

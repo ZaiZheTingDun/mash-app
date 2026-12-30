@@ -2,12 +2,14 @@
 
 use super::*;
 use crate::automation_control::AutomationControl;
+use crate::automation_protocol::ControlPublisher;
 use crate::device::DeviceTarget;
 use crate::device_operation::DeviceOperationLease;
 use crate::enhancement_runner::{EnhancementOutcome, EnhancementTarget};
 use std::cell::Cell;
 
-const OPERATION: DeviceOperation = DeviceOperation::Automation(AutomationKind::ServantEnhancement);
+const KIND: AutomationKind = AutomationKind::ServantEnhancement;
+const OPERATION: DeviceOperation = DeviceOperation::Automation(KIND);
 
 fn event(
     state: &EnhancementRunnerState,
@@ -28,7 +30,7 @@ fn emit(app: &crate::ProfileApp, event: EnhancementAutomationEvent) {
 }
 
 impl EnhancementRunnerHandle {
-    fn status(&self) -> EnhancementRunnerState {
+    pub(super) fn status(&self) -> EnhancementRunnerState {
         self.state.lock().unwrap().clone()
     }
 
@@ -84,6 +86,7 @@ impl EnhancementRunnerHandle {
 fn start(
     handle: &Mutex<EnhancementRunnerHandle>,
     coordinator: &DeviceOperationCoordinator,
+    publisher: &ControlPublisher,
     config: EnhancementConfig,
     device: impl FnOnce() -> Result<(DeviceTarget, Server), String>,
     load: impl FnOnce(&str) -> Result<EnhancementTarget, String>,
@@ -102,7 +105,7 @@ fn start(
 
     let mut handle = handle.lock().unwrap();
     handle.state = Arc::new(Mutex::new(EnhancementRunnerState::Starting));
-    handle.control = Some(run.control());
+    handle.control = Some(publisher.bind(KIND, run.control()));
     if let Err(error) = spawn(run, device, server, target) {
         let message = format!("无法启动从者强化任务：{error}");
         handle.control = None;
@@ -127,6 +130,7 @@ pub(crate) fn start_enhancement_automation(
     start(
         &handle_state,
         &coordinator,
+        app.automation_controls(),
         config,
         || {
             Ok((
@@ -234,6 +238,7 @@ fn execute<T>(
                 return EnhancementOutcome::Stopped;
             }
             let state = handle.transition(EnhancementLifecycleEvent::WorkerStarted);
+            control.notify_change();
             let message = format!(
                 "强化自动化已启动，目标: {} / {} / {}星 / {}",
                 target.name_jp, target.class_name, target.rarity, target.variant_key

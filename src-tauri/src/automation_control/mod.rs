@@ -11,8 +11,9 @@ mod tests;
 use crate::control_signal::ControlSignal;
 pub(crate) use clock::AutomationClock;
 use clock::RunClock;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc::WeakSender;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ControlPhase {
@@ -102,9 +103,22 @@ impl ControlState {
 pub(crate) struct AutomationControl {
     signal: ControlSignal,
     state: Arc<Mutex<ControlState>>,
+    changes: Arc<OnceLock<WeakSender<()>>>,
 }
 
 impl AutomationControl {
+    /// Registration supplies the same optional wake-up channel to all handles.
+    pub(crate) fn observe_changes(&self, sender: WeakSender<()>) {
+        let _ = self.changes.set(sender);
+    }
+
+    /// Only enqueue a hint to resample. A full channel already has a refresh pending.
+    pub(crate) fn notify_change(&self) {
+        if let Some(sender) = self.changes.get().and_then(WeakSender::upgrade) {
+            let _ = sender.try_send(());
+        }
+    }
+
     pub(crate) fn clock(&self) -> AutomationClock {
         AutomationClock {
             state: self.state.clone(),
@@ -118,62 +132,68 @@ impl AutomationControl {
     }
 
     pub(crate) fn request_stop(&self) {
-        self.signal.cancel();
+        if let Some(mut signal) = self.signal.lock_if_active() {
+            signal.cancel();
+            self.notify_change();
+        }
     }
 
     pub(crate) fn is_cancelled(&self) -> bool {
         self.signal.is_cancelled()
     }
 
-    pub(crate) fn request_pause(&self) -> Result<(), ControlError> {
-        let signal = self
-            .signal
-            .lock_if_active()
-            .ok_or(ControlError::Cancelled)?;
-        self.state.lock().unwrap().manual_pause = true;
-        signal.notify_all();
-        Ok(())
-    }
-
-    /// A business decision can take precedence over a pending manual request.
-    /// It cannot resume an acknowledged pause or clear a device hold.
-    pub(crate) fn clear_pending_pause(&self) -> Result<(), ControlError> {
+    fn update(
+        &self,
+        change: impl FnOnce(&mut ControlState) -> Result<(), ControlError>,
+    ) -> Result<(), ControlError> {
         let signal = self
             .signal
             .lock_if_active()
             .ok_or(ControlError::Cancelled)?;
         let mut state = self.state.lock().unwrap();
-        if state.manual_pause && !state.clock.is_paused() {
-            state.manual_pause = false;
+        let before = state.snapshot(false);
+        change(&mut state)?;
+        if state.snapshot(false) != before {
             signal.notify_all();
+            self.notify_change();
         }
         Ok(())
     }
 
+    pub(crate) fn request_pause(&self) -> Result<(), ControlError> {
+        self.update(|state| {
+            state.manual_pause = true;
+            Ok(())
+        })
+    }
+
+    /// A business decision can take precedence over a pending manual request.
+    /// It cannot resume an acknowledged pause or clear a device hold.
+    pub(crate) fn clear_pending_pause(&self) -> Result<(), ControlError> {
+        self.update(|state| {
+            if !state.clock.is_paused() {
+                state.manual_pause = false;
+            }
+            Ok(())
+        })
+    }
+
     pub(crate) fn request_resume(&self) -> Result<(), ControlError> {
-        let signal = self
-            .signal
-            .lock_if_active()
-            .ok_or(ControlError::Cancelled)?;
-        self.state.lock().unwrap().resume()?;
-        signal.notify_all();
-        Ok(())
+        self.update(ControlState::resume)
     }
 
     /// Ignore inconclusive observations. Recovery still needs explicit resume.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn set_device_available(&self, available: Option<bool>) {
         let Some(available) = available else { return };
-        let Some(signal) = self.signal.lock_if_active() else {
-            return;
-        };
-        let mut state = self.state.lock().unwrap();
-        state.device = match (available, state.device) {
-            (false, _) => DeviceState::Unavailable,
-            (true, DeviceState::Unavailable) => DeviceState::AwaitingResume,
-            (true, _) => return,
-        };
-        signal.notify_all();
+        let _ = self.update(|state| {
+            state.device = match (available, state.device) {
+                (false, _) => DeviceState::Unavailable,
+                (true, DeviceState::Unavailable) => DeviceState::AwaitingResume,
+                (true, current) => current,
+            };
+            Ok(())
+        });
     }
 
     /// An indivisible action can be stopped but cannot be paused mid-step.
@@ -223,6 +243,7 @@ impl AutomationControl {
             let paused = state.pause_requested();
             if paused && state.clock.pause() {
                 signal.notify_all();
+                self.notify_change();
             }
 
             let event = if paused != reported_pause {

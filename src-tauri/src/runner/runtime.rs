@@ -7,6 +7,21 @@
 
 use super::*;
 use crate::automation_control::{ControlError, ControlPhase, WaitEvent};
+use crate::automation_protocol::{ErrorCode, Lifecycle};
+
+impl RunnerState {
+    pub(crate) fn control_lifecycle(&self) -> Lifecycle {
+        if self.awaiting_decision() {
+            Lifecycle::AwaitingDecision
+        } else if !self.is_active() {
+            Lifecycle::Finished
+        } else if *self == Self::Starting {
+            Lifecycle::Starting
+        } else {
+            Lifecycle::Running
+        }
+    }
+}
 
 impl From<ControlError> for AutomationError {
     fn from(error: ControlError) -> Self {
@@ -44,18 +59,11 @@ impl BattleRunHandle {
         if state.awaiting_decision() {
             return Err("请先处理编队检查弹窗或「运行状态」中的固定助战提示".into());
         }
-        if paused {
-            if !state.is_active() {
-                return Err("当前没有可以暂停的任务".into());
-            }
-            self.control
-                .request_pause()
-                .map_err(|_| "当前没有可以暂停的任务".into())
-        } else {
-            match self.control.request_resume() {
-                Ok(()) | Err(ControlError::Cancelled) => Ok(()),
-                Err(ControlError::DeviceUnavailable) => Err("设备不可用，暂时无法继续".into()),
-            }
+        match state.control_lifecycle().set_paused(&self.control, paused) {
+            Ok(()) => Ok(()),
+            Err(ErrorCode::Finishing | ErrorCode::Stopping) if !paused => Ok(()),
+            Err(ErrorCode::DeviceUnavailable) => Err("设备不可用，暂时无法继续".into()),
+            Err(_) => Err("当前没有可以暂停的任务".into()),
         }
     }
 
@@ -96,6 +104,7 @@ impl BattleRunHandle {
                     let _ = self.control.clear_pending_pause();
                 }
                 *state = transition.next.clone();
+                self.control.notify_change();
             } else {
                 transition.next = state.clone();
             }

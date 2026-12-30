@@ -14,13 +14,14 @@ fn target() -> Result<DeviceTarget, String> {
 fn start(
     handle: &Mutex<LotteryDrawHandle>,
     coordinator: &DeviceOperationCoordinator,
+    publisher: &ControlPublisher,
     notify: impl Fn(LotteryDrawStatus),
 ) -> AutomationRun {
     let mut started = None;
     handle
         .lock()
         .unwrap()
-        .start(coordinator, target, notify, |run, _| {
+        .start(coordinator, publisher, target, notify, |run, _| {
             started = Some(run);
             Ok(())
         })
@@ -32,15 +33,19 @@ fn start(
 fn rejected_start_preserves_the_previous_status_and_control() {
     let coordinator = DeviceOperationCoordinator::default();
     let handle = Mutex::default();
-    let run = start(&handle, &coordinator, |_| {});
+    let publisher = ControlPublisher::default();
+    let run = start(&handle, &coordinator, &publisher, |_| {});
+    let initial = publisher.snapshot();
     let mut current = handle.lock().unwrap();
     let rejected = current.start(
         &coordinator,
+        &publisher,
         || panic!("busy operation should precede target selection"),
         |_| panic!("unexpected status"),
         |_, _| panic!("spawned another worker"),
     );
     assert!(rejected.is_err());
+    assert_eq!(publisher.snapshot(), initial);
     assert_eq!(current.status, Starting);
     current.stop(&|_| {});
     assert!(run.control().is_cancelled());
@@ -48,13 +53,17 @@ fn rejected_start_preserves_the_previous_status_and_control() {
     execute(&handle, run, |_| {}, |_| Ok(()), |_, _| panic!());
 
     let mut current = handle.lock().unwrap();
+    let idle = publisher.snapshot();
+    assert!(idle.active.is_none());
     let result = current.start(
         &coordinator,
+        &publisher,
         || Err("no device".into()),
         |_| panic!("unexpected status"),
         |_, _| panic!("spawned without a target"),
     );
     assert_eq!(result, Err("no device".into()));
+    assert_eq!(publisher.snapshot(), idle);
     assert_eq!(current.status, Stopped);
     assert!(current.control.is_none());
     assert!(coordinator.reserve(OPERATION).is_ok());
@@ -63,14 +72,17 @@ fn rejected_start_preserves_the_previous_status_and_control() {
 #[test]
 fn failed_spawn_releases_the_run_and_reports_the_command_error() {
     let coordinator = DeviceOperationCoordinator::default();
+    let publisher = ControlPublisher::default();
     let mut handle = LotteryDrawHandle::default();
     let events = RefCell::new(Vec::new());
     let message = handle
         .start(
             &coordinator,
+            &publisher,
             target,
             |status| {
                 if matches!(status, Error { .. }) {
+                    assert!(publisher.snapshot().active.is_none());
                     assert!(coordinator.reserve(OPERATION).is_ok());
                 }
                 events.borrow_mut().push(status);
@@ -89,7 +101,7 @@ fn stopping_during_startup_does_not_run_the_click_loop() {
     let handle = Mutex::default();
     let statuses = RefCell::new(Vec::new());
     let notify = |status| statuses.borrow_mut().push(status);
-    let run = start(&handle, &coordinator, notify);
+    let run = start(&handle, &coordinator, &ControlPublisher::default(), notify);
     execute(
         &handle,
         run,
@@ -112,7 +124,7 @@ fn closing_before_or_during_preparation_needs_no_second_stop() {
         let handle = Mutex::default();
         let events = RefCell::new(Vec::new());
         let notify = |status| events.borrow_mut().push(status);
-        let run = start(&handle, &coordinator, notify);
+        let run = start(&handle, &coordinator, &ControlPublisher::default(), notify);
         if before_prepare {
             assert!(coordinator.begin_close());
         }
@@ -150,7 +162,9 @@ fn stop_preserves_device_ownership_until_an_in_flight_click_returns() {
         }
         events.borrow_mut().push(status);
     };
-    let run = start(&handle, &coordinator, notify);
+    let publisher = ControlPublisher::default();
+    let run = start(&handle, &coordinator, &publisher, notify);
+    let first_id = publisher.snapshot().active.unwrap().run_id;
     let old = run.control();
     execute(
         &handle,
@@ -164,7 +178,9 @@ fn stop_preserves_device_ownership_until_an_in_flight_click_returns() {
             Ok(())
         },
     );
-    let next = start(&handle, &coordinator, notify);
+    assert!(publisher.snapshot().active.is_none());
+    let next = start(&handle, &coordinator, &publisher, notify);
+    assert_ne!(publisher.snapshot().active.unwrap().run_id, first_id);
     next.lease().bind_device("device").unwrap();
     old.request_stop();
     assert!(!next.control().is_cancelled());
@@ -187,7 +203,7 @@ fn preparation_and_tap_errors_only_report_failure_if_not_stopped() {
                 }
                 events.borrow_mut().push(status);
             };
-            let run = start(&handle, &coordinator, notify);
+            let run = start(&handle, &coordinator, &ControlPublisher::default(), notify);
             let fail = || {
                 if stopped {
                     handle.lock().unwrap().stop(&notify);
@@ -232,6 +248,8 @@ const INTERVAL: Duration = Duration::from_millis(500);
 struct Draw {
     handle: Arc<Mutex<LotteryDrawHandle>>,
     control: AutomationControl,
+    publisher: ControlPublisher,
+    changes: tokio::sync::mpsc::Receiver<()>,
     events: mpsc::Receiver<LotteryDrawStatus>,
     waits: mpsc::Receiver<Waiting>,
     taps: mpsc::Receiver<()>,
@@ -247,8 +265,13 @@ impl Draw {
     ) -> Self {
         let handle = Arc::new(Mutex::default());
         let (send, events) = mpsc::channel();
-        let run = start(&handle, coordinator, |status| send.send(status).unwrap());
-        let control = handle.lock().unwrap().control.clone().unwrap();
+        let publisher = ControlPublisher::default();
+        let mut changes = publisher.take_receiver().unwrap();
+        let run = start(&handle, coordinator, &publisher, |status| {
+            send.send(status).unwrap()
+        });
+        changes.try_recv().unwrap();
+        let control = run.control();
         control.set_test_time(Duration::ZERO);
         let waits = run.lease().cancellation().signal().observe_waits();
         let (tap, taps) = mpsc::channel();
@@ -290,6 +313,8 @@ impl Draw {
         Self {
             handle,
             control,
+            publisher,
+            changes,
             events,
             waits,
             taps,
@@ -308,13 +333,34 @@ impl Draw {
         assert!(self.taps.try_recv().is_err());
     }
 
-    fn finish(self, expected: LotteryDrawStatus) {
+    fn finish(mut self, expected: LotteryDrawStatus) {
         assert_eq!(self.events.recv_timeout(TIMEOUT).unwrap(), expected);
         self.worker.join().unwrap();
+        self.changes.try_recv().unwrap();
+        assert!(self.publisher.snapshot().active.is_none());
         assert_eq!(self.handle.lock().unwrap().status, expected);
         assert!(self.events.try_recv().is_err());
         assert!(self.taps.try_recv().is_err());
     }
+}
+
+#[test]
+fn draw_notifies_pause_confirmation_and_resume_without_business_progress() {
+    let mut draw = Draw::launch(&DeviceOperationCoordinator::default(), "device", false);
+    draw.taps.recv_timeout(TIMEOUT).unwrap();
+    draw.changes.try_recv().unwrap(); // Running
+    draw.control.request_pause().unwrap();
+    draw.changes.try_recv().unwrap(); // Request accepted while the tap is in flight.
+    draw.reply.send(Ok(())).unwrap();
+    draw.waiting(None);
+    draw.changes.try_recv().unwrap(); // Worker confirmed the pause.
+    assert_eq!(draw.control.snapshot().phase, ControlPhase::Paused);
+    draw.control.request_resume().unwrap();
+    draw.waiting(Some(INTERVAL));
+    draw.changes.try_recv().unwrap();
+    assert_eq!(draw.control.snapshot().phase, ControlPhase::Ready);
+    draw.control.request_stop();
+    draw.finish(Stopped);
 }
 
 #[test]

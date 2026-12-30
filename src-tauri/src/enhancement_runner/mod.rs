@@ -1,5 +1,6 @@
 use crate::automation_control::AutomationControl;
 use crate::automation_error::{AutomationError, AutomationResult, AutomationResultExt};
+use crate::automation_protocol::RegisteredControl;
 use crate::runner::LogLevel;
 use crate::screen::{ElementMatch, NormRect, OcrFragment, OcrRegionResult, Point, SidecarClient};
 use crate::touch::TouchBackend;
@@ -317,7 +318,7 @@ pub struct EnhancementAutomationEvent {
 
 pub struct EnhancementRunnerHandle {
     pub state: Arc<Mutex<EnhancementRunnerState>>,
-    pub(crate) control: Option<AutomationControl>,
+    pub(crate) control: Option<RegisteredControl>,
 }
 
 impl EnhancementRunnerHandle {

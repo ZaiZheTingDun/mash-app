@@ -29,11 +29,13 @@ fn device() -> Result<(DeviceTarget, Server), String> {
 fn launch(
     handle: &Mutex<EnhancementRunnerHandle>,
     coordinator: &DeviceOperationCoordinator,
+    publisher: &ControlPublisher,
 ) -> (AutomationRun, EnhancementTarget) {
     let mut started = None;
     start(
         handle,
         coordinator,
+        publisher,
         config(),
         device,
         target,
@@ -45,12 +47,17 @@ fn launch(
     )
     .unwrap();
     assert_eq!(handle.lock().unwrap().status(), Starting);
+    assert_eq!(
+        publisher.snapshot().active.unwrap().kind,
+        AutomationKind::ServantEnhancement
+    );
     started.unwrap()
 }
 
 #[test]
 fn invalid_requests_release_the_reservation_without_publishing_starting() {
     let handle = Mutex::new(EnhancementRunnerHandle::new_idle());
+    let publisher = ControlPublisher::default();
     *handle.lock().unwrap().state.lock().unwrap() = Finished;
     let devices = DeviceOperationCoordinator::default();
     for (server, expected) in [
@@ -61,6 +68,7 @@ fn invalid_requests_release_the_reservation_without_publishing_starting() {
         let result = start(
             &handle,
             &devices,
+            &publisher,
             EnhancementConfig {
                 target_servant_id: 8,
                 ..config()
@@ -74,6 +82,7 @@ fn invalid_requests_release_the_reservation_without_publishing_starting() {
             |_| panic!("invalid request published an event"),
         );
         assert_eq!(result, Err(expected.into()));
+        assert_eq!(publisher.snapshot().revision, 0);
         assert_eq!(handle.lock().unwrap().status(), Finished);
         assert!(handle.lock().unwrap().control.is_none());
         assert!(devices.reserve(OPERATION).is_ok());
@@ -85,10 +94,13 @@ fn busy_start_does_not_replace_active_control_and_old_handles_are_isolated() {
     let devices = DeviceOperationCoordinator::default();
     let handle = Mutex::new(EnhancementRunnerHandle::new_idle());
     handle.lock().unwrap().stop();
-    let (run, servant) = launch(&handle, &devices);
+    let publisher = ControlPublisher::default();
+    let (run, servant) = launch(&handle, &devices, &publisher);
+    let initial = publisher.snapshot();
     let rejected = start(
         &handle,
         &devices,
+        &publisher,
         config(),
         || panic!("busy device should prevent target lookup"),
         target,
@@ -96,9 +108,14 @@ fn busy_start_does_not_replace_active_control_and_old_handles_are_isolated() {
         |_| panic!("unexpected status"),
     );
     assert!(rejected.is_err());
+    assert_eq!(publisher.snapshot(), initial);
     let old = run.control();
     let other = Mutex::new(EnhancementRunnerHandle::new_idle());
-    let (parallel, _) = launch(&other, &DeviceOperationCoordinator::default());
+    let (parallel, _) = launch(
+        &other,
+        &DeviceOperationCoordinator::default(),
+        &ControlPublisher::default(),
+    );
     execute(
         &handle,
         run,
@@ -118,7 +135,12 @@ fn busy_start_does_not_replace_active_control_and_old_handles_are_isolated() {
         |_| {},
     );
     assert_eq!(handle.lock().unwrap().status(), Idle);
-    let (next, _) = launch(&handle, &devices);
+    assert!(publisher.snapshot().active.is_none());
+    let (next, _) = launch(&handle, &devices, &publisher);
+    assert_ne!(
+        publisher.snapshot().active.unwrap().run_id,
+        initial.active.unwrap().run_id
+    );
     old.request_stop();
     assert!(!next.control().is_cancelled());
     assert!(!parallel.control().is_cancelled());
@@ -127,16 +149,22 @@ fn busy_start_does_not_replace_active_control_and_old_handles_are_isolated() {
 #[test]
 fn failed_spawn_reports_one_error_and_releases_the_run() {
     let devices = DeviceOperationCoordinator::default();
+    let publisher = ControlPublisher::default();
     let handle = Mutex::new(EnhancementRunnerHandle::new_idle());
     let mut failed = None;
     let message = start(
         &handle,
         &devices,
+        &publisher,
         config(),
         device,
         target,
-        |_, _, _, _| Err(std::io::Error::other("no thread")),
+        |_, _, _, _| {
+            assert!(publisher.snapshot().active.is_some());
+            Err(std::io::Error::other("no thread"))
+        },
         |event| {
+            assert!(publisher.snapshot().active.is_none());
             assert!(devices.reserve(OPERATION).is_ok());
             failed = Some(event);
         },
@@ -157,7 +185,7 @@ fn stop_and_close_reach_the_live_retry_check_and_the_worker_start_gate() {
         for session_ready in [false, true] {
             let devices = DeviceOperationCoordinator::default();
             let handle = Mutex::new(EnhancementRunnerHandle::new_idle());
-            let (run, target) = launch(&handle, &devices);
+            let (run, target) = launch(&handle, &devices, &ControlPublisher::default());
             let events = RefCell::new(Vec::new());
             let diagnostics = RefCell::new(Vec::new());
             execute(
@@ -217,7 +245,9 @@ fn stop_and_close_reach_the_live_retry_check_and_the_worker_start_gate() {
 fn pause_before_first_recognition_keeps_running_status_and_allows_stop() {
     let devices = DeviceOperationCoordinator::default();
     let handle = Mutex::new(EnhancementRunnerHandle::new_idle());
-    let (run, target) = launch(&handle, &devices);
+    let publisher = ControlPublisher::default();
+    let (run, target) = launch(&handle, &devices, &publisher);
+    let id = publisher.snapshot().active.unwrap().run_id;
     let statuses = RefCell::new(Vec::new());
     execute(
         &handle,
@@ -239,6 +269,7 @@ fn pause_before_first_recognition_keeps_running_status_and_allows_stop() {
                 assert_eq!(event, crate::automation_control::WaitEvent::Paused);
                 let active = handle.try_lock().unwrap();
                 assert_eq!(active.status(), Running);
+                assert_eq!(active.control.as_ref().unwrap().id().to_string(), id);
                 assert_eq!(*statuses.borrow(), ["running"]);
                 assert!(devices.reserve(OPERATION).is_err());
                 active.stop();
@@ -254,6 +285,7 @@ fn pause_before_first_recognition_keeps_running_status_and_allows_stop() {
         |event| statuses.borrow_mut().push(event.status),
     );
     assert_eq!(statuses.into_inner(), ["running", "idle"]);
+    assert!(publisher.snapshot().active.is_none());
     assert_eq!(handle.lock().unwrap().status(), Idle);
     assert!(devices.is_drained());
 }
@@ -262,7 +294,7 @@ fn pause_before_first_recognition_keeps_running_status_and_allows_stop() {
 fn startup_failure_records_before_releasing_the_lease_and_publishes_afterwards() {
     let devices = DeviceOperationCoordinator::default();
     let handle = Mutex::new(EnhancementRunnerHandle::new_idle());
-    let (run, target) = launch(&handle, &devices);
+    let (run, target) = launch(&handle, &devices, &ControlPublisher::default());
     let count = Cell::new(0);
     let diagnostics = RefCell::new(Vec::new());
     execute(
@@ -347,7 +379,8 @@ fn cleanup_owns_the_device_until_terminal_publication_and_cannot_change_the_resu
             "点击失败",
         ),
     ] {
-        let (run, target) = launch(&handle, &devices);
+        let publisher = ControlPublisher::default();
+        let (run, target) = launch(&handle, &devices, &publisher);
         let old = run.control();
         let events = RefCell::new(Vec::new());
         execute(
@@ -365,6 +398,7 @@ fn cleanup_owns_the_device_until_terminal_publication_and_cannot_change_the_resu
             |_| panic!("running task wrote a startup diagnostic"),
             |event| {
                 if event.status != "running" {
+                    assert!(publisher.snapshot().active.is_none());
                     assert!(devices.reserve(OPERATION).is_ok());
                     other
                         .reserve(OPERATION)
