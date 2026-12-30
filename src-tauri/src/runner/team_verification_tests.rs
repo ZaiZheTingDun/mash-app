@@ -349,9 +349,6 @@ fn team_decision_supersedes_a_pending_pause_and_is_never_replayed_after_stop() {
                 assert_eq!(changes.try_recv(), Ok(()));
                 assert_eq!(sample(None), Ok(Phase::Running));
                 assert_eq!(*run.state.lock().unwrap(), RunnerState::Running);
-                assert!(!run
-                    .wait_at_boundary(Duration::ZERO, &mut RunStatistics::new(None), |_| panic!())
-                    .unwrap());
             }
             let mut check = run.team_verification.lock().unwrap();
             assert!(check.report.is_none());
@@ -363,6 +360,212 @@ fn team_decision_supersedes_a_pending_pause_and_is_never_replayed_after_stop() {
                 .resolve(&report.run_id, report.check_id, decision)
                 .is_err());
         }
+    }
+}
+
+#[test]
+fn formation_retry_and_skip_wait_for_the_device_before_the_next_frame() {
+    for decision in [
+        TeamVerificationDecision::Retry,
+        TeamVerificationDecision::Skip,
+    ] {
+        check_next_frame_after_decision(Confirmation::Formation, decision);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::runner) enum Confirmation {
+    Formation,
+    FormationWithPopup,
+    GrandPopup,
+}
+
+struct ConfirmationWorker {
+    run: Arc<BattleRunHandle>,
+    client: SidecarClient,
+    stats: RunStatistics,
+    events: std::sync::mpsc::Sender<String>,
+}
+
+impl TeamConfirmationIo for ConfirmationWorker {
+    fn team_run(&self) -> &BattleRunHandle {
+        &self.run
+    }
+
+    fn team_client(&mut self) -> &mut SidecarClient {
+        &mut self.client
+    }
+
+    fn show_report(&self, report: &TeamVerificationReport) {
+        self.events
+            .send(format!("report {}", report.check_id))
+            .unwrap();
+    }
+
+    fn close_report(&mut self, decision: Option<TeamVerificationDecision>) {
+        self.events.send(format!("closed {decision:?}")).unwrap();
+    }
+
+    fn poll_decision(&mut self) {
+        let _ = self.run.control.wait_for_stop(Duration::from_millis(5));
+    }
+
+    fn team_boundary(&mut self) -> AutomationResult<()> {
+        self.run
+            .wait_at_boundary(Duration::ZERO, &mut self.stats, |message| {
+                self.events.send(message.to_owned()).unwrap();
+            })
+            .map(drop)
+    }
+}
+
+pub(in crate::runner) fn check_next_frame_after_decision(
+    path: Confirmation,
+    decision: TeamVerificationDecision,
+) {
+    use crate::automation_control::DeviceState;
+    use crate::commands::automation::availability::bind;
+    use crate::device::availability::TestSource;
+    use serde_json::json;
+    use std::sync::mpsc;
+
+    const LIMIT: Duration = Duration::from_secs(5);
+    for (stop, interruption) in [
+        (false, None),
+        (false, Some(true)),
+        (false, Some(false)),
+        (true, Some(false)),
+    ] {
+        let run = Arc::new(BattleRunHandle::for_test(
+            uuid::Uuid::new_v4(),
+            RunnerState::Running,
+            None,
+        ));
+        let source = TestSource::new(Some(true));
+        let _binding = bind(source.availability(), &run.control);
+        let (send, events) = mpsc::channel();
+        let worker = run.clone();
+        let thread = thread::spawn(move || {
+            // The popup loop first observes the open dialog. It must not probe
+            // again or publish a second report until the held retry is released.
+            let frame = || json!({"ok":true, "pngB64":"Zm9ybWF0aW9u"});
+            let popup = |present: bool| {
+                [
+                    frame(),
+                    json!({"screen":"TeamConfirm"}),
+                    json!({"popupPresent":present}),
+                ]
+            };
+            let mut client = match path {
+                Confirmation::Formation => SidecarClient::scripted([frame()]),
+                Confirmation::FormationWithPopup => SidecarClient::scripted(
+                    [true, false].into_iter().flat_map(popup).chain([frame()]),
+                ),
+                Confirmation::GrandPopup => {
+                    SidecarClient::scripted([true, true, false].into_iter().flat_map(popup))
+                }
+            };
+            let probe = send.clone();
+            let first_retry = if path == Confirmation::GrandPopup {
+                4
+            } else {
+                1
+            };
+            client.before_nth_reply(first_retry, move || probe.send("frame".into()).unwrap());
+            let mut io = ConfirmationWorker {
+                run: worker.clone(),
+                client,
+                stats: RunStatistics::new(None),
+                events: send.clone(),
+            };
+            let result = match path {
+                Confirmation::Formation | Confirmation::FormationWithPopup => {
+                    prebattle::next_team_frame(
+                        &mut io,
+                        Some(prebattle::FormationRetry {
+                            issues: vec![issue()],
+                            recover_slot: (path == Confirmation::FormationWithPopup).then_some(2),
+                        }),
+                    )
+                    .map(drop)
+                }
+                Confirmation::GrandPopup => {
+                    team_verification_grand::wait_for_grand_ce_confirmation(&mut io, Some(2))
+                }
+            };
+            if stop {
+                assert!(result.unwrap_err().is_cancelled());
+                assert!(worker.finish_cancelled());
+            } else {
+                result.unwrap();
+            }
+            let frames = io
+                .client
+                .scripted_requests()
+                .iter()
+                .filter(|r| r["cmd"] == "get_frame")
+                .count();
+            let expected = match (path, stop) {
+                (Confirmation::GrandPopup, true) => 1,
+                (_, true) => 0,
+                (Confirmation::Formation, false) => 1,
+                (_, false) => 3,
+            };
+            assert_eq!(frames, expected);
+            send.send("done".into()).unwrap();
+        });
+        let next = || events.recv_timeout(LIMIT).unwrap();
+        let resolve = |check_id| {
+            run.team_verification
+                .lock()
+                .unwrap()
+                .resolve(&run.run_id.to_string(), check_id, decision)
+                .unwrap();
+        };
+        assert_eq!(next(), "report 1");
+        if let Some(recovered) = interruption {
+            source.report(Some(false));
+            if recovered {
+                source.report(Some(true));
+            }
+        }
+        assert!(run.set_paused(false).is_err());
+        assert!(run.state.lock().unwrap().awaiting_decision());
+        resolve(1);
+        assert_eq!(next(), format!("closed {:?}", Some(decision)));
+        if let Some(recovered) = interruption {
+            assert_eq!(next(), "已暂停，进度已保留");
+            {
+                let mut check = run.team_verification.lock().unwrap();
+                assert!(check.report.is_none());
+                assert_eq!(check.skipped, decision == TeamVerificationDecision::Skip);
+                assert!(check.resolve(&run.run_id.to_string(), 1, decision).is_err());
+            }
+            if !recovered {
+                assert!(run.set_paused(false).is_err());
+                source.report(Some(true));
+            }
+            assert_eq!(run.control.snapshot().device, DeviceState::AwaitingResume);
+            assert!(events.try_recv().is_err());
+            if stop {
+                run.request_stop();
+                source.report(Some(true));
+            } else {
+                run.set_paused(false).unwrap();
+                assert_eq!(next(), "继续运行");
+            }
+        }
+        if !stop {
+            assert_eq!(next(), "frame");
+            if path != Confirmation::Formation {
+                assert_eq!(next(), "report 2");
+                resolve(2);
+                assert_eq!(next(), "closed Some(Retry)");
+            }
+        }
+        assert_eq!(next(), "done");
+        thread.join().unwrap();
+        assert!(run.team_verification.lock().unwrap().report.is_none());
     }
 }
 

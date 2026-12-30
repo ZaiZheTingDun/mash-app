@@ -1,4 +1,6 @@
+use super::startup::Prepared;
 use super::*;
+use crate::device::availability::TestSource;
 use serde_json::json;
 
 fn device() -> Result<DeviceTarget, String> {
@@ -133,22 +135,24 @@ fn stop_and_close_prevent_stream_retry_and_entry_into_the_runner() {
             let run = launch(&handle, &devices, &ControlPublisher::default(), None);
             let diagnostics = RefCell::new(vec![]);
             let events = RefCell::new(vec![]);
+            let source = TestSource::new(Some(true));
             execute(
                 &handle,
                 run,
-                |lease, cancelled, feedback| {
+                |run, cancelled, feedback| {
                     assert_eq!(feedback.scope, "ce-enhancement");
                     (feedback.progress)("connecting");
                     assert!(!cancelled());
+                    let prepared = Prepared::observed((), run, &source);
                     if close {
                         assert!(devices.begin_close());
                     } else {
                         handle.try_lock().unwrap().stop();
                     }
                     assert!(cancelled());
-                    assert!(lease.cancellation().is_cancelled());
+                    assert!(run.lease().cancellation().is_cancelled());
                     if ready {
-                        Some(())
+                        Some(prepared)
                     } else {
                         (feedback.cancelled)();
                         None
@@ -165,6 +169,7 @@ fn stop_and_close_prevent_stream_retry_and_entry_into_the_runner() {
                     events.borrow_mut().push(event.status);
                 },
             );
+            assert_eq!(source.counts(), (1, 1));
             assert_eq!(
                 diagnostics.into_inner(),
                 ["connecting", "概念礼装强化自动化已停止"]
@@ -179,6 +184,15 @@ fn stop_and_close_prevent_stream_retry_and_entry_into_the_runner() {
 
 #[test]
 fn pause_before_first_probe_preserves_strategy_and_stop_is_local_to_this_run() {
+    check_initial_pause(None);
+}
+
+#[test]
+fn unavailable_device_pauses_before_the_first_probe_and_allows_stop() {
+    check_initial_pause(Some(TestSource::new(Some(false))));
+}
+
+fn check_initial_pause(source: Option<TestSource>) {
     use crate::automation_control::WaitEvent;
     let devices = DeviceOperationCoordinator::default();
     let handle = Mutex::new(Handle::new_idle());
@@ -197,14 +211,25 @@ fn pause_before_first_probe_preserves_strategy_and_stop_is_local_to_this_run() {
     execute(
         &handle,
         run,
-        |_, _, _| {
+        |run, _, _| {
+            if let Some(source) = &source {
+                return Some(Prepared::observed((), run, source));
+            }
             old.request_pause().unwrap();
-            Some(())
+            Some(Prepared::new((), None))
         },
         |_, control, mode| {
             assert_eq!(mode, Mode::Fast);
             control.wait_observed(std::time::Duration::ZERO, |event| {
                 assert_eq!(event, WaitEvent::Paused);
+                if let Some(source) = &source {
+                    assert_eq!(source.counts(), (1, 0));
+                    assert_eq!(
+                        control.snapshot().device,
+                        crate::automation_control::DeviceState::Unavailable
+                    );
+                    assert!(!control.snapshot().manual_pause);
+                }
                 let current = handle.try_lock().unwrap();
                 assert_eq!(
                     serde_json::to_value(current.snapshot()).unwrap(),
@@ -213,6 +238,7 @@ fn pause_before_first_probe_preserves_strategy_and_stop_is_local_to_this_run() {
                 assert!(devices.reserve(OPERATION).is_err());
                 current.stop();
                 current.stop();
+                assert!(control.is_cancelled());
                 None
             })?;
             panic!("resumed after stop")
@@ -224,6 +250,9 @@ fn pause_before_first_probe_preserves_strategy_and_stop_is_local_to_this_run() {
                 .push(serde_json::to_value(event).unwrap())
         },
     );
+    if let Some(source) = &source {
+        assert_eq!(source.counts(), (1, 1));
+    }
     let events = events.into_inner();
     assert_eq!(events.len(), 2);
     assert_eq!(events[0]["status"], "running");
@@ -264,7 +293,7 @@ fn both_strategies_keep_their_mode_when_resuming_the_registered_run() {
         execute(
             &handle,
             run,
-            |_, _, _| Some(()),
+            |_, _, _| Some(Prepared::new((), None)),
             |_, control, selected| {
                 assert_eq!(selected, mode);
                 let sample = |paused| {
@@ -307,7 +336,7 @@ fn completed_and_failed_runs_release_the_device_before_the_single_terminal_event
     let profile = || DeviceOperationCoordinator::for_profile(dir.path(), uuid::Uuid::new_v4());
     let devices = profile();
     let other = profile();
-    let handle = Mutex::new(Handle::new_idle());
+    let handle = Arc::new(Mutex::new(Handle::new_idle()));
     for (result, status, screen, message) in [
         (
             Ok(CraftEssenceCompletion {
@@ -335,15 +364,26 @@ fn completed_and_failed_runs_release_the_device_before_the_single_terminal_event
         let old = run.control();
         let cache = debug::DebugSidecar::new();
         let events = RefCell::new(vec![]);
+        let source = TestSource::new(Some(true));
+        let during_cleanup = handle.clone();
+        source.on_unsubscribe(move || {
+            let current = during_cleanup.try_lock().unwrap();
+            assert_eq!(current.status(), State::Running);
+            assert!(current.control.is_some());
+        });
         execute(
             &handle,
             run,
-            |lease, _, _| {
-                lease.bind_device("device").unwrap();
-                Some(screen::SidecarClient::scripted([
-                    json!({"ok":true,"running":false}),
-                    json!({"ok":true}),
-                ]))
+            |run, _, _| {
+                run.lease().bind_device("device").unwrap();
+                Some(Prepared::observed(
+                    screen::SidecarClient::scripted([
+                        json!({"ok":true,"running":false}),
+                        json!({"ok":true}),
+                    ]),
+                    run,
+                    &source,
+                ))
             },
             |client, _, _| {
                 let result = startup::with_sidecar(client, &cache, |_| result);
@@ -359,6 +399,7 @@ fn completed_and_failed_runs_release_the_device_before_the_single_terminal_event
             |_| unreachable!(),
             |event| {
                 if event.status != "running" {
+                    assert_eq!(source.counts(), (1, 1));
                     assert!(devices.reserve(OPERATION).is_ok());
                     other
                         .reserve(OPERATION)

@@ -24,6 +24,8 @@
 - Windows x64 和 macOS Apple Silicon 的[通用连接](../../src-tauri/src/device/android.rs)读取横屏触控尺寸，固定使用 ADB Input，无需启动 scrcpy 视频流。
 - Windows 的 [MuMu 原生连接](../../src-tauri/src/device/mumu.rs)绑定实例及已知的本地端口，使用原生触控，保留 `TapSession._stream` 到触控结束。
 
+支持动态报告时，工作线程在预留设备并复核取消后、创建触控会话前订阅[设备可用性](README.md#设备可用性与自动暂停)。准备结束后仍接收变化。准备失败或点击循环结束时，在取得奖池状态锁前退订。选择位置时的截图不订阅。
+
 ## 短按与暂停
 
 可在[奖池抽取页](../../src/features/lottery-draw/LotteryDrawPage.tsx)或同一账号的「运行状态」面板中[请求暂停](README.md#桌面端暂停与继续)，实际暂停后可继续。离开任务页后仍可在面板中继续原来的抽取。页面保留「选择位置」和「停止」，等待暂停时也可停止，已发出的点击会执行完毕。

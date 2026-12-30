@@ -5,7 +5,6 @@ use crate::automation_control::AutomationControl;
 use crate::automation_error::{AutomationError, AutomationResult};
 use crate::automation_protocol::ControlPublisher;
 use crate::device::DeviceTarget;
-use crate::device_operation::DeviceOperationLease;
 use crate::friend_point_summon_runner::{
     lifecycle_transition, server_supported, FriendPointSummonAutomationEvent as Event,
     FriendPointSummonRunner, FriendPointSummonRunnerHandle as Handle,
@@ -161,12 +160,12 @@ fn worker(
     execute(
         &handle,
         run,
-        |lease, cancelled, feedback| {
+        |run, cancelled, feedback| {
             prepare_automation_session(
                 &app,
                 server,
                 device,
-                lease,
+                run,
                 &debug,
                 cancelled,
                 feedback,
@@ -202,13 +201,17 @@ fn worker(
 fn execute<T>(
     handle: &Mutex<Handle>,
     run: AutomationRun,
-    prepare: impl FnOnce(&DeviceOperationLease, &dyn Fn() -> bool, StartupFeedback<'_>) -> Option<T>,
+    prepare: impl FnOnce(
+        &AutomationRun,
+        &dyn Fn() -> bool,
+        StartupFeedback<'_>,
+    ) -> Option<startup::Prepared<T>>,
     summon: impl FnOnce(T, AutomationControl, HomeReferenceSlot) -> Outcome,
     record_startup: impl Fn(&str),
     notify: impl Fn(Event),
 ) {
     let outcome = (|| {
-        let session = startup::prepare_for_run(&run, "friend-point-summon", prepare, |message| {
+        let prepared = startup::prepare_for_run(&run, "friend-point-summon", prepare, |message| {
             record_startup(message);
             notify(event(&State::Starting, "", message, 0));
         })?;
@@ -222,7 +225,7 @@ fn execute<T>(
             control.notify_change();
             current.home_reference.clone()
         };
-        Ok(summon(session, control, home))
+        Ok(summon(prepared.session, control, home))
     })()
     .unwrap_or_else(|error| Outcome {
         batches: 0,

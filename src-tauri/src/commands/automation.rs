@@ -132,6 +132,28 @@ impl BattleStartup {
         })?;
         Ok(startup.run.run_id.to_string())
     }
+
+    fn into_worker<T>(
+        self: Arc<Self>,
+        prepare: impl FnOnce(&Self) -> Option<startup::Prepared<T>>,
+        execute: impl FnOnce(&Self, T),
+        notify: impl Fn(String) -> tauri_plugin_notification::Result<()>,
+    ) -> impl FnOnce() {
+        // A rejected thread must never prepare the device or send a notification.
+        move || {
+            let _finish = battle_notification::BattleFinish {
+                run: self.run.clone(),
+                recorder: self.recorder.clone(),
+                notify,
+            };
+            // Only the session moves into the runner. Its subscription ends
+            // after execution and before the recorder and notification run.
+            let Some(prepared) = prepare(&self) else {
+                return;
+            };
+            execute(&self, prepared.session);
+        }
+    }
 }
 
 pub(crate) fn effective_recognition_settings(
@@ -444,29 +466,30 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     let _ = app.emit("battle-run-started", started);
     let debug_sidecar = app.state::<debug::DebugSidecar>().0.clone();
     let startup_app = app.clone();
-    let worker = move |startup: Arc<BattleStartup>| {
-        let _asset_reader = asset_reader;
-        let run = startup.run.clone();
-        let notification_app = app.global().clone();
-        let _finish = battle_notification::BattleFinish {
-            run: run.clone(),
-            recorder: startup.recorder.clone(),
-            notify: move |body| battle_notification::show(&notification_app, &task_name, body),
-        };
+    let notification_app = app.global().clone();
+    let notify = move |body| {
+        // Keep the asset read lock through the worker's final notification.
+        let _asset_reader = &asset_reader;
+        battle_notification::show(&notification_app, &task_name, body)
+    };
+    let prepare_app = app.clone();
+    let prepare_sidecar = debug::DebugSidecar(debug_sidecar.clone());
+    let prepare = move |startup: &BattleStartup| {
+        let run = &startup.run;
         let emit = |message: &str| {
-            Runner::emit_status(&run, &app, "", message, LogLevel::Info, None, None)
+            Runner::emit_status(run, &prepare_app, "", message, LogLevel::Info, None, None)
         };
-        let Some(session) = prepare_automation_session(
-            &app,
+        prepare_automation_session(
+            &prepare_app,
             server,
             device_target,
-            startup.automation.lease(),
-            &debug::DebugSidecar(debug_sidecar.clone()),
+            &startup.automation,
+            &prepare_sidecar,
             &|| run.control.is_cancelled(),
             StartupFeedback {
                 scope: "runner",
                 progress: &emit,
-                failed: &|message| fail_automation_start(&run, message, emit),
+                failed: &|message| fail_automation_start(run, message, emit),
                 cancelled: &|| {
                     run.transition_lifecycle(RunnerLifecycleEvent::StopRequested);
                     emit("自动化已停止");
@@ -488,9 +511,9 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
                     )
                     .map_err(|error| format!("配置序列识别调试模式失败: {error}"))
             },
-        ) else {
-            return;
-        };
+        )
+    };
+    let execute = move |startup: &BattleStartup, session| {
         let resources = BattleResources {
             assets_dir,
             ce_assets_dir,
@@ -503,7 +526,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             plan,
             resources,
             app,
-            run,
+            startup.run.clone(),
             debug_sidecar,
             startup.recorder.clone(),
         );
@@ -512,7 +535,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     startup.spawn(
         |startup| {
             std::thread::Builder::new()
-                .spawn(move || worker(startup))
+                .spawn(startup.into_worker(prepare, execute, notify))
                 .map(drop)
         },
         |text| Runner::emit_status(&run, &startup_app, "", text, LogLevel::Info, None, None),
@@ -629,6 +652,7 @@ pub(crate) fn get_automation_status(
     handle_state.lock().unwrap().battle_status()
 }
 
+pub(crate) mod availability;
 mod battle_notification;
 pub(crate) mod control;
 mod craft_essence;

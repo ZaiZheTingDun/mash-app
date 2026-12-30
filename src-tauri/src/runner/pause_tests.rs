@@ -71,6 +71,52 @@ fn closing_one_profile_wakes_its_paused_battle_without_releasing_resources_early
 }
 
 #[test]
+fn unavailable_at_start_holds_the_first_detection_until_explicit_resume() {
+    use crate::automation_control::DeviceState;
+    use crate::commands::automation::availability;
+    use crate::device::availability::TestSource;
+
+    let account = DeviceOperationCoordinator::default();
+    let owner = reserve(&account);
+    owner.lease().bind_device("battle-device").unwrap();
+    let run = BattleRunHandle::new(
+        uuid::Uuid::new_v4(),
+        RunnerState::Starting,
+        None,
+        owner.control(),
+    );
+    let device = TestSource::new(Some(false));
+    let _binding = availability::bind(device.availability(), &owner.control());
+    assert!(run.worker_started());
+    let (send, events) = mpsc::channel();
+    let mut client = SidecarClient::scripted([serde_json::json!({"screen": "TeamConfirm"})]);
+    let probe = send.clone();
+    client.before_next_reply(move || probe.send("detect".to_owned()).unwrap());
+    let screen = run
+        .detect_next_screen(
+            &mut RunStatistics::new(None),
+            |message| {
+                send.send(message.to_owned()).unwrap();
+                if run.state.lock().unwrap().status() == "paused" {
+                    assert_eq!(run.control.snapshot().device, DeviceState::Unavailable);
+                    assert!(run.set_paused(false).is_err());
+                    device.report(Some(true));
+                    assert_eq!(run.control.snapshot().device, DeviceState::AwaitingResume);
+                    run.set_paused(false).unwrap();
+                }
+            },
+            || client.detect(None),
+        )
+        .unwrap();
+    assert_eq!(screen, Screen::TeamConfirm);
+    assert_eq!(client.scripted_requests().len(), 1);
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        ["已暂停，进度已保留", "继续运行", "detect"]
+    );
+}
+
+#[test]
 fn pause_only_takes_effect_between_actions_and_retains_progress() {
     let run = run(RunnerState::Starting);
     let mut statistics = RunStatistics::new(None);

@@ -1,11 +1,40 @@
 //! Shared startup for device automations. Callers own their lifecycle events,
 //! worker lease and runner; this module prepares the device and video session.
-use super::{debug, screen, take_or_spawn_sidecar, AutomationRun, Server};
+use super::{availability, debug, screen, take_or_spawn_sidecar, AutomationRun, Server};
 use crate::automation_error::{AutomationError, AutomationResult};
 use crate::commands::stream::validate_stream_resolution;
+use crate::device::availability::Availability;
 pub(crate) use crate::device::AutomationSession;
-use crate::device_operation::{DeviceOperationLease, OperationCancellation};
+use crate::device_operation::OperationCancellation;
 use crate::operation_log::{self, DebugSource};
+
+/// Move the session into the runner, leaving the binding in the worker's
+/// execution scope. It must end before terminal bookkeeping takes a mode lock.
+pub(super) struct Prepared<T> {
+    pub(super) session: T,
+    _availability: Option<availability::Binding>,
+}
+
+impl<T> Prepared<T> {
+    pub(super) fn new(session: T, binding: Option<availability::Binding>) -> Self {
+        Self {
+            session,
+            _availability: binding,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn observed(
+        session: T,
+        run: &AutomationRun,
+        source: &crate::device::availability::TestSource,
+    ) -> Self {
+        Self::new(
+            session,
+            availability::bind(source.availability(), &run.control()),
+        )
+    }
+}
 
 pub(super) struct StartupFeedback<'a> {
     pub scope: &'a str,
@@ -61,16 +90,21 @@ fn check_cancelled(is_cancelled: &dyn Fn() -> bool) -> Result<(), StartupError> 
     }
 }
 
-fn reserve_device(
-    lease: &DeviceOperationLease,
+fn reserve_device<'a>(
+    run: &AutomationRun,
     reserve: impl FnOnce(&OperationCancellation) -> Result<(), String>,
-) -> Result<(), StartupError> {
-    let operation = lease.cancellation();
-    // Cancellation can race with device binding even before the next startup check.
-    match reserve(&operation) {
-        Err(_) if operation.is_cancelled() => Err(StartupError::Cancelled),
-        result => result.map_err(StartupError::from),
-    }
+    source: impl FnOnce() -> Availability<'a>,
+) -> Result<Option<availability::Binding>, StartupError> {
+    let operation = run.lease().cancellation();
+    let cancelled = || operation.is_cancelled();
+    // Stop wins even if reservation also failed. Don't subscribe until the
+    // device is ours, or start a stream if stop raced with the initial report.
+    let result = reserve(&operation);
+    check_cancelled(&cancelled)?;
+    result?;
+    let binding = availability::bind(source(), &run.control());
+    check_cancelled(&cancelled)?;
+    Ok(binding)
 }
 
 fn stream_size(
@@ -94,13 +128,13 @@ fn stream_size(
 pub(super) fn prepare_for_run<T>(
     run: &AutomationRun,
     scope: &str,
-    prepare: impl FnOnce(&DeviceOperationLease, &dyn Fn() -> bool, StartupFeedback<'_>) -> Option<T>,
+    prepare: impl FnOnce(&AutomationRun, &dyn Fn() -> bool, StartupFeedback<'_>) -> Option<T>,
     progress: impl Fn(&str),
 ) -> AutomationResult<T> {
     let control = run.control();
     let failure = std::cell::Cell::new(None);
     prepare(
-        run.lease(),
+        run,
         &|| control.is_cancelled(),
         StartupFeedback {
             scope,
@@ -128,19 +162,22 @@ pub(super) fn prepare_automation_session(
     app: &crate::ProfileApp,
     server: Server,
     device_target: crate::device::DeviceTarget,
-    lease: &DeviceOperationLease,
+    run: &AutomationRun,
     shared_sidecar: &debug::DebugSidecar,
     is_cancelled: &dyn Fn() -> bool,
     feedback: StartupFeedback<'_>,
     configure: impl FnOnce(&mut screen::SidecarClient) -> Result<(), String>,
-) -> Option<AutomationSession> {
+) -> Option<Prepared<AutomationSession>> {
     crate::recognition_diagnostics::logs::begin(app);
-    let prepared = (|| -> Result<AutomationSession, StartupError> {
+    let prepared = (|| -> Result<Prepared<AutomationSession>, StartupError> {
         check_cancelled(is_cancelled)?;
         (feedback.progress)(device_target.connection_message());
         let device = device_target.connect(app, crate::device::ConnectionPurpose::Automation)?;
-        reserve_device(lease, |operation| device.reserve(operation))?;
-        check_cancelled(is_cancelled)?;
+        let binding = reserve_device(
+            run,
+            |operation| device.reserve(operation),
+            || device.automation_availability(),
+        )?;
         let source = device.frame_source(app)?;
         (feedback.progress)("正在启动视频流…");
         let mut sidecar = take_or_spawn_sidecar(shared_sidecar, server, |server| {
@@ -153,7 +190,8 @@ pub(super) fn prepare_automation_session(
         let stream_result = source.start(app, &mut sidecar, Some(is_cancelled));
         let frame_size = stream_size(&source, stream_result, is_cancelled)?;
         validate_stream_resolution(app, &mut sidecar, &device, frame_size)?;
-        Ok(device.into_automation(app, feedback.scope, sidecar, frame_size)?)
+        let session = device.into_automation(app, feedback.scope, sidecar, frame_size)?;
+        Ok(Prepared::new(session, binding))
     })();
 
     finish_startup(prepared, is_cancelled, feedback, |message| {
@@ -189,6 +227,7 @@ fn finish_startup<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device::availability::TestSource;
     use crate::device_operation::{AutomationKind, DeviceOperation, DeviceOperationCoordinator};
     use std::cell::{Cell, RefCell};
     use uuid::Uuid;
@@ -224,10 +263,16 @@ mod tests {
             },
         };
 
-        let result = reserve_device(owner.lease(), |operation| {
-            assert!(coordinator.begin_close());
-            operation.bind_device("device-a")
-        });
+        let device = TestSource::new(Some(false));
+        let result = reserve_device(
+            &owner,
+            |operation| {
+                assert!(coordinator.begin_close());
+                operation.bind_device("device-a")
+            },
+            || device.availability(),
+        );
+        assert_eq!(device.counts(), (0, 0));
         assert!(run.control.is_cancelled());
         let session = finish_startup(
             result,
@@ -302,14 +347,19 @@ mod tests {
                 let run = AutomationRun::new(devices.reserve(operation).unwrap());
                 let control = run.control();
                 let cancelled = || control.is_cancelled();
-                let result = reserve_device(run.lease(), |binding| {
-                    if close_profile {
-                        assert!(devices.begin_close());
-                    } else {
-                        run.control().request_stop();
-                    }
-                    binding.bind_device("device-a")
-                });
+                let result = reserve_device(
+                    &run,
+                    |binding| {
+                        if close_profile {
+                            assert!(devices.begin_close());
+                        } else {
+                            run.control().request_stop();
+                        }
+                        binding.bind_device("device-a")
+                    },
+                    || panic!("cancelled before subscribing"),
+                )
+                .map(drop);
                 assert_eq!(result, Err(StartupError::Cancelled));
                 for result in [
                     result,
@@ -340,14 +390,63 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let profile = || DeviceOperationCoordinator::for_profile(dir.path(), Uuid::new_v4());
         let battle = DeviceOperation::Automation(AutomationKind::Battle);
-        let owner = profile().reserve(battle).unwrap();
-        let other = profile().reserve(battle).unwrap();
-        reserve_device(&owner, |operation| operation.bind_device("device-a")).unwrap();
-        let conflict = other.bind_device("device-a").unwrap_err();
+        let owner = AutomationRun::new(profile().reserve(battle).unwrap());
+        let other = AutomationRun::new(profile().reserve(battle).unwrap());
+        let device = TestSource::new(Some(false));
+        let reserve = |operation: &OperationCancellation| operation.bind_device("device-a");
+        reserve_device(&owner, reserve, || Availability::AlwaysAvailable).unwrap();
+        let conflict = other.lease().bind_device("device-a").unwrap_err();
         assert_eq!(
-            reserve_device(&other, |operation| operation.bind_device("device-a")),
+            reserve_device(&other, reserve, || device.availability()).map(drop),
             Err(StartupError::from(conflict))
         );
+        assert_eq!(device.counts(), (0, 0));
+    }
+
+    #[test]
+    fn cancellation_during_subscription_or_after_preparation_releases_before_feedback() {
+        for at_subscribe in [true, false] {
+            let devices = DeviceOperationCoordinator::default();
+            let operation = DeviceOperation::Automation(AutomationKind::Battle);
+            let run = AutomationRun::new(devices.reserve(operation).unwrap());
+            let device = TestSource::new(Some(false));
+            let prepared = reserve_device(
+                &run,
+                |op| op.bind_device("device-a"),
+                || {
+                    if at_subscribe {
+                        run.control().request_stop();
+                    }
+                    device.availability()
+                },
+            )
+            .map(|binding| {
+                assert!(!at_subscribe);
+                assert_eq!(device.counts(), (1, 0));
+                Prepared::new((), binding)
+            });
+            if !at_subscribe {
+                assert!(devices.begin_close());
+            }
+            let cancelled = Cell::new(false);
+            let session = finish_startup(
+                prepared,
+                &|| run.control().is_cancelled(),
+                StartupFeedback {
+                    scope: "runner",
+                    progress: &|_| {},
+                    failed: &|_| panic!("cancelled startup must not fail"),
+                    cancelled: &|| {
+                        assert_eq!(device.counts(), (1, 1));
+                        cancelled.set(true);
+                    },
+                },
+                |_| panic!("unexpected diagnostic"),
+            );
+            assert!(session.is_none() && cancelled.get());
+            drop(run);
+            assert!(devices.is_drained());
+        }
     }
 
     #[test]
@@ -367,12 +466,20 @@ mod tests {
         let run =
             BattleRunHandle::new(Uuid::new_v4(), RunnerState::Starting, None, owner.control());
         let messages = RefCell::new(Vec::new());
+        let device = TestSource::new(Some(false));
         {
-            owner.lease().bind_device("device-a").unwrap();
+            let binding = reserve_device(
+                &owner,
+                |op| op.bind_device("device-a"),
+                || device.availability(),
+            )
+            .unwrap();
             let result = take_or_spawn_sidecar(&shared, primary.server, |server| {
+                assert_eq!(device.counts(), (1, 0));
                 assert_eq!(server, Server::Cn);
                 screen::SidecarClient::spawn_on_old_macos(server)
             })
+            .map(|session| Prepared::new(session, binding))
             .map_err(StartupError::runtime);
             let session = finish_startup(
                 result,
@@ -381,6 +488,7 @@ mod tests {
                     scope: "runner",
                     progress: &|_| {},
                     failed: &|message| {
+                        assert_eq!(device.counts(), (1, 1));
                         fail_automation_start(&run, message, |text| {
                             messages.borrow_mut().push(text.to_owned());
                         })

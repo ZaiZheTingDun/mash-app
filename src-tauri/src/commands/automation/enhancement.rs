@@ -4,7 +4,6 @@ use super::*;
 use crate::automation_control::AutomationControl;
 use crate::automation_protocol::ControlPublisher;
 use crate::device::DeviceTarget;
-use crate::device_operation::DeviceOperationLease;
 use crate::enhancement_runner::{EnhancementOutcome, EnhancementTarget};
 use std::cell::Cell;
 
@@ -163,12 +162,12 @@ fn worker(
         &handle,
         run,
         target,
-        |lease, cancelled, feedback| {
+        |run, cancelled, feedback| {
             prepare_automation_session(
                 &app,
                 server,
                 device,
-                lease,
+                run,
                 &debug_state,
                 cancelled,
                 feedback,
@@ -202,7 +201,11 @@ fn execute<T>(
     handle: &Mutex<EnhancementRunnerHandle>,
     run: AutomationRun,
     target: EnhancementTarget,
-    prepare: impl FnOnce(&DeviceOperationLease, &dyn Fn() -> bool, StartupFeedback<'_>) -> Option<T>,
+    prepare: impl FnOnce(
+        &AutomationRun,
+        &dyn Fn() -> bool,
+        StartupFeedback<'_>,
+    ) -> Option<startup::Prepared<T>>,
     enhance: impl FnOnce(T, AutomationControl, EnhancementTarget) -> EnhancementOutcome,
     record_startup: impl Fn(&str),
     notify: impl Fn(EnhancementAutomationEvent),
@@ -211,8 +214,8 @@ fn execute<T>(
     // Shared startup decides cancellation versus failure. Delay only the terminal event.
     let outcome = (|| {
         let failure = Cell::new(None);
-        let Some(session) = prepare(
-            run.lease(),
+        let Some(prepared) = prepare(
+            &run,
             &|| control.is_cancelled(),
             StartupFeedback {
                 scope: "enhancement",
@@ -245,7 +248,7 @@ fn execute<T>(
             );
             notify(event(&state, "", &message));
         }
-        enhance(session, control, target)
+        enhance(prepared.session, control, target)
     })();
 
     // Session and runner cleanup have returned. Serialize publication with the next start.

@@ -1,10 +1,9 @@
 use super::*;
-use crate::automation_control::{run::AutomationRun, ControlError, ControlPhase};
+use crate::automation_control::{run::AutomationRun, ControlError, ControlPhase, DeviceState};
 use crate::automation_protocol::Phase;
-use crate::commands::automation::{
-    battle_notification::BattleFinish, fail_automation_start, BattleStartup,
-};
+use crate::commands::automation::{fail_automation_start, BattleStartup};
 use crate::craft_essence_enhancement_runner::CraftEssenceEnhancementMode;
+use crate::device::availability::TestSource;
 use crate::device_operation::{DeviceOperation, DeviceOperationCoordinator};
 use crate::profiles::Profiles;
 use crate::runner::{BattleRunHandle, BattleSource, RunnerLifecycleEvent, RunnerState};
@@ -163,8 +162,16 @@ fn delayed_command_and_cleanup_cannot_touch_a_new_generation_or_a_parallel_accou
     let (_other_root, other) = profile(Server::Cn);
     let kind = AutomationKind::LotteryDraw;
     let old = reserve(&account, kind);
+    old.lease().bind_device("main").unwrap();
     let first = install_lottery(&account, &old);
+    let device = TestSource::new(Some(true));
+    let watch = super::super::availability::bind(device.availability(), &old.control());
+    let stale = device.callback();
+    let previous = old.control();
+    previous.set_test_time(Duration::ZERO);
     let parallel = reserve(&other, kind);
+    parallel.lease().bind_device("other").unwrap();
+    parallel.control().set_test_time(Duration::ZERO);
     let other_target = install_lottery(&other, &parallel);
     let before = other.automation_snapshot();
     assert_eq!(
@@ -179,17 +186,34 @@ fn delayed_command_and_cleanup_cannot_touch_a_new_generation_or_a_parallel_accou
             rx.recv_timeout(LIMIT).unwrap();
             account.sample_run(&target, Some(true))
         });
+        drop(watch);
         end_lottery(&account);
         drop(old);
         let idle = account.automation_snapshot();
         assert!(idle.active.is_none());
         let next = reserve(&account, kind);
+        next.lease().bind_device("main").unwrap();
+        next.control().set_test_time(Duration::ZERO);
         let current = install_lottery(&account, &next);
+        let watch = super::super::availability::bind(device.availability(), &next.control());
+        let untouched = account.automation_snapshot();
+        stale(Some(false));
+        assert_eq!(previous.snapshot().device, DeviceState::Available);
+        assert_eq!(account.automation_snapshot(), untouched);
+        device.report(Some(false));
+        assert_eq!(next.control().snapshot().device, DeviceState::Unavailable);
+        parallel.control().set_test_time(Duration::from_secs(3));
+        assert_eq!(parallel.control().clock().elapsed(), Duration::from_secs(3));
+        assert_eq!(previous.clock().elapsed(), Duration::ZERO);
+        assert_eq!(next.control().clock().elapsed(), Duration::ZERO);
+        assert_eq!(other.automation_snapshot(), before);
         release.send(()).unwrap();
         assert_eq!(request.join().unwrap(), Err(ErrorCode::RunMismatch));
         assert!(!next.control().snapshot().manual_pause);
         assert_ne!(first.run_id, current.run_id);
         assert!(account.automation_snapshot().revision > idle.revision);
+        drop(watch);
+        assert_eq!(device.counts(), (2, 2));
         end_lottery(&account);
         drop(next);
         let battle = reserve(&account, AutomationKind::Battle);
@@ -218,13 +242,149 @@ fn delayed_command_and_cleanup_cannot_touch_a_new_generation_or_a_parallel_accou
     assert!(!parallel.control().is_cancelled());
 }
 
+#[tokio::test]
+async fn device_reports_drive_the_registered_draw_through_recovery_and_close() {
+    use super::super::lottery_draw::tests::run_observed_draw;
+    use crate::control_signal::Waiting;
+    use std::sync::mpsc::channel;
+
+    let (_root, account) = profile(Server::Cn);
+    let run = reserve(&account, AutomationKind::LotteryDraw);
+    let target = install_lottery(&account, &run);
+    let set = |paused| account.set_run_paused(target.kind, &target.run_id, paused);
+    let control = run.control();
+    control.set_test_time(Duration::ZERO);
+    let waits = run.lease().cancellation().signal().observe_waits();
+    let (tap, taps) = channel();
+    let (reply, result) = channel();
+    let device = TestSource::new(Some(false));
+    let connection = device.clone();
+    let worker_profile = account.clone();
+    let (done, finished) = channel();
+    let worker = std::thread::spawn(move || {
+        run_observed_draw(worker_profile.value(), run, connection, || {
+            tap.send(()).unwrap();
+            result.recv_timeout(LIMIT).unwrap()
+        });
+        done.send(()).unwrap();
+    });
+
+    // Let registration, the first device report and the first checkpoint
+    // coalesce before starting the normal event relay.
+    let wait_for = |expected| {
+        let deadline = std::time::Instant::now() + LIMIT;
+        loop {
+            let wait = waits
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap();
+            if wait == Waiting::Change(expected) {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline);
+        }
+    };
+    wait_for(None);
+    let weak = Arc::downgrade(&account);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let relay = tokio::spawn(forward_changes(
+        account.controls.take_receiver().unwrap(),
+        move || weak.upgrade(),
+        |profile| profile.automation_snapshot(),
+        move |_, snapshot| tx.send(snapshot).unwrap(),
+    ));
+    let first = next(&mut rx).await;
+    let active = first.active.as_ref().unwrap();
+    assert_eq!(active.run_id, target.run_id);
+    assert_eq!(active.phase, Phase::Paused);
+    assert_eq!(active.device, DeviceState::Unavailable);
+    assert_eq!(first, account.automation_snapshot());
+    assert!(taps.try_recv().is_err());
+    let manual = set(true).unwrap();
+    assert_eq!(next(&mut rx).await, manual);
+    device.report(None);
+    device.report(Some(false));
+    assert_eq!(set(false), Err(ErrorCode::DeviceUnavailable));
+    assert_eq!(account.automation_snapshot(), manual);
+    device.report(Some(true));
+    let recovered = next(&mut rx).await;
+    let active = recovered.active.as_ref().unwrap();
+    assert_eq!(active.device, DeviceState::AwaitingResume);
+    assert!(active.manual_pause);
+    device.report(Some(true));
+    assert_eq!(account.automation_snapshot(), recovered);
+    assert!(taps.try_recv().is_err());
+    let resumed = set(false).unwrap();
+    assert_eq!(resumed.active.as_ref().unwrap().phase, Phase::Running);
+    assert_eq!(next(&mut rx).await, resumed);
+    taps.recv_timeout(LIMIT).unwrap();
+    // Discard any repeat waits from the first pause while the tap is in flight.
+    waits.try_iter().for_each(drop);
+
+    // The device recovers within a single in-flight tap. Even if the UI
+    // misses both edges, the next boundary must hold the original interval.
+    device.report(Some(false));
+    device.report(Some(true));
+    reply.send(Ok(())).unwrap();
+    wait_for(None);
+    let held = next(&mut rx).await;
+    assert_eq!(held.active.as_ref().unwrap().phase, Phase::Paused);
+    assert_eq!(
+        held.active.as_ref().unwrap().device,
+        DeviceState::AwaitingResume
+    );
+    assert!(!held.active.as_ref().unwrap().manual_pause);
+    assert!(taps.try_recv().is_err());
+    control.set_test_time(Duration::from_secs(20));
+    assert_eq!(control.clock().elapsed(), Duration::ZERO);
+    let resumed = set(false).unwrap();
+    assert_eq!(next(&mut rx).await, resumed);
+    wait_for(Some(Duration::from_millis(500)));
+    assert!(taps.try_recv().is_err());
+    control.set_test_time(Duration::from_millis(20_500));
+    taps.recv_timeout(LIMIT).unwrap();
+    waits.try_iter().for_each(drop);
+    device.report(Some(false));
+    reply.send(Ok(())).unwrap();
+    wait_for(None);
+    assert_eq!(set(false), Err(ErrorCode::DeviceUnavailable));
+    let stale = device.callback();
+    assert!(account.begin_close());
+    // A blocked join on Tokio's blocking pool would also block runtime shutdown.
+    finished
+        .recv_timeout(LIMIT)
+        .expect("closing the account must wake the paused draw");
+    worker.join().unwrap();
+    assert_eq!(device.counts(), (1, 1));
+    let idle = account.automation_snapshot();
+    assert!(idle.active.is_none());
+    assert!(account.value::<DeviceOperationCoordinator>().is_drained());
+    stale(Some(true));
+    assert_eq!(account.automation_snapshot(), idle);
+    assert_eq!(control.snapshot().phase, ControlPhase::Stopping);
+    assert!(taps.try_recv().is_err());
+    drop(account);
+    timeout(LIMIT, relay).await.unwrap().unwrap();
+}
+
 #[test]
 fn battle_history_is_readable_but_not_controllable_after_finish_or_startup_failure() {
+    use super::super::startup::Prepared;
+    use crate::battle_statistics::BattleRunRecorder;
+
     for failed in [false, true] {
-        let (_root, account) = profile(Server::Jp);
+        let (root, account) = profile(Server::Jp);
         let kind = AutomationKind::Battle;
         let owner = reserve(&account, kind);
         let id = Uuid::new_v4();
+        let device = TestSource::new(Some(true));
+        let observer = device.clone();
+        let (update, history) = std::sync::mpsc::channel();
+        let recorder =
+            BattleRunRecorder::start_at(root.path().join("battle.sqlite3"), None, id, move || {
+                update.send(observer.counts()).unwrap();
+            })
+            .unwrap();
+        assert_eq!(history.try_recv().unwrap(), (0, 0));
         let run = Arc::new(BattleRunHandle::new(
             id,
             RunnerState::Starting,
@@ -238,42 +398,25 @@ fn battle_history_is_readable_but_not_controllable_after_finish_or_startup_failu
             BattleSource::Mcp,
             run.clone(),
             owner,
-            None,
+            Some(recorder),
         );
         assert_eq!(started.run_id, id.to_string());
-        // Keep only the worker's ownership after a successful spawn.
-        let mut worker = None;
-        startup
-            .spawn(
-                |execution| {
-                    worker = Some(execution);
-                    Ok(())
-                },
-                |_| panic!("unexpected spawn failure"),
-            )
-            .unwrap();
         let set = |paused| account.set_run_paused(kind, &id.to_string(), paused);
-        let finish = BattleFinish {
-            run: run.clone(),
-            recorder: None,
-            notify: |_| {
-                assert_eq!(
-                    account.automation_snapshot().active.unwrap().phase,
-                    Phase::Finishing
-                );
-                assert_eq!(set(false), Err(ErrorCode::Finishing));
-                assert!(!account.value::<DeviceOperationCoordinator>().is_drained());
-                Ok(())
-            },
+        let mut stale = None;
+        let prepare = |startup: &BattleStartup| {
+            startup.automation.lease().bind_device("battle").unwrap();
+            let prepared = Prepared::observed((), &startup.automation, &device);
+            stale = Some(device.callback());
+            assert_eq!(device.counts(), (1, 0));
+            let session = (!failed).then_some(prepared);
+            if session.is_none() {
+                fail_automation_start(&startup.run, "启动错误".into(), |_| {});
+            }
+            session
         };
-        run.set_paused(true).unwrap();
-        assert_eq!(
-            account.automation_snapshot().active.unwrap().phase,
-            Phase::Pausing
-        );
-        if failed {
-            fail_automation_start(&run, "启动错误".into(), |_| {});
-        } else {
+        let execute = |startup: &BattleStartup, ()| {
+            assert!(!failed);
+            let run = &startup.run;
             assert!(run.worker_started());
             run.stop_after_current.store(true, Ordering::Relaxed);
             assert_eq!(set(false).unwrap().active.unwrap().phase, Phase::Running);
@@ -281,11 +424,51 @@ fn battle_history_is_readable_but_not_controllable_after_finish_or_startup_failu
                 run.transition_lifecycle(RunnerLifecycleEvent::Finished)
                     .accepted
             );
-        }
-        assert_eq!(set(true), Err(ErrorCode::Finishing));
-        drop(finish);
-        drop(worker);
+            assert_eq!(device.counts(), (1, 0));
+        };
+        let notified = std::cell::Cell::new(false);
+        let notify = |_| {
+            assert!(!notified.replace(true));
+            assert_eq!(device.counts(), (1, 1));
+            assert_eq!(history.try_recv().unwrap(), (1, 1));
+            assert_eq!(
+                account.automation_snapshot().active.unwrap().phase,
+                Phase::Finishing
+            );
+            assert_eq!(set(true), Err(ErrorCode::Finishing));
+            assert_eq!(set(false), Err(ErrorCode::Finishing));
+            assert!(!account.value::<DeviceOperationCoordinator>().is_drained());
+            Ok(())
+        };
+        // Delay the real worker until the command has returned its identity.
+        let mut worker = None;
+        startup
+            .spawn(
+                |execution| {
+                    worker = Some(execution.into_worker(prepare, execute, notify));
+                    Ok(())
+                },
+                |_| panic!("unexpected spawn failure"),
+            )
+            .unwrap();
+        assert_eq!(device.counts(), (0, 0));
+        run.set_paused(true).unwrap();
+        assert_eq!(
+            account.automation_snapshot().active.unwrap().phase,
+            Phase::Pausing
+        );
+        worker.unwrap()();
+        assert!(notified.get());
+        let stale = stale.unwrap();
+        let old = run.control.snapshot();
+        stale(Some(false));
+        assert_eq!(run.control.snapshot(), old);
+        assert_eq!(device.counts(), (1, 1));
         assert!(account.value::<DeviceOperationCoordinator>().is_drained());
+        reserve(&account, kind)
+            .lease()
+            .bind_device("battle")
+            .unwrap();
         assert!(account.automation_snapshot().active.is_none());
         assert_eq!(set(false), Err(ErrorCode::NoActiveRun));
         assert!(Arc::ptr_eq(
@@ -303,6 +486,12 @@ fn battle_history_is_readable_but_not_controllable_after_finish_or_startup_failu
 #[test]
 fn rejected_battle_thread_keeps_its_identity_and_lease_through_failure_and_statistics() {
     use crate::battle_statistics::BattleRunRecorder;
+
+    fn reject_thread(_worker: impl FnOnce()) -> std::io::Result<()> {
+        Err(std::io::Error::other("thread unavailable"))
+    }
+
+    let device = TestSource::new(Some(false));
     let (root, account) = profile(Server::Jp);
     let path = root.path().join("battle.sqlite3");
     let kind = AutomationKind::Battle;
@@ -342,10 +531,18 @@ fn rejected_battle_thread_keeps_its_identity_and_lease_through_failure_and_stati
     let mut finishing = None;
     let error = startup
         .spawn(
-            |worker| {
-                // Match Builder::spawn dropping the unstarted closure before Err.
-                drop(worker);
-                Err(std::io::Error::other("thread unavailable"))
+            |execution| {
+                reject_thread(execution.into_worker(
+                    |startup| {
+                        Some(super::super::startup::Prepared::observed(
+                            (),
+                            &startup.automation,
+                            &device,
+                        ))
+                    },
+                    |_, ()| panic!("rejected worker executed"),
+                    |_| panic!("rejected worker notified"),
+                ))
             },
             |text| {
                 assert!(text.contains("thread unavailable"));
@@ -363,6 +560,7 @@ fn rejected_battle_thread_keeps_its_identity_and_lease_through_failure_and_stati
         )
         .unwrap_err();
     let finishing = finishing.unwrap();
+    assert_eq!(device.counts(), (0, 0));
     let (at_history_update, drained) = history.try_recv().unwrap();
     assert_eq!(at_history_update, finishing);
     assert!(!drained);

@@ -1,4 +1,6 @@
+use super::startup::Prepared;
 use super::*;
+use crate::device::availability::TestSource;
 use serde_json::json;
 use std::cell::RefCell;
 use EnhancementRunnerState::*;
@@ -120,7 +122,7 @@ fn busy_start_does_not_replace_active_control_and_old_handles_are_isolated() {
         &handle,
         run,
         servant,
-        |_, _, _| Some(()),
+        |_, _, _| Some(Prepared::new((), None)),
         |_, control, _| {
             let current = handle.try_lock().unwrap();
             assert_eq!(current.status(), Running);
@@ -188,23 +190,25 @@ fn stop_and_close_reach_the_live_retry_check_and_the_worker_start_gate() {
             let (run, target) = launch(&handle, &devices, &ControlPublisher::default());
             let events = RefCell::new(Vec::new());
             let diagnostics = RefCell::new(Vec::new());
+            let source = TestSource::new(Some(true));
             execute(
                 &handle,
                 run,
                 target,
-                |lease, cancelled, feedback| {
+                |run, cancelled, feedback| {
                     assert!(!cancelled());
                     (feedback.progress)("正在启动视频流…");
+                    let prepared = Prepared::observed((), run, &source);
                     if close {
                         assert!(devices.begin_close());
                     } else {
                         handle.try_lock().unwrap().stop();
                     }
-                    assert!(lease.cancellation().is_cancelled());
+                    assert!(run.lease().cancellation().is_cancelled());
                     // The same closure gates the scrcpy retry and startup result.
                     assert!(cancelled());
                     if session_ready {
-                        Some(())
+                        Some(prepared)
                     } else {
                         (feedback.cancelled)();
                         None
@@ -222,6 +226,7 @@ fn stop_and_close_reach_the_live_retry_check_and_the_worker_start_gate() {
                     events.borrow_mut().push((event.status, event.message));
                 },
             );
+            assert_eq!(source.counts(), (1, 1));
             assert_eq!(
                 diagnostics.into_inner(),
                 ["正在启动视频流…", "强化自动化已停止"]
@@ -243,6 +248,15 @@ fn stop_and_close_reach_the_live_retry_check_and_the_worker_start_gate() {
 
 #[test]
 fn pause_before_first_recognition_keeps_running_status_and_allows_stop() {
+    check_initial_pause(None);
+}
+
+#[test]
+fn unavailable_device_pauses_before_the_first_probe_and_allows_stop() {
+    check_initial_pause(Some(TestSource::new(Some(false))));
+}
+
+fn check_initial_pause(source: Option<TestSource>) {
     let devices = DeviceOperationCoordinator::default();
     let handle = Mutex::new(EnhancementRunnerHandle::new_idle());
     let publisher = ControlPublisher::default();
@@ -253,7 +267,10 @@ fn pause_before_first_recognition_keeps_running_status_and_allows_stop() {
         &handle,
         run,
         target,
-        |_, _, _| {
+        |run, _, _| {
+            if let Some(source) = &source {
+                return Some(Prepared::observed((), run, source));
+            }
             handle
                 .lock()
                 .unwrap()
@@ -262,17 +279,26 @@ fn pause_before_first_recognition_keeps_running_status_and_allows_stop() {
                 .unwrap()
                 .request_pause()
                 .unwrap();
-            Some(())
+            Some(Prepared::new((), None))
         },
         |(), control, _| {
             let result = control.wait_observed(std::time::Duration::ZERO, |event| {
                 assert_eq!(event, crate::automation_control::WaitEvent::Paused);
+                if let Some(source) = &source {
+                    assert_eq!(source.counts(), (1, 0));
+                    assert_eq!(
+                        control.snapshot().device,
+                        crate::automation_control::DeviceState::Unavailable
+                    );
+                    assert!(!control.snapshot().manual_pause);
+                }
                 let active = handle.try_lock().unwrap();
                 assert_eq!(active.status(), Running);
                 assert_eq!(active.control.as_ref().unwrap().id().to_string(), id);
                 assert_eq!(*statuses.borrow(), ["running"]);
                 assert!(devices.reserve(OPERATION).is_err());
                 active.stop();
+                assert!(control.is_cancelled());
                 None
             });
             assert_eq!(
@@ -284,6 +310,9 @@ fn pause_before_first_recognition_keeps_running_status_and_allows_stop() {
         |_| panic!("running task wrote a startup diagnostic"),
         |event| statuses.borrow_mut().push(event.status),
     );
+    if let Some(source) = &source {
+        assert_eq!(source.counts(), (1, 1));
+    }
     assert_eq!(statuses.into_inner(), ["running", "idle"]);
     assert!(publisher.snapshot().active.is_none());
     assert_eq!(handle.lock().unwrap().status(), Idle);
@@ -303,7 +332,7 @@ fn startup_failure_records_before_releasing_the_lease_and_publishes_afterwards()
         target,
         |_, _, feedback| {
             (feedback.failed)("connection refused".into());
-            None::<()>
+            None::<Prepared<()>>
         },
         |_, _, _| panic!("failed startup ran the worker"),
         |message| {
@@ -356,7 +385,7 @@ fn cleanup_owns_the_device_until_terminal_publication_and_cannot_change_the_resu
     let profile = || DeviceOperationCoordinator::for_profile(dir.path(), uuid::Uuid::new_v4());
     let devices = profile();
     let other = profile();
-    let handle = Mutex::new(EnhancementRunnerHandle::new_idle());
+    let handle = Arc::new(Mutex::new(EnhancementRunnerHandle::new_idle()));
     for (outcome, state, screen, text) in [
         (EnhancementOutcome::Stopped, Idle, "", "强化自动化已停止"),
         (
@@ -383,21 +412,33 @@ fn cleanup_owns_the_device_until_terminal_publication_and_cannot_change_the_resu
         let (run, target) = launch(&handle, &devices, &publisher);
         let old = run.control();
         let events = RefCell::new(Vec::new());
+        let source = TestSource::new(Some(true));
+        let during_cleanup = handle.clone();
+        source.on_unsubscribe(move || {
+            let current = during_cleanup.try_lock().unwrap();
+            assert_eq!(current.status(), Running);
+            assert!(current.control.is_some());
+        });
         execute(
             &handle,
             run,
             target,
-            |lease, _, _| {
-                lease.bind_device("device").unwrap();
-                Some(Session {
-                    handle: &handle,
-                    other: &other,
-                })
+            |run, _, _| {
+                run.lease().bind_device("device").unwrap();
+                Some(Prepared::observed(
+                    Session {
+                        handle: &handle,
+                        other: &other,
+                    },
+                    run,
+                    &source,
+                ))
             },
             |_session, _, _| outcome,
             |_| panic!("running task wrote a startup diagnostic"),
             |event| {
                 if event.status != "running" {
+                    assert_eq!(source.counts(), (1, 1));
                     assert!(publisher.snapshot().active.is_none());
                     assert!(devices.reserve(OPERATION).is_ok());
                     other

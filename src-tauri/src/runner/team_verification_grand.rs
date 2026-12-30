@@ -1,8 +1,9 @@
 //! Read-only navigation of the CN owned-grand CE dialog during the formation gate.
 
-use super::prebattle::slot_x_position;
+use super::prebattle::{slot_x_position, team_confirmation_visible};
 use super::team_verification::{
-    GrandCeSlot, OwnedGrandCheckTarget, TeamCheckKind, TeamCheckResult,
+    wait_for_team_verification, GrandCeSlot, OwnedGrandCheckTarget, TeamCheckKind, TeamCheckResult,
+    TeamConfirmationIo,
 };
 use super::*;
 use crate::screen::{GrandCeArtwork, GrandCeObservation, OwnedGrandCeFrame};
@@ -139,8 +140,18 @@ fn restore_grand_ce_issue(slot_index: Option<u32>) -> TeamCheckIssue {
     grand_popup_issue(slot_index, "请在游戏中关闭礼装弹窗并回到「队伍确认」")
 }
 
+pub(super) fn wait_for_grand_ce_confirmation(
+    io: &mut impl TeamConfirmationIo,
+    slot_index: Option<u32>,
+) -> AutomationResult<()> {
+    while !io.team_run().control.is_cancelled() && !team_confirmation_visible(io.team_client()) {
+        wait_for_team_verification(io, vec![restore_grand_ce_issue(slot_index)])?;
+    }
+    Ok(())
+}
+
 impl Runner {
-    pub(super) fn handle_owned_grand_ce_popup(&mut self) {
+    pub(super) fn handle_owned_grand_ce_popup(&mut self) -> AutomationResult<()> {
         let restored = match tempfile::tempdir() {
             Ok(directory) => {
                 self.restore_grand_ce_confirmation(&directory.path().join("grand-ce.png"))
@@ -151,14 +162,9 @@ impl Runner {
             }
         };
         if !restored {
-            self.wait_for_grand_ce_confirmation(None);
+            wait_for_grand_ce_confirmation(self, None)?;
         }
-    }
-
-    pub(super) fn wait_for_grand_ce_confirmation(&mut self, slot_index: Option<u32>) {
-        while !self.is_cancelled() && !self.team_confirmation_visible() {
-            self.wait_for_team_verification(vec![restore_grand_ce_issue(slot_index)]);
-        }
+        Ok(())
     }
 
     /// Returns the member that needs manual page recovery, if any. This stays

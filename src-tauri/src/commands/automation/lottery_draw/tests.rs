@@ -1,6 +1,7 @@
 use super::*;
 use crate::automation_control::{ControlError, ControlPhase};
 use crate::control_signal::Waiting;
+use crate::device::availability::TestSource;
 use std::cell::RefCell;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
@@ -50,7 +51,13 @@ fn rejected_start_preserves_the_previous_status_and_control() {
     current.stop(&|_| {});
     assert!(run.control().is_cancelled());
     drop(current);
-    execute(&handle, run, |_| {}, |_| Ok(()), |_, _| panic!());
+    execute(
+        &handle,
+        run,
+        |_| {},
+        |_| Ok(Prepared::new((), None)),
+        |_, _| panic!(),
+    );
 
     let mut current = handle.lock().unwrap();
     let idle = publisher.snapshot();
@@ -109,7 +116,7 @@ fn stopping_during_startup_does_not_run_the_click_loop() {
         |_| {
             handle.lock().unwrap().stop(&notify);
             handle.lock().unwrap().stop(&notify);
-            Ok(())
+            Ok(Prepared::new((), None))
         },
         |_, _| panic!("cancelled startup sent a click"),
     );
@@ -135,7 +142,7 @@ fn closing_before_or_during_preparation_needs_no_second_stop() {
             |_| {
                 assert!(!before_prepare);
                 assert!(coordinator.begin_close());
-                Ok(())
+                Ok(Prepared::new((), None))
             },
             |_, _| panic!("closed profile sent a click"),
         );
@@ -170,7 +177,10 @@ fn stop_preserves_device_ownership_until_an_in_flight_click_returns() {
         &handle,
         run,
         notify,
-        |lease| lease.bind_device("device"),
+        |run| {
+            run.lease().bind_device("device")?;
+            Ok(Prepared::new((), None))
+        },
         |_, control| {
             handle.lock().unwrap().stop(&notify);
             assert!(control.is_cancelled());
@@ -204,25 +214,29 @@ fn preparation_and_tap_errors_only_report_failure_if_not_stopped() {
                 events.borrow_mut().push(status);
             };
             let run = start(&handle, &coordinator, &ControlPublisher::default(), notify);
+            let source = TestSource::new(Some(true));
             let fail = || {
+                source.report(Some(false));
                 if stopped {
                     handle.lock().unwrap().stop(&notify);
                 }
-                Err("device offline".to_string())
+                "device offline".to_string()
             };
             execute(
                 &handle,
                 run,
                 notify,
-                |_| {
+                |run| {
+                    let prepared = Prepared::observed((), run, &source);
                     if during_prepare {
-                        fail()
+                        Err(fail())
                     } else {
-                        Ok(())
+                        Ok(prepared)
                     }
                 },
-                |_, _| fail(),
+                |_, _| Err(fail()),
             );
+            assert_eq!(source.counts(), (1, 1));
             handle.lock().unwrap().stop(&notify);
             let mut expected = vec![Starting];
             if !during_prepare {
@@ -243,6 +257,26 @@ fn preparation_and_tap_errors_only_report_failure_if_not_stopped() {
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const INTERVAL: Duration = Duration::from_millis(500);
+
+/// Run the same worker and click loop as the page, with the caller's profile
+/// registration and a controllable device in place of a physical tap session.
+pub(in crate::commands::automation) fn run_observed_draw(
+    handle: &Mutex<LotteryDrawHandle>,
+    run: AutomationRun,
+    source: TestSource,
+    tap: impl FnMut() -> Result<(), String>,
+) {
+    execute(
+        handle,
+        run,
+        |_| {},
+        |run| {
+            run.lease().bind_device("test-draw")?;
+            Ok(Prepared::observed(tap, run, &source))
+        },
+        |tap, control| runner::repeat_taps(control, tap, || INTERVAL),
+    );
+}
 
 // Keep each simulated tap in flight until the test supplies its result.
 struct Draw {
@@ -282,8 +316,8 @@ impl Draw {
                 &current,
                 run,
                 |status| send.send(status).unwrap(),
-                |lease| {
-                    lease.bind_device(serial)?;
+                |run| {
+                    run.lease().bind_device(serial)?;
                     if pause_in_prepare {
                         current
                             .lock()
@@ -294,7 +328,7 @@ impl Draw {
                             .request_pause()
                             .unwrap();
                     }
-                    Ok(())
+                    Ok(Prepared::new((), None))
                 },
                 |_, control| {
                     runner::repeat_taps(

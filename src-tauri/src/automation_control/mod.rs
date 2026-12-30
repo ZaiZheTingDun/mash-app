@@ -27,7 +27,6 @@ pub(crate) enum ControlPhase {
 pub(crate) enum DeviceState {
     Available,
     Unavailable,
-    #[cfg_attr(not(test), allow(dead_code))] // Until a device reports availability.
     AwaitingResume,
 }
 
@@ -183,7 +182,6 @@ impl AutomationControl {
     }
 
     /// Ignore inconclusive observations. Recovery still needs explicit resume.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn set_device_available(&self, available: Option<bool>) {
         let Some(available) = available else { return };
         let _ = self.update(|state| {
