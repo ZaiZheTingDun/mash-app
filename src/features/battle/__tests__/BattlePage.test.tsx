@@ -932,8 +932,10 @@ describe("BattlePage", () => {
     expect(onLogEntry).toHaveBeenCalledExactlyOnceWith(
       "已请求暂停，当前操作完成后生效", "info", undefined, undefined, { runId: control.run.runId },
     );
-    expect(screen.queryByText("正在暂停")).toBeNull();
+    const pausing = screen.getByText("正在暂停");
+    expect(pausing).toBeVisible();
     expect(screen.queryByRole("button", { name: /暂停任务|撤回暂停|继续任务/ })).not.toBeInTheDocument();
+    await user.hover(pausing);
     await user.click(screen.getByRole("button", { name: "停止任务" }));
     expect(invoke).toHaveBeenCalledWith("stop_automation");
     expect(invoke).not.toHaveBeenCalledWith("set_automation_run_paused", { ...control.run, paused: false });

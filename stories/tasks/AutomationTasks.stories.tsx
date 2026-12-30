@@ -57,7 +57,7 @@ export const Servant: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await waitFor(() => expect(canvas.getByRole("button", { name: "停止" })).toBeEnabled());
-    await expect(canvas.queryByText("正在暂停")).toBeNull();
+    await expect(await canvas.findByText("正在暂停")).toBeVisible();
     await expect(canvas.queryByRole("button", { name: /暂停|继续/ })).toBeNull();
     await expect(canvas.getByRole("button", { name: /玛修/ })).toBeDisabled();
   },

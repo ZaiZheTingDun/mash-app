@@ -644,6 +644,7 @@ for (const view of [desktop, narrow]) {
     const initial = (await stop.boundingBox())!;
     const footer = page.locator(".battle-footer");
     const beforeHover = await footer.boundingBox();
+    if (view === desktop) expect(beforeHover?.height).toBe(78);
     await stop.hover();
     await expect(popup).toHaveCSS("opacity", "1");
     expect(await footer.boundingBox()).toEqual(beforeHover);
@@ -689,17 +690,37 @@ for (const view of [desktop, narrow]) {
       const actions = page.locator(".battle-footer, .page-footer, .battle-controls, .battle-run-status-panel").filter({
         has: page.locator(".task-control"),
       });
-      const stopOnly = id.endsWith("--pausing") || id === "automation-tasks--servant" || id === "公共组件-stopafterroundbutton--retry";
+      const pausing = id.endsWith("--pausing") || id === "automation-tasks--servant";
+      const stopOnly = pausing || id === "公共组件-stopafterroundbutton--retry";
       const control = stopOnly
         ? actions.getByRole("button", { name: /^停止(任务)?$/ })
         : actions.locator(".task-control button").first();
+      if (pausing) {
+        const status = actions.getByText("正在暂停");
+        const popup = actions.locator(".task-actions-popup");
+        await expect(popup).toHaveCSS("opacity", "0");
+        const beforeHover = await actions.boundingBox();
+        await status.hover();
+        await expect(popup).toHaveCSS("opacity", "1");
+        expect(await actions.boundingBox()).toEqual(beforeHover);
+        const stop = (await control.boundingBox())!;
+        expect(stop.y + stop.height).toBeLessThan((await status.boundingBox())!.y);
+        await control.hover();
+        await page.mouse.move(0, 0);
+        await expect(popup).toHaveCSS("opacity", "0");
+      }
       await control.focus();
+      if (pausing) await expect(actions.locator(".task-actions-popup")).toHaveCSS("opacity", "1");
       for (const width of [599, 601, 849, 851]) {
         await page.setViewportSize({ width, height: view.height });
         await expect(control).toBeFocused();
         const popup = actions.locator(".task-actions-popup");
         if (await popup.count()) {
-          expect((await popup.boundingBox())!.y).toBeGreaterThanOrEqual((await actions.boundingBox())!.y);
+          await expect(popup).toBeInViewport({ ratio: 1 });
+          const main = (await actions.locator(".task-actions-main").boundingBox())!;
+          const upper = (await popup.boundingBox())!;
+          expect(upper.y + upper.height).toBeCloseTo(main.y);
+          expect((await actions.locator(".task-actions").boundingBox())!.height).toEqual(main.height);
         }
         const info = actions.locator(".task-control-info");
         if (id.startsWith("status-bar--")) await expect(info).toBeInViewport({ ratio: 1 });
@@ -708,7 +729,7 @@ for (const view of [desktop, narrow]) {
           await expect(button).toBeInViewport({ ratio: 1 });
           if (await button.isEnabled()) await button.hover({ trial: true, timeout: 2000 });
         }
-        await expectTextFits(actions.locator(".stop-after-round-copy > span, .task-action-copy strong, .task-control-info, .task-actions-main button:not(.task-action-button)"), false);
+        await expectTextFits(actions.locator(".stop-after-round-copy > span, .task-action-copy strong, .task-control-info, .task-actions-main > :not(.task-action-button)"), false);
       }
       if (stopOnly) {
         await page.keyboard.press("Enter");
