@@ -29,7 +29,7 @@ export function LotteryDrawPage({ onBack }: { onBack: () => void }) {
   const error = statusError || commandError || (state?.status === "error" ? state.message : "");
   const showActions = !statusError || !!state;
   // The draw loop keeps its business status unchanged while paused.
-  const showControlStatus = active?.kind === "lotteryDraw" && !stopping && (view?.holding || view?.ending);
+  const suppressDrawProgress = active?.kind === "lotteryDraw" && !stopping && (view?.holding || view?.ending);
 
   async function handleAction() {
     setPending(true);
@@ -59,7 +59,7 @@ export function LotteryDrawPage({ onBack }: { onBack: () => void }) {
         </div>
       </Flex>
       <Flex justify="between" align="center" gap="4" className="page-footer">
-        {(error || !showControlStatus) && (
+        {(error || !suppressDrawProgress) && (
           <FooterNote className="task-status" role={error ? "alert" : "status"}>
             {error || (status ? STATUS_LABELS[status] : "正在读取抽取状态…")}
           </FooterNote>
@@ -67,15 +67,16 @@ export function LotteryDrawPage({ onBack }: { onBack: () => void }) {
         {statusError && <Button variant="soft" onClick={refresh}>重新读取</Button>}
         <Flex gap={{ initial: "2", sm: "5" }} align="end" justify="end" wrap="wrap" ml="auto">
           {showActions && <LotteryDrawPositionDialog />}
-          <TaskControl kind="lotteryDraw" running={running} hideStatus={stopping} />
-          {showActions && (
-            <TaskActionButton
-              label={stopping ? "正在停止…" : running ? "停止" : "开始抽取"}
-              running={running}
-              disabled={!state || pending || stopping}
-              onClick={() => void handleAction()}
-            />
-          )}
+          <TaskControl kind="lotteryDraw" running={running}>
+            {showActions && (
+              <TaskActionButton
+                label={stopping ? "正在停止…" : running ? "停止" : "开始抽取"}
+                running={running}
+                disabled={!state || pending || stopping}
+                onClick={() => void handleAction()}
+              />
+            )}
+          </TaskControl>
         </Flex>
       </Flex>
     </main>

@@ -149,15 +149,16 @@ export function EnhancementPage({
           >
             开始
           </Button>
-          <TaskControl kind="servantEnhancement" running={running} />
-          <Button
-            color="red"
-            variant="soft"
-            disabled={!running}
-            onClick={handleStop}
-          >
-            停止
-          </Button>
+          <TaskControl kind="servantEnhancement" running={running}>
+            <Button
+              color="red"
+              variant="soft"
+              disabled={!running}
+              onClick={handleStop}
+            >
+              停止
+            </Button>
+          </TaskControl>
         </Flex>
 
         <Box className="battle-log-container">

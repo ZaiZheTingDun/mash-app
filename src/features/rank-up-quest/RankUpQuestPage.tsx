@@ -243,9 +243,10 @@ function RankUpQuestServerPage({
           {statusMessage}
         </FooterNote>
         {readError && <Button variant="soft" onClick={retry}>重新读取</Button>}
-        {running && <TaskControl kind="battle" source={source} running={running} />}
-        <TaskActionButton label={running ? "停止" : `开始${title}`} running={running} disabled={!running && !canStart}
-          onClick={running ? () => void invoke("stop_automation").then(refresh) : handleStart} />
+        <TaskControl kind="battle" source={source} running={running}>
+          <TaskActionButton label={running ? "停止" : `开始${title}`} running={running} disabled={!running && !canStart}
+            onClick={running ? () => void invoke("stop_automation").then(refresh) : handleStart} />
+        </TaskControl>
       </Flex>
     </main>
   );

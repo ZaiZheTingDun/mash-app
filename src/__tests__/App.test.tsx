@@ -601,7 +601,7 @@ describe("App active project restore", () => {
     expect(screen.getByRole("status")).toHaveTextContent("正在抽取");
     await user.click(screen.getByRole("button", { name: "暂停任务" }));
     expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { kind: "lotteryDraw", runId: "draw-1", paused: true });
-    expect(screen.getByRole("status")).toHaveTextContent("已暂停");
+    expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByRole("button", { name: "日服" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "返回" }));
     await user.click(screen.getByRole("button", { name: /运行状态.*已暂停/ }));
@@ -1978,13 +1978,15 @@ describe("App active project restore", () => {
     await click("奖池抽取");
     await click("开始抽取");
     await screen.findByRole("button", { name: "暂停任务" });
-    readControl.mockRejectedValueOnce("奖池结束时读取失败");
+    readControl.mockClear().mockRejectedValueOnce("奖池结束时读取失败");
     await act(async () => {
       draw = { status: "error", message: "设备已断开" };
       updateControl(null);
       emit("lottery-draw-status", 2, draw);
     });
-    expect(await screen.findByText(/奖池结束时读取失败/)).toBeVisible();
+    expect(readControl).toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("设备已断开");
+    expect(screen.queryByText(/奖池结束时读取失败/)).toBeNull();
     await click("返回");
 
     // MCP has no desktop start response. Keep its automatic control read pending while the report arrives.

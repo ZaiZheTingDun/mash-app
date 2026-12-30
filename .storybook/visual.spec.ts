@@ -622,7 +622,62 @@ for (const { id, type } of Object.values(index.entries)) {
   });
 }
 
+test("task control double-clicking resume does not stop the task", async ({ page }) => {
+  await renderStory(page, "公共组件-stopafterroundbutton--paused", desktop);
+  const resume = page.getByRole("button", { name: "继续任务" });
+  const box = (await resume.boundingBox())!;
+  await page.mouse.dblclick(box.x + 30, box.y + box.height / 2, { delay: 85 });
+  await expect(page.getByRole("button", { name: "暂停任务" })).toBeEnabled();
+  await page.getByRole("button", { name: "停止任务" }).click();
+  await expect(page.getByRole("button", { name: "开始任务" })).toBeEnabled();
+});
+
 for (const view of [desktop, narrow]) {
+  test(`task control hover and keyboard at ${view.fontScale}%`, async ({ page }) => {
+    if (view === desktop) await page.emulateMedia({ reducedMotion: "no-preference" });
+    await renderStory(page, "公共组件-stopafterroundbutton--running", view);
+    const stop = page.getByRole("button", { name: "停止任务" });
+    const pause = page.getByRole("button", { name: "暂停任务" });
+    const resume = page.getByRole("button", { name: "继续任务" });
+    const popup = page.locator(".task-actions-popup");
+    await expect(popup).toHaveCSS("opacity", "0");
+    const initial = (await stop.boundingBox())!;
+    const footer = page.locator(".battle-footer");
+    const beforeHover = await footer.boundingBox();
+    await stop.hover();
+    await expect(popup).toHaveCSS("opacity", "1");
+    expect(await footer.boundingBox()).toEqual(beforeHover);
+    expect(await stop.boundingBox()).toEqual(initial);
+    await expectTextFits(popup.locator("strong"));
+    const upper = (await pause.boundingBox())!;
+    expect(upper.y + upper.height).toBeLessThan(initial.y);
+    await page.mouse.move(upper.x + upper.width / 2, upper.y + upper.height / 2, { steps: 12 });
+    await pause.click();
+    await expect(resume).toBeEnabled();
+    await expect(popup).toHaveCSS("opacity", "0");
+    await expect(popup).toHaveCSS("pointer-events", "none");
+    expect(await resume.boundingBox()).toEqual(initial);
+    await resume.hover();
+    await expect(popup).toHaveCSS("opacity", "1");
+    await expectTextFits(popup.locator("strong"));
+    expect((await stop.boundingBox())!.y).toBeLessThan(initial.y);
+    await page.mouse.move(0, 0);
+    await expect(popup).toHaveCSS("opacity", "0");
+    await resume.click();
+    await expect(pause).toBeEnabled();
+    await page.mouse.move(0, 0);
+    await page.getByRole("button", { name: "运行完当前轮次后停止" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(stop).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(pause).toBeFocused();
+    await expect(popup).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Enter");
+    await resume.hover();
+    await stop.click();
+    await expect(page.getByRole("button", { name: "开始任务" })).toBeEnabled();
+  });
+
   for (const id of [
     "公共组件-stopafterroundbutton--pausing", "公共组件-stopafterroundbutton--paused", "公共组件-stopafterroundbutton--retry",
     "automation-tasks--lottery", "automation-tasks--craft-essence", "automation-tasks--servant",
@@ -634,22 +689,28 @@ for (const view of [desktop, narrow]) {
       const actions = page.locator(".battle-footer, .page-footer, .battle-controls, .battle-run-status-panel").filter({
         has: page.locator(".task-control"),
       });
-      const pausing = id.endsWith("--pausing") || id === "automation-tasks--servant";
-      const control = pausing
+      const stopOnly = id.endsWith("--pausing") || id === "automation-tasks--servant" || id === "公共组件-stopafterroundbutton--retry";
+      const control = stopOnly
         ? actions.getByRole("button", { name: /^停止(任务)?$/ })
         : actions.locator(".task-control button").first();
       await control.focus();
       for (const width of [599, 601, 849, 851]) {
         await page.setViewportSize({ width, height: view.height });
         await expect(control).toBeFocused();
-        await expect(actions.locator(".task-control-info")).toBeInViewport({ ratio: 1 });
+        const popup = actions.locator(".task-actions-popup");
+        if (await popup.count()) {
+          expect((await popup.boundingBox())!.y).toBeGreaterThanOrEqual((await actions.boundingBox())!.y);
+        }
+        const info = actions.locator(".task-control-info");
+        if (id.startsWith("status-bar--")) await expect(info).toBeInViewport({ ratio: 1 });
+        else await expect(info).toHaveCount(0);
         for (const button of await actions.getByRole("button").all()) {
           await expect(button).toBeInViewport({ ratio: 1 });
           if (await button.isEnabled()) await button.hover({ trial: true, timeout: 2000 });
         }
-        await expectTextFits(actions.locator(".stop-after-round-copy > span, .task-action-copy strong, .task-control-info"), false);
+        await expectTextFits(actions.locator(".stop-after-round-copy > span, .task-action-copy strong, .task-control-info, .task-actions-main button:not(.task-action-button)"), false);
       }
-      if (pausing) {
+      if (stopOnly) {
         await page.keyboard.press("Enter");
         await expect(page.getByRole("button", { name: /^开始(任务)?$/ })).toBeEnabled();
       } else if (id.endsWith("retry")) {

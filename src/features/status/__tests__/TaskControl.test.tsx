@@ -90,6 +90,21 @@ describe("task page and window panel", () => {
     });
   });
 
+  it.each([1, 0])("ignores the second click on resume but accepts the next stop (detail=%i)", async detail => {
+    read.mockResolvedValue({ revision: 1, active: paused });
+    write.mockResolvedValueOnce({ revision: 2, active: battle });
+    renderTaskWindow(
+      <TaskControl kind="battle" source="battle" running><button onClick={stop}>停止任务</button></TaskControl>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "继续任务" }), { detail: 1 });
+    await screen.findByRole("button", { name: "暂停任务" });
+    expect(write).toHaveBeenCalledExactlyOnceWith({ kind: "battle", runId: "run", paused: false });
+    fireEvent.click(button("停止任务"), { detail: 2 });
+    expect(stop).not.toHaveBeenCalled();
+    fireEvent.click(button("停止任务"), { detail });
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
   it("shares one in-flight request, preserves immediate stop and accepts a newer event before the response", async () => {
     let finish!: (value: AutomationControlSnapshot) => void;
     write.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
@@ -128,14 +143,14 @@ describe("task page and window panel", () => {
     read.mockResolvedValue({ revision: 1, active: waiting });
     renderTaskWindow(<><TaskControl kind="battle" source="battle" running />
       <StatusBar battleRunStatusOpen battleRunStatus={run} onStopBattle={stop} /></>);
-    expect(await screen.findAllByText(/设备不可用/)).toHaveLength(2);
+    expect(await screen.findByText(/设备不可用/)).toBeVisible();
     const recovered = { ...waiting, device: "awaitingResume" } as const;
     await confirm(2, recovered);
-    expect(screen.getAllByText("设备已恢复，等待暂停完成")).toHaveLength(2);
+    expect(screen.getByText("设备已恢复，等待暂停完成")).toBeVisible();
     expect(screen.queryByRole("button", { name: /暂停任务|撤回暂停|继续任务/ })).toBeNull();
     expect(button("停止战斗")).toBeEnabled();
     await confirm(3, { ...recovered, phase: "paused" });
-    expect(screen.getAllByText("设备已恢复，等待继续")).toHaveLength(2);
+    expect(screen.getByText("设备已恢复，等待继续")).toBeVisible();
     const resume = screen.getAllByRole("button", { name: "继续任务" });
     expect(resume).toHaveLength(2);
     expect(write).not.toHaveBeenCalled();
@@ -239,13 +254,18 @@ describe("task page and window panel", () => {
 
   it("keeps the business stop usable while control is loading or unavailable, and retries only the read", async () => {
     read.mockRejectedValueOnce(new Error("连接超时"));
-    renderTaskWindow(<StatusBar battleRunStatusOpen battleRunStatus={run} onStopBattle={stop} />);
+    renderTaskWindow(<>
+      <TaskControl kind="battle" source="battle" running><button onClick={stop}>停止任务</button></TaskControl>
+      <StatusBar battleRunStatusOpen battleRunStatus={run} onStopBattle={stop} />
+    </>);
     expect(screen.getByText(/正在读取控制状态/)).toBeVisible();
     expect(await screen.findByText(/读取控制状态失败，连接超时/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "暂停任务" })).toBeNull();
     expect(button("停止战斗")).toBeEnabled();
+    expect(button("停止任务")).toBeEnabled();
+    expect(screen.getByRole("alert").closest(".task-control-panel")).not.toBeNull();
     await userEvent.click(button("重新读取"));
-    expect(await screen.findByRole("button", { name: "暂停任务" })).toBeEnabled();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "暂停任务" })).toHaveLength(2));
     expect(write).not.toHaveBeenCalled();
   });
 
@@ -301,7 +321,7 @@ describe("task page and window panel", () => {
     expect(invoke).toHaveBeenCalledWith(command, { runId: "run", checkId: 7, decision: "retry" });
     read.mockResolvedValueOnce({ revision: 3, active: { ...paused, device: "unavailable", manualPause: false } });
     await emit(event, null);
-    expect(await screen.findAllByText(/设备不可用/)).toHaveLength(2);
+    expect(await screen.findByText(/设备不可用/)).toBeVisible();
     await confirm(4, { ...battle, phase: "awaitingDecision", device: "awaitingResume" });
     expect(screen.queryByText("继续任务")).toBeNull();
     await emit(event, { ...report, checkId: 8 });

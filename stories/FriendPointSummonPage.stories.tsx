@@ -55,6 +55,7 @@ export const Paused: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: "开始召唤" }));
+    await userEvent.hover(await canvas.findByRole("button", { name: "停止召唤" }));
     await userEvent.click(await canvas.findByRole("button", { name: "暂停任务" }));
     await expect(await canvas.findByRole("button", { name: "继续任务" })).toBeEnabled();
     await expect(canvas.getByRole("button", { name: "停止召唤" })).toBeEnabled();
@@ -72,6 +73,7 @@ export const CleanupPaused: Story = {
     await userEvent.click(await page.findByRole("radio", { name: "制作丸子 · 节省 QP" }));
     await userEvent.click(page.getByRole("button", { name: "确定" }));
     await userEvent.click(await canvas.findByRole("button", { name: "开始清理" }));
+    await userEvent.hover(await canvas.findByRole("button", { name: "停止清理" }));
     await userEvent.click(await canvas.findByRole("button", { name: "暂停任务" }));
     await expect(await canvas.findByRole("button", { name: "继续任务" })).toBeEnabled();
     await expect(canvas.getByRole("button", { name: "停止清理" })).toBeEnabled();

@@ -49,7 +49,7 @@
   line-height: var(--mash-text-heading-line);
 }
 
-.task-action-button > span:last-child {
+.task-action-button .task-action-icon {
   display: flex;
   align-items: center;
   margin-left: var(--mash-space-12);
@@ -60,8 +60,12 @@
   height: 24px;
 }
 
+.task-actions-main .task-action-button,
 .task-action-button-stop.rt-Button {
   align-items: flex-start;
+}
+
+.task-action-button-stop.rt-Button {
   color: var(--mash-color-task-stop);
 }
 
@@ -74,6 +78,7 @@
   color: var(--mash-color-task-stop-disabled);
 }
 
+.task-actions-main .task-action-icon,
 .task-action-button-stop .task-action-icon {
   width: 30px;
   height: 25.5px;
@@ -108,16 +113,96 @@
   color: var(--gray-10);
 }
 
-.pause-task-button.rt-Button {
-  min-width: 0;
+/* Reserve the upper row even while hidden or waiting for the next action. */
+.task-actions {
+  display: grid;
+  grid-template-rows: minmax(54px, auto) auto;
+  flex: none;
 }
 
-.task-control,
+.task-actions-main {
+  display: flex;
+  grid-row: 2;
+}
+
+.task-actions-popup {
+  display: flex;
+  align-items: flex-end;
+  grid-row: 1;
+  padding-bottom: var(--mash-space-6);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.task-actions:is([data-open="true"], :has(:focus-visible)) .task-actions-popup {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .task-actions:is([data-open="true"], :has(:focus-visible)) .task-actions-popup {
+    animation: task-action-rise 150ms ease-out;
+  }
+
+  @keyframes task-action-rise {
+    from { opacity: 0; transform: translateY(6px); }
+  }
+}
+
+.task-actions-popup .rt-Button:is(:enabled, :disabled) {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--mash-space-12) 0;
+  gap: var(--mash-space-6);
+  align-items: center;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.task-actions-popup .task-action-copy small {
+  display: none;
+}
+
+.task-actions-popup .task-action-copy strong {
+  font-size: var(--mash-text-subtitle-size);
+  line-height: var(--mash-text-subtitle-line);
+}
+
+.task-actions-popup .task-action-button .task-action-icon {
+  margin: 0;
+  justify-content: center;
+  width: 30px;
+  height: 24px;
+}
+
+.task-actions-popup .task-action-stop-square {
+  width: 14px;
+  height: 14px;
+}
+
+.task-actions-popup .task-action-button-stop:enabled:hover .task-action-icon {
+  background: transparent;
+}
+
+.battle-controls .task-actions {
+  min-width: calc(4 * var(--mash-text-body-size) + var(--mash-space-32));
+}
+
+.battle-controls:has(.task-actions),
+.battle-task-actions:has(.task-actions) {
+  align-items: flex-end;
+}
+
+.battle-controls .task-actions .rt-Button {
+  width: 100%;
+}
+
 .task-control-error {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  justify-content: flex-end;
   min-width: 0;
   gap: var(--mash-space-9);
 }
@@ -126,31 +211,23 @@
   display: grid;
   gap: var(--mash-space-6);
   min-width: 0;
-  max-width: 12em;
   overflow-wrap: anywhere;
   text-wrap: balance;
-  color: var(--gray-11);
-}
-
-.task-control-error {
-  justify-content: flex-start;
+  color: var(--gray-12);
 }
 
 .task-control-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   justify-content: space-between;
+  min-width: 0;
+  gap: var(--mash-space-9);
   padding-bottom: var(--mash-space-12);
   margin-bottom: var(--mash-space-9);
   border-bottom: 1px solid var(--gray-5);
 }
 
-.task-control-panel .task-control-info {
-  max-width: 100%;
-  color: var(--gray-12);
-}
-
-/* Preserve the primary action when the control explanation needs a second row. */
 .workspace-page > .page-footer:has(.task-control),
 .battle-page .battle-footer:has(.task-control) {
   flex-basis: auto;
@@ -163,17 +240,9 @@
   row-gap: var(--mash-space-6);
 }
 
-.battle-task-actions > .battle-task-action-divider:first-child {
-  display: none;
-}
-
 @media (max-width: 850px) {
-  .battle-task-actions > .task-control {
-    flex-basis: 100%;
-  }
-
-  .battle-task-actions > .task-control + .battle-task-action-divider {
-    display: none;
+  .rank-up-quest-footer > .task-control {
+    margin-left: auto;
   }
 
   .page-footer > .rt-Flex:has(.task-control) {
@@ -247,10 +316,6 @@
   .stop-after-round-button.rt-Button {
     min-width: var(--mash-size-task-stop-after-round-width-compact);
     gap: var(--mash-space-10);
-  }
-
-  .pause-task-button.rt-Button {
-    min-width: 0;
   }
 
   .stop-after-round-copy > span {

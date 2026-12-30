@@ -170,8 +170,9 @@ export function FriendPointSummonPage({
           {!cleanupOnly && !running && (
             <TaskSecondaryActionButton label="单独清理" eyebrow="CLEANUP" onClick={() => switchView(true)} />
           )}
-          <TaskControl kind="friendPointSummon" running={running} />
-          <TaskActionButton label={label} running={running} onClick={running ? handleStop : handleStart} />
+          <TaskControl kind="friendPointSummon" running={running}>
+            <TaskActionButton label={label} running={running} onClick={running ? handleStop : handleStart} />
+          </TaskControl>
         </Flex>
       </Flex>
     </main>
