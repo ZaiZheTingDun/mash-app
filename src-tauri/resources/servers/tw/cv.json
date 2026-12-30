@@ -1,6 +1,12 @@
 {
   "screens": {
     "Battle": {
+      "detect": {
+        "labelLuma": {
+          "templateThreshold": 120,
+          "minMean": 120
+        }
+      },
       "variants": {
         "main": {
           "elements": {

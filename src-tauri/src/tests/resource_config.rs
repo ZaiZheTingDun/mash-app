@@ -227,7 +227,7 @@ fn team_screens_share_detection_and_use_each_servers_button() {
 
 #[test]
 fn server_cv_inherits_battle_from_shared_config() {
-    for server in ["jp", "cn"] {
+    for server in ["jp", "cn", "tw"] {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let config_path = manifest_dir
             .join("resources")
@@ -249,18 +249,14 @@ fn server_cv_inherits_battle_from_shared_config() {
             .as_object()
             .expect("server Battle override should define elements");
 
-        if server == "cn" {
-            assert_eq!(battle.len(), 2);
-            assert_eq!(
-                battle["detect"],
-                serde_json::json!({
-                    "labelLuma": { "templateThreshold": 120, "minMean": 120 }
-                }),
-                "cn should inherit the shared battle template, region and threshold"
-            );
-        } else {
-            assert_eq!(battle.len(), 1, "{server} should only customize variants");
-        }
+        assert_eq!(battle.len(), 2);
+        assert_eq!(
+            battle["detect"],
+            serde_json::json!({
+                "labelLuma": { "templateThreshold": 120, "minMean": 120 }
+            }),
+            "{server} should inherit the shared battle template, region and threshold"
+        );
         assert_eq!(
             variants.len(),
             1,

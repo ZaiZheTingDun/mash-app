@@ -75,12 +75,12 @@ Detection supports a single `template`, alternative `templates` (OR), or `requir
 
 An unmasked element template or individual `templateOptions` entry can set `backgroundLuma` to isolate bright text. After scaling, the matcher subtracts this integer from the grayscale template and search region, clamping negative values to zero. It keeps the original images when the setting is absent, invalid, or would erase the entire template. Both CN Craft Essence enhancement confirmation labels use `155`.
 
-CN adds an optional `screens.Battle.detect.labelLuma` check after the shared single template matches. Both values are grayscale levels in the range 0–255.
+CN, JP and TW each enable `screens.Battle.detect.labelLuma` in their own `cv.json`. The check runs after the shared detection rule matches the server's battle label template. Both values are grayscale levels in the range 0–255.
 
 - `templateThreshold` selects strokes where the scaled template is strictly brighter than 120.
 - `minMean` excludes only the current frame's `Battle` candidate when the mean grayscale value at those stroke positions in the matched image is below 120. Equality preserves the original score.
 
-Removing `labelLuma` restores template-only detection. Invalid settings, an empty stroke mask or a mismatched crop also preserve the original match. JP and TW use the shared rule unchanged.
+Command cards and result screens keep their original scores and priorities. Removing `labelLuma` restores template-only detection for that server. Invalid settings, an empty stroke mask or a mismatched crop also preserve the original match.
 
 Use elements for states such as dialog visibility or menu readiness. Do not add a variant merely to represent a status flag.
 

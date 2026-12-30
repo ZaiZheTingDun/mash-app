@@ -215,11 +215,33 @@ impl BattleState {
         )
     }
 
-    pub(crate) fn attack_submission_started_at(&self) -> Option<Instant> {
-        match self.flow {
-            BattleFlowState::AwaitingAttackResolution { started_at } => Some(started_at),
-            _ => None,
+    /// Both the main loop and the retry confirmation loop observe the same
+    /// submission. A failed poll breaks continuity without resolving the turn.
+    pub(super) fn observe_attack_submission(&mut self, screen: Option<Screen>, now: Instant) {
+        if let BattleFlowState::AwaitingAttackResolution {
+            attack_visible_since,
+        } = &mut self.flow
+        {
+            if screen == Some(Screen::Attack) {
+                attack_visible_since.get_or_insert(now);
+            } else {
+                *attack_visible_since = None;
+            }
         }
+    }
+
+    /// Only the main loop starts recovery. Consume the interval before the
+    /// return tap is rechecked, so a failed recheck cannot replay it.
+    pub(super) fn take_stuck_attack(&mut self, now: Instant) -> bool {
+        let BattleFlowState::AwaitingAttackResolution {
+            attack_visible_since,
+        } = &mut self.flow
+        else {
+            return false;
+        };
+        attack_visible_since
+            .take_if(|since| now.duration_since(*since) >= ATTACK_SUBMISSION_STUCK_TIMEOUT)
+            .is_some()
     }
 
     pub(crate) fn attack_screen_wait_started_at(&self) -> Option<Instant> {
@@ -234,6 +256,30 @@ impl BattleState {
             BattleFlowState::AwaitingPostAttackHud { started_at } => Some(started_at),
             _ => None,
         }
+    }
+
+    pub(super) fn update_scene_after_hud(
+        &mut self,
+        scene_m: Option<u32>,
+        advanced_mode: bool,
+        attack_returned_after_submit: bool,
+    ) -> SceneTick {
+        let tick = tick_scene_state(
+            self.last_screen_scene,
+            self.current_scene_index,
+            self.executed_scene_index,
+            scene_m,
+        );
+        if !advanced_mode {
+            if tick.current_scene_index != self.current_scene_index {
+                self.current_turn_index = 0;
+            } else if attack_returned_after_submit {
+                self.current_turn_index = self.current_turn_index.saturating_add(1);
+            }
+        }
+        self.current_scene_index = tick.current_scene_index;
+        self.last_screen_scene = tick.last_screen_scene;
+        tick
     }
 
     pub(crate) fn initial_hud_read_gate(
@@ -287,7 +333,9 @@ pub(crate) enum BattleFlowState {
     /// Attack/card screen is visible and card selection can run.
     AttackScreen,
     /// Cards were submitted; wait through the attack animation until Battle returns.
-    AwaitingAttackResolution { started_at: Instant },
+    AwaitingAttackResolution {
+        attack_visible_since: Option<Instant>,
+    },
     /// Battle returned after an attack, but normal mode is waiting briefly for a
     /// reliable `BATTLE m/n` HUD read before advancing the turn counter.
     AwaitingPostAttackHud { started_at: Instant },
@@ -423,8 +471,10 @@ pub(crate) fn battle_flow_transition(
             BattleFlowState::AwaitingAttackScreen { .. },
             BattleFlowEvent::AttackScreenWaitTimedOut,
         ) => Some(BattleFlowState::BattleReady),
-        (BattleFlowState::AttackScreen, BattleFlowEvent::AttackCardsSubmitted { at }) => {
-            Some(BattleFlowState::AwaitingAttackResolution { started_at: at })
+        (BattleFlowState::AttackScreen, BattleFlowEvent::AttackCardsSubmitted { .. }) => {
+            Some(BattleFlowState::AwaitingAttackResolution {
+                attack_visible_since: None,
+            })
         }
         (
             BattleFlowState::AwaitingAttackResolution { .. },
@@ -543,28 +593,6 @@ fn observe_battle_load_wait(
         BattleLoadGate::Waiting
     };
     (BattleFlowState::AwaitingBattleLoad { source, wait }, gate)
-}
-
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub(crate) enum AttackSubmissionWaitGate {
-    NotWaiting,
-    Waiting,
-    TimedOut,
-}
-
-pub(crate) fn attack_submission_wait_gate(
-    started_at: Option<Instant>,
-    now: Instant,
-    timeout: Duration,
-) -> AttackSubmissionWaitGate {
-    let Some(started_at) = started_at else {
-        return AttackSubmissionWaitGate::NotWaiting;
-    };
-    if now.duration_since(started_at) >= timeout {
-        AttackSubmissionWaitGate::TimedOut
-    } else {
-        AttackSubmissionWaitGate::Waiting
-    }
 }
 
 /// Outcome of merging a fresh `BATTLE m/n` reading into the prior scene

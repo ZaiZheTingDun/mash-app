@@ -484,13 +484,7 @@ impl Runner {
             return Ok(());
         }
 
-        Ok(
-            if self.confirm_retried_attack_submission(ATTACK_SUBMISSION_STUCK_TIMEOUT)? {
-                self.emit("Attack", "已确认重试选卡成功");
-            } else {
-                self.emit_warn("Attack", "重试选卡后仍未离开指令卡画面，将再次恢复");
-            },
-        )
+        self.confirm_retried_attack_submission()
     }
 
     fn wait_for_retry_attack_screen_stable(&mut self, timeout: Duration) -> AutomationResult<bool> {
@@ -519,24 +513,23 @@ impl Runner {
         }
     }
 
-    fn confirm_retried_attack_submission(&mut self, timeout: Duration) -> AutomationResult<bool> {
-        let started_at = self.now();
-        let mut consecutive_non_attack_polls = 0u32;
+    fn confirm_retried_attack_submission(&mut self) -> AutomationResult<()> {
+        let mut confirmation = RetryConfirmation::new(self.now());
         loop {
             self.check_stop()?;
-            match self.sidecar().detect(None).recoverable()? {
-                Ok(Screen::Attack) => consecutive_non_attack_polls = 0,
-                Ok(_) => {
-                    consecutive_non_attack_polls += 1;
-                    if consecutive_non_attack_polls >= 2 {
-                        return Ok(true);
-                    }
-                }
-                Err(_) => consecutive_non_attack_polls = 0,
-            }
+            let screen = self.sidecar().detect(None).recoverable()?.ok();
             self.check_stop()?;
-            if self.now().duration_since(started_at) >= timeout {
-                return Ok(false);
+            let observed_at = self.now();
+            match confirmation.observe(&mut self.battle, screen, observed_at) {
+                RetryStatus::Confirmed => {
+                    self.emit("Attack", "已确认重试选卡成功");
+                    break;
+                }
+                RetryStatus::TimedOut => {
+                    self.emit("Attack", "尚未确认离开指令卡画面，继续观察");
+                    break;
+                }
+                RetryStatus::Waiting => {}
             }
             battle_step!(
                 self,
@@ -544,5 +537,51 @@ impl Runner {
                 self.run.control.wait_for_stop(SKILL_POLL_INTERVAL)
             )?;
         }
+        Ok(())
     }
 }
+
+#[derive(Debug, PartialEq, Eq)]
+enum RetryStatus {
+    Waiting,
+    Confirmed,
+    TimedOut,
+}
+
+struct RetryConfirmation {
+    deadline: Instant,
+    previous_non_attack: bool,
+}
+
+impl RetryConfirmation {
+    fn new(now: Instant) -> Self {
+        Self {
+            deadline: now + ATTACK_RETRY_CONFIRMATION_TIMEOUT,
+            previous_non_attack: false,
+        }
+    }
+
+    fn observe(
+        &mut self,
+        battle: &mut BattleState,
+        screen: Option<Screen>,
+        now: Instant,
+    ) -> RetryStatus {
+        // Keep the last uninterrupted Attack interval for the main loop, even
+        // when this confirmation window expires. A failed read is not an exit.
+        battle.observe_attack_submission(screen, now);
+        let non_attack = screen.is_some_and(|s| s != Screen::Attack);
+        if non_attack && self.previous_non_attack {
+            return RetryStatus::Confirmed;
+        }
+        self.previous_non_attack = non_attack;
+        if now >= self.deadline {
+            RetryStatus::TimedOut
+        } else {
+            RetryStatus::Waiting
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

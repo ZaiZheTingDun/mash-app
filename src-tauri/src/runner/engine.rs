@@ -221,6 +221,9 @@ impl Runner {
                 &mut self.statistics,
                 |_| Self::emit_progress_event(&self.app_handle, &self.run),
             )?;
+            let observed_at = self.now();
+            self.battle
+                .observe_attack_submission(Some(screen), observed_at);
             #[cfg(dev)]
             self.battle_trace.observe_exit(screen, self.is_cancelled());
 
@@ -371,18 +374,10 @@ impl Runner {
                     } else if screen == Screen::Battle {
                         self.handle_battle()?;
                     } else if self.battle.awaiting_attack_resolution() {
-                        match attack_submission_wait_gate(
-                            self.battle.attack_submission_started_at(),
-                            self.now(),
-                            ATTACK_SUBMISSION_STUCK_TIMEOUT,
-                        ) {
-                            AttackSubmissionWaitGate::TimedOut => {
-                                self.recover_stuck_attack_selection()?;
-                            }
-                            AttackSubmissionWaitGate::Waiting
-                            | AttackSubmissionWaitGate::NotWaiting => {
-                                self.emit("Attack", "已提交本轮选卡，等待攻击动画");
-                            }
+                        if self.battle.take_stuck_attack(observed_at) {
+                            self.recover_stuck_attack_selection()?;
+                        } else {
+                            self.emit("Attack", "已提交本轮选卡，等待攻击动画");
                         }
                     } else {
                         self.transition_battle_flow(BattleFlowEvent::AttackScreenDetected);
@@ -714,30 +709,11 @@ impl Runner {
         }
         #[cfg(dev)]
         self.battle_trace.record_scene(screen_scene);
-        let scene_m = screen_scene.map(|(m, _)| m);
-
-        // Decide what to do based on (prior scene, fresh read). See
-        // `tick_scene_state` for the full state-transition rules; the
-        // key invariant is that a failed CV read (`scene_m == None`)
-        // never advances the index, never re-locks `last_screen_scene`,
-        // and never re-fires skills for an already-executed scene.
-        let tick = tick_scene_state(
-            self.battle.last_screen_scene,
-            self.battle.current_scene_index,
-            self.battle.executed_scene_index,
-            scene_m,
+        let tick = self.battle.update_scene_after_hud(
+            screen_scene.map(|(m, _)| m),
+            self.advanced_mode,
+            attack_returned_after_submit,
         );
-        let previous_scene_index = self.battle.current_scene_index;
-        self.battle.current_scene_index = tick.current_scene_index;
-        self.battle.last_screen_scene = tick.last_screen_scene;
-        let scene_changed = self.battle.current_scene_index != previous_scene_index;
-        if !self.advanced_mode {
-            if scene_changed {
-                self.battle.current_turn_index = 0;
-            } else if attack_returned_after_submit {
-                self.battle.current_turn_index = self.battle.current_turn_index.saturating_add(1);
-            }
-        }
 
         if self.advanced_mode && tick.needs_exec {
             self.battle.scene_config_used = false;
