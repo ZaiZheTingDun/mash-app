@@ -1,6 +1,6 @@
 [package]
 name = "mash"
-version = "0.41.0"
+version = "0.41.0-beta.187"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
