@@ -90,6 +90,21 @@ describe("task page and window panel", () => {
     });
   });
 
+  it.each([1, 0])("ignores the second click on resume but accepts the next stop (detail=%i)", async detail => {
+    read.mockResolvedValue({ revision: 1, active: paused });
+    write.mockResolvedValueOnce({ revision: 2, active: battle });
+    renderTaskWindow(
+      <TaskControl kind="battle" source="battle" running><button onClick={stop}>停止任务</button></TaskControl>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "继续任务" }), { detail: 1 });
+    await screen.findByRole("button", { name: "暂停任务" });
+    expect(write).toHaveBeenCalledExactlyOnceWith({ kind: "battle", runId: "run", paused: false });
+    fireEvent.click(button("停止任务"), { detail: 2 });
+    expect(stop).not.toHaveBeenCalled();
+    fireEvent.click(button("停止任务"), { detail });
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
   it("shares one in-flight request, preserves immediate stop and accepts a newer event before the response", async () => {
     let finish!: (value: AutomationControlSnapshot) => void;
     write.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));

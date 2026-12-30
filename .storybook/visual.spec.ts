@@ -622,6 +622,16 @@ for (const { id, type } of Object.values(index.entries)) {
   });
 }
 
+test("task control double-clicking resume does not stop the task", async ({ page }) => {
+  await renderStory(page, "公共组件-stopafterroundbutton--paused", desktop);
+  const resume = page.getByRole("button", { name: "继续任务" });
+  const box = (await resume.boundingBox())!;
+  await page.mouse.dblclick(box.x + 30, box.y + box.height / 2, { delay: 85 });
+  await expect(page.getByRole("button", { name: "暂停任务" })).toBeEnabled();
+  await page.getByRole("button", { name: "停止任务" }).click();
+  await expect(page.getByRole("button", { name: "开始任务" })).toBeEnabled();
+});
+
 for (const view of [desktop, narrow]) {
   test(`task control hover and keyboard at ${view.fontScale}%`, async ({ page }) => {
     if (view === desktop) await page.emulateMedia({ reducedMotion: "no-preference" });

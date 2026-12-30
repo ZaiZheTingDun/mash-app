@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Button, Text } from "@radix-ui/themes";
 import { PauseTaskButton } from "../../components/common/PauseTaskButton";
 import type { AutomationKind } from "../../types/automationControl";
@@ -16,9 +16,19 @@ function TaskActions({ stop, toggle, paused }: { stop: ReactNode; toggle: ReactN
   // A pause click must not leave the new stop action under the pointer.
   const [hovered, setHovered] = useState<"stop" | "resume">();
   const primary = paused ? "resume" : "stop";
+  const clickedResume = useRef(false);
+  function handlePrimaryClick(event: MouseEvent) {
+    // The WebView can deliver the rest of a double-click to the replacement button.
+    if (!paused && clickedResume.current && event.detail > 1) {
+      event.stopPropagation();
+      return;
+    }
+    clickedResume.current = paused && event.detail > 0;
+  }
+
   return (
     <div className="task-control task-actions" data-open={hovered === primary} onMouseLeave={() => setHovered(undefined)}>
-      <div key={primary} className="task-actions-main" onMouseEnter={() => setHovered(primary)}>
+      <div key={primary} className="task-actions-main" onMouseEnter={() => setHovered(primary)} onClickCapture={handlePrimaryClick}>
         {paused ? toggle : stop}
       </div>
       {toggle && (
