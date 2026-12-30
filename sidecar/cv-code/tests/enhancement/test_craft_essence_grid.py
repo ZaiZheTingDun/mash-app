@@ -24,6 +24,26 @@ def _ce_enhancement_fixture(name):
     return cv2.imread(str(SCREENSHOTS / "enhancement/craft_essence" / name))
 
 
+def test_confirmation_background_filter_is_configured_per_element(cv_session):
+    _load_craft_essence_enhancement_assets(cv_session)
+    img = _ce_enhancement_fixture("cn_confirm_dark_background.png")
+    screen = cv_session.settings.config["screens"]["CraftEssenceEnhancement"]
+    elements = screen["variants"]["main"]["elements"]
+    spec = elements["dialog_enhancement_ce_confirm"]
+    assert spec["backgroundLuma"] == 155
+    assert elements["dialog_enhancement_ce_confirm_compact"]["backgroundLuma"] == 155
+
+    def match(options):
+        return cv_elements._match_template_spec(cv_session.store, img, options, 0.8)
+
+    plain = spec.copy()
+    plain.pop("backgroundLuma")
+    assert match(spec)["found"]
+    assert not match(plain)["found"]
+    # Removing every stroke would yield a constant template and a spurious perfect match.
+    assert not match({**spec, "backgroundLuma": 255})["found"]
+
+
 def test_craft_essence_target_list_with_existing_target_is_not_material_list(cv_session):
     _load_craft_essence_enhancement_assets(cv_session)
     img = _ce_enhancement_fixture("select_ce_with_existing_target.png")

@@ -20,13 +20,6 @@ BATTLE_SPEED_TEMPLATE_KEYS = {
 }
 
 
-CE_CONFIRM_TEXT_KEYS = frozenset({
-    "enhancement_ce/dialog_enhancement_ce_confirm",
-    "enhancement_ce/dialog_enhancement_ce_confirm_compact",
-})
-CE_CONFIRM_BACKGROUND_LUMA = 155
-
-
 COMMAND_CARD_STATUS_TEMPLATE_REFERENCE_WIDTH = 1920
 
 
@@ -48,6 +41,7 @@ def _match_template_region(
     template_reference_width: Optional[float] = None,
     *,
     static_template_keys,
+    background_luma: Optional[int] = None,
 ) -> dict:
     """Find template region and return a normalized box."""
     original_size = {"w": tmpl.shape[1], "h": tmpl.shape[0]}
@@ -85,11 +79,10 @@ def _match_template_region(
     if tw > gray_roi.shape[1] or th > gray_roi.shape[0]:
         return finish({"found": False, "score": 0.0, "failReason": "template_larger_than_region"})
 
-    if template_key in CE_CONFIRM_TEXT_KEYS:
-        # The translucent dialog changes with the card underneath. Saturating
-        # subtraction removes the background while preserving soft white strokes.
-        gray_roi = cv2.subtract(gray_roi, CE_CONFIRM_BACKGROUND_LUMA)
-        tmpl = cv2.subtract(tmpl, CE_CONFIRM_BACKGROUND_LUMA)
+    # Keep the original match if subtraction would erase the entire template.
+    if type(background_luma) is int and 0 < background_luma < int(tmpl.max()):
+        gray_roi = cv2.subtract(gray_roi, background_luma)
+        tmpl = cv2.subtract(tmpl, background_luma)
 
     result = cv2.matchTemplate(gray_roi, tmpl, cv2.TM_CCOEFF_NORMED)
     _, max_val, _, max_loc = cv2.minMaxLoc(result)

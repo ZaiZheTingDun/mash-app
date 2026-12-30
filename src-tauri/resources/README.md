@@ -73,6 +73,8 @@ Each `requiredTemplates` entry can reference a template element in `variants.mai
 
 Detection supports a single `template`, alternative `templates` (OR), or `requiredTemplates` (AND, scored by the weakest match). Ordered `templateOptions` accept the first passing option. Matching screens are ranked by `priority`, then score; no match returns `Unknown`.
 
+An unmasked element template or individual `templateOptions` entry can set `backgroundLuma` to isolate bright text. After scaling, the matcher subtracts this integer from the grayscale template and search region, clamping negative values to zero. It keeps the original images when the setting is absent, invalid, or would erase the entire template. Both CN Craft Essence enhancement confirmation labels use `155`.
+
 CN adds an optional `screens.Battle.detect.labelLuma` check after the shared single template matches. Both values are grayscale levels in the range 0–255.
 
 - `templateThreshold` selects strokes where the scaled template is strictly brighter than 120.
