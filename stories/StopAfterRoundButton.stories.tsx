@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Flex } from "@radix-ui/themes";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent, within } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { invoke, previewAutomationControl, previewBattleRun, previewControlReadFailure } from "../.storybook/tauri";
 import { battleSnapshot } from "../src/test/battleRun";
 import { StopAfterRoundButton } from "../src/components/common/StopAfterRoundButton";
@@ -24,9 +24,9 @@ const meta = {
   parameters: { controls: { include: ["禁用本轮结束按钮"] } },
   decorators: [
     (Story) => (
-      <div className="battle-page">
+      <Flex direction="column" justify="end" className="battle-page" style={{ minHeight: 240 }}>
         <Flex justify="end" align="center" className="battle-footer" gap="3"><Story /></Flex>
-      </div>
+      </Flex>
     ),
   ],
   render: function BattleActions({ disabled, onClick }) {
@@ -38,8 +38,6 @@ const meta = {
         <Flex align="center" justify="end" className="battle-task-actions">
           {running && (
             <>
-              <TaskControl kind="battle" running source="battle" />
-              <span className="battle-task-action-divider" aria-hidden="true" />
               <StopAfterRoundButton disabled={disabled} selected={requested} onClick={() => {
                 setRequested(true);
                 onClick();
@@ -47,10 +45,12 @@ const meta = {
               <span className="battle-task-action-divider" aria-hidden="true" />
             </>
           )}
-          <TaskActionButton running={running} onClick={() => {
-            setRequested(false);
-            void invoke(running ? "stop_automation" : "start_automation");
-          }} />
+          <TaskControl kind="battle" source="battle" running={running}>
+            <TaskActionButton running={running} onClick={() => {
+              setRequested(false);
+              void invoke(running ? "stop_automation" : "start_automation");
+            }} />
+          </TaskControl>
         </Flex>
       </WindowTasks.Provider>
     );
@@ -66,8 +66,8 @@ export const Running: Story = {
     const canvas = within(canvasElement);
     await canvas.findByRole("button", { name: "暂停任务" });
     previewAutomationControl(pausing);
-    await expect(await canvas.findByText("正在暂停")).toBeVisible();
-    await expect(canvas.queryByRole("button", { name: /暂停|继续/ })).toBeNull();
+    await waitFor(() => expect(canvas.queryByRole("button", { name: /暂停|继续/ })).toBeNull());
+    await expect(canvas.queryByText("正在暂停")).toBeNull();
     previewAutomationControl({ ...pausing, phase: "paused" });
     await userEvent.click(await canvas.findByRole("button", { name: "继续任务" }));
     await expect(await canvas.findByRole("button", { name: "暂停任务" })).toBeEnabled();
@@ -79,9 +79,9 @@ export const Pausing: Story = {
   beforeEach: () => previewAutomationControl(pausing),
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement);
-    await expect(await canvas.findByText("正在暂停")).toBeVisible();
+    await expect(await canvas.findByRole("button", { name: "停止任务" })).toBeEnabled();
+    await expect(canvas.queryByText("正在暂停")).toBeNull();
     await expect(canvas.queryByRole("button", { name: /暂停|继续/ })).toBeNull();
-    await expect(canvas.getByRole("button", { name: "停止任务" })).toBeEnabled();
     const afterRound = canvas.getByRole("button", { name: "运行完当前轮次后停止" });
     if (args.disabled) await expect(afterRound).toBeDisabled();
     else await expect(afterRound).toBeEnabled();
@@ -93,9 +93,9 @@ export const Retry: Story = {
   beforeEach: () => previewControlReadFailure(true),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(await canvas.findByRole("button", { name: "重新读取" })).toBeEnabled();
-    await expect(canvas.getByRole("button", { name: "停止任务" })).toBeEnabled();
-    previewControlReadFailure(false);
+    await expect(await canvas.findByRole("button", { name: "停止任务" })).toBeEnabled();
+    await expect(canvas.queryByRole("alert")).toBeNull();
+    await expect(canvas.queryByRole("button", { name: "重新读取" })).toBeNull();
   },
 };
 
@@ -103,9 +103,10 @@ export const Paused: Story = {
   name: "战斗已暂停",
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
+    await userEvent.hover(await canvas.findByRole("button", { name: "停止任务" }));
     await userEvent.click(await canvas.findByRole("button", { name: "暂停任务" }));
     await expect(await canvas.findByRole("button", { name: "继续任务" })).toBeEnabled();
-    await expect(canvas.getByText(/已暂停/)).toBeVisible();
+    await expect(canvas.queryByText(/已暂停/)).toBeNull();
     await expect(canvas.getByRole("button", { name: "停止任务" })).toBeEnabled();
   },
 };
@@ -120,6 +121,7 @@ export const Requested: Story = {
       return;
     }
     await userEvent.click(button);
+    await userEvent.hover(await canvas.findByRole("button", { name: "停止任务" }));
     await userEvent.click(await canvas.findByRole("button", { name: "暂停任务" }));
     await userEvent.click(await canvas.findByRole("button", { name: "继续任务" }));
     await expect(await canvas.findByRole("button", { name: "暂停任务" })).toBeEnabled();

@@ -327,13 +327,13 @@ export function BattlePage({
         <Flex align="center" justify="end" className="battle-task-actions">
           {running && (
             <>
-              <TaskControl kind="battle" source="battle" running={running} />
-              <span className="battle-task-action-divider" aria-hidden="true" />
               <StopAfterRoundButton selected={stopAfterCurrentRequested} onClick={handleStopAfterCurrent} />
               <span className="battle-task-action-divider" aria-hidden="true" />
             </>
           )}
-          <TaskActionButton running={running} disabled={!running && (!selectedProject || pending === "battle")} onClick={running ? handleStop : handleStart} />
+          <TaskControl kind="battle" source="battle" running={running}>
+            <TaskActionButton running={running} disabled={!running && (!selectedProject || pending === "battle")} onClick={running ? handleStop : handleStart} />
+          </TaskControl>
         </Flex>
       </Flex>
 

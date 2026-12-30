@@ -111,8 +111,9 @@ export function CraftEssenceEnhancementPage({
         </FooterNote>
         {readError && <Button variant="soft" onClick={refresh}>重新读取</Button>}
         <Flex gap="5" align="end" justify="end" wrap="wrap">
-          <TaskControl kind="craftEssenceEnhancement" running={running} />
-          <TaskActionButton label={running ? "停止" : "开始制作丸子"} running={running} onClick={running ? handleStop : handleStart} />
+          <TaskControl kind="craftEssenceEnhancement" running={running}>
+            <TaskActionButton label={running ? "停止" : "开始制作丸子"} running={running} onClick={running ? handleStop : handleStart} />
+          </TaskControl>
         </Flex>
       </Flex>
     </main>

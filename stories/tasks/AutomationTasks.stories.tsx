@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { previewAutomationControl } from "../../.storybook/tauri";
 import { CraftEssenceEnhancementPage } from "../../src/features/craft-essence-enhancement/CraftEssenceEnhancementPage";
 import { EnhancementPage } from "../../src/features/enhancement/EnhancementPage";
@@ -22,6 +22,7 @@ export const Lottery: Story = {
     const canvas = within(canvasElement);
     await canvas.findByText("等待启动");
     await userEvent.click(canvas.getByRole("button", { name: "开始抽取" }));
+    await userEvent.hover(await canvas.findByRole("button", { name: "停止" }));
     await userEvent.click(await canvas.findByRole("button", { name: "暂停任务" }));
     await expect(await canvas.findByRole("button", { name: "继续任务" })).toBeEnabled();
     await expect(canvas.getByRole("button", { name: "选择位置" })).toBeVisible();
@@ -55,9 +56,30 @@ export const Servant: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(await canvas.findByText("正在暂停")).toBeVisible();
+    await waitFor(() => expect(canvas.getByRole("button", { name: "停止" })).toBeEnabled());
+    await expect(canvas.queryByText("正在暂停")).toBeNull();
     await expect(canvas.queryByRole("button", { name: /暂停|继续/ })).toBeNull();
-    await expect(canvas.getByRole("button", { name: "停止" })).toBeEnabled();
     await expect(canvas.getByRole("button", { name: /玛修/ })).toBeDisabled();
+  },
+};
+
+export const ServantRunning: Story = {
+  ...Servant,
+  name: "从者强化运行中",
+  beforeEach: () => previewAutomationControl({
+    kind: "servantEnhancement", runId: "servant", phase: "running", manualPause: false, device: "available",
+  }),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByRole("button", { name: "暂停任务" });
+    const stop = canvas.getByRole("button", { name: "停止" });
+    const initial = stop.getBoundingClientRect();
+    await userEvent.hover(stop);
+    await userEvent.click(canvas.getByRole("button", { name: "暂停任务" }));
+    const resume = await canvas.findByRole("button", { name: "继续任务" });
+    await expect(resume.getBoundingClientRect().x).toEqual(initial.x);
+    await userEvent.hover(resume);
+    await userEvent.click(canvas.getByRole("button", { name: "停止" }));
+    await expect(canvas.getByRole("button", { name: "开始" })).toBeEnabled();
   },
 };

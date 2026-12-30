@@ -932,7 +932,7 @@ describe("BattlePage", () => {
     expect(onLogEntry).toHaveBeenCalledExactlyOnceWith(
       "已请求暂停，当前操作完成后生效", "info", undefined, undefined, { runId: control.run.runId },
     );
-    expect(screen.getByText("正在暂停")).toBeVisible();
+    expect(screen.queryByText("正在暂停")).toBeNull();
     expect(screen.queryByRole("button", { name: /暂停任务|撤回暂停|继续任务/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "停止任务" }));
     expect(invoke).toHaveBeenCalledWith("stop_automation");
