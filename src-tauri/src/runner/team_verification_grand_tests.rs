@@ -1,6 +1,21 @@
 use super::*;
 use crate::runner::team_verification::TeamCheckTarget;
 
+#[test]
+fn grand_ce_recovery_cannot_report_the_same_popup_before_another_frame() {
+    use crate::runner::team_verification::tests::{check_next_frame_after_decision, Confirmation};
+    check_next_frame_after_decision(Confirmation::GrandPopup, TeamVerificationDecision::Retry);
+}
+
+#[test]
+fn failed_formation_waits_before_probing_grand_ce_and_recapturing_the_team() {
+    use crate::runner::team_verification::tests::{check_next_frame_after_decision, Confirmation};
+    check_next_frame_after_decision(
+        Confirmation::FormationWithPopup,
+        TeamVerificationDecision::Retry,
+    );
+}
+
 fn member(slot_index: u32) -> OwnedGrandCheckTarget {
     OwnedGrandCheckTarget {
         servant: TeamCheckTarget {

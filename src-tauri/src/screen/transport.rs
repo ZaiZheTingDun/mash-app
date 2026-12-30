@@ -125,6 +125,8 @@ mod tests {
     #[test]
     fn retry_reads_live_cancellation_and_drains_the_original_request() {
         use crate::automation_control::run::AutomationRun;
+        use crate::commands::automation::availability;
+        use crate::device::availability::TestSource;
         use crate::device_operation::{
             AutomationKind, DeviceOperation, DeviceOperationCoordinator,
         };
@@ -137,6 +139,9 @@ mod tests {
                     .unwrap(),
             );
             let control = run.control();
+            run.lease().bind_device("video-device").unwrap();
+            let device = TestSource::new(Some(false));
+            let binding = availability::bind(device.availability(), &control);
             let check = || control.is_cancelled();
             let (tx, rx) = mpsc::channel();
             tx.send(json!({"id": 4, "retryReady": true}).to_string())
@@ -152,6 +157,7 @@ mod tests {
                 Instant::now() + Duration::from_secs(2),
                 Some(&check),
                 |decision| {
+                    assert_eq!(device.counts(), (1, 0));
                     assert_eq!(decision, json!({"id": 5, "retry": !close}));
                     tx.send(json!({"id": 5, "ok": !close}).to_string()).unwrap();
                     Ok(())
@@ -159,6 +165,8 @@ mod tests {
             )
             .unwrap();
             assert_eq!(result, json!({"id": 5, "ok": !close}));
+            drop(binding);
+            assert_eq!(device.counts(), (1, 1));
         }
     }
 

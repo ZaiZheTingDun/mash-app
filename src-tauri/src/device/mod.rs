@@ -2,6 +2,7 @@
 //! frame dimensions and control handles belong only to the connected session.
 
 pub(crate) mod android;
+pub(crate) mod availability;
 pub(crate) mod capture;
 pub(crate) mod manager;
 pub(crate) mod mumu;
@@ -92,6 +93,11 @@ impl DeviceTarget {
 /// A driver owns its transport and supplies all operations on one target.
 /// No runner or diagnostic command can retrieve the underlying Android client.
 pub(crate) trait ConnectedDevice: Send + Sync {
+    /// Only a connection that can confirm interruptions opts into automatic pause.
+    fn automation_availability(&self) -> availability::Availability<'_> {
+        availability::Availability::AlwaysAvailable
+    }
+
     fn frame_source(&self, app: &crate::ProfileApp) -> Result<FrameSource<'_>, String>;
     fn reserve(
         &self,

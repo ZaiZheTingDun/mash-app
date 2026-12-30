@@ -85,6 +85,39 @@ impl BattleRunHandle {
     }
 }
 
+/// The two confirmation loops share report handling and the first frame after
+/// a decision. Only the UI, polling and sidecar depend on the running app.
+pub(super) trait TeamConfirmationIo {
+    fn team_run(&self) -> &BattleRunHandle;
+    fn team_client(&mut self) -> &mut SidecarClient;
+    fn show_report(&self, report: &TeamVerificationReport);
+    fn close_report(&mut self, decision: Option<TeamVerificationDecision>);
+    fn poll_decision(&mut self);
+    fn team_boundary(&mut self) -> AutomationResult<()>;
+}
+
+pub(super) fn wait_for_team_verification(
+    io: &mut impl TeamConfirmationIo,
+    issues: Vec<TeamCheckIssue>,
+) -> AutomationResult<()> {
+    let Some(report) = io.team_run().block_for_team_check(issues) else {
+        return io.team_run().check_stop();
+    };
+    io.show_report(&report);
+    while !io.team_run().control.is_cancelled() {
+        if let Some(decision) = io.team_run().take_team_decision() {
+            // The report lock has been released. Neither confirmation loop
+            // may request another frame until the device hold is cleared.
+            io.close_report(Some(decision));
+            return io.team_boundary();
+        }
+        io.poll_decision();
+    }
+    io.team_run().team_verification.lock().unwrap().clear();
+    io.close_report(None);
+    Err(AutomationError::Cancelled)
+}
+
 impl TeamVerificationControl {
     pub(crate) fn new(run_id: uuid::Uuid) -> Self {
         Self {
@@ -444,41 +477,50 @@ impl Runner {
         }
     }
 
-    pub(super) fn wait_for_team_verification(&mut self, issues: Vec<TeamCheckIssue>) {
-        let Some(report) = self.run.block_for_team_check(issues) else {
-            return;
-        };
-        self.emit_warn("TeamConfirm", "编队检查未通过，已暂停，等待处理");
-        let _ = self.app_handle.emit(TEAM_VERIFICATION_EVENT, Some(&report));
-        loop {
-            if self.is_cancelled() {
-                break;
-            }
-            if let Some(decision) = self.run.take_team_decision() {
-                self.battle.resume_after_team_verification(self.now());
-                self.emit(
-                    "TeamConfirm",
-                    match decision {
-                        TeamVerificationDecision::Retry => "重新检查编队",
-                        TeamVerificationDecision::Skip => "本次运行已跳过编队检查",
-                    },
-                );
-                break;
-            }
-            self.wait_for_decision_poll();
-        }
-        self.clear_team_verification_report();
+    pub(super) fn clear_team_verification_report(&mut self) {
+        self.run.team_verification.lock().unwrap().clear();
+        self.close_report(None);
+    }
+}
+
+impl TeamConfirmationIo for Runner {
+    fn team_run(&self) -> &BattleRunHandle {
+        &self.run
     }
 
-    pub(super) fn clear_team_verification_report(&self) {
-        self.run.team_verification.lock().unwrap().clear();
+    fn team_client(&mut self) -> &mut SidecarClient {
+        self.sidecar()
+    }
+
+    fn show_report(&self, report: &TeamVerificationReport) {
+        self.emit_warn("TeamConfirm", "编队检查未通过，已暂停，等待处理");
+        let _ = self.app_handle.emit(TEAM_VERIFICATION_EVENT, Some(report));
+    }
+
+    fn close_report(&mut self, decision: Option<TeamVerificationDecision>) {
+        if let Some(decision) = decision {
+            self.battle.resume_after_team_verification(self.now());
+            let message = match decision {
+                TeamVerificationDecision::Retry => "重新检查编队",
+                TeamVerificationDecision::Skip => "本次运行已跳过编队检查",
+            };
+            self.emit("TeamConfirm", message);
+        }
         let _ = self.app_handle.emit(
             TEAM_VERIFICATION_EVENT,
             Option::<TeamVerificationReport>::None,
         );
     }
+
+    fn poll_decision(&mut self) {
+        self.wait_for_decision_poll();
+    }
+
+    fn team_boundary(&mut self) -> AutomationResult<()> {
+        self.wait_at_boundary(Duration::ZERO).map(drop)
+    }
 }
 
 #[cfg(test)]
 #[path = "team_verification_tests.rs"]
-mod tests;
+pub(super) mod tests;

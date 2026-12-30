@@ -1,9 +1,8 @@
+use super::{availability, startup::Prepared};
 use crate::automation_control::{run::AutomationRun, AutomationControl};
 use crate::automation_protocol::{ControlPublisher, RegisteredControl};
 use crate::device::{ConnectionPurpose, DeviceTarget};
-use crate::device_operation::{
-    AutomationKind, DeviceOperation, DeviceOperationCoordinator, DeviceOperationLease,
-};
+use crate::device_operation::{AutomationKind, DeviceOperation, DeviceOperationCoordinator};
 use crate::{ProfileApp, ProfileState};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::sync::Mutex;
@@ -133,10 +132,15 @@ fn spawn_worker(
                 &handle,
                 run,
                 |status| emit_status(&app, status),
-                |lease| {
+                |run| {
                     let device = target.connect(&app, ConnectionPurpose::Automation)?;
-                    device.reserve(&lease.cancellation())?;
-                    device.tap_session(&app)
+                    let operation = run.lease().cancellation();
+                    device.reserve(&operation)?;
+                    operation.check()?;
+                    let binding =
+                        availability::bind(device.automation_availability(), &run.control());
+                    operation.check()?;
+                    Ok(Prepared::new(device.tap_session(&app)?, binding))
                 },
                 |mut session, control| {
                     runner::run(session.touch.as_mut(), session.size, point, control)
@@ -150,7 +154,7 @@ fn execute<T>(
     handle: &Mutex<LotteryDrawHandle>,
     run: AutomationRun,
     notify: impl Fn(LotteryDrawStatus),
-    prepare: impl FnOnce(&DeviceOperationLease) -> Result<T, String>,
+    prepare: impl FnOnce(&AutomationRun) -> Result<Prepared<T>, String>,
     draw: impl FnOnce(T, &AutomationControl) -> Result<(), String>,
 ) {
     let control = run.control();
@@ -158,7 +162,7 @@ fn execute<T>(
         if control.is_cancelled() {
             return Ok(());
         }
-        let session = prepare(run.lease())?;
+        let prepared = prepare(&run)?;
         {
             let mut handle = handle.lock().unwrap();
             if control.is_cancelled() {
@@ -167,7 +171,7 @@ fn execute<T>(
             handle.update(LotteryDrawStatus::Running, &notify);
             control.notify_change();
         }
-        draw(session, &control)
+        draw(prepared.session, &control)
     })();
 
     let mut handle = handle.lock().unwrap();
@@ -205,4 +209,4 @@ pub(crate) fn get_lottery_draw_status(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

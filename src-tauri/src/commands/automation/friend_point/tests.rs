@@ -1,4 +1,6 @@
+use super::startup::Prepared;
 use super::*;
+use crate::device::availability::TestSource;
 use serde_json::json;
 
 fn device() -> Result<DeviceTarget, String> {
@@ -151,22 +153,24 @@ fn preparation_cancelled_by_either_source_never_starts_cleanup_or_summoning() {
             let run = launch(&handle, &devices, &ControlPublisher::default());
             let accepted = handle.lock().unwrap().home_reference.clone();
             let events = RefCell::new(vec![]);
+            let source = TestSource::new(Some(true));
             execute(
                 &handle,
                 run,
-                |lease, cancelled, feedback| {
+                |run, cancelled, feedback| {
                     assert_eq!(feedback.scope, "friend-point-summon");
                     (feedback.progress)("connecting");
                     assert!(!cancelled());
+                    let prepared = Prepared::observed((), run, &source);
                     if close {
                         assert!(devices.begin_close());
                     } else {
                         handle.try_lock().unwrap().stop();
                     }
                     assert!(cancelled());
-                    assert!(lease.cancellation().is_cancelled());
+                    assert!(run.lease().cancellation().is_cancelled());
                     if ready {
-                        Some(())
+                        Some(prepared)
                     } else {
                         (feedback.cancelled)();
                         None
@@ -183,6 +187,7 @@ fn preparation_cancelled_by_either_source_never_starts_cleanup_or_summoning() {
                     ));
                 },
             );
+            assert_eq!(source.counts(), (1, 1));
             assert_eq!(events.into_inner(), [("starting", 0, 0), ("idle", 0, 0)]);
             let current = handle.lock().unwrap();
             assert!(current.control.is_none());
@@ -206,7 +211,7 @@ fn startup_error_is_recorded_before_another_task_can_replace_diagnostics() {
         |_, _, feedback| {
             (feedback.failed)("设备冲突".into());
             handle.lock().unwrap().stop();
-            None::<()>
+            None::<Prepared<()>>
         },
         |_, _, _| unreachable!(),
         |message| {
@@ -234,6 +239,15 @@ fn startup_error_is_recorded_before_another_task_can_replace_diagnostics() {
 
 #[test]
 fn paused_run_can_stop_without_affecting_another_profile_or_the_next_generation() {
+    check_initial_pause(None);
+}
+
+#[test]
+fn unavailable_device_pauses_before_the_first_probe_and_allows_stop() {
+    check_initial_pause(Some(TestSource::new(Some(false))));
+}
+
+fn check_initial_pause(source: Option<TestSource>) {
     use crate::automation_control::WaitEvent;
     let devices = DeviceOperationCoordinator::default();
     let handle = Mutex::new(Handle::new_idle());
@@ -247,16 +261,33 @@ fn paused_run_can_stop_without_affecting_another_profile_or_the_next_generation(
         &DeviceOperationCoordinator::default(),
         &ControlPublisher::default(),
     );
+    // The device hold precedes the first probe. The manual case pauses during cleanup.
+    let batches = if source.is_some() { 0 } else { 2 };
     let events = std::cell::RefCell::new(Vec::new());
     execute(
         &handle,
         run,
-        |_, _, _| Some(()),
+        |run, _, _| {
+            Some(match &source {
+                Some(source) => Prepared::observed((), run, source),
+                None => Prepared::new((), None),
+            })
+        },
         |_, control, home| {
-            old.request_pause().unwrap();
+            if source.is_none() {
+                old.request_pause().unwrap();
+            }
             let err = control
                 .wait_observed(std::time::Duration::ZERO, |event| {
                     assert_eq!(event, WaitEvent::Paused);
+                    if let Some(source) = &source {
+                        assert_eq!(source.counts(), (1, 0));
+                        assert_eq!(
+                            control.snapshot().device,
+                            crate::automation_control::DeviceState::Unavailable
+                        );
+                        assert!(!control.snapshot().manual_pause);
+                    }
                     let current = handle.try_lock().unwrap();
                     assert_eq!(current.control.as_ref().unwrap().id().to_string(), first_id);
                     assert_eq!(
@@ -267,11 +298,12 @@ fn paused_run_can_stop_without_affecting_another_profile_or_the_next_generation(
                     assert!(devices.reserve(OPERATION).is_err());
                     current.stop();
                     current.stop();
+                    assert!(control.is_cancelled());
                     None
                 })
                 .unwrap_err();
             Outcome {
-                batches: 2,
+                batches,
                 result: Err(AutomationError::from(err).context("联动")),
             }
         },
@@ -282,7 +314,10 @@ fn paused_run_can_stop_without_affecting_another_profile_or_the_next_generation(
                 .push((event.status, event.completed_batches, event.summoned_count))
         },
     );
-    assert_eq!(events.into_inner(), [("idle", 2, 200)]);
+    if let Some(source) = &source {
+        assert_eq!(source.counts(), (1, 1));
+    }
+    assert_eq!(events.into_inner(), [("idle", batches, batches * 100)]);
     {
         let current = handle.lock().unwrap();
         assert_eq!(current.status(), State::Idle);
@@ -311,7 +346,7 @@ fn terminal_snapshot_keeps_the_outcome_and_committed_count_after_cleanup() {
         }
     }
     let devices = DeviceOperationCoordinator::default();
-    let handle = Mutex::new(Handle::new_idle());
+    let handle = Arc::new(Mutex::new(Handle::new_idle()));
     for (result, status, batches, total, screen, message) in [
         (
             Ok(("Inventory", "清理结束".into())),
@@ -342,16 +377,24 @@ fn terminal_snapshot_keeps_the_outcome_and_committed_count_after_cleanup() {
         let run = launch(&handle, &devices, &publisher);
         let reference = handle.lock().unwrap().home_reference.clone();
         let events = RefCell::new(vec![]);
+        let source = TestSource::new(Some(true));
+        let during_cleanup = handle.clone();
+        source.on_unsubscribe(move || {
+            let current = during_cleanup.try_lock().unwrap();
+            assert_eq!(current.status(), State::Running);
+            assert!(current.control.is_some());
+        });
         execute(
             &handle,
             run,
-            |_, _, _| Some(Session(&handle, &devices)),
+            |run, _, _| Some(Prepared::observed(Session(&handle, &devices), run, &source)),
             |_session, _, home| {
                 assert!(Arc::ptr_eq(&reference, &home));
                 Outcome { batches, result }
             },
             |_| unreachable!(),
             |event| {
+                assert_eq!(source.counts(), (1, 1));
                 assert!(devices.reserve(OPERATION).is_ok());
                 assert!(publisher.snapshot().active.is_none());
                 assert!(handle.try_lock().is_err());

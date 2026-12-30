@@ -63,6 +63,19 @@ pub(super) fn check_stop_after_detection(
 }
 
 impl BattleRunHandle {
+    /// Both first entry and a retry after a support decision go through this
+    /// boundary before requesting a fresh frame from the live detector.
+    pub(super) fn detect_next_screen(
+        &self,
+        statistics: &mut RunStatistics,
+        emit: impl FnMut(&str),
+        detect: impl FnOnce() -> Result<Screen, crate::screen::CvError>,
+    ) -> AutomationResult<Screen> {
+        statistics.checkpoint_if_due(self);
+        self.wait_at_boundary(Duration::ZERO, statistics, emit)?;
+        detect().map_err(Into::into)
+    }
+
     /// The accepted transition is the only point that records a team. Running
     /// status is visible before disk I/O, so a concurrent stop cannot erase it.
     pub(crate) fn begin_battle_worker(
@@ -154,26 +167,39 @@ impl Runner {
         let mut last_detected_screen = Screen::Unknown;
 
         loop {
-            self.checkpoint_run_statistics_if_due();
-            self.wait_at_boundary(Duration::ZERO)?;
-
-            let detection = if support_trace.is_active() {
-                support_trace.in_scope(|| {
-                    support_phase!("support.detect_screen", self.sidecar().detect(None))
-                })
-            } else {
-                #[cfg(dev)]
-                let span =
-                    battle_span!(self, "battle.detect_screen", screen = tracing::field::Empty);
-                #[cfg(dev)]
-                let _entered = span.enter();
-                let detection = self.sidecar().detect(None);
-                #[cfg(dev)]
-                if let Ok(screen) = &detection {
-                    span.record("screen", tracing::field::display(screen));
-                }
-                detection
-            };
+            let detection = self.run.detect_next_screen(
+                &mut self.statistics,
+                |message| {
+                    Self::emit_status(
+                        &self.run,
+                        &self.app_handle,
+                        "",
+                        message,
+                        LogLevel::Info,
+                        None,
+                        None,
+                    )
+                },
+                || {
+                    let sidecar = self.sidecar.as_mut().expect("runner sidecar missing");
+                    if support_trace.is_active() {
+                        return support_trace.in_scope(|| {
+                            support_phase!("support.detect_screen", sidecar.detect(None))
+                        });
+                    }
+                    #[cfg(dev)]
+                    let span =
+                        battle_span!(self, "battle.detect_screen", screen = tracing::field::Empty);
+                    #[cfg(dev)]
+                    let _entered = span.enter();
+                    let detection = sidecar.detect(None);
+                    #[cfg(dev)]
+                    if let Ok(screen) = &detection {
+                        span.record("screen", tracing::field::display(screen));
+                    }
+                    detection
+                },
+            );
             let screen = match detection.recoverable()? {
                 Ok(s) => s,
                 Err(e) => {
@@ -305,7 +331,7 @@ impl Runner {
                 Screen::OwnedGrandCePopup => {
                     unknown_count = 0;
                     last_detected_screen = screen;
-                    self.handle_owned_grand_ce_popup();
+                    self.handle_owned_grand_ce_popup()?;
                 }
                 Screen::SupportSelect => {
                     unknown_count = 0;

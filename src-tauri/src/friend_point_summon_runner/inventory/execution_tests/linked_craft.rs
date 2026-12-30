@@ -1,5 +1,9 @@
 use super::*;
+use crate::automation_control::{ControlPhase, DeviceState};
+use crate::automation_protocol::{ControlPublisher, Lifecycle, Phase};
+use crate::commands::automation::availability;
 use crate::craft_essence_enhancement_runner::tests::screen_elements;
+use crate::device::availability::TestSource;
 
 const MAIN: &[&str] = &["icon_enhancement_result", "element_enhancement_ce_stripe"];
 
@@ -170,10 +174,29 @@ fn failed_craft_propagates_the_original_failure_without_returning_to_the_pool() 
     assert_eq!(rig.actions().len(), 1);
 }
 
+fn interrupt_craft(rig: &mut Rig, source: &TestSource, first_wait: u64) {
+    rig.wait(first_wait);
+    source.report(Some(false));
+    rig.wait_paused();
+    assert_eq!(rig.control.snapshot().device, DeviceState::Unavailable);
+    rig.advance(10_000);
+    source.report(Some(true));
+    let held = rig.control.snapshot();
+    assert_eq!(held.phase, ControlPhase::Paused);
+    assert_eq!(held.device, DeviceState::AwaitingResume);
+    assert!(!held.manual_pause);
+    assert_eq!(source.counts(), (1, 0));
+}
+
 #[test]
 fn standalone_cleanup_finishes_without_summoning_even_when_nothing_was_consumed() {
     for consumed in [true, false] {
         let (mut touch, mut rig) = Rig::new(AutomationKind::FriendPointSummon);
+        let source = TestSource::new(Some(true));
+        let watch = availability::bind(source.availability(), &rig.control);
+        let publisher = ControlPublisher::default();
+        let binding = publisher.bind(AutomationKind::FriendPointSummon, rig.control.clone());
+        let summon = publisher.snapshot().active.unwrap();
         let (replies, waits) = fast_craft(consumed);
         let count = replies.len();
         let mut client = SidecarClient::scripted(replies);
@@ -187,6 +210,23 @@ fn standalone_cleanup_finishes_without_summoning_even_when_nothing_was_consumed(
             &mut rig,
             || runner.run(),
             |rig| {
+                if consumed {
+                    interrupt_craft(rig, &source, waits[0]);
+                    let resumed = publisher
+                        .sample(
+                            &summon,
+                            binding.id(),
+                            Lifecycle::Running,
+                            &binding,
+                            Some(false),
+                        )
+                        .unwrap()
+                        .active
+                        .unwrap();
+                    assert_eq!(resumed.kind, AutomationKind::FriendPointSummon);
+                    assert_eq!(resumed.run_id, summon.run_id);
+                    assert_eq!(resumed.phase, Phase::Running);
+                }
                 for ms in waits {
                     pass(rig, ms);
                 }
@@ -196,20 +236,29 @@ fn standalone_cleanup_finishes_without_summoning_even_when_nothing_was_consumed(
         assert_eq!(screen, "Inventory");
         assert_eq!(runner.completed_batches(), 0);
         assert_eq!(client.scripted_requests().len(), count);
+        drop(watch);
+        assert_eq!(source.counts(), (1, 1));
     }
 }
 
 #[test]
 fn only_successful_uninterrupted_capacity_cleanup_can_return_to_the_same_pool() {
-    use crate::automation_protocol::{ControlPublisher, Lifecycle, Phase};
+    enum Pause {
+        Manual,
+        Device,
+    }
 
     for (consumed, stop, pause) in [
-        (false, false, false),
-        (true, true, false),
-        (true, false, false),
-        (true, false, true),
+        (false, false, None),
+        (true, true, None),
+        (true, false, None),
+        (true, false, Some(Pause::Manual)),
+        (true, false, Some(Pause::Device)),
+        (true, true, Some(Pause::Device)),
     ] {
         let (mut touch, mut rig) = Rig::new(AutomationKind::FriendPointSummon);
+        let source = TestSource::new(Some(true));
+        let watch = availability::bind(source.availability(), &rig.control);
         let publisher = ControlPublisher::default();
         let binding = publisher.bind(AutomationKind::FriendPointSummon, rig.control.clone());
         let summon = publisher.snapshot().active.unwrap();
@@ -247,16 +296,22 @@ fn only_successful_uninterrupted_capacity_cleanup_can_return_to_the_same_pool() 
             |rig| {
                 pass(rig, 400);
                 pass(rig, 1100);
-                if pause {
+                if let Some(reason) = pause {
                     // The first wait inside the child still belongs to the summon run.
-                    rig.wait(waits[0]);
-                    sample(Some(true));
-                    rig.wait_paused();
+                    match reason {
+                        Pause::Manual => {
+                            rig.wait(waits[0]);
+                            sample(Some(true));
+                            rig.wait_paused();
+                            rig.advance(10_000);
+                        }
+                        Pause::Device => interrupt_craft(rig, &source, waits[0]),
+                    }
                     let paused = sample(None);
                     assert_eq!(paused.kind, AutomationKind::FriendPointSummon);
                     assert_eq!(paused.run_id, summon.run_id);
                     assert_eq!(paused.phase, Phase::Paused);
-                    rig.advance(10_000);
+                    assert_eq!(paused.manual_pause, matches!(reason, Pause::Manual));
                     assert_eq!(sample(Some(false)).phase, Phase::Running);
                 }
                 for ms in waits {
@@ -289,5 +344,7 @@ fn only_successful_uninterrupted_capacity_cleanup_can_return_to_the_same_pool() 
             }
             assert_eq!(client.scripted_requests().len(), craft_requests);
         }
+        drop(watch);
+        assert_eq!(source.counts(), (1, 1));
     }
 }

@@ -12,7 +12,6 @@ use crate::craft_essence_enhancement_runner::{
     EVENT_NAME,
 };
 use crate::device::DeviceTarget;
-use crate::device_operation::DeviceOperationLease;
 
 const KIND: AutomationKind = AutomationKind::CraftEssenceEnhancement;
 const OPERATION: DeviceOperation = DeviceOperation::Automation(KIND);
@@ -151,12 +150,12 @@ fn worker(
     execute(
         &handle,
         run,
-        |lease, cancelled, feedback| {
+        |run, cancelled, feedback| {
             prepare_automation_session(
                 &app,
                 server,
                 device,
-                lease,
+                run,
                 &debug,
                 cancelled,
                 feedback,
@@ -184,14 +183,18 @@ fn worker(
 fn execute<T>(
     handle: &Mutex<Handle>,
     run: AutomationRun,
-    prepare: impl FnOnce(&DeviceOperationLease, &dyn Fn() -> bool, StartupFeedback<'_>) -> Option<T>,
+    prepare: impl FnOnce(
+        &AutomationRun,
+        &dyn Fn() -> bool,
+        StartupFeedback<'_>,
+    ) -> Option<startup::Prepared<T>>,
     enhance: impl FnOnce(T, AutomationControl, Mode) -> AutomationResult<CraftEssenceCompletion>,
     record_startup: impl Fn(&str),
     notify: impl Fn(Event),
 ) {
     let mode = handle.lock().unwrap().mode;
     let result = (|| {
-        let session = startup::prepare_for_run(&run, "ce-enhancement", prepare, |message| {
+        let prepared = startup::prepare_for_run(&run, "ce-enhancement", prepare, |message| {
             record_startup(message);
             notify(event(&State::Starting, mode, "", message));
         })?;
@@ -205,7 +208,7 @@ fn execute<T>(
             control.notify_change();
             notify(event(&state, mode, "", mode.start_message()));
         }
-        enhance(session, control, mode)
+        enhance(prepared.session, control, mode)
     })();
 
     // Serialize the terminal event and installation of the next task.
