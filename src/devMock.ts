@@ -1,12 +1,11 @@
 import { createPinPreview } from "./pinnedSupportDevMock";
-import { createBattleRunPreview } from "./battleRunDevMock";
+import { createAutomationPreview } from "./automationControlDevMock";
 import { generalConnection, nativeConnection } from "./test/deviceConnection";
 import { DEFAULT_RECOGNITION_SETTINGS, type ThresholdKey } from "./features/settings/recognitionSettingsModel";
 import { commandEditorDevBridge } from "./commandEditorDevMock";
 import { createInitialProjectSlots } from "./features/team/projectSlots";
 import type { AdvancedBattleScene, BattleScene } from "./types/command";
 import type { CraftEssence } from "./types/craftEssence";
-import type { CraftEssenceEnhancementMode } from "./types/automation";
 import type { ExportableConfigs } from "./types/dataManagement";
 import { editPreviewProject } from "./projectDevMock";
 import type { Project, ProjectCatalog } from "./types/project";
@@ -123,9 +122,7 @@ function deviceResolutionStatus(): DeviceResolutionStatus {
 }
 let server: Server = "JP";
 const pinPreview = createPinPreview();
-const previewTasks = new Set<string>();
-const battlePreview = createBattleRunPreview();
-let previewEnhancementMode: CraftEssenceEnhancementMode = "qpEfficient";
+const automation = createAutomationPreview();
 const profiles: Profile[] = [{ id: "preview-profile", name: "默认配置", server }];
 let mysticCodeGender: "female" | "male" = "female";
 let homeMasterFigureId = 470;
@@ -1052,44 +1049,12 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
     case "start_rank_up_quest_automation":
     case "start_interlude_automation": {
       const project = projects.find(item => item.id === args.projectId);
-      const runId = battlePreview.start(cmd, args, project);
+      const runId = automation.invoke(cmd, args, project);
       if (project) {
         recentBattleProjectIds = [project.id, ...recentBattleProjectIds.filter(entry => entry !== project.id)];
       }
       return runId as T;
     }
-    case "get_automation_status":
-      return battlePreview.read() as T;
-    case "set_automation_paused":
-      battlePreview.pause(Boolean(args.paused));
-      return null as T;
-    case "stop_automation":
-      battlePreview.stop();
-      return null as T;
-    case "get_craft_essence_enhancement_automation_status":
-      return {
-        status: previewTasks.has("craft_essence_enhancement_automation") ? "running" : "idle",
-        mode: previewEnhancementMode,
-      } as T;
-    case "get_enhancement_automation_status":
-    case "get_friend_point_summon_automation_status":
-    case "get_lottery_draw_status":
-      return { status: previewTasks.has(cmd.slice("get_".length, -"_status".length)) ? "running" : "idle" } as T;
-    case "start_craft_essence_enhancement_automation":
-      previewEnhancementMode = args.mode === "fast" ? "fast" : "qpEfficient";
-      previewTasks.add("craft_essence_enhancement_automation");
-      return null as T;
-    case "start_enhancement_automation":
-    case "start_friend_point_summon_automation":
-    case "start_lottery_draw":
-      previewTasks.add(cmd.slice("start_".length));
-      return null as T;
-    case "stop_enhancement_automation":
-    case "stop_craft_essence_enhancement_automation":
-    case "stop_friend_point_summon_automation":
-    case "stop_lottery_draw":
-      previewTasks.delete(cmd.slice("stop_".length));
-      return null as T;
     case "stop_automation_after_current":
     case "debug_shutdown":
     case "debug_reload_sidecar":
@@ -1122,8 +1087,11 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
         npNames: servant?.noblePhantasmName ? [servant.noblePhantasmName] : [],
       } as T;
     }
-    default:
+    default: {
+      const result = automation.invoke(cmd, args);
+      if (result !== undefined) return result as T;
       throw new Error(`开发模式暂未模拟 Tauri 命令：${cmd}`);
+    }
   }
 }
 

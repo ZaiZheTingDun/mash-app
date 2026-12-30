@@ -13,7 +13,7 @@ export interface BattlePreviewArgs {
 }
 
 // Each browser window or Story owns its own battle history and revision sequence.
-export function createBattleRunPreview(initial?: BattleRunSnapshot) {
+export function createBattleRunPreview(register: (runId: string) => void, initial?: BattleRunSnapshot) {
   let run = initial;
 
   function report(status: "running" | "paused" | "idle", message: string) {
@@ -31,7 +31,6 @@ export function createBattleRunPreview(initial?: BattleRunSnapshot) {
       return run.errorMessage == null ? run : { ...run, message: run.errorMessage };
     },
     start(command: StartCommand, args: BattlePreviewArgs, project?: Project) {
-      if (run && isAutomationRunning(run)) throw new Error("战斗自动化正在运行中，请先停止");
       const { repeatMode, repeatCount } = { repeatMode: project?.repeatMode, repeatCount: project?.repeatCount, ...args.overrides };
       const runId = crypto.randomUUID();
       run = {
@@ -45,6 +44,7 @@ export function createBattleRunPreview(initial?: BattleRunSnapshot) {
               mode: args.workflow?.mode ?? "single", maxRuns: null,
             }),
       };
+      register(runId);
       window.dispatchEvent(new CustomEvent("battle-run-started", { detail: run }));
       run = { ...run, status: "running", battleRevision: run.battleRevision + 1 };
       window.dispatchEvent(new CustomEvent("battle-run-progress", { detail: run }));

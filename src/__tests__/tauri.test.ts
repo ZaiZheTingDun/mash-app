@@ -60,6 +60,20 @@ describe("openExternalUrl", () => {
 });
 
 describe("account window events", () => {
+  it("keeps device connection events available to the browser preview", async () => {
+    vi.stubEnv("DEV", true);
+    vi.stubEnv("MODE", "development");
+    delete window.__TAURI_INTERNALS__;
+    const changed = vi.fn();
+    const unlisten = await listen("device-connection-changed", changed);
+    try {
+      const payload = await invoke("set_device_backend", { backend: "mumu" });
+      expect(changed).toHaveBeenCalledWith(expect.objectContaining({ payload }));
+    } finally {
+      unlisten();
+    }
+  });
+
   it("uses the same battle identity for browser preview events, command responses and rereads", async () => {
     vi.stubEnv("DEV", true);
     vi.stubEnv("MODE", "development");
@@ -74,10 +88,10 @@ describe("account window events", () => {
       expect(events[0]).toMatchObject({ runId: first, source: "battle", status: "starting", maxRuns: 3 });
       expect(events[0]).not.toHaveProperty("mode");
       expect(events[1]).toEqual(await read());
-      await invoke("set_automation_paused", { paused: true });
+      await invoke("set_automation_run_paused", { kind: "battle", runId: first, paused: true });
       expect(await read()).toMatchObject({ runId: first, status: "paused" });
-      await expect(invoke("start_interlude_automation", { workflow: { mode: "all" } })).rejects.toThrow("正在运行中");
-      await invoke("set_automation_paused", { paused: false });
+      await expect(invoke("start_interlude_automation", { workflow: { mode: "all" } })).rejects.toBe("战斗自动化正在运行中，请先停止");
+      await invoke("set_automation_run_paused", { kind: "battle", runId: first, paused: false });
       await invoke("stop_automation");
       const stopped = await read();
       expect(stopped).toMatchObject({ runId: first, status: "idle", endedAtMs: expect.any(Number) });

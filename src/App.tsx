@@ -193,7 +193,7 @@ function App({
       level: LogLevel = "info",
       attack?: AttackLogMeta | null,
       action?: ActionLogMeta | null,
-      battle?: { runId: string; battleRevision: number },
+      battle?: { runId: string; battleRevision?: number },
     ) => {
       const d = new Date();
       const time = [d.getHours(), d.getMinutes(), d.getSeconds()]

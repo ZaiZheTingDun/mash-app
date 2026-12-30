@@ -24,7 +24,7 @@ interface StartFailure {
 
 // The ID identifies the workflow. Only the account's business revision orders
 // full snapshots, including the final result and the first event of a later run.
-export function useBattleRun(callbacks: BattleRunCallbacks = {}) {
+export function useBattleRun(callbacks: BattleRunCallbacks & { onReplaced?: (runId: string) => void } = {}) {
   const handlers = useRef(callbacks);
   useLayoutEffect(() => { handlers.current = callbacks; });
 
@@ -56,6 +56,8 @@ export function useBattleRun(callbacks: BattleRunCallbacks = {}) {
       if (!next.runId) return;
       setSnapshot(next);
       if (next.runId !== current?.runId) {
+        // Notify on acceptance, even if React batches multiple runs into one render.
+        if (current?.runId) handlers.current.onReplaced?.(current.runId);
         logs.current.clear();
         const active = isAutomationRunning(next);
         const confirmedStart = origin === "event" || awaitingId.current === next.runId;
@@ -178,6 +180,11 @@ export function useBattleRun(callbacks: BattleRunCallbacks = {}) {
   }, [initialize, read]);
 
   const refresh = useCallback(() => { void read(); }, [read]);
+  // A control click can race a business event before React renders the new run.
+  const currentSnapshot = useCallback(() => {
+    const current = latest.current;
+    return subscription.current && current?.runId ? current : null;
+  }, []);
   // Command callbacks retain the ID the user saw, even across a new render.
   const runId = snapshot?.runId;
   const isCurrentRun = useCallback(() =>
@@ -193,7 +200,7 @@ export function useBattleRun(callbacks: BattleRunCallbacks = {}) {
   };
   return {
     snapshot, runStatus, busy: isBattleRunActive(runStatus), pending, start, startFailure, clearStartFailure,
-    refresh, retry, isCurrentRun,
+    refresh, retry, isCurrentRun, currentSnapshot,
     readError: [listenError && `无法实时更新战斗状态：${listenError}`, readError && `读取战斗状态失败：${readError}`]
       .filter(Boolean).join("。"),
   };

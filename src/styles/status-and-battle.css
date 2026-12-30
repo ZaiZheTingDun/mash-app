@@ -65,6 +65,7 @@
 }
 
 @container status-bar (width < calc(35em + 260px)) {
+  .status-run-btn:has(.status-run-state) .status-run-label,
   .status-run-btn:has(.status-run-count) .status-run-label,
   .status-bar:has(.status-update-btn:disabled) .status-log-btn .rt-Text {
     display: none;

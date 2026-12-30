@@ -2,7 +2,6 @@ import { AlertDialog } from "../../components/common/MashDialog";
 import { PageHeader } from "../../components/common/PageHeader";
 import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
-import { PauseTaskButton } from "../../components/common/PauseTaskButton";
 import { StopAfterRoundButton } from "../../components/common/StopAfterRoundButton";
 import { useCallback, useState } from "react";
 import {
@@ -33,6 +32,7 @@ import {
   grandClassDefinition,
   validateGrandServants as grandServantsAreValid,
 } from "../advanced/grandClassModel";
+import { TaskControl } from "../status/TaskControl";
 import { usePageTask } from "../status/useWindowTasks";
 import { ApRecoveryPanel } from "./ApRecoveryPanel";
 import type { RunSettingsSaveError } from "./usePendingRunSettings";
@@ -152,17 +152,6 @@ export function BattlePage({
       .catch(console.error)
       .finally(refresh);
   }, [isCurrentRun, onLogEntry, refresh]);
-
-  const paused = snapshot?.status === "paused";
-  const handlePauseToggle = useCallback(() => {
-    invoke("set_automation_paused", { paused: !paused })
-      .then(() => {
-        if (!paused && isCurrentRun()) onLogEntry?.("已请求暂停，当前操作完成后生效");
-      })
-      .catch((error) => {
-        if (isCurrentRun()) onLogEntry?.(`${paused ? "继续" : "暂停"}失败: ${String(error)}`);
-      });
-  }, [isCurrentRun, onLogEntry, paused]);
 
   const handleStopAfterCurrent = useCallback(() => {
     if (activeRunId == null) return;
@@ -338,7 +327,7 @@ export function BattlePage({
         <Flex align="center" justify="end" className="battle-task-actions">
           {running && (
             <>
-              <PauseTaskButton paused={paused} onClick={handlePauseToggle} />
+              <TaskControl kind="battle" source="battle" running={running} />
               <span className="battle-task-action-divider" aria-hidden="true" />
               <StopAfterRoundButton selected={stopAfterCurrentRequested} onClick={handleStopAfterCurrent} />
               <span className="battle-task-action-divider" aria-hidden="true" />

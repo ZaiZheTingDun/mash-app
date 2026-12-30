@@ -4,7 +4,8 @@ import { FooterNote } from "../../components/common/FooterNote";
 import { PageHeader } from "../../components/common/PageHeader";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
 import { invoke } from "../../tauri";
-import { usePageTask } from "../status/useWindowTasks";
+import { TaskControl } from "../status/TaskControl";
+import { usePageTask, useTaskStatus } from "../status/useWindowTasks";
 import type { LotteryDrawStatus } from "../../types/lotteryDraw";
 import { LotteryDrawPositionDialog } from "./LotteryDrawPositionDialog";
 
@@ -18,20 +19,28 @@ const STATUS_LABELS: Record<LotteryDrawStatus["status"], string> = {
 };
 
 export function LotteryDrawPage({ onBack }: { onBack: () => void }) {
-  const { snapshot: state, readError, refresh, busy: running } = usePageTask("lottery");
+  const { snapshot: state, readError, refresh, start, busy: running } = usePageTask("lottery");
+  const { active, view } = useTaskStatus().control;
   const [pending, setPending] = useState(false);
   const [commandError, setCommandError] = useState("");
   const statusError = readError ? `读取抽取状态失败：${readError}` : "";
   const status = state?.status;
   const stopping = status === "stopping";
   const error = statusError || commandError || (state?.status === "error" ? state.message : "");
+  const showActions = !statusError || !!state;
+  // The draw loop keeps its business status unchanged while paused.
+  const showControlStatus = active?.kind === "lotteryDraw" && !stopping && (view?.holding || view?.ending);
 
   async function handleAction() {
     setPending(true);
     setCommandError("");
     try {
-      await invoke(running ? "stop_lottery_draw" : "start_lottery_draw");
-      refresh();
+      if (running) {
+        await invoke("stop_lottery_draw");
+        refresh();
+      } else {
+        await start(() => invoke("start_lottery_draw"));
+      }
     } catch (error) {
       setCommandError(`${running ? "停止" : "启动"}失败：${String(error)}`);
     } finally {
@@ -50,21 +59,24 @@ export function LotteryDrawPage({ onBack }: { onBack: () => void }) {
         </div>
       </Flex>
       <Flex justify="between" align="center" gap="4" className="page-footer">
-        <FooterNote className="task-status" role={error ? "alert" : "status"}>
-          {error || (status ? STATUS_LABELS[status] : "正在读取抽取状态…")}
-        </FooterNote>
+        {(error || !showControlStatus) && (
+          <FooterNote className="task-status" role={error ? "alert" : "status"}>
+            {error || (status ? STATUS_LABELS[status] : "正在读取抽取状态…")}
+          </FooterNote>
+        )}
         {statusError && <Button variant="soft" onClick={refresh}>重新读取</Button>}
-        {(!statusError || state) && (
-          <Flex gap={{ initial: "2", sm: "5" }} align="end">
-            <LotteryDrawPositionDialog />
+        <Flex gap={{ initial: "2", sm: "5" }} align="end" justify="end" wrap="wrap" ml="auto">
+          {showActions && <LotteryDrawPositionDialog />}
+          <TaskControl kind="lotteryDraw" running={running} hideStatus={stopping} />
+          {showActions && (
             <TaskActionButton
               label={stopping ? "正在停止…" : running ? "停止" : "开始抽取"}
               running={running}
               disabled={!state || pending || stopping}
               onClick={() => void handleAction()}
             />
-          </Flex>
-        )}
+          )}
+        </Flex>
       </Flex>
     </main>
   );
