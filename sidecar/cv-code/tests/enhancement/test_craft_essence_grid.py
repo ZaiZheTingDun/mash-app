@@ -112,6 +112,7 @@ def test_craft_essence_target_list_with_existing_target_is_not_material_list(cv_
             "dialog_enhancement_ce_enhanced_material_warning",
         ),
         ("confirm.png", "dialog_enhancement_ce_confirm"),
+        ("cn_confirm_dark_background.png", "dialog_enhancement_ce_confirm"),
         (
             "confirm_live_inventory_batch.png",
             "dialog_enhancement_ce_confirm_compact",
@@ -244,12 +245,16 @@ def test_craft_essence_filter_scrollbar_probe_distinguishes_top_position(
     assert (result["y"] <= 0.16) is expected_at_top
 
 
-@pytest.mark.parametrize("width", (1920, 2560))
+@pytest.mark.parametrize("width", (1280, 1600, 1920, 2560))
 @pytest.mark.parametrize(
     ("fixture", "element"),
     (
         ("main_selected_not_ready.png", "dialog_enhancement_ce_confirm"),
         ("recommend_dialog_auto_on.png", "dialog_enhancement_ce_confirm"),
+        ("enhanced_material_warning.png", "dialog_enhancement_ce_confirm"),
+        ("main_selected_not_ready.png", "dialog_enhancement_ce_confirm_compact"),
+        ("recommend_dialog_auto_on.png", "dialog_enhancement_ce_confirm_compact"),
+        ("enhanced_material_warning.png", "dialog_enhancement_ce_confirm_compact"),
         ("main_selected_not_ready.png", "element_enhancement_ce_success"),
         ("confirm.png", "element_enhancement_ce_success"),
         ("success.png", "text_exp_overflow"),

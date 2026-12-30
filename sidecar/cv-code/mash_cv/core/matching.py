@@ -20,6 +20,13 @@ BATTLE_SPEED_TEMPLATE_KEYS = {
 }
 
 
+CE_CONFIRM_TEXT_KEYS = frozenset({
+    "enhancement_ce/dialog_enhancement_ce_confirm",
+    "enhancement_ce/dialog_enhancement_ce_confirm_compact",
+})
+CE_CONFIRM_BACKGROUND_LUMA = 155
+
+
 COMMAND_CARD_STATUS_TEMPLATE_REFERENCE_WIDTH = 1920
 
 
@@ -77,6 +84,12 @@ def _match_template_region(
     th, tw = tmpl.shape[:2]
     if tw > gray_roi.shape[1] or th > gray_roi.shape[0]:
         return finish({"found": False, "score": 0.0, "failReason": "template_larger_than_region"})
+
+    if template_key in CE_CONFIRM_TEXT_KEYS:
+        # The translucent dialog changes with the card underneath. Saturating
+        # subtraction removes the background while preserving soft white strokes.
+        gray_roi = cv2.subtract(gray_roi, CE_CONFIRM_BACKGROUND_LUMA)
+        tmpl = cv2.subtract(tmpl, CE_CONFIRM_BACKGROUND_LUMA)
 
     result = cv2.matchTemplate(gray_roi, tmpl, cv2.TM_CCOEFF_NORMED)
     _, max_val, _, max_loc = cv2.minMaxLoc(result)
