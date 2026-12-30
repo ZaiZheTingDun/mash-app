@@ -160,7 +160,7 @@ fn lock_click_survives_pause_and_only_the_original_slot_can_confirm_it() {
             assert_eq!(runner.strategy_stage, StrategyStage::RecheckLockedBombBase);
             runner.filter_two_star_enabled = Some(false);
             runner.order_configured = true;
-            runner.density_checked = true;
+            runner.target_density_checked = true;
             runner.handle_craft_essence_select(true)?;
             Ok(())
         },

@@ -346,18 +346,18 @@ impl CraftEssenceEnhancementRunner<'_> {
         }
     }
 
-    pub(super) fn ensure_max_density(&mut self) -> AutomationResult<()> {
-        self.emit("CraftEssenceSelect", "确认一屏最多显示模式");
+    pub(super) fn ensure_max_density(&mut self, screen: &'static str) -> AutomationResult<()> {
+        self.emit(screen, "确认一屏最多显示模式");
         for taps_done in 0..=3 {
             match density_decision(self.probe("button_scale_level_3")?, taps_done) {
                 DensityDecision::Confirmed => return Ok(()),
                 DensityDecision::Toggle => {
-                    self.tap_at("CraftEssenceSelect", GRID_DENSITY_BUTTON)?;
+                    self.tap_at(screen, GRID_DENSITY_BUTTON)?;
                     self.wait_ms(500)?;
                 }
                 DensityDecision::Failed => {
                     return Err(AutomationError::at(
-                        "CraftEssenceSelect",
+                        screen,
                         "无法切换到一屏最多显示模式，button_scale_level_3 未命中",
                     ));
                 }
