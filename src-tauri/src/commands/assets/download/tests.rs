@@ -121,14 +121,150 @@ impl Fixture {
         remote: &AssetsRemoteManifest,
         force: bool,
     ) -> Result<AssetDownloadInstallResult, String> {
+        let app = manifest();
         run_install(
             self,
             root,
-            &manifest(),
-            || Ok((remote.clone(), "https://test/".into())),
+            &app,
+            || {
+                Ok(AssetDownloadSource {
+                    target_version: app.assets_version,
+                    base_url: url_dir(&app.latest_url),
+                    remote: remote.clone(),
+                })
+            },
             force,
             &AtomicBool::new(false),
         )
+    }
+}
+
+fn fetch_source(
+    app: &AssetsAppManifest,
+    responses: &[(&str, Result<&str, &str>)],
+) -> Result<AssetDownloadSource, String> {
+    let mut responses = responses.iter();
+    let result = fetch_assets_remote_manifest(app, |url| {
+        let &(expected, response) = responses.next().expect("unexpected manifest request");
+        assert_eq!(url, expected);
+        response.map(String::from).map_err(String::from)
+    });
+    assert_eq!(responses.len(), 0, "missing manifest request");
+    result
+}
+
+#[test]
+fn older_app_installs_and_reinstalls_from_its_own_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = AssetsAppManifest {
+        assets_version: 25,
+        ..manifest()
+    };
+    let base = pack(
+        tmp.path(),
+        "v25",
+        &[("servants/a", b"v25"), ("ces/b", b"v25")],
+    );
+    let latest = r#"{"latest":26,"latestBase":26,"manifest":"manifests/manifest-v26.json"}"#;
+    let v25 = serde_json::json!({
+        "latest": 25, "latestBase": 25,
+        "base": {"version": 25, "packs": [{
+            "name": base.name, "file": base.file, "size": base.size, "sha256": base.sha256
+        }]}
+    })
+    .to_string();
+    let responses = [
+        ("https://test/latest.json", Ok(latest)),
+        ("https://test/manifests/manifest-v25.json", Ok(v25.as_str())),
+    ];
+    for (scenario, force) in [("fresh", false), ("incomplete", false), ("reinstall", true)] {
+        let root = tmp.path().join(scenario);
+        if force {
+            installed(&root, 25);
+        } else if scenario == "incomplete" {
+            write_asset_version(&root, 25).unwrap();
+        }
+        let mut io = Fixture {
+            source: tmp.path().into(),
+            ..Default::default()
+        };
+        let result = run_install(
+            &mut io,
+            &root,
+            &app,
+            || fetch_source(&app, &responses),
+            force,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(result.installed_version, Some(25));
+        assert_eq!(result.plan, if force { "force-base" } else { "base" });
+        assert_eq!(io.requests, ["v25"]);
+        assert_eq!(fs::read(root.join("servants/a")).unwrap(), b"v25");
+        assert!(asset_bundle_status_from_root(&root, &app).installed);
+    }
+}
+
+#[test]
+fn unavailable_or_wrong_target_manifest_falls_back_to_the_advertised_patch_chain() {
+    let app = AssetsAppManifest {
+        assets_version: 25,
+        ..manifest()
+    };
+    let latest = r#"{"latest":26,"latestBase":26,"manifest":"https://mirror/latest-release.json"}"#;
+    let v26 = r#"{
+        "latest":26, "latestBase":26, "base":{"version":26},
+        "patches":[
+            {"from":24,"to":25,"file":"25.zip","size":1,"sha256":"p25"},
+            {"from":25,"to":26,"file":"26.zip","size":2,"sha256":"p26"}
+        ]
+    }"#;
+    for historical in [
+        Err("404"),
+        Ok("bad json"),
+        Ok(r#"{"latest":24,"latestBase":24,"base":{"version":24}}"#),
+    ] {
+        let source = fetch_source(
+            &app,
+            &[
+                ("https://test/latest.json", Ok(latest)),
+                ("https://test/manifests/manifest-v25.json", historical),
+                ("https://mirror/latest-release.json", Ok(v26)),
+            ],
+        )
+        .unwrap();
+        let plan = asset_update_plan(Some(24), true, source.target_version, &source.remote, false)
+            .unwrap();
+        assert_eq!(plan.plan_type(), "patch");
+        assert_eq!(plan.target_version(), Some(25));
+        assert_eq!(plan.download_size(), 1);
+        assert!(
+            asset_update_plan(None, false, source.target_version, &source.remote, false).is_err()
+        );
+    }
+}
+
+#[test]
+fn latest_and_rolled_back_releases_use_the_advertised_url_and_version_limit() {
+    let latest = r#"{"latest":25,"latestBase":25,"manifest":"releases/current.json"}"#;
+    let remote = r#"{"latest":26,"latestBase":25,"base":{"version":25}}"#;
+    for assets_version in [25, 26] {
+        let app = AssetsAppManifest {
+            assets_version,
+            ..manifest()
+        };
+        let source = fetch_source(
+            &app,
+            &[
+                ("https://test/latest.json", Ok(latest)),
+                ("https://test/releases/current.json", Ok(remote)),
+            ],
+        )
+        .unwrap();
+        assert_eq!(source.target_version, 25);
+        let plan = asset_update_plan(Some(25), true, source.target_version, &source.remote, false)
+            .unwrap();
+        assert_eq!(plan, AssetInstallPlan::None);
     }
 }
 
