@@ -36,8 +36,10 @@ pub(crate) fn download_and_install_asset_bundles_inner(
         &assets_root,
         &app_manifest,
         || {
-            let (_, remote, base_url, _) = fetch_assets_remote_manifest(&app_manifest.latest_url)?;
-            Ok((remote, base_url))
+            fetch_assets_remote_manifest(&app_manifest, |url| {
+                ensure_download_not_cancelled(&cancel.assets)?;
+                http_text(url)
+            })
         },
         force_base,
         &cancel.assets,
@@ -66,7 +68,7 @@ fn run_install(
     io: &mut impl InstallIo,
     assets_root: &Path,
     app_manifest: &AssetsAppManifest,
-    fetch_manifest: impl FnOnce() -> Result<(AssetsRemoteManifest, String), String>,
+    fetch_manifest: impl FnOnce() -> Result<AssetDownloadSource, String>,
     force_base: bool,
     cancel: &AtomicBool,
 ) -> Result<AssetDownloadInstallResult, String> {
@@ -75,24 +77,24 @@ fn run_install(
         return Err("素材恢复未完成，请确认「重新下载」后重新安装完整素材包".into());
     }
     cleanup_replaced_asset_trees(assets_root);
-    let (remote, latest_base_url) = fetch_manifest()?;
+    let source = fetch_manifest()?;
     let local_status = asset_bundle_status_from_root(assets_root, app_manifest);
     let plan = asset_update_plan(
         local_status.current_version,
         local_status.imported_servants && local_status.imported_craft_essences,
-        app_manifest.assets_version,
-        &remote,
+        source.target_version,
+        &source.remote,
         force_base,
     )?;
     let target_version = plan.target_version();
     let mut install = OnlineInstall {
         root: assets_root,
-        base_url: &latest_base_url,
+        base_url: &source.base_url,
         cancel,
         io,
         committed: false,
     };
-    let result = install.execute(&plan, remote.base.version);
+    let result = install.execute(&plan, source.remote.base.version);
     before.notify_if_changed(install.committed, || install.io.changed());
     result?;
     let final_status = asset_bundle_status_from_root(assets_root, app_manifest);
