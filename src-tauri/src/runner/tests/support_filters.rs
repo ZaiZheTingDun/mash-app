@@ -231,12 +231,160 @@ fn support_score_filter_handles_ordinary_and_grand_thresholds() {
 }
 
 #[test]
+fn portrait_match_still_needs_levels_skills_and_score_before_selection() {
+    let mut cfg: RunConfig = serde_json::from_value(minimal_run_config_json()).unwrap();
+    cfg.support_servant_id = Some(315);
+    cfg.support_servant_level_min = Some(80);
+    cfg.support_noble_phantasm_level_min = Some(5);
+    cfg.support_skill_level_mins[0] = Some(10);
+    cfg.support_star_map_score_min = Some(40);
+    let mut second = support_row(Some("owned"), vec![Some(10); 3], vec![]);
+    second.score_anchor = Some(anchor_at_y(0.61));
+    second.servant_level = Some(80);
+    second.star_map_score = Some(40);
+    for (level, np, skill, score) in [
+        (79, Some(5), 10, 40),
+        (80, None, 10, 40),
+        (80, Some(5), 9, 40),
+        (80, Some(5), 10, 39),
+    ] {
+        let mut first = portrait_support_row(0.33);
+        first.servant_level = Some(level);
+        first.np_level = np;
+        first.skill_panel = Some("owned".into());
+        first.skill_levels = vec![Some(skill); 3];
+        first.star_map_score = Some(score);
+        let mut progress = SupportLevelPanelProgress::default();
+        let mut observations = Vec::new();
+        for (index, row) in [&first, &second].into_iter().enumerate() {
+            let filter = support_row_matches_level_requirements_with_progress(
+                Server::Cn,
+                &cfg,
+                row,
+                &mut progress,
+            );
+            observations.push(SupportLevelCandidateObservation {
+                index,
+                key: progress.candidate_key.clone().unwrap_or_default(),
+                filter,
+                toggle_taps: progress.current_toggle_taps(),
+                diagnostic: String::new(),
+            });
+        }
+        assert_eq!(
+            support_level_scan_action(&observations),
+            SupportLevelScanAction::Select(1)
+        );
+    }
+}
+
+#[test]
+fn anchored_skill_progress_survives_ocr_misses_but_not_row_or_page_changes() {
+    let mut cfg: RunConfig = serde_json::from_value(minimal_run_config_json()).unwrap();
+    cfg.support_servant_id = Some(315);
+    cfg.support_servant_variant_key = Some("315:1".into());
+    cfg.support_skill_level_mins[0] = Some(10);
+    cfg.support_append_skill_level_mins[1] = Some(10);
+    let mut search = SupportSearch::default();
+    let check = |search: &mut SupportSearch, row: &SupportRowMatch| {
+        support_row_matches_level_requirements_with_progress(
+            Server::Cn,
+            &cfg,
+            row,
+            &mut search.levels,
+        )
+    };
+
+    let mut owned = support_row(Some("owned"), vec![Some(10); 3], vec![]);
+    owned.score_anchor = Some(anchor_at_y(212.0 / 720.0));
+    assert_eq!(
+        check(&mut search, &owned),
+        SupportLevelFilter::WaitingForPanel
+    );
+    assert_eq!(search.levels.increment_current_toggle_taps(), 1);
+
+    let append_row = |y| SupportRowMatch {
+        skill_panel: Some("append".into()),
+        append_skill_levels: vec![None, Some(10), None, None, None],
+        ..portrait_support_row(y)
+    };
+    assert_eq!(
+        check(&mut search, &append_row(0.61)),
+        SupportLevelFilter::WaitingForPanel
+    );
+    assert_eq!(search.levels.current_toggle_taps(), 0);
+
+    // At 720p the same button can move from pixel 212 to 213, crossing
+    // the old decimal rounding boundary while both labels disappear.
+    let append = append_row(213.0 / 720.0);
+    assert_eq!(check(&mut search, &append), SupportLevelFilter::Pass);
+    assert_eq!(search.levels.current_toggle_taps(), 1);
+
+    // Each new page needs both panels again even at the exact same position.
+    for next_page in [Some(1), Some(0), None] {
+        match next_page {
+            Some(count) => search.begin_page(count),
+            None => search.refresh(),
+        }
+        assert_eq!(
+            check(&mut search, &append),
+            SupportLevelFilter::WaitingForPanel
+        );
+        assert_eq!(search.levels.current_toggle_taps(), 0);
+        search.levels.increment_current_toggle_taps();
+        assert_eq!(check(&mut search, &owned), SupportLevelFilter::Pass);
+    }
+}
+
+#[test]
+fn anchored_skill_progress_uses_nearest_original_position_for_the_same_target() {
+    let mut cfg: RunConfig = serde_json::from_value(minimal_run_config_json()).unwrap();
+    cfg.support_servant_id = Some(315);
+    cfg.support_skill_level_mins[1] = Some(10);
+    cfg.support_append_skill_level_mins[1] = Some(10);
+    let mut progress = SupportLevelPanelProgress::default();
+    let owned = |y| SupportRowMatch {
+        skill_panel: Some("owned".into()),
+        skill_levels: vec![Some(6), Some(10), Some(6)],
+        ..portrait_support_row(y)
+    };
+    let check = |cfg: &RunConfig, progress: &mut SupportLevelPanelProgress, y| {
+        assert_eq!(
+            support_row_matches_level_requirements_with_progress(
+                Server::Cn,
+                cfg,
+                &owned(y),
+                progress,
+            ),
+            SupportLevelFilter::WaitingForPanel
+        );
+        progress.current_toggle_taps()
+    };
+
+    assert_eq!(check(&cfg, &mut progress, 0.30), 0);
+    progress.increment_current_toggle_taps();
+    assert_eq!(check(&cfg, &mut progress, 0.32), 1);
+    // A further small shift is outside the initial row's range.
+    assert_eq!(check(&cfg, &mut progress, 0.336), 0);
+    // Both positions are now close enough. The nearest one owns the budget.
+    assert_eq!(check(&cfg, &mut progress, 0.319), 0);
+    assert_eq!(check(&cfg, &mut progress, 0.317), 1);
+    cfg.support_servant_id = Some(1);
+    cfg.support_servant_variant_key = Some("1:1".into());
+    assert_eq!(check(&cfg, &mut progress, 0.30), 0);
+    progress.increment_current_toggle_taps();
+    cfg.support_servant_variant_key = Some("1:2".into());
+    assert_eq!(check(&cfg, &mut progress, 0.30), 0);
+}
+
+#[test]
 fn support_level_progress_keeps_separate_state_when_rows_alternate() {
     // OCR can return two same-named rows at different y positions after a
     // panel toggle. Each physical row must retain its own panel evidence and
     // toggle budget; otherwise the runner can keep resetting the budget and
     // clicking forever without ever selecting or skipping a row.
     let mut payload = minimal_run_config_json();
+    payload["supportServantId"] = serde_json::json!(315);
     payload["supportSkillLevelMins"] = serde_json::json!([10, null, null]);
     payload["supportAppendSkillLevelMins"] = serde_json::json!([null, 10, null, null, null]);
     let cfg: RunConfig = serde_json::from_value(payload).unwrap();
@@ -371,7 +519,7 @@ fn support_level_scan_checks_later_passing_row_before_toggling() {
         &mut progress,
     );
     assert_eq!(a_filter, SupportLevelFilter::WaitingForPanel);
-    let a_key = support_level_candidate_key(&row_a_append);
+    let a_key = progress.candidate_key.clone().unwrap();
     let mut row_b_append = row_a_append.clone();
     row_b_append.row_region.y = 0.694;
     let b_filter = support_row_matches_level_requirements_with_progress(
@@ -381,7 +529,7 @@ fn support_level_scan_checks_later_passing_row_before_toggling() {
         &mut progress,
     );
     assert_eq!(b_filter, SupportLevelFilter::Pass);
-    let b_key = support_level_candidate_key(&row_b_append);
+    let b_key = progress.candidate_key.clone().unwrap();
 
     let observations = vec![
         SupportLevelCandidateObservation {

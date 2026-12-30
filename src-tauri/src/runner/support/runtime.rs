@@ -140,8 +140,8 @@ impl Runner {
             }
         }
 
-        // OCR the current (class-filtered) screen and look for a row
-        // whose name + NP both fuzzy-match the pinned servant.
+        // Debug and live searches use the same portrait and text criteria.
+        // Read extra row details only when the configured filters need them.
         let include_support_details =
             support_level_filtering_enabled(self.server) && self.has_support_level_requirements();
         let support_full_list_ocr_fallback = self.config.support_full_list_ocr_fallback;
@@ -149,14 +149,9 @@ impl Runner {
             "support.find_supports",
             self.sidecar().find_supports(
                 None,
-                &meta.name,
-                &meta.names,
-                &meta.excluded_names,
-                &meta.np_names,
-                meta.require_np_match,
+                Some(&meta),
                 include_support_details,
                 support_full_list_ocr_fallback,
-                false,
             )
         );
         let result = match response.recoverable()? {
@@ -199,38 +194,39 @@ impl Runner {
                 continue;
             }
             let previous_candidate_key = self.search.levels.candidate_key.clone();
-            let current_candidate_key = support_level_candidate_key(row);
-            match support_row_matches_level_requirements_with_progress(
+            let filter = support_row_matches_level_requirements_with_progress(
                 self.server,
                 &self.config,
                 row,
                 &mut self.search.levels,
-            ) {
-                filter => {
-                    let diagnostic = if filter == SupportLevelFilter::WaitingForPanel {
-                        support_level_wait_diagnostic(
-                            row,
-                            previous_candidate_key.as_deref(),
-                            &current_candidate_key,
-                        )
-                    } else {
-                        String::new()
-                    };
-                    let toggle_taps = self.search.levels.current_toggle_taps();
-                    if let SupportLevelFilter::Fail(reason) = &filter {
-                        if !level_filter_reasons.contains(reason) {
-                            level_filter_reasons.push(reason.clone());
-                        }
-                    }
-                    level_observations.push(SupportLevelCandidateObservation {
-                        index,
-                        key: current_candidate_key,
-                        filter,
-                        toggle_taps,
-                        diagnostic,
-                    });
+            );
+            if let SupportLevelFilter::Fail(reason) = &filter {
+                if !level_filter_reasons.contains(reason) {
+                    level_filter_reasons.push(reason.clone());
                 }
             }
+            let (key, toggle_taps, diagnostic) = if filter == SupportLevelFilter::WaitingForPanel {
+                let key = self
+                    .search
+                    .levels
+                    .candidate_key
+                    .as_deref()
+                    .expect("waiting for a skill panel requires an active row");
+                (
+                    key.to_owned(),
+                    self.search.levels.current_toggle_taps(),
+                    support_level_wait_diagnostic(row, previous_candidate_key.as_deref(), key),
+                )
+            } else {
+                Default::default()
+            };
+            level_observations.push(SupportLevelCandidateObservation {
+                index,
+                key,
+                filter,
+                toggle_taps,
+                diagnostic,
+            });
         }
 
         for observation in &level_observations {
@@ -346,8 +342,7 @@ impl Runner {
                 if !self.scroll_support_list(&result.diagnostics.confirm_button_anchors) {
                     return Ok(());
                 }
-                self.search.scroll_count += 1;
-                self.search.levels = SupportLevelPanelProgress::default();
+                self.search.begin_page(self.search.scroll_count + 1);
                 support_phase!(
                     "support.scroll_redraw_wait",
                     thread::sleep(support_scroll_redraw_wait(self.touch.timing()))
@@ -361,8 +356,7 @@ impl Runner {
                     "SupportSelect",
                     "对应职阶未找到匹配助战，切换全职阶继续查找…",
                 );
-                self.search.scroll_count = 0;
-                self.search.levels = SupportLevelPanelProgress::default();
+                self.search.begin_page(0);
             } else if self.search.refresh_count < SUPPORT_MAX_REFRESHES {
                 #[cfg(dev)]
                 let _span =
@@ -426,17 +420,8 @@ impl Runner {
         let support_full_list_ocr_fallback = self.config.support_full_list_ocr_fallback;
         let response = support_phase!(
             "support.find_supports",
-            self.sidecar().find_supports(
-                None,
-                "",
-                &[],
-                &[],
-                &[],
-                false,
-                false,
-                support_full_list_ocr_fallback,
-                true,
-            )
+            self.sidecar()
+                .find_supports(None, None, false, support_full_list_ocr_fallback)
         );
         let result = match response.recoverable()? {
             Ok(result) => result,

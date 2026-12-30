@@ -3,40 +3,45 @@
 use super::*;
 
 impl SidecarClient {
-    /// OCR the support-select screen's list region and return rows whose
-    /// servant-name + NP-name fragments fuzzy-match one of ``expected_names`` and
-    /// any of ``expected_np_names`` and sit close enough vertically to be
-    /// part of the same row. ``excluded_names`` identifies sibling servant
-    /// variants that must not win the name match. Defaults (list region,
-    /// thresholds, pair_dy) are owned by the sidecar; this binding stays
-    /// minimal so retuning happens on the Python side. ``match_any_servant``
-    /// returns all anchor-backed rows for CE-only selection.
+    fn find_supports_request(
+        image_path: Option<&Path>,
+        servant: Option<&crate::ServantMetadata>,
+        include_support_details: bool,
+        support_full_list_ocr_fallback: bool,
+    ) -> Result<serde_json::Value, CvError> {
+        let mut options = match servant {
+            Some(meta) => serde_json::json!({
+                "expectedName": meta.name,
+                "expectedNames": meta.names,
+                "excludedNames": meta.excluded_names,
+                "expectedNpNames": meta.np_names,
+                "requireNpMatch": meta.require_np_match,
+                "supportFaces": meta.support_faces,
+            }),
+            None => serde_json::json!({"matchAnyServant": true}),
+        };
+        options["includeSupportDetails"] = include_support_details.into();
+        options["supportFullListOcrFallback"] = support_full_list_ocr_fallback.into();
+        let mut req = request(SidecarCommand::FindSupports, options)?;
+        Self::add_image_path(&mut req, image_path);
+        Ok(req)
+    }
+
+    /// Runner and debug searches use the same localized identity checks.
+    /// Without a servant, return all anchor-backed rows for CE-only selection.
     pub fn find_supports(
         &mut self,
         image_path: Option<&Path>,
-        expected_name: &str,
-        expected_names: &[String],
-        excluded_names: &[String],
-        expected_np_names: &[String],
-        require_np_match: bool,
+        servant: Option<&crate::ServantMetadata>,
         include_support_details: bool,
         support_full_list_ocr_fallback: bool,
-        match_any_servant: bool,
     ) -> Result<FindSupportsResult, CvError> {
-        let mut req = request(
-            SidecarCommand::FindSupports,
-            serde_json::json!({
-                "expectedName": expected_name,
-                "expectedNames": expected_names,
-                "excludedNames": excluded_names,
-                "expectedNpNames": expected_np_names,
-                "requireNpMatch": require_np_match,
-                "includeSupportDetails": include_support_details,
-                "supportFullListOcrFallback": support_full_list_ocr_fallback,
-                "matchAnyServant": match_any_servant,
-            }),
+        let req = Self::find_supports_request(
+            image_path,
+            servant,
+            include_support_details,
+            support_full_list_ocr_fallback,
         )?;
-        Self::add_image_path(&mut req, image_path);
 
         // The worker may be recycled and retried once. Keep this outer timeout
         // longer than both 15-second worker attempts plus startup/cleanup.
@@ -136,5 +141,78 @@ impl SidecarClient {
         )?;
         let response = self.send_recv(&req)?;
         serde_json::from_value(response).map_err(|_| "无法核对助战头像和职阶".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::catalog::{ServantMetadata, SupportFaces, SupportVariant};
+    use serde_json::json;
+
+    #[test]
+    fn find_supports_request_keeps_grouped_paths_and_variant_checks_internal() {
+        let meta = ServantMetadata {
+            id: 394,
+            name: "托勒密".into(),
+            names: vec!["托勒密".into()],
+            excluded_names: vec![],
+            np_names: vec!["王之书库".into()],
+            require_np_match: true,
+            class_name: "archer".into(),
+            support_faces: SupportFaces {
+                expected: vec!["资源/头像/目标.png".into()],
+                excluded: vec!["资源/头像/同名.png".into()],
+                competitor_sizes: vec![1, 0],
+                variant: Some(SupportVariant {
+                    np_names: vec!["王之书库".into()],
+                    excluded_np_names: vec!["月所未知，久远之光".into()],
+                    ..Default::default()
+                }),
+            },
+        };
+        let req = SidecarClient::find_supports_request(
+            Some(Path::new("调试/画面.png")),
+            Some(&meta),
+            true,
+            true,
+        )
+        .unwrap();
+        assert_eq!(req["cmd"], "find_supports");
+        assert_eq!(req["imagePath"], "调试/画面.png");
+        assert_eq!(req["requireNpMatch"], true);
+        assert_eq!(
+            req["supportFaces"],
+            json!({
+                "expected": ["资源/头像/目标.png"],
+                "excluded": ["资源/头像/同名.png"],
+                "competitorSizes": [1, 0],
+                "variant": {
+                    "names": [], "npNames": ["王之书库"],
+                    "excludedNames": [], "excludedNpNames": ["月所未知，久远之光"],
+                },
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(meta).unwrap(),
+            json!({
+                "id": 394, "name": "托勒密", "names": ["托勒密"],
+                "npNames": ["王之书库"], "className": "archer",
+            })
+        );
+    }
+
+    #[test]
+    fn find_supports_request_without_servant_only_requests_anchor_rows() {
+        let req = SidecarClient::find_supports_request(None, None, false, true).unwrap();
+        assert_eq!(
+            req,
+            json!({
+                "cmd": "find_supports",
+                "matchAnyServant": true,
+                "includeSupportDetails": false,
+                "supportFullListOcrFallback": true,
+            })
+        );
     }
 }

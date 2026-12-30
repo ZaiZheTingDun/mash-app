@@ -190,6 +190,22 @@
     ]
   },
   {
+    "id": 166,
+    "variants": [
+      {
+        "ids": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "noblePhantasms": [
+          "C.C.C."
+        ]
+      }
+    ]
+  },
+  {
     "id": 168,
     "variants": [
       {
@@ -198,6 +214,42 @@
         ],
         "noblePhantasms": [
           "Sukhavati Heaven's Hole"
+        ]
+      }
+    ]
+  },
+  {
+    "id": 189,
+    "variants": [
+      {
+        "ids": [
+          1,
+          2,
+          3,
+          4,
+          603130,
+          603140
+        ],
+        "noblePhantasms": [
+          "白鹭城百鬼八天堂大人"
+        ]
+      }
+    ]
+  },
+  {
+    "id": 220,
+    "variants": [
+      {
+        "ids": [
+          1,
+          2,
+          3,
+          4,
+          2300230,
+          2300240
+        ],
+        "noblePhantasms": [
+          "C.C.C."
         ]
       }
     ]
@@ -243,6 +295,22 @@
         ],
         "noblePhantasms": [
           "肉弹啊，明天再开始努力吧"
+        ]
+      }
+    ]
+  },
+  {
+    "id": 262,
+    "variants": [
+      {
+        "ids": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "noblePhantasms": [
+          "白鹭城·千式MILIMILI午夜狂欢！"
         ]
       }
     ]
@@ -399,6 +467,22 @@
         "noblePhantasms": [
           "第七圣典·断罪死",
           "原理血戒·断头台"
+        ]
+      }
+    ]
+  },
+  {
+    "id": 421,
+    "variants": [
+      {
+        "ids": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "noblePhantasms": [
+          "Ｃ.Ｃ.Ｃ."
         ]
       }
     ]

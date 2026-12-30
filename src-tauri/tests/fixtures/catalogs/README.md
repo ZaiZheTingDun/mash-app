@@ -4,11 +4,14 @@ Small, curated samples of the v19 catalog schemas. These are test inputs, not a
 complete resource-pack snapshot. Retain only records and fields exercised by the
 offline Rust tests and Python bond-level OCR tests.
 
-- `servants.json`: 41 servants covering selectable types, NPC exclusion, variant
-  names, JP/CN aliases, overlapping names, OCR screenshot subjects and Chaldea import cases. Trait and
-  other unused data are omitted.
-- `servants_variants*.json`: matching portrait/NP variants. Only Mash's JP skill
-  forms are retained for the static-versus-runtime skill regression.
+- `servants.json`: 47 servants covering selectable types, NPC exclusion, variant
+  names, JP/CN aliases, overlapping names, OCR screenshot subjects and Chaldea
+  import cases. The three Moon Cancer BB entries share a displayed NP name.
+  Both Osakabehime entries have the same name across different classes.
+  Trait and other unused data are omitted.
+- `servants_variants*.json`: matching portrait/NP variants. The TW subset
+  covers support identity checks. Only Mash's JP skill forms are retained
+  for the static-versus-runtime skill regression.
 - `craft_essences.json`: 19 entries covering categories, localization, bond
   ownership, permanent rewards and server-specific event bonuses.
 - `events.json`: schedules for the five events referenced by those entries.

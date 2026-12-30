@@ -319,3 +319,16 @@ fn anchor_at_y(y: f64) -> NormRect {
         h: 0.05,
     }
 }
+
+fn portrait_support_row(y: f64) -> SupportRowMatch {
+    let mut row = support_row(None, vec![], vec![]);
+    row.score_anchor = Some(anchor_at_y(y));
+    row.row_region.y = y + 0.116;
+    row.name_text.clear();
+    row.name_score = 0.0;
+    row.np_text.clear();
+    row.np_matched_name.clear();
+    row.np_score = 0.0;
+    row.np_level = None;
+    row
+}

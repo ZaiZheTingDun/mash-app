@@ -100,6 +100,9 @@ def _support_extract_np_level(fragments: list[dict], row_region: dict, np_text: 
     y1 = float(row_region["y"]) + float(row_region["h"]) + 0.04
     for fragment in fragments:
         region = fragment.get("region") or {}
+        # A following portrait's servant level can overlap this NP vertically.
+        if "x" in region and region["x"] + region.get("w", 0.0) < row_region.get("x", 0.0):
+            continue
         yc = float(region.get("y", 0.0)) + float(region.get("h", 0.0)) / 2.0
         if yc < y0 or yc > y1:
             continue

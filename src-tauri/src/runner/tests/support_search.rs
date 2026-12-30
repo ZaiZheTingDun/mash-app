@@ -123,6 +123,22 @@ fn mixed_page_keeps_grand_candidates_but_rejects_ordinary_and_unconfirmed_candid
 }
 
 #[test]
+fn portrait_match_with_unconfirmed_grand_badge_does_not_hide_the_next_grand_row() {
+    let probe = grand_page_probe(&[0.33, 0.61], &[None, Some(0.96)]);
+    let rows = [portrait_support_row(0.33), portrait_support_row(0.61)];
+    assert_eq!(
+        rows.iter()
+            .position(|row| probe.allows_candidate(true, row)),
+        Some(1)
+    );
+    assert_eq!(
+        rows.iter()
+            .position(|row| probe.allows_candidate(false, row)),
+        Some(0)
+    );
+}
+
+#[test]
 fn name_only_candidates_use_the_matching_row_not_a_nearby_grand_row() {
     let probe = grand_page_probe(&[0.33, 0.61], &[Some(0.96), Some(0.20)]);
     let mut row = support_row(None, vec![], vec![]);

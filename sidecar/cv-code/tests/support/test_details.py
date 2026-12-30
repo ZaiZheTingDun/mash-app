@@ -15,6 +15,38 @@ from ..cv_helpers import _load_cn_support_templates
 from ..paths import CN_TEMPLATES, DATA_DIR, JP_TEMPLATES, SCREENSHOTS, SERVERS, SUPPORT_FIXTURES
 
 
+def test_portrait_only_row_keeps_details_without_borrowing_next_level(cv_session, monkeypatch):
+    _load_cn_support_templates(cv_session)
+    image = cv2.imread(str(SUPPORT_FIXTURES / "cn_skill_levels_6_10_6.png"))
+    costume = str(SUPPORT_FIXTURES / "face_servant_220_2300240.png")
+    image[300:489, 77:313] = cv2.resize(cv2.imread(costume), (236, 236))[:189]
+
+    class Ocr:
+        def text_recognizer(self, _crops):
+            # The next portrait's low servant level can overlap the NP band in Y.
+            labels = ("Lv.100/100", "", "", "Lv.5", "太公望", "打神鞭 等级4")
+            return [(v, .99) for v in labels], None
+
+        def __call__(self, _crop):
+            return [], None
+
+    monkeypatch.setattr(cv_session.ocr_service, "get_ocr", Ocr)
+    result = cv_recognition._find_supports(
+        cv_session.ocr_service, cv_session.store, image, cv_recognition.SUPPORT_LIST_REGION,
+        "BB", ["C.C.C."], .65, .65, .10, include_support_details=True,
+        support_faces={"expected": [costume], "competitorSizes": []},
+    )
+    row, = result["supports"]
+    diag = result["diagnostics"]
+    assert len(diag["confirmButtonAnchors"]) == len(diag["grandIconAnchorScores"]) >= 2
+    assert row["scoreAnchor"]["y"] == diag["confirmButtonAnchors"][0]["y"]
+    assert .35 < row["tap"]["y"] < .49
+    assert row["nameScore"] == row["npScore"] == 0
+    assert row["nameText"] == row["npText"] == ""
+    assert row["npLevel"] is None
+    assert row["skillLevels"] == [6, 10, 6]
+
+
 def test_support_skill_details_from_habetrot_screenshot(cv_session, monkeypatch):
 
     cv_session.ocr_service.set_server("CN")
