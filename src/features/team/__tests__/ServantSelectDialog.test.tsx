@@ -195,6 +195,30 @@ describe("ServantSelectDialog", () => {
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(FIXTURE[1]);
   });
 
+  it.each(["list", "grid"])("keeps the selected shared form without TW labels in %s", async layout => {
+    const user = userEvent.setup();
+    const first = { ...FIXTURE[0], variantKey: "284:1" };
+    const second = { ...first, variantKey: "284:2", name_cn: "第二形态", noblePhantasmName: "第二宝具" };
+    const { onSelect } = setup({
+      servants: [first, second, FIXTURE[1]],
+      disabledIds: [150],
+      search: query => {
+        if (query === "第二宝具") throw new Error("目录暂不可用");
+        return ["284:1", "284:2", "150"];
+      },
+    });
+    if (layout === "grid") {
+      await user.click(screen.getByRole("button", { name: "切换为网格布局" }));
+    }
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "284" } });
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(2));
+    fireEvent.change(input, { target: { value: "第二宝具" } });
+    await screen.findByText(/增强搜索暂不可用/);
+    await user.click(screen.getByRole("option", { name: /第二形态/ }));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(second);
+  });
+
   it("distinguishes no eligible match from a failed search and retries on edit", async () => {
     const user = userEvent.setup();
     const { onSelect } = setup({
@@ -482,6 +506,21 @@ describe("ServantSelectDialog", () => {
     } finally {
       width.mockRestore();
     }
+  });
+
+  it("finds the formal name after enhanced search fails without changing the displayed name", async () => {
+    const user = userEvent.setup();
+    const servant = {
+      ...FIXTURE[0], name_cn: "国服名", name_cn_server: "国服名", searchNames: ["正式中文名"],
+    };
+    const { onSelect } = setup({
+      servants: [servant, FIXTURE[1]],
+      search: () => Promise.reject(new Error("目录暂不可用")),
+    });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "正式中文名" } });
+    await screen.findByText(/增强搜索暂不可用/);
+    await user.click(screen.getByRole("option", { name: /国服名/ }));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(servant);
   });
 
   it("filters and displays by server Chinese name when present", async () => {

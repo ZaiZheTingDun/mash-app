@@ -34,7 +34,17 @@ catalogs/
 
 每个包只需包含本次更新涉及的受管目录。安装位置由「设置 → 存储管理」决定，同一安装的所有账号共用该位置。资源根目录中的 `assets-version.json` 记录最近一次完整安装的版本。
 
-从 v19 起，六份汇总数据统一位于 `catalogs/`：`servants.json`、`servants_variants.json`、`servants_variants_cn.json`、`craft_essences.json`、`events.json` 和 `event_items.json`。App 只读取已安装的汇总数据，不内置旧包兼容副本；文件缺失或无法解析时会报错，需重新下载资源包。安装或更新资源后，后端目录及派生索引缓存自动失效。单个从者、礼装的详细 JSON 仍按需从原目录读取。
+应用从已安装素材的 `catalogs/` 读取摘要。三服共用 `servants.json` 和 `servants_variants.json` 的从者编号、形态顺序与立绘范围。国服和繁体字服分别从 `servants_variants_cn.json`、`servants_variants_tw.json` 读取本服补充。日服界面沿用已有的简体翻译。缺少单条翻译、补充形态或单体详情不会让从者从选择器消失。繁体字服的展示文字依次取繁体、简体、原文。技能仍按本服读取，资料不全时不借用其他服区的技能。
+
+维护素材时沿用现有格式，无需为缺译名的条目复制其他服的详情或生成占位形态。
+
+- `servants.json` 中的 `nameCN`、`nameCNServer` 和 `nameTW` 分别保留正式简体名、国服专用名和繁体名。保留形态别名和宝具原文，缺译名时由应用回退。搜索用的 `searchNames` 由应用生成，素材包无需提供。
+- 分服形态记录按图鉴编号和再临、灵衣 `ids` 对应。共用表没有划分形态时，唯一一条本服记录可为纯编号补充技能和宝具。多条记录无法确定归属时不猜测，也不据此新增形态。
+- 本服 `noblePhantasms` 缺失、为空数组或只有空白文字时，保留共用摘要中匹配同一形态的本服宝具译名。没有独立宝具的形态无需补写其他形态的宝具。
+
+三服共用 `craft_essences.json`、`events.json` 和 `event_items.json`。礼装编号保留地区映射，道具优先使用可用的地区图标，缺失时关联共用图标。活动时间、加成和归属取自当前服区。御主礼装按 `mystic-code.json` 列出，翻译文件补充名称。
+
+必需汇总文件缺失或无法解析时，应用提示重新下载资源包，不从详情目录重建汇总。安装或更新成功后目录和派生索引自动失效，同版本重装也会重新读取，无需重启。
 
 概念礼装以 `ces/{collectionNo}/card_ce.png` 为默认卡面。若同目录有 `card_ce_male.png`，识别时两张图共用同一个礼装 ID。例如 #2401「已成过去的观星之证」的[默认卡面](https://static.atlasacademy.io/JP/EquipFaces/f_93104400.png)和[男性御主卡面](https://static.atlasacademy.io/JP/EquipFaces/f_93104500.png)均放在 `ces/2401/`。旧资源包只有默认图时仍可使用。
 

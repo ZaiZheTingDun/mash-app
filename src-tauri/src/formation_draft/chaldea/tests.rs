@@ -478,3 +478,11 @@ fn both_modes_preserve_card_owners_targets_and_automatic_turns() {
         }
     }
 }
+
+#[test]
+fn tw_import_keeps_atlas_identity_when_the_translation_is_missing() {
+    let (entry, _) = preview_fixture(&sample(), Server::Tw);
+    assert_eq!(entry.project.slots[0].servant_id, Some(2));
+    assert_eq!(entry.project.slots[0].servant_variant_key.as_deref(), Some("2:1"));
+    assert_eq!(entry.project.support_servant_id, Some(2));
+}

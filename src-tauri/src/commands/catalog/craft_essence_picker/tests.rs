@@ -986,7 +986,7 @@ fn write_detail(source: &Source, id: u32, server: Server, detail: serde_json::Va
     let path = dir.join(match server {
         Server::Jp => "craft-essence.json",
         Server::Cn => "craft-essence-cn.json",
-        Server::Tw => panic!("this fixture only writes the shared JP/CN details"),
+        Server::Tw => "craft-essence-tw.json",
     });
     fs::write(&path, detail.to_string()).unwrap();
     path
@@ -1194,4 +1194,38 @@ fn all_servers_can_select_shared_cards_without_inheriting_other_servers_bonuses(
         assert_eq!(picker.recommended_ids.contains(&1), server == Server::Jp);
         assert_eq!(picker.bonus_details.contains_key(&1), server == Server::Jp);
     }
+}
+
+#[test]
+fn tw_item_labels_use_shared_icons_and_regional_ce_paths() {
+    let (_temp, source) = fixture();
+    let dir = source.summaries.as_ref().unwrap();
+    let write = |file: &str, data: serde_json::Value| {
+        fs::write(dir.join(file), data.to_string()).unwrap();
+    };
+    write("event_items.json", json!({"items":[
+        {"name":"原文", "nameCN":"简体", "icon":"icons/items/1.png"},
+        {"name":"原文", "nameTW":"繁體", "icon":"icons/items/1.png"},
+        {"name":"原文", "nameCN":"材料", "nameTW":" ", "icon":"icons/items/3.png", "iconTW":"2.png"}
+    ]}));
+    write("events.json", json!({"events":[{"id":4,"TW":{"startedAt":1,"endedAt":200}}]}));
+    write("craft_essences.json", json!([{
+        "collectionNo":10, "collectionNoTW":20, "rarity":5,
+        "name":"JP", "name_cn":"礼装", "name_tw":" ",
+        "regions":{"TW":{"eventBonuses":[
+            {"eventId":4,"skillId":9,"type":"dropCount","flat":1},
+            {"eventId":4,"skillId":10,"type":"dropCount","flat":2}
+        ]}}
+    }]));
+    write_detail(&source, 20, Server::Tw, json!({"eventBonuses":[
+        {"eventId":4,"skillId":9,"group":{"icon":"/Items/1.png"}},
+        {"eventId":4,"skillId":10,"group":{"icon":"/Items/2.png"}}
+    ]}));
+    let picker = PickerCache::default().index(&source,Server::Tw,100).unwrap()
+        .picker_data(100,false,None);
+    assert_eq!(picker.craft_essences[0].name,"礼装");
+    let icons: Vec<_> = picker.bonus_details[&20].iter()
+        .flat_map(|detail| &detail.icons).map(|icon| icon.name.as_str()).collect();
+    assert!(icons.contains(&"繁體"), "{icons:?}");
+    assert!(icons.contains(&"材料"), "{icons:?}");
 }

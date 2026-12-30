@@ -231,7 +231,7 @@ pub(crate) fn build_team_check_targets(
             slot_index: index as u32,
             kind: TeamCheckKind::Servant,
             expected_name: servant
-                .map(|s| s.name_cn.clone())
+                .map(|s| s.ui_name(server).to_owned())
                 .unwrap_or_else(|| format!("从者 {id}")),
             // Every ascension/costume is valid, regardless of the UI portrait.
             template_paths: servants_root

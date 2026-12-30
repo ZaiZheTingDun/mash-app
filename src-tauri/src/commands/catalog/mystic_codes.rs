@@ -1,7 +1,9 @@
 //! Mystic-code catalog and skill metadata.
 
+use super::data::display_order;
 use super::servants::{string_field, u32_field};
 use crate::commands::runtime::resolve_mystic_code_assets_dir;
+use crate::Server;
 use std::fs;
 use std::path::Path;
 
@@ -100,34 +102,42 @@ fn load_mystic_codes_from_dir(root: &Path, server: crate::Server) -> Vec<MysticC
     ids.into_iter()
         .filter_map(|id| {
             let code_dir = root.join(id.to_string());
-            let detail_name = if server == crate::Server::Tw {
-                "mystic-code-tw.json"
-            } else {
-                "mystic-code.json"
+            let read = |file: &str| {
+                serde_json::from_slice::<serde_json::Value>(&fs::read(code_dir.join(file)).ok()?)
+                    .ok()
             };
-            let primary = serde_json::from_str(&fs::read_to_string(code_dir.join(detail_name)).ok()?).ok()?;
-            let localized = (server != crate::Server::Tw).then(|| fs::read_to_string(code_dir.join("mystic-code-cn.json")))
-                .and_then(Result::ok)
-                .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
-            let name = localized
-                .as_ref()
-                .and_then(|value| string_field(value, &["name"]))
-                .or_else(|| string_field(&primary, &["name"]))
+            let primary = read("mystic-code.json")?;
+            let translations: Vec<_> = display_order(server)
+                .iter()
+                .filter_map(|region| match region {
+                    Server::Tw => read("mystic-code-tw.json"),
+                    Server::Cn => read("mystic-code-cn.json"),
+                    Server::Jp => None,
+                })
+                .filter(|code| u32_field(code, &["id"]).is_none_or(|value| value == id))
+                .collect();
+            let name = translations
+                .iter()
+                .chain([&primary])
+                .find_map(|code| string_field(code, &["name"]))
                 .unwrap_or_else(|| format!("御主礼装 {id}"));
-            let primary_skills = primary.get("skills").and_then(|value| value.as_array())?;
-            let localized_skills = localized
-                .as_ref()
-                .and_then(|value| value.get("skills"))
-                .and_then(|value| value.as_array());
+            let primary_skills = primary.get("skills")?.as_array()?;
             let skills = primary_skills
                 .iter()
                 .enumerate()
                 .filter_map(|(index, skill)| {
                     let slot = index as u32 + 1;
                     let skill_id = u32_field(skill, &["id"])?;
-                    let localized = localized_skills
-                        .and_then(|values| values.get(index))
-                        .and_then(|value| string_field(value, &["name"]))
+                    let localized = translations
+                        .iter()
+                        .find_map(|code| {
+                            let matching = code
+                                .get("skills")?
+                                .as_array()?
+                                .iter()
+                                .find(|other| u32_field(other, &["id"]) == Some(skill_id))?;
+                            string_field(matching, &["name"])
+                        })
                         .or_else(|| string_field(skill, &["name"]))
                         .unwrap_or_else(|| format!("技能 {slot}"));
                     Some(MysticCodeSkillInfo {

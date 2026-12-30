@@ -53,16 +53,7 @@ pub(super) fn build_preview(
                     .or_else(|| items.iter().find(|s| Some(s.id) == id))
             });
             let name = servant
-                .map(|s| match server {
-                    Server::Cn => s
-                        .name_cn_server
-                        .as_deref()
-                        .filter(|name| !name.trim().is_empty())
-                        .unwrap_or(&s.name_cn)
-                        .to_string(),
-                    Server::Jp => s.name_jp.clone(),
-                    Server::Tw => s.name_tw.clone().unwrap_or_default(),
-                })
+                .map(|s| s.display_name(server).to_owned())
                 .unwrap_or_else(|| {
                     id.map(|id| format!("从者 #{id}"))
                         .unwrap_or_else(|| "空槽位".into())

@@ -19,8 +19,9 @@ export function searchPreviewServants(servants: Servant[], query: string) {
   const normalize = (text: string) => text.normalize("NFKC").toLowerCase().replace(/\s/g, "");
   const q = normalize(query);
   return servants.filter(s => String(s.id) === q || [
-    s.name_cn, s.name_cn_server, s.name_jp, s.name_en, s.name_other, s.noblePhantasmName,
-    ...(s.overWriteServantNames ?? []).flatMap(alias => [alias.nameCn, alias.nameJp]),
+    s.name_cn, s.name_cn_server, s.nameTW, s.name_jp, s.name_en, s.name_other, s.noblePhantasmName,
+    ...(s.searchNames ?? []),
+    ...(s.overWriteServantNames ?? []).flatMap(alias => [alias.nameCn, alias.nameJp, alias.nameTw]),
     ...(searchExamples[s.id] ?? []),
   ].some(name => name && normalize(name).includes(q))).map(s => s.variantKey);
 }

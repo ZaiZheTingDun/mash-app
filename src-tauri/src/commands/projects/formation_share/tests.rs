@@ -877,3 +877,24 @@ fn pinned_support_is_absent_from_storage_duplicate_share_and_zip() {
     assert!(pins.get(profile, &reloaded[0].id, Server::Cn).is_none());
     assert!(pins.get(profile, &reloaded[1].id, Server::Cn).is_some());
 }
+
+#[test]
+fn tw_share_keeps_the_untranslated_second_form_and_legacy_id_only_support() {
+    let mut entry = ConfigExportEntry {
+        project: new_project("跨服分享".into(), false, GrandClass::Saber),
+        battle_scenes: vec![],
+        advanced_battle_scenes: vec![],
+    };
+    entry.project.slots[0].servant_id = Some(444);
+    entry.project.slots[0].servant_variant_key = Some("444:2".into());
+    entry.project.support_servant_id = Some(2);
+    entry.project.support_servant_variant_key = None;
+    let project = decode_entry(&code_from_entry(&entry).unwrap()).unwrap().project;
+    let preview = build_preview(&project, "t".into(), "test".into(), Server::Tw);
+    let members = serde_json::to_value(preview.members).unwrap();
+    assert_eq!(members[0]["servantVariantKey"], "444:2");
+    assert_eq!(members[0]["name"], "奥尔加玛丽·阿尼姆斯菲亚");
+    assert_eq!(members[2]["servantId"], 2);
+    assert!(!members[2]["name"].as_str().unwrap().is_empty());
+    assert!(project.support_servant_variant_key.is_none());
+}

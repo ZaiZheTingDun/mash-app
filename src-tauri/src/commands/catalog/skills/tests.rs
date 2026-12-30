@@ -236,6 +236,7 @@ fn variant_skill_ids_uses_last_static_entry_for_each_slot() {
 fn variant_skill_ids_returns_none_for_missing_variant() {
     let variants = HashMap::from([(42, vec![json!({ "skills": {} })])]);
 
+    assert!(variant_skill_form_ids(&variants, 42, "42:1").is_none());
     assert!(variant_skill_ids(&variants, 42, "42:2").is_none());
     assert!(variant_skill_ids(&variants, 7, "7:1").is_none());
 }
@@ -529,4 +530,55 @@ fn translations_cannot_add_or_replace_regional_skill_choices() {
     assert!(!maps.selection_map.contains_key(&11));
     assert_eq!(maps.selection_map[&22].options.len(), 2);
     assert!(!maps.name_map.contains_key(&33));
+}
+
+#[test]
+fn missing_regional_form_does_not_inherit_the_next_forms_skills() {
+    let forms = HashMap::from([(
+        42,
+        vec![serde_json::Value::Null, json!({"skills":{"1":[{"id":91}]}})],
+    )]);
+    assert!(variant_skill_ids(&forms, 42, "42:1").is_none());
+    assert!(variant_skill_form_ids(&forms, 42, "42:1").is_none());
+    assert_eq!(variant_skill_ids(&forms, 42, "42:2").unwrap()[0], Some(91));
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("servant.json"), r#"{"skills":[]}"#).unwrap();
+    assert!(load_skill_maps(dir.path(), Server::Tw).is_none());
+}
+
+#[test]
+fn the_same_form_key_keeps_each_servers_skill_ids_after_reordering() {
+    use super::super::variants::regional_variant;
+    let shared = [json!({"ids":[1]}), json!({"ids":[2,3]})];
+    for skill in [110, 220] {
+        let local = [
+            json!({"ids":[3,2], "skills":{"1":[{"id":skill}]}}),
+            json!({"ids":[1], "skills":{"1":[{"id":99}]}}),
+        ];
+        let rows = (0..shared.len())
+            .map(|index| regional_variant(&shared, index, &local).unwrap().clone())
+            .collect();
+        let forms = HashMap::from([(42, rows)]);
+        assert_eq!(variant_skill_ids(&forms, 42, "42:2").unwrap()[0], Some(skill));
+        assert_eq!(variant_skill_form_ids(&forms, 42, "42:2").unwrap()[0], [skill]);
+    }
+}
+
+#[test]
+fn plain_id_uses_only_an_unambiguous_regional_skill_record() {
+    use super::super::variants::{align_regional_variants, Variants};
+    for shared in [Variants::new(), Variants::from([(42, vec![])])] {
+        let row = json!({"skills":{"1":[{"id":91},{"id":92}]}});
+        let mut single = Variants::from([(42, vec![row.clone()])]);
+        align_regional_variants(&shared, &mut single);
+        assert_eq!(variant_skill_ids(&single, 42, "42").unwrap()[0], Some(92));
+        assert_eq!(
+            variant_skill_form_ids(&single, 42, "42").unwrap()[0],
+            [91, 92]
+        );
+        let mut ambiguous = Variants::from([(42, vec![row, json!({"skills":{"1":[{"id":93}]}})])]);
+        align_regional_variants(&shared, &mut ambiguous);
+        assert!(variant_skill_ids(&ambiguous, 42, "42").is_none());
+        assert!(variant_skill_form_ids(&ambiguous, 42, "42").is_none());
+    }
 }

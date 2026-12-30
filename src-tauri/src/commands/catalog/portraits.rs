@@ -1,6 +1,6 @@
 //! Servant portrait and face asset selection.
 
-use super::servants::{servants_data, ServantInfo};
+use super::servants::{shared_servants, ServantInfo};
 use crate::commands::projects::update_app_ui_settings;
 use crate::commands::runtime::resolve_servant_assets_dir;
 use crate::paths::AppUiSettings;
@@ -154,7 +154,7 @@ pub(crate) fn pick_face_for_ids_with_preferences_in(
 }
 
 fn servant_for_variant(servant_id: u32, variant_key: &str) -> Result<ServantInfo, String> {
-    servants_data()?
+    shared_servants()?
         .iter()
         .find(|servant| servant.id == servant_id && servant.variant_key == variant_key)
         .cloned()
@@ -162,7 +162,7 @@ fn servant_for_variant(servant_id: u32, variant_key: &str) -> Result<ServantInfo
 }
 
 fn servant_by_variant_key(variant_key: &str) -> Result<ServantInfo, String> {
-    servants_data()?
+    shared_servants()?
         .iter()
         .find(|servant| servant.variant_key == variant_key)
         .cloned()
@@ -332,6 +332,48 @@ pub(crate) fn get_servant_face_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profiles_share_the_same_costumes_but_keep_their_own_preferences_and_names() {
+        use super::super::servants::selectable_servants_for_server;
+        use crate::Server;
+
+        let dir = tempfile::tempdir().unwrap();
+        let profile = |id| {
+            fs::write(dir.path().join(format!("narrow_servant_{id}.png")), []).unwrap();
+            let mut settings = AppUiSettings::default();
+            settings
+                .servant_portrait_selections
+                .insert("1:3".into(), id);
+            Mutex::new(settings)
+        };
+        let cn = profile(800190);
+        let tw = profile(800210);
+        let read = |settings, server| {
+            let entries = selectable_servants_for_server(server).unwrap();
+            let form = entries.iter().find(|s| s.variant_key == "1:3").unwrap();
+            let saved = saved_portrait_id(settings, Some(&form.variant_key));
+            let allowed = allowed_portrait_ids(form.id, Some(&form.variant_key)).unwrap();
+            let options = portrait_options_in(dir.path(), saved, form.face_id, &allowed);
+            (form.ui_name(server).to_owned(), options.selected_id)
+        };
+        assert_eq!(
+            read(&tw, Server::Tw),
+            ("瑪修．基利艾拉特".into(), Some(800210))
+        );
+        assert_eq!(
+            read(&cn, Server::Cn),
+            ("玛修·基列莱特".into(), Some(800190))
+        );
+        assert_eq!(
+            read(&cn, Server::Tw),
+            ("瑪修．基利艾拉特".into(), Some(800190))
+        );
+        assert_eq!(
+            read(&tw, Server::Tw),
+            ("瑪修．基利艾拉特".into(), Some(800210))
+        );
+    }
 
     #[test]
     fn collection_defaults_to_first_available_image_and_preserves_saved_choices() {

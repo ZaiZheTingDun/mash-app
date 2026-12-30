@@ -191,11 +191,7 @@ impl McpTools {
                         entry.name_other.as_deref().unwrap_or_default(), entry.variant_key.as_str()
                     ];
                     matches(entry.id, &names).then(|| {
-                        let name = match server {
-                            Server::Jp => &entry.name_jp,
-                            Server::Cn => entry.name_cn_server.as_ref().unwrap_or(&entry.name_cn),
-                            Server::Tw => entry.name_tw.as_ref().unwrap_or(&entry.name_cn),
-                        };
+                        let name = entry.display_name(server);
                         json!({
                             "id": entry.id, "variantKey": entry.variant_key, "name": name,
                             "nameCn": entry.name_cn, "nameJp": entry.name_jp, "nameEn": entry.name_en,
@@ -413,6 +409,19 @@ register_tools! {
 mod tests {
     use super::*;
     use crate::runner::{BattleRunHandle, BattleSource};
+
+    #[test]
+    fn tw_query_resolves_untranslated_forms_without_changing_the_profile() {
+        let query = json!({"kind":"servant","server":"TW","id":444});
+        let result = McpTools::search_catalog_using(
+            serde_json::from_value(query).unwrap(),
+            || Server::Jp,
+            |_| unreachable!(),
+        ).unwrap();
+        assert_eq!(result["server"], "TW");
+        assert_eq!(result["items"][1]["variantKey"], "444:2");
+        assert_eq!(result["items"][1]["name"], "奥尔加玛丽·阿尼姆斯菲亚");
+    }
 
     #[test]
     fn mystic_code_search_uses_the_same_server_for_loading_and_labelling() {

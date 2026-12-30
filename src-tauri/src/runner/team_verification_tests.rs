@@ -717,3 +717,19 @@ fn persistent_mismatch_pauses_after_a_bounded_wait_without_lowering_thresholds()
         TeamArtworkLoadGate::Waiting
     );
 }
+
+#[test]
+fn tw_report_uses_the_picker_name_and_keeps_all_owned_costumes() {
+    let mut project = project();
+    project.slots[0].servant_id = Some(1);
+    project.slots[0].servant_variant_key = Some("1:3".into());
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("1");
+    std::fs::create_dir(&root).unwrap();
+    for stage in [1, 800210] {
+        std::fs::write(root.join(format!("narrow_servant_{stage}.png")), b"portrait").unwrap();
+    }
+    let plan = build_team_check_targets(&project, Some(dir.path()), None, Server::Tw).unwrap();
+    assert_eq!(plan.formation[0].expected_name, "瑪修．基利艾拉特");
+    assert_eq!(plan.formation[0].template_paths.len(), 2);
+}

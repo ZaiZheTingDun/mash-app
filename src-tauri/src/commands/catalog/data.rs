@@ -5,6 +5,22 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+/// UI translations only. Never use these fallbacks for game rules or OCR.
+pub(super) fn display_order(server: Server) -> &'static [Server] {
+    match server {
+        Server::Tw => &[Server::Tw, Server::Cn, Server::Jp],
+        Server::Jp | Server::Cn => &[Server::Cn, Server::Jp],
+    }
+}
+
+pub(super) fn servant_detail_file(server: Server) -> &'static str {
+    match server {
+        Server::Jp => "servant.json",
+        Server::Cn => "servant-cn.json",
+        Server::Tw => "servant-tw.json",
+    }
+}
+
 static APP_DATA_ROOT: OnceLock<PathBuf> = OnceLock::new();
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -47,7 +63,9 @@ impl<T> CatalogCache<T> {
     ) -> Result<Arc<T>, String> {
         let mut cache = self.0.lock().unwrap_or_else(|error| error.into_inner());
         if let Some((cached_generation, data)) = cache.as_ref() {
-            if *cached_generation == generation {
+            // The caller may have read the generation before another window
+            // installed the same pack again and rebuilt this cache.
+            if *cached_generation >= generation {
                 return Ok(Arc::clone(data));
             }
         }
@@ -129,6 +147,7 @@ mod tests {
             "servants.json",
             "servants_variants.json",
             "servants_variants_cn.json",
+            "servants_variants_tw.json",
             "craft_essences.json",
             "events.json",
             "event_items.json",
@@ -177,5 +196,11 @@ mod tests {
         let new = cache.get_at(1, || Ok(vec![20])).unwrap();
         assert_eq!(*old, vec![19]);
         assert_eq!(*new, vec![20]);
+        let delayed = cache.get_at(0, || panic!("stale rebuild")).unwrap();
+        assert!(Arc::ptr_eq(&delayed, &new));
+        assert!(Arc::ptr_eq(
+            &cache.get_at(1, || panic!("cache miss")).unwrap(),
+            &new
+        ));
     }
 }
