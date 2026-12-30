@@ -706,10 +706,10 @@ pub enum LogLevel {
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AutomationEvent {
+pub(crate) struct AutomationEvent {
+    #[serde(flatten)]
+    pub snapshot: BattleSnapshot,
     pub state: String,
-    pub status: &'static str,
-    pub current_screen: String,
     pub message: String,
     pub level: LogLevel,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -834,6 +834,7 @@ pub(crate) struct BattleRunHandle {
     pub(crate) stop_after_current: AtomicBool,
     pub(crate) stop_reason: OnceLock<BattleStopReason>,
     pub(crate) progress: Mutex<BattleRunProgressEvent>,
+    pub(super) publication: Mutex<Option<publication::BattlePublication>>,
 }
 
 impl BattleRunHandle {
@@ -851,6 +852,7 @@ impl BattleRunHandle {
             control,
             stop_after_current: AtomicBool::new(false),
             stop_reason: OnceLock::new(),
+            publication: Mutex::new(None),
             progress: Mutex::new(BattleRunProgressEvent {
                 max_runs,
                 ..Default::default()
@@ -871,12 +873,5 @@ impl RunnerHandle {
             current: None,
             latest_mcp: None,
         }
-    }
-
-    pub(crate) fn replace_current(&mut self, run: Arc<BattleRunHandle>, started_by_mcp: bool) {
-        if started_by_mcp {
-            self.latest_mcp = Some(run.clone());
-        }
-        self.current = Some(run);
     }
 }

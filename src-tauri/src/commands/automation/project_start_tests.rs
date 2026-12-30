@@ -353,3 +353,113 @@ fn pinned_desktop_and_mcp_use_the_launched_project_without_rewriting_combat_memb
         }
     }
 }
+
+#[test]
+fn desktop_and_mcp_share_the_registered_battle_identity_and_effective_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut project = new_project("主队".into(), false, GrandClass::Saber);
+    project.repeat_mode = Some(ProjectRepeatMode::Count);
+    project.repeat_count = Some(3);
+    write_projects_to_path(
+        &dir.path().join("projects.json"),
+        std::slice::from_ref(&project),
+    )
+    .unwrap();
+    let desktop = |workflow| BattleStart::Desktop {
+        project_id: project.id.clone(),
+        overrides: Default::default(),
+        workflow,
+    };
+    let handles = Mutex::new(RunnerHandle::new_idle());
+    let controls = ControlPublisher::default();
+    let devices = DeviceOperationCoordinator::default();
+    let operation = DeviceOperation::Automation(AutomationKind::Battle);
+    let read = || serde_json::to_value(handles.lock().unwrap().battle_status()).unwrap();
+    for (start, source, mode) in [
+        (desktop(DesktopWorkflow::Battle), "battle", None),
+        (
+            desktop(DesktopWorkflow::RankUpQuest(
+                RankUpQuestWorkflowConfig::all(),
+            )),
+            "rankUpQuest",
+            Some("all"),
+        ),
+        (
+            desktop(DesktopWorkflow::Interlude(InterludeWorkflowConfig::Single(
+                screen::InterludeIdentity {
+                    portrait: [1; 4],
+                    title: [2; 4],
+                },
+            ))),
+            "interlude",
+            Some("single"),
+        ),
+        (
+            BattleStart::Mcp {
+                project_id: project.id.clone(),
+            },
+            "mcp",
+            None,
+        ),
+    ] {
+        let origin = start.source();
+        let (config, _) = prepare_battle_start(dir.path(), start, Default::default()).unwrap();
+        let owner = AutomationRun::new(devices.reserve(operation).unwrap());
+        let id = uuid::Uuid::new_v4();
+        let run = Arc::new(BattleRunHandle::new(
+            id,
+            RunnerState::Starting,
+            config.max_mission_runs,
+            owner.control(),
+        ));
+        let (startup, started) =
+            BattleStartup::register(&handles, &controls, origin, run, owner, None);
+        let started = serde_json::to_value(started).unwrap();
+        assert_eq!(started, read());
+        assert_eq!(started["runId"], id.to_string());
+        assert_eq!(started["status"], "starting");
+        assert_eq!(started["source"], source);
+        assert_eq!(started.get("mode"), mode.map(|m| json!(m)).as_ref());
+        assert_eq!(
+            started["maxRuns"],
+            if mode.is_some() {
+                json!(null)
+            } else {
+                json!(3)
+            }
+        );
+        assert_eq!(controls.snapshot().active.unwrap().run_id, id.to_string());
+        assert!(devices.reserve(operation).is_err());
+        assert_eq!(read(), started);
+
+        // A worker can even finish before the command acknowledges the spawn.
+        let response = startup
+            .spawn(
+                |worker| {
+                    assert!(worker.run.worker_started());
+                    worker
+                        .run
+                        .transition_lifecycle(RunnerLifecycleEvent::Finished);
+                    Ok(())
+                },
+                |_| panic!("unexpected failure"),
+            )
+            .unwrap();
+        assert_eq!(response, id.to_string());
+        assert!(devices.is_drained());
+        assert!(controls.snapshot().active.is_none());
+        let finished = read();
+        assert_eq!(finished["runId"], response);
+        assert_eq!(finished["status"], "finished");
+        assert!(finished["endedAtMs"].is_number());
+        assert!(prepare_battle_start(
+            dir.path(),
+            BattleStart::Mcp {
+                project_id: "missing".into()
+            },
+            Default::default()
+        )
+        .is_err());
+        assert_eq!(read(), finished);
+    }
+}

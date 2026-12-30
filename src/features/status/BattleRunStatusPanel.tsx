@@ -8,6 +8,7 @@ import copperFruitImage from "../../../src-tauri/resources/images/item_fruit_bro
 import saintQuartzImage from "../../../src-tauri/resources/images/item_saint_quartz.png";
 import type { BattleApRecoveryItem } from "../../types/project";
 import type { usePinnedSupportPause } from "./usePinnedSupportPause";
+import { usePageTask } from "./useWindowTasks";
 import {
   battleRunAverageMs,
   battleRunRemainingMs,
@@ -69,6 +70,7 @@ export function BattleRunStatusPanel({
   onClose,
   onStop,
 }: BattleRunStatusPanelProps) {
+  const { readError, retry } = usePageTask("battle");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const active = isBattleRunActive(status);
   const report = supportPause?.report;
@@ -141,6 +143,15 @@ export function BattleRunStatusPanel({
         </Flex>
       </Flex>
       <Box className="operation-log-list">
+        {readError && (
+          <Flex gap="2" align="center">
+            <Text size="2" color="red" role="alert">{readError}</Text>
+            <Button size="1" variant="soft" onClick={retry}>重新读取</Button>
+          </Flex>
+        )}
+        {status?.errorMessage && (
+          <Text size="2" color="red" role="alert">{status.errorMessage}</Text>
+        )}
         {supportPause?.error && (
           <Flex gap="2" align="center">
             <Text size="2" color="red">{supportPause.error}</Text>
@@ -161,7 +172,7 @@ export function BattleRunStatusPanel({
             </div>
           </>
         )}
-        {status == null && !hasDailyRecord && !report && !supportPause?.error ? (
+        {status == null && !hasDailyRecord && !report && !supportPause?.error && !readError ? (
           <Text size="2" className="operation-log-placeholder">尚无运行记录</Text>
         ) : (
           <>

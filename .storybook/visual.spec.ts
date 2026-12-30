@@ -596,6 +596,22 @@ for (const [id, snapshot] of Object.entries(snapshots)) {
   }
 }
 
+for (const [id, text] of [
+  ["status-bar--default", "尚无运行记录"],
+  ["status-bar--failed", "连接设备失败"],
+  ["status-bar--stopped", "2 次 / 5 次"],
+]) {
+  test(`${id} dark and enlarged`, async ({ page }) => {
+    await renderStory(page, id, narrow);
+    if (id === "status-bar--default") await page.getByRole("button", { name: "运行状态" }).click();
+    const panel = page.locator(".battle-run-status-panel");
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("button", { name: "停止战斗" })).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "关闭运行状态" })).toBeInViewport({ ratio: 1 });
+    await expect(panel.getByText(text)).toBeInViewport();
+  });
+}
+
 // Exercise play checks for the rest of the catalog without storing a PNG for every variant.
 const index: { entries: Record<string, { id: string; type: string }> } =
   JSON.parse(readFileSync("storybook-static/index.json", "utf8"));
@@ -768,6 +784,8 @@ for (const view of [desktop, narrow]) {
     await page.keyboard.press("Enter");
     await expect(retry).toBeHidden();
     await expect(panel).toBeVisible();
+    await expect(panel.getByText("运行状态 · 已暂停")).toHaveCount(0);
+    await expect(stop).toHaveCount(view === desktop ? 1 : 0);
   });
 }
 

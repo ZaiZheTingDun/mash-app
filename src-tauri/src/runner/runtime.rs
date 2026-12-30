@@ -104,6 +104,7 @@ impl BattleRunHandle {
                     let _ = self.control.clear_pending_pause();
                 }
                 *state = transition.next.clone();
+                self.state_changed(&state);
                 self.control.notify_change();
             } else {
                 transition.next = state.clone();
@@ -244,7 +245,7 @@ impl Runner {
         );
     }
 
-    fn emit_status(
+    pub(crate) fn emit_status(
         run: &BattleRunHandle,
         app: &crate::ProfileApp,
         screen: &str,
@@ -253,33 +254,22 @@ impl Runner {
         attack: Option<AttackLogMeta>,
         action: Option<ActionLogMeta>,
     ) {
-        let (state_str, status) = {
-            let s = run.state.lock().unwrap();
-            (s.event_state(), s.status())
-        };
-        crate::recognition_diagnostics::logs::record(app, screen, message);
-        let _ = app.emit(
-            "automation-status",
-            AutomationEvent {
-                state: state_str,
-                status,
-                current_screen: screen.into(),
-                message: message.into(),
-                level,
-                attack,
-                action,
-            },
-        );
+        if let Some(event) = run.status_event(screen, message, level, attack, action) {
+            crate::recognition_diagnostics::logs::record(app, screen, message);
+            let _ = app.emit("automation-status", event);
+        }
     }
 
     pub(crate) fn emit_run_progress(&self) {
-        self.statistics.publish_progress(&self.run, |progress| {
-            Self::emit_progress_event(&self.app_handle, progress)
+        self.statistics.publish_progress(&self.run, |_| {
+            Self::emit_progress_event(&self.app_handle, &self.run)
         });
     }
 
-    pub(super) fn emit_progress_event(app: &crate::ProfileApp, progress: BattleRunProgressEvent) {
-        let _ = app.emit("battle-run-progress", progress);
+    pub(super) fn emit_progress_event(app: &crate::ProfileApp, run: &BattleRunHandle) {
+        if let Some(snapshot) = run.progress_event() {
+            let _ = app.emit("battle-run-progress", snapshot);
+        }
     }
 
     pub(crate) fn record_ap_recovery_usage(&mut self, item: ApRecoveryItem) {

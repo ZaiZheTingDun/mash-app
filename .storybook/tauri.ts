@@ -1,4 +1,6 @@
 import { createPinPreview } from "../src/pinnedSupportDevMock";
+import { createBattleRunPreview, type BattlePreviewArgs } from "../src/battleRunDevMock";
+import type { BattleRunSnapshot } from "../src/types/battleRunStatus";
 import type { PinnedSupportPause } from "../src/types/pinnedSupport";
 import mashPortrait from "../sidecar/cv-code/tests/test_data/templates/team-confirm/narrow_servant_1_800190.png";
 import { generalConnection, nativeConnection } from "../src/test/deviceConnection";
@@ -64,9 +66,11 @@ const bonuses = new Map([
   [1410, "牵绊 +5%"],
 ]);
 
-// Simulate the account window receiving a new pause report or its dismissal.
+// Simulate the account window receiving a battle update or pause report.
 export async function listen(name: string, handler: (event: {payload: unknown}) => void) {
-  if (name !== "pinned-support-pause-updated") return () => {};
+  if (!["pinned-support-pause-updated", "battle-run-started", "battle-run-progress", "automation-status"].includes(name)) {
+    return () => {};
+  }
   const receive = (event: Event) => handler({ payload: (event as CustomEvent).detail });
   window.addEventListener(name, receive);
   return () => window.removeEventListener(name, receive);
@@ -88,6 +92,10 @@ export function previewServantCatalog(servants: Servant[]) {
 let pinPreview = createPinPreview();
 let pinReadState: "loading" | "failed" | undefined;
 let pause: PinnedSupportPause | null = null;
+let battle = createBattleRunPreview();
+export function previewBattleRun(snapshot: BattleRunSnapshot) {
+  battle = createBattleRunPreview(snapshot);
+}
 export function previewPinRead(state: "loading" | "failed") {
   pinReadState = state;
 }
@@ -138,11 +146,14 @@ export function resetPreviewSettings() {
   pinPreview = createPinPreview();
   pinReadState = undefined;
   pause = null;
+  battle = createBattleRunPreview();
   autofill = createAutofillMock();
 }
 
-interface PreviewArgs extends AutofillArgs {
+interface PreviewArgs extends AutofillArgs, BattlePreviewArgs {
   query?: string;
+  paused?: boolean;
+  decision?: "retry" | "stop";
   backend?: string;
   value?: unknown;
   action?: unknown;
@@ -206,6 +217,8 @@ export async function invoke(command: string, args?: PreviewArgs) {
     case "resolve_pinned_support_pause":
       pause = null;
       window.dispatchEvent(new CustomEvent("pinned-support-pause-updated", { detail: null }));
+      if (args?.decision === "stop") battle.stop();
+      else battle.pause(false);
       return;
     case "get_servant_portrait_path":
       return args?.servantId === 1 && pinPreview.saved.size > 0 ? mashPortrait : null;
@@ -261,7 +274,16 @@ export async function invoke(command: string, args?: PreviewArgs) {
       return pause ? "CN" : profile.server;
     case "set_server":
       return null;
+    case "start_automation":
+    case "start_rank_up_quest_automation":
+    case "start_interlude_automation":
+      return battle.start(command, args ?? {});
     case "get_automation_status":
+      return battle.read();
+    case "set_automation_paused":
+      return battle.pause(Boolean(args?.paused));
+    case "stop_automation":
+      return battle.stop();
     case "get_enhancement_automation_status":
     case "get_friend_point_summon_automation_status":
     case "get_lottery_draw_status":

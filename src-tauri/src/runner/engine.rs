@@ -193,7 +193,7 @@ impl Runner {
                 self.battle.flow,
                 &mut self.settlement,
                 &mut self.statistics,
-                |progress| Self::emit_progress_event(&self.app_handle, progress),
+                |_| Self::emit_progress_event(&self.app_handle, &self.run),
             )?;
             #[cfg(dev)]
             self.battle_trace.observe_exit(screen, self.is_cancelled());

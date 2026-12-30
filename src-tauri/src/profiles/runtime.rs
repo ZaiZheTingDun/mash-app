@@ -320,17 +320,21 @@ impl<'de, T: ProfileValue> CommandArg<'de, Wry> for ProfileState<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runner::BattleSource;
 
     #[test]
     fn initial_battle_commands_have_no_active_run_or_pending_decisions() {
         use crate::commands::automation::*;
-        use crate::runner::{PinnedSupportDecision, RunnerState, TeamVerificationDecision};
+        use crate::runner::{PinnedSupportDecision, TeamVerificationDecision};
 
         let battle = Arc::new(Mutex::new(RunnerHandle::new_idle()));
         let state = || ProfileState {
             value: battle.clone(),
         };
-        assert_eq!(get_automation_status(state()), RunnerState::Idle);
+        assert_eq!(
+            serde_json::to_value(get_automation_status(state())).unwrap(),
+            serde_json::json!({"status":"idle","battleRevision":0,"runId":null})
+        );
         assert!(get_team_verification(state()).unwrap().is_none());
         assert!(get_pinned_support_pause(state()).is_none());
         assert!(resolve_team_verification(
@@ -354,7 +358,55 @@ mod tests {
         set_automation_paused(false, state()).unwrap();
         stop_automation_after_current(state()).unwrap();
         stop_automation(state()).unwrap();
-        assert_eq!(get_automation_status(state()), RunnerState::Idle);
+        assert_eq!(
+            serde_json::to_value(get_automation_status(state())).unwrap(),
+            serde_json::json!({"status":"idle","battleRevision":0,"runId":null})
+        );
+    }
+
+    #[test]
+    fn battle_queries_and_revisions_are_local_to_each_profile_runtime() {
+        use crate::commands::automation::get_automation_status;
+        use crate::runner::{BattleRunHandle, RunnerState};
+        let profile = || ProfileState {
+            value: Arc::new(Mutex::new(RunnerHandle::new_idle())),
+        };
+        let read = |profile: &ProfileState<Mutex<RunnerHandle>>| {
+            serde_json::to_value(get_automation_status(ProfileState {
+                value: profile.value.clone(),
+            }))
+            .unwrap()
+        };
+        let first = profile();
+        let other = profile();
+        let register = |profile: &ProfileState<Mutex<RunnerHandle>>| {
+            let run = Arc::new(BattleRunHandle::for_test(
+                Uuid::new_v4(),
+                RunnerState::Starting,
+                None,
+            ));
+            profile
+                .lock()
+                .unwrap()
+                .replace_current(run.clone(), BattleSource::Battle);
+            run
+        };
+        let a = register(&first);
+        let b = register(&other);
+        assert_eq!(
+            read(&first)["battleRevision"],
+            read(&other)["battleRevision"]
+        );
+        assert_eq!(read(&other)["runId"], b.run_id.to_string());
+        let original = read(&other);
+        assert!(a.worker_started());
+        assert_eq!(read(&first)["status"], "running");
+        assert_eq!(read(&other), original);
+        drop(first);
+        assert_eq!(
+            read(&profile()),
+            serde_json::json!({"status":"idle","battleRevision":0,"runId":null})
+        );
     }
 
     #[test]
@@ -370,7 +422,7 @@ mod tests {
                 RunnerState::Finished,
                 None,
             )),
-            false,
+            BattleSource::Battle,
         );
         let state = || ProfileState {
             value: battle.clone(),
@@ -401,7 +453,10 @@ mod tests {
         };
         let id = Uuid::new_v4();
         let run = Arc::new(BattleRunHandle::for_test(id, RunnerState::Running, None));
-        battle.lock().unwrap().replace_current(run.clone(), false);
+        battle
+            .lock()
+            .unwrap()
+            .replace_current(run.clone(), BattleSource::Battle);
         set_automation_paused(true, state()).unwrap();
         assert!(
             run.transition_lifecycle(RunnerLifecycleEvent::VerificationBlocked)
@@ -414,7 +469,11 @@ mod tests {
         });
         assert!(!run.control.snapshot().manual_pause);
         assert!(set_automation_paused(false, state()).is_err());
-        assert!(get_automation_status(state()).awaiting_decision());
+        assert_eq!(
+            serde_json::to_value(get_automation_status(state())).unwrap()["status"],
+            "paused"
+        );
+        assert!(run.state.lock().unwrap().awaiting_decision());
         let retry = |check_id| {
             resolve_team_verification(
                 id.to_string(),

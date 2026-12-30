@@ -1,3 +1,4 @@
+import { battleSnapshot } from "../../../test/battleRun";
 import { generalConnection, nativeConnection } from "../../../test/deviceConnection";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Theme } from "@radix-ui/themes";
@@ -58,6 +59,7 @@ const LOG_SERVANTS: Servant[] = [
 function captureAutomationListener(
   targetEvent = "automation-status"
 ): { trigger: (status: AutomationStatus) => void } {
+  let revision = 0;
   const ref: { current: AutomationListener | null } = { current: null };
   vi.mocked(listen).mockImplementation(async (event, cb) => {
     if (event === targetEvent) {
@@ -75,7 +77,7 @@ function captureAutomationListener(
         ref.current?.({
           event: targetEvent,
           id: 0,
-          payload: { status },
+          payload: targetEvent === "automation-status" ? battleSnapshot({ status, battleRevision: ++revision }) : { status },
         } as Event<AutomationPayload>);
       });
     },

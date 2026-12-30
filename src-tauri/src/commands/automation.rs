@@ -4,10 +4,10 @@
 //! start or reuse the CV sidecar, validate stream resolution, normalize touch
 //! coordinates, and then hand control to the appropriate runner. This module
 //! keeps that orchestration out of the Tauri builder module while preserving the
-//! existing command names and event payloads.
+//! existing command names.
 
 use crate::automation_control::run::AutomationRun;
-use crate::automation_protocol::Registration;
+use crate::automation_protocol::{ControlPublisher, Registration};
 use crate::battle_statistics::BattleRunRecorder;
 use crate::commands::catalog::load_enhancement_target;
 use crate::commands::debug;
@@ -29,10 +29,11 @@ use crate::enhancement_runner::{
 use crate::models::ProjectRecognitionSettings;
 
 use crate::runner::{
-    build_team_check_targets, grand_strategy, AutomationEvent, BattlePlan, BattleResources,
-    BattleRunHandle, InterludeWorkflowConfig, LogLevel, PinnedSupportDecision, PinnedSupportPause,
-    RankUpQuestStartRequest, RankUpQuestWorkflowConfig, RunConfig, Runner, RunnerHandle,
-    RunnerLifecycleEvent, RunnerState, TeamVerificationDecision, TeamVerificationReport,
+    build_team_check_targets, grand_strategy, BattlePlan, BattleResources, BattleRunHandle,
+    BattleSnapshot, BattleSource, BattleStatus, InterludeWorkflowConfig, LogLevel,
+    PinnedSupportDecision, PinnedSupportPause, RankUpQuestMode, RankUpQuestStartRequest,
+    RankUpQuestWorkflowConfig, RunConfig, Runner, RunnerHandle, RunnerLifecycleEvent, RunnerState,
+    TeamVerificationDecision, TeamVerificationReport,
 };
 use crate::screen;
 use crate::server::Server;
@@ -74,41 +75,6 @@ fn mystic_code_item_templates(assets_dir: &Path, id: u32) -> Vec<PathBuf> {
         .collect()
 }
 
-fn emit_automation_status(
-    app: &crate::ProfileApp,
-    state: &Mutex<RunnerState>,
-    screen: &str,
-    message: &str,
-) {
-    emit_automation_status_with_level(app, state, screen, message, LogLevel::Info);
-}
-
-fn emit_automation_status_with_level(
-    app: &crate::ProfileApp,
-    state: &Mutex<RunnerState>,
-    screen: &str,
-    message: &str,
-    level: LogLevel,
-) {
-    let (state_str, status) = {
-        let s = state.lock().unwrap();
-        (s.event_state(), s.status())
-    };
-    crate::recognition_diagnostics::logs::record(app, screen, message);
-    let _ = app.emit(
-        "automation-status",
-        AutomationEvent {
-            state: state_str,
-            status,
-            current_screen: screen.into(),
-            message: message.into(),
-            level,
-            attack: None,
-            action: None,
-        },
-    );
-}
-
 fn fail_automation_start(run: &BattleRunHandle, message: String, emit: impl FnOnce(&str)) {
     run.transition_lifecycle(RunnerLifecycleEvent::Failed {
         message: message.clone(),
@@ -125,11 +91,33 @@ struct BattleStartup {
 }
 
 impl BattleStartup {
+    fn register(
+        handles: &Mutex<RunnerHandle>,
+        controls: &ControlPublisher,
+        source: BattleSource,
+        run: Arc<BattleRunHandle>,
+        automation: AutomationRun,
+        recorder: Option<BattleRunRecorder>,
+    ) -> (Self, BattleSnapshot) {
+        let mut handle = handles.lock().unwrap();
+        let started = handle.replace_current(run.clone(), source);
+        let registration = controls.register(AutomationKind::Battle, run.run_id, &run.control);
+        (
+            Self {
+                run,
+                recorder,
+                automation,
+                _registration: registration,
+            },
+            started,
+        )
+    }
+
     fn spawn(
         self,
         spawn: impl FnOnce(Arc<Self>) -> std::io::Result<()>,
         emit_failure: impl FnOnce(&str),
-    ) -> Result<(), String> {
+    ) -> Result<String, String> {
         // A rejected spawn drops its closure before returning Err. Keep the
         // same execution alive here until we finish in place of BattleFinish.
         let startup = Arc::new(self);
@@ -141,7 +129,8 @@ impl BattleStartup {
                 recorder.finish(&state);
             }
             message
-        })
+        })?;
+        Ok(startup.run.run_id.to_string())
     }
 }
 
@@ -187,7 +176,7 @@ pub(crate) fn start_automation(
     app: crate::ProfileApp,
     project_id: String,
     overrides: RunSettingsPatch,
-) -> Result<(), String> {
+) -> Result<String, String> {
     start_desktop_battle(&app, project_id, overrides, DesktopWorkflow::Battle)
 }
 
@@ -198,7 +187,7 @@ pub(crate) fn start_rank_up_quest_automation(
     overrides: RunSettingsPatch,
     workflow: RankUpQuestStartRequest,
     capture_state: crate::ProfileState<RankUpQuestCaptureState>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let server = *app.state::<Mutex<Server>>().lock().unwrap();
     let workflow = resolve_rank_up_quest_workflow(workflow, &capture_state, server)?;
     start_desktop_battle(
@@ -216,7 +205,7 @@ pub(crate) fn start_interlude_automation(
     overrides: RunSettingsPatch,
     workflow: RankUpQuestStartRequest,
     capture_state: crate::ProfileState<super::interlude::InterludeCaptureState>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let server = *app.state::<Mutex<Server>>().lock().unwrap();
     let workflow = super::interlude::resolve_interlude_workflow(workflow, &capture_state, server)?;
     start_desktop_battle(
@@ -244,12 +233,30 @@ pub(crate) enum BattleStart {
     },
 }
 
+impl BattleStart {
+    fn source(&self) -> BattleSource {
+        let Self::Desktop { workflow, .. } = self else {
+            return BattleSource::Mcp;
+        };
+        match workflow {
+            DesktopWorkflow::Battle => BattleSource::Battle,
+            DesktopWorkflow::RankUpQuest(config) => BattleSource::RankUpQuest { mode: config.mode },
+            DesktopWorkflow::Interlude(config) => BattleSource::Interlude {
+                mode: match config {
+                    InterludeWorkflowConfig::All => RankUpQuestMode::All,
+                    InterludeWorkflowConfig::Single(_) => RankUpQuestMode::Single,
+                },
+            },
+        }
+    }
+}
+
 fn start_desktop_battle(
     app: &crate::ProfileApp,
     project_id: String,
     overrides: RunSettingsPatch,
     workflow: DesktopWorkflow,
-) -> Result<(), String> {
+) -> Result<String, String> {
     start_battle(
         app,
         BattleStart::Desktop {
@@ -258,7 +265,6 @@ fn start_desktop_battle(
             workflow,
         },
     )
-    .map(|_| ())
 }
 
 fn validate_grand_lineup(config: &mut RunConfig) -> Result<(), String> {
@@ -357,7 +363,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     );
 
     let asset_reader = crate::storage_management::retain_assets_for_battle(app)?;
-    let started_by_mcp = matches!(start, BattleStart::Mcp { .. });
+    let source = start.source();
     let account_settings = *app.state::<Mutex<RecognitionSettings>>().lock().unwrap();
     let (mut config, snapshot) = {
         let store = app.state::<ProjectStoreLock>();
@@ -427,24 +433,16 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         run_id,
         |id, server| crate::pinned_support::for_battle(&app, id, server),
     );
-    let registration = {
-        let handles = app.state::<Mutex<RunnerHandle>>();
-        let mut handle = handles.lock().unwrap();
-        handle.replace_current(run.clone(), started_by_mcp);
-        app.automation_controls()
-            .register(AutomationKind::Battle, run_id, &run.control)
-    };
-
-    if started_by_mcp {
-        let _ = app.emit("mcp-battle-started", plan.config.max_mission_runs);
-    }
-    let debug_sidecar = app.state::<debug::DebugSidecar>().0.clone();
-    let startup = BattleStartup {
-        run: run.clone(),
-        recorder: run_recorder,
+    let (startup, started) = BattleStartup::register(
+        &app.state::<Mutex<RunnerHandle>>(),
+        app.automation_controls(),
+        source,
+        run.clone(),
         automation,
-        _registration: registration,
-    };
+        run_recorder,
+    );
+    let _ = app.emit("battle-run-started", started);
+    let debug_sidecar = app.state::<debug::DebugSidecar>().0.clone();
     let startup_app = app.clone();
     let worker = move |startup: Arc<BattleStartup>| {
         let _asset_reader = asset_reader;
@@ -455,7 +453,9 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             recorder: startup.recorder.clone(),
             notify: move |body| battle_notification::show(&notification_app, &task_name, body),
         };
-        let emit = |message: &str| emit_automation_status(&app, &run.state, "", message);
+        let emit = |message: &str| {
+            Runner::emit_status(&run, &app, "", message, LogLevel::Info, None, None)
+        };
         let Some(session) = prepare_automation_session(
             &app,
             server,
@@ -515,10 +515,8 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
                 .spawn(move || worker(startup))
                 .map(drop)
         },
-        |text| emit_automation_status(&startup_app, &run.state, "", text),
-    )?;
-
-    Ok(run_id.to_string())
+        |text| Runner::emit_status(&run, &startup_app, "", text, LogLevel::Info, None, None),
+    )
 }
 
 #[tauri::command]
@@ -627,12 +625,8 @@ pub(crate) fn stop_automation_after_current(
 #[tauri::command]
 pub(crate) fn get_automation_status(
     handle_state: crate::ProfileState<Mutex<RunnerHandle>>,
-) -> RunnerState {
-    let handle = handle_state.lock().unwrap();
-    handle
-        .current
-        .as_ref()
-        .map_or(RunnerState::Idle, |run| run.state.lock().unwrap().clone())
+) -> BattleStatus {
+    handle_state.lock().unwrap().battle_status()
 }
 
 mod battle_notification;
