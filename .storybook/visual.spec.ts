@@ -642,8 +642,12 @@ for (const view of [desktop, narrow]) {
     const popup = page.locator(".task-actions-popup");
     await expect(popup).toHaveCSS("opacity", "0");
     const initial = (await stop.boundingBox())!;
+    const footer = page.locator(".battle-footer");
+    const beforeHover = await footer.boundingBox();
     await stop.hover();
     await expect(popup).toHaveCSS("opacity", "1");
+    expect(await footer.boundingBox()).toEqual(beforeHover);
+    expect(await stop.boundingBox()).toEqual(initial);
     await expectTextFits(popup.locator("strong"));
     const upper = (await pause.boundingBox())!;
     expect(upper.y + upper.height).toBeLessThan(initial.y);
@@ -693,6 +697,10 @@ for (const view of [desktop, narrow]) {
       for (const width of [599, 601, 849, 851]) {
         await page.setViewportSize({ width, height: view.height });
         await expect(control).toBeFocused();
+        const popup = actions.locator(".task-actions-popup");
+        if (await popup.count()) {
+          expect((await popup.boundingBox())!.y).toBeGreaterThanOrEqual((await actions.boundingBox())!.y);
+        }
         const info = actions.locator(".task-control-info");
         if (id.startsWith("status-bar--")) await expect(info).toBeInViewport({ ratio: 1 });
         else await expect(info).toHaveCount(0);

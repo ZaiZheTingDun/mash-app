@@ -105,7 +105,9 @@ export const Paused: Story = {
     const canvas = within(canvasElement);
     await userEvent.hover(await canvas.findByRole("button", { name: "停止任务" }));
     await userEvent.click(await canvas.findByRole("button", { name: "暂停任务" }));
-    await expect(await canvas.findByRole("button", { name: "继续任务" })).toBeEnabled();
+    const resume = await canvas.findByRole("button", { name: "继续任务" });
+    await expect(resume).toBeEnabled();
+    await userEvent.hover(resume);
     await expect(canvas.queryByText(/已暂停/)).toBeNull();
     await expect(canvas.getByRole("button", { name: "停止任务" })).toBeEnabled();
   },

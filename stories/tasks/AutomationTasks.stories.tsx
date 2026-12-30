@@ -73,11 +73,17 @@ export const ServantRunning: Story = {
     const canvas = within(canvasElement);
     await canvas.findByRole("button", { name: "暂停任务" });
     const stop = canvas.getByRole("button", { name: "停止" });
+    await canvasElement.ownerDocument.fonts.ready;
     const initial = stop.getBoundingClientRect();
     await userEvent.hover(stop);
-    await userEvent.click(canvas.getByRole("button", { name: "暂停任务" }));
+    const pause = canvas.getByRole("button", { name: "暂停任务" });
+    await expect(pause.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      canvasElement.querySelector(".enhancement-summary")!.getBoundingClientRect().bottom,
+    );
+    await userEvent.click(pause);
     const resume = await canvas.findByRole("button", { name: "继续任务" });
     await expect(resume.getBoundingClientRect().x).toEqual(initial.x);
+    await expect(resume.getBoundingClientRect().y).toEqual(initial.y);
     await userEvent.hover(resume);
     await userEvent.click(canvas.getByRole("button", { name: "停止" }));
     await expect(canvas.getByRole("button", { name: "开始" })).toBeEnabled();

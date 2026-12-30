@@ -113,17 +113,22 @@
   color: var(--gray-10);
 }
 
-/* Only the lower action takes up space. The padding bridges the hover gap. */
+/* Reserve the upper row even while hidden or waiting for the next action. */
 .task-actions {
-  position: relative;
+  display: grid;
+  grid-template-rows: minmax(54px, auto) auto;
   flex: none;
 }
 
+.task-actions-main {
+  display: flex;
+  grid-row: 2;
+}
+
 .task-actions-popup {
-  position: absolute;
-  z-index: 5;
-  inset-inline: 0;
-  bottom: 100%;
+  display: flex;
+  align-items: flex-end;
+  grid-row: 1;
   padding-bottom: var(--mash-space-6);
   opacity: 0;
   pointer-events: none;
@@ -183,6 +188,11 @@
 
 .battle-controls .task-actions {
   min-width: calc(4 * var(--mash-text-body-size) + var(--mash-space-32));
+}
+
+.battle-controls:has(.task-actions),
+.battle-task-actions:has(.task-actions) {
+  align-items: flex-end;
 }
 
 .battle-controls .task-actions .rt-Button {
