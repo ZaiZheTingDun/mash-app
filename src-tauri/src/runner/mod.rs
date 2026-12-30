@@ -118,10 +118,10 @@ const ORDER_CHANGE_SELECTION_TIMEOUT: Duration = Duration::from_secs(3);
 /// Maximum time to suppress duplicate Battle-screen attack taps after tapping
 /// Attack and before the Attack screen classifier catches up.
 const ATTACK_SCREEN_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
-/// If the Attack screen is still visible this long after the runner issued
-/// three card taps, the game did not accept the complete chain. Return to
-/// Battle and retry the cached picks without repeating card recognition.
+/// Require an uninterrupted run of Attack observations after submission.
 const ATTACK_SUBMISSION_STUCK_TIMEOUT: Duration = Duration::from_secs(5);
+/// Limit the inline exit check before returning to the main battle loop.
+const ATTACK_RETRY_CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(5);
 /// The retried Attack screen must be observed repeatedly before cached taps
 /// are replayed. This avoids tapping through the card entrance animation on
 /// a device that just demonstrated a lag spike.

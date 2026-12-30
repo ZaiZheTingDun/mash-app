@@ -40,7 +40,23 @@ fn runtime_resolution_commits_the_support_retreat_once_after_hud_returns() {
     party.submit_attack([2].into_iter());
     assert_eq!(party.members, before);
     let mut battle = submitted_battle(party);
-    battle.transition(BattleFlowEvent::PostAttackHudWaitStarted { at: Instant::now() });
+    let at = Instant::now();
+    for (i, screen) in [
+        Screen::Attack,
+        Screen::Unknown,
+        Screen::Attack,
+        Screen::Battle,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let now = at + Duration::from_secs(i as u64 * 3);
+        battle.observe_attack_submission(Some(screen), now);
+        assert!(!battle.take_stuck_attack(now));
+    }
+    battle.transition(BattleFlowEvent::PostAttackHudWaitStarted {
+        at: at + Duration::from_secs(9),
+    });
     assert_eq!(battle.observed_party.as_ref().unwrap().members, before);
     assert!(
         battle

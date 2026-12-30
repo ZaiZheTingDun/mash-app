@@ -151,6 +151,8 @@ mod tests {
                     AttackDecision::resolve(&config, battle, &scenes, None).requires_np()
                 })
             };
+            battle.observe_attack_submission(Some(Screen::Attack), at);
+            assert!(!battle.take_stuck_attack(at));
             assert_eq!(route(&battle, Screen::Attack), Some(ReturnToBattle));
             assert!(
                 battle
@@ -250,6 +252,26 @@ mod tests {
     }
 
     #[test]
+    fn failed_return_recheck_needs_a_new_streak_before_another_recovery() {
+        let mut battle = BattleState::new();
+        let mut at = Instant::now();
+        battle.transition(BattleFlowEvent::AttackScreenDetected);
+        battle.transition(BattleFlowEvent::AttackCardsSubmitted { at });
+        battle.observe_attack_submission(Some(Screen::Attack), at);
+        at += ATTACK_SUBMISSION_STUCK_TIMEOUT;
+        battle.observe_attack_submission(Some(Screen::Attack), at);
+        assert!(battle.take_stuck_attack(at));
+
+        // The pre-tap recheck did not confirm Attack, so no return was sent.
+        at += Duration::from_secs(1);
+        battle.observe_attack_submission(Some(Screen::Attack), at);
+        assert!(!battle.take_stuck_attack(at));
+        at += ATTACK_SUBMISSION_STUCK_TIMEOUT;
+        battle.observe_attack_submission(Some(Screen::Attack), at);
+        assert!(battle.take_stuck_attack(at));
+    }
+
+    #[test]
     fn slow_retry_preserves_command_only_picks_after_the_stability_timeout() {
         let mut battle = BattleState::new();
         let mode = NoblePhantasmDetectionMode::GaugeBeforeAttack;
@@ -269,15 +291,28 @@ mod tests {
             cards,
             party_ids: [Some(42), None, None],
         };
+        battle.transition(BattleFlowEvent::BattleActionable);
+        battle.executed_turn_key = Some((0, 0));
         for event in [
-            BattleFlowEvent::BattleActionable,
             BattleFlowEvent::AttackButtonTapped { at },
             BattleFlowEvent::AttackScreenDetected,
             BattleFlowEvent::AttackCardsSubmitted { at },
         ] {
             assert!(battle.transition(event).accepted);
         }
-        at += ATTACK_SUBMISSION_STUCK_TIMEOUT;
+        // The third tap missed. The same hand remains on screen after submission.
+        for elapsed in 0..=5 {
+            at += Duration::from_secs(1);
+            battle.observe_attack_submission(Some(Screen::Attack), at);
+            assert_eq!(battle.take_stuck_attack(at), elapsed == 5);
+        }
+        battle.transition(BattleFlowEvent::AttackReturnTapped { at });
+        battle.observe_attack_submission(Some(Screen::Attack), at);
+        assert_eq!(route(&battle, Screen::Attack, at), Some(Wait));
+        at += ATTACK_RETRY_NAVIGATION_TIMEOUT;
+        battle.observe_attack_submission(Some(Screen::Attack), at);
+        assert!(!battle.take_stuck_attack(at));
+        assert_eq!(route(&battle, Screen::Attack, at), Some(ReturnToBattle));
         battle.transition(BattleFlowEvent::AttackReturnTapped { at });
         let reopen = Some(ReopenAttack(AttackReentry::Retry));
         assert_eq!(route(&battle, Screen::Battle, at), reopen);
@@ -299,6 +334,8 @@ mod tests {
         battle.transition(BattleFlowEvent::AttackScreenDetected);
         battle.transition(BattleFlowEvent::AttackCardsSubmitted { at });
         assert!(battle.awaiting_attack_resolution());
+        assert_eq!(battle.current_turn_index, 0);
+        assert_eq!(battle.executed_turn_key, Some((0, 0)));
         assert_eq!(route(&battle, Screen::Battle, at), None);
     }
 }

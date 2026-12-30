@@ -1,5 +1,6 @@
 import json
 import os
+from copy import deepcopy
 
 import cv2
 import mash_cv.battle.bond as cv_bond
@@ -57,46 +58,56 @@ def test_battle_without_ap_recovery_dialog_still_routes_to_battle(cv_session):
 
 
 @pytest.mark.parametrize(
-    ("capture", "expected"),
-    [
-        ("cn_bond_level_up_10.jpg", "BattleResultBondLevelUp"),
-        ("cn_exp_level_up.png", "BattleResultExpLevelUp"),
-    ],
-)
-def test_cn_battle_background_during_result_transition(cv_session, capture, expected):
-    _load_screen_assets(cv_session)
-    settings, store = cv_session.settings, cv_session.store
-    detect = settings.config["screens"]["Battle"]["detect"]
-    rule = detect.pop("labelLuma")
-    image = cv2.imread(str(SCREENSHOTS / "battle_result" / capture))
-    assert cv_screen._detect_screen(settings, store, image)["screen"] == expected
-    # Keep only the real, dimmed HUD to simulate the overlay disappearing.
-    transition = np.zeros_like(image)
-    height = round(image.shape[0] * detect["region"]["h"])
-    transition[:height] = image[:height]
-    assert cv_screen._detect_screen(settings, store, transition)["screen"] == "Battle"
-    detect["labelLuma"] = rule
-    assert cv_screen._detect_screen(settings, store, transition)["screen"] == "Unknown"
-
-
-@pytest.mark.parametrize(
     "size", [(1280, 720), (1600, 896), (1600, 900), (1600, 904), (1920, 1080), (2560, 1440)]
 )
-def test_cn_battle_label_luma_rejects_only_the_dimmed_candidate(cv_session, size):
-    _load_screen_assets(cv_session)
+@pytest.mark.parametrize(
+    ("server", "captures"),
+    [
+        ("cn", [
+            (SCREENSHOTS / "battle/cards/cn_command_crit.jpg", "Attack"),
+            (SCREENSHOTS / "battle_result/cn_exp_level_up.png", "BattleResultExpLevelUp"),
+            (SCREENSHOTS / "battle_result/cn_bond_level_up_10.jpg", "BattleResultBondLevelUp"),
+            (SCREENSHOTS / "battle/scene/cn_wave_counter.png", "Battle"),
+        ]),
+        ("jp", [
+            (SCREENSHOTS / "battle/cards/jp_command.png", "Attack"),
+            (SCREENSHOTS / "battle_result/jp_bond_level_up_2_spartacus.png", "BattleResultBondLevelUp"),
+            (SCREENSHOTS / "battle/scene/wave_1_of_3.png", "Battle"),
+        ]),
+        ("tw", [
+            (DATA_DIR / "tw/command_cards.jpg", "Attack"),
+            (DATA_DIR / "tw/result_bond.jpg", "BattleResultBond"),
+            (DATA_DIR / "tw/result_exp.jpg", "BattleResultExp"),
+            (DATA_DIR / "tw/result_master_level_up.jpg", "BattleResultMasterLevelUp"),
+            (DATA_DIR / "tw/battle_wave_2.jpg", "Battle"),
+        ]),
+    ],
+)
+def test_battle_label_luma_rejects_only_the_dimmed_candidate(cv_session, server, captures, size):
+    _load_screen_assets(cv_session, server)
     settings, store = cv_session.settings, cv_session.store
-    for path, expected in [
-        ("battle/cards/cn_command_crit.jpg", "Attack"),
-        ("battle_result/cn_exp_level_up.png", "BattleResultExpLevelUp"),
-        ("battle_result/cn_bond_level_up_10.jpg", "BattleResultBondLevelUp"),
-        ("battle/scene/cn_wave_counter.png", "Battle"),
-    ]:
-        image = cv2.resize(cv2.imread(str(SCREENSHOTS / path)), size, interpolation=cv2.INTER_AREA)
+    unfiltered = deepcopy(settings)
+    detect = unfiltered.config["screens"]["Battle"]["detect"]
+    del detect["labelLuma"]
+    for path, expected in captures:
+        image = cv2.resize(cv2.imread(str(path)), size, interpolation=cv2.INTER_AREA)
+        original = cv_screen._detect_screen(unfiltered, store, image, ["Battle"])
+        assert original["screen"] == "Battle", path
         result = cv_screen._detect_screen(settings, store, image)
         assert result["screen"] == expected, path
-        assert result == cv_screen._detect_screen(settings, store, image, [expected])
-        if expected != "Battle":
-            assert cv_screen._detect_screen(settings, store, image, ["Battle"])["screen"] == "Unknown"
+        if expected == "Battle":
+            assert result == original, path
+            continue
+
+        assert result == cv_screen._detect_screen(unfiltered, store, image, [expected]), path
+        assert cv_screen._detect_screen(settings, store, image, ["Battle"])["screen"] == "Unknown", path
+        if expected.startswith("BattleResult"):
+            # Keep only the real, dimmed HUD to simulate the overlay disappearing.
+            transition = np.zeros_like(image)
+            height = round(image.shape[0] * detect["region"]["h"])
+            transition[:height] = image[:height]
+            assert cv_screen._detect_screen(unfiltered, store, transition)["screen"] == "Battle", path
+            assert cv_screen._detect_screen(settings, store, transition)["screen"] == "Unknown", path
 
 
 @pytest.mark.parametrize("luma", [119, 120, 121])
@@ -143,12 +154,16 @@ def test_battle_label_luma_unavailable_keeps_template_score(cv_session, monkeypa
     ("server", "path"),
     [("jp", SCREENSHOTS / "battle/scene/wave_1_of_3.png"), ("tw", DATA_DIR / "tw/battle_wave_2.jpg")],
 )
-def test_cn_battle_label_luma_is_session_local(cv_session, server, path):
+def test_battle_label_luma_is_session_local(cv_session, server, path):
     _load_screen_assets(cv_session)
     other = CvSession()
     try:
         _load_screen_assets(other, server)
-        dim = cv2.convertScaleAbs(cv2.imread(str(path)), alpha=0.4)
+        image = cv2.imread(str(path))
+        dim = cv2.convertScaleAbs(image, alpha=0.4)
+        assert cv_screen._detect_screen(other.settings, other.store, dim, ["Battle"])["screen"] == "Unknown"
+        assert cv_screen._detect_screen(other.settings, other.store, image, ["Battle"])["screen"] == "Battle"
+        other.settings.config["screens"]["Battle"]["detect"].pop("labelLuma")
         assert cv_screen._detect_screen(other.settings, other.store, dim, ["Battle"])["screen"] == "Battle"
         cn = cv2.imread(str(SCREENSHOTS / "battle_result/cn_bond_level_up_10.jpg"))
         result = cv_screen._detect_screen(cv_session.settings, cv_session.store, cn, ["Battle"])
