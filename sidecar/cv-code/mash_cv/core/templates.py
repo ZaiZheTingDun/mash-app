@@ -148,6 +148,8 @@ class TemplateStore:
         threshold: float,
         template_key: Optional[str] = None,
         template_reference_width: Optional[float] = None,
+        *,
+        background_luma: Optional[int] = None,
     ) -> dict:
         return matching._match_template_region(
             img,
@@ -157,6 +159,7 @@ class TemplateStore:
             template_key,
             template_reference_width,
             static_template_keys=self.static_template_keys,
+            background_luma=background_luma,
         )
 
     def score_template_region(
