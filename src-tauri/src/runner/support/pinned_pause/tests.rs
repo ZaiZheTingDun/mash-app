@@ -8,12 +8,32 @@ fn running() -> BattleRunHandle {
 
 #[test]
 fn pinned_pause_supersedes_a_pending_manual_pause() {
+    use crate::automation_control::DeviceState;
+    use crate::automation_protocol::{ControlPublisher, ErrorCode, Phase};
+    use crate::device_operation::AutomationKind;
+
     let run = running();
+    let publisher = ControlPublisher::default();
+    let _guard = publisher.register(AutomationKind::Battle, run.run_id, &run.control);
+    let target = publisher.snapshot().active.unwrap();
+    let sample = |paused| {
+        let state = run.state.lock().unwrap();
+        let lifecycle = state.control_lifecycle();
+        publisher
+            .sample(&target, run.run_id, lifecycle, &run.control, paused)
+            .map(|snapshot| snapshot.active.unwrap())
+    };
     run.set_paused(true).unwrap();
     let report = run
         .pause_for_support("p1", &test_target(), SearchIssue::Exhausted, 99)
         .unwrap();
 
+    // Device recovery before Retry cannot approve the report or release the hold.
+    run.control.set_device_available(Some(false));
+    run.control.set_device_available(Some(true));
+    assert_eq!(sample(None).unwrap().phase, Phase::AwaitingDecision);
+    assert_eq!(sample(Some(false)), Err(ErrorCode::DecisionRequired));
+    assert_eq!(sample(Some(true)), Err(ErrorCode::DecisionRequired));
     let message = run.set_paused(false).unwrap_err();
     assert!(message.contains("运行状态") && message.contains("固定助战"));
     assert!(!run.finish_support_pause_if_ready());
@@ -23,7 +43,11 @@ fn pinned_pause_supersedes_a_pending_manual_pause() {
         .unwrap();
     assert!(run.finish_support_pause_if_ready());
     assert_eq!(*run.state.lock().unwrap(), RunnerState::Running);
-    assert!(!run.control.snapshot().manual_pause);
+    let held = sample(None).unwrap();
+    assert_eq!(held.phase, Phase::Pausing);
+    assert_eq!(held.device, DeviceState::AwaitingResume);
+    assert!(!held.manual_pause);
+    assert_eq!(sample(Some(false)).unwrap().phase, Phase::Running);
 }
 
 #[test]

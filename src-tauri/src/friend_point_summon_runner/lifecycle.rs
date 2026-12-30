@@ -1,7 +1,7 @@
 //! Worker state, manual starts and progress events.
 
 use super::HomeReference;
-use crate::automation_control::AutomationControl;
+use crate::automation_protocol::RegisteredControl;
 use crate::runner::LogLevel;
 use std::sync::{Arc, Mutex};
 
@@ -74,7 +74,7 @@ pub(crate) type HomeReferenceSlot = Arc<Mutex<Option<Arc<HomeReference>>>>;
 pub struct FriendPointSummonRunnerHandle {
     pub(crate) home_reference: HomeReferenceSlot,
     pub state: Arc<Mutex<FriendPointSummonRunnerState>>,
-    pub(crate) control: Option<AutomationControl>,
+    pub(crate) control: Option<RegisteredControl>,
 }
 
 impl FriendPointSummonRunnerHandle {

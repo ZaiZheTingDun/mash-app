@@ -292,14 +292,37 @@ fn decisions_are_scoped_to_run_and_check_and_consumed_once() {
 
 #[test]
 fn team_decision_supersedes_a_pending_pause_and_is_never_replayed_after_stop() {
+    use crate::automation_protocol::{ControlPublisher, ErrorCode, Phase};
+    use crate::device_operation::AutomationKind;
+
     for decision in [
         TeamVerificationDecision::Retry,
         TeamVerificationDecision::Skip,
     ] {
         for stop in [false, true] {
-            let run = BattleRunHandle::for_test(uuid::Uuid::new_v4(), RunnerState::Running, None);
+            let id = uuid::Uuid::new_v4();
+            let run = BattleRunHandle::for_test(id, RunnerState::Running, None);
+            let publisher = ControlPublisher::default();
+            let _guard = publisher.register(AutomationKind::Battle, id, &run.control);
+            let target = publisher.snapshot().active.unwrap();
+            let mut changes = publisher.take_receiver().unwrap();
+            let sample = |paused| {
+                let state = run.state.lock().unwrap();
+                let lifecycle = state.control_lifecycle();
+                publisher
+                    .sample(&target, id, lifecycle, &run.control, paused)
+                    .map(|snapshot| snapshot.active.unwrap().phase)
+            };
             run.set_paused(true).unwrap();
+            assert_eq!(sample(None), Ok(Phase::Pausing));
+            changes.try_recv().unwrap(); // Consume the pending pause refresh.
             let report = run.block_for_team_check(vec![issue()]).unwrap();
+            assert_eq!(changes.try_recv(), Ok(()));
+            assert_eq!(report.run_id, target.run_id);
+            assert_eq!(sample(None), Ok(Phase::AwaitingDecision));
+            changes.try_recv().unwrap(); // Consume the new snapshot before resolving it.
+            assert_eq!(sample(Some(false)), Err(ErrorCode::DecisionRequired));
+            assert_eq!(sample(Some(true)), Err(ErrorCode::DecisionRequired));
             assert!(!run.control.snapshot().manual_pause);
             assert!(run.set_paused(false).is_err());
             assert!(run.set_paused(true).is_err());
@@ -315,12 +338,16 @@ fn team_decision_supersedes_a_pending_pause_and_is_never_replayed_after_stop() {
             }
             if stop {
                 run.request_stop();
+                assert_eq!(changes.try_recv(), Ok(()));
+                assert_eq!(sample(None), Ok(Phase::Stopping));
                 assert!(run.take_team_decision().is_none());
                 run.team_verification.lock().unwrap().clear();
                 assert!(run.finish_cancelled());
                 assert!(run.block_for_team_check(vec![issue()]).is_none());
             } else {
                 assert_eq!(run.take_team_decision(), Some(decision));
+                assert_eq!(changes.try_recv(), Ok(()));
+                assert_eq!(sample(None), Ok(Phase::Running));
                 assert_eq!(*run.state.lock().unwrap(), RunnerState::Running);
                 assert!(!run
                     .wait_at_boundary(Duration::ZERO, &mut RunStatistics::new(None), |_| panic!())

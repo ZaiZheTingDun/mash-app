@@ -3,6 +3,7 @@
 use super::*;
 use crate::automation_control::AutomationControl;
 use crate::automation_error::{AutomationError, AutomationResult};
+use crate::automation_protocol::ControlPublisher;
 use crate::device::DeviceTarget;
 use crate::device_operation::DeviceOperationLease;
 use crate::friend_point_summon_runner::{
@@ -12,7 +13,8 @@ use crate::friend_point_summon_runner::{
     EVENT_NAME,
 };
 
-const OPERATION: DeviceOperation = DeviceOperation::Automation(AutomationKind::FriendPointSummon);
+const KIND: AutomationKind = AutomationKind::FriendPointSummon;
+const OPERATION: DeviceOperation = DeviceOperation::Automation(KIND);
 
 fn event(state: &State, screen: &str, message: &str, completed_batches: u32) -> Event {
     Event {
@@ -37,7 +39,7 @@ struct Outcome {
 }
 
 impl Handle {
-    fn status(&self) -> State {
+    pub(super) fn status(&self) -> State {
         self.state.lock().unwrap().clone()
     }
 
@@ -90,6 +92,7 @@ impl Handle {
 fn start(
     handle: &Mutex<Handle>,
     coordinator: &DeviceOperationCoordinator,
+    publisher: &ControlPublisher,
     options: Option<SummonOptions>,
     server: impl FnOnce() -> Server,
     target: impl FnOnce() -> Result<DeviceTarget, String>,
@@ -106,7 +109,7 @@ fn start(
     let device = target()?;
     let mut handle = handle.lock().unwrap();
     handle.state = Arc::new(Mutex::new(State::Starting));
-    handle.control = Some(run.control());
+    handle.control = Some(publisher.bind(KIND, run.control()));
     handle.begin_manual_start();
     if let Err(error) = spawn(run, device, server, options) {
         let message = format!("无法启动友情点召唤任务：{error}");
@@ -131,6 +134,7 @@ pub(crate) fn start_friend_point_summon_automation(
     start(
         &handle_state,
         &coordinator,
+        app.automation_controls(),
         options,
         || *app.state::<Mutex<Server>>().lock().unwrap(),
         || DeviceTarget::current(&app),
@@ -215,6 +219,7 @@ fn execute<T>(
                 return Err(AutomationError::Cancelled);
             }
             current.transition(LifecycleEvent::WorkerStarted);
+            control.notify_change();
             current.home_reference.clone()
         };
         Ok(summon(session, control, home))

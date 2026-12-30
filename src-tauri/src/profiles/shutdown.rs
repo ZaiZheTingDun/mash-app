@@ -94,7 +94,7 @@ pub(crate) fn handle_event(app: &tauri::AppHandle, event: &RunEvent) {
 
 fn request(app: crate::ProfileApp) {
     let coordinator = app.state::<DeviceOperationCoordinator>();
-    if coordinator.begin_close() {
+    if app.runtime().begin_close() {
         app.state::<Mutex<AdbDeviceSettings>>()
             .lock()
             .unwrap()

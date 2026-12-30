@@ -1,4 +1,5 @@
 use super::{shared_resources::ProfileWork, windows::ProfileWindows, Profile};
+use crate::automation_protocol::ControlPublisher;
 use crate::commands::{debug, emulator, interlude, projects, rank_up_quest};
 use crate::craft_essence_enhancement_runner::CraftEssenceEnhancementRunnerHandle;
 use crate::device_operation::DeviceOperationCoordinator;
@@ -74,11 +75,25 @@ profile_values! {
 
 pub(crate) struct ProfileRuntime {
     pub(crate) id: Uuid,
+    pub(crate) controls: ControlPublisher,
     root: PathBuf,
     values: ProfileValues,
 }
 
 impl ProfileRuntime {
+    pub(crate) fn value<T: ProfileValue>(&self) -> &T {
+        T::from_values(&self.values)
+    }
+
+    pub(crate) fn begin_close(&self) -> bool {
+        let started = self.values.device.begin_close();
+        if started {
+            // Account shutdown cancels the lease without a control request.
+            self.controls.notify_change();
+        }
+        started
+    }
+
     pub(crate) fn load(
         profile: &Profile,
         root: PathBuf,
@@ -139,6 +154,7 @@ impl ProfileRuntime {
         };
         Ok(Self {
             id: profile.id,
+            controls: ControlPublisher::default(),
             root,
             values,
         })
@@ -175,6 +191,35 @@ impl ProfileApp {
 
     pub(crate) fn id(&self) -> Uuid {
         self.runtime.id
+    }
+
+    pub(crate) fn runtime(&self) -> &ProfileRuntime {
+        &self.runtime
+    }
+
+    /// Only the first registration installs a listener. Neither the waiting
+    /// task nor a retained battle control keeps the profile alive.
+    pub(crate) fn automation_controls(&self) -> &ControlPublisher {
+        let controls = &self.runtime.controls;
+        if let Some(receiver) = controls.take_receiver() {
+            let runtime = Arc::downgrade(&self.runtime);
+            let app = self.app.clone();
+            let label = self.label.clone();
+            tauri::async_runtime::spawn(crate::commands::automation::control::forward_changes(
+                receiver,
+                move || {
+                    let profile = app.state::<ProfileWindows>().find(&app, &label)?;
+                    runtime
+                        .ptr_eq(&Arc::downgrade(&profile.runtime))
+                        .then_some(profile)
+                },
+                |profile| profile.runtime.automation_snapshot(),
+                |profile, snapshot| {
+                    let _ = profile.emit("automation-control-changed", snapshot);
+                },
+            ));
+        }
+        controls
     }
 
     pub(crate) fn label(&self) -> &str {
@@ -310,6 +355,36 @@ mod tests {
         stop_automation_after_current(state()).unwrap();
         stop_automation(state()).unwrap();
         assert_eq!(get_automation_status(state()), RunnerState::Idle);
+    }
+
+    #[test]
+    fn legacy_battle_controls_cannot_pause_or_resume_the_active_summon() {
+        use crate::automation_control::run::AutomationRun;
+        use crate::commands::automation::set_automation_paused;
+        use crate::device_operation::{AutomationKind, DeviceOperation};
+        use crate::runner::{BattleRunHandle, RunnerState};
+        let battle = Arc::new(Mutex::new(RunnerHandle::new_idle()));
+        battle.lock().unwrap().replace_current(
+            Arc::new(BattleRunHandle::for_test(
+                Uuid::new_v4(),
+                RunnerState::Finished,
+                None,
+            )),
+            false,
+        );
+        let state = || ProfileState {
+            value: battle.clone(),
+        };
+        let devices = DeviceOperationCoordinator::default();
+        let kind = AutomationKind::FriendPointSummon;
+        let owner = AutomationRun::new(devices.reserve(DeviceOperation::Automation(kind)).unwrap());
+        let publisher = ControlPublisher::default();
+        let active = publisher.bind(kind, owner.control());
+        assert!(set_automation_paused(true, state()).is_err());
+        assert!(!active.snapshot().manual_pause);
+        active.request_pause().unwrap();
+        set_automation_paused(false, state()).unwrap();
+        assert!(active.snapshot().manual_pause);
     }
 
     #[test]

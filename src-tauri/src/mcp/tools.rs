@@ -482,12 +482,24 @@ mod tests {
     #[test]
     fn mcp_can_stop_its_desktop_paused_run_without_resuming_it() {
         use crate::automation_control::{ControlError, WaitEvent};
+        use crate::automation_protocol::{ControlPublisher, ErrorCode, Phase};
+        use crate::device_operation::AutomationKind;
         use crate::runner::RunnerLifecycleEvent;
 
         let id = uuid::Uuid::new_v4();
         let run = Arc::new(BattleRunHandle::for_test(id, RunnerState::Running, None));
         let mut handle = RunnerHandle::new_idle();
         handle.replace_current(run.clone(), true);
+        let publisher = ControlPublisher::default();
+        let _guard = publisher.register(AutomationKind::Battle, id, &run.control);
+        let target = publisher.snapshot().active.unwrap();
+        let mut changes = publisher.take_receiver().unwrap();
+        let sample = |paused| {
+            let state = run.state.lock().unwrap();
+            publisher
+                .sample(&target, id, state.control_lifecycle(), &run.control, paused)
+                .map(|snapshot| snapshot.active.unwrap().phase)
+        };
         run.set_paused(true).unwrap();
         let id = id.to_string();
         let result = run
@@ -498,7 +510,12 @@ mod tests {
                     run.transition_lifecycle(RunnerLifecycleEvent::PauseEntered)
                         .accepted
                 );
+                assert_eq!(sample(None), Ok(Phase::Paused));
+                changes.try_recv().unwrap(); // Only observe the MCP stop below.
                 let snapshot = run_snapshot(&handle, &id, true).unwrap();
+                assert_eq!(changes.try_recv(), Ok(()));
+                assert_eq!(sample(None), Ok(Phase::Stopping));
+                assert_eq!(sample(Some(false)), Err(ErrorCode::Stopping));
                 assert_eq!(snapshot["status"], "paused");
                 assert_eq!(snapshot["stopRequested"], true);
                 assert!(snapshot["teamVerification"].is_null());

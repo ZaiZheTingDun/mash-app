@@ -1,5 +1,6 @@
 use crate::automation_control::AutomationControl;
 use crate::automation_error::{AutomationError, AutomationResult, AutomationResultExt};
+use crate::automation_protocol::RegisteredControl;
 use crate::enhancement_runner::parse_selected_count;
 use crate::runner::LogLevel;
 use crate::screen::{CraftEssenceGridCell, NormRect, Point, SidecarClient};
@@ -207,10 +208,9 @@ pub(crate) struct CraftEssenceEnhancementStatus {
     mode: CraftEssenceEnhancementMode,
 }
 
-#[derive(Clone)]
 pub struct CraftEssenceEnhancementRunnerHandle {
     pub state: Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
-    pub(crate) control: Option<AutomationControl>,
+    pub(crate) control: Option<RegisteredControl>,
     pub(crate) mode: CraftEssenceEnhancementMode,
 }
 
@@ -223,7 +223,7 @@ impl CraftEssenceEnhancementRunnerHandle {
         )
     }
 
-    pub(crate) fn starting(mode: CraftEssenceEnhancementMode, control: AutomationControl) -> Self {
+    pub(crate) fn starting(mode: CraftEssenceEnhancementMode, control: RegisteredControl) -> Self {
         Self::new(
             CraftEssenceEnhancementRunnerState::Starting,
             mode,
@@ -234,7 +234,7 @@ impl CraftEssenceEnhancementRunnerHandle {
     fn new(
         state: CraftEssenceEnhancementRunnerState,
         mode: CraftEssenceEnhancementMode,
-        control: Option<AutomationControl>,
+        control: Option<RegisteredControl>,
     ) -> Self {
         Self {
             state: Arc::new(Mutex::new(state)),

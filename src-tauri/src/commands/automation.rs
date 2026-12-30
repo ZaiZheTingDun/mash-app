@@ -7,6 +7,7 @@
 //! existing command names and event payloads.
 
 use crate::automation_control::run::AutomationRun;
+use crate::automation_protocol::Registration;
 use crate::battle_statistics::BattleRunRecorder;
 use crate::commands::catalog::load_enhancement_target;
 use crate::commands::debug;
@@ -113,6 +114,35 @@ fn fail_automation_start(run: &BattleRunHandle, message: String, emit: impl FnOn
         message: message.clone(),
     });
     emit(&format!("启动失败: {message}"));
+}
+
+struct BattleStartup {
+    run: Arc<BattleRunHandle>,
+    recorder: Option<BattleRunRecorder>,
+    // Fields drop in declaration order: release the lease before unregistering.
+    automation: AutomationRun,
+    _registration: Registration,
+}
+
+impl BattleStartup {
+    fn spawn(
+        self,
+        spawn: impl FnOnce(Arc<Self>) -> std::io::Result<()>,
+        emit_failure: impl FnOnce(&str),
+    ) -> Result<(), String> {
+        // A rejected spawn drops its closure before returning Err. Keep the
+        // same execution alive here until we finish in place of BattleFinish.
+        let startup = Arc::new(self);
+        spawn(startup.clone()).map_err(|error| {
+            let message = format!("无法启动战斗任务：{error}");
+            fail_automation_start(&startup.run, message.clone(), emit_failure);
+            if let Some(recorder) = &startup.recorder {
+                let state = startup.run.state.lock().unwrap().clone();
+                recorder.finish(&state);
+            }
+            message
+        })
+    }
 }
 
 pub(crate) fn effective_recognition_settings(
@@ -397,23 +427,32 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         run_id,
         |id, server| crate::pinned_support::for_battle(&app, id, server),
     );
-    app.state::<Mutex<RunnerHandle>>()
-        .lock()
-        .unwrap()
-        .replace_current(run.clone(), started_by_mcp);
+    let registration = {
+        let handles = app.state::<Mutex<RunnerHandle>>();
+        let mut handle = handles.lock().unwrap();
+        handle.replace_current(run.clone(), started_by_mcp);
+        app.automation_controls()
+            .register(AutomationKind::Battle, run_id, &run.control)
+    };
 
     if started_by_mcp {
         let _ = app.emit("mcp-battle-started", plan.config.max_mission_runs);
     }
     let debug_sidecar = app.state::<debug::DebugSidecar>().0.clone();
-    std::thread::spawn(move || {
+    let startup = BattleStartup {
+        run: run.clone(),
+        recorder: run_recorder,
+        automation,
+        _registration: registration,
+    };
+    let startup_app = app.clone();
+    let worker = move |startup: Arc<BattleStartup>| {
         let _asset_reader = asset_reader;
-        // Keep the lease through BattleFinish, including every early return.
-        let automation = automation;
+        let run = startup.run.clone();
         let notification_app = app.global().clone();
         let _finish = battle_notification::BattleFinish {
             run: run.clone(),
-            recorder: run_recorder.clone(),
+            recorder: startup.recorder.clone(),
             notify: move |body| battle_notification::show(&notification_app, &task_name, body),
         };
         let emit = |message: &str| emit_automation_status(&app, &run.state, "", message);
@@ -421,7 +460,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             &app,
             server,
             device_target,
-            automation.lease(),
+            startup.automation.lease(),
             &debug::DebugSidecar(debug_sidecar.clone()),
             &|| run.control.is_cancelled(),
             StartupFeedback {
@@ -466,10 +505,18 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             app,
             run,
             debug_sidecar,
-            run_recorder,
+            startup.recorder.clone(),
         );
         runner.run();
-    });
+    };
+    startup.spawn(
+        |startup| {
+            std::thread::Builder::new()
+                .spawn(move || worker(startup))
+                .map(drop)
+        },
+        |text| emit_automation_status(&startup_app, &run.state, "", text),
+    )?;
 
     Ok(run_id.to_string())
 }
@@ -589,6 +636,7 @@ pub(crate) fn get_automation_status(
 }
 
 mod battle_notification;
+pub(crate) mod control;
 mod craft_essence;
 mod enhancement;
 mod friend_point;

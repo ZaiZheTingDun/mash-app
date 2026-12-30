@@ -8,12 +8,14 @@ fn device() -> Result<DeviceTarget, String> {
 fn launch(
     handle: &Mutex<Handle>,
     devices: &DeviceOperationCoordinator,
+    publisher: &ControlPublisher,
     mode: Option<Mode>,
 ) -> AutomationRun {
     let mut started = None;
     start(
         handle,
         devices,
+        publisher,
         mode,
         || Server::Cn,
         device,
@@ -24,17 +26,23 @@ fn launch(
         |_| panic!("unexpected failure"),
     )
     .unwrap();
+    assert_eq!(
+        publisher.snapshot().active.unwrap().kind,
+        AutomationKind::CraftEssenceEnhancement
+    );
     started.unwrap()
 }
 
 #[test]
 fn rejected_requests_keep_the_prior_strategy_and_snapshot() {
     let handle = Mutex::new(Handle::new_idle());
+    let publisher = ControlPublisher::default();
     let devices = DeviceOperationCoordinator::default();
     for server in [Server::Jp, Server::Tw, Server::Cn] {
         let error = start(
             &handle,
             &devices,
+            &publisher,
             Some(Mode::Fast),
             || server,
             || {
@@ -54,6 +62,7 @@ fn rejected_requests_keep_the_prior_strategy_and_snapshot() {
             }
         );
         let current = handle.lock().unwrap();
+        assert_eq!(publisher.snapshot().revision, 0);
         assert_eq!(
             serde_json::to_value(current.snapshot()).unwrap(),
             json!({"status":"idle","mode":"qpEfficient"})
@@ -61,10 +70,12 @@ fn rejected_requests_keep_the_prior_strategy_and_snapshot() {
         assert!(current.control.is_none());
         assert!(devices.is_drained());
     }
-    let run = launch(&handle, &devices, Some(Mode::Fast));
+    let run = launch(&handle, &devices, &publisher, Some(Mode::Fast));
+    let initial = publisher.snapshot();
     assert!(start(
         &handle,
         &devices,
+        &publisher,
         None,
         || panic!("busy"),
         device,
@@ -72,6 +83,7 @@ fn rejected_requests_keep_the_prior_strategy_and_snapshot() {
         |_| unreachable!()
     )
     .is_err());
+    assert_eq!(publisher.snapshot(), initial);
     let current = handle.lock().unwrap();
     assert_eq!(
         serde_json::to_value(current.snapshot()).unwrap(),
@@ -84,16 +96,19 @@ fn rejected_requests_keep_the_prior_strategy_and_snapshot() {
 #[test]
 fn spawn_failure_releases_the_run_and_publishes_one_error_with_the_selected_mode() {
     let devices = DeviceOperationCoordinator::default();
+    let publisher = ControlPublisher::default();
     let handle = Mutex::new(Handle::new_idle());
     let mut failed = None;
     let message = start(
         &handle,
         &devices,
+        &publisher,
         Some(Mode::Fast),
         || Server::Cn,
         device,
         |_, _, _| Err(std::io::Error::other("no thread")),
         |event| {
+            assert!(publisher.snapshot().active.is_none());
             assert!(devices.reserve(OPERATION).is_ok());
             failed = Some(event);
         },
@@ -115,7 +130,7 @@ fn stop_and_close_prevent_stream_retry_and_entry_into_the_runner() {
         for ready in [false, true] {
             let devices = DeviceOperationCoordinator::default();
             let handle = Mutex::new(Handle::new_idle());
-            let run = launch(&handle, &devices, None);
+            let run = launch(&handle, &devices, &ControlPublisher::default(), None);
             let diagnostics = RefCell::new(vec![]);
             let events = RefCell::new(vec![]);
             execute(
@@ -168,11 +183,14 @@ fn pause_before_first_probe_preserves_strategy_and_stop_is_local_to_this_run() {
     let devices = DeviceOperationCoordinator::default();
     let handle = Mutex::new(Handle::new_idle());
     handle.lock().unwrap().stop();
-    let run = launch(&handle, &devices, Some(Mode::Fast));
+    let publisher = ControlPublisher::default();
+    let run = launch(&handle, &devices, &publisher, Some(Mode::Fast));
+    let first_id = publisher.snapshot().active.unwrap().run_id;
     let old = run.control();
     let other = launch(
         &Mutex::new(Handle::new_idle()),
         &DeviceOperationCoordinator::default(),
+        &ControlPublisher::default(),
         None,
     );
     let events = std::cell::RefCell::new(Vec::new());
@@ -223,10 +241,63 @@ fn pause_before_first_probe_preserves_strategy_and_stop_is_local_to_this_run() {
     }
     assert!(devices.is_drained());
     assert!(old.is_cancelled());
-    let next = launch(&handle, &devices, None);
+    assert!(publisher.snapshot().active.is_none());
+    let next = launch(&handle, &devices, &publisher, None);
+    assert_ne!(publisher.snapshot().active.unwrap().run_id, first_id);
     old.request_stop();
     assert!(!next.control().is_cancelled());
     assert!(!other.control().is_cancelled());
+}
+
+#[test]
+fn both_strategies_keep_their_mode_when_resuming_the_registered_run() {
+    use crate::automation_control::WaitEvent;
+    use crate::automation_protocol::{Lifecycle, Phase};
+
+    let devices = DeviceOperationCoordinator::default();
+    let publisher = ControlPublisher::default();
+    let handle = Mutex::new(Handle::new_idle());
+    for mode in [Mode::QpEfficient, Mode::Fast] {
+        let run = launch(&handle, &devices, &publisher, Some(mode));
+        let target = publisher.snapshot().active.unwrap();
+        let statuses = std::cell::RefCell::new(Vec::new());
+        execute(
+            &handle,
+            run,
+            |_, _, _| Some(()),
+            |_, control, selected| {
+                assert_eq!(selected, mode);
+                let sample = |paused| {
+                    let current = handle.lock().unwrap();
+                    assert_eq!(current.status(), State::Running);
+                    assert_eq!(current.mode, mode);
+                    let binding = current.control.as_ref().unwrap();
+                    publisher
+                        .sample(&target, binding.id(), Lifecycle::Running, binding, paused)
+                        .unwrap()
+                        .active
+                        .unwrap()
+                        .phase
+                };
+                assert_eq!(sample(Some(true)), Phase::Pausing);
+                let paused = control.wait_observed(std::time::Duration::ZERO, |event| {
+                    if event == WaitEvent::Paused {
+                        assert_eq!(sample(None), Phase::Paused);
+                        assert_eq!(sample(Some(false)), Phase::Running);
+                    }
+                    None
+                })?;
+                assert!(paused);
+                handle.lock().unwrap().stop();
+                control.checkpoint()?;
+                panic!("continued after stop")
+            },
+            |_| unreachable!(),
+            |event| statuses.borrow_mut().push((event.status, event.mode)),
+        );
+        assert_eq!(statuses.into_inner(), [("running", mode), ("idle", mode)]);
+        assert!(publisher.snapshot().active.is_none());
+    }
 }
 
 #[test]
@@ -255,7 +326,12 @@ fn completed_and_failed_runs_release_the_device_before_the_single_terminal_event
             "点击失败",
         ),
     ] {
-        let run = launch(&handle, &devices, Some(Mode::Fast));
+        let run = launch(
+            &handle,
+            &devices,
+            &ControlPublisher::default(),
+            Some(Mode::Fast),
+        );
         let old = run.control();
         let cache = debug::DebugSidecar::new();
         let events = RefCell::new(vec![]);

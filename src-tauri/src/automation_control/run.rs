@@ -16,6 +16,7 @@ impl AutomationRun {
         let control = AutomationControl {
             signal: lease.cancellation().signal().clone(),
             state: Arc::new(Mutex::new(ControlState::new())),
+            changes: Arc::default(),
         };
         Self { lease, control }
     }

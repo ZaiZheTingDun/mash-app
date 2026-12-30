@@ -201,8 +201,25 @@ fn standalone_cleanup_finishes_without_summoning_even_when_nothing_was_consumed(
 
 #[test]
 fn only_successful_uninterrupted_capacity_cleanup_can_return_to_the_same_pool() {
-    for (consumed, stop) in [(false, false), (true, true), (true, false)] {
+    use crate::automation_protocol::{ControlPublisher, Lifecycle, Phase};
+
+    for (consumed, stop, pause) in [
+        (false, false, false),
+        (true, true, false),
+        (true, false, false),
+        (true, false, true),
+    ] {
         let (mut touch, mut rig) = Rig::new(AutomationKind::FriendPointSummon);
+        let publisher = ControlPublisher::default();
+        let binding = publisher.bind(AutomationKind::FriendPointSummon, rig.control.clone());
+        let summon = publisher.snapshot().active.unwrap();
+        let sample = |paused| {
+            publisher
+                .sample(&summon, binding.id(), Lifecycle::Running, &binding, paused)
+                .unwrap()
+                .active
+                .unwrap()
+        };
         let (craft, waits) = fast_craft(consumed);
         let mut replies = vec![full_ce(), full_ce()];
         replies.extend(craft);
@@ -230,6 +247,18 @@ fn only_successful_uninterrupted_capacity_cleanup_can_return_to_the_same_pool() 
             |rig| {
                 pass(rig, 400);
                 pass(rig, 1100);
+                if pause {
+                    // The first wait inside the child still belongs to the summon run.
+                    rig.wait(waits[0]);
+                    sample(Some(true));
+                    rig.wait_paused();
+                    let paused = sample(None);
+                    assert_eq!(paused.kind, AutomationKind::FriendPointSummon);
+                    assert_eq!(paused.run_id, summon.run_id);
+                    assert_eq!(paused.phase, Phase::Paused);
+                    rig.advance(10_000);
+                    assert_eq!(sample(Some(false)).phase, Phase::Running);
+                }
                 for ms in waits {
                     pass(rig, ms);
                 }
@@ -237,6 +266,7 @@ fn only_successful_uninterrupted_capacity_cleanup_can_return_to_the_same_pool() 
         );
         assert_eq!(runner.completed_batches(), 2);
         if consumed && !stop {
+            assert_eq!(sample(None).run_id, summon.run_id);
             assert!(matches!(
                 result.unwrap(),
                 Some(WorkflowState::VerifyStart {

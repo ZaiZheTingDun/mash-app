@@ -1,4 +1,5 @@
 use crate::automation_control::{run::AutomationRun, AutomationControl};
+use crate::automation_protocol::{ControlPublisher, RegisteredControl};
 use crate::device::{ConnectionPurpose, DeviceTarget};
 use crate::device_operation::{
     AutomationKind, DeviceOperation, DeviceOperationCoordinator, DeviceOperationLease,
@@ -13,7 +14,8 @@ mod runner;
 pub(crate) use position::*;
 
 const STATUS_EVENT: &str = "lottery-draw-status";
-const OPERATION: DeviceOperation = DeviceOperation::Automation(AutomationKind::LotteryDraw);
+const KIND: AutomationKind = AutomationKind::LotteryDraw;
+const OPERATION: DeviceOperation = DeviceOperation::Automation(KIND);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
@@ -31,8 +33,8 @@ pub(crate) enum LotteryDrawStatus {
 
 #[derive(Default)]
 pub(crate) struct LotteryDrawHandle {
-    status: LotteryDrawStatus,
-    control: Option<AutomationControl>,
+    pub(super) status: LotteryDrawStatus,
+    pub(super) control: Option<RegisteredControl>,
 }
 
 impl LotteryDrawHandle {
@@ -44,13 +46,14 @@ impl LotteryDrawHandle {
     fn start(
         &mut self,
         coordinator: &DeviceOperationCoordinator,
+        publisher: &ControlPublisher,
         target: impl FnOnce() -> Result<DeviceTarget, String>,
         notify: impl Fn(LotteryDrawStatus),
         spawn: impl FnOnce(AutomationRun, DeviceTarget) -> std::io::Result<()>,
     ) -> Result<(), String> {
         let run = AutomationRun::new(coordinator.reserve(OPERATION)?);
         let target = target()?;
-        self.control = Some(run.control());
+        self.control = Some(publisher.bind(KIND, run.control()));
         self.update(LotteryDrawStatus::Starting, &notify);
 
         if let Err(error) = spawn(run, target) {
@@ -109,6 +112,7 @@ pub(crate) fn start_lottery_draw(
     });
     handle.lock().unwrap().start(
         &coordinator,
+        app.automation_controls(),
         || DeviceTarget::current(&app),
         |status| emit_status(&app, status),
         |run, target| spawn_worker(app.clone(), target, point, run),
@@ -161,6 +165,7 @@ fn execute<T>(
                 return Ok(());
             }
             handle.update(LotteryDrawStatus::Running, &notify);
+            control.notify_change();
         }
         draw(session, &control)
     })();

@@ -5,11 +5,16 @@ fn device() -> Result<DeviceTarget, String> {
     Ok(DeviceTarget::Adb { serial: None })
 }
 
-fn launch(handle: &Mutex<Handle>, devices: &DeviceOperationCoordinator) -> AutomationRun {
+fn launch(
+    handle: &Mutex<Handle>,
+    devices: &DeviceOperationCoordinator,
+    publisher: &ControlPublisher,
+) -> AutomationRun {
     let mut started = None;
     start(
         handle,
         devices,
+        publisher,
         None,
         || Server::Cn,
         device,
@@ -20,12 +25,17 @@ fn launch(handle: &Mutex<Handle>, devices: &DeviceOperationCoordinator) -> Autom
         |_| panic!("unexpected failure"),
     )
     .unwrap();
+    assert_eq!(
+        publisher.snapshot().active.unwrap().kind,
+        AutomationKind::FriendPointSummon
+    );
     started.unwrap()
 }
 
 #[test]
 fn rejected_requests_keep_the_reference_and_status() {
     let handle = Mutex::new(Handle::new_idle());
+    let publisher = ControlPublisher::default();
     let devices = DeviceOperationCoordinator::default();
     let previous = handle.lock().unwrap().home_reference.clone();
     for (server, options, expected) in [
@@ -46,6 +56,7 @@ fn rejected_requests_keep_the_reference_and_status() {
         let result = start(
             &handle,
             &devices,
+            &publisher,
             Some(serde_json::from_value(options).unwrap()),
             || server,
             || {
@@ -56,6 +67,7 @@ fn rejected_requests_keep_the_reference_and_status() {
             |_| panic!("published on rejection"),
         );
         assert_eq!(result, Err(expected.into()));
+        assert_eq!(publisher.snapshot().revision, 0);
         let current = handle.lock().unwrap();
         assert_eq!(
             serde_json::to_value(current.status()).unwrap(),
@@ -65,12 +77,14 @@ fn rejected_requests_keep_the_reference_and_status() {
         assert!(current.control.is_none());
         assert!(devices.is_drained());
     }
-    let run = launch(&handle, &devices);
+    let run = launch(&handle, &devices, &publisher);
+    let initial = publisher.snapshot();
     let active = handle.lock().unwrap().home_reference.clone();
     assert!(!Arc::ptr_eq(&previous, &active));
     assert!(start(
         &handle,
         &devices,
+        &publisher,
         None,
         || panic!("busy"),
         device,
@@ -78,6 +92,7 @@ fn rejected_requests_keep_the_reference_and_status() {
         |_| unreachable!()
     )
     .is_err());
+    assert_eq!(publisher.snapshot(), initial);
     let current = handle.lock().unwrap();
     assert!(Arc::ptr_eq(&active, &current.home_reference));
     assert_eq!(current.status(), State::Starting);
@@ -88,6 +103,7 @@ fn rejected_requests_keep_the_reference_and_status() {
 #[test]
 fn accepted_cleanup_replaces_reference_even_when_spawn_fails() {
     let devices = DeviceOperationCoordinator::default();
+    let publisher = ControlPublisher::default();
     let handle = Mutex::new(Handle::new_idle());
     let previous = handle.lock().unwrap().home_reference.clone();
     let mut failed = None;
@@ -95,11 +111,19 @@ fn accepted_cleanup_replaces_reference_even_when_spawn_fails() {
     let message = start(
         &handle,
         &devices,
+        &publisher,
         Some(options),
         || Server::Cn,
         device,
-        |_, _, _, _| Err(std::io::Error::other("no thread")),
+        |_, _, _, _| {
+            assert_eq!(
+                publisher.snapshot().active.unwrap().kind,
+                AutomationKind::FriendPointSummon
+            );
+            Err(std::io::Error::other("no thread"))
+        },
         |event| {
+            assert!(publisher.snapshot().active.is_none());
             assert!(devices.reserve(OPERATION).is_ok());
             failed = Some(event);
         },
@@ -124,7 +148,7 @@ fn preparation_cancelled_by_either_source_never_starts_cleanup_or_summoning() {
         for ready in [false, true] {
             let devices = DeviceOperationCoordinator::default();
             let handle = Mutex::new(Handle::new_idle());
-            let run = launch(&handle, &devices);
+            let run = launch(&handle, &devices, &ControlPublisher::default());
             let accepted = handle.lock().unwrap().home_reference.clone();
             let events = RefCell::new(vec![]);
             execute(
@@ -173,7 +197,7 @@ fn startup_error_is_recorded_before_another_task_can_replace_diagnostics() {
     use std::cell::RefCell;
     let devices = DeviceOperationCoordinator::default();
     let handle = Mutex::new(Handle::new_idle());
-    let run = launch(&handle, &devices);
+    let run = launch(&handle, &devices, &ControlPublisher::default());
     let diagnostics = RefCell::new(vec![]);
     let count = std::cell::Cell::new(0);
     execute(
@@ -214,11 +238,14 @@ fn paused_run_can_stop_without_affecting_another_profile_or_the_next_generation(
     let devices = DeviceOperationCoordinator::default();
     let handle = Mutex::new(Handle::new_idle());
     handle.lock().unwrap().stop();
-    let run = launch(&handle, &devices);
+    let publisher = ControlPublisher::default();
+    let run = launch(&handle, &devices, &publisher);
+    let first_id = publisher.snapshot().active.unwrap().run_id;
     let old = run.control();
     let other = launch(
         &Mutex::new(Handle::new_idle()),
         &DeviceOperationCoordinator::default(),
+        &ControlPublisher::default(),
     );
     let events = std::cell::RefCell::new(Vec::new());
     execute(
@@ -231,6 +258,7 @@ fn paused_run_can_stop_without_affecting_another_profile_or_the_next_generation(
                 .wait_observed(std::time::Duration::ZERO, |event| {
                     assert_eq!(event, WaitEvent::Paused);
                     let current = handle.try_lock().unwrap();
+                    assert_eq!(current.control.as_ref().unwrap().id().to_string(), first_id);
                     assert_eq!(
                         serde_json::to_value(current.status()).unwrap(),
                         json!({"status":"running"})
@@ -262,7 +290,9 @@ fn paused_run_can_stop_without_affecting_another_profile_or_the_next_generation(
     }
     assert!(devices.is_drained());
     assert!(old.is_cancelled());
-    let next = launch(&handle, &devices);
+    assert!(publisher.snapshot().active.is_none());
+    let next = launch(&handle, &devices, &publisher);
+    assert_ne!(publisher.snapshot().active.unwrap().run_id, first_id);
     old.request_stop();
     assert!(!next.control().is_cancelled());
     assert!(!other.control().is_cancelled());
@@ -308,7 +338,8 @@ fn terminal_snapshot_keeps_the_outcome_and_committed_count_after_cleanup() {
             "强化失败",
         ),
     ] {
-        let run = launch(&handle, &devices);
+        let publisher = ControlPublisher::default();
+        let run = launch(&handle, &devices, &publisher);
         let reference = handle.lock().unwrap().home_reference.clone();
         let events = RefCell::new(vec![]);
         execute(
@@ -322,6 +353,7 @@ fn terminal_snapshot_keeps_the_outcome_and_committed_count_after_cleanup() {
             |_| unreachable!(),
             |event| {
                 assert!(devices.reserve(OPERATION).is_ok());
+                assert!(publisher.snapshot().active.is_none());
                 assert!(handle.try_lock().is_err());
                 events
                     .borrow_mut()

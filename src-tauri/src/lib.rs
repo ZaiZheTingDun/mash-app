@@ -1,6 +1,7 @@
 mod adb;
 mod automation_control;
 mod automation_error;
+mod automation_protocol;
 mod battle_statistics;
 mod bond_team_autofill;
 mod commands;
@@ -325,6 +326,8 @@ pub fn run() {
             commands::automation::stop_automation,
             commands::automation::stop_automation_after_current,
             commands::automation::set_automation_paused,
+            commands::automation::control::get_automation_control,
+            commands::automation::control::set_automation_run_paused,
             commands::automation::get_automation_status,
             commands::automation::get_team_verification,
             commands::automation::resolve_team_verification,

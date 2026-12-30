@@ -826,6 +826,7 @@ pub(crate) enum BattleStopReason {
 
 /// State and controls shared with a single battle worker.
 pub(crate) struct BattleRunHandle {
+    pub(crate) run_id: uuid::Uuid,
     pub(crate) team_verification: Mutex<TeamVerificationControl>,
     pub(super) pinned_pause: Mutex<PinnedSupportPauseControl>,
     pub(crate) state: Mutex<RunnerState>,
@@ -843,6 +844,7 @@ impl BattleRunHandle {
         control: AutomationControl,
     ) -> Self {
         Self {
+            run_id,
             team_verification: Mutex::new(TeamVerificationControl::new(run_id)),
             pinned_pause: Mutex::new(PinnedSupportPauseControl::new(run_id)),
             state: Mutex::new(state),
