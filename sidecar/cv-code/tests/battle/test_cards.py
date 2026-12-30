@@ -10,7 +10,7 @@ import pytest
 from mash_cv.core.templates import TemplateLoadError
 
 from ..cv_helpers import _gradient_patch, _make_bgr_image
-from ..paths import CN_TEMPLATES, JP_TEMPLATES, REPO_ROOT, SCREENSHOTS, SERVANT_ASSETS
+from ..paths import CN_TEMPLATES, DATA_DIR, JP_TEMPLATES, REPO_ROOT, SCREENSHOTS, SERVANT_ASSETS, SERVERS
 
 
 @pytest.mark.parametrize(
@@ -69,13 +69,88 @@ def test_command_card_stun_templates_mark_only_the_matching_slot(cv_session, tem
     ]
 
 
-def test_command_cards_fail_when_required_color_templates_are_unavailable(cv_session):
-    cv_session.store.load_templates(JP_TEMPLATES)
-    img = _make_bgr_image(2560, 1440)
-    with pytest.raises(TemplateLoadError, match="shared/battle/command_icon_"):
-        cv_cards._find_command_cards(
-            cv_session.store, img, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None
+@pytest.mark.parametrize(
+    ("server", "fixture", "expected"),
+    [
+        ("cn", "screenshots/battle/actions/cn_speed_1.png", "bbqab"),
+        ("cn", "screenshots/battle/cards/cn_command_crit.jpg", "qbbaa"),
+        ("cn", "screenshots/battle/cards/cn_command_crit_100.jpg", "bqqqb"),
+        ("cn", "screenshots/battle/cards/cn_command_merlin_buff.png", "qaqaa"),
+        ("cn", "screenshots/battle/cards/cn_command_mixed_crit.png", "bbaab"),
+        ("cn", "screenshots/battle/cards/cn_command_no_np.jpg", "aqaqq"),
+        ("cn", "screenshots/battle/cards/cn_command_seal.png", "baaab"),
+        ("cn", "screenshots/battle/cards/cn_command_sleep.png", "abbaq"),
+        ("cn", "screenshots/battle/np/cn_cannot_use_np.png", "aqaaa"),
+        ("cn", "screenshots/battle/np/cn_gauge_dimmed_100_100_200.png", "ababa"),
+        ("cn", "screenshots/battle/np/cn_noble_phantasm.png", "aaaqa"),
+        ("jp", "screenshots/battle/cards/jp_command.png", "bbqaq"),
+        ("jp", "screenshots/battle/cards/jp_command_morgan.png", "bbabb"),
+        ("jp", "screenshots/battle/cards/jp_command_olga_quick_720.png", "aqabb"),
+        ("jp", "screenshots/battle/np/noble_phantasm.png", "aqaba"),
+        ("jp", "screenshots/battle/np/selection_wave_1_of_2.png", "aaqaq"),
+        ("tw", "tw/command_cards.jpg", "qbbba"),
+    ],
+)
+def test_command_card_suits_across_servants_and_overlays(cv_session, server, fixture, expected):
+    """Check all five suits independently of optional servant portrait assets."""
+    cv_session.store.load_templates(str(SERVERS / "shared/templates/battle"), key_prefix="shared/battle")
+    cv_session.store.load_templates(str(SERVERS / server / "templates/battle"), append=True, key_prefix="battle")
+    img = cv2.imread(str(DATA_DIR / fixture))
+    assert img is not None
+    original_size = img.shape[1], img.shape[0]
+    sizes = (original_size, (1280, 720), (1600, 896), (1600, 904), (1920, 1080))
+    for size in dict.fromkeys(sizes):
+        frame = img if size == original_size else cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+        result = cv_cards._find_command_cards(
+            cv_session.store,
+            frame,
+            list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS),
+            [],
+            None,
+            include_critical_chance=False,
         )
+        assert [card.get("suit") for card in result["cards"]] == list(expected), size
+        assert all(0.5 < card["iconScore"] <= 1.0 for card in result["cards"]), size
+
+
+def test_suit_score_counts_both_ends_of_red_and_only_valid_votes():
+    img = _make_bgr_image(1280, 720, bgr=(0, 180, 255))  # gold
+    slot = cv_geometry._slot_to_pixels(cv_cards.DEFAULT_COMMAND_CARD_SLOTS[1], 1280, 720)
+    x, y, w, h = cv_cards._suit_sample_bbox(slot, 1280, 720)
+    roi = img[y : y + h, x : x + w]
+    roi[:, :20] = (0, 0, 50)  # dark red
+    roi[:, 20:40] = (240, 240, 255)  # almost white
+    assert cv_cards._classify_suit_in_slot(img, slot) is None
+
+    roi[0, 40:60] = (0, 0, 255)
+    roi[0, 60:80] = (32, 0, 255)
+    roi[0, 80:110] = (0, 255, 0)
+    suit, score, box = cv_cards._classify_suit_in_slot(img, slot)
+    assert suit == "b"
+    assert score == pytest.approx(40 / 70)
+    assert box == (x, y, w, h)
+
+
+@pytest.mark.parametrize(
+    ("blue", "red", "green", "expected_suit", "expected_score"),
+    [
+        (3, 4, 3, "b", 0.4),
+        (4, 4, 2, "a", 0.4),
+        (4, 2, 4, "a", 0.4),
+        (2, 4, 4, "b", 0.4),
+        (3, 3, 3, "a", 1 / 3),
+    ],
+)
+def test_suit_plurality_and_tie_order(blue, red, green, expected_suit, expected_score):
+    img = _make_bgr_image(1280, 720)
+    slot = cv_geometry._slot_to_pixels(cv_cards.DEFAULT_COMMAND_CARD_SLOTS[1], 1280, 720)
+    x, y, _, _ = cv_cards._suit_sample_bbox(slot, 1280, 720)
+    pixels = [(255, 0, 0)] * blue + [(0, 0, 255)] * red + [(0, 255, 0)] * green
+    img[y, x : x + len(pixels)] = pixels
+
+    suit, score, _ = cv_cards._classify_suit_in_slot(img, slot)
+    assert suit == expected_suit
+    assert score == pytest.approx(expected_score)
 
 
 def test_command_cards_fail_when_required_status_templates_are_unavailable(cv_session):
@@ -86,7 +161,6 @@ def test_command_cards_fail_when_required_status_templates_are_unavailable(cv_se
         append=True,
         key_prefix="shared",
     )
-    cv_cards._ensure_icon_color_sigs(cv_session.store)
     for key in cv_cards.COMMAND_CARD_STUN_TEMPLATE_KEYS:
         cv_session.store.templates.pop(key, None)
     cv_session.store.template_dirs.clear()
@@ -244,9 +318,7 @@ def test_cannot_use_np_dialog_matches_shared_close_button(cv_session, server, wi
     reason="production templates dir not available",
 )
 class TestFindCommandCards:
-    """Exercise the command-card detector against real attack-screen
-    captures. We use the *production* templates (RGBA with alpha masks)
-    because the alpha channel is critical for icon matching."""
+    """Exercise the command-card detector against real attack-screen captures."""
 
     def _load(self, cv_session):
         shared_templates = os.path.join(
@@ -255,14 +327,45 @@ class TestFindCommandCards:
         result = cv_session.store.load_templates(shared_templates, key_prefix="shared")
         cv_session.store.load_templates(JP_TEMPLATES, append=True)
         assert result["ok"] is True
-        for suit in ("a", "b", "q"):
-            assert f"shared/battle/command_icon_{suit}" in cv_session.store.templates
 
     def test_returns_empty_when_no_regions(self, cv_session):
         self._load(cv_session)
         img = _make_bgr_image(2560, 1440)
         result = cv_cards._find_command_cards(cv_session.store, img, [], [], None)
         assert result == {"cards": []}
+
+    def test_olga_quick_survives_debug_jpeg_compression(self, cv_session):
+        self._load(cv_session)
+        img = cv2.imread(str(SCREENSHOTS / "battle/cards/jp_command_olga_quick_720.png"))
+        assert img is not None
+        ok, jpeg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        assert ok
+        frame = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)
+        assert frame is not None
+        result = cv_cards._find_command_cards(
+            cv_session.store, frame, list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS), [], None
+        )
+        assert [card["suit"] for card in result["cards"]] == list("aqabb")
+
+    def test_second_slot_loses_only_suit_fields_when_next_frame_has_no_votes(self, cv_session):
+        self._load(cv_session)
+        slots = list(cv_cards.DEFAULT_COMMAND_CARD_SLOTS)
+        first = cv2.imread(str(SCREENSHOTS / "battle/cards/jp_command_olga_quick_720.png"))
+        assert first is not None
+        before = cv_cards._find_command_cards(cv_session.store, first, slots, [], None)["cards"]
+        assert [card["suit"] for card in before] == list("aqabb")
+
+        second = first.copy()
+        height, width = second.shape[:2]
+        x, y, w, h = cv_geometry._slot_to_pixels(before[1]["iconRegion"], width, height)
+        second[y : y + h, x : x + w] = (0, 180, 255)  # gold
+        second[y : y + h, x : x + w // 2] = (220, 220, 220)
+
+        expected = [card.copy() for card in before]
+        for field in ("suit", "iconScore", "iconRegion"):
+            del expected[1][field]
+        after = cv_cards._find_command_cards(cv_session.store, second, slots, [], None)["cards"]
+        assert after == expected
 
     def test_blank_image_returns_one_record_per_slot(self, cv_session):
         """A blank image still produces one card record per slot — the
@@ -278,6 +381,8 @@ class TestFindCommandCards:
             assert "cardRegion" in c
             assert "faceRegion" in c
             assert "servantId" not in c
+            assert "suit" not in c
+            assert "iconScore" not in c
 
     @pytest.mark.parametrize("size", [None, (1280, 720), (1600, 896)])
     def test_detects_five_cards_in_battle_command(self, cv_session, size):
@@ -306,11 +411,8 @@ class TestFindCommandCards:
 
         for slot, c in enumerate(cards):
             assert c["slot"] == slot
-            # Suit must be classified for every visible card; the cosine-
-            # similarity score is bounded but rarely exceeds 0.999.
             assert c["suit"] in ("a", "b", "q")
-            assert -1.0 <= c["iconScore"] <= 1.0
-            assert c["iconScore"] > 0.5
+            assert 0.5 < c["iconScore"] <= 1.0
             for key in ("cardRegion", "iconRegion", "faceRegion"):
                 box = c[key]
                 assert 0.0 <= box["x"] < 1.0
@@ -455,9 +557,6 @@ class TestFindCommandCards:
         # for every card regardless of identification outcome.
         suits = [c.get("suit") for c in cards]
         assert suits == ["b", "b", "a", "b", "b"], suits
-        for c in cards:
-            assert c.get("iconScore", 0.0) > 0.95
-
         assert [c.get("servantId") for c in cards] == [16, 37, 309, 309, 309]
         assert min(c.get("faceScore", 0.0) for c in cards) > 0.8
 
