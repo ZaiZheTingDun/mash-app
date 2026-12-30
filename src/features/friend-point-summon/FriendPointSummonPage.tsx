@@ -8,6 +8,7 @@ import { SectionHeading } from "../../components/common/SectionHeading";
 import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
 import { invoke } from "../../tauri";
+import { TaskControl } from "../status/TaskControl";
 import { usePageTask } from "../status/useWindowTasks";
 import { InventorySettings, type Inventory } from "./InventorySettings";
 
@@ -169,6 +170,7 @@ export function FriendPointSummonPage({
           {!cleanupOnly && !running && (
             <TaskSecondaryActionButton label="单独清理" eyebrow="CLEANUP" onClick={() => switchView(true)} />
           )}
+          <TaskControl kind="friendPointSummon" running={running} />
           <TaskActionButton label={label} running={running} onClick={running ? handleStop : handleStart} />
         </Flex>
       </Flex>

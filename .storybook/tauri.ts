@@ -1,4 +1,7 @@
 import { createPinPreview } from "../src/pinnedSupportDevMock";
+import { createAutomationPreview } from "../src/automationControlDevMock";
+import type { CraftEssenceEnhancementMode } from "../src/types/automation";
+import type { ActiveAutomationControl, SetAutomationRunPausedRequest } from "../src/types/automationControl";
 import type { PinnedSupportPause } from "../src/types/pinnedSupport";
 import mashPortrait from "../sidecar/cv-code/tests/test_data/templates/team-confirm/narrow_servant_1_800190.png";
 import { generalConnection, nativeConnection } from "../src/test/deviceConnection";
@@ -63,9 +66,7 @@ const bonuses = new Map([
   [1410, "牵绊 +5%"],
 ]);
 
-// Simulate the account window receiving a new pause report or its dismissal.
 export async function listen(name: string, handler: (event: {payload: unknown}) => void) {
-  if (name !== "pinned-support-pause-updated") return () => {};
   const receive = (event: Event) => handler({ payload: (event as CustomEvent).detail });
   window.addEventListener(name, receive);
   return () => window.removeEventListener(name, receive);
@@ -83,6 +84,14 @@ let servantPicker = createServantPickerMock();
 let pinPreview = createPinPreview();
 let pinReadState: "loading" | "failed" | undefined;
 let pause: PinnedSupportPause | null = null;
+let automation = createAutomationPreview();
+let controlReadFailed = false;
+export function previewControlReadFailure(failed: boolean) {
+  controlReadFailed = failed;
+}
+export function previewAutomationControl(active: ActiveAutomationControl | null) {
+  automation.publish(active);
+}
 export function previewPinRead(state: "loading" | "failed") {
   pinReadState = state;
 }
@@ -95,6 +104,9 @@ export async function previewPinnedSupportPause() {
     masterName, servantName, runId: "run", projectId: "preview", checkId: 1, refreshCount: 99,
     reason: "刷新 99 次后仍未找到可确认的固定助战",
   };
+  previewAutomationControl({
+    kind: "battle", runId: pause.runId, phase: "awaitingDecision", manualPause: false, device: "available",
+  });
 }
 export let autofill = createAutofillMock();
 export function previewGrandAutofill() {
@@ -132,10 +144,14 @@ export function resetPreviewSettings() {
   pinPreview = createPinPreview();
   pinReadState = undefined;
   pause = null;
+  automation = createAutomationPreview();
+  controlReadFailed = false;
   autofill = createAutofillMock();
 }
 
-interface PreviewArgs extends AutofillArgs {
+interface PreviewArgs extends AutofillArgs, Partial<SetAutomationRunPausedRequest> {
+  checkId?: number;
+  decision?: "retry" | "stop";
   backend?: string;
   value?: unknown;
   action?: unknown;
@@ -144,11 +160,12 @@ interface PreviewArgs extends AutofillArgs {
   candidateId?: string;
   craftEssenceId?: number;
   grandBondOnly?: boolean;
-  mode?: EmulatorMode;
+  mode?: EmulatorMode | CraftEssenceEnhancementMode;
   path?: string | null;
 }
 
 export async function invoke(command: string, args?: PreviewArgs) {
+  if (command === "get_automation_control" && controlReadFailed) throw new Error("连接超时");
   const field = switches.get(command);
   if (field) {
     recognition = { ...recognition, [field]: args?.value };
@@ -196,10 +213,19 @@ export async function invoke(command: string, args?: PreviewArgs) {
       return;
     case "get_pinned_support_pause":
       return pause;
-    case "resolve_pinned_support_pause":
+    case "resolve_pinned_support_pause": {
+      const active = automation.active;
+      if (!pause || args?.runId !== pause.runId || args.checkId !== pause.checkId
+        || active?.runId !== pause.runId || active.phase !== "awaitingDecision") {
+        throw new Error("助战暂停状态已变化");
+      }
       pause = null;
       window.dispatchEvent(new CustomEvent("pinned-support-pause-updated", { detail: null }));
+      previewAutomationControl(args.decision === "stop" ? null : {
+        ...active, phase: active.device === "available" && !active.manualPause ? "running" : "paused",
+      });
       return;
+    }
     case "get_servant_portrait_path":
       return args?.servantId === 1 && pinPreview.saved.size > 0 ? mashPortrait : null;
     case "get_servant_face_path":
@@ -252,13 +278,8 @@ export async function invoke(command: string, args?: PreviewArgs) {
       return pause ? "CN" : profile.server;
     case "set_server":
       return null;
-    case "get_automation_status":
-    case "get_enhancement_automation_status":
-    case "get_friend_point_summon_automation_status":
-    case "get_lottery_draw_status":
-      return { status: "idle" };
-    case "get_craft_essence_enhancement_automation_status":
-      return { status: "idle", mode: "qpEfficient" };
+    case "stop_automation_after_current":
+      return null;
     case "get_device_connection":
       return connection;
     case "set_device_backend":
@@ -300,7 +321,7 @@ export async function invoke(command: string, args?: PreviewArgs) {
     }
     case "select_emulator":
       emulator = {
-        ...emulator, mode: args?.mode ?? "auto", selectedPath: args?.path ?? null, otherOverrideReady: false,
+        ...emulator, mode: (args?.mode as EmulatorMode) ?? "auto", selectedPath: args?.path ?? null, otherOverrideReady: false,
       };
       return null;
     case "allow_other_emulator_once":
@@ -325,8 +346,11 @@ export async function invoke(command: string, args?: PreviewArgs) {
       return catalog;
     case "get_attack_card_icon_paths":
       return ["宝具", "红卡", "蓝卡", "绿卡", "任意"].map(name => ({ path: null, name }));
-    default:
+    default: {
+      const result = automation.invoke(command, args);
+      if (result !== undefined) return result;
       throw new Error(`Storybook 未提供命令示例数据 ${command}`);
+    }
   }
 }
 

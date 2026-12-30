@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { renderTaskWindow } from "../../../test/renderTaskWindow";
+import type { AutomationControlSnapshot } from "../../../types/automationControl";
 import type { LotteryDrawPosition } from "../../../types/lotteryDraw";
 import { LotteryDrawPage } from "../LotteryDrawPage";
 
@@ -52,6 +54,48 @@ describe("LotteryDrawPage position selection", () => {
     await user.click(start);
     expect(invoke).toHaveBeenCalledWith("start_lottery_draw");
     expect(capture).not.toHaveBeenCalled();
+  });
+
+  it("confirms a pause without draw progress and stops directly while paused", async () => {
+    const user = userEvent.setup();
+    const target = { kind: "lotteryDraw", runId: "draw-1" } as const;
+    const active = { ...target, phase: "running", manualPause: false, device: "available" } as const;
+    let control: AutomationControlSnapshot = { revision: 1, active };
+    let publish!: () => void;
+    let stopping = false;
+    vi.mocked(listen).mockImplementation(async (event, handler) => {
+      if (event === "automation-control-changed") publish = () => handler({ event, id: 1, payload: control });
+      return () => {};
+    });
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command === "get_lottery_draw_status") return { status: stopping ? "stopping" : "running" };
+      if (command === "get_automation_control") return control;
+      if (command === "set_automation_run_paused") {
+        return { revision: 2, active: { ...active, phase: "pausing", manualPause: true } };
+      }
+      if (command === "stop_lottery_draw") {
+        stopping = true;
+        control = { revision: 4, active: { ...active, phase: "stopping" } };
+      }
+      return null;
+    });
+    renderTaskWindow(<LotteryDrawPage onBack={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: "暂停任务" }));
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { ...target, paused: true });
+    expect(screen.getByRole("status")).toHaveTextContent("正在暂停");
+    expect(screen.queryByRole("button", { name: /暂停任务|撤回暂停|继续任务/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
+    control = { revision: 3, active: { ...active, phase: "paused", manualPause: true } };
+    act(publish);
+    expect(screen.getByRole("status")).toHaveTextContent("已暂停");
+    expect(screen.queryByText("正在抽取…")).toBeNull();
+    expect(screen.getByRole("button", { name: "继续任务" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "选择位置" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "停止" }));
+    expect(invoke).toHaveBeenCalledWith("stop_lottery_draw");
+    expect(invoke).not.toHaveBeenCalledWith("set_automation_run_paused", { ...target, paused: false });
+    expect(await screen.findByRole("button", { name: "正在停止…" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "继续任务" })).toBeNull();
   });
 
   it("maps a click on the rendered image, then shows the saved point when reopened", async () => {
@@ -104,5 +148,39 @@ describe("LotteryDrawPage position selection", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(save).toHaveBeenCalledTimes(2);
     expect(save).toHaveBeenLastCalledWith({ x: 0.75, y: 0.2 });
+  });
+
+  it("clears the stopping state on the stopped event when control subscription failed", async () => {
+    const user = userEvent.setup();
+    const run = { kind: "lotteryDraw", runId: "draw-1", manualPause: false, device: "available" } as const;
+    let status: "running" | "stopping" | "stopped" = "running";
+    let publish!: () => void;
+    const readControl = vi.fn((): AutomationControlSnapshot => status === "stopped"
+      ? { revision: 3, active: null }
+      : { revision: status === "running" ? 1 : 2, active: { ...run, phase: status } });
+    vi.mocked(listen).mockImplementation(async (event, handler) => {
+      if (event === "automation-control-changed") throw new Error("监听失败");
+      if (event === "lottery-draw-status") publish = () => handler({ event, id: 1, payload: { status } });
+      return () => {};
+    });
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command === "get_automation_control") return readControl();
+      if (command === "get_lottery_draw_status") return { status };
+      if (command === "stop_lottery_draw") {
+        status = "stopping";
+        publish();
+      }
+      return null;
+    });
+    renderTaskWindow(<LotteryDrawPage onBack={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: "停止" }));
+    expect(screen.getByRole("button", { name: "正在停止…" })).toBeDisabled();
+    readControl.mockClear();
+    status = "stopped";
+    await act(async () => publish());
+    expect(screen.getByRole("button", { name: "开始抽取" })).toBeEnabled();
+    expect(screen.getByRole("status")).toHaveTextContent("已停止");
+    expect(screen.queryByText(/正在停止/)).toBeNull();
+    expect(readControl).toHaveBeenCalledOnce();
   });
 });

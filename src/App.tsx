@@ -239,11 +239,14 @@ function App({
     [battleStartPanel]
   );
 
+  const tasks = useWindowTasks(appendOperationLog, setBattleRunStatus);
+  const refreshControl = tasks.control.refresh;
   const handleStopBattle = useCallback(() => {
     void invoke("stop_automation")
       .then(() => appendOperationLog("已请求停止自动化"))
-      .catch((error) => appendOperationLog(`停止失败: ${String(error)}`, "warn"));
-  }, [appendOperationLog]);
+      .catch((error) => appendOperationLog(`停止失败: ${String(error)}`, "warn"))
+      .finally(refreshControl);
+  }, [appendOperationLog, refreshControl]);
 
   const handleBattleAutomationStartFailed = useCallback(() => {
     setBattleRunStatus((current) =>
@@ -254,11 +257,12 @@ function App({
   }, []);
 
   useEffect(() => {
-    const unlisten = listen<number | null>("mcp-battle-started", ({ payload }) =>
-      handleBattleAutomationStart(payload)
-    );
+    const unlisten = listen<number | null>("mcp-battle-started", ({ payload }) => {
+      handleBattleAutomationStart(payload);
+      refreshControl();
+    });
     return () => { void unlisten.then((fn) => fn()); };
-  }, [handleBattleAutomationStart]);
+  }, [handleBattleAutomationStart, refreshControl]);
 
   const handleOperationLogOpenChange = useCallback((open: boolean) => {
     setBottomPanel((current) => open ? "operationLog" : current === "operationLog" ? "none" : current);
@@ -306,8 +310,6 @@ function App({
       appendOperationLog(`截图失败: ${String(err)}`);
     }
   }, [appendOperationLog, handleOperationLogOpenChange]);
-
-  const tasks = useWindowTasks(appendOperationLog, setBattleRunStatus);
 
   useEffect(() => {
     if (!startupReady) return;

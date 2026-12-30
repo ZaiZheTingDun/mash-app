@@ -17,7 +17,8 @@ import { invoke } from "../../tauri";
 import type { LogLevel, OperationLogEntry } from "../../operationLog";
 import { DeviceSelector } from "./DeviceSelector";
 import { OperationLogPanel } from "./OperationLogPanel";
-import { useTaskStatus } from "./useWindowTasks";
+import { useBattleDecision, useTaskStatus } from "./useWindowTasks";
+import { taskNames } from "./automationControlView";
 import { SERVERS, SERVER_LABELS, isServer, type Server } from "../../types/server";
 import type { Servant } from "../../types/servant";
 import type { AppTheme, AppThemePreference } from "../../types/theme";
@@ -93,8 +94,10 @@ export function StatusBar({
   const [server, setServer] = useState<Server>("JP");
   const [serverError, setServerError] = useState("");
   const serverRevision = useRef(0);
-  const { busy: runnerRunning } = useTaskStatus();
-  const supportPause = usePinnedSupportPause(server === "CN");
+  const { busy: runnerRunning, control: { active, view } } = useTaskStatus();
+  const support = usePinnedSupportPause(server === "CN");
+  const matching = useBattleDecision("support", support?.report?.runId);
+  const supportPause = matching ? support : null;
 
   useEffect(() => {
     const revision = serverRevision.current;
@@ -129,10 +132,14 @@ export function StatusBar({
     onThemeChange(nextPreference);
   }, [theme, themePreference, onThemeChange]);
 
-  const runs = battleRunStatus && (battleRunStatus.maxRuns == null
+  const attention = view?.ending ? view.state : supportPause?.report ? "已暂停"
+    : view && (view.holding || view.waiting) ? view.state : null;
+  const otherTask = active && active.kind !== "battle" && taskNames[active.kind];
+  const runs = !attention && !otherTask && battleRunStatus && (battleRunStatus.maxRuns == null
     ? String(battleRunStatus.completedRuns)
     : `${battleRunStatus.completedRuns}/${battleRunStatus.maxRuns}`);
-  const runLabel = supportPause?.report ? "运行状态 · 已暂停" : runs ? `运行状态（${runs} 次）` : "运行状态";
+  const runLabel = attention || otherTask ? `运行状态 · ${attention || otherTask}`
+    : runs ? `运行状态（${runs} 次）` : "运行状态";
   const themeLabel = themePreference === "system" ? "跟随系统" : theme === "dark" ? "深色" : "浅色";
   const themeAction = `切换主题模式，当前${themeLabel}`;
 
@@ -198,8 +205,8 @@ export function StatusBar({
             aria-pressed={battleRunStatusOpen}
             onClick={() => onBattleRunStatusOpenChange?.(!battleRunStatusOpen)}
           >
-            {supportPause?.report ? <PauseIcon width={14} height={14} /> : <ClockIcon width={14} height={14} />}
-            <Text size="1" className="status-run-label">{runLabel}</Text>
+            {attention && !view?.ending ? <PauseIcon width={14} height={14} /> : <ClockIcon width={14} height={14} />}
+            <Text size="1" className={attention || otherTask ? "status-run-label status-run-state" : "status-run-label"}>{runLabel}</Text>
             {runs && <Text size="1" className="status-run-count">{runs}</Text>}
           </Button>
           {availableUpdate && (

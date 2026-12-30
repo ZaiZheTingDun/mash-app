@@ -127,6 +127,71 @@ describe("CraftEssenceEnhancementPage", () => {
     expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
   });
 
+  it.each([
+    ["qpEfficient", "节省 QP 策略"],
+    ["fast", "快速策略"],
+  ])("returns to the paused %s task without losing its screen or strategy", async (mode, strategy) => {
+    const user = userEvent.setup();
+    const target = { kind: "craftEssenceEnhancement", runId: "craft-1" };
+    const active = { ...target, phase: "paused", manualPause: true, device: "available" };
+    let progress!: () => void;
+    vi.mocked(listen).mockImplementation(async (event, handler) => {
+      if (event === "craft-essence-enhancement-automation-status") {
+        progress = () => handler({ event, id: 1, payload: { status: "running", mode, currentScreen: "CraftEssenceSelect" } });
+      }
+      return () => {};
+    });
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command === "get_craft_essence_enhancement_automation_status") return { status: "running", mode };
+      if (command === "get_automation_control") return { revision: 1, active };
+      if (command === "set_automation_run_paused") {
+        return { revision: 2, active: { ...active, phase: "running", manualPause: false } };
+      }
+      return null;
+    });
+    const page = <CraftEssenceEnhancementPage onBack={vi.fn()} />;
+    const view = renderTaskWindow(page);
+    act(progress);
+    await screen.findByRole("button", { name: "继续任务" });
+    view.rerender(<div />);
+    view.rerender(page);
+    expect(await screen.findByText("当前页面：选择礼装")).toBeVisible();
+    const selected = screen.getByRole("radio", { name: strategy });
+    expect(selected).toBeChecked();
+    expect(selected).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "继续任务" }));
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { ...target, paused: false });
+    expect(await screen.findByRole("button", { name: "暂停任务" })).toBeEnabled();
+    expect(screen.getByText("当前页面：选择礼装")).toBeVisible();
+    expect(selected).toBeChecked();
+    expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
+  });
+
+  it("keeps the original stop action and permits retrying a failed status read while paused", async () => {
+    const user = userEvent.setup();
+    const status = vi.fn().mockResolvedValue({ status: "running", mode: "fast" });
+    const active = { kind: "craftEssenceEnhancement", runId: "craft-2", phase: "paused", manualPause: true, device: "available" };
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command === "get_craft_essence_enhancement_automation_status") return status();
+      if (command === "get_automation_control") return { revision: 1, active };
+      return null;
+    });
+    const page = <CraftEssenceEnhancementPage onBack={vi.fn()} />;
+    const view = renderTaskWindow(page);
+    await screen.findByRole("button", { name: "停止" });
+    status.mockRejectedValueOnce("窗口暂时无响应");
+    view.rerender(<div />);
+    view.rerender(page);
+    expect(await screen.findByRole("alert")).toHaveTextContent("窗口暂时无响应");
+    expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "重新读取" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "继续任务" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "停止" }));
+    expect(invoke).toHaveBeenCalledWith("stop_craft_essence_enhancement_automation");
+    expect(invoke).not.toHaveBeenCalledWith("set_automation_run_paused", expect.anything());
+  });
+
   it.each(["finished", "error"] as const)("returns to idle controls after a %s event", async (status) => {
     let handler:
       | ((event: Event<{ status: "finished" | "error"; currentScreen: string; message: string }>) => void)

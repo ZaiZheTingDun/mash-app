@@ -8,6 +8,7 @@ import { SectionHeading } from "../../components/common/SectionHeading";
 import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
 import { convertFileSrc, invoke } from "../../tauri";
+import { TaskControl } from "../status/TaskControl";
 import { useTaskStatus } from "../status/useWindowTasks";
 import { ProjectBar } from "../projects/ProjectBar";
 import type { Server } from "../../types/server";
@@ -59,9 +60,9 @@ function RankUpQuestServerPage({
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { snapshot, starting, busy, start, initiator, refresh } = useTaskStatus().battle;
+  const { snapshot, starting, inProgress, start, initiator, refresh } = useTaskStatus().battle;
   const startCommand = interlude ? "start_interlude_automation" : "start_rank_up_quest_automation";
-  const running = initiator?.command === startCommand && (starting || busy);
+  const running = initiator?.command === startCommand && inProgress;
   const mode = running ? initiator.mode : draftMode;
   const currentScreen = !starting && snapshot?.currentScreen;
   const captureRequest = useRef(0);
@@ -109,12 +110,15 @@ function RankUpQuestServerPage({
   function startQuest({ command, request }: NonNullable<typeof pendingStart>) {
     setPendingStart(null);
     setError(null);
-    onAutomationStart?.();
-    void start(() => invoke(command, request), { command, mode: request.workflow.mode }).catch((value) => {
+    // Keep an existing battle's statistics and log until Rust accepts a replacement.
+    if (!inProgress) onAutomationStart?.();
+    void start(() => invoke(command, request), { command, mode: request.workflow.mode }).then(() => {
+      if (inProgress) onAutomationStart?.();
+    }, (value) => {
       const message = `启动失败: ${String(value)}`;
       setError(message);
       onLogEntry?.(message);
-      onAutomationStartFailed?.();
+      if (!inProgress) onAutomationStartFailed?.();
     });
   }
 
@@ -251,6 +255,7 @@ function RankUpQuestServerPage({
         <FooterNote className="task-status" role={statusError ? "alert" : "status"}>
           {statusMessage}
         </FooterNote>
+        {running && <TaskControl kind="battle" running={running} />}
         <TaskActionButton label={running ? "停止" : `开始${title}`} running={running} disabled={!running && !canStart}
           onClick={running ? () => void invoke("stop_automation").then(refresh) : handleStart} />
       </Flex>

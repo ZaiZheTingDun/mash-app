@@ -13,6 +13,8 @@
 
 ## 执行控制
 
+两种策略都能在[强化概念礼装页](../../src/features/craft-essence-enhancement/CraftEssenceEnhancementPage.tsx)或同一账号的「运行状态」面板中[请求暂停](README.md#桌面端暂停与继续)，实际暂停后可继续。等待暂停和已暂停时，页面保留当前策略和最近识别的画面，仍可在页脚直接停止。由友情点召唤触发的强化在[召唤页](friend-point-summon-automation.md#执行控制与计时)或面板中控制。
+
 [独立启动](../../src-tauri/src/commands/automation/craft_essence.rs)受理后安装本账号的策略和控制句柄，未指定策略时使用 `qpEfficient`。节省 QP 和快速策略都通过[统一控制协议](README.md#统一控制协议)登记 `craftEssenceEnhancement`，每次运行分配新的 `runId`。暂停和继续只更新控制快照，原业务查询和事件继续携带 `mode`。友情点联动使用召唤任务的身份。
 
 启动准备和执行器共用同一个 `AutomationRun` 的控制。停止命令和账号关闭都能唤醒等待。停止回到空闲，正常结束报告完成，识别或触控失败按原有错误规则处理。只有顶层任务在清理会话、释放设备后发布终态。

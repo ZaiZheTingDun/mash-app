@@ -530,6 +530,47 @@ for (const { id, type } of Object.values(index.entries)) {
   });
 }
 
+for (const view of [desktop, narrow]) {
+  for (const id of [
+    "公共组件-stopafterroundbutton--pausing", "公共组件-stopafterroundbutton--paused", "公共组件-stopafterroundbutton--retry",
+    "automation-tasks--lottery", "automation-tasks--craft-essence", "automation-tasks--servant",
+    "friend-point-summon--paused", "friend-point-summon--cleanup-paused",
+    "status-bar--device-wait", "status-bar--control-retry",
+  ]) {
+    test(`task control ${id} at ${view.fontScale}%`, async ({ page }) => {
+      await renderStory(page, id, view);
+      const actions = page.locator(".battle-footer, .page-footer, .battle-controls, .battle-run-status-panel").filter({
+        has: page.locator(".task-control"),
+      });
+      const pausing = id.endsWith("--pausing") || id === "automation-tasks--servant";
+      const control = pausing
+        ? actions.getByRole("button", { name: /^停止(任务)?$/ })
+        : actions.locator(".task-control button").first();
+      await control.focus();
+      for (const width of [599, 601, 849, 851]) {
+        await page.setViewportSize({ width, height: view.height });
+        await expect(control).toBeFocused();
+        await expect(actions.locator(".task-control-info")).toBeInViewport({ ratio: 1 });
+        for (const button of await actions.getByRole("button").all()) {
+          await expect(button).toBeInViewport({ ratio: 1 });
+          if (await button.isEnabled()) await button.hover({ trial: true, timeout: 2000 });
+        }
+        await expectTextFits(actions.locator(".stop-after-round-copy > span, .task-action-copy strong, .task-control-info"), false);
+      }
+      if (pausing) {
+        await page.keyboard.press("Enter");
+        await expect(page.getByRole("button", { name: /^开始(任务)?$/ })).toBeEnabled();
+      } else if (id.endsWith("retry")) {
+        await page.keyboard.press("Enter");
+        await expect(actions.getByRole("button", { name: /暂停任务|继续任务/ })).toBeEnabled();
+      } else if (id === "status-bar--device-wait") {
+        await page.keyboard.press("Enter");
+        await expect(actions.getByRole("button", { name: "暂停任务" })).toBeEnabled();
+      }
+    });
+  }
+}
+
 test("emulator preview supports adding, selecting and skipping", async ({ page }) => {
   await renderStory(page, "dialog-actions--emulator", desktop);
   await page.getByRole("button", { name: "添加 MuMu 安装目录" }).click();

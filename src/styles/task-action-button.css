@@ -112,6 +112,77 @@
   min-width: 0;
 }
 
+.task-control,
+.task-control-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+  gap: var(--mash-space-9);
+}
+
+.task-control-info {
+  display: grid;
+  gap: var(--mash-space-6);
+  min-width: 0;
+  max-width: 12em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  color: var(--gray-11);
+}
+
+.task-control-error {
+  justify-content: flex-start;
+}
+
+.task-control-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  justify-content: space-between;
+  padding-bottom: var(--mash-space-12);
+  margin-bottom: var(--mash-space-9);
+  border-bottom: 1px solid var(--gray-5);
+}
+
+.task-control-panel .task-control-info {
+  max-width: 100%;
+  color: var(--gray-12);
+}
+
+/* Preserve the primary action when the control explanation needs a second row. */
+.workspace-page > .page-footer:has(.task-control),
+.battle-page .battle-footer:has(.task-control) {
+  flex-basis: auto;
+  flex-wrap: wrap;
+}
+
+.battle-task-actions:has(.task-control) {
+  min-width: 0;
+  flex-wrap: wrap;
+  row-gap: var(--mash-space-6);
+}
+
+.battle-task-actions > .battle-task-action-divider:first-child {
+  display: none;
+}
+
+@media (max-width: 850px) {
+  .battle-task-actions > .task-control {
+    flex-basis: 100%;
+  }
+
+  .battle-task-actions > .task-control + .battle-task-action-divider {
+    display: none;
+  }
+
+  .page-footer > .rt-Flex:has(.task-control) {
+    max-width: 100%;
+    margin-left: auto;
+    column-gap: var(--mash-space-9);
+  }
+}
+
 .stop-after-round-diamond {
   width: 19.5px;
   height: 19.5px;

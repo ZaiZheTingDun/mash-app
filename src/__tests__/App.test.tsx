@@ -12,6 +12,7 @@ import App from "../App";
 import { renderWithTheme } from "../test/renderWithTheme";
 import { createInitialProjectSlots } from "../features/team/projectSlots";
 import { EMPTY_AP_RECOVERY_USAGE } from "../types/battleRunStatus";
+import type { AutomationControlSnapshot } from "../types/automationControl";
 import type { Project } from "../types/project";
 import type { SelfCheckStatus } from "../types/selfCheck";
 import type { PacketCaptureWorkspace } from "../types/packetCapture";
@@ -44,6 +45,25 @@ function mockWindowEvents() {
   return (event: string, id: number, payload: unknown = null) => {
     handlers.get(event)?.forEach((handler) => handler({ event, id, payload }));
   };
+}
+
+// Keep control revisions independent from business events, including during silent pauses.
+function mockAutomationControl() {
+  const original = vi.mocked(invoke).getMockImplementation()!;
+  let snapshot: AutomationControlSnapshot = { revision: 0, active: null };
+  const update = (active: AutomationControlSnapshot["active"]) => {
+    snapshot = { revision: snapshot.revision + 1, active };
+    return snapshot;
+  };
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "get_automation_control") return snapshot;
+    if (name === "set_automation_run_paused" && snapshot.active) {
+      const paused = !!args && "paused" in args && args.paused === true;
+      return update({ ...snapshot.active, phase: paused ? "paused" : "running", manualPause: paused });
+    }
+    return original(name, args);
+  });
+  return update;
 }
 
 const projects: Project[] = [
@@ -92,6 +112,8 @@ function installAppMock(
 ) {
   mockInvoke(async (cmd: string, args) => {
     switch (cmd) {
+      case "get_automation_control":
+        return { revision: 0, active: null };
       case "get_packet_capture_workspace":
         return { capture: { phase: "idle", serial: null, message: "", warnings: [], retryAfterMs: 1000 }, history: { revision: 0, records: [], defaultRecordId: null } };
       case "setup_packet_capture":
@@ -440,23 +462,22 @@ describe("App active project restore", () => {
     expect(invoke).not.toHaveBeenCalledWith("start_packet_capture");
   });
 
-  it("starts and stops lottery draw from tools and restores its Rust status on return", async () => {
+  it("resumes a paused lottery draw from home and keeps selection and stop on return", async () => {
     let status: LotteryDrawStatus = { status: "idle" };
-    let emitStatus: (() => void) | undefined;
-    vi.mocked(listen).mockImplementation(async (event, handler) => {
-      if (event === "lottery-draw-status") {
-        emitStatus = () => handler({ event, id: 0, payload: status } as Parameters<typeof handler>[0]);
-        return () => { emitStatus = undefined; };
-      }
-      return () => {};
-    });
+    const publish = mockWindowEvents();
     installAppMock("project-1");
+    const updateControl = mockAutomationControl();
+    const lottery = { kind: "lotteryDraw", device: "available", manualPause: false } as const;
+    let runs = 0;
     const appInvoke = vi.mocked(invoke).getMockImplementation()!;
     vi.mocked(invoke).mockImplementation(async (command, args) => {
       if (command === "get_lottery_draw_status") return status;
       if (command === "start_lottery_draw" || command === "stop_lottery_draw") {
-        status = { status: command === "start_lottery_draw" ? "starting" : "stopping" };
-        emitStatus?.();
+        const phase = command === "start_lottery_draw" ? "starting" : "stopping";
+        if (phase === "starting") runs++;
+        status = { status: phase };
+        publish("lottery-draw-status", 0, status);
+        publish("automation-control-changed", 1, updateControl({ ...lottery, runId: `draw-${runs}`, phase }));
         return;
       }
       return appInvoke(command, args);
@@ -473,30 +494,46 @@ describe("App active project restore", () => {
     expect(screen.getByText(/打开游戏的无限池页面/)).toBeVisible();
     expect(invoke).not.toHaveBeenCalledWith("start_lottery_draw");
     await user.click(screen.getByRole("button", { name: "开始抽取" }));
+    expect(invoke).not.toHaveBeenCalledWith("capture_lottery_draw_screen");
     expect(screen.getByRole("status")).toHaveTextContent("正在连接设备");
     expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
 
     await act(async () => {
       status = { status: "running" };
-      emitStatus?.();
+      publish("lottery-draw-status", 0, status);
+      publish("automation-control-changed", 1, updateControl({ ...lottery, runId: "draw-1", phase: "running" }));
     });
     expect(screen.getByRole("status")).toHaveTextContent("正在抽取");
+    await user.click(screen.getByRole("button", { name: "暂停任务" }));
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { kind: "lotteryDraw", runId: "draw-1", paused: true });
+    expect(screen.getByRole("status")).toHaveTextContent("已暂停");
+    expect(screen.getByRole("button", { name: "日服" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "返回" }));
+    await user.click(screen.getByRole("button", { name: /运行状态.*已暂停/ }));
+    expect(screen.getByRole("status")).toHaveTextContent("奖池抽取 · 已暂停");
+    await user.click(screen.getByRole("button", { name: "继续任务" }));
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { kind: "lotteryDraw", runId: "draw-1", paused: false });
+    await user.click(screen.getByRole("button", { name: "关闭运行状态" }));
     await openLottery();
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("正在抽取"));
+    expect(screen.getByRole("button", { name: "选择位置" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "暂停任务" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "停止" }));
     expect(invoke).toHaveBeenCalledWith("stop_lottery_draw");
     expect(screen.getByRole("button", { name: "正在停止…" })).toBeDisabled();
 
     await act(async () => {
       status = { status: "stopped" };
-      emitStatus?.();
+      publish("automation-control-changed", 1, updateControl(null));
+      publish("lottery-draw-status", 0, status);
     });
     expect(screen.getByRole("status")).toHaveTextContent("已停止");
+    expect(screen.getByRole("button", { name: "日服" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "开始抽取" }));
     await act(async () => {
       status = { status: "error", message: "设备已断开，请重新连接后开始" };
-      emitStatus?.();
+      publish("automation-control-changed", 1, updateControl(null));
+      publish("lottery-draw-status", 0, status);
     });
     expect(screen.getByRole("alert")).toHaveTextContent("设备已断开，请重新连接后开始");
     expect(screen.getByRole("button", { name: "开始抽取" })).toBeEnabled();
@@ -1382,19 +1419,13 @@ describe("App active project restore", () => {
     ["强化", "Windows", "开始制作丸子", "craft_essence_enhancement_automation", "craft-essence-enhancement-automation-status"],
     ["友情点召唤", "native event", "开始召唤", "friend_point_summon_automation", "friend-point-summon-automation-status"],
     ["强化", "native event", "开始制作丸子", "craft_essence_enhancement_automation", "craft-essence-enhancement-automation-status"],
-  ] as const)("restores %s after the %s packet capture menu without restarting it", async (page, menu, start, command, event) => {
-    const listeners = new Map<string, Set<Parameters<typeof listen>[1]>>();
-    vi.mocked(listen).mockImplementation(async (name, handler) => {
-      const current = listeners.get(name) ?? new Set();
-      current.add(handler);
-      listeners.set(name, current);
-      return () => { current.delete(handler); };
-    });
-    const emit = (name: string, payload: unknown) => act(async () => {
-      for (const handler of listeners.get(name) ?? []) handler({ event: name, id: 1, payload });
-    });
+  ] as const)("resumes the same %s after settings and the %s packet capture menu", async (page, menu, start, command, event) => {
+    const publish = mockWindowEvents();
+    const emit = (name: string, payload: unknown) => act(async () => publish(name, 1, payload));
     installAppMock("project-1");
+    const updateControl = mockAutomationControl();
     const original = vi.mocked(invoke).getMockImplementation()!;
+    const target = { kind: page === "强化" ? "craftEssenceEnhancement" : "friendPointSummon", runId: "task-1" } as const;
     let active = false;
     let mode: unknown;
     vi.mocked(invoke).mockImplementation(async (name, args) => {
@@ -1403,6 +1434,7 @@ describe("App active project restore", () => {
       if (name === `get_${command}_status`) return active ? { status: "running", mode } : { status: "idle" };
       if (name === `start_${command}`) {
         active = true;
+        updateControl({ ...target, phase: "running", manualPause: false, device: "available" });
         mode = args && "mode" in args ? args.mode : undefined;
       }
       return original(name, args);
@@ -1426,38 +1458,62 @@ describe("App active project restore", () => {
     }
     if (page === "强化") await user.click(screen.getByRole("radio", { name: "快速策略" }));
     await click(start);
-    if (page === "强化") expect(mode).toBe("fast");
-    await emit(event, { status: "running", message: "任务已开始", mode });
-    if (menu === "Windows") {
-      vi.mocked(emitMenu).mockImplementationOnce(async (name, payload) => {
-        for (const handler of listeners.get(name) ?? []) handler({ event: name, id: 2, payload });
+    if (page === "强化") {
+      expect(invoke).toHaveBeenCalledWith(`start_${command}`, { mode: "fast" });
+      await emit(event, { status: "running", message: "选择素材", currentScreen: "MaterialSelect", mode });
+    } else {
+      expect(invoke).toHaveBeenCalledWith(`start_${command}`, {
+        options: { cleanupOnly: false, batchLimit: 5, sellServants: false, emberStars: [4], craftMode: null },
       });
+      await emit(event, {
+        status: "running", currentScreen: "FriendPointSummonResult", message: "完成第 2 批",
+        completedBatches: 2, summonedCount: 200,
+      });
+    }
+    await click("暂停任务");
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { ...target, paused: true });
+    await user.click(await revealSettings(user));
+    await screen.findByRole("main", { name: "设置" });
+    expect(screen.getByRole("button", { name: /运行状态.*已暂停/ })).toBeVisible();
+    await click("关闭设置");
+    expect(screen.getByRole("button", { name: "继续任务" })).toBeEnabled();
+    if (menu === "Windows") {
+      vi.mocked(emitMenu).mockImplementationOnce(async (name, payload) => publish(name, 2, payload));
       await click("应用菜单");
       await user.click(await screen.findByRole("menuitem", { name: "抓包…" }));
     } else {
       await emit("packet-capture-requested", null);
     }
     await screen.findByRole("main", { name: "抓包" });
+    expect(screen.getByRole("button", { name: /运行状态.*已暂停/ })).toBeVisible();
     await click("返回");
+    await user.click(screen.getByRole("button", { name: /运行状态.*已暂停/ }));
+    expect(screen.getByRole("button", { name: "继续任务" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "停止战斗" })).toBeNull();
+    await click("关闭运行状态");
     await openTask();
     if (page === "友情点召唤") {
-      await emit(event, {
-        status: "running", currentScreen: "FriendPointSummonResult", message: "完成第 2 批",
-        completedBatches: 2, summonedCount: 200,
-      });
+      expect(screen.getByText("当前页面：召唤结果")).toBeVisible();
       expect(screen.getAllByRole("definition").map(item => item.textContent)).toEqual(["2 / 5批", "200次"]);
       expect(screen.getByText("自动变还 · ★4 狗粮")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "从者仓满时" })).not.toBeInTheDocument();
     } else {
+      expect(screen.getByText("当前页面：选择素材")).toBeVisible();
       const fast = screen.getByRole("radio", { name: "快速策略" });
       expect(fast).toBeChecked();
       expect(fast).toBeDisabled();
     }
     expect(screen.getByRole("button", { name: "国服" })).toBeDisabled();
+    await click("继续任务");
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { ...target, paused: false });
+    expect(screen.getByRole("button", { name: "暂停任务" })).toBeEnabled();
+    expect(screen.getByText(page === "强化" ? "当前页面：选择素材" : "当前页面：召唤结果")).toBeVisible();
     await click(page === "强化" ? "停止" : "停止召唤");
     expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === `start_${command}`)).toHaveLength(1);
     expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === `stop_${command}`)).toHaveLength(1);
     active = false;
+    await emit("automation-control-changed", updateControl(null));
+    expect(screen.getByRole("button", { name: "国服" })).toBeDisabled();
     await emit(event, { status: "idle", message: "任务已停止" });
     expect(screen.getByRole("button", { name: start })).toBeEnabled();
     expect(screen.getByRole("button", { name: "国服" })).toBeEnabled();
@@ -1612,18 +1668,23 @@ describe("App active project restore", () => {
     }
   });
 
-  it("stops an MCP battle from the shared status panel", async () => {
-    let onMcpBattleStart: Parameters<typeof listen>[1] | undefined;
-    vi.mocked(listen).mockImplementation(async (event, handler) => {
-      if (event === "mcp-battle-started") onMcpBattleStart = handler;
-      return () => {};
-    });
+  it("pauses, resumes and stops an MCP battle from the shared status panel", async () => {
+    const publish = mockWindowEvents();
     installAppMock("project-1", { battleStartPanel: "runStatus" });
+    const updateControl = mockAutomationControl();
+    const target = { kind: "battle", runId: "mcp-battle-1" } as const;
     const user = userEvent.setup();
     renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
     await screen.findByText("第一套");
 
-    await act(async () => onMcpBattleStart?.({ event: "mcp-battle-started", id: 0, payload: null }));
+    updateControl({ ...target, phase: "running", manualPause: false, device: "available" });
+    await act(async () => publish("mcp-battle-started", 0));
+    await user.click(await screen.findByRole("button", { name: "暂停任务" }));
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { ...target, paused: true });
+    expect(screen.getByRole("button", { name: "停止战斗" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "继续任务" }));
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { ...target, paused: false });
+    expect(screen.getByRole("button", { name: "暂停任务" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "停止战斗" }));
 
     expect(invoke).toHaveBeenCalledWith("stop_automation");
@@ -1820,6 +1881,70 @@ describe("App active project restore", () => {
     await screen.findByRole("button", { name: "日服" });
     expect(screen.getByRole("button", { name: "开始强化任务" })).toBeEnabled();
     expect(screen.getByRole("radio", { name: "按顺序完成所有强化任务" })).toBeChecked();
+  });
+
+  it.each(["running", "paused"] as const)("keeps the %s rank-up run when an interlude start is rejected", async phase => {
+    const publish = mockWindowEvents();
+    installAppMock("project-1", { battleStartPanel: "none" });
+    const updateControl = mockAutomationControl();
+    const original = vi.mocked(invoke).getMockImplementation()!;
+    const target = { kind: "battle", runId: "rank-1" } as const;
+    let status = "idle";
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "get_automation_status") return { status };
+      if (command === "start_rank_up_quest_automation") {
+        status = "running";
+        publish("automation-control-changed", 1, updateControl({ ...target, phase: "running", manualPause: false, device: "available" }));
+        publish("automation-status", 2, { status, message: "强化任务已开始" });
+        publish("battle-run-progress", 3, { completedRuns: 2, maxRuns: null, apRecoveryUsage: EMPTY_AP_RECOVERY_USAGE });
+        return;
+      }
+      if (command === "start_interlude_automation") {
+        // The current run can report progress while Rust is rejecting this start.
+        if (phase === "running") publish("automation-status", 4, { status, currentScreen: "Battle" });
+        throw new Error("已有战斗正在运行");
+      }
+      if (command === "set_automation_run_paused") {
+        const result = await original(command, args) as AutomationControlSnapshot;
+        status = result.active!.phase;
+        publish("automation-control-changed", 5, result);
+        publish("automation-status", 6, { status });
+        return result;
+      }
+      return original(command, args);
+    });
+    const user = userEvent.setup();
+    const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+    const openQuest = async (title: string) => {
+      await click("战斗");
+      await click(title);
+      await user.click(await screen.findByRole("radio", { name: "按顺序完成所有" + title }));
+      await click("开始" + title);
+    };
+    renderWithTheme(<App theme="light" themePreference="light" onThemeChange={vi.fn()} />);
+    await screen.findByText("第一套");
+    await click("主页");
+    await openQuest("强化任务");
+    if (phase === "paused") await click("暂停任务");
+    await act(async () => publish("packet-capture-requested", 7));
+    await screen.findByRole("main", { name: "抓包" });
+    await click("返回");
+    await openQuest("幕间物语");
+    expect(await screen.findByRole("alert")).toHaveTextContent("已有战斗正在运行");
+    expect(screen.queryAllByRole("button", { name: /暂停任务|继续任务|停止/ })).toHaveLength(0);
+    await click("操作日志");
+    expect(screen.getByText("强化任务已开始")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /^运行状态/ }));
+    expect(screen.getByText("运行轮次：").nextElementSibling).toHaveTextContent("2 次");
+    expect(screen.queryByText("战斗记录")).toBeNull();
+    await click("关闭运行状态");
+    await click("返回");
+    await click("战斗");
+    await click("强化任务");
+    expect(screen.getByRole("radio", { name: "按顺序完成所有强化任务" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "停止" })).toBeEnabled();
+    await click(phase === "paused" ? "继续任务" : "暂停任务");
+    expect(invoke).toHaveBeenCalledWith("set_automation_run_paused", { ...target, paused: phase !== "paused" });
   });
 
   it.each(["日服", "国服"])("opens Interlude automation from the %s battle menu", async (server) => {

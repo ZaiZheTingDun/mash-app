@@ -2,7 +2,6 @@ import { AlertDialog } from "../../components/common/MashDialog";
 import { PageHeader } from "../../components/common/PageHeader";
 import { FooterNote } from "../../components/common/FooterNote";
 import { TaskActionButton } from "../../components/common/TaskActionButton";
-import { PauseTaskButton } from "../../components/common/PauseTaskButton";
 import { StopAfterRoundButton } from "../../components/common/StopAfterRoundButton";
 import { useCallback, useState } from "react";
 import {
@@ -18,6 +17,8 @@ import {
   PlusIcon,
 } from "@radix-ui/react-icons";
 import { ProjectBar } from "../projects/ProjectBar";
+import { TaskControl } from "../status/TaskControl";
+import { useTaskStatus } from "../status/useWindowTasks";
 import { OptionCardRadioGroup } from "../../components/common/OptionCardRadioGroup";
 import { SectionHeading } from "../../components/common/SectionHeading";
 import type {
@@ -105,6 +106,7 @@ export function BattlePage({
   onLogEntry,
   battleRunStatus = null,
 }: BattlePageProps) {
+  const { start, refresh, initiator } = useTaskStatus().battle;
   const running = isBattleRunActive(battleRunStatus);
   const [pendingStart, setPendingStart] = useState<BattleStartRequest | null>(null);
   const [stopAfterCurrentRun, setStopAfterCurrentRun] = useState<number | null>(null);
@@ -135,7 +137,7 @@ export function BattlePage({
   const startAutomation = (request: BattleStartRequest) => {
     const { repeatMode, repeatCount } = request.overrides;
     onAutomationStart?.(repeatMode === "count" ? repeatCount : null);
-    invoke("start_automation", request).catch((err) => {
+    void start(() => invoke("start_automation", request)).catch((err) => {
       onLogEntry?.(`启动失败: ${String(err)}`);
       onAutomationStartFailed?.();
     });
@@ -157,18 +159,10 @@ export function BattlePage({
     invoke("stop_automation")
       .then(() => {
         onLogEntry?.("已请求停止自动化");
+        refresh();
       })
       .catch(console.error);
-  }, [onLogEntry]);
-
-  const paused = battleRunStatus?.phase === "paused";
-  const handlePauseToggle = useCallback(() => {
-    invoke("set_automation_paused", { paused: !paused })
-      .then(() => {
-        if (!paused) onLogEntry?.("已请求暂停，当前操作完成后生效");
-      })
-      .catch((error) => onLogEntry?.(`${paused ? "继续" : "暂停"}失败: ${String(error)}`));
-  }, [onLogEntry, paused]);
+  }, [onLogEntry, refresh]);
 
   const handleStopAfterCurrent = useCallback(() => {
     if (activeRunStartedAt == null) return;
@@ -337,7 +331,7 @@ export function BattlePage({
         <Flex align="center" justify="end" className="battle-task-actions">
           {running && (
             <>
-              <PauseTaskButton paused={paused} onClick={handlePauseToggle} />
+              {!initiator && <TaskControl kind="battle" running={running} />}
               <span className="battle-task-action-divider" aria-hidden="true" />
               <StopAfterRoundButton selected={stopAfterCurrentRequested} onClick={handleStopAfterCurrent} />
               <span className="battle-task-action-divider" aria-hidden="true" />

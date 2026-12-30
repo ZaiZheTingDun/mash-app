@@ -8,6 +8,8 @@ import copperFruitImage from "../../../src-tauri/resources/images/item_fruit_bro
 import saintQuartzImage from "../../../src-tauri/resources/images/item_saint_quartz.png";
 import type { BattleApRecoveryItem } from "../../types/project";
 import type { usePinnedSupportPause } from "./usePinnedSupportPause";
+import { useTaskStatus } from "./useWindowTasks";
+import { TaskControl } from "./TaskControl";
 import {
   battleRunAverageMs,
   battleRunRemainingMs,
@@ -72,6 +74,11 @@ export function BattleRunStatusPanel({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const active = isBattleRunActive(status);
   const report = supportPause?.report;
+  const { control } = useTaskStatus();
+  const current = control.active;
+  const battle = current?.kind === "battle" && control.view;
+  const historical = current && (!battle || !active);
+  const paused = report || (battle ? battle.waiting || current?.phase === "paused" : !current && status?.phase === "paused");
 
   useEffect(() => {
     if (!active) return;
@@ -89,10 +96,15 @@ export function BattleRunStatusPanel({
   if (status?.maxRuns != null) {
     if (status.completedRuns >= status.maxRuns) {
       estimateText = "已完成";
-    } else if (status.phase === "paused") {
+    } else if (active && paused) {
       estimateText = "已暂停";
+    } else if (active && battle && (battle.holding || battle.ending)) {
+      estimateText = battle.state;
     } else if (active) {
-      const remainingMs = battleRunRemainingMs(status, displayNowMs);
+      // The business "paused" event can arrive after a confirmed resume.
+      const remainingMs = battleRunRemainingMs(
+        battle && status.phase === "paused" ? { ...status, phase: "running" } : status, displayNowMs,
+      );
       estimateText =
         remainingMs == null
           ? "计算中..."
@@ -114,7 +126,7 @@ export function BattleRunStatusPanel({
   return (
     <Box className="operation-log-panel battle-run-status-panel">
       <Flex align="center" justify="between" className="operation-log-header">
-        <Text size="1" weight="bold">{report || status?.phase === "paused" ? "运行状态 · 已暂停" : "运行状态"}</Text>
+        <Text size="1" weight="bold">{paused ? "运行状态 · 已暂停" : "运行状态"}</Text>
         <Flex gap="2" align="center">
           {report && supportPause ? (
             <>
@@ -125,7 +137,7 @@ export function BattleRunStatusPanel({
                 停止战斗
               </Button>
             </>
-          ) : active && onStop && (
+          ) : (battle ? !battle.ending : !current && active) && onStop && (
             <Button size="1" variant="soft" color="red" onClick={onStop}>
               停止战斗
             </Button>
@@ -141,6 +153,7 @@ export function BattleRunStatusPanel({
         </Flex>
       </Flex>
       <Box className="operation-log-list">
+        <TaskControl panel />
         {supportPause?.error && (
           <Flex gap="2" align="center">
             <Text size="2" color="red">{supportPause.error}</Text>
@@ -161,12 +174,13 @@ export function BattleRunStatusPanel({
             </div>
           </>
         )}
-        {status == null && !hasDailyRecord && !report && !supportPause?.error ? (
+        {current === null && !control.error && status == null && !hasDailyRecord && !report && !supportPause?.error ? (
           <Text size="2" className="operation-log-placeholder">尚无运行记录</Text>
         ) : (
           <>
             {status != null && (
               <>
+                {historical && <Text as="div" size="1" weight="bold">战斗记录</Text>}
                 <div className="operation-log-entry">
                   <span className="operation-log-time">运行轮次：</span>
                   <span className="operation-log-msg">
