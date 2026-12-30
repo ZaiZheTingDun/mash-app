@@ -40,7 +40,7 @@ impl<T> CatalogCache<T> {
         self.get_at(GENERATION.load(Ordering::Acquire), build)
     }
 
-    fn get_at(
+    pub(super) fn get_at(
         &self,
         generation: u64,
         build: impl FnOnce() -> Result<T, String>,

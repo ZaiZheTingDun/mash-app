@@ -4,7 +4,8 @@ import mashPortrait from "../sidecar/cv-code/tests/test_data/templates/team-conf
 import { generalConnection, nativeConnection } from "../src/test/deviceConnection";
 import type { Profile } from "../src/types/profile";
 import type { EmulatorMode, EmulatorOptions } from "../src/types/emulator";
-import { createServantPickerMock } from "../src/servantPickerDevMock";
+import { createServantPickerMock, searchPreviewServants } from "../src/servantPickerDevMock";
+import type { Servant } from "../src/types/servant";
 import { createAutofillMock, type AutofillArgs } from "./bondAutofill";
 import type { CraftEssence } from "../src/types/craftEssence";
 import { DEFAULT_RECOGNITION_SETTINGS } from "../src/features/settings/recognitionSettingsModel";
@@ -80,6 +81,10 @@ const switches = new Map([
 ]);
 let recognition = DEFAULT_RECOGNITION_SETTINGS;
 let servantPicker = createServantPickerMock();
+let servantCatalog: Servant[] = [];
+export function previewServantCatalog(servants: Servant[]) {
+  servantCatalog = servants;
+}
 let pinPreview = createPinPreview();
 let pinReadState: "loading" | "failed" | undefined;
 let pause: PinnedSupportPause | null = null;
@@ -129,6 +134,7 @@ export function resetPreviewSettings() {
   emulator = defaultEmulator;
   recognition = DEFAULT_RECOGNITION_SETTINGS;
   servantPicker = createServantPickerMock();
+  servantCatalog = [];
   pinPreview = createPinPreview();
   pinReadState = undefined;
   pause = null;
@@ -136,6 +142,7 @@ export function resetPreviewSettings() {
 }
 
 interface PreviewArgs extends AutofillArgs {
+  query?: string;
   backend?: string;
   value?: unknown;
   action?: unknown;
@@ -208,6 +215,8 @@ export async function invoke(command: string, args?: PreviewArgs) {
       return pickerImage("ce" + args?.craftEssenceId);
     case "get_servant_picker_settings":
       return servantPicker.read();
+    case "search_servants":
+      return searchPreviewServants(servantCatalog, args?.query ?? "");
     case "update_servant_picker_settings":
       return servantPicker.update(args?.action);
     case "get_craft_essence_picker_data":

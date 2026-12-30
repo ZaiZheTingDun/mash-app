@@ -15,7 +15,7 @@ import type { Profile } from "./types/profile";
 import type { TouchControlMode } from "./types/deviceControl";
 import type { DeviceResolutionStatus } from "./types/deviceResolution";
 import { isAppColorTheme, isAppFontScale, type AppColorTheme, type AppFontScale } from "./types/theme";
-import { createServantPickerMock } from "./servantPickerDevMock";
+import { createServantPickerMock, searchPreviewServants } from "./servantPickerDevMock";
 import type { CaptureHistoryState, PacketCaptureWorkspace } from "./types/packetCapture";
 
 type InvokeArgs = Record<string, unknown>;
@@ -46,8 +46,8 @@ const servants: Servant[] = [
     noblePhantasmName: "誓约胜利之剑",
   },
   {
-    id: 3,
-    variantKey: "3:1",
+    id: 37,
+    variantKey: "37:1",
     faceId: 1,
     name_cn: "诸葛孔明〔埃尔梅罗二世〕",
     name_jp: "諸葛孔明〔エルメロイII世〕",
@@ -57,8 +57,8 @@ const servants: Servant[] = [
     noblePhantasmName: "石兵八阵",
   },
   {
-    id: 4,
-    variantKey: "4:1",
+    id: 215,
+    variantKey: "215:1",
     faceId: 1,
     name_cn: "斯卡哈·斯卡蒂",
     name_jp: "スカサハ＝スカディ",
@@ -68,8 +68,8 @@ const servants: Servant[] = [
     noblePhantasmName: "死亡满溢的魔境之门",
   },
   {
-    id: 5,
-    variantKey: "5:1",
+    id: 16,
+    variantKey: "16:1",
     faceId: 1,
     name_cn: "阿拉什",
     name_jp: "アーラシュ",
@@ -79,8 +79,8 @@ const servants: Servant[] = [
     noblePhantasmName: "流星一条",
   },
   {
-    id: 6,
-    variantKey: "6:1",
+    id: 258,
+    variantKey: "258:1",
     faceId: 1,
     name_cn: "陈宫",
     name_jp: "陳宮",
@@ -88,6 +88,14 @@ const servants: Servant[] = [
     class: "Caster",
     rarity: 2,
     noblePhantasmName: "掎角一阵",
+  },
+  {
+    id: 150, variantKey: "150:1", name_cn: "梅林", name_jp: "マーリン", name_en: "Merlin",
+    class: "Caster", rarity: 5, noblePhantasmName: "永世隔绝的理想乡",
+  },
+  {
+    id: 284, variantKey: "284:1", name_cn: "阿尔托莉雅·卡斯特", name_jp: "アルトリア・キャスター",
+    name_en: "Altria Caster", class: "Caster", rarity: 5, noblePhantasmName: "环抱着你的希望之星",
   },
 ];
 
@@ -157,8 +165,8 @@ let projects: Project[] = [
     apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
     name: "模拟队伍",
     advancedMode: false,
-    supportServantId: 4,
-    supportServantVariantKey: "4:1",
+    supportServantId: servants[3].id,
+    supportServantVariantKey: servants[3].variantKey,
     supportGrandMode: false,
     supportGrandCraftEssenceIds: [null, null, null],
     supportGrandCraftEssenceIdLists: [[], [], []],
@@ -310,6 +318,8 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
       return { migrated: false, from: null, to: "/dev/mash-app-data" } as T;
     case "get_servants":
       return clone(servants) as T;
+    case "search_servants":
+      return searchPreviewServants(servants, String(args.query ?? "")) as T;
     case "get_craft_essences":
       return clone(craftEssences) as T;
     case "get_craft_essence_picker_data": {
