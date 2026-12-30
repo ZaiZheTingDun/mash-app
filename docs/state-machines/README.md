@@ -35,7 +35,7 @@ MuMu 原生连接使用 SDK 采集和触控。在高级设置中开启[窗口截
 
 启动命令在创建 worker 前设置 `Starting`，无效转换保持原状态。前端使用事件的 `status`（`idle`、`starting`、`running`、`paused`、`finished`、`error`）判断生命周期，`state` 字符串仅供诊断。战斗任务的暂停和恢复方式见[手动暂停](battle-automation.md#手动暂停)。
 
-战斗、从者强化、概念礼装强化和友情点召唤共用[启动流程](../../src-tauri/src/commands/automation/startup.rs)。启动时，战斗和从者强化通过本次运行的控制句柄检查取消，概念礼装强化和友情点召唤读取各自的停止标记。设备预留返回错误时，若本次租约已取消，即使执行器还没收到停止请求，也按停止收尾。未取消时仍报告原始设备错误。
+战斗、从者强化、概念礼装强化和友情点召唤共用[启动流程](../../src-tauri/src/commands/automation/startup.rs)。四类任务均通过本次运行的控制句柄检查取消。设备绑定时若本次租约已取消，按停止收尾。未取消时仍报告原始设备错误。
 
 scrcpy 视频流首次启动遇到可恢复的故障时，后端在同一设备和显示屏上最多重试一次。[重试确认](../../src-tauri/src/screen/transport.rs)前再次检查取消，沿用同一请求标识和总时限。已取消时拒绝重试，等待在途请求收尾。scrcpy 和 MuMu 启动结果返回时若任务已取消，按停止处理，不再报告本次启动失败。
 
@@ -55,12 +55,16 @@ scrcpy 视频流首次启动遇到可恢复的故障时，后端在同一设备�
 
 账号首次启动战斗前，查询战斗状态返回空闲，不占用设备。账号窗口的 [RunnerHandle](../../src-tauri/src/runner/config.rs) 分别保留当前战斗和最近一次 MCP 战斗的句柄。桌面命令作用于当前战斗。[MCP](../../src-tauri/src/mcp/tools.rs) 可用运行标识查询保留的结果，只有匹配当前活动战斗时才能请求停止。收尾前活动任务的 `stopRequested` 反映共享停止信号，停止后 `Idle` 对应 MCP 的 `stopped`。
 
-[奖池抽取](lottery-draw.md)和[从者强化](enhancement-automation.md)每次启动也各自创建一个 `AutomationRun`。两种任务都仅在 Rust 内部接入暂停与继续，内部暂停时对外仍为 `running`。
+[奖池抽取](lottery-draw.md)、[从者强化](enhancement-automation.md)、[概念礼装强化](craft-essence-enhancement-automation.md)和[友情点召唤](friend-point-summon-automation.md)每次独立启动也各自创建一个 `AutomationRun`。这四类任务仅在 Rust 内部接入暂停与继续。执行中确认暂停后对外仍为 `running`，[账号窗口](../../src/features/status/useWindowTasks.ts)和[调试入口](../../src-tauri/src/commands/debug/session.rs)沿用原有占用判断。
 
 - 奖池抽取在每击前和间隔等待中响应控制请求。
-- 从者强化的启动、强化和灵基再临共用本次控制。在识别和触控前、业务等待中都可暂停或停止。暂停时[账号窗口](../../src/features/status/useWindowTasks.ts)和[调试入口](../../src-tauri/src/commands/debug/session.rs)仍按设备占用处理。
+- 从者强化的启动、强化和灵基再临共用本次控制。在识别和触控前、业务等待中都可暂停或停止。
+- 概念礼装强化的节省 QP 和快速策略共用一套执行步骤。独立任务由礼装命令管理，联动强化借用友情点任务的控制和会话。
+- 友情点任务从召唤到变还、礼装强化和回池共用同一控制与时钟。单独清理也由友情点命令管理。
 
-以下状态只描述执行器能否经过下一个安全点。战斗、奖池抽取和从者强化各自发布生命周期事件，通用控制不直接向前端发事件。
+礼装和友情点任务在设备准备完成后复查停止请求。准备期间提出的暂停在首次业务识别或输入前生效。结束时，执行器交还结果，顶层工作线程清理触控与视频会话，按现有规则归还可复用的 sidecar。启动阶段的终态诊断在原租约内写入。随后清空活动控制、释放运行、更新状态并发送一次终态。迟到的停止不覆盖已确定的完成或错误。
+
+以下状态只描述执行器能否经过下一个安全点。各顶层任务负责自己的生命周期事件，通用控制不直接向前端发事件。
 
 | 控制状态 | 进入条件 | 后续处理 |
 | --- | --- | --- |

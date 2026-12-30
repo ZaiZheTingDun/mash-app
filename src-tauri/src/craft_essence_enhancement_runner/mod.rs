@@ -1,12 +1,11 @@
-use crate::automation_error::{AutomationResult, AutomationResultExt};
+use crate::automation_control::AutomationControl;
+use crate::automation_error::{AutomationError, AutomationResult, AutomationResultExt};
 use crate::enhancement_runner::parse_selected_count;
 use crate::runner::LogLevel;
 use crate::screen::{CraftEssenceGridCell, NormRect, Point, SidecarClient};
 use crate::touch::TouchBackend;
 use crate::Server;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::Duration;
 
 pub(crate) const EVENT_NAME: &str = "craft-essence-enhancement-automation-status";
@@ -121,6 +120,15 @@ pub(crate) enum CraftEssenceEnhancementMode {
     Fast,
 }
 
+impl CraftEssenceEnhancementMode {
+    pub(crate) fn start_message(self) -> &'static str {
+        match self {
+            Self::QpEfficient => "丸子制作自动化已启动（节省 QP 策略）",
+            Self::Fast => "丸子制作自动化已启动（快速策略）",
+        }
+    }
+}
+
 impl Default for CraftEssenceEnhancementMode {
     fn default() -> Self {
         Self::QpEfficient
@@ -202,23 +210,35 @@ pub(crate) struct CraftEssenceEnhancementStatus {
 #[derive(Clone)]
 pub struct CraftEssenceEnhancementRunnerHandle {
     pub state: Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
-    pub cancel: Arc<AtomicBool>,
+    pub(crate) control: Option<AutomationControl>,
     pub(crate) mode: CraftEssenceEnhancementMode,
 }
 
 impl CraftEssenceEnhancementRunnerHandle {
     pub fn new_idle() -> Self {
-        Self::new(CraftEssenceEnhancementRunnerState::Idle, Default::default())
+        Self::new(
+            CraftEssenceEnhancementRunnerState::Idle,
+            Default::default(),
+            None,
+        )
     }
 
-    pub(crate) fn starting(mode: CraftEssenceEnhancementMode) -> Self {
-        Self::new(CraftEssenceEnhancementRunnerState::Starting, mode)
+    pub(crate) fn starting(mode: CraftEssenceEnhancementMode, control: AutomationControl) -> Self {
+        Self::new(
+            CraftEssenceEnhancementRunnerState::Starting,
+            mode,
+            Some(control),
+        )
     }
 
-    fn new(state: CraftEssenceEnhancementRunnerState, mode: CraftEssenceEnhancementMode) -> Self {
+    fn new(
+        state: CraftEssenceEnhancementRunnerState,
+        mode: CraftEssenceEnhancementMode,
+        control: Option<AutomationControl>,
+    ) -> Self {
         Self {
             state: Arc::new(Mutex::new(state)),
-            cancel: Arc::new(AtomicBool::new(false)),
+            control,
             mode,
         }
     }
@@ -264,7 +284,7 @@ struct Probe {
     element: &'static str,
 }
 
-const PROBES: [Probe; 18] = [
+const PROBES: [Probe; 19] = [
     Probe::new("icon_enhancement_result"),
     Probe::new("element_enhancement_ce_stripe"),
     Probe::new("element_enhancement_new"),
@@ -283,6 +303,7 @@ const PROBES: [Probe; 18] = [
     Probe::new("dialog_enhancement_ce_confirm_compact"),
     Probe::new("text_exp_overflow"),
     Probe::new("element_enhancement_ce_success"),
+    Probe::new("button_enhancement_ce_select_ce_desc"),
 ];
 
 impl Probe {
@@ -356,14 +377,27 @@ impl RecommendFilter {
     }
 }
 
-pub struct CraftEssenceEnhancementRunner<'a> {
-    embedded_progress: Option<Box<dyn Fn(&str) + Send>>,
-    sidecar: Option<SidecarClient>,
-    sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
+#[derive(Debug)]
+pub(crate) struct CraftEssenceCompletion {
+    pub(crate) screen: &'static str,
+    pub(crate) message: String,
+    pub(crate) enhancements: u32,
+}
+
+#[derive(Debug, PartialEq)]
+enum Step {
+    Continue,
+    Finished {
+        screen: &'static str,
+        message: String,
+    },
+}
+
+pub(crate) struct CraftEssenceEnhancementRunner<'a> {
+    sidecar: &'a mut SidecarClient,
     touch: &'a mut dyn TouchBackend,
-    app_handle: crate::ProfileApp,
-    state: Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
-    cancel: Arc<AtomicBool>,
+    control: AutomationControl,
+    progress: &'a (dyn Fn(&str, &str) + Sync),
     screen_w: u32,
     screen_h: u32,
     density_checked: bool,
@@ -416,25 +450,19 @@ pub struct CraftEssenceEnhancementRunner<'a> {
 }
 
 impl<'a> CraftEssenceEnhancementRunner<'a> {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
+    pub(crate) fn new(
         touch: &'a mut dyn TouchBackend,
-        sidecar: SidecarClient,
-        app_handle: crate::ProfileApp,
-        state: Arc<Mutex<CraftEssenceEnhancementRunnerState>>,
-        cancel: Arc<AtomicBool>,
+        sidecar: &'a mut SidecarClient,
+        control: AutomationControl,
         screen_size: (u32, u32),
-        sidecar_cache: Option<Arc<Mutex<Option<SidecarClient>>>>,
         mode: CraftEssenceEnhancementMode,
+        progress: &'a (dyn Fn(&str, &str) + Sync),
     ) -> Self {
         Self {
-            embedded_progress: None,
-            sidecar: Some(sidecar),
-            sidecar_cache,
             touch,
-            app_handle,
-            state,
-            cancel,
+            sidecar,
+            control,
+            progress,
             screen_w: screen_size.0,
             screen_h: screen_size.1,
             density_checked: false,
@@ -487,54 +515,13 @@ impl<'a> CraftEssenceEnhancementRunner<'a> {
         }
     }
 
-    /// The caller retains the device lease and is the only lifecycle publisher.
-    pub(crate) fn run_for_summon(
-        mut self,
-        progress: impl Fn(&str) + Send + 'static,
-    ) -> (SidecarClient, AutomationResult<u32>) {
-        self.embedded_progress = Some(Box::new(progress));
-        let result = self.run_loop().and_then(|()| {
-            let state = self.state.lock().unwrap().clone();
-            match state {
-                CraftEssenceEnhancementRunnerState::Finished => Ok(self.completed_enhancements),
-                CraftEssenceEnhancementRunnerState::Error { message } => Err(message.into()),
-                _ => Err("丸子制作已中止".into()),
-            }
-        });
-        (self.sidecar.take().expect("embedded CE session"), result)
-    }
-
-    pub fn run(mut self) {
-        if let Err(message) = self.run_loop() {
-            self.fail("CV", message.to_string());
-        }
-    }
-
-    fn run_loop(&mut self) -> AutomationResult<()> {
-        self.transition(LifecycleEvent::WorkerStarted);
-        self.emit(
-            "",
-            if self.mode == CraftEssenceEnhancementMode::QpEfficient {
-                "丸子制作自动化已启动（节省 QP 策略）"
-            } else {
-                "丸子制作自动化已启动（快速策略）"
-            },
-        );
+    pub(crate) fn run(mut self) -> AutomationResult<CraftEssenceCompletion> {
         let mut unknown_count = 0_u8;
         loop {
-            if self.cancel.load(Ordering::Relaxed) {
-                self.transition(LifecycleEvent::StopRequested);
-                self.emit("", "概念礼装强化自动化已停止");
-                return Ok(());
-            }
             let screen = self.detect_screen()?;
-            if self.awaiting_enhancement_return {
-                if !self.handle_enhancement_return(screen)? {
-                    return Ok(());
-                }
-                continue;
-            }
-            if screen == Screen::Unknown {
+            let step = if self.awaiting_enhancement_return {
+                self.handle_enhancement_return(screen)?
+            } else if screen == Screen::Unknown {
                 unknown_count += 1;
                 self.emit(
                     "Unknown",
@@ -543,172 +530,132 @@ impl<'a> CraftEssenceEnhancementRunner<'a> {
                     ),
                 );
                 if unknown_count >= UNKNOWN_SCREEN_MAX_CHECKS {
-                    self.fail(
+                    return Err(AutomationError::at(
                         "Unknown",
-                        "连续多次无法识别当前页面，请确认当前处于概念礼装强化流程".into(),
-                    );
-                    return Ok(());
+                        "连续多次无法识别当前页面，请确认当前处于概念礼装强化流程",
+                    ));
                 }
-                thread::sleep(Duration::from_millis(700));
-                continue;
+                self.wait_ms(700)?;
+                Step::Continue
+            } else {
+                unknown_count = 0;
+                match lock_exit_action(self.strategy_stage, screen, self.target_return_waits) {
+                    Some(action) => self.handle_lock_exit(action)?,
+                    None => self.step(screen)?,
+                }
+            };
+            if let Step::Finished { screen, message } = step {
+                return Ok(CraftEssenceCompletion {
+                    screen,
+                    message,
+                    enhancements: self.completed_enhancements,
+                });
             }
-            unknown_count = 0;
-
-            if let Some(action) =
-                lock_exit_action(self.strategy_stage, screen, self.target_return_waits)
-            {
-                if !self.handle_lock_exit(action)? {
-                    return Ok(());
-                }
-                continue;
-            }
-
-            match screen {
-                Screen::Main {
-                    target_selected: true,
-                    ready,
-                } => {
-                    if !self.handle_strategy_main(ready)? {
-                        return Ok(());
-                    }
-                }
-                Screen::Main {
-                    target_selected: false,
-                    ready,
-                } => {
-                    self.emit(
-                        "CraftEssenceEnhancement",
-                        if ready {
-                            "当前未选择目标概念礼装（强化按钮状态：就绪），进入选择页面"
-                        } else {
-                            "当前未选择目标概念礼装，进入选择页面"
-                        },
-                    );
-                    if self.tap_probe_or_point(
-                        "CraftEssenceEnhancement",
-                        "element_enhancement_new",
-                        TARGET_SELECT_BUTTON,
-                    )? {
-                        thread::sleep(Duration::from_millis(900));
-                    }
-                }
-                Screen::CraftEssenceSelect { descending } => {
-                    if !self.handle_craft_essence_select(descending)? {
-                        return Ok(());
-                    }
-                }
-                Screen::CraftEssenceLockMode => {
-                    if !self.handle_craft_essence_lock_mode()? {
-                        return Ok(());
-                    }
-                }
-                Screen::FilterDialog => {
-                    if !self.handle_filter_dialog()? {
-                        return Ok(());
-                    }
-                }
-                Screen::OrderDialog => {
-                    if !self.handle_order_dialog()? {
-                        return Ok(());
-                    }
-                }
-                Screen::RecommendMaterialDialog => {
-                    if !self.handle_recommend_material_dialog()? {
-                        return Ok(());
-                    }
-                }
-                Screen::RecommendMaterialEmptyDialog => {
-                    if !self.handle_recommend_material_empty_dialog()? {
-                        return Ok(());
-                    }
-                }
-                Screen::EnhancedMaterialWarningDialog => {
-                    if !self.handle_enhanced_material_warning_dialog() {
-                        return Ok(());
-                    }
-                }
-                Screen::EnhancementConfirmDialog => {
-                    if !enhancement_confirm_can_arm(self.strategy_stage, self.materials.committed)
-                        && self.pending_enhancement_stage.is_none()
-                    {
-                        self.residual_enhancement_checks =
-                            self.residual_enhancement_checks.saturating_add(1);
-                        if self.residual_enhancement_checks >= RESIDUAL_ENHANCEMENT_MAX_CHECKS {
-                            self.fail(
-                                "EnhancementConfirmDialog",
-                                "强化已结算后确认框信号持续存在，页面未能稳定".into(),
-                            );
-                            return Ok(());
-                        }
-                        self.emit(
-                            "EnhancementConfirmDialog",
-                            "忽略已结算强化的残留确认框信号，等待页面稳定",
-                        );
-                        thread::sleep(Duration::from_millis(500));
-                        continue;
-                    }
-                    if !self.handle_enhancement_confirm_dialog() {
-                        return Ok(());
-                    }
-                }
-                Screen::ExpOverflowDialog => {
-                    self.emit(
-                        "EnhancementAnimation",
-                        "检测到大成功或极大成功导致经验值溢出，关闭未使用素材提示",
-                    );
-                    if !self.tap_at("EnhancementAnimation", EXP_OVERFLOW_CLOSE_BUTTON) {
-                        return Ok(());
-                    }
-                    thread::sleep(Duration::from_millis(700));
-                }
-                Screen::EnhancementSuccess => {
-                    if unawaited_success_action(self.pending_enhancement_stage)
-                        == UnawaitedSuccessAction::IgnoreResidual
-                    {
-                        self.residual_enhancement_checks =
-                            self.residual_enhancement_checks.saturating_add(1);
-                        if self.residual_enhancement_checks >= RESIDUAL_ENHANCEMENT_MAX_CHECKS {
-                            self.fail(
-                                "EnhancementAnimation",
-                                "强化已结算后成功画面信号持续存在，页面未能稳定".into(),
-                            );
-                            return Ok(());
-                        }
-                        self.emit(
-                            "EnhancementAnimation",
-                            "忽略已结算强化的残留成功画面信号，只点击顶部返回且不重复结算",
-                        );
-                        if !self.tap_at("EnhancementAnimation", ENHANCEMENT_SKIP_BUTTON) {
-                            return Ok(());
-                        }
-                        thread::sleep(Duration::from_millis(500));
-                        continue;
-                    }
-                    self.awaiting_enhancement_return = true;
-                    self.enhancement_left_main = true;
-                    self.enhancement_return_waits = 0;
-                    self.enhancement_main_return_checks = 0;
-                    if !self.handle_enhancement_return(screen)? {
-                        return Ok(());
-                    }
-                }
-                Screen::MaterialSelect => {
-                    if !self.handle_strategy_material_select()? {
-                        return Ok(());
-                    }
-                }
-                Screen::Unknown => unreachable!(),
-            }
-            self.residual_enhancement_checks = 0;
         }
     }
-}
 
-impl Drop for CraftEssenceEnhancementRunner<'_> {
-    fn drop(&mut self) {
-        if let Some(sidecar) = self.sidecar.take() {
-            sidecar.return_to_cache(self.sidecar_cache.as_deref());
-        }
+    fn step(&mut self, screen: Screen) -> AutomationResult<Step> {
+        let step = match screen {
+            Screen::Main {
+                target_selected: true,
+                ready,
+            } => self.handle_strategy_main(ready)?,
+            Screen::Main {
+                target_selected: false,
+                ready,
+            } => {
+                self.emit(
+                    "CraftEssenceEnhancement",
+                    if ready {
+                        "当前未选择目标概念礼装（强化按钮状态：就绪），进入选择页面"
+                    } else {
+                        "当前未选择目标概念礼装，进入选择页面"
+                    },
+                );
+                self.tap_probe_or_point(
+                    "CraftEssenceEnhancement",
+                    "element_enhancement_new",
+                    TARGET_SELECT_BUTTON,
+                )?;
+                self.wait_ms(900)?;
+                Step::Continue
+            }
+            Screen::CraftEssenceSelect { descending } => {
+                self.handle_craft_essence_select(descending)?
+            }
+            Screen::CraftEssenceLockMode => self.handle_craft_essence_lock_mode()?,
+            Screen::FilterDialog => self.handle_filter_dialog()?,
+            Screen::OrderDialog => self.handle_order_dialog()?,
+            Screen::RecommendMaterialDialog => self.handle_recommend_material_dialog()?,
+            Screen::RecommendMaterialEmptyDialog => {
+                self.handle_recommend_material_empty_dialog()?
+            }
+            Screen::EnhancedMaterialWarningDialog => {
+                self.handle_enhanced_material_warning_dialog()?
+            }
+            Screen::EnhancementConfirmDialog => {
+                if !enhancement_confirm_can_arm(self.strategy_stage, self.materials.committed)
+                    && self.pending_enhancement_stage.is_none()
+                {
+                    self.residual_enhancement_checks =
+                        self.residual_enhancement_checks.saturating_add(1);
+                    if self.residual_enhancement_checks >= RESIDUAL_ENHANCEMENT_MAX_CHECKS {
+                        return Err(AutomationError::at(
+                            "EnhancementConfirmDialog",
+                            "强化已结算后确认框信号持续存在，页面未能稳定",
+                        ));
+                    }
+                    self.emit(
+                        "EnhancementConfirmDialog",
+                        "忽略已结算强化的残留确认框信号，等待页面稳定",
+                    );
+                    self.wait_ms(500)?;
+                    return Ok(Step::Continue);
+                }
+                self.handle_enhancement_confirm_dialog()?
+            }
+            Screen::ExpOverflowDialog => {
+                self.emit(
+                    "EnhancementAnimation",
+                    "检测到大成功或极大成功导致经验值溢出，关闭未使用素材提示",
+                );
+                if self.tap_animation(EXP_OVERFLOW_CLOSE_BUTTON)? {
+                    self.wait_ms(700)?;
+                }
+                Step::Continue
+            }
+            Screen::EnhancementSuccess => {
+                if unawaited_success_action(self.pending_enhancement_stage)
+                    == UnawaitedSuccessAction::IgnoreResidual
+                {
+                    self.residual_enhancement_checks =
+                        self.residual_enhancement_checks.saturating_add(1);
+                    if self.residual_enhancement_checks >= RESIDUAL_ENHANCEMENT_MAX_CHECKS {
+                        return Err(AutomationError::at(
+                            "EnhancementAnimation",
+                            "强化已结算后成功画面信号持续存在，页面未能稳定",
+                        ));
+                    }
+                    self.emit(
+                        "EnhancementAnimation",
+                        "忽略已结算强化的残留成功画面信号，只点击顶部返回且不重复结算",
+                    );
+                    if self.tap_animation(ENHANCEMENT_SKIP_BUTTON)? {
+                        self.wait_ms(500)?;
+                    }
+                    return Ok(Step::Continue);
+                }
+                self.awaiting_enhancement_return = true;
+                self.enhancement_left_main = true;
+                self.enhancement_return_waits = 0;
+                self.enhancement_main_return_checks = 0;
+                self.handle_enhancement_return(screen)?
+            }
+            Screen::MaterialSelect => self.handle_strategy_material_select()?,
+            Screen::Unknown => unreachable!(),
+        };
+        self.residual_enhancement_checks = 0;
+        Ok(step)
     }
 }
 
@@ -717,4 +664,6 @@ pub(crate) fn server_supported(server: Server) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+mod control_tests;
+#[cfg(test)]
+pub(crate) mod tests;

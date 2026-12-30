@@ -1,7 +1,18 @@
 use super::*;
+use crate::automation_control::test_support::{element, Rig};
+use crate::device_operation::AutomationKind;
 use crate::screen::ReadCraftEssenceMainTargetResult;
+use serde_json::Value;
 
-fn ce_cell(
+pub(crate) fn screen_elements(found: &[&str]) -> Vec<Value> {
+    PROBES
+        .iter()
+        .map(|probe| probe.key)
+        .map(|key| element(found.contains(&key)))
+        .collect()
+}
+
+pub(super) fn ce_cell(
     level: u32,
     cap: u32,
     rarity: u8,
@@ -229,7 +240,11 @@ fn lifecycle_covers_start_finish_stop_and_failure() {
 
 #[test]
 fn restored_task_reports_its_strategy_with_status_and_errors_for_its_profile() {
-    let handle = CraftEssenceEnhancementRunnerHandle::starting(CraftEssenceEnhancementMode::Fast);
+    let (_, rig) = Rig::new(AutomationKind::CraftEssenceEnhancement);
+    let handle = CraftEssenceEnhancementRunnerHandle::starting(
+        CraftEssenceEnhancementMode::Fast,
+        rig.control.clone(),
+    );
     let worker = handle.clone();
     let other = CraftEssenceEnhancementRunnerHandle::new_idle();
     let read = || serde_json::to_value(handle.snapshot()).unwrap();

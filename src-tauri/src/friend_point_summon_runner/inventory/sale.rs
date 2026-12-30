@@ -77,17 +77,16 @@ fn batch_decision(view: &FriendInventory) -> Option<Point> {
         .filter(|_| view.page == "sale" && view.filtered && view.selected && !view.clear)
 }
 
-impl FriendPointSummonRunner {
+impl FriendPointSummonRunner<'_> {
     fn drag(&mut self, start: Point, end: Point) -> AutomationResult<()> {
-        self.guard()?;
+        self.checkpoint()?;
         self.touch.swipe_with_settle(
             start.to_physical(self.screen_w, self.screen_h),
             end.to_physical(self.screen_w, self.screen_h),
             600,
             180,
         )?;
-        thread::sleep(POLL_INTERVAL);
-        self.guard()
+        self.wait(POLL_INTERVAL)
     }
 
     fn set_sale_filter(&mut self, filter: Filter) -> AutomationResult<FriendInventory> {
@@ -152,9 +151,8 @@ impl FriendPointSummonRunner {
         // A submitted sale is never retried from the dialog, even on a network delay.
         let mut dismissed = false;
         for i in 0..40 {
-            self.guard()?;
-            thread::sleep(POLL_INTERVAL);
-            if let Ok(view) = self.sidecar().read_friend_inventory().recoverable()? {
+            self.wait(POLL_INTERVAL)?;
+            if let Ok(view) = self.read_inventory().recoverable()? {
                 if view.page == "sale" && view.clear {
                     return Ok(());
                 }
@@ -194,12 +192,11 @@ impl FriendPointSummonRunner {
                 break;
             }
             self.emit("InventorySale", &format!("正在长按下拉，批量选择{name}"));
-            self.guard()?;
+            self.checkpoint()?;
             self.touch
                 .drag_path(selection_path(self.screen_w, self.screen_h))?;
-            self.guard()?;
             // The counter stays at zero while dragging, even with highlighted cards.
-            thread::sleep(Duration::from_millis(550));
+            self.wait(Duration::from_millis(550))?;
             let batch = self.wait_inventory("变还选卡状态", |v| {
                 v.page == "sale" && v.filtered && (v.clear != v.selected)
             })?;
@@ -210,7 +207,7 @@ impl FriendPointSummonRunner {
             self.press(decide, 600)?;
             for check in 0..2 {
                 if check > 0 {
-                    thread::sleep(Duration::from_millis(180));
+                    self.wait(Duration::from_millis(180))?;
                 }
                 let dialog = self.wait_inventory("最终变还弹窗", |v| v.page == "confirm")?;
                 if !filter.permits(&dialog) {

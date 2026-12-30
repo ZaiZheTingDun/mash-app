@@ -1,7 +1,8 @@
 //! Temporary home frames and visual comparison for the selected summon pool.
 
+use super::FriendPointSummonRunner;
 use crate::automation_error::{AutomationResult, AutomationResultExt};
-use crate::screen::{NormRect, SidecarClient};
+use crate::screen::NormRect;
 use base64::Engine;
 use std::io::Write;
 use std::path::Path;
@@ -36,12 +37,15 @@ impl HomeReference {
         }
         Ok(())
     }
+}
 
-    pub(super) fn matches(
-        &self,
-        sidecar: &mut SidecarClient,
+impl FriendPointSummonRunner<'_> {
+    pub(super) fn matches_home(
+        &mut self,
+        reference: &HomeReference,
         frame: &Path,
-    ) -> AutomationResult<bool> {
+    ) -> AutomationResult<Option<bool>> {
+        let epoch = self.pause_epoch;
         for crop in HOME_REGIONS {
             let region = NormRect {
                 x: crop.x - 0.005,
@@ -49,10 +53,15 @@ impl HomeReference {
                 w: crop.w + 0.01,
                 h: crop.h + 0.01,
             };
-            if !sidecar
+            self.checkpoint()?;
+            if self.pause_epoch != epoch {
+                return Ok(None);
+            }
+            if !self
+                .sidecar
                 .find_region_with_template_crop_full(
                     Some(frame),
-                    self.frame.path(),
+                    reference.frame.path(),
                     region,
                     crop,
                     None,
@@ -60,28 +69,29 @@ impl HomeReference {
                 )?
                 .found
             {
-                return Ok(false);
+                return Ok(Some(false));
             }
         }
-        Ok(true)
+        Ok(Some(true))
     }
-}
 
-pub(super) fn capture_frame(sidecar: &mut SidecarClient) -> AutomationResult<HomeReference> {
-    let (encoded, width, height) = sidecar.get_frame_jpeg_base64(2.0)?;
-    if width == 0 || height == 0 {
-        return Err("视频帧尺寸无效".into());
+    pub(super) fn capture_frame(&mut self) -> AutomationResult<HomeReference> {
+        self.checkpoint()?;
+        let (encoded, width, height) = self.sidecar.get_frame_jpeg_base64(2.0)?;
+        if width == 0 || height == 0 {
+            return Err("视频帧尺寸无效".into());
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .context("视频帧解码失败")?;
+        let mut frame = tempfile::Builder::new()
+            .prefix("mash-friend-home-")
+            .suffix(".jpg")
+            .tempfile()?;
+        frame.write_all(&bytes)?;
+        Ok(HomeReference {
+            frame,
+            size: (width, height),
+        })
     }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .context("视频帧解码失败")?;
-    let mut frame = tempfile::Builder::new()
-        .prefix("mash-friend-home-")
-        .suffix(".jpg")
-        .tempfile()?;
-    frame.write_all(&bytes)?;
-    Ok(HomeReference {
-        frame,
-        size: (width, height),
-    })
 }

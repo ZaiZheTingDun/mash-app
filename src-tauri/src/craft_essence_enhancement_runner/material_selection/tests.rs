@@ -1,6 +1,9 @@
+use super::super::control_tests::{elapse, pause_in_wait, runner, setup};
+use crate::automation_control::test_support::{drive, element, tap};
+use serde_json::json;
+
 use super::*;
 use crate::screen::ReadCraftEssenceGridResult;
-use std::cell::Cell;
 use std::collections::VecDeque;
 
 // CN templates, PP-OCRv6 small and _read_craft_essence_grid with ITEM_GRID_REGION
@@ -42,7 +45,6 @@ struct Replay {
     cap: bool,
     at_bottom: bool,
     fail_decide: bool,
-    finished: Cell<bool>,
     events: Vec<Event>,
 }
 
@@ -54,14 +56,14 @@ impl Replay {
         }
     }
 
-    fn confirm(&mut self, stage: StrategyStage) -> Result<bool, String> {
+    fn confirm(&mut self, stage: StrategyStage) -> AutomationResult<()> {
         enhancement_flow::confirm_enhancement(stage, self.state.committed, |point| {
             assert_eq!(
                 point.to_physical(1920, 1080),
                 ENHANCE_CONFIRM_BUTTON.to_physical(1920, 1080)
             );
             self.events.push(Confirm);
-            true
+            Ok(())
         })
     }
 }
@@ -87,21 +89,22 @@ impl MaterialIo for Replay {
         self.events.push(Bottom);
         Ok(self.at_bottom)
     }
-    fn input(&mut self, input: Input<'_>) -> AutomationResult<bool> {
+    fn input(&mut self, input: Input<'_>) -> AutomationResult<()> {
         self.events.push(match input {
             Input::Clear => Clear,
             Input::Card(cell) => Pick(cell.row, cell.col),
             Input::Decide => Decide,
             Input::Scroll => Scroll,
         });
-        Ok(!(self.fail_decide && self.events.last() == Some(&Decide)))
+        if self.fail_decide && self.events.last() == Some(&Decide) {
+            return Err("点击失败".into());
+        }
+        Ok(())
     }
     fn status(&self, _: &str) {}
-    fn finish(&self) {
-        self.finished.set(true);
-    }
-    fn wait(&mut self, ms: u64) {
+    fn wait(&mut self, ms: u64) -> AutomationResult<()> {
         self.events.push(Wait(ms));
+        Ok(())
     }
 }
 
@@ -116,14 +119,14 @@ fn cn_grid_replays_same_copy_confirmation_and_full_base_in_all_stream_sizes() {
         assert_eq!(grid.cells.len(), 15);
         let mut io = Replay::with_counts(&[0, 0, 1, 1]);
         io.cells = grid.cells;
-        assert!(select_materials(&mut io, packet).unwrap());
+        assert_eq!(select_materials(&mut io, packet).unwrap(), Step::Continue);
         assert!(io.state.pending);
         assert!(io.confirm(packet.stage).is_err());
-        assert!(select_materials(&mut io, packet).unwrap());
+        assert_eq!(select_materials(&mut io, packet).unwrap(), Step::Continue);
         assert!(!io.state.same_copy);
-        assert!(select_materials(&mut io, packet).unwrap());
+        assert_eq!(select_materials(&mut io, packet).unwrap(), Step::Continue);
         assert!(io.state.same_copy && !io.state.pending);
-        assert!(io.confirm(packet.stage).unwrap());
+        io.confirm(packet.stage).unwrap();
         assert_eq!(
             io.events,
             [
@@ -144,8 +147,11 @@ fn cn_grid_replays_same_copy_confirmation_and_full_base_in_all_stream_sizes() {
 
         let mut base_io = Replay::with_counts(&[0, 4]);
         base_io.cells = io.cells;
-        assert!(select_materials(&mut base_io, base).unwrap());
-        assert!(base_io.confirm(base.stage).unwrap());
+        assert_eq!(
+            select_materials(&mut base_io, base).unwrap(),
+            Step::Continue
+        );
+        base_io.confirm(base.stage).unwrap();
         assert_eq!(
             base_io.events,
             [
@@ -193,9 +199,9 @@ fn only_validated_submissions_click_once_and_only_successful_taps_arm_confirmati
             for (mut io, batch) in [(max, inventory), (bottom, inventory), (filled, full)] {
                 io.fail_decide = fail_decide;
                 let result = select_materials(&mut io, batch);
-                assert_eq!(result.is_ok(), valid);
-                if valid {
-                    assert_eq!(result.unwrap(), !fail_decide);
+                assert_eq!(result.is_ok(), valid && !fail_decide);
+                if valid && fail_decide {
+                    assert_eq!(result.unwrap_err().to_string(), "点击失败");
                 }
                 assert_eq!(
                     io.events.iter().filter(|e| **e == Decide).count(),
@@ -214,13 +220,13 @@ fn only_validated_submissions_click_once_and_only_successful_taps_arm_confirmati
 fn automatic_preselection_and_delayed_counter_do_not_trigger_further_card_taps() {
     let batch = Batch::new(StrategyStage::PacketSelected, false, 0);
     let mut io = Replay::with_counts(&[7]);
-    assert!(select_materials(&mut io, batch).unwrap());
+    assert_eq!(select_materials(&mut io, batch).unwrap(), Step::Continue);
     assert_eq!(io.events, [Count(7), Clear, Wait(700)]);
     io.state.selected = 1;
     io.state.pending = true;
     for _ in 1..MATERIAL_PENDING_COUNTER_MAX_WAITS {
         io.counts.push_back(0);
-        assert!(select_materials(&mut io, batch).unwrap());
+        assert_eq!(select_materials(&mut io, batch).unwrap(), Step::Continue);
     }
     io.counts.push_back(0);
     assert!(select_materials(&mut io, batch).is_err());
@@ -249,10 +255,18 @@ fn sparse_last_page_excludes_locked_cards_and_finishes_an_empty_inventory_withou
     let mut io = Replay::with_counts(&[0, 0]);
     io.cells = grids().sparse.cells;
     let inventory = Batch::new(StrategyStage::BombSelectedForFeed, true, 0);
-    assert!(select_materials(&mut io, inventory).unwrap());
+    assert_eq!(
+        select_materials(&mut io, inventory).unwrap(),
+        Step::Continue
+    );
     io.at_bottom = true;
-    assert!(!select_materials(&mut io, inventory).unwrap());
-    assert!(io.finished.get());
+    assert!(matches!(
+        select_materials(&mut io, inventory).unwrap(),
+        Step::Finished {
+            screen: "MaterialSelect",
+            ..
+        }
+    ));
     assert_eq!(
         io.events,
         [
@@ -280,7 +294,7 @@ fn packet_batch_consumes_one_matching_fingerprint_per_successful_tap() {
     cell.col = 6;
     io.cells.push(cell);
     let batch = Batch::new(StrategyStage::BombSelectedForFeed, false, 1);
-    assert!(select_materials(&mut io, batch).unwrap());
+    assert_eq!(select_materials(&mut io, batch).unwrap(), Step::Continue);
     assert!(io.state.remaining.is_empty());
     assert_eq!(
         io.events,
@@ -294,4 +308,156 @@ fn packet_batch_consumes_one_matching_fingerprint_per_successful_tap() {
             Wait(850)
         ]
     );
+}
+
+fn counter(n: u8) -> serde_json::Value {
+    json!({"fullText": format!("{n}/20")})
+}
+
+#[test]
+fn card_and_decide_resume_the_remaining_wait_without_reusing_a_packet() {
+    let mut packet = grids().sparse.cells[5].clone();
+    packet.locked = false;
+    let (mut touch, mut client, mut rig) = setup([
+        counter(0),
+        element(false),
+        json!({"found":true, "cells":[packet], "diagnostics":{"scrollbarThumbY":0.3}}),
+        counter(1),
+        element(false),
+    ]);
+    let mut runner = runner(
+        &mut touch,
+        &mut client,
+        &rig,
+        CraftEssenceEnhancementMode::QpEfficient,
+    );
+    runner.strategy_stage = StrategyStage::BombSelectedForFeed;
+    runner.packet_fingerprints = vec![packet.art_fingerprint.clone()];
+    runner.reset_material_selection();
+    runner.filter_two_star_enabled = Some(false);
+    runner.order_configured = true;
+    runner.density_checked = true;
+    drive(
+        &mut rig,
+        || -> AutomationResult<()> {
+            runner.handle_strategy_material_select()?;
+            // A residual list frame after a successful Decide must not repeat the submission.
+            runner.handle_strategy_material_select()?;
+            Ok(())
+        },
+        |rig| {
+            pause_in_wait(rig, 180, 80);
+            pause_in_wait(rig, 850, 300);
+            elapse(rig, 500);
+        },
+    )
+    .unwrap();
+    assert!(runner.materials.committed);
+    assert_eq!(runner.materials.selected, 1);
+    assert!(runner.materials.remaining.is_empty());
+    assert_eq!(runner.materials.seen.len(), 1);
+    assert_eq!(
+        rig.actions(),
+        [
+            tap(batch::cell_center(&packet)),
+            tap(MATERIAL_DECIDE_BUTTON)
+        ]
+    );
+    assert_eq!(client.scripted_requests().len(), 5);
+}
+
+#[test]
+fn a_stuck_list_after_submission_uses_the_existing_conflict_budget_without_resubmitting() {
+    let (mut touch, mut client, mut rig) = setup([]);
+    let mut runner = runner(
+        &mut touch,
+        &mut client,
+        &rig,
+        CraftEssenceEnhancementMode::QpEfficient,
+    );
+    runner.strategy_stage = StrategyStage::PacketSelected;
+    runner.materials.committed = true;
+    let err = drive(
+        &mut rig,
+        || {
+            runner.handle_strategy_material_select()?;
+            runner.handle_strategy_material_select()?;
+            runner.handle_strategy_material_select()
+        },
+        |rig| {
+            elapse(rig, 500);
+            pause_in_wait(rig, 500, 300);
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.screen(), "MaterialSelect");
+    assert!(err.to_string().contains("素材已提交"));
+    assert!(rig.actions().is_empty());
+    assert!(client.scripted_requests().is_empty());
+}
+
+#[test]
+fn same_copy_counter_retries_survive_pause_and_stop_without_confirmation() {
+    let (mut touch, mut client, mut rig) = setup([counter(0), counter(0)]);
+    let mut runner = runner(
+        &mut touch,
+        &mut client,
+        &rig,
+        CraftEssenceEnhancementMode::QpEfficient,
+    );
+    runner.strategy_stage = StrategyStage::PacketSelected;
+    runner.materials.selected = 1;
+    runner.materials.pending = true;
+    runner.density_checked = true;
+    let err = drive(
+        &mut rig,
+        || {
+            runner.handle_strategy_material_select()?;
+            runner.handle_strategy_material_select()
+        },
+        |rig| {
+            pause_in_wait(rig, 500, 200);
+            rig.wait(500);
+            rig.control.request_stop();
+        },
+    )
+    .unwrap_err();
+    assert!(err.is_cancelled());
+    assert_eq!(runner.materials.pending_waits, 2);
+    assert!(runner.materials.pending);
+    assert!(!runner.materials.same_copy);
+    assert!(!runner.materials.committed);
+    assert!(rig.actions().is_empty());
+}
+
+#[test]
+fn stop_mid_batch_preserves_the_one_successful_tap_and_skips_remaining_cards() {
+    let grid = grids().same_target.remove(0).1;
+    let (mut touch, mut client, mut rig) = setup([counter(0), element(false), json!(grid)]);
+    let mut runner = runner(
+        &mut touch,
+        &mut client,
+        &rig,
+        CraftEssenceEnhancementMode::QpEfficient,
+    );
+    runner.strategy_stage = StrategyStage::BombBaseSelected;
+    runner.filter_two_star_enabled = Some(false);
+    runner.order_configured = true;
+    runner.density_checked = true;
+    runner.materials.reset_needed = false;
+    let err = drive(
+        &mut rig,
+        || runner.handle_strategy_material_select(),
+        |rig| {
+            rig.wait(180);
+            rig.pause();
+            rig.devices.begin_close();
+        },
+    )
+    .unwrap_err();
+    assert!(err.is_cancelled());
+    assert_eq!(runner.materials.selected, 1);
+    assert!(!runner.materials.committed);
+    assert_eq!(rig.actions(), [tap(batch::cell_center(&grid.cells[0]))]);
+    assert_eq!(client.scripted_requests().len(), 3);
 }

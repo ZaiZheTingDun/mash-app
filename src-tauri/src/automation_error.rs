@@ -11,12 +11,35 @@ pub(crate) enum AutomationError {
     Decode(base64::DecodeError),
     Clock(std::time::SystemTimeError),
     Message(String),
-    Context { message: String, source: Box<Self> },
+    Context {
+        message: String,
+        source: Box<Self>,
+    },
+    Screen {
+        screen: &'static str,
+        source: Box<Self>,
+    },
 }
 
 pub(crate) type AutomationResult<T> = Result<T, AutomationError>;
 
 impl AutomationError {
+    /// Carry the failing screen through nested steps without changing the user message.
+    pub(crate) fn at(screen: &'static str, source: impl Into<Self>) -> Self {
+        Self::Screen {
+            screen,
+            source: Box::new(source.into()),
+        }
+    }
+
+    pub(crate) fn screen(&self) -> &'static str {
+        match self {
+            Self::Screen { screen, .. } => screen,
+            Self::Context { source, .. } => source.screen(),
+            _ => "CV",
+        }
+    }
+
     pub(crate) fn context(self, message: impl Into<String>) -> Self {
         Self::Context {
             message: message.into(),
@@ -27,7 +50,7 @@ impl AutomationError {
     pub(crate) fn is_cancelled(&self) -> bool {
         match self {
             Self::Cancelled => true,
-            Self::Context { source, .. } => source.is_cancelled(),
+            Self::Context { source, .. } | Self::Screen { source, .. } => source.is_cancelled(),
             _ => false,
         }
     }
@@ -35,7 +58,9 @@ impl AutomationError {
     fn is_template_load_failure(&self) -> bool {
         match self {
             Self::Cv(CvError::TemplateLoad { .. }) => true,
-            Self::Context { source, .. } => source.is_template_load_failure(),
+            Self::Context { source, .. } | Self::Screen { source, .. } => {
+                source.is_template_load_failure()
+            }
             _ => false,
         }
     }
@@ -50,6 +75,7 @@ impl fmt::Display for AutomationError {
             Self::Decode(error) => error.fmt(f),
             Self::Clock(error) => error.fmt(f),
             Self::Message(message) => f.write_str(message),
+            Self::Screen { source, .. } => source.fmt(f),
             Self::Context { message, source } => write!(f, "{message}: {source}"),
         }
     }
@@ -62,7 +88,7 @@ impl std::error::Error for AutomationError {
             Self::Io(error) => Some(error),
             Self::Decode(error) => Some(error),
             Self::Clock(error) => Some(error),
-            Self::Context { source, .. } => Some(source.as_ref()),
+            Self::Context { source, .. } | Self::Screen { source, .. } => Some(source.as_ref()),
             Self::Cancelled | Self::Message(_) => None,
         }
     }
@@ -140,6 +166,25 @@ mod tests {
         assert!(error.is_cancelled());
         let failure: AutomationResult<()> = Err("自动化已停止".into());
         assert!(!failure.recoverable().unwrap().unwrap_err().is_cancelled());
+    }
+
+    #[test]
+    fn screen_metadata_survives_context_and_never_enables_a_fallback() {
+        for error in [
+            AutomationError::Cancelled,
+            CvError::TemplateLoad {
+                message: "missing".into(),
+                key: None,
+                path: None,
+            }
+            .into(),
+        ] {
+            let expected = error.to_string();
+            let step: AutomationResult<()> = Err(AutomationError::at("Inventory", error));
+            let failure = step.context("清理").recoverable().unwrap_err();
+            assert_eq!(failure.screen(), "Inventory");
+            assert_eq!(failure.to_string(), format!("清理: {expected}"));
+        }
     }
 
     #[test]

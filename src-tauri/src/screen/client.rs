@@ -920,7 +920,7 @@ mod tests {
     pub(super) struct SidecarScript {
         replies: std::collections::VecDeque<serde_json::Value>,
         requests: Vec<serde_json::Value>,
-        before_reply: Option<Box<dyn FnOnce() + Send + Sync>>,
+        before_reply: Option<(usize, Box<dyn FnOnce() + Send + Sync>)>,
     }
 
     impl SidecarScript {
@@ -929,7 +929,12 @@ mod tests {
             request: &serde_json::Value,
         ) -> Result<serde_json::Value, CvError> {
             self.requests.push(request.clone());
-            if let Some(callback) = self.before_reply.take() {
+            if self
+                .before_reply
+                .as_ref()
+                .is_some_and(|(index, _)| *index == self.requests.len())
+            {
+                let (_, callback) = self.before_reply.take().unwrap();
                 callback();
             }
             self.replies
@@ -953,7 +958,19 @@ mod tests {
             &mut self,
             callback: impl FnOnce() + Send + Sync + 'static,
         ) {
-            self.script.as_mut().unwrap().before_reply = Some(Box::new(callback));
+            self.before_nth_reply(1, callback);
+        }
+
+        // Count from the next request, so a test can target the last probe
+        // before an input without stopping to synchronize intermediate replies.
+        pub(crate) fn before_nth_reply(
+            &mut self,
+            n: usize,
+            callback: impl FnOnce() + Send + Sync + 'static,
+        ) {
+            assert!(n > 0);
+            let script = self.script.as_mut().unwrap();
+            script.before_reply = Some((script.requests.len() + n, Box::new(callback)));
         }
 
         pub(crate) fn scripted_requests(&self) -> &[serde_json::Value] {
@@ -975,6 +992,19 @@ mod tests {
                 },
                 control: None,
             });
+        }
+    }
+
+    #[test]
+    fn scripted_callback_counts_from_installation_and_runs_once() {
+        let mut client = SidecarClient::scripted(vec![serde_json::json!({}); 4]);
+        let request = serde_json::json!({"cmd": "get_frame"});
+        client.send_recv(&request).unwrap();
+        let (tx, rx) = mpsc::channel();
+        client.before_nth_reply(2, move || tx.send(()).unwrap());
+        for expected in [false, true, false] {
+            client.send_recv(&request).unwrap();
+            assert_eq!(rx.try_recv().is_ok(), expected);
         }
     }
 

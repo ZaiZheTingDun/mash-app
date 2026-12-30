@@ -1,11 +1,12 @@
-//! Optional warehouse work shares the original worker, cancel token and pool reference.
+//! Inventory work shares the summon session, execution control and pool reference.
 use super::*;
 use crate::craft_essence_enhancement_runner::{
-    CraftEssenceEnhancementMode, CraftEssenceEnhancementRunner, CraftEssenceEnhancementRunnerState,
+    CraftEssenceEnhancementMode, CraftEssenceEnhancementRunner,
 };
-use crate::runner::LogLevel;
 use crate::screen::{FriendInventory, NormRect, OcrRegionResult};
 
+#[cfg(test)]
+mod execution_tests;
 mod sale;
 
 const NAVIGATION_TIMEOUT: Duration = Duration::from_secs(90);
@@ -13,12 +14,12 @@ const INVENTORY_POLL_INTERVAL: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy)]
 enum InventoryWait {
-    Navigation { deadline: Instant },
+    Navigation { deadline: Duration },
     SaleCheck,
 }
 
 impl InventoryWait {
-    fn can_poll(self, checks: usize, now: Instant) -> bool {
+    fn can_poll(self, checks: usize, now: Duration) -> bool {
         match self {
             Self::Navigation { deadline } => now < deadline,
             Self::SaleCheck => checks < 15,
@@ -136,12 +137,10 @@ fn pool_return_action(screen: ObservedScreen, previous: Option<Point>) -> PoolRe
     }
 }
 
-impl FriendPointSummonRunner {
-    fn guard(&self) -> AutomationResult<()> {
-        if self.cancel.load(Ordering::Relaxed) {
-            return Err("任务已停止".into());
-        }
-        Ok(())
+impl FriendPointSummonRunner<'_> {
+    pub(super) fn read_inventory(&mut self) -> AutomationResult<FriendInventory> {
+        self.checkpoint()?;
+        Ok(self.sidecar().read_friend_inventory()?)
     }
 
     // Dialog positions use a centered 1080-high coordinate system.
@@ -153,11 +152,14 @@ impl FriendPointSummonRunner {
     }
 
     fn press(&mut self, point: Point, settle_ms: u64) -> AutomationResult<()> {
-        self.guard()?;
+        self.checkpoint()?;
+        self.press_after_checkpoint(point, Duration::from_millis(settle_ms))
+    }
+
+    fn press_after_checkpoint(&mut self, point: Point, settle: Duration) -> AutomationResult<()> {
         let (x, y) = point.to_physical(self.screen_w, self.screen_h);
         self.touch.tap(x, y)?;
-        thread::sleep(Duration::from_millis(settle_ms));
-        self.guard()
+        self.wait(settle)
     }
 
     fn wait_inventory(
@@ -176,11 +178,10 @@ impl FriendPointSummonRunner {
     ) -> AutomationResult<FriendInventory> {
         let mut last_page = None;
         let mut checks = 0;
-        let mut last_update = Instant::now();
-        while wait.can_poll(checks, Instant::now()) {
-            self.guard()?;
+        let mut last_update = self.now();
+        while wait.can_poll(checks, self.now()) {
             checks += 1;
-            if let Ok(view) = self.sidecar().read_friend_inventory().recoverable()? {
+            if let Ok(view) = self.read_inventory().recoverable()? {
                 if accept(&view) {
                     return Ok(view);
                 }
@@ -190,17 +191,17 @@ impl FriendPointSummonRunner {
             }
             let mut delay = INVENTORY_POLL_INTERVAL;
             if let InventoryWait::Navigation { deadline } = wait {
-                let remaining = deadline.saturating_duration_since(Instant::now());
+                let remaining = deadline.saturating_sub(self.now());
                 if remaining.is_zero() {
                     break;
                 }
-                if last_update.elapsed() >= Duration::from_secs(10) {
+                if self.now().saturating_sub(last_update) >= Duration::from_secs(10) {
                     self.emit("Inventory", &format!("{description}，仍在等待页面加载"));
-                    last_update = Instant::now();
+                    last_update = self.now();
                 }
                 delay = delay.min(remaining);
             }
-            thread::sleep(delay);
+            self.wait(delay)?;
         }
         if last_page.as_deref() == Some("otherTab") {
             return Err("未能确认灵基变还的从者页、选择对象模式和筛选按钮，请检查后重试".into());
@@ -209,6 +210,7 @@ impl FriendPointSummonRunner {
     }
 
     fn dialog_text(&mut self) -> AutomationResult<OcrRegionResult> {
+        self.checkpoint()?;
         Ok(self.sidecar().ocr_region(
             None,
             NormRect {
@@ -223,18 +225,18 @@ impl FriendPointSummonRunner {
     pub(super) fn handle_capacity(&mut self) -> AutomationResult<Option<WorkflowState>> {
         if (!self.options.enabled(Capacity::Servants)
             && !self.options.enabled(Capacity::CraftEssences))
-            || Instant::now() < self.next_capacity_check
+            || self.now() < self.next_capacity_check
         {
             return Ok(None);
         }
-        self.next_capacity_check = Instant::now() + Duration::from_secs(3);
+        self.next_capacity_check = self.now() + Duration::from_secs(3);
         let Ok(first) = self.dialog_text().recoverable()? else {
             return Ok(None);
         };
         let Some(kind) = capacity(&first.full_text) else {
             return Ok(None);
         };
-        thread::sleep(POLL_INTERVAL);
+        self.wait(POLL_INTERVAL)?;
         let Ok(second) = self.dialog_text().recoverable()? else {
             return Ok(None);
         };
@@ -261,7 +263,7 @@ impl FriendPointSummonRunner {
         self.cleaned.push(kind);
         self.cleanup(Some(kind))?;
         self.navigate("pool")?;
-        self.next_capacity_check = Instant::now();
+        self.next_capacity_check = self.now();
         Ok(Some(WorkflowState::VerifyStart {
             checks: 0,
             stable_matches: 0,
@@ -285,42 +287,28 @@ impl FriendPointSummonRunner {
         if full != Some(Capacity::Servants) {
             if let Some(mode) = self.options.craft_mode {
                 self.navigate("ce")?;
-                self.guard()?;
-                let child = CraftEssenceEnhancementRunner::new(
-                    self.touch.as_mut(),
-                    self.sidecar.take().unwrap(),
-                    self.app_handle.clone(),
-                    Arc::new(Mutex::new(CraftEssenceEnhancementRunnerState::Starting)),
-                    self.cancel.clone(),
-                    (self.screen_w, self.screen_h),
-                    None,
-                    mode,
-                );
-                let app = self.app_handle.clone();
+                self.checkpoint()?;
+                let progress = self.progress;
                 let completed_batches = self.completed_batches;
-                let (session, result) = child.run_for_summon(move |message| {
-                    let _ = app.emit(
-                        EVENT_NAME,
-                        FriendPointSummonAutomationEvent {
-                            state: "Running".into(),
-                            status: "running",
-                            current_screen: "Crafting".into(),
-                            message: message.into(),
-                            level: LogLevel::Info,
-                            completed_batches,
-                            summoned_count: completed_batches.saturating_mul(100),
-                        },
-                    );
-                });
-                self.sidecar = Some(session);
-                let enhancements = result?;
-                self.guard()?;
-                if full.is_some() && enhancements == 0 {
+                let report = |message: &str| progress("Crafting", message, completed_batches);
+                report(mode.start_message());
+                let result = CraftEssenceEnhancementRunner::new(
+                    self.touch,
+                    self.sidecar,
+                    self.control.clone(),
+                    (self.screen_w, self.screen_h),
+                    mode,
+                    &|_, message| report(message),
+                )
+                .run()?;
+                self.checkpoint()?;
+                report(&result.message);
+                if full.is_some() && result.enhancements == 0 {
                     return Err("未能消耗礼装，请手动整理后重试".into());
                 }
             }
         }
-        self.guard()
+        self.checkpoint()
     }
 
     fn navigate(&mut self, target: &str) -> AutomationResult<()> {
@@ -335,9 +323,9 @@ impl FriendPointSummonRunner {
         let mut repeats = 0;
         let mut waiting_for_arrow = false;
         // All transitions in this route share one budget, including unrecognized frames.
-        let deadline = Instant::now() + NAVIGATION_TIMEOUT;
+        let deadline = self.now() + NAVIGATION_TIMEOUT;
         loop {
-            self.guard()?;
+            self.checkpoint()?;
             if repeats >= 3 {
                 return Err(format!("{message}未成功，请手动定位后重试").into());
             }
@@ -346,7 +334,7 @@ impl FriendPointSummonRunner {
                 InventoryWait::Navigation { deadline },
                 navigation_ready,
             )?;
-            if Instant::now() >= deadline {
+            if self.now() >= deadline {
                 return Err(format!("{message}未成功，请手动定位后重试").into());
             }
             if view.page == target && target != "pool" {
@@ -358,12 +346,17 @@ impl FriendPointSummonRunner {
                 repeats = 0;
             }
             previous = view.page.clone();
+            let observed = self.pause_epoch;
             let point = match view.page.as_str() {
                 "pool" if target == "pool" => {
                     // The animated chevrons can clip at the edge. Recheck the banner
                     // before every attempt, without reusing positions from older frames.
                     repeats = 0;
-                    match pool_return_action(self.observe_start(false)?, view.button) {
+                    let Some(screen) = self.observe_start_once(false)? else {
+                        // Recheck the route deadline and obtain a fresh arrow.
+                        continue;
+                    };
+                    match pool_return_action(screen, view.button) {
                         PoolReturnAction::Arrived => {
                             self.emit("FriendPointSummonMain", "已返回原卡池，重新核对主页");
                             return Ok(());
@@ -373,7 +366,7 @@ impl FriendPointSummonRunner {
                                 self.emit("Inventory", "等待卡池画面和左侧切换箭头，重新核对原池");
                                 waiting_for_arrow = true;
                             }
-                            thread::sleep(POLL_INTERVAL);
+                            self.wait(POLL_INTERVAL.min(deadline.saturating_sub(self.now())))?;
                             continue;
                         }
                         PoolReturnAction::Previous(arrow) => {
@@ -392,9 +385,18 @@ impl FriendPointSummonRunner {
                 "enhance" if target == "ce" => view.button,
                 _ => view.menu,
             };
-            self.press(
+            self.checkpoint()?;
+            if view.page == "pool" && target == "pool" && self.pause_epoch != observed {
+                // A pause during banner matching can also invalidate the animated arrow.
+                continue;
+            }
+            let remaining = deadline.saturating_sub(self.now());
+            if remaining.is_zero() {
+                return Err(format!("{message}未成功，请手动定位后重试").into());
+            }
+            self.press_after_checkpoint(
                 point.ok_or("未找到安全的页面跳转按钮，请手动切换页面")?,
-                1200,
+                Duration::from_millis(1200).min(remaining),
             )?;
         }
     }
@@ -451,7 +453,7 @@ mod tests {
 
     #[test]
     fn slow_sale_entry_can_outlast_fifteen_checks_without_extending_navigation() {
-        let start = Instant::now();
+        let start = Duration::ZERO;
         let wait = InventoryWait::Navigation {
             deadline: start + NAVIGATION_TIMEOUT,
         };

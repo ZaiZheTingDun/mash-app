@@ -1,6 +1,7 @@
 //! Shared startup for device automations. Callers own their lifecycle events,
 //! worker lease and runner; this module prepares the device and video session.
-use super::{debug, screen, take_or_spawn_sidecar, Server};
+use super::{debug, screen, take_or_spawn_sidecar, AutomationRun, Server};
+use crate::automation_error::{AutomationError, AutomationResult};
 use crate::commands::stream::validate_stream_resolution;
 pub(crate) use crate::device::AutomationSession;
 use crate::device_operation::{DeviceOperationLease, OperationCancellation};
@@ -65,7 +66,7 @@ fn reserve_device(
     reserve: impl FnOnce(&OperationCancellation) -> Result<(), String>,
 ) -> Result<(), StartupError> {
     let operation = lease.cancellation();
-    // Other modes still receive their own stop request after profile shutdown.
+    // Cancellation can race with device binding even before the next startup check.
     match reserve(&operation) {
         Err(_) if operation.is_cancelled() => Err(StartupError::Cancelled),
         result => result.map_err(StartupError::from),
@@ -86,6 +87,41 @@ fn stream_size(
             debug_message,
         }
     })
+}
+
+/// Keep startup progress immediate but defer the terminal event to the run owner.
+/// The preparation callback decides cancellation vs failure at its own boundary.
+pub(super) fn prepare_for_run<T>(
+    run: &AutomationRun,
+    scope: &str,
+    prepare: impl FnOnce(&DeviceOperationLease, &dyn Fn() -> bool, StartupFeedback<'_>) -> Option<T>,
+    progress: impl Fn(&str),
+) -> AutomationResult<T> {
+    let control = run.control();
+    let failure = std::cell::Cell::new(None);
+    prepare(
+        run.lease(),
+        &|| control.is_cancelled(),
+        StartupFeedback {
+            scope,
+            progress: &progress,
+            failed: &|message| failure.set(Some(AutomationError::at("", message))),
+            cancelled: &|| {},
+        },
+    )
+    .ok_or_else(|| failure.into_inner().unwrap_or(AutomationError::Cancelled))
+}
+
+/// Only the worker owns the session. A nested executor borrows the same client
+/// and cannot put it back in the debug cache while another step still needs it.
+pub(super) fn with_sidecar<T>(
+    mut client: screen::SidecarClient,
+    cache: &debug::DebugSidecar,
+    execute: impl FnOnce(&mut screen::SidecarClient) -> T,
+) -> T {
+    let result = execute(&mut client);
+    client.return_to_cache(Some(&cache.0));
+    result
 }
 
 pub(super) fn prepare_automation_session(
@@ -153,7 +189,6 @@ fn finish_startup<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automation_control::run::AutomationRun;
     use crate::device_operation::{AutomationKind, DeviceOperation, DeviceOperationCoordinator};
     use std::cell::{Cell, RefCell};
     use uuid::Uuid;
@@ -255,58 +290,48 @@ mod tests {
     }
 
     #[test]
-    fn servant_enhancement_preparation_uses_the_same_stop_as_the_lease() {
-        let operation = DeviceOperation::Automation(AutomationKind::ServantEnhancement);
-        for close_profile in [false, true] {
-            let devices = DeviceOperationCoordinator::default();
-            let run = AutomationRun::new(devices.reserve(operation).unwrap());
-            let control = run.control();
-            let cancelled = || control.is_cancelled();
-            let result = reserve_device(run.lease(), |binding| {
-                if close_profile {
-                    assert!(devices.begin_close());
-                } else {
-                    run.control().request_stop();
-                }
-                binding.bind_device("device-a")
-            });
-            assert_eq!(result, Err(StartupError::Cancelled));
-            for result in [
-                result,
-                Ok(()),
-                Err(StartupError::stream("device offline".into())),
-            ] {
-                let stopped = Cell::new(false);
-                let session = finish_startup(
-                    result,
-                    &cancelled,
-                    StartupFeedback {
-                        scope: "enhancement",
-                        progress: &|_| {},
-                        cancelled: &|| stopped.set(true),
-                        failed: &|_| panic!("cancelled startup must not fail"),
-                    },
-                    |_| panic!("cancelled startup must not report a stream error"),
-                );
-                assert!(stopped.get());
-                assert!(session.is_none());
-            }
-        }
-    }
-
-    #[test]
-    fn legacy_runners_also_treat_cancelled_reservations_as_stops() {
-        for kind in [
-            AutomationKind::CraftEssenceEnhancement,
-            AutomationKind::FriendPointSummon,
+    fn enhancement_and_summon_preparation_use_the_same_stop_as_the_lease() {
+        for (kind, scope) in [
+            (AutomationKind::ServantEnhancement, "enhancement"),
+            (AutomationKind::CraftEssenceEnhancement, "ce-enhancement"),
+            (AutomationKind::FriendPointSummon, "friend-point-summon"),
         ] {
-            let devices = DeviceOperationCoordinator::default();
-            let lease = devices.reserve(DeviceOperation::Automation(kind)).unwrap();
-            let result = reserve_device(&lease, |operation| {
-                assert!(devices.begin_close());
-                operation.bind_device("device-a")
-            });
-            assert_eq!(result, Err(StartupError::Cancelled));
+            let operation = DeviceOperation::Automation(kind);
+            for close_profile in [false, true] {
+                let devices = DeviceOperationCoordinator::default();
+                let run = AutomationRun::new(devices.reserve(operation).unwrap());
+                let control = run.control();
+                let cancelled = || control.is_cancelled();
+                let result = reserve_device(run.lease(), |binding| {
+                    if close_profile {
+                        assert!(devices.begin_close());
+                    } else {
+                        run.control().request_stop();
+                    }
+                    binding.bind_device("device-a")
+                });
+                assert_eq!(result, Err(StartupError::Cancelled));
+                for result in [
+                    result,
+                    Ok(()),
+                    Err(StartupError::stream("device offline".into())),
+                ] {
+                    let stopped = Cell::new(false);
+                    let session = finish_startup(
+                        result,
+                        &cancelled,
+                        StartupFeedback {
+                            scope,
+                            progress: &|_| {},
+                            cancelled: &|| stopped.set(true),
+                            failed: &|_| panic!("cancelled startup must not fail"),
+                        },
+                        |_| panic!("cancelled startup must not report a stream error"),
+                    );
+                    assert!(stopped.get());
+                    assert!(session.is_none());
+                }
+            }
         }
     }
 

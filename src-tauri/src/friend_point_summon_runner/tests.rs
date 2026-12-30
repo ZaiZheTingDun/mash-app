@@ -1,5 +1,6 @@
 use super::observation::{can_record_home, classify_snapshot, ProbeSnapshot};
 use super::*;
+use std::sync::Arc;
 
 fn target_rect_center(x: f64, y: f64, w: f64, h: f64) -> Point {
     Point::new(x + w / 2.0, y + h / 2.0)
@@ -37,7 +38,7 @@ fn home_reference_survives_worker_exit_until_next_manual_start() {
         size: (1920, 1080),
     };
     let path = reference.frame.path().to_owned();
-    *worker_reference.lock().unwrap() = Some(reference);
+    *worker_reference.lock().unwrap() = Some(Arc::new(reference));
     // Confirmation and worker termination do not own the retained frame.
     drop(worker_reference);
     assert!(path.exists());
@@ -52,10 +53,10 @@ fn previous_worker_cannot_replace_new_manual_start_reference() {
     let mut handle = FriendPointSummonRunnerHandle::new_idle();
     let previous = handle.begin_manual_start();
     let current = handle.begin_manual_start();
-    *previous.lock().unwrap() = Some(HomeReference {
+    *previous.lock().unwrap() = Some(Arc::new(HomeReference {
         frame: tempfile::NamedTempFile::new().unwrap(),
         size: (1920, 1080),
-    });
+    }));
     assert!(current.lock().unwrap().is_none());
 }
 
@@ -259,3 +260,5 @@ fn friend_point_summon_is_cn_only() {
     assert!(server_supported(Server::Cn));
     assert!(!server_supported(Server::Jp));
 }
+
+mod execution;
