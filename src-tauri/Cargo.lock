@@ -2551,6 +2551,7 @@ name = "mash"
 version = "0.41.0"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
  "flate2",
  "http-body-util",
  "httpdate",
