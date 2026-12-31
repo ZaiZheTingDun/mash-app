@@ -25,6 +25,7 @@ from mash_cv.digits.regions import (
     BATTLE_SEQUENCE_REGIONS,
     DEFAULT_NP_GAUGE_DIGIT_REGIONS,
     DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS,
+    TW_NP_GAUGE_SEQUENCE_REGIONS,
 )
 from mash_cv.digits.sequence import SequencePrediction
 from mash_cv.digits.settings import DigitSettings
@@ -88,6 +89,8 @@ def _find_noble_phantasms(
     np_gauge_regions: Optional[list[dict]] = None,
     include_digit_model_debug: bool = False,
     include_sequence_recognition: bool = False,
+    *,
+    server: str = "",
 ) -> dict:
     """Measure each fixed NP slot for the runner's chosen readiness rule.
 
@@ -135,10 +138,15 @@ def _find_noble_phantasms(
     gauge_sequences: list[SequencePrediction] = []
     if prefer_sequence or sequence_debug:
         gauge_count = min(len(measurements), len(gauge_regions))
+        sequence_regions = (
+            TW_NP_GAUGE_SEQUENCE_REGIONS
+            if server.lower() == "tw"
+            else BATTLE_SEQUENCE_REGIONS["np_gauge"]
+        )
         try:
             gauge_sequences = [
                 _predict_np_gauge_sequence(img, region)
-                for region in BATTLE_SEQUENCE_REGIONS["np_gauge"][:gauge_count]
+                for region in sequence_regions[:gauge_count]
             ]
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             if not prefer_sequence or sequence_debug:

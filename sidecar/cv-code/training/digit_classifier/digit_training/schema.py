@@ -21,7 +21,7 @@ DIGIT_LABELS = tuple(str(digit) for digit in range(10))
 INVALID_LABEL = "invalid"
 VALID_LABELS = frozenset((*DIGIT_LABELS, INVALID_LABEL))
 VALID_SPLITS = frozenset(("train", "validation", "test"))
-VALID_SERVERS = frozenset(("cn", "jp", "shared"))
+VALID_SERVERS = frozenset(("cn", "jp", "tw", "shared"))
 
 
 def _required_string(value: Any, field: str) -> str:

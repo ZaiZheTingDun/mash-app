@@ -63,11 +63,11 @@ Beta 和开发版的「设置 → 应用 → 应用调试」提供「图像识�
 
 ## 回归测试
 
-模板识别覆盖 JP / CN、标签缺失、遮挡、孤立数字及非法场次；模型与切换策略另由数字 / 序列识别测试覆盖。
+模板识别覆盖 JP、CN、TW，以及标签缺失、遮挡、孤立数字和非法场次。模型与切换策略由数字和序列识别测试覆盖。
 
 ```bash
 cd sidecar/cv-code
-poetry -P ../cv-runtime run pytest tests/battle/test_scene.py::TestReadBattleScene tests/battle/test_digit_policy.py tests/digits/test_classifier.py tests/digits/test_sequence_classifier.py
+poetry -P ../cv-runtime run pytest tests/battle/test_scene.py::TestReadBattleScene tests/integration/test_tw_battle_screens.py tests/battle/test_digit_policy.py tests/digits/test_classifier.py tests/digits/test_sequence_classifier.py
 cd ../..
 cargo test --manifest-path src-tauri/Cargo.toml tick_scene_state
 ```
