@@ -17,6 +17,7 @@ from mash_cv.digits.sequence import (
     DEFAULT_METADATA_PATH,
     DEFAULT_MODEL_PATH,
     SequencePrediction,
+    decode_sequence,
     get_sequence_classifier,
     normalize_sequence_crop,
 )
@@ -39,6 +40,32 @@ def test_complete_np_regions_add_a_narrow_right_margin_without_moving_digit_slot
     assert [region["x"] for region in regions] == [0.182, 0.430, 0.677]
     assert all(region["w"] == 0.0308 for region in regions)
     assert all(region["w"] == 0.0297 for region in DEFAULT_NP_GAUGE_DIGIT_REGIONS)
+
+
+def test_ctc_confidence_averages_run_peaks_and_separates_repeated_digits():
+    # 00 separated by a blank, immediately followed by 1. The first 0
+    # peaks in the middle, so using either endpoint gives a lower score.
+    logits = np.full((7, 11), -100.0)
+    for t, (digit, score) in enumerate(
+        [(0, .51), (0, .95), (0, .63), (10, 1), (0, .60), (0, .76), (1, .81)]
+    ):
+        logits[t, digit] = np.log(score)
+        if digit != 10:
+            logits[t, 10] = np.log(1 - score)
+
+    value, confidence = decode_sequence(logits, tuple("0123456789"), 10)
+    assert value == "001"
+    np.testing.assert_allclose(confidence, (.95 + .76 + .81) / 3)
+
+    logits[:, 10] = 10
+    assert decode_sequence(logits, tuple("0123456789"), 10) == ("", 0.0)
+
+
+def test_dim_sequence_preserves_strokes_without_promoting_dark_background():
+    pixels = np.array([[80, 120, 180]], dtype=np.uint8)
+    crop = normalize_sequence_crop(pixels, output_size=(3, 1))
+    np.testing.assert_array_equal(crop, [[0, 1, 1]])
+    assert not normalize_sequence_crop(pixels[:, :2]).any()
 
 
 def test_bundled_sequence_classifier_contract():
@@ -81,6 +108,19 @@ def test_bundled_model_reads_battle_progress_at_native_and_stream_resolution():
         )
         assert reading.value == "13"
         assert reading.accepted
+
+
+def test_bundled_model_reads_tw_battle_hud():
+    image = cv2.imread(str(DATA_DIR / "tw/battle_wave_2.jpg"))
+    assert image is not None
+    regions = [
+        BATTLE_SEQUENCE_REGIONS["battle_progress"][0],
+        BATTLE_SEQUENCE_REGIONS["turn_count"][0],
+        *cv_digit_regions.TW_NP_GAUGE_SEQUENCE_REGIONS,
+    ]
+    readings = [cv_predictions._predict_sequence_in_region(image, region) for region in regions]
+    assert [reading.value for reading in readings] == ["22", "2", "0", "0", "50"]
+    assert all(reading.accepted for reading in readings)
 
 
 def test_sequence_mode_rejects_missing_model_without_changing_state(cv_session, monkeypatch):
@@ -328,12 +368,11 @@ def test_sequence_np_does_not_run_on_attack_card_read(cv_session, monkeypatch, n
         ("stream/jp_np_0_10_120_896.png", ["0", "10", "120"]),
         ("stream/jp_np_20_200_40_720.png", ["20", "200", "40"]),
         ("stream/jp_np_20_80_140_904.png", ["20", "80", "140"]),
-        ("screenshots/battle/np/cn_gauge_120_60_90.jpg", [None, "60", "90"]),
+        ("screenshots/battle/np/cn_gauge_120_60_90.jpg", ["120", "60", "90"]),
+        ("screenshots/battle/np/cn_gauge_dimmed_100_100_200.png", ["100", "100", "200"]),
     ],
 )
 def test_np_gauge_stream_sizes(cv_session, np_templates, filename, expected, size):
-    # JP decoded crops and a CN diagnostic JPEG. The JPEG's first slot
-    # already needs the independent hundreds fallback at native 1080p.
     image = cv2.imread(str(DATA_DIR / filename))
     frame = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
     slots = cv_noble_phantasms._find_noble_phantasms(
@@ -345,7 +384,7 @@ def test_np_gauge_stream_sizes(cv_session, np_templates, filename, expected, siz
     )["slots"]
     assert [s["gaugeSequenceValue"] if s["gaugeSequenceAccepted"] else None for s in slots] == expected
     assert [s["gaugeHundredsVisible"] for s in slots] == [
-        value is None or int(value) >= 100 for value in expected
+        int(value) >= 100 for value in expected
     ]
 
 
@@ -399,3 +438,36 @@ def test_low_resolution_np_requires_confident_agreement_on_retry(monkeypatch, fi
     monkeypatch.setattr(get_sequence_classifier(), "predict", lambda _crop: next(readings))
     result = cv_gauge._predict_np_gauge_sequence(image, BATTLE_SEQUENCE_REGIONS["np_gauge"][1])
     assert result == (retry if expected else rejected)
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1280, 720)])
+def test_np_sequence_crops_follow_session_server_only_for_tw(cv_session, monkeypatch, size):
+    from mash_cv.commands import battle, system
+
+    original = cv2.imread(str(DATA_DIR / "tw/battle_wave_2.jpg"))
+    assert original is not None
+    frame = cv2.resize(original, size, interpolation=cv2.INTER_AREA)
+    monkeypatch.setattr(cv_session.frames, "load_frame", lambda cmd: (frame, None))
+    observed = []
+
+    class Recorder:
+        def predict(self, crop):
+            observed.append(crop.copy())
+            return SequencePrediction("100", 0.99, True)
+
+    recorder = Recorder()
+    monkeypatch.setattr(cv_predictions, "get_sequence_classifier", lambda: recorder)
+    monkeypatch.setattr(cv_gauge, "get_sequence_classifier", lambda: recorder)
+    reference = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_CUBIC)
+    for server in ("CN", "TW", "JP"):
+        system.set_server(cv_session, {"server": server})
+        observed.clear()
+        result = battle.find_noble_phantasms(cv_session, {"includeSequenceRecognition": True})
+        assert [s["gaugeSequenceValue"] for s in result["slots"]] == ["100"] * 3
+        assert len(observed) == 3
+        widths = (63, 63, 65) if server == "TW" else (60, 59, 59)
+        for crop, x, width in zip(observed, (349, 826, 1300), widths):
+            expected = reference[986:1016, x:x + width]
+            assert crop.shape == expected.shape
+            # The aligned 720p crop uses a local cubic interpolation origin.
+            np.testing.assert_allclose(crop, expected, atol=1)

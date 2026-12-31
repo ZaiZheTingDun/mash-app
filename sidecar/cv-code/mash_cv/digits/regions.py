@@ -102,6 +102,8 @@ def load_np_gauge_region_config(
 
 def load_battle_sequence_regions(
     path: Path = SCREENSHOT_REGION_CONFIG_PATH,
+    *,
+    server: str = "",
 ) -> dict[str, tuple[dict[str, float], ...]]:
     """Return complete-number crops in slot order from the shared config."""
 
@@ -110,7 +112,8 @@ def load_battle_sequence_regions(
     result: dict[str, tuple[dict[str, float], ...]] = {}
     for source in sources:
         name = str(source["name"])
-        regions = source.get("sequenceRegions", source["regions"])
+        default = source.get("sequenceRegions", source["regions"])
+        regions = source.get("sequenceRegionsByServer", {}).get(server.lower(), default)
         ordered = sorted(regions, key=lambda region: int(region["slot"]))
         result[name] = tuple(
             _norm_rect(region, f"{name}.sequenceRegions[{index}]")
@@ -124,3 +127,4 @@ def load_battle_sequence_regions(
     DEFAULT_NP_GAUGE_DIGIT_SLOT_REGIONS,
 ) = load_np_gauge_region_config()
 BATTLE_SEQUENCE_REGIONS = load_battle_sequence_regions()
+TW_NP_GAUGE_SEQUENCE_REGIONS = load_battle_sequence_regions(server="tw")["np_gauge"]

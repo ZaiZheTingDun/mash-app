@@ -68,6 +68,7 @@ def find_noble_phantasms(session: CvSession, cmd: dict) -> dict:
         gauge_regions,
         bool(cmd.get("includeDigitModelDebug", False)),
         bool(cmd.get("includeSequenceRecognition", False)),
+        server=session.ocr_service.current_server,
     )
 
 

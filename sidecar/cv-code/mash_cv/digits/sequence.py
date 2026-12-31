@@ -34,6 +34,11 @@ def normalize_sequence_crop(
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
     if gray.ndim != 2:
         raise ValueError("sequence crop must be grayscale or BGR")
+    # Dimmed HUD strokes can peak below 200. Preserve the fixed cutoff for
+    # bright crops and never promote an entirely sub-threshold crop.
+    peak = int(gray.max())
+    if peak >= bright_threshold:
+        bright_threshold = min(bright_threshold, round(0.60 * peak))
     mask = cv2.inRange(gray, int(bright_threshold), 255)
     output_width, output_height = output_size
     scale = min(output_width / mask.shape[1], output_height / mask.shape[0])
@@ -49,6 +54,7 @@ def normalize_sequence_crop(
 
 
 def decode_sequence(logits: np.ndarray, labels: tuple[str, ...], blank_index: int) -> tuple[str, float]:
+    """Average each non-blank CTC run's peak, keeping blank-separated repeats."""
     shifted = logits - np.max(logits, axis=1, keepdims=True)
     probabilities = np.exp(shifted)
     probabilities /= np.sum(probabilities, axis=1, keepdims=True)
@@ -58,9 +64,13 @@ def decode_sequence(logits: np.ndarray, labels: tuple[str, ...], blank_index: in
     previous = blank_index
     for time_index, raw_index in enumerate(indices):
         index = int(raw_index)
-        if index != blank_index and index != previous:
-            digits.append(labels[index])
-            confidences.append(float(probabilities[time_index, index]))
+        if index != blank_index:
+            score = float(probabilities[time_index, index])
+            if index != previous:
+                digits.append(labels[index])
+                confidences.append(score)
+            else:
+                confidences[-1] = max(confidences[-1], score)
         previous = index
     return "".join(digits), float(np.mean(confidences)) if confidences else 0.0
 
