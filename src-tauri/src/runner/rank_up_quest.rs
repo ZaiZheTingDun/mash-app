@@ -21,6 +21,7 @@ fn rank_up_signature_template_size(frame_w: u32, frame_h: u32) -> (u32, u32) {
 fn rank_up_transition_message(phase: RankUpQuestPhase) -> Option<&'static str> {
     match phase {
         RankUpQuestPhase::AwaitingDeparture => Some("等待进入助战选择页面…"),
+        RankUpQuestPhase::RecoveringAp => Some("等待行动力回复后切换页面…"),
         RankUpQuestPhase::AwaitingReturn => Some("等待返回强化任务页面…"),
         RankUpQuestPhase::NeedList | RankUpQuestPhase::InQuest => None,
     }
@@ -41,6 +42,7 @@ fn rank_up_list_return_needs_completion_record(phase: RankUpQuestPhase) -> bool 
 pub(crate) enum RankUpQuestPhase {
     NeedList,
     AwaitingDeparture,
+    RecoveringAp,
     InQuest,
     AwaitingReturn,
 }
@@ -78,6 +80,29 @@ impl RankUpQuestRuntime {
         self.stable_count = 0;
     }
 
+    fn observe_screen(&mut self, screen: Screen) -> bool {
+        use RankUpQuestPhase::*;
+
+        match (self.phase, screen) {
+            // Recovery can leave us on the list without ever entering the quest.
+            (RecoveringAp, Screen::RankUpQuest) => {
+                self.phase = NeedList;
+                self.reset_stability();
+            }
+            (_, Screen::RankUpQuest | Screen::Unknown) => {}
+            (AwaitingDeparture | RecoveringAp, Screen::APRecovery) => {
+                self.phase = RecoveringAp;
+            }
+            (AwaitingDeparture | RecoveringAp, Screen::SupportSelect) => {
+                self.phase = InQuest;
+                self.reset_stability();
+            }
+            (InQuest | AwaitingReturn, _) => {}
+            (NeedList | AwaitingDeparture | RecoveringAp, _) => return false,
+        }
+        true
+    }
+
     fn observe_row(&mut self, key: String) -> bool {
         if self.stable_key.as_deref() == Some(key.as_str()) {
             self.stable_count = self.stable_count.saturating_add(1);
@@ -106,34 +131,23 @@ impl Runner {
         let Some(runtime) = self.rank_up_quest.as_mut() else {
             return true;
         };
-        if screen == Screen::RankUpQuest || screen == Screen::Unknown {
+        if runtime.observe_screen(screen) {
             return true;
         }
-        match runtime.phase {
-            RankUpQuestPhase::AwaitingDeparture => {
-                if screen == Screen::SupportSelect {
-                    runtime.phase = RankUpQuestPhase::InQuest;
-                    runtime.reset_stability();
-                    true
-                } else {
-                    self.fail_action(
-                        "RankUpQuest",
-                        "进入强化任务",
-                        format!("点击后进入了非预期页面: {screen}"),
-                    );
-                    false
-                }
-            }
-            RankUpQuestPhase::InQuest | RankUpQuestPhase::AwaitingReturn => true,
-            RankUpQuestPhase::NeedList => {
-                self.fail_action(
-                    "RankUpQuest",
-                    "启动强化任务",
-                    "当前不是强化任务页面，请先在游戏中打开强化任务".into(),
-                );
-                false
-            }
+        if runtime.phase == RankUpQuestPhase::NeedList {
+            self.fail_action(
+                "RankUpQuest",
+                "启动强化任务",
+                "当前不是强化任务页面，请先在游戏中打开强化任务".into(),
+            );
+        } else {
+            self.fail_action(
+                "RankUpQuest",
+                "进入强化任务",
+                format!("点击后进入了非预期页面: {screen}"),
+            );
         }
+        false
     }
 
     pub(crate) fn mark_rank_up_quest_return_pending(&mut self) {
@@ -417,6 +431,46 @@ mod tests {
         assert!(runtime.seeking_top);
         assert_eq!(runtime.phase, RankUpQuestPhase::NeedList);
         assert!(!runtime.clicked_in_pass);
+    }
+
+    #[test]
+    fn ap_recovery_can_repeat_before_support_selection() {
+        let mut runtime = RankUpQuestRuntime::new(RankUpQuestWorkflowConfig::all());
+        runtime.phase = RankUpQuestPhase::AwaitingDeparture;
+
+        for screen in [Screen::APRecovery, Screen::Unknown, Screen::APRecovery] {
+            assert!(runtime.observe_screen(screen));
+            assert_eq!(runtime.phase, RankUpQuestPhase::RecoveringAp);
+            assert!(rank_up_transition_message(runtime.phase).is_some());
+        }
+        assert!(runtime.observe_screen(Screen::SupportSelect));
+        assert_eq!(runtime.phase, RankUpQuestPhase::InQuest);
+    }
+
+    #[test]
+    fn list_after_ap_recovery_rechecks_the_row_without_counting_a_round() {
+        let mut runtime = RankUpQuestRuntime::new(RankUpQuestWorkflowConfig::all());
+        runtime.phase = RankUpQuestPhase::AwaitingDeparture;
+
+        assert!(runtime.observe_screen(Screen::RankUpQuest));
+        assert_eq!(runtime.phase, RankUpQuestPhase::AwaitingDeparture);
+        assert!(runtime.observe_screen(Screen::APRecovery));
+        assert!(runtime.observe_screen(Screen::RankUpQuest));
+        assert_eq!(runtime.phase, RankUpQuestPhase::NeedList);
+        assert!(!rank_up_list_is_return(runtime.phase));
+        assert!(!runtime.observe_row("row-a".into()));
+        assert!(runtime.observe_row("row-a".into()));
+    }
+
+    #[test]
+    fn ap_recovery_does_not_bypass_start_or_departure_checks() {
+        let mut runtime = RankUpQuestRuntime::new(RankUpQuestWorkflowConfig::all());
+        assert!(!runtime.observe_screen(Screen::APRecovery));
+
+        runtime.phase = RankUpQuestPhase::AwaitingDeparture;
+        assert!(!runtime.observe_screen(Screen::Battle));
+        assert!(runtime.observe_screen(Screen::APRecovery));
+        assert!(!runtime.observe_screen(Screen::Battle));
     }
 
     #[test]
