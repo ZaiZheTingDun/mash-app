@@ -6,6 +6,8 @@
 
 `BATTLE_SCENE_REGION` 使用归一化区域 `(0.587, 0, 0.160, 0.062)`。按当前区服加载 `battle/text_battle_label` 和 `digit/digit_0`–`digit_9`，并按实际帧尺寸缩放；旧的平铺 key 仍兼容。
 
+繁体字服的 [0–9 数字模板](../src-tauri/resources/servers/tw/templates/digit/)来自同一场战斗的 `TURN` 栏。第 1–9 回合各取对应数字，第 10 回合只取个位的 `0`。从 1920×1080 原帧裁剪后，按 2560 像素参考宽度等比例换算模板尺寸。运行时仍从 `BATTLE` 栏读取场次。
+
 1. 在区域内匹配标签，分数至少 `0.7`，取标签右侧作为数字 strip。
 2. 对 0–9 匹配数字模板，保留分数至少 `0.8` 的候选。
 3. 标准 `1920×1080` 画面使用国服、日服共用的固定斜杠区 `[1350, 1371)`。标签位置或帧尺寸有变化时，按标签左缘和帧宽定位。跳过与斜杠区重叠的匹配，在两侧分别执行横向 NMS。两侧都能在斜杠附近读到数字，并通过后续校验时，采用分区结果。
@@ -63,11 +65,13 @@ Beta 和开发版的「设置 → 应用 → 应用调试」提供「图像识�
 
 ## 回归测试
 
-模板识别覆盖 JP / CN、标签缺失、遮挡、孤立数字及非法场次；模型与切换策略另由数字 / 序列识别测试覆盖。
+模板识别覆盖 JP、CN、TW，以及标签缺失、遮挡、孤立数字和非法场次。模型与切换策略由数字和序列识别测试覆盖。
+
+[繁体字服回归测试](../sidecar/cv-code/tests/integration/test_tw_battle_screens.py)使用真实截图验证 `1/2`、`2/2`、`1/3` 和 `2/3`，另将 `TURN` 栏的 4–10 放入场次栏，模拟 `1/n` 和 `n/n`。三场关卡和模拟用例都覆盖 1280、1600、1920 和 2560 四种帧宽。
 
 ```bash
 cd sidecar/cv-code
-poetry -P ../cv-runtime run pytest tests/battle/test_scene.py::TestReadBattleScene tests/battle/test_digit_policy.py tests/digits/test_classifier.py tests/digits/test_sequence_classifier.py
+poetry -P ../cv-runtime run pytest tests/battle/test_scene.py::TestReadBattleScene tests/integration/test_tw_battle_screens.py tests/battle/test_digit_policy.py tests/digits/test_classifier.py tests/digits/test_sequence_classifier.py
 cd ../..
 cargo test --manifest-path src-tauri/Cargo.toml tick_scene_state
 ```

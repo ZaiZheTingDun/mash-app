@@ -8,6 +8,7 @@ import mash_cv.detection.screen as cv_screen
 import mash_cv.support.anchors as cv_anchors
 import pytest
 
+from ..cv_helpers import BATTLE_SCENE_REGION, _make_bgr_image
 from ..paths import DATA_DIR, SERVERS
 
 FRAMES = DATA_DIR / "tw"
@@ -84,8 +85,45 @@ def test_support_confirmation_buttons_anchor_multiple_taiwan_rows(cv_session):
 def test_taiwan_battle_hud_reads_the_current_and_total_waves(cv_session, frame, scene):
     image = cv2.imread(str(FRAMES / f"{frame}.jpg"))
     assert image is not None
-    region = {"x": 0.587, "y": 0.0, "w": 0.160, "h": 0.062}
-    assert cv_scene._read_battle_scene_legacy(cv_session.store, image, region) == {"scene": scene, "total": 2}
+    result = cv_scene._read_battle_scene_legacy(cv_session.store, image, BATTLE_SCENE_REGION)
+    assert result == {"scene": scene, "total": 2}
+
+
+def _taiwan_wave_frame(scene):
+    # Restore the HUD crop at its original position in the 1080p stream.
+    hud = cv2.imread(str(FRAMES / f"tw_battle_wave_{scene}_of_3.png"))
+    assert hud is not None
+    image = _make_bgr_image(1920, 1080)
+    x = int(BATTLE_SCENE_REGION["x"] * image.shape[1])
+    image[: hud.shape[0], x : x + hud.shape[1]] = hud
+    return image
+
+
+def _read_taiwan_wave(cv_session, image, width):
+    if width != image.shape[1]:
+        image = cv2.resize(image, (width, width * 9 // 16), interpolation=cv2.INTER_CUBIC)
+    return cv_scene._read_battle_scene(cv_session.digits, cv_session.store, image, BATTLE_SCENE_REGION)
+
+
+@pytest.mark.parametrize("width", [1280, 1600, 1920, 2560])
+@pytest.mark.parametrize("scene", [1, 2])
+def test_taiwan_battle_hud_reads_three_wave_quest(cv_session, width, scene):
+    image = _taiwan_wave_frame(scene)
+    assert _read_taiwan_wave(cv_session, image, width) == {"scene": scene, "total": 3}
+
+
+@pytest.mark.parametrize("width", [1280, 1600, 1920, 2560])
+@pytest.mark.parametrize("total", range(4, 11))
+def test_taiwan_wave_counter_with_turn_digits(cv_session, width, total):
+    # Simulate 1/n and n/n with TURN glyphs on either side of the original slash.
+    image = _taiwan_wave_frame(1)
+    digits = cv2.imread(str(FRAMES / f"tw_turn_{total}.png"))
+    assert digits is not None
+    height, length = digits.shape[:2]
+    image[18 : 18 + height, 1371 : 1371 + length] = digits
+    assert _read_taiwan_wave(cv_session, image, width) == {"scene": 1, "total": total}
+    image[18 : 18 + height, 1348 - length : 1348] = digits
+    assert _read_taiwan_wave(cv_session, image, width) == {"scene": total, "total": total}
 
 
 @pytest.mark.parametrize(
