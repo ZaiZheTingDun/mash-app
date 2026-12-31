@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -16,8 +16,10 @@ from typing import Any, Sequence
 import cv2
 import numpy as np
 
+from . import unified
 from .schema import load_manifest
 from .sequence import SequenceSample, load_verified_sequences, validate_sequence_images
+from .synthesis import SequenceSynthesizer, augment_synthetic
 
 
 DIGITS = tuple(str(value) for value in range(10))
@@ -79,6 +81,7 @@ def normalize_sequence_crop(
     output_size: tuple[int, int] = (96, 32),
     bright_threshold: int = 140,
     left_mask_fraction: float = 0.0,
+    compensate_dim: bool = True,
 ) -> np.ndarray:
     """Threshold and letterbox a whole numeric region without segmenting glyphs."""
 
@@ -87,6 +90,11 @@ def normalize_sequence_crop(
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
     if gray.ndim != 2:
         raise ValueError("sequence crop must be grayscale or BGR")
+    # Dimmed HUD strokes can peak below 200. Preserve the fixed cutoff for
+    # bright crops and never promote an entirely sub-threshold crop.
+    peak = int(gray.max())
+    if compensate_dim and peak >= bright_threshold:
+        bright_threshold = min(bright_threshold, round(0.60 * peak))
     mask = cv2.inRange(gray, int(bright_threshold), 255)
     output_width, output_height = output_size
     scale = min(output_width / mask.shape[1], output_height / mask.shape[0])
@@ -164,6 +172,7 @@ def _encode(label: str) -> list[int]:
 
 
 def greedy_decode(logits: np.ndarray) -> tuple[str, float]:
+    """Average each non-blank CTC run's peak, keeping blank-separated repeats."""
     shifted = logits - np.max(logits, axis=1, keepdims=True)
     probabilities = np.exp(shifted)
     probabilities /= np.sum(probabilities, axis=1, keepdims=True)
@@ -173,9 +182,13 @@ def greedy_decode(logits: np.ndarray) -> tuple[str, float]:
     previous = BLANK_INDEX
     for time_index, index_raw in enumerate(indices):
         index = int(index_raw)
-        if index != BLANK_INDEX and index != previous:
-            label.append(DIGITS[index])
-            confidences.append(float(probabilities[time_index, index]))
+        if index != BLANK_INDEX:
+            score = float(probabilities[time_index, index])
+            if index != previous:
+                label.append(DIGITS[index])
+                confidences.append(score)
+            else:
+                confidences[-1] = max(confidences[-1], score)
         previous = index
     confidence = float(np.mean(confidences)) if confidences else 0.0
     return "".join(label), confidence
@@ -184,10 +197,10 @@ def greedy_decode(logits: np.ndarray) -> tuple[str, float]:
 class _TrainingSampler:
     """Keep the per-source epoch sizes, resampling only ally HP with replacement."""
 
-    def __init__(self, samples: Sequence[SequenceSample], seed: int):
+    def __init__(self, samples: Sequence[SequenceSample], seed: int, synthetic_count: int = 0):
         self.seed = seed
         self.epoch = 0
-        self.size = len(samples)
+        self.size = len(samples) + synthetic_count
         self.hp_indices = [i for i, sample in enumerate(samples) if sample.source == "ally_hp"]
         keys = [
             (samples[i].frame_height, samples[i].slot, samples[i].label)
@@ -219,25 +232,38 @@ class _SequenceDataset:
         config: CtcTrainConfig,
         *,
         augment: bool,
+        synthetic_count: int = 0,
+        augment_hp_brightness: bool = False,
     ):
         torch, _nn, _data_loader, Dataset = _torch_modules()
+        synthesizer = SequenceSynthesizer(samples, dataset_root) if synthetic_count else None
 
         class SequenceDataset(Dataset):
             def __init__(self):
                 self.samples = list(samples)
+                self.offset_base = 0
                 self.epoch = 0
 
             def __len__(self):
-                return len(self.samples)
+                return len(self.samples) + synthetic_count
 
             def __getitem__(self, index):
-                sample = self.samples[index]
-                image = cv2.imread(str(dataset_root / sample.image), cv2.IMREAD_COLOR)
-                if image is None:
-                    raise FileNotFoundError(dataset_root / sample.image)
-                offset = self.epoch * len(self.samples) + index
+                offset = self.offset_base + self.epoch * len(self) + int(index)
+                if synthesizer is not None and index >= len(self.samples):
+                    image, label, source = synthesizer.generate(config.split_seed + offset)
+                    if augment:
+                        image = augment_synthetic(image, 12983 + offset)
+                    sample_id = f"synthetic-{offset}"
+                else:
+                    sample = self.samples[index]
+                    image = cv2.imread(str(dataset_root / sample.image), cv2.IMREAD_COLOR)
+                    if image is None:
+                        raise FileNotFoundError(dataset_root / sample.image)
+                    label, source, sample_id = sample.label, sample.source, sample.sample_id
                 mask_fraction = 0.0
-                if augment and sample.source == "ally_hp":
+                if augment and source == "ally_hp":
+                    if augment_hp_brightness:
+                        image = unified.augment_ally_hp(image, config.split_seed, offset)
                     # Keep mask draws independent of the existing geometric augmentation.
                     mask_rng = np.random.default_rng(8731 + offset)
                     if mask_rng.random() < 0.5:
@@ -245,6 +271,8 @@ class _SequenceDataset:
                 normalized = normalize_sequence_crop(
                     image, output_size=(config.input_width, config.input_height),
                     left_mask_fraction=mask_fraction,
+                    # Keep intentional dimming relative to the original cutoff.
+                    compensate_dim=not (augment and augment_hp_brightness and source == "ally_hp"),
                 )
                 if augment:
                     seed = config.split_seed + offset
@@ -253,8 +281,8 @@ class _SequenceDataset:
                     )
                 return (
                     torch.from_numpy(normalized).unsqueeze(0),
-                    torch.tensor(_encode(sample.label), dtype=torch.long),
-                    sample.sample_id,
+                    torch.tensor(_encode(label), dtype=torch.long),
+                    sample_id,
                 )
 
         return SequenceDataset()
@@ -265,6 +293,34 @@ def _collate(batch):
     images, targets, sample_ids = zip(*batch)
     lengths = torch.tensor([len(target) for target in targets], dtype=torch.long)
     return torch.stack(images), torch.cat(targets), lengths, sample_ids
+
+
+def _unified_batches(
+    samples: Sequence[SequenceSample], root: Path, config: CtcTrainConfig, training_seed: int,
+):
+    """Cycle each server independently, preserving its original HP sampler."""
+    def stream(rows: list[SequenceSample], seed: int):
+        sampler = _TrainingSampler(rows, seed)
+        dataset = _SequenceDataset.create(
+            rows, root, replace(config, split_seed=seed),
+            augment=True, augment_hp_brightness=True,
+        )
+        while True:
+            for index in sampler:
+                yield dataset[index]
+            sampler.epoch += 1
+            dataset.epoch += 1
+
+    streams = []
+    for server, count in unified.BATCH_SIZES.items():
+        rows = [sample for sample in samples if sample.server == server]
+        if not rows:
+            raise ValueError(f"unified training requires training samples for {server}")
+        seed = training_seed + unified.SEED_OFFSETS[server]
+        streams.append((stream(rows, seed), count))
+
+    for _ in range(unified.TOTAL_STEPS):
+        yield _collate([next(source) for source, count in streams for _ in range(count)])
 
 
 def _device(torch):
@@ -298,7 +354,7 @@ def _evaluate(
                 prediction, confidence = greedy_decode(sample_logits)
                 sample = samples_by_id[sample_id]
                 matched = prediction == sample.label
-                is_accepted = confidence >= minimum_confidence
+                is_accepted = bool(prediction) and confidence >= minimum_confidence
                 total += 1
                 exact += int(matched)
                 accepted += int(is_accepted)
@@ -364,7 +420,16 @@ def train(
     manifest_path: Path,
     config_path: Path,
     output_dir: Path,
+    synthetic_per_epoch: int = 0,
+    finetune_epochs: int = 0,
+    unified_seed: int | None = None,
 ) -> dict[str, Any]:
+    if unified_seed is not None and (synthetic_per_epoch or finetune_epochs):
+        raise ValueError("unified training uses its own real-only, two-stage schedule")
+    if synthetic_per_epoch < 0:
+        raise ValueError("synthetic_per_epoch cannot be negative")
+    if finetune_epochs < 0:
+        raise ValueError("finetune_epochs cannot be negative")
     torch, _nn, DataLoader, _dataset = _torch_modules()
     config = load_config(config_path)
     digit_samples = load_manifest(manifest_path)
@@ -385,29 +450,32 @@ def train(
     if any(not by_split[split] for split in by_split):
         raise ValueError("sequence samples must cover train, validation, and test splits")
 
-    random.seed(config.split_seed)
-    np.random.seed(config.split_seed)
-    torch.manual_seed(config.split_seed)
-    datasets = {
-        split: _SequenceDataset.create(
-            split_samples,
-            dataset_root,
-            config,
-            augment=split == "train",
+    # Freeze the original screenshot split before applying the training seed.
+    seed = config.split_seed if unified_seed is None else unified_seed
+    if unified_seed is not None:
+        config = replace(config, batch_size=sum(unified.BATCH_SIZES.values()))
+
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+    def loader(split: str, synthetic_count: int = 0):
+        training = split == "train"
+        dataset = _SequenceDataset.create(
+            by_split[split], dataset_root, config, augment=training,
+            synthetic_count=synthetic_count,
         )
-        for split, split_samples in by_split.items()
-    }
-    train_sampler = _TrainingSampler(by_split["train"], config.split_seed)
-    loaders = {
-        split: DataLoader(
-            dataset,
-            batch_size=config.batch_size,
-            sampler=train_sampler if split == "train" else None,
-            num_workers=0,
-            collate_fn=_collate,
+        sampler = (
+            _TrainingSampler(by_split[split], config.split_seed, synthetic_count)
+            if training else None
         )
-        for split, dataset in datasets.items()
-    }
+        return DataLoader(
+            dataset, batch_size=config.batch_size, sampler=sampler,
+            num_workers=0, collate_fn=_collate,
+        )
+
+    validation_loader = loader("validation")
+    test_loader = loader("test")
     device = _device(torch)
     model = build_model(config).to(device)
     criterion = torch.nn.CTCLoss(blank=BLANK_INDEX, zero_infinity=True)
@@ -417,15 +485,16 @@ def train(
         weight_decay=config.weight_decay,
     )
     samples_by_id = {sample.sample_id: sample for sample in samples}
-    best_accuracy = -1.0
-    best_state = None
     history = []
+    updates = 0
 
-    for epoch in range(config.epochs):
-        train_sampler.epoch = epoch
-        datasets["train"].epoch = epoch
+    def train_batches(batches):
+        nonlocal updates
         model.train()
-        for images, targets, target_lengths, _sample_ids in loaders["train"]:
+        for images, targets, target_lengths, _sample_ids in batches:
+            if unified_seed is not None and updates == unified.INITIAL_STEPS:
+                for group in optimizer.param_groups:
+                    group["lr"] = config.learning_rate * 0.2
             images = images.to(device)
             targets = targets.to(device)
             optimizer.zero_grad(set_to_none=True)
@@ -441,40 +510,74 @@ def train(
             )
             loss.backward()
             optimizer.step()
-        validation = _evaluate(
-            model,
-            loaders["validation"],
-            samples_by_id,
-            config.minimum_sequence_confidence,
-            device,
-            torch,
-        )
-        history.append(
-            {
-                "epoch": epoch + 1,
-                "validationExactSequenceAccuracy": validation[
-                    "exactSequenceAccuracy"
-                ],
-            }
-        )
-        print(
-            f"epoch {epoch + 1:02}/{config.epochs} "
-            f"val_exact={validation['exactSequenceAccuracy']:.4f}",
-            flush=True,
-        )
-        if validation["exactSequenceAccuracy"] > best_accuracy:
-            best_accuracy = validation["exactSequenceAccuracy"]
-            best_state = {
-                key: value.detach().cpu().clone()
-                for key, value in model.state_dict().items()
-            }
+            updates += 1
+            if unified_seed is not None and updates % 250 == 0:
+                print(f"step {updates}/{unified.TOTAL_STEPS}", flush=True)
 
-    if best_state is None:
-        raise RuntimeError("training did not produce a checkpoint")
-    model.load_state_dict(best_state)
+    if unified_seed is not None:
+        train_batches(_unified_batches(by_split["train"], dataset_root, config, unified_seed))
+        best_state = model.state_dict()
+    else:
+        train_loader = loader("train", synthetic_per_epoch)
+        total_epochs = config.epochs + finetune_epochs
+        best_accuracy = -1.0
+        best_epoch = 0
+        best_state = None
+        for epoch in range(total_epochs):
+            finetuning = epoch >= config.epochs
+            if epoch == config.epochs:
+                # Keep the final weights and AdamW moments. Only real crops are
+                # sampled in this stage, including for a real-only control run.
+                train_loader = loader("train")
+                # Account for the previous, longer epochs so augmentation seeds
+                # never repeat when the dataset shrinks.
+                train_loader.dataset.offset_base = config.epochs * synthetic_per_epoch
+                for group in optimizer.param_groups:
+                    group["lr"] *= 0.2
+            train_loader.sampler.epoch = epoch
+            train_loader.dataset.epoch = epoch
+            train_batches(train_loader)
+            validation = _evaluate(
+                model,
+                validation_loader,
+                samples_by_id,
+                config.minimum_sequence_confidence,
+                device,
+                torch,
+            )
+            history.append(
+                {
+                    "epoch": epoch + 1,
+                    "phase": "finetune" if finetuning else "train",
+                    "updates": updates,
+                    "learningRate": optimizer.param_groups[0]["lr"],
+                    "validationExactSequenceAccuracy": validation[
+                        "exactSequenceAccuracy"
+                    ],
+                }
+            )
+            print(
+                f"epoch {epoch + 1:02}/{total_epochs} "
+                f"val_exact={validation['exactSequenceAccuracy']:.4f}",
+                flush=True,
+            )
+            if finetune_epochs and not finetuning:
+                continue
+            if validation["exactSequenceAccuracy"] > best_accuracy:
+                best_epoch = epoch + 1
+                best_accuracy = validation["exactSequenceAccuracy"]
+                best_state = {
+                    key: value.detach().cpu().clone()
+                    for key, value in model.state_dict().items()
+                }
+
+        if best_state is None:
+            raise RuntimeError("training did not produce a checkpoint")
+        model.load_state_dict(best_state)
+
     validation = _evaluate(
         model,
-        loaders["validation"],
+        validation_loader,
         samples_by_id,
         config.minimum_sequence_confidence,
         device,
@@ -482,7 +585,7 @@ def train(
     )
     test = _evaluate(
         model,
-        loaders["test"],
+        test_loader,
         samples_by_id,
         config.minimum_sequence_confidence,
         device,
@@ -521,13 +624,18 @@ def train(
         "preprocessing": {
             "color": "grayscale",
             "brightThreshold": 140,
+            "dimPeakFraction": 0.60,
             "resize": "preserve aspect ratio and center",
         },
         "decision": {
-            "minimumSequenceConfidence": config.minimum_sequence_confidence
+            "minimumSequenceConfidence": config.minimum_sequence_confidence,
+            "confidenceAggregation": "meanOfRunMaxima",
         },
         "sources": list(config.sources),
         "screenshotType": config.screenshot_type,
+        "syntheticPerEpoch": synthetic_per_epoch,
+        "finetuneEpochs": finetune_epochs,
+        "onnxSha256": hashlib.sha256(onnx_path.read_bytes()).hexdigest(),
         "manifestSha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
         "sequenceManifestSha256": hashlib.sha256(sequence_manifest_path.read_bytes()).hexdigest(),
         "sampleCounts": {
@@ -536,6 +644,7 @@ def train(
                 "bySource": dict(
                     sorted(Counter(sample.source for sample in split_samples).items())
                 ),
+                "byServer": dict(sorted(Counter(sample.server for sample in split_samples).items())),
                 "byLength": dict(
                     sorted(Counter(len(sample.label) for sample in split_samples).items())
                 ),
@@ -547,6 +656,18 @@ def train(
         "onnxVerification": onnx_verification,
         "history": history,
     }
+    if unified_seed is None:
+        metadata["bestEpoch"] = best_epoch
+    else:
+        metadata["updates"] = updates
+        metadata["experiment"] = {
+            "seed": unified_seed,
+            "serverBatchSizes": unified.BATCH_SIZES,
+            "switch": unified.INITIAL_STEPS,
+            "learningRate": config.learning_rate,
+            "finalLearningRate": optimizer.param_groups[0]["lr"],
+            "allyHpPhotometricProbability": unified.HP_PHOTO_PROBABILITY,
+        }
     metadata_path.write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
@@ -571,6 +692,18 @@ def _parser() -> argparse.ArgumentParser:
         "--config", type=Path, default=Path("configs/sequence_ctc.toml")
     )
     parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument(
+        "--synthetic-per-epoch", type=int, default=0,
+        help="additional JP or TW digit sequences composed from training crops per epoch",
+    )
+    parser.add_argument(
+        "--finetune-epochs", type=int, default=0,
+        help="extra real-only epochs at 20%% learning rate, selecting the best of these epochs",
+    )
+    parser.add_argument(
+        "--unified-seed", type=int,
+        help="train the shared CN/JP/TW model for 4,166 updates with this random seed",
+    )
     return parser
 
 
@@ -584,6 +717,9 @@ def main() -> None:
         manifest_path=args.manifest,
         config_path=args.config,
         output_dir=output,
+        synthetic_per_epoch=args.synthetic_per_epoch,
+        finetune_epochs=args.finetune_epochs,
+        unified_seed=args.unified_seed,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
 

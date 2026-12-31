@@ -8,12 +8,12 @@ same input frame can never leak across dataset splits.
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import hashlib
 import json
 from pathlib import Path
 import tempfile
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 import cv2
 import numpy as np
@@ -23,7 +23,7 @@ from .sequence import sequence_sample_id
 
 
 SUPPORTED_SUFFIXES = frozenset((".png", ".jpg", ".jpeg"))
-SUPPORTED_SERVERS = ("cn", "jp")
+SUPPORTED_SERVERS = ("cn", "jp", "tw")
 # Some lower HUD digits are dimmed by effects while remaining clearly visible
 # to a person.  140 keeps their white/gray fill connected; size filtering below
 # rejects the long gauge and panel highlights admitted by the lower threshold.
@@ -49,6 +49,7 @@ class SourceDefinition:
     regions: tuple[SourceRegion, ...]
     sequence_regions: tuple[SourceRegion, ...] = ()
     digit_slots: tuple[FixedDigitSlot, ...] = ()
+    sequence_regions_by_server: dict[str, tuple[SourceRegion, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,34 @@ def _required_text(raw: Any, field: str) -> str:
     return raw.strip()
 
 
+def _parse_regions(name: str, entries: Iterable[dict[str, Any]]) -> tuple[SourceRegion, ...]:
+    regions = tuple(
+        SourceRegion(
+            name,
+            int(region["slot"]),
+            float(region["x"]),
+            float(region["y"]),
+            float(region["w"]),
+            float(region["h"]),
+        )
+        for region in entries
+    )
+    if not regions or any(r.width <= 0 or r.height <= 0 for r in regions):
+        raise ValueError(f"{name}.regions must contain positive rectangles")
+    return regions
+
+
+def _parse_sequences(
+    name: str, regions: tuple[SourceRegion, ...], entries: Sequence[dict[str, Any]],
+) -> tuple[SourceRegion, ...]:
+    if not entries:
+        return ()
+    sequences = _parse_regions(name, entries)
+    if {r.slot for r in sequences} != {r.slot for r in regions}:
+        raise ValueError(f"{name}.sequenceRegions must cover the same positive slots as regions")
+    return sequences
+
+
 def _load_screenshot_definitions(
     path: Path = SCREENSHOT_REGION_CONFIG_PATH,
 ) -> dict[str, ScreenshotDefinition]:
@@ -111,43 +140,12 @@ def _load_screenshot_definitions(
                 or any(not isinstance(value, int) or not 0 <= value <= 255 for value in colour_raw)
             ):
                 raise ValueError(f"{name}.previewColor must contain three bytes")
-            regions = tuple(
-                SourceRegion(
-                    name,
-                    int(region["slot"]),
-                    float(region["x"]),
-                    float(region["y"]),
-                    float(region["w"]),
-                    float(region["h"]),
-                )
-                for region in source_raw.get("regions", ())
-            )
-            if not regions or any(region.width <= 0 or region.height <= 0 for region in regions):
-                raise ValueError(f"{name}.regions must contain positive rectangles")
-
-            sequence_regions = tuple(
-                SourceRegion(
-                    name,
-                    int(region["slot"]),
-                    float(region["x"]),
-                    float(region["y"]),
-                    float(region["w"]),
-                    float(region["h"]),
-                )
-                for region in source_raw.get("sequenceRegions", ())
-            )
-            if sequence_regions and (
-                {region.slot for region in sequence_regions}
-                != {region.slot for region in regions}
-                or any(
-                    region.width <= 0 or region.height <= 0
-                    for region in sequence_regions
-                )
-            ):
-                raise ValueError(
-                    f"{name}.sequenceRegions must cover the same positive slots as regions"
-                )
-
+            regions = _parse_regions(name, source_raw.get("regions", ()))
+            sequence_regions = _parse_sequences(name, regions, source_raw.get("sequenceRegions", ()))
+            sequence_regions_by_server = {
+                server: _parse_sequences(name, regions, entries)
+                for server, entries in source_raw.get("sequenceRegionsByServer", {}).items()
+            }
             digit_slots: tuple[FixedDigitSlot, ...] = ()
             if extractor == "fixed_digit_slots":
                 slots_raw = source_raw.get("digitSlots")
@@ -178,6 +176,7 @@ def _load_screenshot_definitions(
                     colour=tuple(colour_raw),
                     regions=regions,
                     sequence_regions=sequence_regions,
+                    sequence_regions_by_server=sequence_regions_by_server,
                     digit_slots=digit_slots,
                 )
             )
@@ -382,9 +381,10 @@ def extract_dataset(dataset_root: Path) -> dict[str, object]:
         preview = image.copy()
 
         for source_definition in definition.sources:
-            sequence_region_by_slot = {
-                region.slot: region for region in source_definition.sequence_regions
-            }
+            sequence_regions = source_definition.sequence_regions_by_server.get(
+                server, source_definition.sequence_regions
+            )
+            sequence_region_by_slot = {region.slot: region for region in sequence_regions}
             for region in source_definition.regions:
                 rx, ry, rw, rh = _pixel_region(region, width, height)
                 source_colour = source_definition.colour

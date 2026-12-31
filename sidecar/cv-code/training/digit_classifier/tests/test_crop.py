@@ -212,3 +212,47 @@ def test_extract_dataset_reads_canonical_screenshot_type_directory(tmp_path):
     assert {sample.screenshot_type for sample in samples} == {"battle"}
     assert {sample.server for sample in samples} == {"jp"}
     assert all(sample.image.startswith("crops/battle/jp/") for sample in samples)
+
+
+def test_extract_tw_battle_for_ctc(tmp_path):
+    raw = tmp_path / "raw/battle/tw"
+    raw.mkdir(parents=True)
+    assert cv2.imwrite(str(raw / "tw.png"), np.zeros((720, 1280, 3), np.uint8))
+    assert extract_dataset(tmp_path)["screenshots"] == 1
+    samples = load_manifest(tmp_path / "manifest.jsonl")
+    assert {s.server for s in samples} == {"tw"}
+    rows = (tmp_path / "sequence-manifest.jsonl").read_text().splitlines()
+    assert len(rows) == 12
+    assert all(json.loads(row)["server"] == "tw" for row in rows)
+
+
+def test_tw_np_sequence_crops_retain_units_without_moving_fixed_slots(tmp_path):
+    # Mark the final stroke and the first column outside each calibrated crop.
+    image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    for right in (412, 889, 1365):
+        image[999, right - 1] = 255
+        image[999, right] = 128
+    for i, server in enumerate(("cn", "tw", "jp")):
+        folder = tmp_path / "raw" / "battle" / server
+        folder.mkdir(parents=True)
+        image[0, 0] = i
+        assert cv2.imwrite(str(folder / "frame.png"), image)
+
+    extract_dataset(tmp_path)
+    rows = (tmp_path / "sequence-manifest.jsonl").read_text().splitlines()
+    np_rows = [r for r in map(json.loads, rows) if r["source"] == "np_gauge"]
+    assert len(np_rows) == 9
+    for row in np_rows:
+        slot = row["slot"]
+        tw = row["server"] == "tw"
+        widths = (63, 63, 65) if tw else (60, 59, 59)
+        assert row["sourceBboxPx"] == [(349, 826, 1300)[slot], 986, widths[slot], 30]
+        crop = cv2.imread(str(tmp_path / row["image"]))
+        assert int(crop[13, -1, 0]) == (255 if tw else 0)
+    fixed = load_manifest(tmp_path / "manifest.jsonl")
+    boxes = {
+        server: sorted(x.source_bbox_px for x in fixed if x.server == server and x.source == "np_gauge")
+        for server in ("cn", "jp", "tw")
+    }
+    assert len(boxes["tw"]) == 9
+    assert boxes["tw"] == boxes["cn"] == boxes["jp"]
