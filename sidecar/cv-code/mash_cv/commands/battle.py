@@ -1,7 +1,12 @@
 from mash_cv.battle.bond import _read_bond_level_up
 from mash_cv.battle.bond_limit import _read_bond_columns, _read_bond_limit_page, _watch_bond_columns
 from mash_cv.battle.cards import DEFAULT_COMMAND_CARD_SLOTS, _find_command_cards
-from mash_cv.battle.noble_phantasms import DEFAULT_NP_CARD_SLOTS, _find_noble_phantasms
+from mash_cv.battle.noble_phantasms import (
+    DEFAULT_NP_CARD_SLOTS,
+    TOUKO_TITLE,
+    _find_noble_phantasms,
+    find_touko_np_slots,
+)
 from mash_cv.battle.presentation import _load_command_card_frame
 from mash_cv.battle.probes import (
     ORDER_CHANGE_SELECTION_POINT_Y,
@@ -70,6 +75,16 @@ def find_noble_phantasms(session: CvSession, cmd: dict) -> dict:
         bool(cmd.get("includeSequenceRecognition", False)),
         server=session.ocr_service.current_server,
     )
+
+
+def find_touko_np(session: CvSession, cmd: dict) -> dict:
+    slots = cmd.get("zeroNpSlots", [])
+    if not slots or TOUKO_TITLE not in session.store.templates:
+        return {"slots": []}
+    img, err = session.frames.load_frame(cmd)
+    if img is None:
+        return {"slots": [], "error": err}
+    return {"slots": find_touko_np_slots(session.store, img, slots)}
 
 
 def read_bond_level_up(session: CvSession, cmd: dict) -> dict:

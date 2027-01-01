@@ -590,7 +590,7 @@ pub struct NoblePhantasmMatch {
     /// Upper NP-card readiness on the Attack screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_ready: Option<bool>,
-    /// Raw source (`glow` or `unknown`) or runner decision (`card` or `gaugeDigits`).
+    /// Raw source (`glow` or `unknown`) or runner decision (`card`, `gaugeDigits` or `toukoTitle`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready_source: Option<String>,
     /// Number of visible digits in the bottom NP gauge ROI.

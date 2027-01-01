@@ -103,7 +103,15 @@ pub(crate) fn aggregate_np_gauge_digit_samples(
 
             let visible_count = readings.iter().filter(|(visible, _)| *visible).count();
             let ready = visible_count * 2 > readings.len();
-            let mut representative = readings[readings.len() / 2].1.clone();
+            // Keep the same accepted percentage as the gauge log, even if
+            // the middle frame was rejected or disagreed with the vote.
+            let mut representative = readings
+                .iter()
+                .rev()
+                .find(|(visible, np)| *visible == ready && np.gauge_sequence_accepted == Some(true))
+                .unwrap_or(&readings[readings.len() / 2])
+                .1
+                .clone();
             representative.ready = ready;
             representative.ready_source = Some("gaugeDigits".into());
             representative.gauge_hundreds_visible = Some(ready);
@@ -111,6 +119,30 @@ pub(crate) fn aggregate_np_gauge_digit_samples(
             Some(representative)
         })
         .collect()
+}
+
+pub(crate) fn touko_candidates(nps: &[NoblePhantasmMatch]) -> Vec<u32> {
+    nps.iter()
+        .filter(|np| {
+            !np.ready
+                && np.gauge_sequence_accepted == Some(true)
+                && np.gauge_sequence_value.as_deref() == Some("0")
+        })
+        .map(|np| np.slot)
+        .collect()
+}
+
+pub(crate) fn apply_touko_matches(
+    nps: &mut [NoblePhantasmMatch],
+    candidates: &[u32],
+    matches: &[u32],
+) {
+    for np in nps {
+        if candidates.contains(&np.slot) && matches.contains(&np.slot) {
+            np.ready = true;
+            np.ready_source = Some("toukoTitle".into());
+        }
+    }
 }
 
 pub(crate) fn np_gauge_sample_window_complete(elapsed: Duration, sample_count: usize) -> bool {

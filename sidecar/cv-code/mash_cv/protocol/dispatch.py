@@ -38,6 +38,7 @@ HANDLERS = {
     "read_battle_scene": battle.read_battle_scene,
     "find_command_cards": battle.find_command_cards,
     "find_noble_phantasms": battle.find_noble_phantasms,
+    "find_touko_np": battle.find_touko_np,
     "find_supports": support.find_supports,
     "capture_support_candidates": pinned_support.capture_support_candidates,
     "match_pinned_support": pinned_support.match_pinned_support,

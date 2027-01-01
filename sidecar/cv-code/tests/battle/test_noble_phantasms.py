@@ -10,7 +10,7 @@ import mash_cv.core.geometry as cv_geometry
 import mash_cv.digits.regions as cv_digit_regions
 
 from ..cv_helpers import _make_bgr_image
-from ..paths import CN_TEMPLATES, SCREENSHOTS
+from ..paths import CN_TEMPLATES, JP_TEMPLATES, SCREENSHOTS
 
 
 class TestFindNoblePhantasms:
@@ -350,3 +350,19 @@ class TestFindNoblePhantasms:
             assert "cardReady" in slot
             assert 0.0 <= slot["edgeFrac"] <= 1.0
             assert slot["stdBgr"] >= 0.0
+
+
+@pytest.mark.parametrize("slot,dy", [(0, -9), (1, 0), (2, 9)])
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080)])
+def test_touko_title_follows_floating_card_only_in_requested_slot(cv_session, slot, dy, size):
+    cv_session.store.load_templates(JP_TEMPLATES)
+    img = cv2.imread(str(SCREENSHOTS / "battle/np/jp_touko_zero_np.png"))
+    # The source card is in slot 3. Move it by one or two slot pitches.
+    shifted = img.copy()
+    shifted[:] = 0
+    left = 732 + (slot - 2) * 235
+    shifted[180+dy:335+dy, left:left+286] = img[180:335, 732:1018]
+    frame = cv2.resize(shifted, size)
+    find = cv_noble_phantasms.find_touko_np_slots
+    assert find(cv_session.store, frame, [0, 1, 2]) == [slot]
+    assert find(cv_session.store, frame, [i for i in range(3) if i != slot]) == []

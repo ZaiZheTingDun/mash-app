@@ -270,19 +270,25 @@ fn retry_samples_only_nps_that_survived_the_initial_priority_walk() {
     let decision = decision::AttackDecision::resolve(&config, &BattleState::new(), &scenes, None);
     assert!(should_sample_np_gauge(mode, None, || decision.requires_np()));
 
-    for (percent, expected, retry_needs_np) in [
-        (90, ["C0", "C1", "C2"], false),
-        (100, ["NP0", "C0", "C1"], true),
+    for (percent, touko_title, expected, retry_needs_np) in [
+        (0, false, ["C0", "C1", "C2"], false),
+        (0, true, ["NP0", "C0", "C1"], true),
+        (90, false, ["C0", "C1", "C2"], false),
+        (100, false, ["NP0", "C0", "C1"], true),
     ] {
         let cards = (0..5)
             .map(|slot| command_card(slot, Some(42), Some("a"), None))
             .collect::<Vec<_>>();
         let party_ids = [Some(42), None, None];
-        let nps = [
+        let mut nps = [
             np_slot(0, percent >= 100),
             np_slot(1, false),
             np_slot(2, false),
         ];
+        nps[0].gauge_sequence_value = Some(percent.to_string());
+        nps[0].gauge_sequence_accepted = Some(true);
+        let candidates = touko_candidates(&nps);
+        apply_touko_matches(&mut nps, &candidates, if touko_title { &[0] } else { &[] });
         let mut replay = Replay::default();
         NormalAttackHand {
             cards: &cards,
