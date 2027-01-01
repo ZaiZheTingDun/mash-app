@@ -92,6 +92,19 @@ impl SidecarClient {
             .map_err(|error| format!("invalid command-card response: {error}").into())
     }
 
+    pub(crate) fn find_touko_np(&mut self, slots: &[u32]) -> Result<Vec<u32>, CvError> {
+        let req = request(
+            SidecarCommand::FindToukoNp,
+            serde_json::json!({ "zeroNpSlots": slots }),
+        )?;
+        let resp = self.send_recv(&req)?;
+        if let Some(err) = resp.get("error").and_then(|value| value.as_str()) {
+            return Err(CvError::Other(err.to_string()));
+        }
+        serde_json::from_value(resp["slots"].clone())
+            .map_err(|error| format!("invalid Touko NP response: {error}").into())
+    }
+
     /// Read the upper NP cards on the Attack screen. The runner uses `card_ready`.
     pub fn find_noble_phantasms(
         &mut self,

@@ -362,3 +362,23 @@ def test_native_commands_reject_bad_targets_without_starting_android():
     assert "unsupported stream source" in unknown["error"]
     assert touch["error"] == "stream not started"
     assert ping["ok"]
+
+
+def test_touko_np_follows_loaded_template_and_requested_zero_slots(tmp_path):
+    probe = {"cmd": "find_touko_np", "zeroNpSlots": [0, 1, 2]}
+    frame = {"imagePath": str(SCREENSHOTS / "battle/np/jp_touko_zero_np.png")}
+    missing, _, no_frame, default, match, _, other, _, cleared = exchange(
+        probe,
+        {"cmd": "load_templates", "dir": str(SERVERS / "jp/templates")},
+        probe,
+        {"cmd": "find_touko_np", **frame},
+        {**probe, **frame},
+        {"cmd": "set_server", "server": "CN"},
+        {**probe, **frame},
+        {"cmd": "load_templates", "dir": str(tmp_path)},
+        {**probe, **frame},
+    )
+    for skipped in (missing, default, cleared):
+        assert skipped["slots"] == [] and "error" not in skipped
+    assert no_frame["slots"] == [] and "no frame available" in no_frame["error"]
+    assert match["slots"] == other["slots"] == [2]

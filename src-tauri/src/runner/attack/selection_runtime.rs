@@ -369,16 +369,37 @@ impl Runner {
     ) -> AutomationResult<Option<Vec<NoblePhantasmMatch>>> {
         match self.config.noble_phantasm_detection_mode {
             NoblePhantasmDetectionMode::GaugeBeforeAttack => {
-                let nps = self.battle.pre_attack_nps.take();
-                if nps.is_none() {
+                let Some(mut nps) = self.battle.pre_attack_nps.take() else {
                     let (action, reason) = if retry {
                         ("重试时读取攻击前宝具条", "未找到重新识别的宝具条结果")
                     } else {
                         ("读取攻击前宝具条", "未找到攻击前缓存的宝具条识别结果")
                     };
                     self.fail_action("Attack", action, reason.into());
+                    return Ok(None);
+                };
+                let slots = touko_candidates(&nps);
+                if !slots.is_empty() {
+                    match battle_step!(
+                        self,
+                        "battle.recognize_np",
+                        self.sidecar().find_touko_np(&slots)
+                    )
+                    .recoverable()?
+                    {
+                        Ok(matches) => {
+                            apply_touko_matches(&mut nps, &slots, &matches);
+                            if !matches.is_empty() {
+                                self.emit("Attack", "识别到苍崎橙子宝具，0% NP 可用");
+                            }
+                        }
+                        Err(err) => self.emit_warn(
+                            "Attack",
+                            &format!("橙子宝具识别失败，沿用宝具条结果：{err}"),
+                        ),
+                    }
                 }
-                Ok(nps)
+                Ok(Some(nps))
             }
             NoblePhantasmDetectionMode::Card => loop {
                 let nps = match battle_step!(

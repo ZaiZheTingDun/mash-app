@@ -285,3 +285,42 @@ def _find_noble_phantasms(
         }
 
     return {"slots": slots, "edgeThreshold": edge_thr}
+
+
+# Atlas JP 506200/card_servant_np.png. At 720p the title floats by 9 px.
+TOUKO_TITLE = "battle/np_touko"
+TOUKO_TITLE_THRESHOLD = 0.85
+
+
+def find_touko_np_slots(store: TemplateStore, img: np.ndarray, slots: list[int]) -> list[int]:
+    """Search only the requested zero-NP slots on the Attack screen."""
+    template = store.get_template(TOUKO_TITLE)
+    alpha = store.template_masks.get(TOUKO_TITLE)
+    if alpha is None:
+        return []
+
+    # Normalize the search windows to the measured 1280x720 layout. Ignore
+    # translucent edges so the card colour and glow do not dominate the score.
+    title = cv2.resize(template, (224, 224), interpolation=cv2.INTER_AREA)
+    mask = (cv2.resize(alpha, (224, 224), interpolation=cv2.INTER_AREA) > 155).astype(np.uint8)
+    x, y, w, h = cv2.boundingRect(mask)
+    if not w or not h:
+        return []
+    title = title[y:y+h, x:x+w]
+    mask = mask[y:y+h, x:x+w]
+    height, width = img.shape[:2]
+    matches = []
+    for slot, center in enumerate((405, 640, 875)):
+        if slot not in slots:
+            continue
+        left = round((center - 143) * width / 1280)
+        right = round((center + 143) * width / 1280)
+        roi = img[round(180 * height / 720):round(335 * height / 720), left:right]
+        if not roi.size:
+            continue
+        gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+        gray = cv2.resize(gray, (286, 155), interpolation=cv2.INTER_AREA)
+        scores = cv2.matchTemplate(gray, title, cv2.TM_CCOEFF_NORMED, mask=mask)
+        if np.any(np.isfinite(scores) & (scores >= TOUKO_TITLE_THRESHOLD)):
+            matches.append(slot)
+    return matches

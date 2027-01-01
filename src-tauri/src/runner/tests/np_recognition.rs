@@ -330,3 +330,39 @@ fn np_gauge_digit_read_requires_three_slots_with_valid_hundreds_results() {
     let nps = aggregate_np_gauge_digit_samples(&[complete.clone(), complete, obscured]);
     assert!(!np_gauge_digit_read_complete(&nps));
 }
+
+#[test]
+fn touko_probe_only_uses_accepted_zero_percent_on_the_winning_side() {
+    let samples = ["0", "120", "0"].map(|value| {
+        vec![
+            NoblePhantasmMatch {
+                gauge_sequence_value: Some(value.into()),
+                gauge_sequence_accepted: Some(true),
+                ..np_slot_with_gauge_digits(0, Some(value == "120"))
+            },
+            NoblePhantasmMatch {
+                gauge_sequence_value: Some("0".into()),
+                gauge_sequence_accepted: Some(false),
+                ..np_slot_with_gauge_digits(1, Some(false))
+            },
+            NoblePhantasmMatch {
+                gauge_sequence_value: Some("9".into()),
+                gauge_sequence_accepted: Some(true),
+                ..np_slot_with_gauge_digits(2, Some(false))
+            },
+        ]
+    });
+    let mut nps = aggregate_np_gauge_digit_samples(&samples);
+    let slots = touko_candidates(&nps);
+    assert_eq!(slots, [0]);
+    apply_touko_matches(&mut nps, &slots, &[]);
+    assert!(nps.iter().all(|np| !np.ready));
+    apply_touko_matches(&mut nps, &slots, &[0, 1, 2]);
+    assert_eq!(
+        nps.iter().map(|np| np.ready).collect::<Vec<_>>(),
+        [true, false, false]
+    );
+    assert_eq!(nps[0].ready_source.as_deref(), Some("toukoTitle"));
+    assert_eq!(nps[0].gauge_hundreds_visible, Some(false));
+    assert!(touko_candidates(&nps).is_empty());
+}

@@ -17,6 +17,7 @@ pub(super) enum SidecarCommand {
     FindInterludeRows,
     FindItemGrid,
     FindNoblePhantasms,
+    FindToukoNp,
     FindRankUpQuestRows,
     FindRegion,
     FindSupports,
